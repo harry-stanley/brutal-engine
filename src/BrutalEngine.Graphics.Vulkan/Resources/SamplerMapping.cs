@@ -16,6 +16,13 @@ namespace BrutalEngine.Graphics.Vulkan.Resources;
 /// doesn't know the format it samples; <see cref="CompareFunction"/> to <c>VK_COMPARE_OP_*</c>.
 /// </para>
 /// <para>
+/// So <see cref="AddressMode.ClampToBorder"/> gives the named border only on float-sampled textures: the unorm, sRGB and
+/// float formats and the depth formats. On the integer formats (<see cref="TextureFormat.R32Uint"/>,
+/// <see cref="TextureFormat.Rgba8Uint"/>) a border texel is undefined, because Vulkan pairs a float border colour with
+/// float formats only (Vulkan specification, "Image Operations", "Instruction/Sampler/Image View Validation"); sample
+/// integer textures with another address mode.
+/// </para>
+/// <para>
 /// Textures are 2D, so <c>addressModeW</c> is <c>CLAMP_TO_EDGE</c>, which no lookup reaches. The level of detail spans
 /// every mip level the view has (<c>minLod</c> 0, <c>maxLod</c> <c>VK_LOD_CLAMP_NONE</c>), with no bias, and
 /// coordinates are normalised.
