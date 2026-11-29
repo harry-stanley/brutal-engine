@@ -254,7 +254,7 @@ internal sealed unsafe class FrameSlots : IDisposable
     /// bounded by <paramref name="timeout"/> and at most twice <paramref name="timeout"/> in all; only then
     /// <c>vkDeviceWaitIdle</c>.
     /// </summary>
-    /// <param name="timeout"><c>GpuTimeout</c> in nanoseconds, as BRUTAL's <c>nint</c> for <c>uint64_t</c>.</param>
+    /// <param name="timeout"><c>GpuTimeout</c> in nanoseconds, as BRUTAL's <c>nint</c> for <c>uint64_t</c>; not negative.</param>
     /// <param name="presentFences">A swapchain's present fences (swapchain maintenance1), or <see langword="null"/>.</param>
     /// <returns>
     /// Success once the device is idle; or the first failure, with no later call made: a fence wait's error as in
@@ -262,6 +262,7 @@ internal sealed unsafe class FrameSlots : IDisposable
     /// (<see cref="PresentFences.WaitAll"/>), or <c>vkDeviceWaitIdle</c>'s (<see cref="VkCheck.Error"/>).
     /// </returns>
     /// <exception cref="ObjectDisposedException">The slots or the device are disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is negative, which the driver would read as never running out.</exception>
     /// <remarks>
     /// Every submit carries its slot's fence, so once those have signalled <c>vkDeviceWaitIdle</c> has only presentation
     /// left to wait for and returns promptly: a hung GPU makes this return <see cref="ErrorKind.Timeout"/> instead of
@@ -270,6 +271,7 @@ internal sealed unsafe class FrameSlots : IDisposable
     public Result WaitIdle(nint timeout, PresentFences? presentFences = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentOutOfRangeException.ThrowIfNegative(timeout);
         Device device = _core.Device;
         VkFence* fences = stackalloc VkFence[VulkanSwapchain.MaxFramesInFlight];
         int count = 0;

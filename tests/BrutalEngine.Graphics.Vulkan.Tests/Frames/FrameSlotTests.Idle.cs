@@ -162,6 +162,22 @@ public sealed unsafe partial class FrameSlotTests
     }
 
     [Fact]
+    public void WaitIdle_NegativeTimeout_Throws()
+    {
+        (FrameSlots slots, VulkanFaultInjector faults, _) = CreateFaulted(fixture.Gpus[0], 2);
+        Frame(slots, 1, [], []);
+        faults.FailNth(VulkanCall.WaitForFences, 1, VkResult.Timeout);
+        faults.FailNth(VulkanCall.DeviceWaitIdle, 1, VkResult.ErrorUnknown);
+
+        Assert.Equal("timeout", Assert.Throws<ArgumentOutOfRangeException>(() => slots.WaitIdle(-1)).ParamName);
+
+        Assert.True(faults.TryTake(VulkanCall.WaitForFences, out _), "a negative timeout reached the fence wait");
+        Assert.True(faults.TryTake(VulkanCall.DeviceWaitIdle, out _), "a negative timeout reached vkDeviceWaitIdle");
+        AssertSuccess(slots.WaitIdle(_timeout));
+        slots.Dispose();
+    }
+
+    [Fact]
     public void WaitIdle_AfterDispose_Throws()
     {
         FrameSlots slots = Create(fixture.Gpus[0], 2, new VulkanCallGate());
