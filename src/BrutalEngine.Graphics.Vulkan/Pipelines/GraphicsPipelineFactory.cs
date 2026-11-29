@@ -19,8 +19,9 @@ namespace BrutalEngine.Graphics.Vulkan.Pipelines;
 /// handles to (<see cref="Objects"/>), and checks the vertex buffers against the device's portability restrictions
 /// (<see cref="VertexMapping.CheckPortability"/>): a restricted layout is <see cref="ErrorKind.Unsupported"/> before any
 /// native call. So are color targets whose blend states or write masks differ (<see cref="IndependentBlendRequired"/>):
-/// that needs the <c>independentBlend</c> feature, which the device doesn't enable. It then builds the whole create info on the stack and calls <c>vkCreateGraphicsPipelines</c> with the
-/// device's pipeline cache through the device's gate: an injected fault replaces the call, so nothing is created behind it.
+/// that needs the <c>independentBlend</c> feature, which the device doesn't enable. It then builds the whole create
+/// info on the stack and calls <c>vkCreateGraphicsPipelines</c> with the device's pipeline cache through the device's
+/// gate: an injected fault replaces the call, so nothing is created behind it.
 /// </para>
 /// <para>
 /// There is no render pass: the color target formats and the depth format (<c>UNDEFINED</c> without a depth state; never

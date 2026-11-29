@@ -41,7 +41,7 @@ public sealed unsafe class GraphicsPipelineFactoryTests(GpuResourceFixture fixtu
     // Sample counts and VK_SAMPLE_COUNT_*_BIT.
     public static TheoryData<int, uint> SampleCounts => new() { { 1, 0x1 }, { 2, 0x2 }, { 4, 0x4 }, { 8, 0x8 }, { 16, 0x10 } };
 
-    // AC1: vertex input from two buffers (one per instance), alpha blending on one of two color targets, a depth test,
+    // AC1: vertex input from two buffers (one per instance), the same alpha blending on two color targets, a depth test,
     // back-face culling, created and destroyed without a validation message.
     [Fact]
     [Trait("Category", "Gpu")]
