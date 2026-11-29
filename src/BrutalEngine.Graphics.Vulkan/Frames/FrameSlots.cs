@@ -283,7 +283,8 @@ internal sealed unsafe class FrameSlots : IDisposable
         }
     }
 
-    private static void Describe(VkSemaphoreSubmitInfo* infos, ReadOnlySpan<VkSemaphore> semaphores)
+    /// <summary>Writes one entry per semaphore at <c>COLOR_ATTACHMENT_OUTPUT</c>, binary (value 0), device index 0; internal for its host-only test.</summary>
+    internal static void Describe(VkSemaphoreSubmitInfo* infos, ReadOnlySpan<VkSemaphore> semaphores)
     {
         for (int i = 0; i < semaphores.Length; i++)
         {
