@@ -1,5 +1,9 @@
 using BrutalEngine.Core;
+using BrutalEngine.Graphics.Vulkan.Devices;
+using BrutalEngine.Graphics.Vulkan.Memory;
 using BrutalEngine.Graphics.Vulkan.Resources;
+using BrutalEngine.Graphics.Vulkan.Tests.Devices;
+using BrutalEngine.Graphics.Vulkan.Tests.Memory;
 using Xunit;
 
 namespace BrutalEngine.Graphics.Vulkan.Tests.Resources;
@@ -60,6 +64,39 @@ public sealed class ViewFactoryTests(GpuResourceFixture fixture) : IClassFixture
 
             Assert.True(created > 0, gpu.Name);
         }
+    }
+
+    // On its own device and allocator per adapter, so the layer's report of objects still alive at vkDestroyDevice
+    // reaches the counts: a view created and destroyed through the real calls leaves nothing behind.
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void Destroy_OwnDevice_LeavesNothingAtDeviceDestroy()
+    {
+        TextureDescription texture = new() { Format = TextureFormat.Rgba8Unorm, Width = 16, Height = 16, Usage = TextureUsage.Sampled };
+        (long errors, long warnings) = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
+        foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(fixture.Instance))
+        {
+            VulkanDeviceCore core = GpuAllocators.CreateDevice(fixture.Instance, adapter, withoutBudget: false);
+            VulkanCallGate gate = new();
+            Result<VmaHandle> vma = VmaAllocatorFactory.Create(core, gate);
+            try
+            {
+                Assert.True(vma.IsSuccess, $"{adapter.Candidate.Name}: {vma}");
+                GpuResourceFixture.Gpu gpu = new(adapter.Candidate.Name, core, vma.Value, gate);
+                Assert.Equal(1, CreateAndDestroy(gpu, new ViewFactory(core, gate), texture, ViewFactoryScriptedTests.View(TextureViewDimension.Texture2D, "own device")));
+            }
+            finally
+            {
+                if (vma.IsSuccess)
+                {
+                    vma.Value.Destroy();
+                }
+
+                core.Dispose();
+            }
+        }
+
+        Assert.Equal((errors, warnings), (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings));
     }
 
     // Creates a texture and a view of it, checks the view is live and real, then destroys both.

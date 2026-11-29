@@ -15,7 +15,7 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Resources;
 public sealed class ViewSamplerScriptedTests
 {
     /// <summary>The factories the rows run on, by the name the string <c>Of</c> takes.</summary>
-    internal static readonly string[] Kinds = ["view"];
+    internal static readonly string[] Kinds = ["view", "sampler"];
 
     // A factory, a native result, the kind section 6 gives it, and whether the gate is marked lost.
     public static TheoryData<string, VkResult, ErrorKind, bool> Failures => Each<VkResult, ErrorKind, bool>(
@@ -101,7 +101,10 @@ public sealed class ViewSamplerScriptedTests
 
     public static TheoryData<string> EachKind => [.. Kinds];
 
-    /// <summary>A factory over the seam: <c>"view"</c>, of <see cref="ViewFactoryScriptedTests.Texture"/>.</summary>
+    /// <summary>
+    /// A factory over the seam: <c>"view"</c>, of <see cref="ViewFactoryScriptedTests.Texture"/>, or <c>"sampler"</c>,
+    /// on a device with anisotropy up to 16 and no portability subset.
+    /// </summary>
     internal static Kind Of(string kind, RecordingViews native, VulkanCallGate? gate = null, int maxSlots = HandleAllocator.MaxSlotLimit, bool naming = true)
     {
         gate ??= new VulkanCallGate();
@@ -109,6 +112,7 @@ public sealed class ViewSamplerScriptedTests
         return kind switch
         {
             "view" => Of(new ViewFactory(native, names, gate, new ObjectTable<ViewFactory.Entry>(maxSlots)), ViewFactoryScriptedTests.Texture),
+            "sampler" => Of(new SamplerFactory(native, names, gate, PortabilityRestrictions.None, SamplerMappingTests.Capabilities(true, 16), new ObjectTable<SamplerFactory.Entry>(maxSlots))),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not one of Kinds."),
         };
     }
@@ -116,6 +120,10 @@ public sealed class ViewSamplerScriptedTests
     /// <summary>A view factory's rows, its views 2D views of <paramref name="texture"/>.</summary>
     internal static Kind Of(ViewFactory views, TextureFactory.Entry texture) =>
         new(name => views.Create(ViewFactoryScriptedTests.View(TextureViewDimension.Texture2D, name), texture), views.Destroy, () => views.Table.Count, VkObjectType.ImageView, VulkanCall.CreateImageView, "vkCreateImageView failed");
+
+    /// <summary>A sampler factory's rows, its samplers default ones.</summary>
+    internal static Kind Of(SamplerFactory samplers) =>
+        new(name => samplers.Create(new SamplerDescription { DebugName = name }), samplers.Destroy, () => samplers.Table.Count, VkObjectType.Sampler, VulkanCall.CreateSampler, "vkCreateSampler failed");
 
     private static TheoryData<string, T1, T2, T3> Each<T1, T2, T3>(params (T1, T2, T3)[] rows)
     {

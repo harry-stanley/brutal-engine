@@ -10,8 +10,8 @@ using Xunit;
 namespace BrutalEngine.Graphics.Vulkan.Tests.Resources;
 
 /// <summary>
-/// Injected creation failures through the fault injector (<c>vkCreateImageView</c>), on real devices of one shared
-/// validated instance (<see cref="GpuResourceFixture"/>) and over a scripted seam, which pins how many native
+/// Injected <c>vkCreateImageView</c> and <c>vkCreateSampler</c> failures through the fault injector, on real devices of
+/// one shared validated instance (<see cref="GpuResourceFixture"/>) and over a scripted seam, which pins how many native
 /// calls ran whatever adapters the host has.
 /// </summary>
 public sealed class ResourceFaultTests(GpuResourceFixture fixture) : IClassFixture<GpuResourceFixture>
@@ -24,6 +24,10 @@ public sealed class ResourceFaultTests(GpuResourceFixture fixture) : IClassFixtu
     [InlineData("view", VkResult.ErrorOutOfHostMemory, ErrorKind.OutOfMemory, false)]
     [InlineData("view", VkResult.ErrorDeviceLost, ErrorKind.Unavailable, true)]
     [InlineData("view", VkResult.ErrorInitializationFailed, ErrorKind.Native, false)]
+    [InlineData("sampler", VkResult.ErrorOutOfDeviceMemory, ErrorKind.OutOfMemory, false)]
+    [InlineData("sampler", VkResult.ErrorOutOfHostMemory, ErrorKind.OutOfMemory, false)]
+    [InlineData("sampler", VkResult.ErrorDeviceLost, ErrorKind.Unavailable, true)]
+    [InlineData("sampler", VkResult.ErrorUnknown, ErrorKind.Native, false)]
     public void CreateViewOrSampler_Injected_MapsKind(string factory, VkResult code, ErrorKind kind, bool lost)
     {
         (long errors, long warnings) = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
@@ -53,6 +57,8 @@ public sealed class ResourceFaultTests(GpuResourceFixture fixture) : IClassFixtu
     [Theory]
     [InlineData("view", 1)]
     [InlineData("view", 2)]
+    [InlineData("sampler", 1)]
+    [InlineData("sampler", 2)]
     public void CreateViewOrSampler_InjectedOccurrence_SkipsOnlyThatCall(string kind, int occurrence)
     {
         VulkanCallGate gate = new();
@@ -74,7 +80,7 @@ public sealed class ResourceFaultTests(GpuResourceFixture fixture) : IClassFixtu
         Assert.Equal(occurrence, native.CreateCalls);
     }
 
-    // The real constructor reaches the device, so a disposed one throws.
+    // The real constructors reach the device, so a disposed one throws.
     [Fact]
     [Trait("Category", "Gpu")]
     public void Constructors_DisposedDevice_Throw()
@@ -83,12 +89,14 @@ public sealed class ResourceFaultTests(GpuResourceFixture fixture) : IClassFixtu
         core.Dispose();
 
         Assert.Throws<ObjectDisposedException>(() => new ViewFactory(core, new VulkanCallGate()));
+        Assert.Throws<ObjectDisposedException>(() => new SamplerFactory(core, new VulkanCallGate()));
     }
 
     // A factory of a real device, through its public constructor: views are 2D views of the texture.
     private static ViewSamplerScriptedTests.Kind Real(string kind, GpuResourceFixture.Gpu gpu, VulkanCallGate gate, TextureFactory.Entry texture) => kind switch
     {
         "view" => ViewSamplerScriptedTests.Of(new ViewFactory(gpu.Core, gate), texture),
+        "sampler" => ViewSamplerScriptedTests.Of(new SamplerFactory(gpu.Core, gate)),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not one of ViewSamplerScriptedTests.Kinds."),
     };
 }
