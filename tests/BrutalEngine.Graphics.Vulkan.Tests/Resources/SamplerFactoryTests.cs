@@ -3,6 +3,8 @@ using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Resources;
+using BrutalEngine.Graphics.Vulkan.Tests.Devices;
+using BrutalEngine.Graphics.Vulkan.Tests.Memory;
 using Xunit;
 using static BrutalEngine.Graphics.Vulkan.Tests.Resources.SamplerMappingTests;
 
@@ -61,6 +63,30 @@ public sealed class SamplerFactoryTests(GpuResourceFixture fixture) : IClassFixt
             foreach (CompareFunction compare in Enum.GetValues<CompareFunction>())
             {
                 CreateAndDestroy(gpu, factory, _comparison with { Compare = compare });
+            }
+        }
+
+        Assert.Equal((errors, warnings), (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings));
+    }
+
+    // On its own device per adapter, so the layer's report of objects still alive at vkDestroyDevice reaches the
+    // counts: a sampler created and destroyed through the real calls leaves nothing behind.
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void Destroy_OwnDevice_LeavesNothingAtDeviceDestroy()
+    {
+        (long errors, long warnings) = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
+        foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(fixture.Instance))
+        {
+            VulkanDeviceCore core = GpuAllocators.CreateDevice(fixture.Instance, adapter, withoutBudget: false);
+            try
+            {
+                SamplerFactory factory = new(core, new VulkanCallGate());
+                Assert.True(factory.Destroy(factory.Create(_comparison).Value), adapter.Candidate.Name);
+            }
+            finally
+            {
+                core.Dispose();
             }
         }
 
