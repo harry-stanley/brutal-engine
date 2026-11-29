@@ -99,18 +99,22 @@ internal sealed unsafe class FrameSlots : IDisposable
 
     /// <summary>Waits, bounded, until the work last submitted from a slot has completed (<c>WaitForFrame</c>).</summary>
     /// <param name="slot">The slot.</param>
-    /// <param name="timeout"><c>GpuTimeout</c> in nanoseconds, as BRUTAL's <c>nint</c> for <c>uint64_t</c> (section 13, rule 7).</param>
+    /// <param name="timeout"><c>GpuTimeout</c> in nanoseconds, as BRUTAL's <c>nint</c> for <c>uint64_t</c> (section 13, rule 7); not negative.</param>
     /// <returns>
     /// Success at once, without a driver call, for a slot with no successful submit since its fence was last reset;
     /// otherwise <c>vkWaitForFences</c>' result: success once the fence signalled, or <see cref="VkCheck.Error"/>'s
     /// failure (<c>VK_TIMEOUT</c> is <see cref="ErrorKind.Timeout"/>, <c>VK_ERROR_DEVICE_LOST</c> <see cref="ErrorKind.Unavailable"/>).
     /// </returns>
     /// <exception cref="ObjectDisposedException">The slots or the device are disposed.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="slot"/> is outside 0 to <see cref="Count"/> minus 1.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="slot"/> is outside 0 to <see cref="Count"/> minus 1, or <paramref name="timeout"/> is negative (the
+    /// driver would read it as a <c>uint64_t</c> of 2^63 or more, which never runs out).
+    /// </exception>
     /// <remarks>Blocks for at most <paramref name="timeout"/>. Allocates no managed memory.</remarks>
     public Result Wait(int slot, nint timeout)
     {
         FrameSlot frame = Slot(slot);
+        ArgumentOutOfRangeException.ThrowIfNegative(timeout);
         if (!frame.Submitted)
         {
             return Result.Success;

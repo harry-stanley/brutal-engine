@@ -350,6 +350,24 @@ public sealed unsafe partial class FrameSlotTests(GpuResourceFixture fixture) : 
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Wait_NegativeTimeout_Throws(bool submitted)
+    {
+        (FrameSlots slots, VulkanFaultInjector faults, _) = CreateFaulted(fixture.Gpus[0], 2);
+        if (submitted)
+        {
+            Frame(slots, 1, [], []);
+        }
+
+        faults.FailNth(VulkanCall.WaitForFences, 1, VkResult.Timeout);
+        Assert.Equal("timeout", Assert.Throws<ArgumentOutOfRangeException>(() => slots.Wait(1, -1)).ParamName);
+        Assert.True(faults.TryTake(VulkanCall.WaitForFences, out _), "a negative timeout reached the driver");
+        AssertSuccess(slots.Wait(1, _timeout));
+        slots.Dispose();
+    }
+
     [Fact]
     public void Frames_DoNotAllocate()
     {
