@@ -15,7 +15,9 @@ namespace BrutalEngine.Graphics.Vulkan.Descriptors;
 /// <see cref="Allocate"/> tries the newest pool only. <c>VK_ERROR_OUT_OF_POOL_MEMORY</c> or <c>VK_ERROR_FRAGMENTED_POOL</c>
 /// adds a pool to the chain and retries once in it; the chain's first allocation adds the first pool the same way.
 /// Either code on the retry is <see cref="ErrorKind.OutOfMemory"/>, returned by the pools themselves (<see cref="Failure"/>),
-/// because the gate maps only the first code that way. Every other result goes through the device's gate: out of host or
+/// because the gate maps only the first code that way. So is either code from a newest pool that holds no live set (none
+/// allocated since its creation, or every one freed): a set that doesn't fit an empty pool can never fit, so the chain
+/// doesn't grow for it, and retrying such a set creates at most the one pool its first call made. Every other result goes through the device's gate: out of host or
 /// device memory is <see cref="ErrorKind.OutOfMemory"/>, a lost device <see cref="ErrorKind.Unavailable"/> (and marked on
 /// the gate), anything else <see cref="ErrorKind.Native"/>, each with the code. An injected fault replaces a call, so
 /// nothing is created or allocated behind it. A driver may also allocate past a pool's sizes (lavapipe does, and the RTX
@@ -41,6 +43,7 @@ internal sealed unsafe class PersistentPools : IDisposable
     private readonly VulkanCallGate _gate;
     private readonly Sizes _sizes;
     private VkDescriptorPool[] _pools = [];
+    private int[] _live = [];
     private int _count;
     private bool _disposed;
 
@@ -84,10 +87,12 @@ internal sealed unsafe class PersistentPools : IDisposable
             result = AllocateSet(_native, _gate, _pools[_count - 1], layout, out set);
             if (result == VkResult.Success)
             {
+                _live[_count - 1]++;
                 return new PooledSet(_pools[_count - 1], set);
             }
 
-            if (!IsExhausted(result))
+            // A pool with no live set that can't fit it is as empty as a new one, so another pool wouldn't fit it either.
+            if (!IsExhausted(result) || _live[_count - 1] == 0)
             {
                 return Failure(_gate, result);
             }
@@ -102,11 +107,18 @@ internal sealed unsafe class PersistentPools : IDisposable
         if (_count == _pools.Length)
         {
             Array.Resize(ref _pools, Math.Max(4, _count * 2));
+            Array.Resize(ref _live, _pools.Length);
         }
 
         _pools[_count++] = created.Value;
         result = AllocateSet(_native, _gate, created.Value, layout, out set);
-        return result == VkResult.Success ? new PooledSet(created.Value, set) : Failure(_gate, result);
+        if (result != VkResult.Success)
+        {
+            return Failure(_gate, result);
+        }
+
+        _live[_count - 1]++;
+        return new PooledSet(created.Value, set);
     }
 
     /// <summary>Returns a set to its pool (<c>vkFreeDescriptorSets</c>).</summary>
@@ -131,7 +143,9 @@ internal sealed unsafe class PersistentPools : IDisposable
         // Sound: the handle is a stack local that outlives the call.
         VkDescriptorSet handle = set.Set;
         VkResult result = _gate.TryTakeFault(VulkanCall.FreeDescriptorSets, out VkResult injected) ? injected : _native.FreeSets(set.Pool, 1, &handle);
-        return _gate.Check(result, VulkanCall.FreeDescriptorSets);
+        Result freed = _gate.Check(result, VulkanCall.FreeDescriptorSets);
+        _live[index] -= freed.IsSuccess ? 1 : 0;
+        return freed;
     }
 
     /// <summary>Destroys every pool, newest first, and with them every set still allocated; once.</summary>

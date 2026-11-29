@@ -144,6 +144,47 @@ public sealed class PersistentPoolsTests(GpuResourceFixture fixture) : IClassFix
         }
     }
 
+    // A set no pool can hold: on an empty chain, on a chain whose newest pool has a live set, and on one whose only set
+    // was freed. The first call makes at most one pool, every later call none, and a set that fits still allocates.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Allocate_SetThatNeverFits_IsOutOfMemoryWithoutGrowth(int chain)
+    {
+        RecordingPools native = new();
+        using PersistentPools pools = new(native, new VulkanCallGate(), Small);
+        if (chain > 0)
+        {
+            PooledSet first = AssertAllocated(pools.Allocate(_layout));
+            Assert.True(chain == 1 || pools.Free(first).IsSuccess);
+        }
+
+        native.Calls.Clear();
+        EngineError never = new(ErrorKind.OutOfMemory, PersistentPools.Exhausted, (int)VkResult.ErrorOutOfPoolMemory);
+        for (int i = chain == 1 ? 3 : 2; i > 0; i--)
+        {
+            native.AllocateResults.Enqueue(VkResult.ErrorOutOfPoolMemory);
+        }
+
+        Assert.Equal(never, pools.Allocate(_layout).Error);
+        int poolsAfterFirst = pools.PoolCount;
+        Assert.Equal(never, pools.Allocate(_layout).Error);
+        PooledSet fits = AssertAllocated(pools.Allocate(_layout));
+
+        // The newest pool after the first call is where every later attempt runs.
+        nint p1 = RecordingPools.FirstHandle, p2 = p1 + 2;
+        (string, nint)[] expected = chain switch
+        {
+            0 => [("create", p1), ("allocate", p1), ("allocate", p1), ("allocate", p1)],
+            1 => [("allocate", p1), ("create", p2), ("allocate", p2), ("allocate", p2), ("allocate", p2)],
+            _ => [("allocate", p1), ("allocate", p1), ("allocate", p1)],
+        };
+        Assert.Equal(expected, native.Calls);
+        Assert.Equal((chain == 1 ? 2 : 1, poolsAfterFirst), (pools.PoolCount, pools.PoolCount));
+        Assert.Equal(expected[^1].Item2, fits.Pool.VkHandle);
+    }
+
     [Fact]
     public void Allocate_FirstCall_CreatesOnePoolOfTheDocumentedSize()
     {
@@ -192,10 +233,11 @@ public sealed class PersistentPoolsTests(GpuResourceFixture fixture) : IClassFix
     {
         RecordingPools native = new();
         PersistentPools pools = new(native, new VulkanCallGate(), Small);
-        for (int i = 0; i < 6; i++)
+        _ = AssertAllocated(pools.Allocate(_layout));
+        for (int i = 1; i < 6; i++)
         {
             native.AllocateResults.Enqueue(VkResult.ErrorOutOfPoolMemory);
-            _ = pools.Allocate(_layout);
+            _ = AssertAllocated(pools.Allocate(_layout));
         }
 
         Assert.Equal(6, pools.PoolCount);
@@ -390,10 +432,11 @@ public sealed class PersistentPoolsTests(GpuResourceFixture fixture) : IClassFix
         RecordingPools native = new();
         VulkanCallGate gate = new();
         PersistentPools pools = new(native, gate, Small);
-        for (int i = 0; i < 3; i++)
+        _ = AssertAllocated(pools.Allocate(_layout));
+        for (int i = 1; i < 3; i++)
         {
             native.AllocateResults.Enqueue(VkResult.ErrorOutOfPoolMemory);
-            _ = pools.Allocate(_layout);
+            _ = AssertAllocated(pools.Allocate(_layout));
         }
 
         List<nint> created = [.. native.Calls.Where(c => c.Call == "create").Select(c => c.Pool)];
