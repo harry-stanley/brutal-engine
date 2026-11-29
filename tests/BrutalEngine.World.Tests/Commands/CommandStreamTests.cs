@@ -97,19 +97,26 @@ public sealed unsafe class CommandStreamTests
     [Fact]
     public void Reserve_AllocationFails_LeavesTheStreamUnchanged()
     {
-        FailingAllocator failing = new(new HeapAllocator());
-        using CommandStream stream = new(failing, 8);
-        Fill(stream, 8, 0x66);
-        failing.FailNext = true;
+        // Tracked underneath, so a failure path that frees the old block early or leaks it fails the leak check.
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (CommandStream stream = new(failing, 8))
+        {
+            Fill(stream, 8, 0x66);
+            failing.FailNext = true;
 
-        _ = Assert.ThrowsAny<OutOfMemoryException>(() => stream.Reserve(8));
+            _ = Assert.ThrowsAny<OutOfMemoryException>(() => stream.Reserve(8));
 
-        Assert.Equal(8, stream.Length);
-        Assert.Equal(8, stream.Capacity);
-        AssertBytes(stream, 0, 8, 0x66);
-        Fill(stream, 8, 0x77);
-        AssertBytes(stream, 0, 8, 0x66);
-        AssertBytes(stream, 8, 8, 0x77);
+            Assert.Equal(8, stream.Length);
+            Assert.Equal(8, stream.Capacity);
+            Assert.Equal(1, tracking.LiveAllocationCount);
+            AssertBytes(stream, 0, 8, 0x66);
+            Fill(stream, 8, 0x77);
+            AssertBytes(stream, 0, 8, 0x66);
+            AssertBytes(stream, 8, 8, 0x77);
+        }
+
+        tracking.ThrowIfLeaks();
     }
 
     [Fact]
