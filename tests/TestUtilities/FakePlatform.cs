@@ -34,7 +34,9 @@ namespace BrutalEngine.TestUtilities;
 /// <b>Threads and disposal</b> follow <see cref="IPlatform"/>: the thread that creates the platform is its main thread,
 /// every member except the five immutable ones throws <see cref="WrongThreadException"/> on any other thread, and every
 /// member except <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the platform is disposed. The
-/// test-only members (<see cref="Enqueue"/>, the scripts and the recorded calls) are main thread only too.
+/// thread is checked first, as the real backend does: on another thread a disposed platform still throws
+/// <see cref="WrongThreadException"/>, <see cref="Dispose"/> included. The test-only members (<see cref="Enqueue"/>, the
+/// scripts and the recorded calls) are main thread only too.
 /// </para>
 /// </remarks>
 public sealed class FakePlatform : IPlatform

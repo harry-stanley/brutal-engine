@@ -11,7 +11,7 @@ using Xunit;
 
 namespace BrutalEngine.TestUtilities.Tests;
 
-/// <summary>The fake platform: events, time, directories, displays and recorded calls.</summary>
+/// <summary>The fake platform: events, time, directories, displays, recorded calls, scripts, threads and disposal.</summary>
 public sealed class FakePlatformTests : IDisposable
 {
     private static WindowId Window => new(3);
@@ -579,6 +579,22 @@ public sealed class FakePlatformTests : IDisposable
         Assert.Equal(Environment.CurrentManagedThreadId, exception.ExpectedThreadId);
     }
 
+    public static TheoryData<string> MainThreadMembersAndDispose() =>
+        [.. MainThreadMembers().Select(row => (string)row.Data).Append("Dispose")];
+
+    [Theory]
+    [MemberData(nameof(MainThreadMembersAndDispose))]
+    public void OtherThread_Disposed_ThrowsWrongThread(string member)
+    {
+        FakePlatform platform = Create();
+        platform.Dispose();
+
+        Exception? caught = OnOtherThread(() => Call(platform, member));
+
+        WrongThreadException exception = Assert.IsType<WrongThreadException>(caught);
+        Assert.Equal(member.Replace(".set", string.Empty, StringComparison.Ordinal), exception.ApiName);
+    }
+
     [Fact]
     public void OtherThread_Dispose_ThrowsAndKeepsPlatform()
     {
@@ -640,6 +656,7 @@ public sealed class FakePlatformTests : IDisposable
             "MessageBoxes" => () => _ = platform.MessageBoxes,
             "FailNextGetUserDataDirectory" => () => platform.FailNextGetUserDataDirectory(new EngineError(ErrorKind.Io, "x")),
             "FailNextShowMessageBox" => () => platform.FailNextShowMessageBox(new EngineError(ErrorKind.Native, "x")),
+            "Dispose" => platform.Dispose,
             _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Unknown member."),
         };
         call();
