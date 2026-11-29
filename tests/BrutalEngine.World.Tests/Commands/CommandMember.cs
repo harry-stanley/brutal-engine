@@ -8,7 +8,13 @@ public enum CommandMember
     CommandCount,
     ByteCount,
     Spawn0,
+    Spawn1,
+    Spawn2,
+    Spawn3,
+    Spawn4,
     Despawn,
+    Set,
+    Remove,
     Clear,
     Dispose,
 }

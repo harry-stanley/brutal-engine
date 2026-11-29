@@ -51,12 +51,22 @@ public sealed partial class CommandBufferTests
         tracking.ThrowIfLeaks();
     }
 
-    /// <summary>Records one command of every kind: a spawn and two despawns. Returns a checksum over the reserved entities.</summary>
+    /// <summary>
+    /// Records one command of every kind: each spawn arity (with data components and a tag), a despawn, a set of a data
+    /// component and of a tag, and a removal. Returns a checksum over the reserved entities.
+    /// </summary>
     private static long RecordEveryKind(CommandBuffer buffer, Entity target)
     {
-        Entity last = buffer.Spawn();
-        buffer.Despawn(target);
+        long checksum = buffer.Spawn().Index;
+        checksum += buffer.Spawn(new Position(1, 2)).Index;
+        checksum += buffer.Spawn(new Position(1, 2), new Health(3)).Index;
+        checksum += buffer.Spawn(new Position(1, 2), new Health(3), default(Marker)).Index;
+        Entity last = buffer.Spawn(new Position(1, 2), new Health(3), default(Marker), new Payload(4));
+        checksum += last.Index + last.Generation;
+        buffer.Set(target, new Payload(5));
+        buffer.Set(target, default(Marker));
+        buffer.Remove<Payload>(target);
         buffer.Despawn(last);
-        return last.Index + last.Generation;
+        return checksum;
     }
 }

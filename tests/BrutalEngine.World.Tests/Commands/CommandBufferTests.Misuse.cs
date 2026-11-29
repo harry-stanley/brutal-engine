@@ -16,7 +16,13 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.CommandCount)]
     [InlineData(CommandMember.ByteCount)]
     [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Spawn1)]
+    [InlineData(CommandMember.Spawn2)]
+    [InlineData(CommandMember.Spawn3)]
+    [InlineData(CommandMember.Spawn4)]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     [InlineData(CommandMember.Clear)]
     [InlineData(CommandMember.Dispose)]
     public void OtherThread_Throws(CommandMember member)
@@ -51,7 +57,10 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.CommandCount)]
     [InlineData(CommandMember.ByteCount)]
     [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Spawn2)]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     [InlineData(CommandMember.Clear)]
     [InlineData(CommandMember.Dispose)]
     public void OtherThread_DisposedBufferAndWorld_ThrowsWrongThreadFirst(CommandMember member)
@@ -87,7 +96,13 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.CommandCount)]
     [InlineData(CommandMember.ByteCount)]
     [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Spawn1)]
+    [InlineData(CommandMember.Spawn2)]
+    [InlineData(CommandMember.Spawn3)]
+    [InlineData(CommandMember.Spawn4)]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     [InlineData(CommandMember.Clear)]
     public void DisposedBuffer_Throws(CommandMember member)
     {
@@ -111,6 +126,8 @@ public sealed partial class CommandBufferTests
 
     [Theory]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     public void DisposedBuffer_NullTarget_ThrowsDisposedFirst(CommandMember member)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
@@ -126,11 +143,42 @@ public sealed partial class CommandBufferTests
     }
 
     [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void DisposedBuffer_SameTypeTwice_ThrowsDisposedFirst(int arity)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            CommandBuffer buffer = new(world);
+            buffer.Dispose();
+            Position p = new(1, 2);
+            Action spawn = arity switch
+            {
+                2 => () => buffer.Spawn(p, p),
+                3 => () => buffer.Spawn(p, p, p),
+                _ => () => buffer.Spawn(p, p, p, p),
+            };
+
+            _ = Assert.Throws<ObjectDisposedException>(spawn);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
     [InlineData(CommandMember.World)]
     [InlineData(CommandMember.CommandCount)]
     [InlineData(CommandMember.ByteCount)]
     [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Spawn1)]
+    [InlineData(CommandMember.Spawn2)]
+    [InlineData(CommandMember.Spawn3)]
+    [InlineData(CommandMember.Spawn4)]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     [InlineData(CommandMember.Clear)]
     [InlineData(CommandMember.Dispose)]
     public void DisposedBufferAndWorld_NamesTheBufferFirst(CommandMember member)
@@ -160,7 +208,13 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.CommandCount)]
     [InlineData(CommandMember.ByteCount)]
     [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Spawn1)]
+    [InlineData(CommandMember.Spawn2)]
+    [InlineData(CommandMember.Spawn3)]
+    [InlineData(CommandMember.Spawn4)]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     [InlineData(CommandMember.Clear)]
     public void DisposedWorld_Throws(CommandMember member)
     {
