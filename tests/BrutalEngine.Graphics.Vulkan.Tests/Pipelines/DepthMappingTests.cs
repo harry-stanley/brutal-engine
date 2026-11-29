@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using Brutal.VulkanApi;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
@@ -19,17 +20,22 @@ public sealed unsafe class DepthMappingTests
 
     // VK_COMPARE_OP_NEVER 0, LESS 1, EQUAL 2, LESS_OR_EQUAL 3, GREATER 4, NOT_EQUAL 5, GREATER_OR_EQUAL 6, ALWAYS 7; each
     // with depth writes on and off.
+    public static TheoryData<CompareFunction, int, bool> Rows => new()
+    {
+        { CompareFunction.Never, 0, true },
+        { CompareFunction.Less, 1, false },
+        { CompareFunction.Equal, 2, true },
+        { CompareFunction.LessOrEqual, 3, false },
+        { CompareFunction.LessOrEqual, 3, true },
+        { CompareFunction.Greater, 4, true },
+        { CompareFunction.NotEqual, 5, false },
+        { CompareFunction.GreaterOrEqual, 6, true },
+        { CompareFunction.Always, 7, false },
+        { CompareFunction.Never, 0, false },
+    };
+
     [Theory]
-    [InlineData(CompareFunction.Never, 0, true)]
-    [InlineData(CompareFunction.Less, 1, false)]
-    [InlineData(CompareFunction.Equal, 2, true)]
-    [InlineData(CompareFunction.LessOrEqual, 3, false)]
-    [InlineData(CompareFunction.LessOrEqual, 3, true)]
-    [InlineData(CompareFunction.Greater, 4, true)]
-    [InlineData(CompareFunction.NotEqual, 5, false)]
-    [InlineData(CompareFunction.GreaterOrEqual, 6, true)]
-    [InlineData(CompareFunction.Always, 7, false)]
-    [InlineData(CompareFunction.Never, 0, false)]
+    [MemberData(nameof(Rows))]
     public void Map_CompareAndDepthState(CompareFunction compare, int expectedOp, bool write)
     {
         DepthState depth = new(TextureFormat.Depth32Float, write, compare);
@@ -51,11 +57,12 @@ public sealed unsafe class DepthMappingTests
         Assert.Equal(1f, info.MaxDepthBounds);
     }
 
-    // The table above lists every member once, so every defined value is accepted.
+    // The table above lists every member, in declaration order (two of them twice, for both write settings), so every
+    // defined value is accepted.
     [Fact]
     public void Map_CompareAndDepthState_CoversEveryMember()
     {
-        Assert.Equal(8, Enum.GetValues<CompareFunction>().Length);
+        Assert.Equal(Enum.GetValues<CompareFunction>(), Rows.Select(row => row.Data.Item1).Distinct());
     }
 
     // The depth format goes into the pipeline's rendering info, not into this state: both depth formats give the same
