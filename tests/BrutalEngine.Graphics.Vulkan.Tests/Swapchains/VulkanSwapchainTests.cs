@@ -427,8 +427,8 @@ public sealed unsafe class VulkanSwapchainTests(VulkanSwapchainTests.SurfaceFixt
 
     /// <summary>
     /// One validated instance, hidden window and raw surface for the swapchain classes (<see cref="SharedRawSurface"/>),
-    /// so they create one instance rather than one per test: on the NVIDIA host every instance's driver scan uses up more
-    /// of the process's static TLS, and once it runs out the NVIDIA driver no longer loads (#434). Tests of a collection
+    /// so they create one instance rather than one per test: without <see cref="DriverResidency"/>, every instance's
+    /// driver load on the NVIDIA host would use up more of the process's static TLS (#434). Tests of a collection
     /// run one at a time, so sharing is safe; each test checks only the validation messages logged while it ran. The cost:
     /// the validation layer stops repeating a message after 10 reports per instance (its duplicate-message limit; the
     /// instance is made without layer settings, so the limit stays), so once a regression has been reported ten times,
@@ -447,10 +447,9 @@ public sealed unsafe class VulkanSwapchainTests(VulkanSwapchainTests.SurfaceFixt
             {
                 Raw = new RawSurface(category);
 
-                // Instance creation is where the loader probes drivers. The only errors allowed here are the two of the
-                // NVIDIA host's static-TLS failure (#434), which mean the RTX isn't enumerated; the tests then run on the
-                // others.
-                string[] errors = [.. Sink.Entries.Where(e => e.Level == LogLevel.Error && !IsLoaderTlsFailure(e.Message)).Select(e => e.Message)];
+                // Instance creation is where the loader probes drivers; DriverResidency keeps them loaded, so every driver
+                // loads and no error is allowed here.
+                string[] errors = [.. Sink.Entries.Where(e => e.Level == LogLevel.Error).Select(e => e.Message)];
                 Assert.True(errors.Length == 0, string.Join('\n', errors));
             }
             catch
@@ -470,12 +469,6 @@ public sealed unsafe class VulkanSwapchainTests(VulkanSwapchainTests.SurfaceFixt
             Raw.Dispose();
             _logger.Dispose();
         }
-
-        // Exactly the loader's two messages for a NVIDIA driver library that couldn't be loaded into this process.
-        private static bool IsLoaderTlsFailure(string message) =>
-            message.StartsWith("Vulkan general message Loader Message (0): ", StringComparison.Ordinal)
-            && (message.EndsWith(": cannot allocate memory in static TLS block", StringComparison.Ordinal)
-                || message.Contains("loader_icd_scan: Failed loading library associated with ICD JSON libGLX_nvidia.so.0.", StringComparison.Ordinal));
     }
 
     // One device on a presenting adapter, with the extensions the device table picks, and the plan for the 64x64 test
