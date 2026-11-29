@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using BrutalEngine.Core;
@@ -233,6 +235,7 @@ public sealed class FakePlatformTests : IDisposable
         platform.Dispose();
 
         Assert.False(Directory.Exists(folder));
+        Assert.Throws<ObjectDisposedException>(() => platform.PumpEvents());
     }
 
     public static TheoryData<string> InvalidOptions() =>
@@ -407,16 +410,32 @@ public sealed class FakePlatformTests : IDisposable
         Assert.Empty(platform.CursorCalls);
     }
 
+    [Fact]
+    public void ShowMessageBox_Recorded()
+    {
+        using FakePlatform platform = Create(new FakePlatformOptions { Headless = HeadlessMode.None });
+        MessageBoxRequest error = new(MessageBoxKind.Error, "Crash", "The game stopped.");
+        MessageBoxRequest warning = new(MessageBoxKind.Warning, "Settings", "Reset to defaults.");
+
+        Assert.True(platform.ShowMessageBox(error).IsSuccess);
+        Assert.True(platform.ShowMessageBox(warning).IsSuccess);
+
+        Assert.Equal([error, warning], platform.MessageBoxes);
+        Assert.Equal(
+            (MessageBoxKind.Warning, "Settings", "Reset to defaults."),
+            (platform.MessageBoxes[1].Kind, platform.MessageBoxes[1].Title, platform.MessageBoxes[1].Message));
+    }
+
     [Theory]
     [InlineData(HeadlessMode.Offscreen)]
     [InlineData(HeadlessMode.NoSurface)]
-    public void ShowMessageBox_Headless_Unavailable(HeadlessMode headless)
+    public void ShowMessageBox_Headless_UnavailableAndRecorded(HeadlessMode headless)
     {
         using FakePlatform platform = Create(new FakePlatformOptions { Headless = headless });
+        MessageBoxRequest request = new(MessageBoxKind.Information, "Title", "Message");
 
-        Assert.Equal(
-            ErrorKind.Unavailable,
-            platform.ShowMessageBox(new MessageBoxRequest(MessageBoxKind.Information, "Title", "Message")).Error.Kind);
+        Assert.Equal(ErrorKind.Unavailable, platform.ShowMessageBox(request).Error.Kind);
+        Assert.Same(request, Assert.Single(platform.MessageBoxes));
     }
 
     public static TheoryData<MessageBoxKind> MessageBoxKinds() => [.. Enum.GetValues<MessageBoxKind>()];
@@ -428,15 +447,18 @@ public sealed class FakePlatformTests : IDisposable
         using FakePlatform platform = Create(new FakePlatformOptions { Headless = HeadlessMode.None });
 
         Assert.True(platform.ShowMessageBox(new MessageBoxRequest(kind, "Title", "Message")).IsSuccess);
+        Assert.Equal(kind, Assert.Single(platform.MessageBoxes).Kind);
     }
 
     public static TheoryData<string> InvalidRequests() => ["null", "null title", "null message", "kind -1", "kind 3"];
 
     [Theory]
     [MemberData(nameof(InvalidRequests))]
-    public void ShowMessageBox_InvalidRequest_Throws(string row)
+    public void ShowMessageBox_InvalidRequest_ThrowsAndKeepsScript(string row)
     {
         using FakePlatform platform = Create(new FakePlatformOptions { Headless = HeadlessMode.None });
+        var scripted = EngineError.Native(5, "no message system");
+        platform.FailNextShowMessageBox(scripted);
         MessageBoxRequest valid = new(MessageBoxKind.Error, "Title", "Message");
 
         Exception exception = Assert.ThrowsAny<ArgumentException>(() => platform.ShowMessageBox(row switch
@@ -456,6 +478,192 @@ public sealed class FakePlatformTests : IDisposable
             _ => typeof(ArgumentException),
         };
         Assert.Equal(expected, exception.GetType());
+        Assert.Empty(platform.MessageBoxes);
+        Assert.Equal(scripted, platform.ShowMessageBox(valid).Error);
+    }
+
+    public static TheoryData<string> Scripts() => ["GetUserDataDirectory", "ShowMessageBox"];
+
+    [Theory]
+    [MemberData(nameof(Scripts))]
+    public void FailNext_FailsOnce(string script)
+    {
+        using FakePlatform platform = Create(new FakePlatformOptions { Headless = HeadlessMode.None });
+        EngineError scripted = new(ErrorKind.Io, "disk full", 28);
+        MessageBoxRequest request = new(MessageBoxKind.Error, "Title", "Message");
+        string userData = platform.GetUserDataDirectory().Value;
+
+        Result first;
+        if (script == "GetUserDataDirectory")
+        {
+            platform.FailNextGetUserDataDirectory(scripted);
+            Result<string> failed = platform.GetUserDataDirectory();
+            first = failed.IsSuccess ? Result.Success : failed.Error;
+            Assert.Equal(userData, platform.GetUserDataDirectory().Value);
+            Assert.True(platform.ShowMessageBox(request).IsSuccess);
+        }
+        else
+        {
+            platform.FailNextShowMessageBox(scripted);
+            first = platform.ShowMessageBox(request);
+            Assert.True(platform.ShowMessageBox(request).IsSuccess);
+            Assert.Equal(2, platform.MessageBoxes.Count);
+            Assert.Equal(userData, platform.GetUserDataDirectory().Value);
+        }
+
+        Assert.Equal(scripted, first.Error);
+    }
+
+    [Theory]
+    [MemberData(nameof(Scripts))]
+    public void FailNext_AlreadyPending_Throws(string script)
+    {
+        using FakePlatform platform = Create();
+        Action fail = script == "GetUserDataDirectory"
+            ? () => platform.FailNextGetUserDataDirectory(new EngineError(ErrorKind.Io, "first"))
+            : () => platform.FailNextShowMessageBox(new EngineError(ErrorKind.Native, "first"));
+        fail();
+
+        Assert.Throws<InvalidOperationException>(fail);
+    }
+
+    public static TheoryData<string> Members() =>
+    [
+        "BackendName", "VideoDriver", "Headless", "Clock", "IPlatform.Clock", "BaseDirectory", "GetUserDataDirectory",
+        "CreateWindow", "PumpEvents", "Events", "WaitForEvents", "Displays", "GetFullscreenModes", "GetClipboardText",
+        "SetClipboardText", "SetCursor", "SetCursorVisible", "ShowMessageBox", "Enqueue", "EnqueueText", "PumpAdvance",
+        "PumpAdvance.set", "ClipboardWrites", "CursorCalls", "CursorVisibleCalls", "MessageBoxes",
+        "FailNextGetUserDataDirectory", "FailNextShowMessageBox",
+    ];
+
+    public static TheoryData<string> MainThreadMembers() =>
+        [.. Members().Select(row => (string)row.Data).Where(name => !ImmutableMembers.Contains(name))];
+
+    private static string[] ImmutableMembers =>
+        ["BackendName", "VideoDriver", "Headless", "Clock", "IPlatform.Clock", "BaseDirectory"];
+
+    [Fact]
+    public void Members_EveryPublicMemberHasARow()
+    {
+        IEnumerable<string> declared = typeof(FakePlatform)
+            .GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(member => member is PropertyInfo || member is MethodInfo { IsSpecialName: false })
+            .Select(member => member.Name)
+            .Where(name => name != "Dispose")
+            .Append("IPlatform.Clock")
+            .Append("PumpAdvance.set");
+
+        Assert.Equal(declared.Order(StringComparer.Ordinal), Members().Select(row => (string)row.Data).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(Members))]
+    public void AfterDispose_Throws(string member)
+    {
+        FakePlatform platform = Create();
+        platform.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => Call(platform, member));
+    }
+
+    [Theory]
+    [MemberData(nameof(MainThreadMembers))]
+    public void OtherThread_Throws(string member)
+    {
+        using FakePlatform platform = Create(new FakePlatformOptions { Headless = HeadlessMode.None });
+
+        Exception? caught = OnOtherThread(() => Call(platform, member));
+
+        WrongThreadException exception = Assert.IsType<WrongThreadException>(caught);
+        Assert.Equal(member.Replace(".set", string.Empty, StringComparison.Ordinal), exception.ApiName);
+        Assert.Equal(Environment.CurrentManagedThreadId, exception.ExpectedThreadId);
+    }
+
+    [Fact]
+    public void OtherThread_Dispose_ThrowsAndKeepsPlatform()
+    {
+        FakePlatform platform = Create();
+
+        Exception? caught = OnOtherThread(platform.Dispose);
+
+        Assert.Equal("Dispose", Assert.IsType<WrongThreadException>(caught).ApiName);
+        Assert.True(Directory.Exists(platform.BaseDirectory));
+        platform.Dispose();
+    }
+
+    [Theory]
+    [MemberData(nameof(ImmutableMemberRows))]
+    public void ImmutableMembers_AnyThread(string member)
+    {
+        FakePlatform platform = Create();
+
+        Exception? live = OnOtherThread(() => Call(platform, member));
+        platform.Dispose();
+        Exception? disposed = OnOtherThread(() => Call(platform, member));
+
+        Assert.Null(live);
+        Assert.IsType<ObjectDisposedException>(disposed);
+    }
+
+    public static TheoryData<string> ImmutableMemberRows() => [.. ImmutableMembers];
+
+    private static void Call(FakePlatform platform, string member)
+    {
+        IPlatform contract = platform;
+        Action call = member switch
+        {
+            "BackendName" => () => _ = platform.BackendName,
+            "VideoDriver" => () => _ = platform.VideoDriver,
+            "Headless" => () => _ = platform.Headless,
+            "Clock" => () => _ = platform.Clock,
+            "IPlatform.Clock" => () => _ = contract.Clock,
+            "BaseDirectory" => () => _ = platform.BaseDirectory,
+            "GetUserDataDirectory" => () => _ = platform.GetUserDataDirectory(),
+            "CreateWindow" => () => _ = platform.CreateWindow(new WindowOptions()),
+            "PumpEvents" => () => _ = platform.PumpEvents(),
+            "Events" => () => _ = platform.Events,
+            "WaitForEvents" => () => _ = platform.WaitForEvents(TimeSpan.Zero),
+            "Displays" => () => _ = platform.Displays,
+            "GetFullscreenModes" => () => _ = platform.GetFullscreenModes(new DisplayId(1)),
+            "GetClipboardText" => () => _ = platform.GetClipboardText(),
+            "SetClipboardText" => () => _ = platform.SetClipboardText("text"),
+            "SetCursor" => () => _ = platform.SetCursor(SystemCursor.Text),
+            "SetCursorVisible" => () => _ = platform.SetCursorVisible(false),
+            "ShowMessageBox" => () => _ = platform.ShowMessageBox(new MessageBoxRequest(MessageBoxKind.Error, "Title", "Message")),
+            "Enqueue" => () => platform.Enqueue(Key(1)),
+            "EnqueueText" => () => platform.EnqueueText(Window, 1, "a"u8),
+            "PumpAdvance" => () => _ = platform.PumpAdvance,
+            "PumpAdvance.set" => () => platform.PumpAdvance = TimeSpan.FromMilliseconds(1),
+            "ClipboardWrites" => () => _ = platform.ClipboardWrites,
+            "CursorCalls" => () => _ = platform.CursorCalls,
+            "CursorVisibleCalls" => () => _ = platform.CursorVisibleCalls,
+            "MessageBoxes" => () => _ = platform.MessageBoxes,
+            "FailNextGetUserDataDirectory" => () => platform.FailNextGetUserDataDirectory(new EngineError(ErrorKind.Io, "x")),
+            "FailNextShowMessageBox" => () => platform.FailNextShowMessageBox(new EngineError(ErrorKind.Native, "x")),
+            _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Unknown member."),
+        };
+        call();
+    }
+
+    // Runs the action on a new thread and returns what it threw. The exception is caught inside the worker, so a failure
+    // never escapes the thread, and the join is bounded so a hang fails the test instead of the run.
+    private static Exception? OnOtherThread(Action action)
+    {
+        Exception? caught = null;
+        Thread worker = new(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception exception)
+            {
+                caught = exception;
+            }
+        });
+        worker.Start();
+        Assert.True(worker.Join(TimeSpan.FromSeconds(30)), "The worker thread didn't finish.");
+        return caught;
     }
 
     private static PlatformEvent Key(long timestamp) => PlatformEvent.CreateKey(
