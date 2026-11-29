@@ -142,8 +142,11 @@ public sealed partial class CommandBufferTests
         tracking.ThrowIfLeaks();
     }
 
-    [Fact]
-    public void DisposedBuffer_SameTypeTwice_ThrowsDisposedFirst()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void DisposedBuffer_SameTypeTwice_ThrowsDisposedFirst(int arity)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
         using (world)
@@ -151,8 +154,14 @@ public sealed partial class CommandBufferTests
             CommandBuffer buffer = new(world);
             buffer.Dispose();
             Position p = new(1, 2);
+            Action spawn = arity switch
+            {
+                2 => () => buffer.Spawn(p, p),
+                3 => () => buffer.Spawn(p, p, p),
+                _ => () => buffer.Spawn(p, p, p, p),
+            };
 
-            _ = Assert.Throws<ObjectDisposedException>(() => buffer.Spawn(p, p));
+            _ = Assert.Throws<ObjectDisposedException>(spawn);
         }
 
         tracking.ThrowIfLeaks();
@@ -163,7 +172,13 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.CommandCount)]
     [InlineData(CommandMember.ByteCount)]
     [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Spawn1)]
+    [InlineData(CommandMember.Spawn2)]
+    [InlineData(CommandMember.Spawn3)]
+    [InlineData(CommandMember.Spawn4)]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     [InlineData(CommandMember.Clear)]
     [InlineData(CommandMember.Dispose)]
     public void DisposedBufferAndWorld_NamesTheBufferFirst(CommandMember member)

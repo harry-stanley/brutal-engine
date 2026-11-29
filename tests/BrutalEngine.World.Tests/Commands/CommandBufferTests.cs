@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.World.Commands;
@@ -275,6 +276,51 @@ public sealed partial class CommandBufferTests
         tracking.ThrowIfLeaks();
     }
 
+    [Theory]
+    [InlineData(CommandMember.Spawn1)]
+    [InlineData(CommandMember.Spawn2)]
+    [InlineData(CommandMember.Spawn3)]
+    [InlineData(CommandMember.Spawn4)]
+    public unsafe void Spawn_WritesEveryEntryInArgumentOrder(CommandMember member)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            StructuralRegister(world);
+            using CommandBuffer buffer = new(world);
+
+            Entity reserved = CommandTestSupport.Invoke(buffer, world, member, Entity.Null);
+
+            // The expected record, built field by field in a zeroed buffer: the values Invoke passes, with their ids.
+            int arity = member - CommandMember.Spawn0;
+            (int Id, byte[] Value)[] entries =
+                [(0, CommandTestSupport.BytesOf(new Position(1, 2))), (1, CommandTestSupport.BytesOf(new Health(3))), (3, []), (2, CommandTestSupport.BytesOf(new Payload(4)))];
+            int payload = 0;
+            for (int i = 0; i < arity; i++)
+            {
+                payload += CommandComponent.Size + CommandRecord.Align(entries[i].Value.Length);
+            }
+
+            byte[] expected = new byte[CommandRecord.Size + payload];
+            expected[0] = (byte)CommandOp.Spawn;
+            MemoryMarshal.Write(expected.AsSpan(2), (ushort)arity);
+            MemoryMarshal.Write(expected.AsSpan(4), payload);
+            MemoryMarshal.Write(expected.AsSpan(8), reserved);
+            int at = CommandRecord.Size;
+            for (int i = 0; i < arity; i++)
+            {
+                MemoryMarshal.Write(expected.AsSpan(at), entries[i].Id);
+                MemoryMarshal.Write(expected.AsSpan(at + 4), entries[i].Value.Length);
+                entries[i].Value.CopyTo(expected.AsSpan(at + CommandComponent.Size));
+                at += CommandComponent.Size + CommandRecord.Align(entries[i].Value.Length);
+            }
+
+            Assert.Equal(expected, new ReadOnlySpan<byte>(buffer.Stream.At(0), buffer.ByteCount).ToArray());
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
     [Fact]
     public void Record_CopiesValuesAtRecordTime()
     {
@@ -351,8 +397,12 @@ public sealed partial class CommandBufferTests
 
     [Theory]
     [InlineData(2, "c2")]
+    [InlineData(30, "c2")]
     [InlineData(31, "c3")]
     [InlineData(32, "c3")]
+    [InlineData(40, "c2")]
+    [InlineData(44, "c3")]
+    [InlineData(45, "c3")]
     [InlineData(41, "c4")]
     [InlineData(42, "c4")]
     [InlineData(43, "c4")]
@@ -365,14 +415,21 @@ public sealed partial class CommandBufferTests
             Position p = new(1, 2);
             Health h = new(3);
             Marker m = default;
+            // Row tens: the arity; units: which pair repeats (Spawn3 30 (1,2), 31 (1,3), 32 (2,3); Spawn4 40 (1,2),
+            // 44 (1,3), 45 (2,3), 41 (1,4), 42 (2,4), 43 (3,4)).
             Action spawn = row switch
             {
                 2 => () => buffer.Spawn(p, p),
+                30 => () => buffer.Spawn(p, p, h),
                 31 => () => buffer.Spawn(p, h, p),
                 32 => () => buffer.Spawn(p, h, h),
+                40 => () => buffer.Spawn(p, p, h, m),
+                44 => () => buffer.Spawn(p, h, p, m),
+                45 => () => buffer.Spawn(p, h, h, m),
                 41 => () => buffer.Spawn(p, h, m, p),
                 42 => () => buffer.Spawn(p, h, m, h),
-                _ => () => buffer.Spawn(p, h, m, m),
+                43 => () => buffer.Spawn(p, h, m, m),
+                _ => throw new ArgumentOutOfRangeException(nameof(row), row, null),
             };
 
             ArgumentException error = Assert.Throws<ArgumentException>(spawn);
