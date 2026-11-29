@@ -176,7 +176,7 @@ public sealed partial class EcsWorld
         where T2 : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Spawn");
-        ThrowIfSameType<T1, T2>(nameof(c2));
+        ThrowIfSameType<T1, T2>("EcsWorld.Spawn", nameof(c2));
         Span<ComponentId> ids = stackalloc ComponentId[2];
         ids[0] = _components.Register<T1>();
         ids[1] = _components.Register<T2>();
@@ -213,9 +213,9 @@ public sealed partial class EcsWorld
         where T3 : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Spawn");
-        ThrowIfSameType<T1, T2>(nameof(c2));
-        ThrowIfSameType<T1, T3>(nameof(c3));
-        ThrowIfSameType<T2, T3>(nameof(c3));
+        ThrowIfSameType<T1, T2>("EcsWorld.Spawn", nameof(c2));
+        ThrowIfSameType<T1, T3>("EcsWorld.Spawn", nameof(c3));
+        ThrowIfSameType<T2, T3>("EcsWorld.Spawn", nameof(c3));
         Span<ComponentId> ids = stackalloc ComponentId[3];
         ids[0] = _components.Register<T1>();
         ids[1] = _components.Register<T2>();
@@ -258,12 +258,12 @@ public sealed partial class EcsWorld
         where T4 : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Spawn");
-        ThrowIfSameType<T1, T2>(nameof(c2));
-        ThrowIfSameType<T1, T3>(nameof(c3));
-        ThrowIfSameType<T2, T3>(nameof(c3));
-        ThrowIfSameType<T1, T4>(nameof(c4));
-        ThrowIfSameType<T2, T4>(nameof(c4));
-        ThrowIfSameType<T3, T4>(nameof(c4));
+        ThrowIfSameType<T1, T2>("EcsWorld.Spawn", nameof(c2));
+        ThrowIfSameType<T1, T3>("EcsWorld.Spawn", nameof(c3));
+        ThrowIfSameType<T2, T3>("EcsWorld.Spawn", nameof(c3));
+        ThrowIfSameType<T1, T4>("EcsWorld.Spawn", nameof(c4));
+        ThrowIfSameType<T2, T4>("EcsWorld.Spawn", nameof(c4));
+        ThrowIfSameType<T3, T4>("EcsWorld.Spawn", nameof(c4));
         Span<ComponentId> ids = stackalloc ComponentId[4];
         ids[0] = _components.Register<T1>();
         ids[1] = _components.Register<T2>();
@@ -459,16 +459,19 @@ public sealed partial class EcsWorld
 
     /// <summary>
     /// Throws <see cref="ArgumentException"/> if <typeparamref name="TFirst"/> and <typeparamref name="TSecond"/> are
-    /// the same type. Value types, so the comparison is a constant the JIT folds away.
+    /// the same type: the check of every spawn with several components, the world's and a command buffer's. Value
+    /// types, so the comparison is a constant the JIT folds away.
     /// </summary>
-    private static void ThrowIfSameType<TFirst, TSecond>(string paramName)
+    /// <param name="apiName">The spawn member, for the message.</param>
+    /// <param name="paramName">The parameter of the repeated type.</param>
+    internal static void ThrowIfSameType<TFirst, TSecond>(string apiName, string paramName)
         where TFirst : unmanaged, IComponent
         where TSecond : unmanaged, IComponent
     {
         if (typeof(TFirst) == typeof(TSecond))
         {
             throw new ArgumentException(
-                $"EcsWorld.Spawn was given component {TFirst.Info.FullName} more than once; each component type can appear once per spawn.",
+                $"{apiName} was given component {TFirst.Info.FullName} more than once; each component type can appear once per spawn.",
                 paramName);
         }
     }

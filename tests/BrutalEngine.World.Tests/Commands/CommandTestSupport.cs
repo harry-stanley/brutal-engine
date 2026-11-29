@@ -20,7 +20,7 @@ internal static class CommandTestSupport
     public static string ApiName(CommandMember member) => member switch
     {
         CommandMember.Constructor => "CommandBuffer.CommandBuffer",
-        CommandMember.Spawn0 => "CommandBuffer.Spawn",
+        CommandMember.Spawn0 or CommandMember.Spawn1 or CommandMember.Spawn2 or CommandMember.Spawn3 or CommandMember.Spawn4 => "CommandBuffer.Spawn",
         _ => "CommandBuffer." + member,
     };
 
@@ -49,8 +49,22 @@ internal static class CommandTestSupport
                 break;
             case CommandMember.Spawn0:
                 return buffer.Spawn();
+            case CommandMember.Spawn1:
+                return buffer.Spawn(new Position(1, 2));
+            case CommandMember.Spawn2:
+                return buffer.Spawn(new Position(1, 2), new Health(3));
+            case CommandMember.Spawn3:
+                return buffer.Spawn(new Position(1, 2), new Health(3), default(Marker));
+            case CommandMember.Spawn4:
+                return buffer.Spawn(new Position(1, 2), new Health(3), default(Marker), new Payload(4));
             case CommandMember.Despawn:
                 buffer.Despawn(target);
+                break;
+            case CommandMember.Set:
+                buffer.Set(target, new Health(5));
+                break;
+            case CommandMember.Remove:
+                buffer.Remove<Health>(target);
                 break;
             case CommandMember.Clear:
                 buffer.Clear();
@@ -99,6 +113,10 @@ internal static class CommandTestSupport
         Assert.Equal(stream.Length, offset);
         return records;
     }
+
+    /// <summary>The bytes of a value, as a record holds them.</summary>
+    public static unsafe byte[] BytesOf<T>(T value)
+        where T : unmanaged => new ReadOnlySpan<byte>(&value, sizeof(T)).ToArray();
 
     /// <summary>The number of pending entities in the world's table.</summary>
     public static int PendingCount(EcsWorld world) => world.Entities.PendingCount;

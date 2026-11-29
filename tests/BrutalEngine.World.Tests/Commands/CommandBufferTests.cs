@@ -109,6 +109,10 @@ public sealed partial class CommandBufferTests
 
     [Theory]
     [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Spawn1)]
+    [InlineData(CommandMember.Spawn2)]
+    [InlineData(CommandMember.Spawn3)]
+    [InlineData(CommandMember.Spawn4)]
     public void Spawn_ReservesAtRecordTime(CommandMember member)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
@@ -156,9 +160,35 @@ public sealed partial class CommandBufferTests
         tracking.ThrowIfLeaks();
     }
 
+    [Fact]
+    public void Spawn_RegistersTypesButCreatesNoArchetype()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            using CommandBuffer buffer = new(world);
+
+            _ = buffer.Spawn(new Position(1, 2), new Health(3), default(Marker), new Payload(4));
+            buffer.Set(buffer.Spawn(), new Unused(5));
+            buffer.Remove<UnusedTag>(buffer.Spawn());
+
+            Assert.Equal(6, world.Components.Count);
+            Assert.Equal(1, world.ArchetypeCount);
+            Assert.Equal(0, world.ChunkCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
     [Theory]
     [InlineData(CommandMember.Spawn0, 16)]
+    [InlineData(CommandMember.Spawn1, 16 + 8 + 8)]
+    [InlineData(CommandMember.Spawn2, 16 + 8 + 8 + 8 + 8)]
+    [InlineData(CommandMember.Spawn3, 16 + 8 + 8 + 8 + 8 + 8)]
+    [InlineData(CommandMember.Spawn4, 16 + 8 + 8 + 8 + 8 + 8 + 8 + 256)]
     [InlineData(CommandMember.Despawn, 16)]
+    [InlineData(CommandMember.Set, 16 + 8 + 8)]
+    [InlineData(CommandMember.Remove, 16 + 8)]
     public void Record_CountsCommandsAndBytes(CommandMember member, int bytes)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
@@ -203,6 +233,72 @@ public sealed partial class CommandBufferTests
     }
 
     [Fact]
+    public void Record_WritesTheDocumentedFormat()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            StructuralRegister(world);
+            Entity target = world.Spawn(new Health(1));
+            using CommandBuffer buffer = new(world, 64);
+
+            // Leave non-zero bytes where the padding will go, so zeroed padding is the recorder's doing.
+            Payload dirty = new(-1);
+            buffer.Set(target, dirty);
+            buffer.Set(target, dirty);
+            buffer.Clear();
+
+            Position position = new(1.5f, -2f);
+            Health health = new(7);
+            Entity spawned = buffer.Spawn(health, default(Marker), position);
+            buffer.Set(target, new Health(9));
+            buffer.Remove<Position>(target);
+            buffer.Despawn(spawned);
+            buffer.Set(target, default(Marker));
+            List<ReadRecord> records = CommandTestSupport.ReadRecords(buffer);
+
+            Assert.Equal(5, records.Count);
+            byte[] fourZeros = [0, 0, 0, 0];
+            AssertRecord(records[0], CommandOp.Spawn, spawned, 3, 8 + 8 + 8 + 8 + 8);
+            AssertEntry(records[0].Entries[0], 1, CommandTestSupport.BytesOf(health), fourZeros);
+            AssertEntry(records[0].Entries[1], 3, [], []);
+            AssertEntry(records[0].Entries[2], 0, CommandTestSupport.BytesOf(position), []);
+            AssertRecord(records[1], CommandOp.Set, target, 1, 8 + 8);
+            AssertEntry(records[1].Entries[0], 1, CommandTestSupport.BytesOf(new Health(9)), fourZeros);
+            AssertRecord(records[2], CommandOp.Remove, target, 1, 8);
+            AssertEntry(records[2].Entries[0], 0, [], []);
+            AssertRecord(records[3], CommandOp.Despawn, spawned, 0, 0);
+            AssertRecord(records[4], CommandOp.Set, target, 1, 8);
+            AssertEntry(records[4].Entries[0], 3, [], []);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Record_CopiesValuesAtRecordTime()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            Entity target = world.Spawn(new Health(1));
+            using CommandBuffer buffer = new(world);
+            Health value = new(10);
+            buffer.Set(target, value);
+            value.Value = 20;
+            buffer.Set(target, value);
+            value.Value = 30;
+
+            List<ReadRecord> records = CommandTestSupport.ReadRecords(buffer);
+
+            Assert.Equal(CommandTestSupport.BytesOf(new Health(10)), records[0].Entries[0].Value);
+            Assert.Equal(CommandTestSupport.BytesOf(new Health(20)), records[1].Entries[0].Value);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
     public void Record_PastTheStreamCapacity_KeepsEveryRecord()
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
@@ -227,8 +323,72 @@ public sealed partial class CommandBufferTests
         tracking.ThrowIfLeaks();
     }
 
+    [Fact]
+    public void Record_ValuesPastTheStreamCapacity_KeepEveryValue()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            Entity target = world.Spawn(new Health(1));
+            using CommandBuffer buffer = new(world, 8);
+            for (int i = 0; i < 100; i++)
+            {
+                buffer.Set(target, new Payload(i));
+            }
+
+            List<ReadRecord> records = CommandTestSupport.ReadRecords(buffer);
+
+            Assert.Equal(100, buffer.CommandCount);
+            Assert.Equal(100 * (16 + 8 + 256), buffer.ByteCount);
+            for (int i = 0; i < 100; i++)
+            {
+                Assert.Equal(CommandTestSupport.BytesOf(new Payload(i)), records[i].Entries[0].Value);
+            }
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(2, "c2")]
+    [InlineData(31, "c3")]
+    [InlineData(32, "c3")]
+    [InlineData(41, "c4")]
+    [InlineData(42, "c4")]
+    [InlineData(43, "c4")]
+    public void Spawn_SameTypeTwice_ThrowsBeforeAnyEffect(int row, string paramName)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            using CommandBuffer buffer = new(world);
+            Position p = new(1, 2);
+            Health h = new(3);
+            Marker m = default;
+            Action spawn = row switch
+            {
+                2 => () => buffer.Spawn(p, p),
+                31 => () => buffer.Spawn(p, h, p),
+                32 => () => buffer.Spawn(p, h, h),
+                41 => () => buffer.Spawn(p, h, m, p),
+                42 => () => buffer.Spawn(p, h, m, h),
+                _ => () => buffer.Spawn(p, h, m, m),
+            };
+
+            ArgumentException error = Assert.Throws<ArgumentException>(spawn);
+
+            Assert.Equal(paramName, error.ParamName);
+            Assert.Contains("CommandBuffer.Spawn was given component", error.Message, StringComparison.Ordinal);
+            AssertNothingRecorded(world, buffer, registered: 0);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
     [Theory]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     public void NullTarget_ThrowsBeforeAnyEffect(CommandMember member)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
@@ -247,6 +407,8 @@ public sealed partial class CommandBufferTests
 
     [Theory]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     public void StaleOrPendingTarget_IsRecorded(CommandMember member)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
@@ -269,6 +431,8 @@ public sealed partial class CommandBufferTests
 
     [Theory]
     [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Spawn1)]
+    [InlineData(CommandMember.Spawn4)]
     public void Spawn_NoEntitySlotLeft_RecordsNothing(CommandMember member)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld(maxEntities: 2);
@@ -292,7 +456,10 @@ public sealed partial class CommandBufferTests
 
     [Theory]
     [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Spawn2)]
     [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Set)]
+    [InlineData(CommandMember.Remove)]
     public void Record_StreamGrowthFails_RecordsAndReservesNothing(CommandMember member)
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
@@ -318,6 +485,10 @@ public sealed partial class CommandBufferTests
 
     [Theory]
     [InlineData(CommandMember.Spawn0, CommandMember.Despawn)]
+    [InlineData(CommandMember.Spawn1, CommandMember.Set)]
+    [InlineData(CommandMember.Spawn2, CommandMember.Remove)]
+    [InlineData(CommandMember.Spawn3, CommandMember.Set)]
+    [InlineData(CommandMember.Spawn4, CommandMember.Despawn)]
     public void Clear_ReleasesReservations(CommandMember spawn, CommandMember between)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
@@ -459,13 +630,24 @@ public sealed partial class CommandBufferTests
         Assert.Equal(payloadBytes, record.PayloadBytes);
     }
 
+    private static void AssertEntry(ReadEntry entry, int id, byte[] value, byte[] padding)
+    {
+        Assert.Equal(id, entry.Id);
+        Assert.Equal(value.Length, entry.ValueBytes);
+        Assert.Equal(value, entry.Value);
+        Assert.Equal(padding, entry.Padding);
+    }
+
+    // Position 0, Health 1, Payload 2, Marker 3 (a tag).
+    private static void StructuralRegister(EcsWorld world) => Structural.StructuralSupport.RegisterInOrder(world);
+
     /// <summary>One of every record kind, enough to grow a small stream.</summary>
     private static void RecordRound(CommandBuffer buffer, Entity target)
     {
         _ = buffer.Spawn();
-        _ = buffer.Spawn();
-        buffer.Despawn(target);
-        buffer.Despawn(target);
+        _ = buffer.Spawn(new Position(1, 2), new Payload(3));
+        buffer.Set(target, new Payload(4));
+        buffer.Remove<Payload>(target);
         buffer.Despawn(target);
     }
 
