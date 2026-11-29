@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace BrutalEngine.Runtime.Internal;
+
+/// <summary>
+/// Checks <see cref="EngineOptions"/> against the rules it documents, before anything starts (docs/design/runtime.md
+/// section 1). The host calls it when it is configured.
+/// </summary>
+/// <remarks>
+/// Stateless and thread-safe. Each call allocates one short-lived <see cref="FixedStepClock"/>, whose constructor checks
+/// <see cref="EngineOptions.Loop"/>, and more only when it throws.
+/// </remarks>
+internal static class OptionsValidator
+{
+    private const int MaxNameLength = 64;
+    private const int MinFramesInFlight = 1;
+    private const int MaxFramesInFlight = 3;
+
+    /// <summary>Throws if an option breaks its rule; returns normally otherwise.</summary>
+    /// <param name="options">The options to check.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <see cref="EngineOptions.Organization"/> or <see cref="EngineOptions.Application"/> is <see langword="null"/> or
+    /// doesn't match <c>[A-Za-z0-9 ._-]{1,64}</c>; <see cref="EngineOptions.CommandLine"/> or one of its entries is
+    /// <see langword="null"/>; <see cref="EngineOptions.UserDataDirectory"/>, <see cref="EngineOptions.ContentDirectory"/>
+    /// or <see cref="GraphicsSettings.VulkanLoaderPath"/> is set and isn't fully qualified
+    /// (<see cref="Path.IsPathFullyQualified(string)"/>); or <see cref="EngineOptions.Window"/>,
+    /// <see cref="EngineOptions.Graphics"/>, <see cref="EngineOptions.Loop"/>, <see cref="EngineOptions.World"/> or
+    /// <see cref="EngineOptions.Backends"/> is <see langword="null"/>. The message names the property.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="EngineOptions.FrameLimit"/> is set and below 1; <see cref="GraphicsSettings.FramesInFlight"/> is
+    /// outside 1 to 3; or <see cref="EngineOptions.Loop"/> breaks a rule of the <see cref="FixedStepClock"/>
+    /// constructor, checked at a timestamp frequency of <see cref="TimeSpan.TicksPerSecond"/> (the clock's exception,
+    /// whose message names the <see cref="FrameLoopOptions"/> property).
+    /// </exception>
+    public static void Validate(EngineOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        const string parameter = nameof(options);
+        ValidateName(options.Organization, "EngineOptions.Organization", parameter);
+        ValidateName(options.Application, "EngineOptions.Application", parameter);
+        ValidateCommandLine(options.CommandLine, parameter);
+        if (options.FrameLimit is < 1)
+        {
+            throw new ArgumentOutOfRangeException(parameter, options.FrameLimit, "EngineOptions.FrameLimit must be at least 1 when set.");
+        }
+
+        ValidateFullPath(options.UserDataDirectory, "EngineOptions.UserDataDirectory", parameter);
+        ValidateFullPath(options.ContentDirectory, "EngineOptions.ContentDirectory", parameter);
+        _ = NotNull(options.Window, "EngineOptions.Window", parameter);
+
+        GraphicsSettings graphics = NotNull(options.Graphics, "EngineOptions.Graphics", parameter);
+        if (graphics.FramesInFlight is < MinFramesInFlight or > MaxFramesInFlight)
+        {
+            throw new ArgumentOutOfRangeException(parameter, graphics.FramesInFlight, "EngineOptions.Graphics.FramesInFlight must be from 1 to 3.");
+        }
+
+        ValidateFullPath(graphics.VulkanLoaderPath, "EngineOptions.Graphics.VulkanLoaderPath", parameter);
+
+        // The clock's own rules, so the two can't drift apart. At 100 ns per timestamp tick its "at least one fixed step"
+        // rule is exact; the host's clock checks again at the platform's frequency. The clock's parameter is named
+        // "options" too, so its exception names this method's parameter.
+        _ = new FixedStepClock(NotNull(options.Loop, "EngineOptions.Loop", parameter), TimeSpan.TicksPerSecond, 0);
+        _ = NotNull(options.World, "EngineOptions.World", parameter);
+        _ = NotNull(options.Backends, "EngineOptions.Backends", parameter);
+    }
+
+    private static void ValidateName(string? name, string property, string parameter)
+    {
+        if (name is null || name.Length is 0 or > MaxNameLength || !HasOnlyNameCharacters(name))
+        {
+            throw new ArgumentException(
+                $"{property} must be 1 to 64 characters, each an ASCII letter or digit, a space, '.', '_' or '-'.", parameter);
+        }
+    }
+
+    private static bool HasOnlyNameCharacters(string name)
+    {
+        foreach (char c in name)
+        {
+            if (!char.IsAsciiLetterOrDigit(c) && c is not (' ' or '.' or '_' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void ValidateCommandLine(IReadOnlyList<string>? commandLine, string parameter)
+    {
+        IReadOnlyList<string> arguments = NotNull(commandLine, "EngineOptions.CommandLine", parameter);
+        for (int i = 0; i < arguments.Count; i++)
+        {
+            if (arguments[i] is null)
+            {
+                throw new ArgumentException($"EngineOptions.CommandLine[{i}] must not be null.", parameter);
+            }
+        }
+    }
+
+    private static void ValidateFullPath(string? path, string property, string parameter)
+    {
+        if (path is not null && !Path.IsPathFullyQualified(path))
+        {
+            throw new ArgumentException($"{property} must be a fully qualified path when set.", parameter);
+        }
+    }
+
+    private static T NotNull<T>(T? value, string property, string parameter)
+        where T : class
+    {
+        return value ?? throw new ArgumentException($"{property} must not be null.", parameter);
+    }
+}
