@@ -69,6 +69,49 @@ public sealed class PipelineCacheTests(GpuResourceFixture fixture) : IClassFixtu
         Assert.Equal((errors, warnings), (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings));
     }
 
+    // The real calls hand the device's cache to the driver: after one creation through the factory over the real seam,
+    // the cache holds pipeline data. Only a driver that writes pipelines into caches can show it, so a control first
+    // creates the same pipeline with a raw call into a fresh cache; an adapter whose control cache doesn't grow (llvmpipe
+    // keeps no pipeline data) can't prove it, and the row says so. With no adapter able to, the row is skipped with
+    // that reason rather than passing.
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public unsafe void Create_ThroughTheRealCalls_FillsTheDeviceCache()
+    {
+        (long errors, long warnings) = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
+        int proved = 0;
+        foreach (GpuResourceFixture.Gpu gpu in fixture.Gpus)
+        {
+            using RealPipelines real = new(gpu.Core, gpu.Gate);
+            Device device = gpu.Core.Device;
+            Assert.True(real.Modules.Table.TryGet(real.Compute, out ShaderModuleFactory.Entry module));
+            Assert.True(real.Layouts.Table.TryGet(real.ComputeLayout, out PipelineLayoutFactory.Entry layout));
+            (nuint controlBefore, nuint controlAfter) = Control(device, module.Module, layout.Layout);
+            if (controlAfter <= controlBefore)
+            {
+                TestContext.Current.TestOutputHelper?.WriteLine($"{gpu.Name}: can't prove it, a raw creation leaves a fresh cache at {controlBefore} -> {controlAfter} bytes");
+                continue;
+            }
+
+            ComputePipelineFactory factory = real.ComputeFactory();
+            nuint before = DataSize(device, real.Cache.Handle);
+            Result<ulong> created = factory.Create(ComputePipelineFactoryTests.Description("cached"), real.ComputeLayout, real.Compute);
+            nuint after = DataSize(device, real.Cache.Handle);
+
+            Assert.True(created.IsSuccess, $"{gpu.Name}: {created}");
+            Assert.True(factory.Destroy(created.Value));
+            Assert.True(after > before, $"{gpu.Name}: the device cache stayed at {before} -> {after} bytes, while the control grew {controlBefore} -> {controlAfter}");
+            TestContext.Current.TestOutputHelper?.WriteLine($"{gpu.Name}: device cache {before} -> {after} bytes (control {controlBefore} -> {controlAfter})");
+            proved++;
+        }
+
+        Assert.Equal((errors, warnings), (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings));
+        if (proved == 0)
+        {
+            Assert.Skip("No adapter's driver writes pipeline data into a pipeline cache, so none can show the cache reaching the driver.");
+        }
+    }
+
     // In memory only in M1: no flags, no chain and no initial data.
     [Fact]
     public unsafe void Create_InfoHasNoInitialData()
@@ -146,6 +189,46 @@ public sealed class PipelineCacheTests(GpuResourceFixture fixture) : IClassFixtu
         Assert.Equal(0, scripted.Native.ComputeCalls);
         Assert.Equal(0, compute.Table.Count);
         Assert.True(scripted.Gate.TryTakeFault(VulkanCall.CreateComputePipelines, out _));
+    }
+
+    // A raw creation of the compute pipeline into a fresh cache: its data size before and after.
+    private static unsafe (nuint Before, nuint After) Control(Device device, VkShaderModule module, VkPipelineLayout layout)
+    {
+        VkPipelineCacheCreateInfo cacheInfo = new();
+        VkPipelineCache cache = default;
+        Assert.Equal(VkResult.Success, device.PInvoke.vkCreatePipelineCache.Invoke(device.Handle, &cacheInfo, null, &cache));
+        try
+        {
+            nuint before = DataSize(device, cache);
+
+            // Sound: the entry point is a UTF-8 literal with its NUL, and the create info and handle are locals, all
+            // valid for the call.
+            fixed (byte* entry = "main\0"u8)
+            {
+                VkComputePipelineCreateInfo info = new()
+                {
+                    Stage = new VkPipelineShaderStageCreateInfo { Stage = VkShaderStageFlags.ComputeBit, Module = module, Name = entry },
+                    Layout = layout,
+                };
+                VkPipeline pipeline = default;
+                Assert.Equal(VkResult.Success, device.PInvoke.vkCreateComputePipelines.Invoke(device.Handle, cache, 1, &info, null, &pipeline));
+                device.PInvoke.vkDestroyPipeline.Invoke(device.Handle, pipeline, null);
+            }
+
+            return (before, DataSize(device, cache));
+        }
+        finally
+        {
+            device.PInvoke.vkDestroyPipelineCache.Invoke(device.Handle, cache, null);
+        }
+    }
+
+    // vkGetPipelineCacheData with no buffer: the size of the cache's data.
+    private static unsafe nuint DataSize(Device device, VkPipelineCache cache)
+    {
+        nuint size = 0;
+        Assert.Equal(VkResult.Success, device.PInvoke.vkGetPipelineCacheData.Invoke(device.Handle, cache, &size, null));
+        return size;
     }
 
     [Fact]
