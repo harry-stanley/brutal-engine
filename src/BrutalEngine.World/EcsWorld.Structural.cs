@@ -165,12 +165,10 @@ public sealed partial class EcsWorld
         Archetype source = _archetypes[record.Archetype];
         if (_components.TryGetId<T>(out ComponentId present) && source.Signature.Contains(present.Index))
         {
-            // Replaced in place, stamped like a write; a tag has no column, so nothing changes.
-            int column = ColumnOf(source, present);
+            int column = StampReplaced(source, record.Chunk, present);
             if (column >= 0)
             {
                 ValueAt<T>(source, record.Chunk, record.Row, column) = value;
-                source.Chunks.GetChanged(record.Chunk)[column] = _changeTick;
             }
 
             return;
@@ -229,8 +227,64 @@ public sealed partial class EcsWorld
     {
         ThrowIfStructuralUnusable("EcsWorld.Remove");
         EntityRecord record = _entities.Validate(entity);
+        return _components.TryGetId<T>(out ComponentId id) && RemoveById(entity, record, id);
+    }
+
+    /// <summary>
+    /// The checks of a command buffer's playback, then its tick advance: the owner thread and disposal, the iteration
+    /// guard, and the advance every playback starts with (docs/design/world.md, section 5, path (b)).
+    /// </summary>
+    /// <param name="apiName">The playback member's name, for the exception message.</param>
+    internal void BeginPlayback(string apiName)
+    {
+        ThrowIfStructuralUnusable(apiName);
+        Advance();
+    }
+
+    /// <summary>
+    /// Sets one component of an alive entity from value bytes: the untyped <see cref="Set{T}"/> of a played-back
+    /// command, through the same replace and move steps.
+    /// </summary>
+    /// <param name="entity">The entity, alive.</param>
+    /// <param name="record">Its record, just read.</param>
+    /// <param name="id">The component, registered here.</param>
+    /// <param name="value">The value bytes, unaligned; ignored for a tag.</param>
+    /// <exception cref="InvalidOperationException">The target archetype is new and its row is too wide.</exception>
+    /// <exception cref="OutOfMemoryException">The move's allocation failed; the entity stays where it was.</exception>
+    internal unsafe void SetBytes(Entity entity, EntityRecord record, ComponentId id, byte* value)
+    {
         Archetype source = _archetypes[record.Archetype];
-        if (!_components.TryGetId<T>(out ComponentId id) || !source.Signature.Contains(id.Index))
+        if (source.Signature.Contains(id.Index))
+        {
+            int column = StampReplaced(source, record.Chunk, id);
+            if (column >= 0)
+            {
+                CopyValue(source, record.Chunk, record.Row, column, value);
+            }
+
+            return;
+        }
+
+        (Archetype target, int chunk, int row, int added) = MoveAdding(entity, record, source, id);
+        if (added >= 0)
+        {
+            CopyValue(target, chunk, row, added, value);
+        }
+    }
+
+    /// <summary>
+    /// Removes one component of an alive entity, if it has it: <see cref="Remove{T}"/> after its checks, and a
+    /// played-back command's removal.
+    /// </summary>
+    /// <param name="entity">The entity, alive.</param>
+    /// <param name="record">Its record, just read.</param>
+    /// <param name="id">The component.</param>
+    /// <returns>Whether the entity had the component.</returns>
+    /// <exception cref="OutOfMemoryException">The move's allocation failed; the entity stays where it was.</exception>
+    internal bool RemoveById(Entity entity, EntityRecord record, ComponentId id)
+    {
+        Archetype source = _archetypes[record.Archetype];
+        if (!source.Signature.Contains(id.Index))
         {
             return false;
         }
@@ -265,16 +319,49 @@ public sealed partial class EcsWorld
     private void AddByMove<T>(Entity entity, EntityRecord record, Archetype source, in T value)
         where T : unmanaged, IComponent
     {
-        // Each of these leaves the entity where it is when it throws; what they register or create is permanent.
+        // Leaves the entity where it is when it throws; what it registers is permanent.
         ComponentId id = _components.Register<T>();
+        (Archetype target, int chunk, int row, int column) = MoveAdding(entity, record, source, id);
+        if (column >= 0)
+        {
+            ValueAt<T>(target, chunk, row, column) = value;
+        }
+    }
+
+    /// <summary>
+    /// Moves an entity that lacks <paramref name="id"/> to the archetype with it and stamps the component's
+    /// <c>Added</c> tick in the target chunk: the move every add shares, typed or played back. The caller writes the
+    /// value into the returned column, which is negative for a tag (no column, no tick).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The target archetype is new and its row is too wide.</exception>
+    /// <exception cref="OutOfMemoryException">The move's allocation failed; the entity stays where it was.</exception>
+    private (Archetype Target, int Chunk, int Row, int Column) MoveAdding(Entity entity, EntityRecord record, Archetype source, ComponentId id)
+    {
+        // Each of these leaves the entity where it is when it throws; an archetype it creates is permanent.
         Archetype target = source.WithAdded(id);
         (int chunk, int row) = MoveRow(entity, record, source, target);
         int column = ColumnOf(target, id);
         if (column >= 0)
         {
-            ValueAt<T>(target, chunk, row, column) = value;
             target.Chunks.GetAdded(chunk)[column] = _changeTick;
         }
+
+        return (target, chunk, row, column);
+    }
+
+    /// <summary>
+    /// Stamps the <c>Changed</c> tick of a present component that is about to be replaced in place, as a write does,
+    /// and returns its column: negative for a tag, which has no column, so nothing is stamped.
+    /// </summary>
+    private int StampReplaced(Archetype archetype, int chunk, ComponentId id)
+    {
+        int column = ColumnOf(archetype, id);
+        if (column >= 0)
+        {
+            archetype.Chunks.GetChanged(chunk)[column] = _changeTick;
+        }
+
+        return column;
     }
 
     /// <summary>

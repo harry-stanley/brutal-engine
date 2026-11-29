@@ -99,7 +99,17 @@ public sealed partial class EcsWorld
     public void Despawn(Entity entity)
     {
         ThrowIfStructuralUnusable("EcsWorld.Despawn");
-        EntityRecord record = _entities.Validate(entity);
+        DespawnAt(entity, _entities.Validate(entity));
+    }
+
+    /// <summary>
+    /// Despawns an alive entity whose record the caller has just read: <see cref="Despawn"/> after its checks, and a
+    /// command buffer's despawn after its liveness check.
+    /// </summary>
+    /// <param name="entity">The entity, alive.</param>
+    /// <param name="record">Its record.</param>
+    internal void DespawnAt(Entity entity, EntityRecord record)
+    {
         Archetype archetype = _archetypes[record.Archetype];
         Entity moved = archetype.SwapRemove(record.Chunk, record.Row);
         if (!moved.IsNull)
@@ -436,6 +446,48 @@ public sealed partial class EcsWorld
     {
         // Leaves the table unchanged when it throws.
         Entity entity = _entities.Allocate();
+        PlaceRow(entity, archetype, out chunk, out row);
+        return entity;
+    }
+
+    /// <summary>
+    /// Places a pending entity reserved by a command buffer: in the archetype of <paramref name="ids"/>, which is
+    /// looked up or created now, with each value copied from <paramref name="values"/>.
+    /// </summary>
+    /// <param name="entity">The pending entity.</param>
+    /// <param name="ids">The components, distinct and registered here.</param>
+    /// <param name="values">The address of each component's value bytes, unaligned; ignored for a tag.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The archetype is new and its row is too wide for a chunk. The entity stays pending.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The row's new chunk failed: the entity is released as <see cref="SpawnRow"/> releases a slot, so it is stale.
+    /// </exception>
+    internal unsafe void PlacePending(Entity entity, ReadOnlySpan<ComponentId> ids, ReadOnlySpan<nint> values)
+    {
+        Archetype archetype = _archetypes.GetOrCreate(ids);
+        PlaceRow(entity, archetype, out int chunk, out int row);
+        for (int i = 0; i < ids.Length; i++)
+        {
+            int column = ColumnOf(archetype, ids[i]);
+            if (column >= 0)
+            {
+                CopyValue(archetype, chunk, row, column, (byte*)values[i]);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Appends a pending entity's row to <paramref name="archetype"/>, places it, and stamps the chunk's
+    /// <c>Changed</c> and <c>Added</c> ticks: the step every spawn shares, direct or played back. The row's column
+    /// values are uninitialised: the caller writes them before returning to its own caller.
+    /// </summary>
+    /// <exception cref="OutOfMemoryException">
+    /// The row's new chunk (its block or the grown chunk arrays) failed: the entity is rolled back with
+    /// <see cref="EntityTable.CancelPending"/>, which advances the slot's generation and queues it for reuse.
+    /// </exception>
+    private void PlaceRow(Entity entity, Archetype archetype, out int chunk, out int row)
+    {
         try
         {
             // Leaves the archetype unchanged when it throws.
@@ -454,7 +506,6 @@ public sealed partial class EcsWorld
         // Data arrived in the chunk: every column's Changed and Added ticks move to the current tick.
         archetype.Chunks.GetChanged(chunk).Fill(_changeTick);
         archetype.Chunks.GetAdded(chunk).Fill(_changeTick);
-        return entity;
     }
 
     /// <summary>
@@ -504,13 +555,34 @@ public sealed partial class EcsWorld
     private static unsafe ref T ValueAt<T>(Archetype archetype, int chunk, int row, int column)
         where T : unmanaged
     {
-        // Sound: the callers pass a live row (the entity's record, or the row just appended) and the column of T in
-        // this archetype's layout, whose values are sizeof(T) bytes each (the registry takes the size from T itself).
-        // The column holds Layout.Capacity values from its offset, and row < Capacity, so the value lies inside the
-        // chunk's block. The column offset is aligned to at least T's alignment and the block to 64 bytes, so the
-        // reference is aligned.
-        byte* address = archetype.Chunks.GetData(chunk) + archetype.Layout.ColumnOffsets[column] + ((nint)row * sizeof(T));
-        return ref Unsafe.AsRef<T>(address);
+        // Sound: the callers pass the column of T in this archetype's layout, whose values are sizeof(T) bytes each
+        // (the registry takes the size from T itself), so AddressOf's conditions hold. The column offset is aligned to
+        // at least T's alignment and the block to 64 bytes, so the reference is aligned.
+        return ref Unsafe.AsRef<T>(AddressOf(archetype, chunk, row, column, sizeof(T)));
+    }
+
+    /// <summary>
+    /// Copies a component's value bytes into <paramref name="column"/> of a row: the untyped write of a played-back
+    /// command, as many bytes as the column's values have.
+    /// </summary>
+    private static unsafe void CopyValue(Archetype archetype, int chunk, int row, int column, byte* value)
+    {
+        int size = archetype.Layout.Columns[column].Size;
+
+        // Sound: the destination is the row's value in the column (AddressOf), size bytes long. The source is a command
+        // record's copy of a value of the same type, size bytes long and possibly unaligned, in a separate block.
+        Unsafe.CopyBlockUnaligned(AddressOf(archetype, chunk, row, column, size), value, (uint)size);
+    }
+
+    /// <summary>
+    /// The address of the value in <paramref name="column"/> of a row, whose values are <paramref name="size"/> bytes
+    /// each. The row must be live: the entity's record, or the row just appended.
+    /// </summary>
+    private static unsafe byte* AddressOf(Archetype archetype, int chunk, int row, int column, int size)
+    {
+        // Sound: the column holds Layout.Capacity values of size bytes from its offset, and row < Capacity, so the value
+        // lies inside the chunk's block.
+        return archetype.Chunks.GetData(chunk) + archetype.Layout.ColumnOffsets[column] + ((nint)row * size);
     }
 
     /// <summary>

@@ -20,6 +20,8 @@ BrutalEngine.World.Commands.CommandBuffer.CommandBuffer(BrutalEngine.World.EcsWo
 BrutalEngine.World.Commands.CommandBuffer.CommandCount.get -> int
 BrutalEngine.World.Commands.CommandBuffer.Despawn(BrutalEngine.World.Entity entity) -> void
 BrutalEngine.World.Commands.CommandBuffer.Dispose() -> void
+BrutalEngine.World.Commands.CommandBuffer.LastPlaybackSkippedCount.get -> int
+BrutalEngine.World.Commands.CommandBuffer.Playback() -> void
 BrutalEngine.World.Commands.CommandBuffer.Remove<T>(BrutalEngine.World.Entity entity) -> void
 BrutalEngine.World.Commands.CommandBuffer.Set<T>(BrutalEngine.World.Entity entity, in T value) -> void
 BrutalEngine.World.Commands.CommandBuffer.Spawn() -> BrutalEngine.World.Entity

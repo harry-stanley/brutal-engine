@@ -614,6 +614,7 @@ public sealed partial class CommandBufferTests
 
     [Theory]
     [InlineData("Clear")]
+    [InlineData("Playback")]
     public void Capacity_Kept(string emptiedBy)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
@@ -710,7 +711,13 @@ public sealed partial class CommandBufferTests
 
     private static void Empty(CommandBuffer buffer, string emptiedBy)
     {
-        Assert.Equal("Clear", emptiedBy);
-        buffer.Clear();
+        if (emptiedBy == "Playback")
+        {
+            buffer.Playback();
+        }
+        else
+        {
+            buffer.Clear();
+        }
     }
 }

@@ -66,6 +66,12 @@ internal static class CommandTestSupport
             case CommandMember.Remove:
                 buffer.Remove<Health>(target);
                 break;
+            case CommandMember.LastPlaybackSkippedCount:
+                _ = buffer.LastPlaybackSkippedCount;
+                break;
+            case CommandMember.Playback:
+                buffer.Playback();
+                break;
             case CommandMember.Clear:
                 buffer.Clear();
                 break;
