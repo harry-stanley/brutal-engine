@@ -86,6 +86,65 @@ BrutalEngine.Runtime.HostBackends.Graphics.init -> void
 BrutalEngine.Runtime.HostBackends.HostBackends() -> void
 BrutalEngine.Runtime.HostBackends.ShowFatalError.get -> System.Func<string!, string!, bool>?
 BrutalEngine.Runtime.HostBackends.ShowFatalError.init -> void
+BrutalEngine.Runtime.HostExitCode
+BrutalEngine.Runtime.HostExitCode.Crashed = 70 -> BrutalEngine.Runtime.HostExitCode
+BrutalEngine.Runtime.HostExitCode.RuntimeFailure = 4 -> BrutalEngine.Runtime.HostExitCode
+BrutalEngine.Runtime.HostExitCode.StartupFailed = 3 -> BrutalEngine.Runtime.HostExitCode
+BrutalEngine.Runtime.HostExitCode.Success = 0 -> BrutalEngine.Runtime.HostExitCode
+BrutalEngine.Runtime.HostExitCode.Usage = 64 -> BrutalEngine.Runtime.HostExitCode
+BrutalEngine.Runtime.HostExitCode.ValidationMessages = 2 -> BrutalEngine.Runtime.HostExitCode
+BrutalEngine.Runtime.HostFailure
+BrutalEngine.Runtime.HostFailure.Deconstruct(out BrutalEngine.Runtime.HostStep Step, out BrutalEngine.Core.EngineError Error) -> void
+BrutalEngine.Runtime.HostFailure.Equals(BrutalEngine.Runtime.HostFailure other) -> bool
+BrutalEngine.Runtime.HostFailure.Error.get -> BrutalEngine.Core.EngineError
+BrutalEngine.Runtime.HostFailure.Error.init -> void
+BrutalEngine.Runtime.HostFailure.HostFailure() -> void
+BrutalEngine.Runtime.HostFailure.HostFailure(BrutalEngine.Runtime.HostStep Step, BrutalEngine.Core.EngineError Error) -> void
+BrutalEngine.Runtime.HostFailure.Step.get -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostFailure.Step.init -> void
+BrutalEngine.Runtime.HostPhase
+BrutalEngine.Runtime.HostPhase.Running = 2 -> BrutalEngine.Runtime.HostPhase
+BrutalEngine.Runtime.HostPhase.ShuttingDown = 3 -> BrutalEngine.Runtime.HostPhase
+BrutalEngine.Runtime.HostPhase.Splash = 1 -> BrutalEngine.Runtime.HostPhase
+BrutalEngine.Runtime.HostPhase.Starting = 0 -> BrutalEngine.Runtime.HostPhase
+BrutalEngine.Runtime.HostRunResult
+BrutalEngine.Runtime.HostRunResult.<Clone>$() -> BrutalEngine.Runtime.HostRunResult!
+BrutalEngine.Runtime.HostRunResult.CrashException.get -> System.Exception?
+BrutalEngine.Runtime.HostRunResult.CrashException.init -> void
+BrutalEngine.Runtime.HostRunResult.CrashReportPath.get -> string?
+BrutalEngine.Runtime.HostRunResult.CrashReportPath.init -> void
+BrutalEngine.Runtime.HostRunResult.Degradations.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Runtime.HostFailure>!
+BrutalEngine.Runtime.HostRunResult.Degradations.init -> void
+BrutalEngine.Runtime.HostRunResult.Equals(BrutalEngine.Runtime.HostRunResult? other) -> bool
+BrutalEngine.Runtime.HostRunResult.ExitCode.get -> BrutalEngine.Runtime.HostExitCode
+BrutalEngine.Runtime.HostRunResult.ExitCode.init -> void
+BrutalEngine.Runtime.HostRunResult.Failure.get -> BrutalEngine.Runtime.HostFailure?
+BrutalEngine.Runtime.HostRunResult.Failure.init -> void
+BrutalEngine.Runtime.HostRunResult.FramesRun.get -> long
+BrutalEngine.Runtime.HostRunResult.FramesRun.init -> void
+BrutalEngine.Runtime.HostRunResult.HostRunResult() -> void
+BrutalEngine.Runtime.HostRunResult.SteadyStateAllocatedBytes.get -> long
+BrutalEngine.Runtime.HostRunResult.SteadyStateAllocatedBytes.init -> void
+BrutalEngine.Runtime.HostRunResult.SteadyStateFrames.get -> long
+BrutalEngine.Runtime.HostRunResult.SteadyStateFrames.init -> void
+BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.Configure = 10 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.GameInitialize = 120 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.GameShutdown = 140 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.GraphicsBackend = 30 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.GraphicsDevice = 70 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.LeakCheck = 170 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.Logging = 20 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.Modules = 100 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.ModulesStop = 150 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.None = 0 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.Platform = 40 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.Running = 130 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.Splash = 110 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.Teardown = 160 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.UserData = 50 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.Window = 60 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.World = 95 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.RuntimeFeatures
 override BrutalEngine.Runtime.EngineOptions.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.EngineOptions.GetHashCode() -> int
@@ -100,6 +159,11 @@ override BrutalEngine.Runtime.GraphicsSettings.ToString() -> string!
 override BrutalEngine.Runtime.HostBackends.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.HostBackends.GetHashCode() -> int
 override BrutalEngine.Runtime.HostBackends.ToString() -> string!
+override BrutalEngine.Runtime.HostFailure.GetHashCode() -> int
+override BrutalEngine.Runtime.HostFailure.ToString() -> string!
+override BrutalEngine.Runtime.HostRunResult.Equals(object? obj) -> bool
+override BrutalEngine.Runtime.HostRunResult.GetHashCode() -> int
+override BrutalEngine.Runtime.HostRunResult.ToString() -> string!
 static BrutalEngine.Runtime.EngineOptions.operator !=(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
 static BrutalEngine.Runtime.EngineOptions.operator ==(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
 static BrutalEngine.Runtime.FrameLoopOptions.operator !=(BrutalEngine.Runtime.FrameLoopOptions? left, BrutalEngine.Runtime.FrameLoopOptions? right) -> bool
@@ -110,6 +174,11 @@ static BrutalEngine.Runtime.GraphicsSettings.operator !=(BrutalEngine.Runtime.Gr
 static BrutalEngine.Runtime.GraphicsSettings.operator ==(BrutalEngine.Runtime.GraphicsSettings? left, BrutalEngine.Runtime.GraphicsSettings? right) -> bool
 static BrutalEngine.Runtime.HostBackends.operator !=(BrutalEngine.Runtime.HostBackends? left, BrutalEngine.Runtime.HostBackends? right) -> bool
 static BrutalEngine.Runtime.HostBackends.operator ==(BrutalEngine.Runtime.HostBackends? left, BrutalEngine.Runtime.HostBackends? right) -> bool
+static BrutalEngine.Runtime.HostFailure.operator !=(BrutalEngine.Runtime.HostFailure left, BrutalEngine.Runtime.HostFailure right) -> bool
+static BrutalEngine.Runtime.HostFailure.operator ==(BrutalEngine.Runtime.HostFailure left, BrutalEngine.Runtime.HostFailure right) -> bool
+static BrutalEngine.Runtime.HostRunResult.operator !=(BrutalEngine.Runtime.HostRunResult? left, BrutalEngine.Runtime.HostRunResult? right) -> bool
+static BrutalEngine.Runtime.HostRunResult.operator ==(BrutalEngine.Runtime.HostRunResult? left, BrutalEngine.Runtime.HostRunResult? right) -> bool
 static BrutalEngine.Runtime.RuntimeFeatures.IsDevelopmentBuild.get -> bool
 ~override BrutalEngine.Runtime.FrameTiming.Equals(object obj) -> bool
 ~override BrutalEngine.Runtime.FrameTiming.ToString() -> string
+~override BrutalEngine.Runtime.HostFailure.Equals(object obj) -> bool
