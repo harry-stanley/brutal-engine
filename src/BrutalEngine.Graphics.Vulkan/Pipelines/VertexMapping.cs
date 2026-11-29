@@ -1,12 +1,16 @@
+using System;
 using System.Diagnostics;
 using System.Globalization;
 using Brutal.VulkanApi;
+using BrutalEngine.Core;
+using BrutalEngine.Graphics.Vulkan.Devices;
 
 namespace BrutalEngine.Graphics.Vulkan.Pipelines;
 
 /// <summary>
 /// Maps vertex buffer layouts to Vulkan (docs/design/graphics-vulkan.md section 9): each <see cref="VertexFormat"/> to
-/// its <c>VK_FORMAT_*</c> and byte size, and each <see cref="VertexStepMode"/> to its <c>VK_VERTEX_INPUT_RATE_*</c>.
+/// its <c>VK_FORMAT_*</c> and byte size, each <see cref="VertexStepMode"/> to its <c>VK_VERTEX_INPUT_RATE_*</c>, and the
+/// two vertex rules of the portability subset (section 3) to <see cref="ErrorKind.Unsupported"/>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,6 +25,14 @@ namespace BrutalEngine.Graphics.Vulkan.Pipelines;
 /// </remarks>
 internal static class VertexMapping
 {
+    /// <summary>The message of <see cref="CheckPortability"/>'s error for an attribute that reaches past its buffer's stride.</summary>
+    internal const string AttributePastStrideRestricted =
+        "The device's portability subset doesn't let a vertex attribute reach past its buffer's stride (vertexAttributeAccessBeyondStride).";
+
+    /// <summary>The message of <see cref="CheckPortability"/>'s error for a stride that isn't a multiple of the alignment.</summary>
+    internal const string StrideAlignmentRestricted =
+        "The device's portability subset needs every vertex buffer stride to be a multiple of minVertexInputBindingStrideAlignment.";
+
     /// <summary>Gets a vertex format's Vulkan format.</summary>
     /// <param name="format">A <see cref="VertexFormat"/> member.</param>
     /// <returns>The <c>VK_FORMAT_*</c> value.</returns>
@@ -65,6 +77,55 @@ internal static class VertexMapping
         VertexStepMode.Instance => VkVertexInputRate.Instance,
         _ => throw Undefined(nameof(VertexStepMode), (int)mode),
     };
+
+    /// <summary>
+    /// Checks vertex buffer layouts against the portability subset's vertex rules (docs/design/graphics-vulkan.md
+    /// section 3), before the driver sees them.
+    /// </summary>
+    /// <param name="buffers">The pipeline's vertex buffer layouts, validated by the front end (strides and offsets 0 or more).</param>
+    /// <param name="portability">The device's restrictions; <see cref="PortabilityRestrictions.None"/> restricts nothing.</param>
+    /// <returns>
+    /// Success, or <see cref="ErrorKind.Unsupported"/> for the first broken rule, buffer by buffer and the stride before
+    /// the attributes: a stride that isn't a multiple of <see cref="PortabilityRestrictions.MinVertexInputBindingStrideAlignment"/>
+    /// (<see cref="StrideAlignmentRestricted"/>; an alignment that isn't positive, as in <c>default</c>, rejects every
+    /// stride), or, when <see cref="PortabilityRestrictions.VertexAttributeAccessBeyondStride"/> is
+    /// <see langword="false"/>, an attribute whose offset plus format size is greater than its own buffer's stride
+    /// (<see cref="AttributePastStrideRestricted"/>). Attribute formats are read only for that second rule.
+    /// </returns>
+    /// <exception cref="UnreachableException">An attribute's format, read for the second rule, isn't a <see cref="VertexFormat"/> member.</exception>
+    public static Result CheckPortability(ReadOnlySpan<VertexBufferLayout> buffers, in PortabilityRestrictions portability)
+    {
+        int alignment = portability.MinVertexInputBindingStrideAlignment;
+        for (int b = 0; b < buffers.Length; b++)
+        {
+            int stride = buffers[b].Stride;
+            if (alignment <= 0 || stride % alignment != 0)
+            {
+                return new EngineError(ErrorKind.Unsupported, StrideAlignmentRestricted);
+            }
+
+            if (!portability.VertexAttributeAccessBeyondStride && EndsPastStride(buffers[b].Attributes.Span, stride))
+            {
+                return new EngineError(ErrorKind.Unsupported, AttributePastStrideRestricted);
+            }
+        }
+
+        return Result.Success;
+    }
+
+    // Offsets are 0 or more (the front end checks them) and sizes at most 16, so the long sum can't overflow.
+    private static bool EndsPastStride(ReadOnlySpan<VertexAttribute> attributes, int stride)
+    {
+        for (int a = 0; a < attributes.Length; a++)
+        {
+            if ((long)attributes[a].Offset + SizeOf(attributes[a].Format) > stride)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static UnreachableException Undefined(string type, int value) => new(string.Create(
         CultureInfo.InvariantCulture, $"{type} {value} isn't a member of its enum; the front end validates every value before the backend maps it."));

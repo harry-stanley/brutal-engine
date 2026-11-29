@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
 using Xunit;
 
@@ -13,7 +14,8 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Pipelines;
 public sealed class StateMappingTests
 {
     // Below each range, past its last member, and both ends of int; for the stage flags, a bit past the last member
-    // alone and next to defined bits, every bit, and the sign bit alone.
+    // alone and next to defined bits, every bit, and the sign bit alone. The portability check reads an attribute's
+    // format only under the past-stride restriction.
     [Theory]
     [InlineData("format", -1, "VertexFormat -1")]
     [InlineData("format", 11, "VertexFormat 11")]
@@ -22,6 +24,8 @@ public sealed class StateMappingTests
     [InlineData("size", -1, "VertexFormat -1")]
     [InlineData("size", 11, "VertexFormat 11")]
     [InlineData("size", int.MinValue, "VertexFormat -2147483648")]
+    [InlineData("portability", -1, "VertexFormat -1")]
+    [InlineData("portability", 11, "VertexFormat 11")]
     [InlineData("inputRate", -1, "VertexStepMode -1")]
     [InlineData("inputRate", 2, "VertexStepMode 2")]
     [InlineData("inputRate", int.MinValue, "VertexStepMode -2147483648")]
@@ -61,6 +65,10 @@ public sealed class StateMappingTests
                 break;
             case "size":
                 _ = VertexMapping.SizeOf((VertexFormat)value);
+                break;
+            case "portability":
+                VertexBufferLayout[] buffers = [VertexMappingTests.Layout(64, new VertexAttribute(0, (VertexFormat)value, 0))];
+                _ = VertexMapping.CheckPortability(buffers, PortabilityRestrictions.None with { VertexAttributeAccessBeyondStride = false });
                 break;
             case "inputRate":
                 _ = VertexMapping.ToInputRate((VertexStepMode)value);
