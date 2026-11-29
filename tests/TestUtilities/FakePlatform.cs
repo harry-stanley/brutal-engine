@@ -11,8 +11,8 @@ namespace BrutalEngine.TestUtilities;
 
 /// <summary>
 /// An <see cref="IPlatform"/> without SDL for tests: events the test enqueues, a <see cref="ManualTimeProvider"/>
-/// clock, fresh temporary directories, scripted displays, and clipboard and cursor calls recorded instead of reaching
-/// the OS.
+/// clock, fresh temporary directories, scripted displays, and clipboard, cursor and message-box calls recorded instead
+/// of reaching the OS.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -31,8 +31,12 @@ namespace BrutalEngine.TestUtilities;
 /// folder with everything in it.
 /// </para>
 /// <para>
-/// <b>Threads.</b> Not thread-safe: use it on the thread that created it. The members don't check the calling thread
-/// or whether the platform has been disposed.
+/// <b>Threads and disposal</b> follow <see cref="IPlatform"/>: the thread that creates the platform is its main thread,
+/// every member except the five immutable ones throws <see cref="WrongThreadException"/> on any other thread, and every
+/// member except <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the platform is disposed. The
+/// thread is checked first, as the real backend does: on another thread a disposed platform still throws
+/// <see cref="WrongThreadException"/>, <see cref="Dispose"/> included. The test-only members (<see cref="Enqueue"/>, the
+/// scripts and the recorded calls) are main thread only too.
 /// </para>
 /// </remarks>
 public sealed class FakePlatform : IPlatform
@@ -43,9 +47,11 @@ public sealed class FakePlatform : IPlatform
     /// <summary>How many bytes of text the pending events can hold at once; longer text is cut, as the buffer cuts it.</summary>
     public const int PendingTextCapacityBytes = 65536;
 
+    private readonly ThreadAffinity _owner;
     private readonly string _folder;
     private readonly string _userDataDirectory;
     private readonly ReadOnlyCollection<DisplayInfo> _displays;
+    private readonly List<MessageBoxRequest> _messageBoxes = [];
     private readonly List<string> _clipboardWrites = [];
     private readonly List<SystemCursor> _cursorCalls = [];
     private readonly List<bool> _cursorVisibleCalls = [];
@@ -53,9 +59,11 @@ public sealed class FakePlatform : IPlatform
     private PlatformEventBuffer _current = new(PendingEventCapacity, PendingTextCapacityBytes);
     private TimeSpan _pumpAdvance;
     private string _clipboard = string.Empty;
-    private bool _disposed;
+    private EngineError? _userDataFailure;
+    private EngineError? _messageBoxFailure;
+    private volatile bool _disposed;
 
-    /// <summary>Creates the platform and its directories.</summary>
+    /// <summary>Creates the platform and its directories; the calling thread becomes its main thread.</summary>
     /// <param name="options">What it reports and where its directories go.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="options"/>' headless mode isn't a <see cref="HeadlessMode"/> value.</exception>
@@ -88,6 +96,7 @@ public sealed class FakePlatform : IPlatform
             throw new ArgumentException("Displays must not contain null.", nameof(options));
         }
 
+        _owner = ThreadAffinity.CurrentThread();
         _displays = Array.AsReadOnly(displays);
         Headless = options.Headless;
         _folder = Path.Join(options.TemporaryRoot ?? Path.GetTempPath(), "FakePlatform-" + Guid.NewGuid().ToString("N"));
@@ -109,60 +118,97 @@ public sealed class FakePlatform : IPlatform
     }
 
     /// <inheritdoc/>
-    public string BackendName => "Fake";
+    public string BackendName => Immutable("Fake");
 
     /// <inheritdoc/>
-    public string VideoDriver => "fake";
+    public string VideoDriver => Immutable("fake");
 
     /// <inheritdoc/>
-    public HeadlessMode Headless { get; }
+    public HeadlessMode Headless
+    {
+        get => Immutable(field);
+    }
 
     /// <summary>
     /// The platform's clock, as a <see cref="ManualTimeProvider"/> the test advances. Reading this property is safe on
     /// any thread (it always returns the same instance); the clock itself isn't thread-safe, so advance and read it on the
     /// test's thread.
     /// </summary>
-    public ManualTimeProvider Clock { get; } = new();
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    public ManualTimeProvider Clock
+    {
+        get => Immutable(field);
+    } = new();
 
     /// <inheritdoc/>
     TimeProvider IPlatform.Clock => Clock;
 
     /// <summary>The fresh, absolute application directory; deleted at <see cref="Dispose"/>. Any thread.</summary>
-    public string BaseDirectory { get; }
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    public string BaseDirectory
+    {
+        get => Immutable(field);
+    }
 
     /// <inheritdoc/>
-    public PlatformEventBatch Events => _current.AsBatch();
+    public PlatformEventBatch Events
+    {
+        get
+        {
+            Check(nameof(Events));
+            return _current.AsBatch();
+        }
+    }
 
     /// <summary>The displays from <see cref="FakePlatformOptions.Displays"/>: the same list on every read.</summary>
-    public IReadOnlyList<DisplayInfo> Displays => _displays;
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public IReadOnlyList<DisplayInfo> Displays => Checked(_displays, nameof(Displays));
 
     /// <summary>How far each <see cref="PumpEvents"/> advances <see cref="Clock"/>, standing in for frame pacing; zero at first.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public TimeSpan PumpAdvance
     {
-        get => _pumpAdvance;
+        get => Checked(_pumpAdvance, nameof(PumpAdvance));
         set
         {
+            Check(nameof(PumpAdvance));
             ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.Zero);
             _pumpAdvance = value;
         }
     }
 
+    /// <summary>Every request <see cref="ShowMessageBox"/> accepted, in call order, whatever it returned.</summary>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public IReadOnlyList<MessageBoxRequest> MessageBoxes => Checked(_messageBoxes.AsReadOnly(), nameof(MessageBoxes));
+
     /// <summary>Every text <see cref="SetClipboardText"/> received, in call order.</summary>
-    public IReadOnlyList<string> ClipboardWrites => _clipboardWrites.AsReadOnly();
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public IReadOnlyList<string> ClipboardWrites => Checked(_clipboardWrites.AsReadOnly(), nameof(ClipboardWrites));
 
     /// <summary>Every shape <see cref="SetCursor"/> received, in call order.</summary>
-    public IReadOnlyList<SystemCursor> CursorCalls => _cursorCalls.AsReadOnly();
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public IReadOnlyList<SystemCursor> CursorCalls => Checked(_cursorCalls.AsReadOnly(), nameof(CursorCalls));
 
     /// <summary>Every value <see cref="SetCursorVisible"/> received, in call order.</summary>
-    public IReadOnlyList<bool> CursorVisibleCalls => _cursorVisibleCalls.AsReadOnly();
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public IReadOnlyList<bool> CursorVisibleCalls => Checked(_cursorVisibleCalls.AsReadOnly(), nameof(CursorVisibleCalls));
 
     /// <summary>Queues an event for the next <see cref="PumpEvents"/>, after the ones already queued.</summary>
     /// <param name="platformEvent">The event, copied. Any kind except <see cref="PlatformEventKind.TextInput"/>.</param>
     /// <exception cref="ArgumentException">It is a text event: use <see cref="EnqueueText"/>.</exception>
     /// <exception cref="InvalidOperationException"><see cref="PendingEventCapacity"/> events are already queued.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public void Enqueue(in PlatformEvent platformEvent)
     {
+        Check(nameof(Enqueue));
         _pending.Add(platformEvent);
     }
 
@@ -172,22 +218,59 @@ public sealed class FakePlatform : IPlatform
     /// <param name="utf8">The text as UTF-8, copied; cut as <see cref="PlatformEventBuffer.AddText"/> cuts it when the pending text space runs out.</param>
     /// <exception cref="ArgumentException"><paramref name="utf8"/> isn't valid UTF-8.</exception>
     /// <exception cref="InvalidOperationException"><see cref="PendingEventCapacity"/> events are already queued.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public void EnqueueText(WindowId window, long timestamp, ReadOnlySpan<byte> utf8)
     {
+        Check(nameof(EnqueueText));
         _pending.AddText(window, timestamp, utf8);
     }
 
-    /// <summary>Gets the fresh user data directory.</summary>
-    /// <returns>The same absolute directory on every call.</returns>
-    public Result<string> GetUserDataDirectory() => _userDataDirectory;
+    /// <summary>Makes the next <see cref="GetUserDataDirectory"/> return an error, once; the call after it succeeds again.</summary>
+    /// <param name="error">The error to return, for example <see cref="ErrorKind.Io"/>.</param>
+    /// <exception cref="InvalidOperationException">A failure of it is already pending.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public void FailNextGetUserDataDirectory(EngineError error)
+    {
+        Check(nameof(FailNextGetUserDataDirectory));
+        Script(ref _userDataFailure, error, nameof(GetUserDataDirectory));
+    }
+
+    /// <summary>
+    /// Makes the next <see cref="ShowMessageBox"/> that passes its argument checks return an error, once; the call
+    /// after it behaves normally again. The failed request is still recorded in <see cref="MessageBoxes"/>.
+    /// </summary>
+    /// <param name="error">The error to return, for example <see cref="ErrorKind.Native"/>.</param>
+    /// <exception cref="InvalidOperationException">A failure of it is already pending.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public void FailNextShowMessageBox(EngineError error)
+    {
+        Check(nameof(FailNextShowMessageBox));
+        Script(ref _messageBoxFailure, error, nameof(ShowMessageBox));
+    }
+
+    /// <summary>Gets the fresh user data directory, or the scripted failure once.</summary>
+    /// <returns>The same absolute directory on every call; or the error of <see cref="FailNextGetUserDataDirectory"/>.</returns>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public Result<string> GetUserDataDirectory()
+    {
+        Check(nameof(GetUserDataDirectory));
+        return Take(ref _userDataFailure, out EngineError error) ? error : _userDataDirectory;
+    }
 
     /// <summary>Creates nothing: the fake has no windows yet.</summary>
     /// <param name="options">The window's options.</param>
     /// <returns>Always <see cref="ErrorKind.Unsupported"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public Result<IWindow> CreateWindow(WindowOptions options)
     {
         // TODO(#359): fake windows and their surface source.
+        Check(nameof(CreateWindow));
         ArgumentNullException.ThrowIfNull(options);
         return new EngineError(ErrorKind.Unsupported, "FakePlatform has no windows.");
     }
@@ -197,8 +280,11 @@ public sealed class FakePlatform : IPlatform
     /// batch. The fake never defers events: the queue holds at most one batch.
     /// </summary>
     /// <returns>The new batch, also <see cref="Events"/> until the next pump; events queued after it go to the next one.</returns>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public PlatformEventBatch PumpEvents()
     {
+        Check(nameof(PumpEvents));
         Clock.Advance(_pumpAdvance);
         (_current, _pending) = (_pending, _current);
         _pending.Clear();
@@ -219,8 +305,11 @@ public sealed class FakePlatform : IPlatform
     /// <paramref name="timeout"/> is <see cref="Timeout.InfiniteTimeSpan"/> and nothing is queued: only the test's thread
     /// can enqueue, so the wait would never end.
     /// </exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public bool WaitForEvents(TimeSpan timeout)
     {
+        Check(nameof(WaitForEvents));
         if ((timeout < TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan) || timeout > TimeSpan.FromMilliseconds(int.MaxValue))
         {
             throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "The timeout must be from 0 to int.MaxValue milliseconds, or infinite.");
@@ -244,8 +333,11 @@ public sealed class FakePlatform : IPlatform
     /// <param name="display">The display.</param>
     /// <returns>A one-entry list with the display's <see cref="DisplayInfo.CurrentMode"/>; or <see cref="ErrorKind.NotFound"/> if it isn't listed.</returns>
     /// <exception cref="ArgumentException"><paramref name="display"/> is <c>default(DisplayId)</c>.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public Result<IReadOnlyList<DisplayMode>> GetFullscreenModes(DisplayId display)
     {
+        Check(nameof(GetFullscreenModes));
         if (display == default)
         {
             throw new ArgumentException("default(DisplayId) is no display.", nameof(display));
@@ -264,14 +356,19 @@ public sealed class FakePlatform : IPlatform
 
     /// <summary>Gets the text of the last <see cref="SetClipboardText"/>.</summary>
     /// <returns>That text, or an empty string before any; never fails.</returns>
-    public Result<string> GetClipboardText() => _clipboard;
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public Result<string> GetClipboardText() => Checked(_clipboard, nameof(GetClipboardText));
 
     /// <summary>Records the text in <see cref="ClipboardWrites"/> and keeps it for <see cref="GetClipboardText"/>.</summary>
     /// <param name="text">The text.</param>
     /// <returns>Success.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="text"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public Result SetClipboardText(string text)
     {
+        Check(nameof(SetClipboardText));
         ArgumentNullException.ThrowIfNull(text);
         _clipboardWrites.Add(text);
         _clipboard = text;
@@ -282,8 +379,11 @@ public sealed class FakePlatform : IPlatform
     /// <param name="cursor">The shape.</param>
     /// <returns>Success.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="cursor"/> isn't a <see cref="SystemCursor"/> value.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public Result SetCursor(SystemCursor cursor)
     {
+        Check(nameof(SetCursor));
         if ((uint)cursor > (uint)SystemCursor.Pointer)
         {
             throw new ArgumentOutOfRangeException(nameof(cursor), cursor, "Not a SystemCursor value.");
@@ -296,23 +396,32 @@ public sealed class FakePlatform : IPlatform
     /// <summary>Records the value in <see cref="CursorVisibleCalls"/>.</summary>
     /// <param name="visible">Whether to show the cursor.</param>
     /// <returns>Success.</returns>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public Result SetCursorVisible(bool visible)
     {
+        Check(nameof(SetCursorVisible));
         _cursorVisibleCalls.Add(visible);
         return Result.Success;
     }
 
-    /// <summary>Checks the request as the contract requires and returns without showing anything.</summary>
+    /// <summary>
+    /// Checks the request as the contract requires, records it in <see cref="MessageBoxes"/>, and returns without
+    /// showing anything.
+    /// </summary>
     /// <param name="request">The kind, title, message and optional parent window.</param>
     /// <returns>
-    /// <see cref="ErrorKind.Unavailable"/> when <see cref="Headless"/> isn't <see cref="HeadlessMode.None"/>, and success
-    /// when it is.
+    /// The error of <see cref="FailNextShowMessageBox"/> once; otherwise <see cref="ErrorKind.Unavailable"/> when
+    /// <see cref="Headless"/> isn't <see cref="HeadlessMode.None"/>, and success when it is.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="request"/>'s title or message is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="request"/>'s kind isn't a <see cref="MessageBoxKind"/> value.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public Result ShowMessageBox(MessageBoxRequest request)
     {
+        Check(nameof(ShowMessageBox));
         ArgumentNullException.ThrowIfNull(request);
         if (request.Title is null || request.Message is null)
         {
@@ -324,15 +433,23 @@ public sealed class FakePlatform : IPlatform
             throw new ArgumentOutOfRangeException(nameof(request), request.Kind, "Not a MessageBoxKind value.");
         }
 
+        _messageBoxes.Add(request);
+        if (Take(ref _messageBoxFailure, out EngineError error))
+        {
+            return error;
+        }
+
         return Headless == HeadlessMode.None
             ? Result.Success
             : new EngineError(ErrorKind.Unavailable, "The platform is headless: no message box is shown.");
     }
 
-    /// <summary>Deletes the platform's folder with its directories; a second call does nothing.</summary>
+    /// <summary>Deletes the platform's folder with its directories; a second call does nothing. Main thread only.</summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     /// <exception cref="IOException">A file in the folder is still open (Windows). The platform is disposed anyway.</exception>
     public void Dispose()
     {
+        _owner.ThrowIfNotCurrentThread(nameof(Dispose));
         if (_disposed)
         {
             return;
@@ -343,5 +460,41 @@ public sealed class FakePlatform : IPlatform
         {
             Directory.Delete(_folder, recursive: true);
         }
+    }
+
+    private static void Script(ref EngineError? slot, EngineError error, string operation)
+    {
+        if (slot is not null)
+        {
+            throw new InvalidOperationException($"A failure of {operation} is already pending.");
+        }
+
+        slot = error;
+    }
+
+    private static bool Take(ref EngineError? slot, out EngineError error)
+    {
+        error = slot.GetValueOrDefault();
+        bool pending = slot.HasValue;
+        slot = null;
+        return pending;
+    }
+
+    private T Immutable<T>(T value)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return value;
+    }
+
+    private T Checked<T>(T value, string apiName)
+    {
+        Check(apiName);
+        return value;
+    }
+
+    private void Check(string apiName)
+    {
+        _owner.ThrowIfNotCurrentThread(apiName);
+        ObjectDisposedException.ThrowIf(_disposed, this);
     }
 }
