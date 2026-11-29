@@ -1,4 +1,38 @@
 #nullable enable
+BrutalEngine.Runtime.EngineOptions
+BrutalEngine.Runtime.EngineOptions.<Clone>$() -> BrutalEngine.Runtime.EngineOptions!
+BrutalEngine.Runtime.EngineOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
+BrutalEngine.Runtime.EngineOptions.Allocator.init -> void
+BrutalEngine.Runtime.EngineOptions.Application.get -> string!
+BrutalEngine.Runtime.EngineOptions.Application.init -> void
+BrutalEngine.Runtime.EngineOptions.ApplicationVersion.get -> string?
+BrutalEngine.Runtime.EngineOptions.ApplicationVersion.init -> void
+BrutalEngine.Runtime.EngineOptions.Backends.get -> BrutalEngine.Runtime.HostBackends!
+BrutalEngine.Runtime.EngineOptions.Backends.init -> void
+BrutalEngine.Runtime.EngineOptions.CommandLine.get -> System.Collections.Generic.IReadOnlyList<string!>!
+BrutalEngine.Runtime.EngineOptions.CommandLine.init -> void
+BrutalEngine.Runtime.EngineOptions.ContentDirectory.get -> string?
+BrutalEngine.Runtime.EngineOptions.ContentDirectory.init -> void
+BrutalEngine.Runtime.EngineOptions.EngineOptions() -> void
+BrutalEngine.Runtime.EngineOptions.Equals(BrutalEngine.Runtime.EngineOptions? other) -> bool
+BrutalEngine.Runtime.EngineOptions.FrameLimit.get -> int?
+BrutalEngine.Runtime.EngineOptions.FrameLimit.init -> void
+BrutalEngine.Runtime.EngineOptions.Graphics.get -> BrutalEngine.Runtime.GraphicsSettings!
+BrutalEngine.Runtime.EngineOptions.Graphics.init -> void
+BrutalEngine.Runtime.EngineOptions.Headless.get -> BrutalEngine.Platform.HeadlessMode
+BrutalEngine.Runtime.EngineOptions.Headless.init -> void
+BrutalEngine.Runtime.EngineOptions.LeakCheck.get -> bool?
+BrutalEngine.Runtime.EngineOptions.LeakCheck.init -> void
+BrutalEngine.Runtime.EngineOptions.Loop.get -> BrutalEngine.Runtime.FrameLoopOptions!
+BrutalEngine.Runtime.EngineOptions.Loop.init -> void
+BrutalEngine.Runtime.EngineOptions.Organization.get -> string!
+BrutalEngine.Runtime.EngineOptions.Organization.init -> void
+BrutalEngine.Runtime.EngineOptions.UserDataDirectory.get -> string?
+BrutalEngine.Runtime.EngineOptions.UserDataDirectory.init -> void
+BrutalEngine.Runtime.EngineOptions.Window.get -> BrutalEngine.Platform.WindowOptions!
+BrutalEngine.Runtime.EngineOptions.Window.init -> void
+BrutalEngine.Runtime.EngineOptions.World.get -> BrutalEngine.World.WorldOptions!
+BrutalEngine.Runtime.EngineOptions.World.init -> void
 BrutalEngine.Runtime.FixedStepClock
 BrutalEngine.Runtime.FixedStepClock.Advance(long timestamp) -> BrutalEngine.Runtime.FrameTiming
 BrutalEngine.Runtime.FixedStepClock.FixedDelta.get -> System.TimeSpan
@@ -28,13 +62,52 @@ BrutalEngine.Runtime.FrameTiming.FrameTiming() -> void
 BrutalEngine.Runtime.FrameTiming.FrameTiming(int Steps, float Alpha, System.TimeSpan Delta, bool Clamped) -> void
 BrutalEngine.Runtime.FrameTiming.Steps.get -> int
 BrutalEngine.Runtime.FrameTiming.Steps.init -> void
+BrutalEngine.Runtime.GraphicsSettings
+BrutalEngine.Runtime.GraphicsSettings.<Clone>$() -> BrutalEngine.Runtime.GraphicsSettings!
+BrutalEngine.Runtime.GraphicsSettings.Adapter.get -> BrutalEngine.Graphics.AdapterSelection
+BrutalEngine.Runtime.GraphicsSettings.Adapter.init -> void
+BrutalEngine.Runtime.GraphicsSettings.Equals(BrutalEngine.Runtime.GraphicsSettings? other) -> bool
+BrutalEngine.Runtime.GraphicsSettings.FramesInFlight.get -> int
+BrutalEngine.Runtime.GraphicsSettings.FramesInFlight.init -> void
+BrutalEngine.Runtime.GraphicsSettings.GraphicsSettings() -> void
+BrutalEngine.Runtime.GraphicsSettings.PresentMode.get -> BrutalEngine.Graphics.PresentMode
+BrutalEngine.Runtime.GraphicsSettings.PresentMode.init -> void
+BrutalEngine.Runtime.GraphicsSettings.Validation.get -> bool?
+BrutalEngine.Runtime.GraphicsSettings.Validation.init -> void
+BrutalEngine.Runtime.GraphicsSettings.VulkanLoaderPath.get -> string?
+BrutalEngine.Runtime.GraphicsSettings.VulkanLoaderPath.init -> void
+BrutalEngine.Runtime.HostBackends
+BrutalEngine.Runtime.HostBackends.<Clone>$() -> BrutalEngine.Runtime.HostBackends!
+BrutalEngine.Runtime.HostBackends.CreatePlatform.get -> System.Func<BrutalEngine.Platform.PlatformOptions!, BrutalEngine.Core.Result<BrutalEngine.Platform.IPlatform!>>?
+BrutalEngine.Runtime.HostBackends.CreatePlatform.init -> void
+BrutalEngine.Runtime.HostBackends.Equals(BrutalEngine.Runtime.HostBackends? other) -> bool
+BrutalEngine.Runtime.HostBackends.Graphics.get -> BrutalEngine.Graphics.Backend.IGraphicsBackend?
+BrutalEngine.Runtime.HostBackends.Graphics.init -> void
+BrutalEngine.Runtime.HostBackends.HostBackends() -> void
+BrutalEngine.Runtime.HostBackends.ShowFatalError.get -> System.Func<string!, string!, bool>?
+BrutalEngine.Runtime.HostBackends.ShowFatalError.init -> void
+override BrutalEngine.Runtime.EngineOptions.Equals(object? obj) -> bool
+override BrutalEngine.Runtime.EngineOptions.GetHashCode() -> int
+override BrutalEngine.Runtime.EngineOptions.ToString() -> string!
 override BrutalEngine.Runtime.FrameLoopOptions.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.FrameLoopOptions.GetHashCode() -> int
 override BrutalEngine.Runtime.FrameLoopOptions.ToString() -> string!
 override BrutalEngine.Runtime.FrameTiming.GetHashCode() -> int
+override BrutalEngine.Runtime.GraphicsSettings.Equals(object? obj) -> bool
+override BrutalEngine.Runtime.GraphicsSettings.GetHashCode() -> int
+override BrutalEngine.Runtime.GraphicsSettings.ToString() -> string!
+override BrutalEngine.Runtime.HostBackends.Equals(object? obj) -> bool
+override BrutalEngine.Runtime.HostBackends.GetHashCode() -> int
+override BrutalEngine.Runtime.HostBackends.ToString() -> string!
+static BrutalEngine.Runtime.EngineOptions.operator !=(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
+static BrutalEngine.Runtime.EngineOptions.operator ==(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
 static BrutalEngine.Runtime.FrameLoopOptions.operator !=(BrutalEngine.Runtime.FrameLoopOptions? left, BrutalEngine.Runtime.FrameLoopOptions? right) -> bool
 static BrutalEngine.Runtime.FrameLoopOptions.operator ==(BrutalEngine.Runtime.FrameLoopOptions? left, BrutalEngine.Runtime.FrameLoopOptions? right) -> bool
 static BrutalEngine.Runtime.FrameTiming.operator !=(BrutalEngine.Runtime.FrameTiming left, BrutalEngine.Runtime.FrameTiming right) -> bool
 static BrutalEngine.Runtime.FrameTiming.operator ==(BrutalEngine.Runtime.FrameTiming left, BrutalEngine.Runtime.FrameTiming right) -> bool
+static BrutalEngine.Runtime.GraphicsSettings.operator !=(BrutalEngine.Runtime.GraphicsSettings? left, BrutalEngine.Runtime.GraphicsSettings? right) -> bool
+static BrutalEngine.Runtime.GraphicsSettings.operator ==(BrutalEngine.Runtime.GraphicsSettings? left, BrutalEngine.Runtime.GraphicsSettings? right) -> bool
+static BrutalEngine.Runtime.HostBackends.operator !=(BrutalEngine.Runtime.HostBackends? left, BrutalEngine.Runtime.HostBackends? right) -> bool
+static BrutalEngine.Runtime.HostBackends.operator ==(BrutalEngine.Runtime.HostBackends? left, BrutalEngine.Runtime.HostBackends? right) -> bool
 ~override BrutalEngine.Runtime.FrameTiming.Equals(object obj) -> bool
 ~override BrutalEngine.Runtime.FrameTiming.ToString() -> string

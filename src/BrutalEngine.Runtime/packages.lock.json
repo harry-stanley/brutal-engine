@@ -22,6 +22,25 @@
       },
       "brutalengine.core": {
         "type": "Project"
+      },
+      "brutalengine.graphics": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Core": "[1.0.0, )",
+          "BrutalEngine.Platform": "[1.0.0, )"
+        }
+      },
+      "brutalengine.platform": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Core": "[1.0.0, )"
+        }
+      },
+      "brutalengine.world": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Core": "[1.0.0, )"
+        }
       }
     },
     "net11.0/linux-x64": {},
