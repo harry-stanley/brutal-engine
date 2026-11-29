@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "shaders": [
+    {
+      "source": "triangle.slang",
+      "entries": [
+        { "name": "vertMain", "stage": "vertex" },
+        { "name": "fragMain", "stage": "fragment" }
+      ]
+    },
+    {
+      "source": "bindings.slang",
+      "entries": [{ "name": "csMain", "stage": "compute" }]
+    }
+  ]
+}
