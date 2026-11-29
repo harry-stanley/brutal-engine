@@ -195,7 +195,7 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
             using Logger logger = new(new LoggerOptions { Sinks = [sink], MinimumLevel = LogLevel.Trace });
             using FramePools pools = new(native, gate, 2, new HeapAllocator(), logger.CreateCategory("Graphics.Vulkan"), PersistentPoolsTests.Small);
             FrameSlots slots = CreateSlots(gpu, 2, gate, pools);
-            VkResult[] exhausted = [.. Enumerable.Repeat(VkResult.ErrorOutOfPoolMemory, 2 * Failures)];
+            VkResult[] exhausted = [.. Enumerable.Repeat<VkResult[]>([VkResult.Success, VkResult.ErrorOutOfPoolMemory, VkResult.ErrorOutOfPoolMemory], Failures).SelectMany(round => round)];
 
             // Warm-up: the same frame as measured, so each slot's chain holds its second pool (the one-time costs: the
             // pools, the chains' native arrays, the first growth's log line and the JIT).
@@ -212,8 +212,8 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
             native.Script(exhausted);
             (long failureBytes, bool failed) = MeasureFailures(slots, pools, faults, layout, Failures);
 
-            // Growth on slot 0: the first exhaustion moves to the second pool, the next three add pools 3 to 5, each logged,
-            // the last one past the chain's first array of 4.
+            // Growth on slot 0, after a set in its first pool: the first exhaustion moves to the second pool, the next three
+            // add pools 3 to 5, each logged, the last one past the chain's first array of 4.
             ok &= failed && pools.Reset(0).IsSuccess;
             (long growthBytes, bool grew) = MeasureGrowth(pools, faults, layout, 4);
             ok &= grew;
@@ -305,6 +305,65 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
         Assert.Equal((0, 0, 2), (pools.PoolCount(0), pools.PoolCount(1), pools.PoolCount(2)));
     }
 
+    // A set no pool can hold: on an empty chain (0), on a chain whose only pool holds a set (1), on a reset chain of two
+    // pools (2), and on one whose first pool holds a set after the reset (3). The first call makes at most one pool, the
+    // second none, both are OutOfMemory, and the chain stays on its first pool, where a set that fits still goes.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Allocate_SetThatNeverFits_IsOutOfMemoryWithoutGrowthOrMove(int chain)
+    {
+        RecordingPools native = new();
+        ValidationLog sink = new();
+        using Logger logger = new(new LoggerOptions { Sinks = [sink], MinimumLevel = LogLevel.Trace });
+        using FramePools pools = new(native, new VulkanCallGate(), 1, new HeapAllocator(), logger.CreateCategory("Graphics.Vulkan"), PersistentPoolsTests.Small);
+        if (chain >= 2)
+        {
+            _ = Allocated(pools.Allocate(0, _layout));
+            native.AllocateResults.Enqueue(VkResult.ErrorOutOfPoolMemory);
+            _ = Allocated(pools.Allocate(0, _layout));
+            AssertSuccess(pools.Reset(0));
+        }
+
+        if (chain is 1 or 3)
+        {
+            _ = Allocated(pools.Allocate(0, _layout));
+        }
+
+        int setup = native.Calls.Count, poolsBefore = chain == 0 ? 1 : 2, logged = chain == 0 ? 0 : 1;
+        for (int i = chain is 1 or 3 ? 4 : 2; i > 0; i--)
+        {
+            native.AllocateResults.Enqueue(VkResult.ErrorOutOfPoolMemory);
+        }
+
+        EngineError never = new(ErrorKind.OutOfMemory, PersistentPools.Exhausted, (int)VkResult.ErrorOutOfPoolMemory);
+        Assert.Equal(never, pools.Allocate(0, _layout).Error);
+        Assert.Equal(poolsBefore, pools.PoolCount(0));
+        Assert.Equal(never, pools.Allocate(0, _layout).Error);
+        Assert.Equal(poolsBefore, pools.PoolCount(0));
+        _ = Allocated(pools.Allocate(0, _layout));
+
+        // Pools by creation order, 1 first.
+        Dictionary<nint, int> order = [];
+        foreach ((string call, nint pool) in native.Calls.Where(c => c.Call == "create"))
+        {
+            order[pool] = order.Count + 1;
+        }
+
+        (string, int)[] expected = chain switch
+        {
+            0 => [("create", 1), ("allocate", 1), ("allocate", 1), ("allocate", 1)],
+            1 => [("allocate", 1), ("create", 2), ("allocate", 2), ("allocate", 1), ("allocate", 2), ("allocate", 1)],
+            2 => [("allocate", 1), ("allocate", 1), ("allocate", 1)],
+            _ => [("allocate", 1), ("allocate", 2), ("allocate", 1), ("allocate", 2), ("allocate", 1)],
+        };
+        Assert.Equal(expected, native.Calls.Skip(chain == 0 ? 0 : setup).Select(c => (c.Call, order[c.Pool])));
+        Assert.Equal(logged, sink.Entries.Count);
+        Assert.Equal(poolsBefore, pools.PoolCount(0));
+    }
+
     // The retry runs in a new pool (the chain had one), or in the chain's existing next pool (after a reset).
     [Theory]
     [MemberData(nameof(RetryPairs))]
@@ -319,6 +378,7 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
             native.AllocateResults.Enqueue(VkResult.ErrorOutOfPoolMemory);
             _ = Allocated(pools.Allocate(0, _layout));
             AssertSuccess(pools.Reset(0));
+            _ = Allocated(pools.Allocate(0, _layout));
         }
 
         native.Calls.Clear();
@@ -371,8 +431,10 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
         Assert.Equal((lost, 1), (gate.IsLost, pools.PoolCount(0)));
         Assert.Empty(sink.Entries);
 
-        // The chain still has no second pool, so the next allocation creates it (the third creation call, after the failed one).
+        // The chain stayed on its first pool and still has no second, so the next exhaustion creates it (the third creation
+        // call, after the failed one).
         native.CreateResult = VkResult.Success;
+        native.AllocateResults.Enqueue(VkResult.ErrorOutOfPoolMemory);
         _ = Allocated(pools.Allocate(0, _layout));
         Assert.Equal((2, 3), (pools.PoolCount(0), native.CallCount("create")));
         Assert.Single(sink.Entries);
@@ -515,7 +577,9 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
         Assert.Throws<OutOfMemoryException>(() => pools.Allocate(0, _layout));
         Assert.Equal((4, 4), (pools.PoolCount(0), native.CallCount("create")));
 
+        // The chain stayed on its fourth pool, so the next exhaustion grows it.
         allocator.Fail = false;
+        native.AllocateResults.Enqueue(VkResult.ErrorOutOfPoolMemory);
         _ = Allocated(pools.Allocate(0, _layout));
         Assert.Equal((5, 5), (pools.PoolCount(0), native.CallCount("create")));
     }
@@ -610,6 +674,7 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
             ok &= pools.Reset(1).IsSuccess;
             faults.FailNth(VulkanCall.AllocateDescriptorSets, 1, VkResult.ErrorOutOfHostMemory);
             ok &= pools.Allocate(1, layout).Error.Kind == ErrorKind.OutOfMemory;
+            ok &= pools.Allocate(1, layout).IsSuccess;
             ok &= pools.Allocate(1, layout).Error.Message == PersistentPools.Exhausted;
             faults.FailNth(VulkanCall.ResetDescriptorPool, 1, VkResult.ErrorOutOfHostMemory);
             ok &= slots.Begin(1).IsFailure;
@@ -621,8 +686,8 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
     // Allocates on slot 0 after an injected exhaustion each time; returns the bytes and whether every allocation succeeded.
     private static (long Bytes, bool Ok) MeasureGrowth(FramePools pools, VulkanFaultInjector faults, VkDescriptorSetLayout layout, int count)
     {
-        bool ok = true;
         long before = GC.GetAllocatedBytesForCurrentThread();
+        bool ok = pools.Allocate(0, layout).IsSuccess;
         for (int i = 0; i < count; i++)
         {
             faults.FailNth(VulkanCall.AllocateDescriptorSets, 1, VkResult.ErrorOutOfPoolMemory);

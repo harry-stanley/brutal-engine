@@ -23,6 +23,12 @@ namespace BrutalEngine.Graphics.Vulkan.Descriptors;
 /// creating or logging anything.
 /// </para>
 /// <para>
+/// A set that doesn't fit an empty pool can never fit, so it doesn't grow the chain: a pool code from a current pool with
+/// no set allocated since it was created or reset is <see cref="ErrorKind.OutOfMemory"/> with no move, and so is a pool
+/// code on the retry, after which the chain's current pool is the one it was. The first such call makes at most one pool,
+/// later ones none.
+/// </para>
+/// <para>
 /// <see cref="Reset"/> resets every pool of the slot (<c>vkResetDescriptorPool</c>,
 /// <c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs:119</c>), which frees every set allocated from them, and makes the
 /// first pool current again.
@@ -97,35 +103,46 @@ internal sealed unsafe class FramePools : IDisposable
     /// <returns>The set, valid until the slot's next <see cref="Reset"/>; or the error.</returns>
     /// <exception cref="ObjectDisposedException">The pools are disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="slot"/> is outside 0 to <see cref="Count"/> minus 1.</exception>
-    /// <exception cref="OutOfMemoryException">The chain's array couldn't grow; thrown before the pool is created, so nothing changed.</exception>
+    /// <exception cref="OutOfMemoryException">The chain's array couldn't grow; thrown before the pool is created and before the chain moves, so the chain is as it was.</exception>
     public Result<VkDescriptorSet> Allocate(int slot, VkDescriptorSetLayout layout)
     {
         ref Chain chain = ref Slot(slot);
         VkResult result;
         VkDescriptorSet set;
-        if (chain.Current < chain.Count)
+        int next = chain.Current;
+        if (next < chain.Count)
         {
-            result = PersistentPools.AllocateSet(_native, _gate, Pools(chain)[chain.Current], layout, out set);
+            result = PersistentPools.AllocateSet(_native, _gate, Pools(chain)[next], layout, out set);
             if (result == VkResult.Success)
             {
+                chain.CurrentUsed = true;
                 return set;
             }
 
-            if (!PersistentPools.IsExhausted(result))
+            // An unused pool that can't fit the set is as empty as the next one, so moving wouldn't fit it either.
+            if (!PersistentPools.IsExhausted(result) || !chain.CurrentUsed)
             {
                 return PersistentPools.Failure(_gate, result);
             }
 
-            chain.Current++;
+            next++;
         }
 
-        if (chain.Current == chain.Count && Grow(ref chain, slot).TryGetError(out EngineError error))
+        if (next == chain.Count && Grow(ref chain, slot).TryGetError(out EngineError error))
         {
             return error;
         }
 
-        result = PersistentPools.AllocateSet(_native, _gate, Pools(chain)[chain.Current], layout, out set);
-        return result == VkResult.Success ? set : PersistentPools.Failure(_gate, result);
+        // The chain moves only once the next pool holds the set, so a set that never fits leaves the current pool in use.
+        result = PersistentPools.AllocateSet(_native, _gate, Pools(chain)[next], layout, out set);
+        if (result != VkResult.Success)
+        {
+            return PersistentPools.Failure(_gate, result);
+        }
+
+        chain.Current = next;
+        chain.CurrentUsed = true;
+        return set;
     }
 
     /// <summary>Opens a slot's chain for a new frame: resets each of its pools, oldest first, and makes the first current.</summary>
@@ -147,6 +164,7 @@ internal sealed unsafe class FramePools : IDisposable
         }
 
         chain.Current = 0;
+        chain.CurrentUsed = false;
         return Result.Success;
     }
 
@@ -224,12 +242,14 @@ internal sealed unsafe class FramePools : IDisposable
         return Result.Success;
     }
 
-    // One slot's pools: Count created, in an array of Capacity; Current is the pool allocating now.
+    // One slot's pools: Count created, in an array of Capacity; Current is the pool allocating now, CurrentUsed whether it
+    // holds a set since the slot's last reset.
     private struct Chain
     {
         public VkDescriptorPool* Pools;
         public int Count;
         public int Capacity;
         public int Current;
+        public bool CurrentUsed;
     }
 }
