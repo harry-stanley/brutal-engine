@@ -11,9 +11,9 @@ namespace BrutalEngine.Graphics.Vulkan.Frames;
 
 /// <summary>
 /// A device's frames in flight (docs/design/graphics-vulkan.md section 5): per slot a fence, a command pool with one
-/// primary command buffer and a <c>submitted</c> flag, plus the frame bind groups' descriptor pools when given, with the contract's waits, polls, opens and submits
-/// (<c>IBackendDevice.WaitForFrame</c>, <c>IsFrameComplete</c>, <c>BeginFrame</c> and <c>Execute</c>'s submit), and the
-/// bounded idle wait.
+/// primary command buffer and a <c>submitted</c> flag, plus the frame bind groups' descriptor pools when given, with the
+/// contract's waits, polls, opens and submits (<c>IBackendDevice.WaitForFrame</c>, <c>IsFrameComplete</c>,
+/// <c>BeginFrame</c> and <c>Execute</c>'s submit), and the bounded idle wait.
 /// </summary>
 /// <remarks>
 /// <para>
