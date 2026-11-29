@@ -290,6 +290,7 @@ internal sealed unsafe class PersistentPools : IDisposable
 
     /// <summary>The real calls, through the device's raw function table.</summary>
     /// <param name="device">The live device.</param>
+    /// <remarks>Sound: every member forwards the caller's pointers unchanged, and the caller keeps them valid for the call.</remarks>
     internal sealed class NativePools(Device device) : INative
     {
         /// <inheritdoc/>

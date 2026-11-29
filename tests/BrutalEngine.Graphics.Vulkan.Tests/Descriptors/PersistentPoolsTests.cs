@@ -144,6 +144,32 @@ public sealed class PersistentPoolsTests(GpuResourceFixture fixture) : IClassFix
         }
     }
 
+    // A real free, then the same set freed again with the raw call: only a set the pools really freed makes the layer
+    // report the second free (lavapipe accepts a skipped free silently, so the scripted rows can't see one).
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void Free_ThenFreedAgainRaw_IsReportedAsAnInvalidFree()
+    {
+        foreach (GpuResourceFixture.Gpu gpu in fixture.Gpus)
+        {
+            (SetLayoutFactory sets, ulong id, VkDescriptorSetLayout layout) = RealLayout(gpu);
+            using PersistentPools pools = new(gpu.Core, gpu.Gate);
+            PooledSet kept = AssertAllocated(pools.Allocate(layout));
+            PooledSet freed = AssertAllocated(pools.Allocate(layout));
+            (long Errors, long Warnings) counts = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
+            int entries = fixture.Sink.Entries.Count;
+
+            Assert.True(pools.Free(freed).IsSuccess);
+            Assert.True(counts == (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings), $"{gpu.Name}: {Reported(counts)}");
+            Assert.Equal(VkResult.Success, FreeRaw(gpu.Core.Device, freed));
+
+            Assert.True(fixture.Instance.ValidationErrors > counts.Errors, $"{gpu.Name}: the second free wasn't reported, so the first didn't free the set");
+            Assert.Contains(fixture.Sink.Entries.Skip(entries), e => e.Message.Contains("vkFreeDescriptorSets", StringComparison.Ordinal));
+            Assert.True(pools.Free(kept).IsSuccess);
+            Assert.True(sets.Destroy(id));
+        }
+    }
+
     // A set no pool can hold: on an empty chain, on a chain whose newest pool has a live set, and on one whose only set
     // was freed. The first call makes at most one pool, every later call none, and a set that fits still allocates.
     [Theory]
@@ -499,6 +525,14 @@ public sealed class PersistentPoolsTests(GpuResourceFixture fixture) : IClassFix
         ulong id = sets.Create(SetLayoutFactoryTests.Layout(SetLayoutFactoryTests.Entries(1))).Value;
         Assert.True(sets.Table.TryGet(id, out SetLayoutFactory.Entry entry));
         return (sets, id, entry.Layout);
+    }
+
+    // vkFreeDescriptorSets on the device's raw table, outside the pools.
+    private static unsafe VkResult FreeRaw(Device device, PooledSet set)
+    {
+        // Sound: the handle is a stack local that outlives the call.
+        VkDescriptorSet handle = set.Set;
+        return device.PInvoke.vkFreeDescriptorSets.Invoke(device.Handle, set.Pool, 1, &handle);
     }
 
     private string Reported((long Errors, long Warnings) counts) =>
