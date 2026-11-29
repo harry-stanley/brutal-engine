@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
 using Xunit;
@@ -8,7 +7,8 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Pipelines;
 
 /// <summary>
 /// Undefined enum values in the vertex, raster, depth and stage mappings: the front end validated every value, so an
-/// undefined one is internal misuse and throws <see cref="UnreachableException"/> naming the enum and the value. The
+/// undefined one is internal misuse and throws <see cref="ArgumentOutOfRangeException"/> for the mapping's own parameter,
+/// with a message naming the enum and the value. The
 /// acceptance of every defined value is in each mapping's own table and its every-member row.
 /// </summary>
 public sealed class StateMappingTests
@@ -17,42 +17,43 @@ public sealed class StateMappingTests
     // alone and next to defined bits, every bit, and the sign bit alone. The portability check reads an attribute's
     // format only under the past-stride restriction.
     [Theory]
-    [InlineData("format", -1, "VertexFormat -1")]
-    [InlineData("format", 11, "VertexFormat 11")]
-    [InlineData("format", int.MinValue, "VertexFormat -2147483648")]
-    [InlineData("format", int.MaxValue, "VertexFormat 2147483647")]
-    [InlineData("size", -1, "VertexFormat -1")]
-    [InlineData("size", 11, "VertexFormat 11")]
-    [InlineData("size", int.MinValue, "VertexFormat -2147483648")]
-    [InlineData("portability", -1, "VertexFormat -1")]
-    [InlineData("portability", 11, "VertexFormat 11")]
-    [InlineData("inputRate", -1, "VertexStepMode -1")]
-    [InlineData("inputRate", 2, "VertexStepMode 2")]
-    [InlineData("inputRate", int.MinValue, "VertexStepMode -2147483648")]
-    [InlineData("topology", -1, "PrimitiveTopology -1")]
-    [InlineData("topology", 4, "PrimitiveTopology 4")]
-    [InlineData("topology", int.MaxValue, "PrimitiveTopology 2147483647")]
-    [InlineData("cull", -1, "CullMode -1")]
-    [InlineData("cull", 3, "CullMode 3")]
-    [InlineData("cull", int.MinValue, "CullMode -2147483648")]
-    [InlineData("front", -1, "FrontFace -1")]
-    [InlineData("front", 2, "FrontFace 2")]
-    [InlineData("front", int.MaxValue, "FrontFace 2147483647")]
-    [InlineData("compare", -1, "CompareFunction -1")]
-    [InlineData("compare", 8, "CompareFunction 8")]
-    [InlineData("compare", int.MinValue, "CompareFunction -2147483648")]
-    [InlineData("depth", -1, "CompareFunction -1")]
-    [InlineData("depth", 8, "CompareFunction 8")]
-    [InlineData("stages", 8, "ShaderStages 8")]
-    [InlineData("stages", 9, "ShaderStages 9")]
-    [InlineData("stages", 15, "ShaderStages 15")]
-    [InlineData("stages", 16, "ShaderStages 16")]
-    [InlineData("stages", -1, "ShaderStages -1")]
-    [InlineData("stages", int.MinValue, "ShaderStages -2147483648")]
-    public void UndefinedValue_Throws(string mapping, int value, string named)
+    [InlineData("format", -1, "VertexFormat -1", "format")]
+    [InlineData("format", 11, "VertexFormat 11", "format")]
+    [InlineData("format", int.MinValue, "VertexFormat -2147483648", "format")]
+    [InlineData("format", int.MaxValue, "VertexFormat 2147483647", "format")]
+    [InlineData("size", -1, "VertexFormat -1", "format")]
+    [InlineData("size", 11, "VertexFormat 11", "format")]
+    [InlineData("size", int.MinValue, "VertexFormat -2147483648", "format")]
+    [InlineData("portability", -1, "VertexFormat -1", "buffers")]
+    [InlineData("portability", 11, "VertexFormat 11", "buffers")]
+    [InlineData("inputRate", -1, "VertexStepMode -1", "mode")]
+    [InlineData("inputRate", 2, "VertexStepMode 2", "mode")]
+    [InlineData("inputRate", int.MinValue, "VertexStepMode -2147483648", "mode")]
+    [InlineData("topology", -1, "PrimitiveTopology -1", "topology")]
+    [InlineData("topology", 4, "PrimitiveTopology 4", "topology")]
+    [InlineData("topology", int.MaxValue, "PrimitiveTopology 2147483647", "topology")]
+    [InlineData("cull", -1, "CullMode -1", "mode")]
+    [InlineData("cull", 3, "CullMode 3", "mode")]
+    [InlineData("cull", int.MinValue, "CullMode -2147483648", "mode")]
+    [InlineData("front", -1, "FrontFace -1", "face")]
+    [InlineData("front", 2, "FrontFace 2", "face")]
+    [InlineData("front", int.MaxValue, "FrontFace 2147483647", "face")]
+    [InlineData("compare", -1, "CompareFunction -1", "function")]
+    [InlineData("compare", 8, "CompareFunction 8", "function")]
+    [InlineData("compare", int.MinValue, "CompareFunction -2147483648", "function")]
+    [InlineData("depth", -1, "CompareFunction -1", "depth")]
+    [InlineData("depth", 8, "CompareFunction 8", "depth")]
+    [InlineData("stages", 8, "ShaderStages 8", "stages")]
+    [InlineData("stages", 9, "ShaderStages 9", "stages")]
+    [InlineData("stages", 15, "ShaderStages 15", "stages")]
+    [InlineData("stages", 16, "ShaderStages 16", "stages")]
+    [InlineData("stages", -1, "ShaderStages -1", "stages")]
+    [InlineData("stages", int.MinValue, "ShaderStages -2147483648", "stages")]
+    public void UndefinedValue_Throws(string mapping, int value, string named, string parameter)
     {
-        UnreachableException error = Assert.Throws<UnreachableException>(() => Map(mapping, value));
+        ArgumentOutOfRangeException error = Assert.Throws<ArgumentOutOfRangeException>(() => Map(mapping, value));
 
+        Assert.Equal(parameter, error.ParamName);
         Assert.Contains(named, error.Message, StringComparison.Ordinal);
     }
 

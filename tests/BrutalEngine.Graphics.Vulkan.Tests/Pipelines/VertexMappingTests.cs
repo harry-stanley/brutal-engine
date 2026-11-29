@@ -98,6 +98,17 @@ public sealed class VertexMappingTests
         AssertResult(none, null);
     }
 
+    // Under the past-stride restriction every format is read and accepted: each fits a 16-byte stride at offset 0.
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public void Portability_EveryFormat_IsAccepted(VertexFormat format, int expectedFormat, int expectedSize)
+    {
+        _ = expectedFormat;
+        VertexBufferLayout[] buffers = [Layout(16, new VertexAttribute(0, format, 16 - expectedSize))];
+
+        AssertResult(VertexMapping.CheckPortability(buffers, PastStrideRestricted), null);
+    }
+
     // Each attribute is checked against its own buffer's stride: the second buffer's attribute fits the first buffer's
     // stride but not its own, and the reverse fits only its own; the offender is the second attribute of a buffer.
     [Theory]

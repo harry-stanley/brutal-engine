@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
 using CsCheck;
 using Xunit;
@@ -44,7 +43,7 @@ public sealed class StageMappingTests
         Gen.Select(Gen.Int[0, 7], Gen.Int[3, 31], Gen.Int).Sample((defined, bit, noise) =>
         {
             int value = defined | (1 << bit) | (noise & ~7 & ~(1 << bit));
-            Assert.Throws<UnreachableException>(() => StageMapping.ToPipelineStages((ShaderStages)value));
+            Assert.Equal("stages", Assert.Throws<ArgumentOutOfRangeException>(() => StageMapping.ToPipelineStages((ShaderStages)value)).ParamName);
         });
     }
 

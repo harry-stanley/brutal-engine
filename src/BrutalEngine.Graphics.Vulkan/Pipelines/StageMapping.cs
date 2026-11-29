@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System;
 using System.Globalization;
 using Brutal.VulkanApi;
 
@@ -17,7 +17,7 @@ namespace BrutalEngine.Graphics.Vulkan.Pipelines;
 /// </para>
 /// <para>
 /// The front end has validated every value (docs/design/graphics.md section 7), so a bit that isn't a
-/// <see cref="ShaderStages"/> member is a bug in the engine and throws <see cref="UnreachableException"/>. Stateless and
+/// <see cref="ShaderStages"/> member is a bug in the engine and throws <see cref="ArgumentOutOfRangeException"/>. Stateless and
 /// thread-safe; no member allocates unless it throws.
 /// </para>
 /// </remarks>
@@ -28,12 +28,12 @@ internal static class StageMapping
     /// <summary>Maps shader stages to pipeline stages; <see cref="ShaderStages.None"/> gives <c>VK_PIPELINE_STAGE_2_NONE</c>.</summary>
     /// <param name="stages">The stages, any combination of the members.</param>
     /// <returns>One <c>*_SHADER_BIT</c> per stage in <paramref name="stages"/>.</returns>
-    /// <exception cref="UnreachableException"><paramref name="stages"/> has a bit that isn't a member.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stages"/> has a bit that isn't a member.</exception>
     public static VkPipelineStageFlags2 ToPipelineStages(ShaderStages stages)
     {
         if ((stages & ~AllStages) != 0)
         {
-            throw new UnreachableException(string.Create(
+            throw new ArgumentOutOfRangeException(nameof(stages), (int)stages, string.Create(
                 CultureInfo.InvariantCulture,
                 $"{nameof(ShaderStages)} {(int)stages} has bits that aren't members; the front end validates every value before the backend maps it."));
         }
