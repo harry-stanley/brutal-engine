@@ -3,6 +3,7 @@ using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
+using BrutalEngine.Graphics.Vulkan.Descriptors;
 using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Swapchains;
 
@@ -10,7 +11,7 @@ namespace BrutalEngine.Graphics.Vulkan.Frames;
 
 /// <summary>
 /// A device's frames in flight (docs/design/graphics-vulkan.md section 5): per slot a fence, a command pool with one
-/// primary command buffer and a <c>submitted</c> flag, with the contract's waits, polls, opens and submits
+/// primary command buffer and a <c>submitted</c> flag, plus the frame bind groups' descriptor pools when given, with the contract's waits, polls, opens and submits
 /// (<c>IBackendDevice.WaitForFrame</c>, <c>IsFrameComplete</c>, <c>BeginFrame</c> and <c>Execute</c>'s submit), and the
 /// bounded idle wait.
 /// </summary>
@@ -38,12 +39,14 @@ internal sealed unsafe class FrameSlots : IDisposable
     private readonly VulkanCallGate _gate;
     private readonly FrameSlot[] _slots;
     private readonly SubmitScratch _scratch;
+    private readonly FramePools? _descriptors;
     private bool _disposed;
 
-    private FrameSlots(VulkanDeviceCore core, VulkanCallGate gate, int count, INativeAllocator allocator)
+    private FrameSlots(VulkanDeviceCore core, VulkanCallGate gate, int count, INativeAllocator allocator, FramePools? descriptors)
     {
         _core = core;
         _gate = gate;
+        _descriptors = descriptors;
         _slots = new FrameSlot[count];
         for (int i = 0; i < count; i++)
         {
@@ -61,6 +64,10 @@ internal sealed unsafe class FrameSlots : IDisposable
     /// <param name="framesInFlight">The device's frames in flight, 1 to 3.</param>
     /// <param name="allocator">The device request's allocator, for the scratch block; it outlives the slots.</param>
     /// <param name="gate">The device's gate.</param>
+    /// <param name="descriptors">
+    /// The frame bind groups' descriptor pools, one chain per slot, which <see cref="Begin"/> resets; or
+    /// <see langword="null"/> for none. They stay the caller's, who disposes them after the slots' last frame completed.
+    /// </param>
     /// <returns>
     /// The slots, owned by the caller; or the first failed call's error (<see cref="VkCheck.Error"/>, or for BRUTAL's
     /// command buffer allocation <see cref="VkCheck.FromException"/>), after which everything this call created has been
@@ -68,16 +75,22 @@ internal sealed unsafe class FrameSlots : IDisposable
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="core"/>, <paramref name="allocator"/> or <paramref name="gate"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="framesInFlight"/> is outside 1 to 3.</exception>
+    /// <exception cref="ArgumentException"><paramref name="descriptors"/> has a chain count other than <paramref name="framesInFlight"/>.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="core"/> is disposed.</exception>
-    public static Result<FrameSlots> Create(VulkanDeviceCore core, int framesInFlight, INativeAllocator allocator, VulkanCallGate gate)
+    public static Result<FrameSlots> Create(VulkanDeviceCore core, int framesInFlight, INativeAllocator allocator, VulkanCallGate gate, FramePools? descriptors = null)
     {
         ArgumentNullException.ThrowIfNull(core);
         ArgumentNullException.ThrowIfNull(allocator);
         ArgumentNullException.ThrowIfNull(gate);
         ArgumentOutOfRangeException.ThrowIfLessThan(framesInFlight, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(framesInFlight, VulkanSwapchain.MaxFramesInFlight);
+        if (descriptors is not null && descriptors.Count != framesInFlight)
+        {
+            throw new ArgumentException("The descriptor pools need one chain per frame slot.", nameof(descriptors));
+        }
+
         Device device = core.Device;
-        FrameSlots slots = new(core, gate, framesInFlight, allocator);
+        FrameSlots slots = new(core, gate, framesInFlight, allocator, descriptors);
         foreach (FrameSlot slot in slots._slots)
         {
             Result created = slots.CreateObjects(device, slot);
@@ -155,9 +168,15 @@ internal sealed unsafe class FrameSlots : IDisposable
         return status.IsFailure ? status.Error : true;
     }
 
-    /// <summary>Opens a slot for a new frame (<c>BeginFrame</c>): resets its command pool, and with it the command buffer.</summary>
+    /// <summary>
+    /// Opens a slot for a new frame (<c>BeginFrame</c>): resets its command pool, and with it the command buffer, then the
+    /// slot's frame descriptor pools when the slots have them (<see cref="FramePools.Reset"/>).
+    /// </summary>
     /// <param name="slot">The slot, whose <see cref="Wait"/> has just succeeded, so none of its work is pending.</param>
-    /// <returns>Success, or <c>vkResetCommandPool</c>'s error (<see cref="VkCheck.Error"/>).</returns>
+    /// <returns>
+    /// Success, or the first failure: <c>vkResetCommandPool</c>'s error (<see cref="VkCheck.Error"/>), after which the
+    /// descriptor pools aren't reset, or theirs.
+    /// </returns>
     /// <exception cref="ObjectDisposedException">The slots or the device are disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="slot"/> is outside 0 to <see cref="Count"/> minus 1.</exception>
     /// <remarks>Allocates no managed memory.</remarks>
@@ -166,7 +185,8 @@ internal sealed unsafe class FrameSlots : IDisposable
         FrameSlot frame = Slot(slot);
         Device device = _core.Device;
         VkResult result = _gate.TryTakeFault(VulkanCall.ResetCommandPool, out VkResult injected) ? injected : device.PInvoke.vkResetCommandPool.Invoke(device.Handle, frame.Pool, default);
-        return _gate.Check(result, VulkanCall.ResetCommandPool);
+        Result reset = _gate.Check(result, VulkanCall.ResetCommandPool);
+        return reset.IsFailure || _descriptors is null ? reset : _descriptors.Reset(slot);
     }
 
     /// <summary>Begins recording a slot's command buffer for one submit (<c>ONE_TIME_SUBMIT</c>).</summary>
