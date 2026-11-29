@@ -27,15 +27,16 @@ namespace BrutalEngine.Graphics.Vulkan.Descriptors;
 /// <see cref="StaleResource"/>) with no write, because every entry is resolved before the one call.
 /// </para>
 /// <para>
-/// The writes and their buffer and image infos are built on the stack for up to <see cref="StackEntries"/> entries, the
-/// bound a layout's size puts on a group; a bigger group builds them in arrays, which allocates. Not thread-safe: the
+/// The writes and their buffer and image infos are built on the stack for up to <see cref="StackEntries"/> entries. That is
+/// the writer's own stack bound, not a limit on layouts, which have none; a bigger group builds them in arrays on the
+/// managed heap, which allocates. Not thread-safe: the
 /// device's owner thread uses it. <see cref="Write"/> allocates no managed memory for up to <see cref="StackEntries"/>
 /// entries, on success and on failure.
 /// </para>
 /// </remarks>
 internal sealed unsafe class BindGroupWriter
 {
-    /// <summary>The most entries whose writes are built on the stack.</summary>
+    /// <summary>The most entries whose writes are built on the stack; a bigger group falls back to heap arrays.</summary>
     internal const int StackEntries = 32;
 
     /// <summary>The message for an entry whose id isn't live in its table.</summary>
@@ -176,6 +177,10 @@ internal sealed unsafe class BindGroupWriter
     internal sealed class NativeWrites(Device device) : INative
     {
         /// <inheritdoc/>
+        /// <remarks>
+        /// Sound: <paramref name="writes"/> holds <paramref name="count"/> writes whose infos the caller keeps valid and
+        /// pinned for the call, which reads them only during the call; no copies, so the copy pointer is null.
+        /// </remarks>
         public void Update(int count, VkWriteDescriptorSet* writes) =>
             device.PInvoke.vkUpdateDescriptorSets.Invoke(device.Handle, count, writes, 0, null);
     }
