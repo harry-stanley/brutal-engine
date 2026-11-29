@@ -31,8 +31,8 @@ namespace BrutalEngine.TestUtilities;
 /// folder with everything in it.
 /// </para>
 /// <para>
-/// <b>Threads.</b> Not thread-safe: use it on the thread that created it. Its owner-thread and disposal checks, the
-/// recorded message boxes and the failure scripts are still to come.
+/// <b>Threads.</b> Not thread-safe: use it on the thread that created it. The members don't check the calling thread
+/// or whether the platform has been disposed.
 /// </para>
 /// </remarks>
 public sealed class FakePlatform : IPlatform
@@ -63,7 +63,10 @@ public sealed class FakePlatform : IPlatform
     /// <paramref name="options"/>' temporary root is empty or relative, or its display list or one of its entries is
     /// <see langword="null"/>.
     /// </exception>
-    /// <exception cref="IOException">The directories can't be created. Nothing is left behind by the checks above.</exception>
+    /// <exception cref="IOException">
+    /// The directories can't be created. Nothing is left behind: the checks above run before anything is created, and the
+    /// fresh folder is deleted again if one of its directories can't be created.
+    /// </exception>
     public FakePlatform(FakePlatformOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -88,8 +91,21 @@ public sealed class FakePlatform : IPlatform
         _displays = Array.AsReadOnly(displays);
         Headless = options.Headless;
         _folder = Path.Join(options.TemporaryRoot ?? Path.GetTempPath(), "FakePlatform-" + Guid.NewGuid().ToString("N"));
-        BaseDirectory = Directory.CreateDirectory(Path.Join(_folder, "base")).FullName;
-        _userDataDirectory = Directory.CreateDirectory(Path.Join(_folder, "user")).FullName;
+        try
+        {
+            BaseDirectory = Directory.CreateDirectory(Path.Join(_folder, "base")).FullName;
+            _userDataDirectory = Directory.CreateDirectory(Path.Join(_folder, "user")).FullName;
+        }
+        catch
+        {
+            // The base directory may already exist: remove the fresh folder, so a failed creation leaves nothing behind.
+            if (Directory.Exists(_folder))
+            {
+                Directory.Delete(_folder, recursive: true);
+            }
+
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -101,7 +117,11 @@ public sealed class FakePlatform : IPlatform
     /// <inheritdoc/>
     public HeadlessMode Headless { get; }
 
-    /// <summary>The platform's clock, as a <see cref="ManualTimeProvider"/> the test advances; any thread.</summary>
+    /// <summary>
+    /// The platform's clock, as a <see cref="ManualTimeProvider"/> the test advances. Reading this property is safe on
+    /// any thread (it always returns the same instance); the clock itself isn't thread-safe, so advance and read it on the
+    /// test's thread.
+    /// </summary>
     public ManualTimeProvider Clock { get; } = new();
 
     /// <inheritdoc/>

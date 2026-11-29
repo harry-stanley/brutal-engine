@@ -9,7 +9,7 @@ using Xunit;
 
 namespace BrutalEngine.TestUtilities.Tests;
 
-/// <summary>The fake platform: events, time, directories, displays, recorded calls, scripts, threads and disposal.</summary>
+/// <summary>The fake platform: events, time, directories, displays and recorded calls.</summary>
 public sealed class FakePlatformTests : IDisposable
 {
     private static WindowId Window => new(3);
