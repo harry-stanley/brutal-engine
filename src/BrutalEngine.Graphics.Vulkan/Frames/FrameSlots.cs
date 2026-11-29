@@ -250,8 +250,9 @@ internal sealed unsafe class FrameSlots : IDisposable
 
     /// <summary>
     /// Waits, bounded, until the device is idle (section 5): first for every slot whose flag is set, in one
-    /// <c>vkWaitForFences</c>, then for <paramref name="presentFences"/>' armed fences, each bounded by
-    /// <paramref name="timeout"/>, and only then <c>vkDeviceWaitIdle</c>.
+    /// <c>vkWaitForFences</c>, then for <paramref name="presentFences"/>' armed fences in one more, so two waits, each
+    /// bounded by <paramref name="timeout"/> and at most twice <paramref name="timeout"/> in all; only then
+    /// <c>vkDeviceWaitIdle</c>.
     /// </summary>
     /// <param name="timeout"><c>GpuTimeout</c> in nanoseconds, as BRUTAL's <c>nint</c> for <c>uint64_t</c>.</param>
     /// <param name="presentFences">A swapchain's present fences (swapchain maintenance1), or <see langword="null"/>.</param>
