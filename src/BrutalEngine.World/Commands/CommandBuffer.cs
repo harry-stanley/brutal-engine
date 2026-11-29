@@ -49,7 +49,8 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// <param name="world">The world the commands are for. Not owned: the caller disposes it after the buffer.</param>
     /// <param name="initialCapacityBytes">
     /// The stream's initial size in bytes, rounded up to a multiple of 8: from 1 to 2,147,483,640 (the largest stream).
-    /// A record is 16 bytes plus 8 bytes and the value, padded to 8 bytes, per component.
+    /// A record is 16 bytes, plus 8 bytes per component, plus each component's value padded to 8 bytes in a spawn or a
+    /// set. A tag's value and a removal store no value bytes.
     /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="world"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -98,8 +99,8 @@ public sealed unsafe class CommandBuffer : IDisposable
     }
 
     /// <summary>
-    /// The bytes the recorded commands take in the stream: 16 per record, plus 8 and the value padded to 8 bytes per
-    /// component (a tag's value takes none).
+    /// The bytes the recorded commands take in the stream: 16 per record, plus 8 per component, plus each component's
+    /// value padded to 8 bytes in a spawn or a set (a tag's value and a removal store none).
     /// </summary>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
@@ -372,6 +373,9 @@ public sealed unsafe class CommandBuffer : IDisposable
         ThrowIfNull(entity);
         ComponentId id = _world.Components.Register<T>();
         byte* entry = BeginRecord(CommandOp.Remove, 1, CommandComponent.Size, entity);
+
+        // Sound: BeginRecord reserved CommandComponent.Size payload bytes at this address, 8-byte aligned after the
+        // record's fixed part.
         *(CommandComponent*)entry = new CommandComponent { Id = id.Index, ValueBytes = 0 };
         EndRecord(CommandComponent.Size);
     }
