@@ -7,6 +7,7 @@ public enum CommandMember
     World,
     CommandCount,
     ByteCount,
+    LastPlaybackSkippedCount,
     Spawn0,
     Spawn1,
     Spawn2,
@@ -15,6 +16,7 @@ public enum CommandMember
     Despawn,
     Set,
     Remove,
+    Playback,
     Clear,
     Dispose,
 }

@@ -23,6 +23,8 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.Despawn)]
     [InlineData(CommandMember.Set)]
     [InlineData(CommandMember.Remove)]
+    [InlineData(CommandMember.LastPlaybackSkippedCount)]
+    [InlineData(CommandMember.Playback)]
     [InlineData(CommandMember.Clear)]
     [InlineData(CommandMember.Dispose)]
     public void OtherThread_Throws(CommandMember member)
@@ -35,6 +37,7 @@ public sealed partial class CommandBufferTests
             Entity reserved = buffer.Spawn();
             buffer.Despawn(target);
             int live = tracking.LiveAllocationCount;
+            uint changeTick = world.ChangeTick;
 
             Exception? failure = EntityTestSupport.RunOnOtherThread(() => CommandTestSupport.Invoke(buffer, world, member, target));
 
@@ -46,6 +49,7 @@ public sealed partial class CommandBufferTests
             Assert.Equal(1, CommandTestSupport.PendingCount(world));
             Assert.Equal(live, tracking.LiveAllocationCount);
             Assert.Equal(1, world.Get<Health>(target).Value);
+            Assert.Equal(changeTick, world.ChangeTick);
         }
 
         tracking.ThrowIfLeaks();
@@ -61,6 +65,8 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.Despawn)]
     [InlineData(CommandMember.Set)]
     [InlineData(CommandMember.Remove)]
+    [InlineData(CommandMember.LastPlaybackSkippedCount)]
+    [InlineData(CommandMember.Playback)]
     [InlineData(CommandMember.Clear)]
     [InlineData(CommandMember.Dispose)]
     public void OtherThread_DisposedBufferAndWorld_ThrowsWrongThreadFirst(CommandMember member)
@@ -103,6 +109,8 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.Despawn)]
     [InlineData(CommandMember.Set)]
     [InlineData(CommandMember.Remove)]
+    [InlineData(CommandMember.LastPlaybackSkippedCount)]
+    [InlineData(CommandMember.Playback)]
     [InlineData(CommandMember.Clear)]
     public void DisposedBuffer_Throws(CommandMember member)
     {
@@ -215,6 +223,8 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.Despawn)]
     [InlineData(CommandMember.Set)]
     [InlineData(CommandMember.Remove)]
+    [InlineData(CommandMember.LastPlaybackSkippedCount)]
+    [InlineData(CommandMember.Playback)]
     [InlineData(CommandMember.Clear)]
     public void DisposedWorld_Throws(CommandMember member)
     {

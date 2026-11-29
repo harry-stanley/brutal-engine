@@ -6,31 +6,39 @@ using BrutalEngine.World.Storage;
 namespace BrutalEngine.World.Commands;
 
 /// <summary>
-/// Records structural changes to a world (spawns, despawns, sets and removes) into an unmanaged stream, to be applied
-/// later in recording order (docs/design/world.md, section 6).
+/// Records structural changes to a world (spawns, despawns, sets and removes) into an unmanaged stream, and applies
+/// them in recording order when it is played back (docs/design/world.md, section 6).
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Recording.</b> Each call appends one 8-byte aligned record to the buffer's stream, with every component value
 /// copied when the call is made, so later changes to the caller's values don't reach the buffer. The world's storage
-/// isn't touched: archetypes are resolved when the buffer is applied, never while recording. A component type is
+/// isn't touched: archetypes are resolved by <see cref="Playback"/>, never while recording. A component type is
 /// registered with the world on its first use, as by the world's own members, because a record names it by its
 /// <see cref="ComponentId"/>.
 /// </para>
 /// <para>
 /// <b>Reservation.</b> <see cref="Spawn()"/> and its overloads reserve the entity at once and return it: it is pending
 /// (<see cref="EcsWorld.IsPending"/> is <see langword="true"/>, <see cref="EcsWorld.IsAlive"/> is
-/// <see langword="false"/>, and the world's direct members throw for it) until the buffer places it, so later commands
-/// in this buffer can target it and it can be stored in components before it exists. <see cref="Clear"/> and
-/// <see cref="Dispose"/> release the reservations of records not applied yet: each entity's slot gets an advanced
-/// generation, so every copy of the entity is stale.
+/// <see langword="false"/>, and the world's direct members throw for it) until <see cref="Playback"/> places it, so
+/// later commands in this buffer, or in a buffer played back after it, can target it, and it can be stored in
+/// components before it exists. <see cref="Clear"/> and <see cref="Dispose"/> release the reservations of records not
+/// played back: each entity's slot gets an advanced generation, so every copy of the entity is stale.
+/// </para>
+/// <para>
+/// <b>Playback</b> applies the records in recording order, then empties the buffer for reuse. A record whose target is
+/// dead by then is skipped and counted in <see cref="LastPlaybackSkippedCount"/>, because another system may have
+/// despawned it legitimately; a set adds or replaces, and removing an absent component does nothing, for the same
+/// reason. A target that another buffer reserved and hasn't played back is misuse: playback throws, the commands
+/// before it stay applied, and the rest are discarded with their reservations released, so the world stays
+/// consistent at command granularity.
 /// </para>
 /// <para>
 /// <b>Ownership and memory.</b> The buffer owns its stream, which comes from the world's allocator
 /// (<see cref="WorldOptions.Allocator"/>), and must be disposed; a leak check on that allocator sees a buffer that
 /// wasn't. Disposing the world doesn't dispose its buffers. The stream grows by doubling when a record doesn't fit and
-/// keeps its capacity when the buffer is emptied, so steady recording allocates no managed memory and makes no
-/// allocator call.
+/// keeps its capacity when the buffer is emptied, so steady recording and playback allocate no managed memory and make
+/// no allocator call for the stream.
 /// </para>
 /// <para>
 /// <b>Threading.</b> Every member, <see cref="Dispose"/> included, is for the world's owner thread and throws
@@ -43,6 +51,7 @@ public sealed unsafe class CommandBuffer : IDisposable
     private readonly ThreadAffinity _owner;
     private readonly CommandStream _stream;
     private int _commandCount;
+    private int _lastPlaybackSkippedCount;
     private bool _disposed;
 
     /// <summary>Creates an empty buffer that records commands for <paramref name="world"/>.</summary>
@@ -111,6 +120,24 @@ public sealed unsafe class CommandBuffer : IDisposable
         {
             ThrowIfUnusable("CommandBuffer.ByteCount");
             return _stream.Length;
+        }
+    }
+
+    /// <summary>
+    /// The number of commands the last <see cref="Playback"/> skipped because their target was dead: despawned, its
+    /// slot retired, or never issued by the world. 0 before the first playback; <see cref="Clear"/> doesn't change it.
+    /// </summary>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
+    /// <remarks>
+    /// A playback that throws leaves the count of the commands it skipped before the failing one. Allocates nothing.
+    /// </remarks>
+    public int LastPlaybackSkippedCount
+    {
+        get
+        {
+            ThrowIfUnusable("CommandBuffer.LastPlaybackSkippedCount");
+            return _lastPlaybackSkippedCount;
         }
     }
 
@@ -381,6 +408,68 @@ public sealed unsafe class CommandBuffer : IDisposable
     }
 
     /// <summary>
+    /// Applies the recorded commands to <see cref="World"/> in recording order, then empties the buffer; the stream
+    /// keeps its capacity.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// A chunk enumeration of the world is live (see <see cref="Query.GetEnumerator"/>), which is checked first, so
+    /// nothing changes and the buffer keeps its commands. Or a command's target is still pending because another buffer
+    /// reserved it and hasn't been played back (play buffers back in the order their reservations are used); or the
+    /// world refused a change (an archetype row too wide for a chunk). The message names the cause. The commands before
+    /// the failing one stay applied, and it and the rest are discarded with their reservations released, as by
+    /// <see cref="Clear"/>; the buffer is empty afterwards.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The world's allocator can't provide a chunk, chunk arrays or an edge table that a command needs. The commands
+    /// before it stay applied and the rest are discarded, as for a pending target.
+    /// </exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
+    /// <remarks>
+    /// <para>
+    /// The world's <see cref="EcsWorld.ChangeTick"/> advances by one first, every time, so the commands are stamped
+    /// with a tick no system or query has run at: change filters see what playback did, as for direct changes made
+    /// after them. Spawns are placed in the archetypes of their components, created here if they don't exist yet, and
+    /// stamp as <see cref="EcsWorld.Spawn{T1}(in T1)"/> does; despawns, sets and removes act and stamp as the world's
+    /// own members do, with each target's liveness checked once.
+    /// </para>
+    /// <para>
+    /// Allocates no managed memory once the archetypes the commands need exist (creating one is setup work); makes an
+    /// allocator call only when the world's storage grows, as its direct members do.
+    /// </para>
+    /// </remarks>
+    public void Playback()
+    {
+        ThrowIfUnusable("CommandBuffer.Playback");
+        _world.BeginPlayback("CommandBuffer.Playback");
+        _lastPlaybackSkippedCount = 0;
+        int offset = 0;
+        try
+        {
+            while (offset < _stream.Length)
+            {
+                // Sound: offset is the start of a committed record: 0, or the previous record's start plus its length.
+                var record = (CommandRecord*)_stream.At(offset);
+                if (!Commands.Playback.Apply(_world, record))
+                {
+                    _lastPlaybackSkippedCount++;
+                }
+
+                offset += CommandRecord.Size + record->PayloadBytes;
+            }
+        }
+        catch
+        {
+            // The failing record and the rest are discarded; the ones before it stay applied.
+            Discard(offset);
+            throw;
+        }
+
+        _stream.Reset();
+        _commandCount = 0;
+    }
+
+    /// <summary>
     /// Discards every recorded command, releasing the entities the buffer reserved: each one's slot gets an advanced
     /// generation, so every copy of it is stale. The stream keeps its capacity.
     /// </summary>
@@ -506,7 +595,9 @@ public sealed unsafe class CommandBuffer : IDisposable
         {
             // Sound: offset is the start of a committed record: 0, or the previous record's start plus its length.
             var record = (CommandRecord*)_stream.At(offset);
-            if (record->Op == CommandOp.Spawn)
+
+            // A spawn whose placement failed for lack of memory has had its entity released already.
+            if (record->Op == CommandOp.Spawn && entities.IsPending(record->Target))
             {
                 entities.CancelPending(record->Target);
             }

@@ -1,0 +1,86 @@
+using System;
+using BrutalEngine.World.Storage;
+
+namespace BrutalEngine.World.Commands;
+
+/// <summary>
+/// Applies one command record to its world: the step a command buffer's playback takes per record
+/// (docs/design/world.md, section 6, "Playback order").
+/// </summary>
+/// <remarks>
+/// Each record's target is checked once. A spawn places its reserved entity in the archetype of its components,
+/// resolved now. Any other record skips a dead target (stale, retired, or out of the world's table) and reports it, and
+/// throws for a target that is still pending, which another buffer reserved and hasn't played back. The world's
+/// untyped entry points do the rest with the same steps as its typed members. Allocates no managed memory once the
+/// archetypes exist, except to throw.
+/// </remarks>
+internal static unsafe class Playback
+{
+    // The most components one spawn record holds: CommandBuffer.Spawn<T1, T2, T3, T4>.
+    private const int MaxSpawnComponents = 4;
+
+    /// <summary>Applies <paramref name="record"/> to <paramref name="world"/>.</summary>
+    /// <param name="world">The world, checked by the caller and with its change tick advanced for this playback.</param>
+    /// <param name="record">A committed record of a buffer of <paramref name="world"/>.</param>
+    /// <returns><see langword="false"/> if the record's target was dead and the record was skipped.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The target is pending: reserved by another buffer that hasn't been played back. Or the world refused the change
+    /// (an archetype row too wide for a chunk). Nothing of this record is applied.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The world's allocator failed. Nothing of this record is applied.</exception>
+    public static bool Apply(EcsWorld world, CommandRecord* record)
+    {
+        // Sound: the payload directly follows the record's fixed part, inside the same committed record.
+        byte* payload = (byte*)(record + 1);
+        Entity target = record->Target;
+        if (record->Op == CommandOp.Spawn)
+        {
+            Spawn(world, target, record->ComponentCount, payload);
+            return true;
+        }
+
+        EntityTable entities = world.Entities;
+        if (!entities.TryGetLocation(target, out EntityRecord location))
+        {
+            return entities.IsPending(target)
+                ? throw new InvalidOperationException(
+                    $"{target} is pending: another command buffer reserved it and hasn't been played back. Play that buffer back first; this buffer's remaining commands were discarded.")
+                : false;
+        }
+
+        // Sound: a set or remove record holds exactly one entry, written by CommandBuffer, followed by its value.
+        var entry = (CommandComponent*)payload;
+        switch (record->Op)
+        {
+            case CommandOp.Despawn:
+                world.DespawnAt(target, location);
+                break;
+            case CommandOp.Set:
+                world.SetBytes(target, location, new ComponentId(entry->Id), (byte*)(entry + 1));
+                break;
+            default:
+                // CommandOp.Remove, the only other operation a buffer records.
+                _ = world.RemoveById(target, location, new ComponentId(entry->Id));
+                break;
+        }
+
+        return true;
+    }
+
+    /// <summary>Places a spawn record's reserved entity with the record's components.</summary>
+    private static void Spawn(EcsWorld world, Entity entity, int componentCount, byte* payload)
+    {
+        Span<ComponentId> ids = stackalloc ComponentId[MaxSpawnComponents];
+        Span<nint> values = stackalloc nint[MaxSpawnComponents];
+        for (int i = 0; i < componentCount; i++)
+        {
+            // Sound: the record holds componentCount entries, each followed by its value padded to 8 bytes.
+            var entry = (CommandComponent*)payload;
+            ids[i] = new ComponentId(entry->Id);
+            values[i] = (nint)(entry + 1);
+            payload += CommandComponent.Size + CommandRecord.Align(entry->ValueBytes);
+        }
+
+        world.PlacePending(entity, ids[..componentCount], values[..componentCount]);
+    }
+}
