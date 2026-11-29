@@ -346,7 +346,10 @@
       "brutalengine.runtime": {
         "type": "Project",
         "dependencies": {
-          "BrutalEngine.Core": "[1.0.0, )"
+          "BrutalEngine.Core": "[1.0.0, )",
+          "BrutalEngine.Graphics": "[1.0.0, )",
+          "BrutalEngine.Platform": "[1.0.0, )",
+          "BrutalEngine.World": "[1.0.0, )"
         }
       },
       "brutalengine.world": {

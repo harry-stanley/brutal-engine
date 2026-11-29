@@ -7,5 +7,16 @@
 
   <ItemGroup>
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+    <ProjectReference Include="../BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
+    <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
+    <ProjectReference Include="../BrutalEngine.World/BrutalEngine.World.csproj" />
+  </ItemGroup>
+
+  <!--
+    The development-build switch's props file (docs/design/runtime.md section 9). Under buildTransitive/, NuGet imports
+    it into every consumer, also through another package; RuntimePropsTests reads it back from a packed package.
+  -->
+  <ItemGroup>
+    <None Update="build/BrutalEngine.Runtime.props" Pack="true" PackagePath="buildTransitive/BrutalEngine.Runtime.props" />
   </ItemGroup>
 </Project>
