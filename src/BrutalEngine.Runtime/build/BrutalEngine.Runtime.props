@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    The development-build switch (docs/design/runtime.md section 9). The package carries this file under
+    buildTransitive/, so NuGet imports it into every project that references BrutalEngine.Runtime, directly or through
+    another package.
+
+    A Release build sets the switch to false: RuntimeFeatures.IsDevelopmentBuild then returns false, and with
+    Trim="true" the trimmer and NativeAOT treat it as the constant false and remove the development-only code behind
+    it. Any other configuration leaves the switch unset, and the property returns true. MSBuild evaluates item
+    conditions after every property, so a Configuration set in the game's own project file counts too.
+
+    To choose for yourself, replace the item in your project file, for example for a Release build with development
+    features:
+      <ItemGroup>
+        <RuntimeHostConfigurationOption Remove="BrutalEngine.Runtime.DevelopmentBuild" />
+        <RuntimeHostConfigurationOption Include="BrutalEngine.Runtime.DevelopmentBuild" Value="true" Trim="true" />
+      </ItemGroup>
+  -->
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeHostConfigurationOption Include="BrutalEngine.Runtime.DevelopmentBuild" Value="false" Trim="true" />
+  </ItemGroup>
+</Project>

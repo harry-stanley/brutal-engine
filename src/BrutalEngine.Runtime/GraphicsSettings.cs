@@ -20,7 +20,7 @@ public sealed record GraphicsSettings
 
     /// <summary>
     /// Whether the graphics API's validation runs. Default <see langword="null"/>: on in development builds only
-    /// (<c>RuntimeFeatures.IsDevelopmentBuild</c>).
+    /// (<see cref="RuntimeFeatures.IsDevelopmentBuild"/>).
     /// </summary>
     public bool? Validation { get; init; }
 

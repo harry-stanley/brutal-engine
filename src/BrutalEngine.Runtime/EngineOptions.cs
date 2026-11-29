@@ -104,7 +104,7 @@ public sealed record EngineOptions
 
     /// <summary>
     /// Whether the host checks for leaked native memory and GPU objects at shutdown. Default <see langword="null"/>:
-    /// on in development builds only (<c>RuntimeFeatures.IsDevelopmentBuild</c>).
+    /// on in development builds only (<see cref="RuntimeFeatures.IsDevelopmentBuild"/>).
     /// </summary>
     public bool? LeakCheck { get; init; }
 

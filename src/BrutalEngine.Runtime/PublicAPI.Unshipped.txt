@@ -86,6 +86,7 @@ BrutalEngine.Runtime.HostBackends.Graphics.init -> void
 BrutalEngine.Runtime.HostBackends.HostBackends() -> void
 BrutalEngine.Runtime.HostBackends.ShowFatalError.get -> System.Func<string!, string!, bool>?
 BrutalEngine.Runtime.HostBackends.ShowFatalError.init -> void
+BrutalEngine.Runtime.RuntimeFeatures
 override BrutalEngine.Runtime.EngineOptions.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.EngineOptions.GetHashCode() -> int
 override BrutalEngine.Runtime.EngineOptions.ToString() -> string!
@@ -109,5 +110,6 @@ static BrutalEngine.Runtime.GraphicsSettings.operator !=(BrutalEngine.Runtime.Gr
 static BrutalEngine.Runtime.GraphicsSettings.operator ==(BrutalEngine.Runtime.GraphicsSettings? left, BrutalEngine.Runtime.GraphicsSettings? right) -> bool
 static BrutalEngine.Runtime.HostBackends.operator !=(BrutalEngine.Runtime.HostBackends? left, BrutalEngine.Runtime.HostBackends? right) -> bool
 static BrutalEngine.Runtime.HostBackends.operator ==(BrutalEngine.Runtime.HostBackends? left, BrutalEngine.Runtime.HostBackends? right) -> bool
+static BrutalEngine.Runtime.RuntimeFeatures.IsDevelopmentBuild.get -> bool
 ~override BrutalEngine.Runtime.FrameTiming.Equals(object obj) -> bool
 ~override BrutalEngine.Runtime.FrameTiming.ToString() -> string
