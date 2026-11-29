@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
@@ -280,6 +281,72 @@ public sealed unsafe partial class FrameSlotTests(GpuResourceFixture fixture) : 
             Finish(gpu, slots);
             allocator.ThrowIfLeaks();
             DestroySemaphores(gpu, [.. first, .. second]);
+        });
+    }
+
+    [Fact]
+    public void Submit_NineWaitsNoSignals_UsesScratch()
+    {
+        OnEveryGpu(gpu =>
+        {
+            TrackingAllocator allocator = new(new HeapAllocator(), nameof(Submit_NineWaitsNoSignals_UsesScratch));
+            VkSemaphore[] semaphores = CreateSemaphores(gpu, 9);
+            FrameSlots slots = Create(gpu, 2, new VulkanCallGate(), allocator);
+
+            // Signalled 8 and 1 at a time, both on the stack; then nine waits alone take the first growth.
+            Frame(slots, 0, [], semaphores.AsSpan(0, 8));
+            Frame(slots, 1, [], semaphores.AsSpan(8));
+            Assert.Equal(0, allocator.TotalAllocationCount);
+            Frame(slots, 0, semaphores, []);
+            Assert.Equal((1L, 16L * 48), (allocator.TotalAllocationCount, allocator.LiveBytes));
+
+            Finish(gpu, slots);
+            allocator.ThrowIfLeaks();
+            DestroySemaphores(gpu, semaphores);
+        });
+    }
+
+    [Fact]
+    public void Wait_RealTimeout_IsTimeoutLoss()
+    {
+        OnEveryGpu(gpu =>
+        {
+            Device device = gpu.Core.Device;
+            (FrameSlots slots, _, VulkanCallGate gate) = CreateFaulted(gpu, 2);
+            Frame(slots, 1, [], []);
+            AssertSuccess(slots.Wait(1, _timeout));
+
+            // The slot still counts as submitted, but its fence is unsignalled with nothing pending: only the driver's
+            // own 1 ms timeout ends the wait. On a worker with a bounded join, so a timeout that isn't passed on fails
+            // the row (after an empty submit signals the fence) instead of hanging it.
+            VkFence fence = slots.GetObjects(1).Fence;
+            Assert.Equal(VkResult.Success, device.PInvoke.vkResetFences.Invoke(device.Handle, 1, &fence));
+            Result waited = Result.Success;
+            Exception? thrown = null;
+            Thread worker = new(() =>
+            {
+                try
+                {
+                    waited = slots.Wait(1, 1_000_000);
+                }
+                catch (Exception exception)
+                {
+                    thrown = exception;
+                }
+            });
+            worker.Start();
+            bool joined = worker.Join(TimeSpan.FromSeconds(10));
+            if (!joined)
+            {
+                Assert.Equal(VkResult.Success, device.PInvoke.vkQueueSubmit2.Invoke(gpu.Core.Queue, 0, null, fence));
+                Assert.True(worker.Join(TimeSpan.FromSeconds(10)), "the wait didn't end after the fence signalled");
+            }
+
+            Assert.Null(thrown);
+            Assert.True(joined, "the wait ignored its 1 ms timeout");
+            Assert.Equal(new EngineError(ErrorKind.Timeout, "vkWaitForFences failed", (int)VkResult.Timeout), waited.Error);
+            Assert.True(gate.LostTimedOut);
+            DisposeAfterLoss(gpu, slots, gate);
         });
     }
 
