@@ -66,14 +66,15 @@ public sealed unsafe class DepthMappingTests
     }
 
     // The depth format goes into the pipeline's rendering info, not into this state: both depth formats give the same
-    // state.
+    // state, compared field by field (the structure's padding isn't part of it).
     [Fact]
     public void Describe_IgnoresTheFormat()
     {
         VkPipelineDepthStencilStateCreateInfo d16 = DepthMapping.Describe(new DepthState(TextureFormat.Depth16Unorm, true, CompareFunction.Greater));
         VkPipelineDepthStencilStateCreateInfo d32 = DepthMapping.Describe(new DepthState(TextureFormat.Depth32Float, true, CompareFunction.Greater));
 
-        Assert.Equal(Bytes(d16), Bytes(d32));
+        Assert.Equal(Fields(d16), Fields(d32));
+        Assert.Equal((true, true, 4), ((bool)d16.DepthTestEnable, (bool)d16.DepthWriteEnable, (int)d16.DepthCompareOp));
     }
 
     // Every compare function, with both write settings, warmed up once, then measured: the class documents that nothing
@@ -117,6 +118,12 @@ public sealed unsafe class DepthMappingTests
             ((int)state.FailOp, (int)state.PassOp, (int)state.DepthFailOp, (int)state.CompareOp, state.CompareMask, state.WriteMask, state.Reference));
     }
 
-    private static byte[] Bytes(VkPipelineDepthStencilStateCreateInfo info) =>
-        new ReadOnlySpan<byte>(&info, sizeof(VkPipelineDepthStencilStateCreateInfo)).ToArray();
+    // The structure's 12 fields: the type, the chain, the flags, the five tests and ops, both stencil faces and both
+    // bounds (Brutal.Vulkan/Generated/Structs/VkPipelineDepthStencilStateCreateInfo.gen.cs).
+    private static object[] Fields(VkPipelineDepthStencilStateCreateInfo info) =>
+    [
+        Unsafe.As<VkPipelineDepthStencilStateCreateInfo, int>(ref info), (nint)info.Next, (int)info.Flags,
+        (bool)info.DepthTestEnable, (bool)info.DepthWriteEnable, (int)info.DepthCompareOp, (bool)info.DepthBoundsTestEnable,
+        (bool)info.StencilTestEnable, info.Front, info.Back, info.MinDepthBounds, info.MaxDepthBounds,
+    ];
 }
