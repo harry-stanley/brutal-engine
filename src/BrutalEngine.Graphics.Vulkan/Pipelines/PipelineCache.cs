@@ -235,6 +235,12 @@ internal sealed class PipelineCache : IDisposable
 
     /// <summary>The real calls, through the device's raw function table.</summary>
     /// <param name="device">The live device.</param>
+    /// <remarks>
+    /// Sound: every member passes the caller's pointers straight to the driver, as the <see cref="INative"/> contract
+    /// gives them: each points to a structure, or room for one handle, that the caller keeps valid for the whole call,
+    /// and each pipeline creation passes a count of 1, so the driver reads one create info and writes one pipeline. No
+    /// pointer is kept after the call returns.
+    /// </remarks>
     internal sealed unsafe class NativePipelines(Device device) : INative
     {
         /// <inheritdoc/>
