@@ -464,6 +464,21 @@ public sealed unsafe class GraphicsPipelineFactoryTests(GpuResourceFixture fixtu
         AssertNothingCalled(scripted);
     }
 
+    // A null entry point in either stage is rejected under its own name before any native call.
+    [Theory]
+    [InlineData("description.Vertex.EntryPoint")]
+    [InlineData("description.Fragment.EntryPoint")]
+    public void Create_NullEntryPoint_ThrowsBeforeAnyCall(string parameter)
+    {
+        ScriptedPipelines scripted = new();
+        GraphicsPipelineDescription description = parameter.Contains("Vertex", StringComparison.Ordinal) ? FullState(null) with { Vertex = default } : FullState(null) with { Fragment = default(ShaderStage) };
+        scripted.Faults.FailNth(VulkanCall.CreateGraphicsPipelines, 1, VkResult.ErrorOutOfHostMemory);
+
+        Assert.Throws<ArgumentNullException>(parameter, () => scripted.GraphicsFactory().Create(description, scripted.GraphicsObjects));
+
+        AssertNothingCalled(scripted);
+    }
+
     [Fact]
     public void Create_NullDescription_Throws()
     {

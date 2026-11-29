@@ -88,7 +88,10 @@ internal sealed class GraphicsPipelineFactory
     /// <param name="description">The description, already validated by the front end.</param>
     /// <param name="objects">The backend ids of its layout and its stages' modules.</param>
     /// <returns>The pipeline's id, or the error, as the remarks give it.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="description"/> or an entry point is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="description"/> or an entry point (<c>description.Vertex.EntryPoint</c>,
+    /// <c>description.Fragment.EntryPoint</c>) is <see langword="null"/>; checked before any native call.
+    /// </exception>
     /// <exception cref="ArgumentException">
     /// An id of <paramref name="objects"/> isn't a live object of its kind on this device (the fragment module only when
     /// the description has a fragment stage); checked before any native call.
@@ -151,6 +154,8 @@ internal sealed class GraphicsPipelineFactory
         VkFrontFace front = RasterMapping.ToFrontFace(description.Raster.FrontFace);
         string vertexEntry = description.Vertex.EntryPoint;
         string fragmentEntry = description.Fragment is { } stage ? stage.EntryPoint : string.Empty;
+        ArgumentNullException.ThrowIfNull(vertexEntry, "description.Vertex.EntryPoint");
+        ArgumentNullException.ThrowIfNull(fragmentEntry, "description.Fragment.EntryPoint");
         int vertexBytes = PipelineCache.EntryPointBytes(vertexEntry);
         int fragmentBytes = PipelineCache.EntryPointBytes(fragmentEntry);
         Span<byte> vertexName = vertexBytes <= PipelineCache.StackNameBytes ? stackalloc byte[PipelineCache.StackNameBytes] : new byte[vertexBytes];
