@@ -1,0 +1,164 @@
+using System;
+using Brutal.VulkanApi;
+using BrutalEngine.Core;
+using BrutalEngine.Graphics.Vulkan.Devices;
+using BrutalEngine.Graphics.Vulkan.Pipelines;
+using BrutalEngine.Graphics.Vulkan.Tests.Resources;
+using Xunit;
+
+namespace BrutalEngine.Graphics.Vulkan.Tests.Pipelines;
+
+/// <summary>
+/// The pipeline cache: one per device, passed to every pipeline creation and destroyed once, on every suitable real
+/// adapter through one shared validated instance (<see cref="GpuResourceFixture"/>) with a counting seam over the real
+/// calls, and its rules over a scripted seam (one call per creation on every host).
+/// </summary>
+public sealed class PipelineCacheTests(GpuResourceFixture fixture) : IClassFixture<GpuResourceFixture>
+{
+    private const string CreateFailed = "vkCreatePipelineCache failed";
+
+    // VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO.
+    private const int CacheCreateInfoType = 17;
+
+    // A native result, the kind section 13 gives it (no override for this call), and whether the gate is marked lost.
+    public static TheoryData<VkResult, ErrorKind, bool> Failures => new()
+    {
+        { VkResult.ErrorOutOfHostMemory, ErrorKind.OutOfMemory, false },
+        { VkResult.ErrorOutOfDeviceMemory, ErrorKind.OutOfMemory, false },
+        { VkResult.ErrorDeviceLost, ErrorKind.Unavailable, true },
+        { VkResult.ErrorUnknown, ErrorKind.Native, false },
+    };
+
+    // Three compute pipelines through one cache that the counting seam saw created once and given to every creation,
+    // then destroyed once by Dispose.
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void OnePerDevice_PassedToEveryCreation()
+    {
+        (long errors, long warnings) = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
+        foreach (GpuResourceFixture.Gpu gpu in fixture.Gpus)
+        {
+            RecordingPipelines native = new() { Inner = new PipelineCache.NativePipelines(gpu.Core.Device) };
+            RealPipelines real = new(gpu.Core, gpu.Gate, native);
+            ComputePipelineFactory compute = real.ComputeFactory();
+            ulong[] ids = new ulong[3];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                Result<ulong> created = compute.Create(ComputePipelineFactoryTests.Description("compute"), real.ComputeLayout, real.Compute);
+                Assert.True(created.IsSuccess, $"{gpu.Name}: {created}");
+                ids[i] = created.Value;
+            }
+
+            Assert.Equal(1, native.CacheCreateCalls);
+            Assert.NotEqual(0, native.CreatedCache.VkHandle);
+            Assert.Equal(native.CreatedCache, real.Cache.Handle);
+            Assert.Equal(3, native.ComputeCalls);
+            Assert.Equal([native.CreatedCache, native.CreatedCache, native.CreatedCache], native.CachesGiven);
+            foreach (ulong id in ids)
+            {
+                Assert.True(compute.Destroy(id));
+            }
+
+            Assert.Empty(native.DestroyedCaches);
+            real.Dispose();
+            real.Cache.Dispose();
+            Assert.Equal([native.CreatedCache], native.DestroyedCaches);
+            Assert.Equal(1, native.CacheCreateCalls);
+        }
+
+        Assert.Equal((errors, warnings), (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings));
+    }
+
+    // In memory only in M1: no flags, no chain and no initial data.
+    [Fact]
+    public unsafe void Create_InfoHasNoInitialData()
+    {
+        ScriptedPipelines scripted = new();
+
+        VkPipelineCacheCreateInfo info = scripted.Native.LastCacheInfo;
+        Assert.Equal(CacheCreateInfoType, *(int*)&info);
+        Assert.True(info.Next == null);
+        Assert.Equal(0u, (uint)info.Flags);
+        Assert.Equal((nuint)0, info.InitialDataSize);
+        Assert.True(info.InitialData == null);
+        Assert.Equal(1, scripted.Native.CacheCreateCalls);
+        Assert.Equal(RecordingPipelines.FirstHandle, scripted.Cache.Handle.VkHandle);
+    }
+
+    [Theory]
+    [MemberData(nameof(Failures))]
+    public void Create_NativeFailure_ReturnsTheGatesError(VkResult code, ErrorKind kind, bool lost)
+    {
+        RecordingPipelines native = new() { CacheResult = code };
+        VulkanCallGate gate = new();
+
+        Result<PipelineCache> result = PipelineCache.Create(native, new DebugNames.Naming(true, gate, default), gate);
+
+        Assert.Equal(new EngineError(kind, CreateFailed, (int)code), result.Error);
+        Assert.Equal(lost, gate.IsLost);
+        Assert.Equal(1, native.CacheCreateCalls);
+        Assert.Empty(native.DestroyedCaches);
+    }
+
+    // An injected fault replaces the call: the seam never sees it, and the next creation reaches it.
+    [Fact]
+    public void Create_InjectedFault_SkipsTheCall()
+    {
+        RecordingPipelines native = new();
+        VulkanFaultInjector faults = new();
+        VulkanCallGate gate = new() { Faults = faults };
+        DebugNames.Naming naming = new(true, gate, default);
+        faults.FailNth(VulkanCall.CreatePipelineCache, 1, VkResult.ErrorDeviceLost);
+
+        Result<PipelineCache> result = PipelineCache.Create(native, naming, gate);
+
+        Assert.Equal(new EngineError(ErrorKind.Unavailable, CreateFailed, (int)VkResult.ErrorDeviceLost), result.Error);
+        Assert.True(gate.IsLost);
+        Assert.Equal(0, native.CacheCreateCalls);
+        Assert.True(PipelineCache.Create(native, naming, gate).IsSuccess);
+        Assert.Equal(1, native.CacheCreateCalls);
+    }
+
+    [Fact]
+    public void Dispose_DestroysTheCacheOnce_ThenHandleThrows()
+    {
+        ScriptedPipelines scripted = new();
+        VkPipelineCache handle = scripted.Cache.Handle;
+
+        scripted.Cache.Dispose();
+        scripted.Cache.Dispose();
+
+        Assert.Equal([handle], scripted.Native.DestroyedCaches);
+        Assert.Throws<ObjectDisposedException>(() => scripted.Cache.Handle);
+    }
+
+    // A disposed cache makes no pipeline: the factory throws before any native call, and an armed fault stays pending.
+    [Fact]
+    public void Create_DisposedCache_ComputeThrowsBeforeAnyCall()
+    {
+        ScriptedPipelines scripted = new();
+        ComputePipelineFactory compute = scripted.ComputeFactory();
+        scripted.Cache.Dispose();
+        scripted.Faults.FailNth(VulkanCall.CreateComputePipelines, 1, VkResult.ErrorOutOfHostMemory);
+
+        Assert.Throws<ObjectDisposedException>(() => compute.Create(ComputePipelineFactoryTests.Description(null), scripted.Layout, scripted.Compute));
+
+        Assert.Equal(0, scripted.Native.ComputeCalls);
+        Assert.Equal(0, compute.Table.Count);
+        Assert.True(scripted.Gate.TryTakeFault(VulkanCall.CreateComputePipelines, out _));
+    }
+
+    [Fact]
+    public void Create_NullArguments_Throw()
+    {
+        RecordingPipelines native = new();
+        VulkanCallGate gate = new();
+        DebugNames.Naming naming = new(true, gate, default);
+
+        Assert.Throws<ArgumentNullException>("native", () => PipelineCache.Create(null!, naming, gate));
+        Assert.Throws<ArgumentNullException>("naming", () => PipelineCache.Create(native, null!, gate));
+        Assert.Throws<ArgumentNullException>("gate", () => PipelineCache.Create(native, naming, null!));
+        Assert.Throws<ArgumentNullException>("core", () => PipelineCache.Create(null!, gate));
+        Assert.Equal(0, native.CacheCreateCalls);
+    }
+}
