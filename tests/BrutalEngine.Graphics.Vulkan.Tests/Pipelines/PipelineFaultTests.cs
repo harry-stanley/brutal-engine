@@ -36,7 +36,7 @@ public sealed class PipelineFaultTests(GpuResourceFixture fixture) : IClassFixtu
         }
     }
 
-    private static string[] Kinds => ["compute"];
+    private static string[] Kinds => ["compute", "graphics"];
 
     // Nothing is created, and the fault fires once, so the next creation reaches the driver and succeeds.
     [Theory]
@@ -88,6 +88,8 @@ public sealed class PipelineFaultTests(GpuResourceFixture fixture) : IClassFixtu
     [Theory]
     [InlineData("compute", 1)]
     [InlineData("compute", 2)]
+    [InlineData("graphics", 1)]
+    [InlineData("graphics", 2)]
     public void Create_InjectedOccurrence_SkipsOnlyThatCall(string kind, int occurrence)
     {
         ScriptedPipelines scripted = new();
@@ -110,12 +112,14 @@ public sealed class PipelineFaultTests(GpuResourceFixture fixture) : IClassFixtu
     private static Kind Real(string kind, RealPipelines real) => kind switch
     {
         "compute" => Compute(real.ComputeFactory(), real.ComputeLayout, real.Compute, () => 0),
+        "graphics" => Graphics(real.GraphicsFactory(), real.GraphicsObjects, () => 0),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a pipeline kind."),
     };
 
     private static Kind Scripted(string kind, ScriptedPipelines scripted) => kind switch
     {
         "compute" => Compute(scripted.ComputeFactory(), scripted.Layout, scripted.Compute, () => scripted.Native.ComputeCalls),
+        "graphics" => Graphics(scripted.GraphicsFactory(), scripted.GraphicsObjects, () => scripted.Native.GraphicsCalls),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a pipeline kind."),
     };
 
@@ -123,6 +127,14 @@ public sealed class PipelineFaultTests(GpuResourceFixture fixture) : IClassFixtu
         VulkanCall.CreateComputePipelines,
         "vkCreateComputePipelines failed",
         name => factory.Create(ComputePipelineFactoryTests.Description(name), layout, module),
+        factory.Destroy,
+        factory.Table,
+        calls);
+
+    private static Kind Graphics(GraphicsPipelineFactory factory, GraphicsPipelineFactory.Objects objects, Func<int> calls) => new(
+        VulkanCall.CreateGraphicsPipelines,
+        "vkCreateGraphicsPipelines failed",
+        name => factory.Create(GraphicsPipelineFactoryTests.FullState(name), objects),
         factory.Destroy,
         factory.Table,
         calls);
