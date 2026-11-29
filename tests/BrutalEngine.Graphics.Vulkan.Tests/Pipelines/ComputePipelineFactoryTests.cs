@@ -208,6 +208,21 @@ public sealed unsafe class ComputePipelineFactoryTests(GpuResourceFixture fixtur
         Assert.True(scripted.Gate.TryTakeFault(VulkanCall.CreateComputePipelines, out _));
     }
 
+    // default(ShaderStage) has a null entry point: rejected under its own name before any native call, with an armed
+    // fault still pending.
+    [Fact]
+    public void Create_NullEntryPoint_ThrowsBeforeAnyCall()
+    {
+        ScriptedPipelines scripted = new();
+        ComputePipelineFactory factory = scripted.ComputeFactory();
+        scripted.Faults.FailNth(VulkanCall.CreateComputePipelines, 1, VkResult.ErrorOutOfHostMemory);
+
+        Assert.Throws<ArgumentNullException>("description.Compute.EntryPoint", () => factory.Create(Description(null) with { Compute = default }, scripted.Layout, scripted.Compute));
+
+        Assert.Equal((0, 0), (scripted.Native.ComputeCalls, factory.Table.Count));
+        Assert.True(scripted.Gate.TryTakeFault(VulkanCall.CreateComputePipelines, out _));
+    }
+
     [Fact]
     public void Create_NullDescription_Throws()
     {

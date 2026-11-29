@@ -57,7 +57,10 @@ internal sealed class ComputePipelineFactory
     /// <param name="layout">The backend id of the description's layout.</param>
     /// <param name="module">The backend id of the compute stage's module.</param>
     /// <returns>The pipeline's id, or the error, as the remarks give it.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="description"/> or its entry point is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="description"/> or its entry point (<c>description.Compute.EntryPoint</c>) is <see langword="null"/>;
+    /// checked before any native call.
+    /// </exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="layout"/> isn't a live pipeline layout, or <paramref name="module"/> a live shader module, of this
     /// device; checked before any native call.
@@ -67,10 +70,11 @@ internal sealed class ComputePipelineFactory
     public unsafe Result<ulong> Create(ComputePipelineDescription description, ulong layout, ulong module)
     {
         ArgumentNullException.ThrowIfNull(description);
+        string entryPoint = description.Compute.EntryPoint;
+        ArgumentNullException.ThrowIfNull(entryPoint, "description.Compute.EntryPoint");
         VkPipelineLayout vkLayout = PipelineCache.LayoutOf(_layouts, layout, nameof(layout));
         VkShaderModule vkModule = PipelineCache.ModuleOf(_modules, module, nameof(module));
         VkPipelineCache cache = _cache.Handle;
-        string entryPoint = description.Compute.EntryPoint;
         int bytes = PipelineCache.EntryPointBytes(entryPoint);
         Span<byte> name = bytes <= PipelineCache.StackNameBytes ? stackalloc byte[PipelineCache.StackNameBytes] : new byte[bytes];
         PipelineCache.WriteEntryPoint(entryPoint, name);
