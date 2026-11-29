@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Vulkan.Devices;
@@ -29,8 +30,8 @@ public sealed class PipelineCacheTests(GpuResourceFixture fixture) : IClassFixtu
         { VkResult.ErrorUnknown, ErrorKind.Native, false },
     };
 
-    // Three compute pipelines through one cache that the counting seam saw created once and given to every creation,
-    // then destroyed once by Dispose.
+    // Three compute and three graphics pipelines, interleaved, through one cache that the counting seam saw created
+    // once and given to every creation, then destroyed once by Dispose.
     [Fact]
     [Trait("Category", "Gpu")]
     public void OnePerDevice_PassedToEveryCreation()
@@ -41,10 +42,13 @@ public sealed class PipelineCacheTests(GpuResourceFixture fixture) : IClassFixtu
             RecordingPipelines native = new() { Inner = new PipelineCache.NativePipelines(gpu.Core.Device) };
             RealPipelines real = new(gpu.Core, gpu.Gate, native);
             ComputePipelineFactory compute = real.ComputeFactory();
-            ulong[] ids = new ulong[3];
+            GraphicsPipelineFactory graphics = real.GraphicsFactory();
+            ulong[] ids = new ulong[6];
             for (int i = 0; i < ids.Length; i++)
             {
-                Result<ulong> created = compute.Create(ComputePipelineFactoryTests.Description("compute"), real.ComputeLayout, real.Compute);
+                Result<ulong> created = i % 2 == 0
+                    ? compute.Create(ComputePipelineFactoryTests.Description("compute"), real.ComputeLayout, real.Compute)
+                    : graphics.Create(GraphicsPipelineFactoryTests.FullState("graphics"), real.GraphicsObjects);
                 Assert.True(created.IsSuccess, $"{gpu.Name}: {created}");
                 ids[i] = created.Value;
             }
@@ -52,11 +56,11 @@ public sealed class PipelineCacheTests(GpuResourceFixture fixture) : IClassFixtu
             Assert.Equal(1, native.CacheCreateCalls);
             Assert.NotEqual(0, native.CreatedCache.VkHandle);
             Assert.Equal(native.CreatedCache, real.Cache.Handle);
-            Assert.Equal(3, native.ComputeCalls);
-            Assert.Equal([native.CreatedCache, native.CreatedCache, native.CreatedCache], native.CachesGiven);
-            foreach (ulong id in ids)
+            Assert.Equal((3, 3), (native.ComputeCalls, native.GraphicsCalls));
+            Assert.Equal(Enumerable.Repeat(native.CreatedCache, 6), native.CachesGiven);
+            for (int i = 0; i < ids.Length; i++)
             {
-                Assert.True(compute.Destroy(id));
+                Assert.True(i % 2 == 0 ? compute.Destroy(ids[i]) : graphics.Destroy(ids[i]));
             }
 
             Assert.Empty(native.DestroyedCaches);

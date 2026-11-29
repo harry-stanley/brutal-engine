@@ -221,6 +221,13 @@ internal sealed class PipelineCache : IDisposable
         /// <param name="cache">The cache.</param>
         public void DestroyPipelineCache(VkPipelineCache cache);
 
+        /// <summary>Calls <c>vkCreateGraphicsPipelines</c> (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs:132</c>) for one pipeline.</summary>
+        /// <param name="cache">The device's pipeline cache.</param>
+        /// <param name="info">The pipeline's description, its whole chain included; valid during the call only.</param>
+        /// <param name="pipeline">Receives the pipeline.</param>
+        /// <returns>The command's result.</returns>
+        public VkResult CreateGraphicsPipelines(VkPipelineCache cache, VkGraphicsPipelineCreateInfo* info, VkPipeline* pipeline);
+
         /// <summary>Calls <c>vkCreateComputePipelines</c> (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs:109</c>) for one pipeline.</summary>
         /// <param name="cache">The device's pipeline cache.</param>
         /// <param name="info">The pipeline's description; valid during the call only.</param>
@@ -249,6 +256,10 @@ internal sealed class PipelineCache : IDisposable
 
         /// <inheritdoc/>
         public void DestroyPipelineCache(VkPipelineCache cache) => device.PInvoke.vkDestroyPipelineCache.Invoke(device.Handle, cache, null);
+
+        /// <inheritdoc/>
+        public VkResult CreateGraphicsPipelines(VkPipelineCache cache, VkGraphicsPipelineCreateInfo* info, VkPipeline* pipeline) =>
+            device.PInvoke.vkCreateGraphicsPipelines.Invoke(device.Handle, cache, 1, info, null, pipeline);
 
         /// <inheritdoc/>
         public VkResult CreateComputePipelines(VkPipelineCache cache, VkComputePipelineCreateInfo* info, VkPipeline* pipeline) =>

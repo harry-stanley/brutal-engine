@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
 using Xunit;
 
@@ -14,26 +15,33 @@ public sealed class RasterMappingTests
     // VK_PRIMITIVE_TOPOLOGY_LINE_LIST 1, LINE_STRIP 2, TRIANGLE_LIST 3, TRIANGLE_STRIP 4; VK_CULL_MODE_NONE 0,
     // FRONT_BIT 0x1, BACK_BIT 0x2; VK_FRONT_FACE_COUNTER_CLOCKWISE 0, CLOCKWISE 1 (docs/design/graphics-vulkan.md
     // section 9: the negative-height viewport keeps on-screen winding, so the front face maps directly).
-    [Theory]
-    [InlineData("topology", PrimitiveTopology.TriangleList, 3)]
-    [InlineData("topology", PrimitiveTopology.TriangleStrip, 4)]
-    [InlineData("topology", PrimitiveTopology.LineList, 1)]
-    [InlineData("topology", PrimitiveTopology.LineStrip, 2)]
-    [InlineData("cull", CullMode.None, 0)]
-    [InlineData("cull", CullMode.Front, 1)]
-    [InlineData("cull", CullMode.Back, 2)]
-    [InlineData("front", FrontFace.CounterClockwise, 0)]
-    [InlineData("front", FrontFace.Clockwise, 1)]
-    public void Map_Topology_Cull_FrontFace(string table, object value, int expected)
+    public static TheoryData<string, int, int> Rows => new()
     {
-        Assert.Equal(expected, Map(table, (int)value));
+        { "topology", (int)PrimitiveTopology.TriangleList, 3 },
+        { "topology", (int)PrimitiveTopology.TriangleStrip, 4 },
+        { "topology", (int)PrimitiveTopology.LineList, 1 },
+        { "topology", (int)PrimitiveTopology.LineStrip, 2 },
+        { "cull", (int)CullMode.None, 0 },
+        { "cull", (int)CullMode.Front, 1 },
+        { "cull", (int)CullMode.Back, 2 },
+        { "front", (int)FrontFace.CounterClockwise, 0 },
+        { "front", (int)FrontFace.Clockwise, 1 },
+    };
+
+    [Theory]
+    [MemberData(nameof(Rows))]
+    public void Map_Topology_Cull_FrontFace(string table, int value, int expected)
+    {
+        Assert.Equal(expected, Map(table, value));
     }
 
-    // The table above lists every member once, so every defined value is accepted.
+    // The table above lists every member of each enum once, in declaration order, so every defined value is accepted.
     [Fact]
     public void Map_Topology_Cull_FrontFace_CoversEveryMember()
     {
-        Assert.Equal((4, 3, 2), (Enum.GetValues<PrimitiveTopology>().Length, Enum.GetValues<CullMode>().Length, Enum.GetValues<FrontFace>().Length));
+        Assert.Equal(Enum.GetValues<PrimitiveTopology>(), Covered("topology").Select(value => (PrimitiveTopology)value));
+        Assert.Equal(Enum.GetValues<CullMode>(), Covered("cull").Select(value => (CullMode)value));
+        Assert.Equal(Enum.GetValues<FrontFace>(), Covered("front").Select(value => (FrontFace)value));
     }
 
     // A raster state's two fields map independently: each combination gives its own pair.
@@ -67,6 +75,8 @@ public sealed class RasterMappingTests
         // Twice: topologies 1 + 2 + 3 + 4, cull modes 0 + 1 + 2, front faces 0 + 1.
         Assert.Equal(2 * (10 + 3 + 1), checksum);
     }
+
+    private static int[] Covered(string table) => [.. Rows.Where(row => row.Data.Item1 == table).Select(row => row.Data.Item2)];
 
     internal static int Map(string table, int value) => table switch
     {

@@ -58,4 +58,10 @@ internal sealed class ScriptedPipelines
     public ulong StaleModule { get; }
 
     public ComputePipelineFactory ComputeFactory(ObjectTable<PipelineCache.Entry>? table = null) => new(Cache, Modules, Layouts, table);
+
+    /// <summary>Gets the ids of the layout and the vertex and fragment modules.</summary>
+    public GraphicsPipelineFactory.Objects GraphicsObjects => new(Layout, Vertex, Fragment);
+
+    public GraphicsPipelineFactory GraphicsFactory(PortabilityRestrictions? portability = null, ObjectTable<PipelineCache.Entry>? table = null) =>
+        new(Cache, Modules, Layouts, portability ?? PortabilityRestrictions.None, table);
 }

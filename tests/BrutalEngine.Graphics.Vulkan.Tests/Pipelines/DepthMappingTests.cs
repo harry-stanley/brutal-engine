@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using Brutal.VulkanApi;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
@@ -19,17 +20,22 @@ public sealed unsafe class DepthMappingTests
 
     // VK_COMPARE_OP_NEVER 0, LESS 1, EQUAL 2, LESS_OR_EQUAL 3, GREATER 4, NOT_EQUAL 5, GREATER_OR_EQUAL 6, ALWAYS 7; each
     // with depth writes on and off.
+    public static TheoryData<CompareFunction, int, bool> Rows => new()
+    {
+        { CompareFunction.Never, 0, true },
+        { CompareFunction.Less, 1, false },
+        { CompareFunction.Equal, 2, true },
+        { CompareFunction.LessOrEqual, 3, false },
+        { CompareFunction.LessOrEqual, 3, true },
+        { CompareFunction.Greater, 4, true },
+        { CompareFunction.NotEqual, 5, false },
+        { CompareFunction.GreaterOrEqual, 6, true },
+        { CompareFunction.Always, 7, false },
+        { CompareFunction.Never, 0, false },
+    };
+
     [Theory]
-    [InlineData(CompareFunction.Never, 0, true)]
-    [InlineData(CompareFunction.Less, 1, false)]
-    [InlineData(CompareFunction.Equal, 2, true)]
-    [InlineData(CompareFunction.LessOrEqual, 3, false)]
-    [InlineData(CompareFunction.LessOrEqual, 3, true)]
-    [InlineData(CompareFunction.Greater, 4, true)]
-    [InlineData(CompareFunction.NotEqual, 5, false)]
-    [InlineData(CompareFunction.GreaterOrEqual, 6, true)]
-    [InlineData(CompareFunction.Always, 7, false)]
-    [InlineData(CompareFunction.Never, 0, false)]
+    [MemberData(nameof(Rows))]
     public void Map_CompareAndDepthState(CompareFunction compare, int expectedOp, bool write)
     {
         DepthState depth = new(TextureFormat.Depth32Float, write, compare);
@@ -51,22 +57,24 @@ public sealed unsafe class DepthMappingTests
         Assert.Equal(1f, info.MaxDepthBounds);
     }
 
-    // The table above lists every member once, so every defined value is accepted.
+    // The table above lists every member, in declaration order (two of them twice, for both write settings), so every
+    // defined value is accepted.
     [Fact]
     public void Map_CompareAndDepthState_CoversEveryMember()
     {
-        Assert.Equal(8, Enum.GetValues<CompareFunction>().Length);
+        Assert.Equal(Enum.GetValues<CompareFunction>(), Rows.Select(row => row.Data.Item1).Distinct());
     }
 
     // The depth format goes into the pipeline's rendering info, not into this state: both depth formats give the same
-    // state.
+    // state, compared field by field (the structure's padding isn't part of it).
     [Fact]
     public void Describe_IgnoresTheFormat()
     {
         VkPipelineDepthStencilStateCreateInfo d16 = DepthMapping.Describe(new DepthState(TextureFormat.Depth16Unorm, true, CompareFunction.Greater));
         VkPipelineDepthStencilStateCreateInfo d32 = DepthMapping.Describe(new DepthState(TextureFormat.Depth32Float, true, CompareFunction.Greater));
 
-        Assert.Equal(Bytes(d16), Bytes(d32));
+        Assert.Equal(Fields(d16), Fields(d32));
+        Assert.Equal((true, true, 4), ((bool)d16.DepthTestEnable, (bool)d16.DepthWriteEnable, (int)d16.DepthCompareOp));
     }
 
     // Every compare function, with both write settings, warmed up once, then measured: the class documents that nothing
@@ -110,6 +118,12 @@ public sealed unsafe class DepthMappingTests
             ((int)state.FailOp, (int)state.PassOp, (int)state.DepthFailOp, (int)state.CompareOp, state.CompareMask, state.WriteMask, state.Reference));
     }
 
-    private static byte[] Bytes(VkPipelineDepthStencilStateCreateInfo info) =>
-        new ReadOnlySpan<byte>(&info, sizeof(VkPipelineDepthStencilStateCreateInfo)).ToArray();
+    // The structure's 12 fields: the type, the chain, the flags, the five tests and ops, both stencil faces and both
+    // bounds (Brutal.Vulkan/Generated/Structs/VkPipelineDepthStencilStateCreateInfo.gen.cs).
+    private static object[] Fields(VkPipelineDepthStencilStateCreateInfo info) =>
+    [
+        Unsafe.As<VkPipelineDepthStencilStateCreateInfo, int>(ref info), (nint)info.Next, (int)info.Flags,
+        (bool)info.DepthTestEnable, (bool)info.DepthWriteEnable, (int)info.DepthCompareOp, (bool)info.DepthBoundsTestEnable,
+        (bool)info.StencilTestEnable, info.Front, info.Back, info.MinDepthBounds, info.MaxDepthBounds,
+    ];
 }
