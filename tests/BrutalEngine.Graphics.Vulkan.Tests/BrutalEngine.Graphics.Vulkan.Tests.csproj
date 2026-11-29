@@ -16,4 +16,12 @@
     <ProjectReference Include="../../src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
     <PackageReference Include="Ahwoo.Brutal.Sdl" />
   </ItemGroup>
+
+  <!--
+    The test shaders' SPIR-V, cooked from Shaders/shaders.cook.json and committed (docs/design/cook.md, "Manifests"),
+    embedded as "Shaders/<file name>".
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders/*.spv" LogicalName="Shaders/%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
