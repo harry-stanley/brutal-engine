@@ -11,7 +11,8 @@ namespace BrutalEngine.Graphics.Vulkan.Frames;
 /// <summary>
 /// A device's frames in flight (docs/design/graphics-vulkan.md section 5): per slot a fence, a command pool with one
 /// primary command buffer and a <c>submitted</c> flag, with the contract's waits, polls, opens and submits
-/// (<c>IBackendDevice.WaitForFrame</c>, <c>IsFrameComplete</c>, <c>BeginFrame</c> and <c>Execute</c>'s submit).
+/// (<c>IBackendDevice.WaitForFrame</c>, <c>IsFrameComplete</c>, <c>BeginFrame</c> and <c>Execute</c>'s submit), and the
+/// bounded idle wait.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -247,10 +248,65 @@ internal sealed unsafe class FrameSlots : IDisposable
         return submitted;
     }
 
+    /// <summary>
+    /// Waits, bounded, until the device is idle (section 5): first for every slot whose flag is set, in one
+    /// <c>vkWaitForFences</c>, then for <paramref name="presentFences"/>' armed fences, each bounded by
+    /// <paramref name="timeout"/>, and only then <c>vkDeviceWaitIdle</c>.
+    /// </summary>
+    /// <param name="timeout"><c>GpuTimeout</c> in nanoseconds, as BRUTAL's <c>nint</c> for <c>uint64_t</c>.</param>
+    /// <param name="presentFences">A swapchain's present fences (swapchain maintenance1), or <see langword="null"/>.</param>
+    /// <returns>
+    /// Success once the device is idle; or the first failure, with no later call made: a fence wait's error as in
+    /// <see cref="Wait"/> (a failure other than a reported loss marks the gate lost as a timeout), a present-fence wait's
+    /// (<see cref="PresentFences.WaitAll"/>), or <c>vkDeviceWaitIdle</c>'s (<see cref="VkCheck.Error"/>).
+    /// </returns>
+    /// <exception cref="ObjectDisposedException">The slots or the device are disposed.</exception>
+    /// <remarks>
+    /// Every submit carries its slot's fence, so once those have signalled <c>vkDeviceWaitIdle</c> has only presentation
+    /// left to wait for and returns promptly: a hung GPU makes this return <see cref="ErrorKind.Timeout"/> instead of
+    /// blocking forever.
+    /// </remarks>
+    public Result WaitIdle(nint timeout, PresentFences? presentFences = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        Device device = _core.Device;
+        VkFence* fences = stackalloc VkFence[VulkanSwapchain.MaxFramesInFlight];
+        int count = 0;
+        foreach (FrameSlot frame in _slots)
+        {
+            if (frame.Submitted)
+            {
+                fences[count++] = frame.Fence;
+            }
+        }
+
+        if (count > 0)
+        {
+            // Sound: the list is a stack local of this method that outlives the call, which reads its first count handles.
+            Result waited = WaitFences(device, fences, count, timeout);
+            if (waited.IsFailure)
+            {
+                return waited;
+            }
+        }
+
+        if (presentFences is not null)
+        {
+            Result presented = presentFences.WaitAll(device, _gate, timeout);
+            if (presented.IsFailure)
+            {
+                return presented;
+            }
+        }
+
+        VkResult result = _gate.TryTakeFault(VulkanCall.DeviceWaitIdle, out VkResult injected) ? injected : device.PInvoke.vkDeviceWaitIdle.Invoke(device.Handle);
+        return _gate.Check(result, VulkanCall.DeviceWaitIdle);
+    }
+
     /// <summary>Frees the scratch block and destroys every created pool (with its command buffer) and fence, newest first; once.</summary>
     /// <exception cref="ObjectDisposedException">The device was disposed first (misuse); nothing is destroyed or freed.</exception>
     /// <remarks>
-    /// No submit may still be pending: every slot's <see cref="Wait"/> succeeded, or the loss was reported
+    /// No submit may still be pending: <see cref="WaitIdle"/> succeeded, or the loss was reported
     /// (<c>VK_ERROR_DEVICE_LOST</c>), after which destroying stays valid. After a timeout loss
     /// (<see cref="VulkanCallGate.LostTimedOut"/>) the native objects are leaked on purpose, because a hung GPU may still
     /// use them (section 5); the scratch block is freed either way, because only the host reads it, during a submit.
