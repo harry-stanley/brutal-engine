@@ -205,42 +205,18 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
             }
 
             Assert.Equal(4, native.Creates);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            bool ok = true;
-            for (int frame = 0; frame < Frames; frame++)
-            {
-                ok &= Frame(slots, pools, faults, frame % 2, layout);
-            }
-
-            long frameBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            (long frameBytes, bool ok) = MeasureFrames(slots, pools, faults, layout, Frames);
             AssertSuccess(slots.WaitIdle(_timeout));
 
             // The failure paths: a non-pool error, the retry's exhaustion in the chain's next pool, a failed reset.
             native.Script(exhausted);
-            before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < Failures; i++)
-            {
-                ok &= pools.Reset(1).IsSuccess;
-                faults.FailNth(VulkanCall.AllocateDescriptorSets, 1, VkResult.ErrorOutOfHostMemory);
-                ok &= pools.Allocate(1, layout).Error.Kind == ErrorKind.OutOfMemory;
-                ok &= pools.Allocate(1, layout).Error.Message == PersistentPools.Exhausted;
-                faults.FailNth(VulkanCall.ResetDescriptorPool, 1, VkResult.ErrorOutOfHostMemory);
-                ok &= slots.Begin(1).IsFailure;
-            }
-
-            long failureBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            (long failureBytes, bool failed) = MeasureFailures(slots, pools, faults, layout, Failures);
 
             // Growth on slot 0: the first exhaustion moves to the second pool, the next three add pools 3 to 5, each logged,
             // the last one past the chain's first array of 4.
-            ok &= pools.Reset(0).IsSuccess;
-            before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 4; i++)
-            {
-                faults.FailNth(VulkanCall.AllocateDescriptorSets, 1, VkResult.ErrorOutOfPoolMemory);
-                ok &= pools.Allocate(0, layout).IsSuccess;
-            }
-
-            long growthBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            ok &= failed && pools.Reset(0).IsSuccess;
+            (long growthBytes, bool grew) = MeasureGrowth(pools, faults, layout, 4);
+            ok &= grew;
             Assert.True(ok, "a frame, failure or growth call didn't return what it should");
             Assert.Equal((0L, 0L, 0L), (frameBytes, failureBytes, growthBytes));
             Assert.Equal((7, 5, 5), (native.Creates, sink.Count, pools.PoolCount(0)));
@@ -609,6 +585,51 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
         ok &= slots.BeginRecording(slot).IsSuccess;
         ok &= slots.Submit(slot, [], []).IsSuccess;
         return ok;
+    }
+
+    // Runs warm frames on alternating slots; returns the managed bytes they allocated and whether every call succeeded.
+    private static (long Bytes, bool Ok) MeasureFrames(FrameSlots slots, FramePools pools, VulkanFaultInjector faults, VkDescriptorSetLayout layout, int frames)
+    {
+        bool ok = true;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int frame = 0; frame < frames; frame++)
+        {
+            ok &= Frame(slots, pools, faults, frame % 2, layout);
+        }
+
+        return (GC.GetAllocatedBytesForCurrentThread() - before, ok);
+    }
+
+    // Runs the failure paths on slot 1, the retry's exhaustion scripted by the caller; returns the bytes and whether each failed as it should.
+    private static (long Bytes, bool Ok) MeasureFailures(FrameSlots slots, FramePools pools, VulkanFaultInjector faults, VkDescriptorSetLayout layout, int rounds)
+    {
+        bool ok = true;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < rounds; i++)
+        {
+            ok &= pools.Reset(1).IsSuccess;
+            faults.FailNth(VulkanCall.AllocateDescriptorSets, 1, VkResult.ErrorOutOfHostMemory);
+            ok &= pools.Allocate(1, layout).Error.Kind == ErrorKind.OutOfMemory;
+            ok &= pools.Allocate(1, layout).Error.Message == PersistentPools.Exhausted;
+            faults.FailNth(VulkanCall.ResetDescriptorPool, 1, VkResult.ErrorOutOfHostMemory);
+            ok &= slots.Begin(1).IsFailure;
+        }
+
+        return (GC.GetAllocatedBytesForCurrentThread() - before, ok);
+    }
+
+    // Allocates on slot 0 after an injected exhaustion each time; returns the bytes and whether every allocation succeeded.
+    private static (long Bytes, bool Ok) MeasureGrowth(FramePools pools, VulkanFaultInjector faults, VkDescriptorSetLayout layout, int count)
+    {
+        bool ok = true;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < count; i++)
+        {
+            faults.FailNth(VulkanCall.AllocateDescriptorSets, 1, VkResult.ErrorOutOfPoolMemory);
+            ok &= pools.Allocate(0, layout).IsSuccess;
+        }
+
+        return (GC.GetAllocatedBytesForCurrentThread() - before, ok);
     }
 
     // Runs a row on every suitable adapter, checking the instance's validation counts didn't change.

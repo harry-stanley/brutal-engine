@@ -105,7 +105,7 @@ internal sealed unsafe class FramePools : IDisposable
         VkDescriptorSet set;
         if (chain.Current < chain.Count)
         {
-            result = PersistentPools.AllocateSet(_native, _gate, chain.Pools[chain.Current], layout, out set);
+            result = PersistentPools.AllocateSet(_native, _gate, Pools(chain)[chain.Current], layout, out set);
             if (result == VkResult.Success)
             {
                 return set;
@@ -124,7 +124,7 @@ internal sealed unsafe class FramePools : IDisposable
             return error;
         }
 
-        result = PersistentPools.AllocateSet(_native, _gate, chain.Pools[chain.Current], layout, out set);
+        result = PersistentPools.AllocateSet(_native, _gate, Pools(chain)[chain.Current], layout, out set);
         return result == VkResult.Success ? set : PersistentPools.Failure(_gate, result);
     }
 
@@ -138,7 +138,7 @@ internal sealed unsafe class FramePools : IDisposable
         ref Chain chain = ref Slot(slot);
         for (int i = 0; i < chain.Count; i++)
         {
-            VkResult result = _gate.TryTakeFault(VulkanCall.ResetDescriptorPool, out VkResult injected) ? injected : _native.ResetPool(chain.Pools[i]);
+            VkResult result = _gate.TryTakeFault(VulkanCall.ResetDescriptorPool, out VkResult injected) ? injected : _native.ResetPool(Pools(chain)[i]);
             Result reset = _gate.Check(result, VulkanCall.ResetDescriptorPool);
             if (reset.IsFailure)
             {
@@ -169,13 +169,16 @@ internal sealed unsafe class FramePools : IDisposable
             ref Chain chain = ref _chains[slot];
             for (int i = chain.Count - 1; i >= 0 && !_gate.LostTimedOut; i--)
             {
-                _native.DestroyPool(chain.Pools[i]);
+                _native.DestroyPool(Pools(chain)[i]);
             }
 
             _allocator.Free(chain.Pools);
             chain = default;
         }
     }
+
+    // The chain's created pools, read through a bounds-checked span. Sound: the array holds Capacity pools, Count of them created.
+    private static Span<VkDescriptorPool> Pools(in Chain chain) => new(chain.Pools, chain.Count);
 
     private static void ThrowSlotOutOfRange(int slot) =>
         throw new ArgumentOutOfRangeException(nameof(slot), slot, "Not one of the device's frame slots.");
@@ -212,7 +215,7 @@ internal sealed unsafe class FramePools : IDisposable
             return error;
         }
 
-        chain.Pools[chain.Count++] = created.Value;
+        new Span<VkDescriptorPool>(chain.Pools, chain.Capacity)[chain.Count++] = created.Value;
         if (chain.Count > 1)
         {
             _log.Information($"Frame bind groups of slot {slot} exhausted their descriptor pools: added pool {chain.Count}, kept for later frames");
