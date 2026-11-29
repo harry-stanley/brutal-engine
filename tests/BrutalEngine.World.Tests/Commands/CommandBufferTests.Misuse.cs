@@ -187,6 +187,8 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.Despawn)]
     [InlineData(CommandMember.Set)]
     [InlineData(CommandMember.Remove)]
+    [InlineData(CommandMember.LastPlaybackSkippedCount)]
+    [InlineData(CommandMember.Playback)]
     [InlineData(CommandMember.Clear)]
     [InlineData(CommandMember.Dispose)]
     public void DisposedBufferAndWorld_NamesTheBufferFirst(CommandMember member)

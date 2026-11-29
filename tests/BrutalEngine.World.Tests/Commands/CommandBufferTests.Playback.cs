@@ -331,6 +331,13 @@ public sealed partial class CommandBufferTests
             Entity target = world.Spawn(new Health(1));
             using Query query = world.Query().Read<Health>().Build();
             using CommandBuffer buffer = new(world);
+
+            // A playback that skips a dead target first, so the refused playback below has a count to keep.
+            Entity dead = world.Spawn();
+            world.Despawn(dead);
+            buffer.Despawn(dead);
+            buffer.Playback();
+            Assert.Equal(1, buffer.LastPlaybackSkippedCount);
             Entity reserved = buffer.Spawn();
             buffer.Set(target, new Health(2));
             uint tick = world.ChangeTick;
@@ -348,6 +355,7 @@ public sealed partial class CommandBufferTests
 
             Assert.Equal(tick, world.ChangeTick);
             Assert.Equal(2, buffer.CommandCount);
+            Assert.Equal(1, buffer.LastPlaybackSkippedCount);
             Assert.True(world.IsPending(reserved));
             Assert.Equal(1, world.Get<Health>(target).Value);
             buffer.Playback();
@@ -495,26 +503,31 @@ public sealed partial class CommandBufferTests
     [Fact]
     public void Playback_OutOfMemory_ReleasesEachReservationOnceAndRollsForward()
     {
-        FailingAllocator failing = new(new HeapAllocator());
-        using EcsWorld world = EntityTestSupport.NewWorld(failing);
-        Entity target = world.Spawn(new Health(1));
-        using CommandBuffer buffer = new(world);
-        buffer.Set(target, new Health(2));
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (EcsWorld world = EntityTestSupport.NewWorld(failing))
+        {
+            Entity target = world.Spawn(new Health(1));
+            using CommandBuffer buffer = new(world);
+            buffer.Set(target, new Health(2));
 
-        // The first Position row needs a new chunk, which the allocator refuses.
-        Entity failed = buffer.Spawn(new Position(1, 2));
-        Entity after = buffer.Spawn(new Health(3));
-        failing.FailNext = true;
+            // The first Position row needs a new chunk, which the allocator refuses.
+            Entity failed = buffer.Spawn(new Position(1, 2));
+            Entity after = buffer.Spawn(new Health(3));
+            failing.FailNext = true;
 
-        _ = Assert.ThrowsAny<OutOfMemoryException>(buffer.Playback);
+            _ = Assert.ThrowsAny<OutOfMemoryException>(buffer.Playback);
 
-        Assert.Equal(2, world.Get<Health>(target).Value);
-        Assert.Equal(failed.Generation + 1, CommandTestSupport.SlotGeneration(world, failed));
-        Assert.Equal(after.Generation + 1, CommandTestSupport.SlotGeneration(world, after));
-        Assert.Equal(0, CommandTestSupport.PendingCount(world));
-        Assert.Equal(1, world.EntityCount);
-        Assert.Equal(0, buffer.CommandCount);
-        StructuralSupport.AssertDense(world);
+            Assert.Equal(2, world.Get<Health>(target).Value);
+            Assert.Equal(failed.Generation + 1, CommandTestSupport.SlotGeneration(world, failed));
+            Assert.Equal(after.Generation + 1, CommandTestSupport.SlotGeneration(world, after));
+            Assert.Equal(0, CommandTestSupport.PendingCount(world));
+            Assert.Equal(1, world.EntityCount);
+            Assert.Equal(0, buffer.CommandCount);
+            StructuralSupport.AssertDense(world);
+        }
+
+        tracking.ThrowIfLeaks();
     }
 
     private static int Enumerate(Query query)
