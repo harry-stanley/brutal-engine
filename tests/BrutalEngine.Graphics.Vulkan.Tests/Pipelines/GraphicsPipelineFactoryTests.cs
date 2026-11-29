@@ -71,6 +71,29 @@ public sealed unsafe class GraphicsPipelineFactoryTests(GpuResourceFixture fixtu
         Assert.Equal((errors, warnings), (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings));
     }
 
+    // Four targets of three formats, all with the same state (no blending, red and green only): valid without
+    // independentBlend on every adapter.
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void Create_IdenticalBlendAcrossTargets_IsValidationClean()
+    {
+        (long errors, long warnings) = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
+        ColorTargetState same = new(TextureFormat.Rgba8Unorm, null, ColorWriteMask.Red | ColorWriteMask.Green);
+        ColorTargetState[] targets = [same, same with { Format = TextureFormat.Rgba16Float }, same, same with { Format = TextureFormat.Rg16Float }];
+        foreach (GpuResourceFixture.Gpu gpu in fixture.Gpus)
+        {
+            using RealPipelines real = new(gpu.Core, gpu.Gate);
+            GraphicsPipelineFactory factory = real.GraphicsFactory();
+
+            Result<ulong> result = factory.Create(FullState("four targets") with { ColorTargets = targets }, real.GraphicsObjects);
+
+            Assert.True(result.IsSuccess, $"{gpu.Name}: {result}");
+            Assert.True(factory.Destroy(result.Value));
+        }
+
+        Assert.Equal((errors, warnings), (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings));
+    }
+
     // AC4: after one warm-up round of the same calls, 100 creations allocate nothing. Gpu-traited, so no dynamic coverage
     // instrumentation reaches it; Create_AtTheStackLimits_AllocatesNothing measures the same path on every host.
     [Fact]
@@ -155,6 +178,34 @@ public sealed unsafe class GraphicsPipelineFactoryTests(GpuResourceFixture fixtu
         Assert.Equal(1, scripted.Native.GraphicsCalls);
     }
 
+    // Without independentBlend (never enabled yet) every target's blend state and write mask must be identical
+    // (VUID-VkPipelineColorBlendStateCreateInfo-pAttachments-00605): a target that differs, first or last, is Unsupported
+    // before any native call.
+    [Theory]
+    [InlineData(1, "blend off")]
+    [InlineData(1, "other blend")]
+    [InlineData(1, "write mask")]
+    [InlineData(2, "blend off")]
+    public void Create_TargetsBlendDifferently_IsUnsupportedWithoutDriver(int differing, string difference)
+    {
+        ScriptedPipelines scripted = new();
+        ColorTargetState same = new(TextureFormat.Rgba8Unorm, BlendState.AlphaBlending);
+        ColorTargetState[] targets = [same, same with { Format = TextureFormat.Rgba16Float }, same];
+        targets[differing] = difference switch
+        {
+            "blend off" => same with { Blend = null },
+            "other blend" => same with { Blend = BlendState.PremultipliedAlpha },
+            _ => same with { WriteMask = ColorWriteMask.Red },
+        };
+        scripted.Faults.FailNth(VulkanCall.CreateGraphicsPipelines, 1, VkResult.ErrorOutOfHostMemory);
+
+        Result<ulong> result = scripted.GraphicsFactory().Create(FullState("blends") with { ColorTargets = targets }, scripted.GraphicsObjects);
+
+        Assert.Equal(new EngineError(ErrorKind.Unsupported, GraphicsPipelineFactory.IndependentBlendRequired), result.Error);
+        Assert.Contains("independentBlend", GraphicsPipelineFactory.IndependentBlendRequired, StringComparison.Ordinal);
+        AssertNothingCalled(scripted);
+    }
+
     // Every field of the full state's create info and the structures it points to.
     [Fact]
     public void Create_FullState_PinsEveryField()
@@ -231,7 +282,7 @@ public sealed unsafe class GraphicsPipelineFactoryTests(GpuResourceFixture fixtu
         Assert.Equal((0f, 0f, 0f, 0f), (call.Blend.BlendConstants.X, call.Blend.BlendConstants.Y, call.Blend.BlendConstants.Z, call.Blend.BlendConstants.W));
         ColorTargetState[] targets = Pinned().ColorTargets.ToArray();
         Assert.Equal(targets.Select(target => BlendMapping.ToVk(target)), call.BlendAttachments);
-        Assert.Equal((true, 0x9u), ((bool)call.BlendAttachments[0].BlendEnable && !call.BlendAttachments[1].BlendEnable, (uint)call.BlendAttachments[1].ColorWriteMask));
+        Assert.Equal((true, 0x9u), ((bool)call.BlendAttachments[1].BlendEnable, (uint)call.BlendAttachments[1].ColorWriteMask));
     }
 
     // No depth state: no depth-stencil state and an undefined depth format. No fragment stage: the vertex stage only,
@@ -530,15 +581,14 @@ public sealed unsafe class GraphicsPipelineFactoryTests(GpuResourceFixture fixtu
     };
 
     // The full state with a second attribute in the second buffer, so attribute order shows, a fragment entry point
-    // named apart from the vertex one, so swapped stages show, and targets that blend differently (the second unblended,
-    // red and alpha only), so swapped blend states show; host rows only, as the GPU's device lacks independentBlend.
+    // named apart from the vertex one, so swapped stages show, and both targets writing red and alpha only.
     private static GraphicsPipelineDescription Pinned() => FullState("pinned") with
     {
         Fragment = new ShaderStage(default, "fragMain"),
         ColorTargets = new ColorTargetState[]
         {
-            new(TextureFormat.Rgba8Unorm, BlendState.AlphaBlending),
-            new(TextureFormat.Rgba16Float, null, ColorWriteMask.Red | ColorWriteMask.Alpha),
+            new(TextureFormat.Rgba8Unorm, BlendState.AlphaBlending, ColorWriteMask.Red | ColorWriteMask.Alpha),
+            new(TextureFormat.Rgba16Float, BlendState.AlphaBlending, ColorWriteMask.Red | ColorWriteMask.Alpha),
         },
         VertexBuffers = new VertexBufferLayout[]
         {
@@ -558,7 +608,8 @@ public sealed unsafe class GraphicsPipelineFactoryTests(GpuResourceFixture fixtu
         DebugName = "depth only",
     };
 
-    // Buffer b has stride 16 + b and one attribute at location b, offset 4; every target blends additively.
+    // Buffer b has stride 16 + b and one attribute at location b, offset 4; every target blends additively, writing red
+    // and blue.
     private static GraphicsPipelineDescription Wide(int buffers, int targets)
     {
         var layouts = new VertexBufferLayout[buffers];
@@ -570,7 +621,7 @@ public sealed unsafe class GraphicsPipelineFactoryTests(GpuResourceFixture fixtu
         var colors = new ColorTargetState[targets];
         for (int t = 0; t < targets; t++)
         {
-            colors[t] = new ColorTargetState(TextureFormat.Rgba8Unorm, t % 2 == 0 ? BlendState.Additive : null, (ColorWriteMask)(t % 16));
+            colors[t] = new ColorTargetState(TextureFormat.Rgba8Unorm, BlendState.Additive, ColorWriteMask.Red | ColorWriteMask.Blue);
         }
 
         return FullState(null) with { VertexBuffers = layouts, ColorTargets = colors, Depth = null };

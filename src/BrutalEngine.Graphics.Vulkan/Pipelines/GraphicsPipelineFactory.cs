@@ -18,7 +18,8 @@ namespace BrutalEngine.Graphics.Vulkan.Pipelines;
 /// <see cref="Create"/> takes the layout and the stages' modules as the ids the caller resolved the description's
 /// handles to (<see cref="Objects"/>), and checks the vertex buffers against the device's portability restrictions
 /// (<see cref="VertexMapping.CheckPortability"/>): a restricted layout is <see cref="ErrorKind.Unsupported"/> before any
-/// native call. It then builds the whole create info on the stack and calls <c>vkCreateGraphicsPipelines</c> with the
+/// native call. So are color targets whose blend states or write masks differ (<see cref="IndependentBlendRequired"/>):
+/// that needs the <c>independentBlend</c> feature, which the device doesn't enable. It then builds the whole create info on the stack and calls <c>vkCreateGraphicsPipelines</c> with the
 /// device's pipeline cache through the device's gate: an injected fault replaces the call, so nothing is created behind it.
 /// </para>
 /// <para>
@@ -54,6 +55,10 @@ internal sealed class GraphicsPipelineFactory
 
     /// <summary>The most color targets whose formats and blend states are built on the stack; more are copied into arrays.</summary>
     internal const int StackTargets = 8;
+
+    /// <summary>The message of <see cref="Create"/>'s error for color targets that blend differently.</summary>
+    internal const string IndependentBlendRequired =
+        "The color targets' blend states or write masks differ, which needs the independentBlend feature; the device doesn't enable it.";
 
     private readonly PipelineCache _cache;
     private readonly ObjectTable<ShaderModuleFactory.Entry> _modules;
@@ -133,6 +138,10 @@ internal sealed class GraphicsPipelineFactory
         {
             formats[t] = FormatTable.ToVk(targets[t].Format);
             blends[t] = BlendMapping.ToVk(targets[t]);
+            if (targets[t].Blend != targets[0].Blend || targets[t].WriteMask != targets[0].WriteMask)
+            {
+                return new EngineError(ErrorKind.Unsupported, IndependentBlendRequired);
+            }
         }
 
         VkPipelineDepthStencilStateCreateInfo depth = description.Depth is { } depthState ? DepthMapping.Describe(depthState) : new();
