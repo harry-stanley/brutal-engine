@@ -126,6 +126,35 @@ public sealed partial class CommandBufferTests
     }
 
     [Theory]
+    [InlineData(CommandMember.World)]
+    [InlineData(CommandMember.CommandCount)]
+    [InlineData(CommandMember.ByteCount)]
+    [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Despawn)]
+    [InlineData(CommandMember.Clear)]
+    [InlineData(CommandMember.Dispose)]
+    public void DisposedBufferAndWorld_NamesTheBufferFirst(CommandMember member)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        CommandBuffer buffer = new(world);
+        buffer.Dispose();
+        world.Dispose();
+
+        Exception? error = Record.Exception(() => CommandTestSupport.Invoke(buffer, world, member, Entity.Null));
+
+        if (member == CommandMember.Dispose)
+        {
+            Assert.Null(error);
+        }
+        else
+        {
+            Assert.Equal(typeof(CommandBuffer).FullName, Assert.IsType<ObjectDisposedException>(error).ObjectName);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
     [InlineData(CommandMember.Constructor)]
     [InlineData(CommandMember.World)]
     [InlineData(CommandMember.CommandCount)]

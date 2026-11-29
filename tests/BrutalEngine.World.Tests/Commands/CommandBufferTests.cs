@@ -35,6 +35,26 @@ public sealed partial class CommandBufferTests
         tracking.ThrowIfLeaks();
     }
 
+    [Fact]
+    public void Constructor_CapacityAtTheMaximum_PassesValidation()
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (EcsWorld world = EntityTestSupport.NewWorld(failing))
+        {
+            int live = tracking.LiveAllocationCount;
+            failing.FailNext = true;
+
+            // The largest documented capacity is accepted: the stream's allocation is what fails, not validation.
+            _ = Assert.ThrowsAny<OutOfMemoryException>(() => new CommandBuffer(world, CommandStream.MaxBytes));
+
+            Assert.False(failing.FailNext);
+            Assert.Equal(live, tracking.LiveAllocationCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
     [Theory]
     [InlineData(1, 8)]
     [InlineData(4096, 4096)]
@@ -275,18 +295,25 @@ public sealed partial class CommandBufferTests
     [InlineData(CommandMember.Despawn)]
     public void Record_StreamGrowthFails_RecordsAndReservesNothing(CommandMember member)
     {
-        FailingAllocator failing = new(new HeapAllocator());
-        using EcsWorld world = EntityTestSupport.NewWorld(failing);
-        Entity target = world.Spawn(new Health(1));
-        world.Components.Register<Position>();
-        using CommandBuffer buffer = new(world, 8);
-        failing.FailNext = true;
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (EcsWorld world = EntityTestSupport.NewWorld(failing))
+        {
+            Entity target = world.Spawn(new Health(1));
 
-        _ = Assert.ThrowsAny<OutOfMemoryException>(() => CommandTestSupport.Invoke(buffer, world, member, target));
+            // Registered up front, so the rows that record components register nothing and the count stays 2.
+            world.Components.Register<Position>();
+            using CommandBuffer buffer = new(world, 8);
+            failing.FailNext = true;
 
-        AssertNothingRecorded(world, buffer, registered: 2);
-        CommandTestSupport.Invoke(buffer, world, member, target);
-        Assert.Equal(1, buffer.CommandCount);
+            _ = Assert.ThrowsAny<OutOfMemoryException>(() => CommandTestSupport.Invoke(buffer, world, member, target));
+
+            AssertNothingRecorded(world, buffer, registered: 2);
+            CommandTestSupport.Invoke(buffer, world, member, target);
+            Assert.Equal(1, buffer.CommandCount);
+        }
+
+        tracking.ThrowIfLeaks();
     }
 
     [Theory]
