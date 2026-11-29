@@ -13,6 +13,12 @@ public sealed partial class EcsWorld
     private const int TagColumn = -1;
     private const int MissingColumn = -2;
 
+    /// <summary>The world's owner thread, which its command buffers check too.</summary>
+    internal ThreadAffinity Owner => _owner;
+
+    /// <summary>Whether <see cref="Dispose"/> has run, for command buffers, which outlive their world's disposal.</summary>
+    internal bool IsDisposed => _disposed;
+
     /// <summary>The number of alive entities: spawned and placed in storage, and not despawned since.</summary>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>

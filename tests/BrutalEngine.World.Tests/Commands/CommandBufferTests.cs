@@ -1,0 +1,477 @@
+using System;
+using System.Collections.Generic;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
+using BrutalEngine.World.Commands;
+using BrutalEngine.World.Tests.Entities;
+using Xunit;
+
+namespace BrutalEngine.World.Tests.Commands;
+
+/// <summary>
+/// Recording into a command buffer: reservation at record time, the record format, misuse, clearing and disposal
+/// (docs/design/world.md, section 6).
+/// </summary>
+public sealed partial class CommandBufferTests
+{
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    [InlineData(CommandStream.MaxBytes + 1)]
+    public void Constructor_CapacityOutOfRange_Throws(int capacity)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            int live = tracking.LiveAllocationCount;
+
+            ArgumentOutOfRangeException error = Assert.Throws<ArgumentOutOfRangeException>(() => new CommandBuffer(world, capacity));
+
+            Assert.Equal("initialCapacityBytes", error.ParamName);
+            Assert.Equal(live, tracking.LiveAllocationCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Constructor_CapacityAtTheMaximum_PassesValidation()
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (EcsWorld world = EntityTestSupport.NewWorld(failing))
+        {
+            int live = tracking.LiveAllocationCount;
+            failing.FailNext = true;
+
+            // The largest documented capacity is accepted: the stream's allocation is what fails, not validation.
+            _ = Assert.ThrowsAny<OutOfMemoryException>(() => new CommandBuffer(world, CommandStream.MaxBytes));
+
+            Assert.False(failing.FailNext);
+            Assert.Equal(live, tracking.LiveAllocationCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(1, 8)]
+    [InlineData(4096, 4096)]
+    public void Constructor_CapacityInRange_SizesTheStream(int capacity, int expected)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            using CommandBuffer buffer = new(world, capacity);
+
+            Assert.Equal(expected, buffer.Stream.Capacity);
+            Assert.Same(world, buffer.World);
+            Assert.Equal(0, buffer.CommandCount);
+            Assert.Equal(0, buffer.ByteCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Constructor_Default_HoldsFourKilobytes()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            using CommandBuffer buffer = new(world);
+
+            Assert.Equal(4096, buffer.Stream.Capacity);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Constructor_NullWorld_Throws()
+    {
+        ArgumentNullException error = Assert.Throws<ArgumentNullException>(() => new CommandBuffer(null!));
+
+        Assert.Equal("world", error.ParamName);
+    }
+
+    [Fact]
+    public void Constructor_DisposedWorld_Throws()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        world.Dispose();
+
+        _ = Assert.Throws<ObjectDisposedException>(() => new CommandBuffer(world));
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(CommandMember.Spawn0)]
+    public void Spawn_ReservesAtRecordTime(CommandMember member)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            // A despawned slot first in the reuse queue: the reservation takes it, with the next generation.
+            Entity freed = world.Spawn();
+            Entity kept = world.Spawn(new Health(1));
+            world.Despawn(freed);
+            int archetypes = world.ArchetypeCount;
+            using CommandBuffer buffer = new(world);
+
+            Entity returned = CommandTestSupport.Invoke(buffer, world, member, Entity.Null);
+            Entity reserved = Assert.Single(CommandTestSupport.ReadRecords(buffer)).Target;
+
+            Assert.Equal(reserved, returned);
+            Assert.Equal(new Entity(freed.Index, freed.Generation + 1), reserved);
+            Assert.True(world.IsPending(reserved));
+            Assert.False(world.IsAlive(reserved));
+            Assert.Equal(1, world.EntityCount);
+            Assert.Equal(1, CommandTestSupport.PendingCount(world));
+            Assert.Equal(archetypes, world.ArchetypeCount);
+            _ = Assert.Throws<InvalidOperationException>(() => world.Has<Health>(reserved));
+            Assert.True(world.IsAlive(kept));
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Spawn_ReservesFreshSlotsInIndexOrder()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            using CommandBuffer buffer = new(world);
+
+            Entity[] reserved = [buffer.Spawn(), buffer.Spawn(), buffer.Spawn()];
+
+            Assert.Equal<Entity>([new Entity(0, 1), new Entity(1, 1), new Entity(2, 1)], reserved);
+            Assert.Equal(3, CommandTestSupport.PendingCount(world));
+            Assert.Equal(0, world.EntityCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(CommandMember.Spawn0, 16)]
+    [InlineData(CommandMember.Despawn, 16)]
+    public void Record_CountsCommandsAndBytes(CommandMember member, int bytes)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            Entity target = world.Spawn(new Health(1));
+            using CommandBuffer buffer = new(world);
+
+            CommandTestSupport.Invoke(buffer, world, member, target);
+            CommandTestSupport.Invoke(buffer, world, member, target);
+
+            Assert.Equal(2, buffer.CommandCount);
+            Assert.Equal(2 * bytes, buffer.ByteCount);
+            Assert.Equal(2, CommandTestSupport.ReadRecords(buffer).Count);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Record_WritesTheFixedPart()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            Entity target = world.Spawn();
+            using CommandBuffer buffer = new(world, 8);
+
+            Entity spawned = buffer.Spawn();
+            buffer.Despawn(target);
+            buffer.Despawn(spawned);
+            List<ReadRecord> records = CommandTestSupport.ReadRecords(buffer);
+
+            Assert.Equal(3, records.Count);
+            AssertRecord(records[0], CommandOp.Spawn, spawned, 0, 0);
+            AssertRecord(records[1], CommandOp.Despawn, target, 0, 0);
+            AssertRecord(records[2], CommandOp.Despawn, spawned, 0, 0);
+            Assert.All(records, r => Assert.Empty(r.Entries));
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Record_PastTheStreamCapacity_KeepsEveryRecord()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            using CommandBuffer buffer = new(world, 8);
+            for (uint i = 0; i < 100; i++)
+            {
+                buffer.Despawn(new Entity(i, i + 1));
+            }
+
+            List<ReadRecord> records = CommandTestSupport.ReadRecords(buffer);
+
+            Assert.Equal(100, buffer.CommandCount);
+            Assert.Equal(100 * 16, buffer.ByteCount);
+            for (uint i = 0; i < 100; i++)
+            {
+                Assert.Equal(new Entity(i, i + 1), records[(int)i].Target);
+            }
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(CommandMember.Despawn)]
+    public void NullTarget_ThrowsBeforeAnyEffect(CommandMember member)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            using CommandBuffer buffer = new(world);
+
+            ArgumentException error = Assert.Throws<ArgumentException>(() => CommandTestSupport.Invoke(buffer, world, member, Entity.Null));
+
+            Assert.Equal("entity", error.ParamName);
+            AssertNothingRecorded(world, buffer, registered: 0);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(CommandMember.Despawn)]
+    public void StaleOrPendingTarget_IsRecorded(CommandMember member)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            Entity stale = world.Spawn();
+            world.Despawn(stale);
+            using CommandBuffer other = new(world);
+            Entity pending = other.Spawn();
+            using CommandBuffer buffer = new(world);
+
+            CommandTestSupport.Invoke(buffer, world, member, stale);
+            CommandTestSupport.Invoke(buffer, world, member, pending);
+
+            Assert.Equal<Entity>([stale, pending], CommandTestSupport.ReadRecords(buffer).ConvertAll(r => r.Target));
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(CommandMember.Spawn0)]
+    public void Spawn_NoEntitySlotLeft_RecordsNothing(CommandMember member)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld(maxEntities: 2);
+        using (world)
+        {
+            _ = world.Spawn();
+            using CommandBuffer buffer = new(world);
+            Entity first = buffer.Spawn();
+
+            InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => CommandTestSupport.Invoke(buffer, world, member, Entity.Null));
+
+            Assert.Contains("WorldOptions.MaxEntities", error.Message, StringComparison.Ordinal);
+            Assert.Equal(1, buffer.CommandCount);
+            Assert.Equal(16, buffer.ByteCount);
+            Assert.Equal(first, Assert.Single(CommandTestSupport.ReadRecords(buffer)).Target);
+            Assert.Equal(1, CommandTestSupport.PendingCount(world));
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(CommandMember.Spawn0)]
+    [InlineData(CommandMember.Despawn)]
+    public void Record_StreamGrowthFails_RecordsAndReservesNothing(CommandMember member)
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (EcsWorld world = EntityTestSupport.NewWorld(failing))
+        {
+            Entity target = world.Spawn(new Health(1));
+
+            // Registered up front, so the rows that record components register nothing and the count stays 2.
+            world.Components.Register<Position>();
+            using CommandBuffer buffer = new(world, 8);
+            failing.FailNext = true;
+
+            _ = Assert.ThrowsAny<OutOfMemoryException>(() => CommandTestSupport.Invoke(buffer, world, member, target));
+
+            AssertNothingRecorded(world, buffer, registered: 2);
+            CommandTestSupport.Invoke(buffer, world, member, target);
+            Assert.Equal(1, buffer.CommandCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(CommandMember.Spawn0, CommandMember.Despawn)]
+    public void Clear_ReleasesReservations(CommandMember spawn, CommandMember between)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            Entity target = world.Spawn(new Health(1));
+            using CommandBuffer buffer = new(world);
+
+            // Other records between the spawns, so releasing has to step over their payloads.
+            var reserved = new Entity[3];
+            for (int i = 0; i < reserved.Length; i++)
+            {
+                _ = CommandTestSupport.Invoke(buffer, world, between, target);
+                reserved[i] = CommandTestSupport.Invoke(buffer, world, spawn, Entity.Null);
+            }
+
+            buffer.Clear();
+
+            Assert.Equal(0, buffer.CommandCount);
+            Assert.Equal(0, buffer.ByteCount);
+            Assert.Equal(0, CommandTestSupport.PendingCount(world));
+            foreach (Entity entity in reserved)
+            {
+                Assert.False(world.IsPending(entity));
+                Assert.False(world.IsAlive(entity));
+                Assert.Equal(entity.Generation + 1, CommandTestSupport.SlotGeneration(world, entity));
+                _ = Assert.Throws<StaleHandleException>(() => world.Has<Health>(entity));
+            }
+
+            // The other commands were discarded: the target is untouched.
+            Assert.True(world.IsAlive(target));
+            Assert.Equal(1, world.Get<Health>(target).Value);
+
+            // The released slots are reused first in, first out, in the order the buffer reserved them.
+            Assert.Equal(new Entity(reserved[0].Index, 2), world.Spawn());
+
+            // A second clear has nothing left to release.
+            buffer.Clear();
+            Assert.Equal(0, CommandTestSupport.PendingCount(world));
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Clear_RetiresAReservationAtTheLastGeneration()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            world.Despawn(world.Spawn());
+            world.Entities.SetGenerationForTesting(0, uint.MaxValue);
+            using CommandBuffer buffer = new(world);
+            Entity reserved = buffer.Spawn();
+            Assert.Equal(new Entity(0, uint.MaxValue), reserved);
+
+            buffer.Clear();
+
+            Assert.Equal(1, world.Entities.RetiredCount);
+            Assert.False(world.IsPending(reserved));
+            Assert.Equal(1u, world.Spawn().Index);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData("Clear")]
+    public void Capacity_Kept(string emptiedBy)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            Entity target = world.Spawn(new Health(1));
+            using CommandBuffer buffer = new(world, 16);
+            RecordRound(buffer, target);
+            int capacity = buffer.Stream.Capacity;
+            Assert.True(capacity > 16, "The round didn't grow the stream.");
+
+            Empty(buffer, emptiedBy);
+            long allocations = tracking.TotalAllocationCount;
+            RecordRound(buffer, target);
+
+            Assert.Equal(capacity, buffer.Stream.Capacity);
+            Assert.Equal(allocations, tracking.TotalAllocationCount);
+            Empty(buffer, emptiedBy);
+            Assert.Equal(capacity, buffer.Stream.Capacity);
+            Assert.Equal(0, buffer.ByteCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Dispose_FreesStream(bool worldFirst)
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        Entity target = world.Spawn(new Health(1));
+        CommandBuffer buffer = new(world, 8);
+        Entity reserved = buffer.Spawn();
+        buffer.Despawn(target);
+        if (worldFirst)
+        {
+            world.Dispose();
+            buffer.Dispose();
+        }
+        else
+        {
+            int live = tracking.LiveAllocationCount;
+            buffer.Dispose();
+
+            Assert.Equal(live - 1, tracking.LiveAllocationCount);
+            Assert.False(world.IsPending(reserved));
+            Assert.Equal(reserved.Generation + 1, CommandTestSupport.SlotGeneration(world, reserved));
+            Assert.Equal(1, world.Get<Health>(target).Value);
+            world.Dispose();
+        }
+
+        buffer.Dispose();
+        tracking.ThrowIfLeaks();
+    }
+
+    private static void AssertNothingRecorded(EcsWorld world, CommandBuffer buffer, int registered)
+    {
+        Assert.Equal(0, buffer.CommandCount);
+        Assert.Equal(0, buffer.ByteCount);
+        Assert.Equal(0, CommandTestSupport.PendingCount(world));
+        Assert.Equal(registered, world.Components.Count);
+    }
+
+    private static void AssertRecord(ReadRecord record, CommandOp op, Entity target, int components, int payloadBytes)
+    {
+        Assert.Equal(op, record.Op);
+        Assert.Equal(0, record.Flags);
+        Assert.Equal(target, record.Target);
+        Assert.Equal(components, record.ComponentCount);
+        Assert.Equal(payloadBytes, record.PayloadBytes);
+    }
+
+    /// <summary>One of every record kind, enough to grow a small stream.</summary>
+    private static void RecordRound(CommandBuffer buffer, Entity target)
+    {
+        _ = buffer.Spawn();
+        _ = buffer.Spawn();
+        buffer.Despawn(target);
+        buffer.Despawn(target);
+        buffer.Despawn(target);
+    }
+
+    private static void Empty(CommandBuffer buffer, string emptiedBy)
+    {
+        Assert.Equal("Clear", emptiedBy);
+        buffer.Clear();
+    }
+}
