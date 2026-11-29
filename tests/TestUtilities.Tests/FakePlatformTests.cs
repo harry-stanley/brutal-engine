@@ -54,6 +54,25 @@ public sealed class FakePlatformTests : IDisposable
     }
 
     [Fact]
+    public void PumpEvents_ThirdPump_OnlyNewEvents()
+    {
+        using FakePlatform platform = Create();
+        platform.EnqueueText(Window, 1, "one"u8);
+        platform.Enqueue(Key(2));
+        _ = platform.PumpEvents();
+        platform.EnqueueText(Window, 3, "two"u8);
+        _ = platform.PumpEvents();
+
+        Assert.False(platform.WaitForEvents(TimeSpan.Zero));
+        Assert.Empty(Summary(platform.PumpEvents()));
+
+        platform.EnqueueText(Window, 4, "four"u8);
+        PlatformEventBatch batch = platform.PumpEvents();
+        Assert.Equal([(PlatformEventKind.TextInput, 4L)], Summary(batch));
+        Assert.Equal("four"u8.ToArray(), batch.GetText(batch.Events[0]).ToArray());
+    }
+
+    [Fact]
     public void TextEvent_RoundTrips()
     {
         using FakePlatform platform = Create();
