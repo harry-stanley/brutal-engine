@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Brutal.VulkanApi;
 using BrutalEngine.Core.Logging;
@@ -11,8 +12,12 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Validation;
 // Not parallel with other tests: the runtime hands a freed handle's slot to the next GCHandle.Alloc on any thread, so a
 // sink created by a parallel test could receive the released-handle message sent here.
 [Collection(ValidationHandleTests.Name)]
-public sealed class ValidationSinkTests
+public sealed class ValidationSinkTests(DriverResidency residency)
 {
+    // Twice the loads that use up a bare process's static TLS on the NVIDIA host (the 30th fails), so the row fails
+    // there whenever the drivers aren't kept loaded.
+    private const int ManyInstances = 64;
+
     [Fact]
     public void Release_Twice_FreesOnce()
     {
@@ -231,6 +236,39 @@ public sealed class ValidationSinkTests
             Assert.Equal(0, instance.ValidationErrors);
             Assert.DoesNotContain(log.Entries, e => e.Message.Contains("VUID-vkDestroyInstance-instance-00629", StringComparison.Ordinal));
             Assert.Equal(1, destroys.Destroyed);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void Create_ManyInstancesInTurn_CountsNoLoaderError()
+    {
+        // Each instance here is the only one this test holds, and the collection runs alone, so without DriverResidency
+        // each creation loads the drivers and each destruction unloads them again. On the NVIDIA Linux host every load
+        // of libnvidia-tls takes static TLS that the unload doesn't give back; once it runs out, the loader logs
+        // "...: cannot allocate memory in static TLS block" and "loader_icd_scan: Failed loading library associated
+        // with ICD JSON libGLX_nvidia.so.0" (general type, error severity, id 0), which the sink counts as errors, and
+        // the RTX drops out of the instance.
+        ValidationLog log = new();
+        (Logger logger, LogCategory category) = ValidationLog.Create(log);
+        using (logger)
+        {
+            int devices = -1;
+            for (int i = 1; i <= ManyInstances; i++)
+            {
+                int start = log.Entries.Count;
+                using VulkanInstance instance = GpuValidation.Create(category);
+                int enumerated = instance.Brutal.PhysicalDevices.Length;
+                devices = devices < 0 ? enumerated : devices;
+                string logged = string.Join('\n', log.Entries.Skip(start).Select(e => $"{e.Level}: {e.Message}"));
+
+                Assert.True(instance.ValidationErrors == 0 && instance.ValidationWarnings == 0, $"instance {i}: {logged}");
+                Assert.True(enumerated == devices, $"instance {i} enumerated {enumerated} physical devices, the first {devices}: {logged}");
+            }
+
+            // The fixture's own instance sees the same devices, so it holds every driver the instances above loaded.
+            Assert.True(residency.IsHeld, residency.Failure);
+            Assert.Equal(devices, residency.PhysicalDevices);
         }
     }
 }
