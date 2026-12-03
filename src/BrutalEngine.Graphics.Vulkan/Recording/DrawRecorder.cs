@@ -26,6 +26,12 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <see cref="StaleBuffer"/>), and so is a bind group record before any pipeline record (<see cref="NoPipeline"/>).
 /// </para>
 /// <para>
+/// <b>Draws.</b> A draw or indexed draw record before any pipeline record in the call is the same
+/// <see cref="NoPipeline"/> error, with no call. The front end's encoder already rejects a draw without a pipeline when
+/// it encodes the command (graphics note section 9); this is the backend's own guard, because drivers crash on a draw
+/// with no pipeline bound instead of reporting it.
+/// </para>
+/// <para>
 /// <b>Values.</b> Everything else is recorded as given, with no checks of the backend's own: buffer offsets, slots, group
 /// indices and draw arguments as encoded (Vulkan requires, among others, an index buffer offset that is a multiple of the
 /// index size), the index format by value (<see cref="IndexFormat"/>'s members have <c>VkIndexType</c>'s values), the
@@ -47,8 +53,8 @@ internal unsafe struct DrawRecorder
     /// <summary>The message for a vertex or index buffer record whose id isn't live.</summary>
     internal const string StaleBuffer = "buffer record names no live buffer of this device";
 
-    /// <summary>The message for a bind group record with no pipeline bound before it.</summary>
-    internal const string NoPipeline = "bind group record comes before any pipeline record";
+    /// <summary>The message for a bind group or draw record with no pipeline bound before it.</summary>
+    internal const string NoPipeline = "bind group or draw record comes before any pipeline record";
 
     private readonly FrameRecorder.INative _native;
     private readonly VkCommandBuffer _commands;
@@ -168,9 +174,14 @@ internal unsafe struct DrawRecorder
 
     /// <summary>Records a non-indexed draw.</summary>
     /// <param name="command">The record's payload.</param>
-    /// <returns>Success after the call.</returns>
+    /// <returns>Success after the call, or <see cref="NoPipeline"/> with no call.</returns>
     public readonly Result Draw(in DrawCommand command)
     {
+        if (!_hasPipeline)
+        {
+            return new EngineError(ErrorKind.Native, NoPipeline);
+        }
+
         DrawArguments a = command.Arguments;
         _native.Draw(_commands, a.VertexCount, a.InstanceCount, a.FirstVertex, a.FirstInstance);
         return Result.Success;
@@ -178,9 +189,14 @@ internal unsafe struct DrawRecorder
 
     /// <summary>Records an indexed draw.</summary>
     /// <param name="command">The record's payload.</param>
-    /// <returns>Success after the call.</returns>
+    /// <returns>Success after the call, or <see cref="NoPipeline"/> with no call.</returns>
     public readonly Result DrawIndexed(in DrawIndexedCommand command)
     {
+        if (!_hasPipeline)
+        {
+            return new EngineError(ErrorKind.Native, NoPipeline);
+        }
+
         DrawIndexedArguments a = command.Arguments;
         _native.DrawIndexed(_commands, a.IndexCount, a.InstanceCount, a.FirstIndex, a.BaseVertex, a.FirstInstance);
         return Result.Success;

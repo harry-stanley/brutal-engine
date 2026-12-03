@@ -270,6 +270,8 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
             Stream(p => p.BeginPass([color with { View = 999 }])),
             Stream(p => p.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = 999 })),
             Stream(p => p.Add(CommandKind.SetBindGroup, new SetBindGroupCommand { BindGroup = group })),
+            Stream(p => p.AddDefault(CommandKind.Draw)),
+            Stream(p => p.AddDefault(CommandKind.DrawIndexed)),
             Stream(p => p.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = pipeline }).Add(CommandKind.SetBindGroup, new SetBindGroupCommand { BindGroup = 999 })),
             Stream(p => p.Add(CommandKind.SetVertexBuffer, new SetVertexBufferCommand { Buffer = 999 })),
             Stream(p => p.Add(CommandKind.SetIndexBuffer, new SetIndexBufferCommand { Buffer = 999 })),

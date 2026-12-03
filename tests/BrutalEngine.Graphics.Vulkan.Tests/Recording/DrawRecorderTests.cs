@@ -30,8 +30,8 @@ public sealed unsafe class DrawRecorderTests(GpuResourceFixture fixture) : IClas
 
     public static TheoryData<string> Kinds => new("GraphicsPipeline", "ComputePipeline", "GraphicsBindGroup", "ComputeBindGroup", "VertexBuffer", "IndexBuffer16", "IndexBuffer32", "Viewport", "Scissor", "Draw", "DrawIndexed");
 
-    // AC2: each kind's record becomes its one call with the payload's values (after the pipeline record a bind group
-    // needs). Bind points GRAPHICS 0, COMPUTE 1; index types UINT16 0, UINT32 1 (the Vulkan specification's values). The
+    // AC2: each kind's record becomes its one call with the payload's values (after the pipeline record a bind group or a
+    // draw needs). Bind points GRAPHICS 0, COMPUTE 1; index types UINT16 0, UINT32 1 (the Vulkan specification's values). The
     // viewport is flipped: y = 2 + 40, height = -40.
     [Theory]
     [MemberData(nameof(Kinds))]
@@ -54,8 +54,8 @@ public sealed unsafe class DrawRecorderTests(GpuResourceFixture fixture) : IClas
             "IndexBuffer32" => (() => plan.Add(CommandKind.SetIndexBuffer, new SetIndexBufferCommand { Format = IndexFormat.Uint32, Buffer = buffer, Offset = 128 }), new RecordingCommands.IndexBuffer(_commands, new VkBuffer(0x3401), 128, 1)),
             "Viewport" => (() => plan.Add(CommandKind.SetViewport, new SetViewportCommand { Viewport = new Viewport(1, 2, 30, 40, 0.25f, 0.75f) }), (1f, 42f, 30f, -40f, 0.25f, 0.75f)),
             "Scissor" => (() => plan.Add(CommandKind.SetScissor, new SetScissorCommand { Scissor = new ScissorRect(5, 6, 7, 8) }), (5, 6, 7, 8)),
-            "Draw" => (() => plan.Add(CommandKind.Draw, new DrawCommand { Arguments = new DrawArguments(3, 2, 1, 4) }), new RecordingCommands.DrawCall(_commands, 3, 2, 1, 4)),
-            _ => (() => plan.Add(CommandKind.DrawIndexed, new DrawIndexedCommand { Arguments = new DrawIndexedArguments(6, 2, 3, -5, 7) }), new RecordingCommands.DrawIndexedCall(_commands, 6, 2, 3, -5, 7)),
+            "Draw" => (() => plan.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = graphics }).Add(CommandKind.Draw, new DrawCommand { Arguments = new DrawArguments(3, 2, 1, 4) }), new RecordingCommands.DrawCall(_commands, 3, 2, 1, 4)),
+            _ => (() => plan.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = graphics }).Add(CommandKind.DrawIndexed, new DrawIndexedCommand { Arguments = new DrawIndexedArguments(6, 2, 3, -5, 7) }), new RecordingCommands.DrawIndexedCall(_commands, 6, 2, 3, -5, 7)),
         };
         row.Add();
         RecordingCommands native = new();
@@ -70,7 +70,7 @@ public sealed unsafe class DrawRecorderTests(GpuResourceFixture fixture) : IClas
             _ => call,
         };
         Assert.Equal(row.Expected, actual);
-        Assert.Equal(kind.Contains("BindGroup", StringComparison.Ordinal) ? 2 : 1, native.Calls.Count);
+        Assert.Equal(kind.Contains("BindGroup", StringComparison.Ordinal) || kind.StartsWith("Draw", StringComparison.Ordinal) ? 2 : 1, native.Calls.Count);
     }
 
     [Fact]
@@ -134,6 +134,19 @@ public sealed unsafe class DrawRecorderTests(GpuResourceFixture fixture) : IClas
         using PlanBuilder plan = new();
         plan.Add(CommandKind.SetBindGroup, new SetBindGroupCommand { BindGroup = objects.AddBindGroup(0x3201, 0x3301) });
         AssertFails(objects, plan, DrawRecorder.NoPipeline);
+    }
+
+    // The backend's own guard: a draw of either kind before any pipeline record is the internal error with no call, so
+    // nothing reaches a driver that would crash on it.
+    [Theory]
+    [InlineData(CommandKind.Draw)]
+    [InlineData(CommandKind.DrawIndexed)]
+    public void Draw_BeforeAnyPipeline_IsNativeWithNoCall(CommandKind kind)
+    {
+        FakeObjects objects = new();
+        using PlanBuilder plan = new();
+        plan.Add(CommandKind.SetVertexBuffer, new SetVertexBufferCommand { Buffer = objects.AddBuffer(0x3401) }).AddDefault(kind).AddDefault(CommandKind.Draw);
+        AssertFails(objects, plan, DrawRecorder.NoPipeline, callsBefore: 1);
     }
 
     // The bound pipeline lasts for one Record call: the next call starts with none.
