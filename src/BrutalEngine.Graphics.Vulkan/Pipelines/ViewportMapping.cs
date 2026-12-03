@@ -9,8 +9,9 @@ namespace BrutalEngine.Graphics.Vulkan.Pipelines;
 /// coordinates keep their top-left origin, so scissors are copied unchanged.
 /// </summary>
 /// <remarks>
-/// Values are copied as given: the front end has already checked them, and the backend adds no checks of its own. Pure
-/// and thread-safe. No member allocates.
+/// Values are copied as given: the encoder decides which values it records, and the backend adds no checks of its own
+/// (Vulkan requires, among others, a viewport with a positive width and a scissor with a non-negative offset). Pure and
+/// thread-safe. No member allocates.
 /// </remarks>
 internal static class ViewportMapping
 {
