@@ -9,8 +9,8 @@ using BrutalEngine.Graphics.Vulkan.Resources;
 namespace BrutalEngine.Graphics.Vulkan.Recording;
 
 /// <summary>
-/// Records the start and end of a render pass with dynamic rendering (docs/design/graphics-vulkan.md section 10, "Render
-/// passes"): <c>vkCmdBeginRendering</c> (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs:208</c>) with one
+/// Records the start and end of a render pass with dynamic rendering (docs/design/graphics-vulkan.md section 10, "Barriers
+/// and layouts", its "Render passes" bullet): <c>vkCmdBeginRendering</c> (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs:208</c>) with one
 /// <c>VkRenderingAttachmentInfo</c> per attachment, then the viewport and scissor reset to the full attachment (graphics
 /// note section 9); <c>vkCmdEndRendering</c> (<c>:209</c>).
 /// </summary>

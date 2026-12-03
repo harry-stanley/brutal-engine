@@ -5,6 +5,7 @@ using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Descriptors;
 using BrutalEngine.Graphics.Vulkan.Frames;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Recording;
@@ -20,16 +21,20 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
 /// target on one device, made through the backend's own factories: the target and its view (its texture handle recorded
 /// in a front-end handle table), a pipeline with one vertex buffer (a float2 position and a float4 color, 24 bytes),
 /// a vertex buffer whose vertices start at <see cref="VertexOffset"/> after zero bytes (so binding it at offset 0 draws
-/// nothing visible), a readback buffer and two frame slots. <see cref="Render"/> records a frame around a caller's commands and reads the target back.
+/// nothing visible), a 16-bit index buffer whose indices start at <see cref="IndexOffset"/>, a readback buffer and two
+/// frame slots. <see cref="Render"/> records a frame around a caller's commands and reads the target back.
 /// </summary>
 /// <remarks>
-/// Vertices 0 to 2 are a red triangle in the left half, apex up; 3 to 5 a green one in the right half. In clip space y is up (the backend flips every viewport), so the apexes are near the top of the image.
+/// Vertices 0 to 2 are a red triangle in the left half, apex up; 3 to 5 a green one in the right half; the indices are
+/// 3, 4, 5. In clip space y is up (the backend flips every viewport), so the apexes are near the top of the image.
 /// </remarks>
 internal sealed unsafe class TriangleScene : IDisposable
 {
     public const int Size = 64;
     public const int VertexOffset = 96;
+    public const int IndexOffset = 8;
     public const uint Red = 0xFF0000FF;
+    public const uint Green = 0xFF00FF00;
 
     /// <summary>The clear color: bytes 0, 51, 102, 255 in the target, exact in UNORM8.</summary>
     public static readonly ColorValue ClearColor = new(0f, 0.2f, 0.4f, 1f);
@@ -48,6 +53,7 @@ internal sealed unsafe class TriangleScene : IDisposable
     private readonly RealPipelines _real;
     private readonly GraphicsPipelineFactory _pipelines;
     private readonly ulong _target;
+    private readonly ulong _silent;
     private readonly BackendBuffer _readback;
     private readonly FrameSlots _slots;
 
@@ -66,11 +72,16 @@ internal sealed unsafe class TriangleScene : IDisposable
         Target = target.Image;
         View = Created(Views.Create(new TextureViewDescription { Texture = GraphicsInternals.NewTextureHandle(handle) }, target));
         Pipeline = Created(_pipelines.Create(Description, _real.GraphicsObjects));
+        _silent = Created(_pipelines.Create(Description with { ColorTargets = new ColorTargetState[] { new(TextureFormat.Rgba8Unorm, null, ColorWriteMask.None) }, DebugName = "silent triangle" }, _real.GraphicsObjects));
         _readback = Created(Buffers.Create(new BufferDescription { Size = Size * Size * 4, Usage = BufferUsage.CopyDestination }, BackendMemory.HostReadback));
         BackendBuffer vertices = Created(Buffers.Create(new BufferDescription { Size = VertexOffset + (_vertices.Length * 4), Usage = BufferUsage.Vertex }, BackendMemory.HostUpload));
         new Span<byte>((void*)vertices.MappedPointer, VertexOffset).Clear();
         MemoryMarshal.AsBytes(_vertices.AsSpan()).CopyTo(new Span<byte>((void*)(vertices.MappedPointer + VertexOffset), _vertices.Length * 4));
         VertexBuffer = vertices.Id;
+        BackendBuffer indices = Created(Buffers.Create(new BufferDescription { Size = IndexOffset + 6, Usage = BufferUsage.Index }, BackendMemory.HostUpload));
+        ushort[] values = [0, 0, 0, 0, 3, 4, 5];
+        MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(new Span<byte>((void*)indices.MappedPointer, 14));
+        IndexBuffer = indices.Id;
         _slots = Created(FrameSlots.Create(gpu.Core, 2, new HeapAllocator(), gpu.Gate));
     }
 
@@ -98,7 +109,7 @@ internal sealed unsafe class TriangleScene : IDisposable
 
     public ObjectTable<PipelineCache.Entry> GraphicsPipelines => _pipelines.Table;
 
-    public RecorderContext Context => new(Objects, Textures.Table, Views.Table);
+    public RecorderContext Context => new(Objects, Textures.Table, Views.Table, Buffers.Table, GraphicsPipelines, new ObjectTable<PipelineCache.Entry>(), new ObjectTable<PersistentPools.PooledSet>());
 
     public VkImage Target { get; }
 
@@ -107,6 +118,8 @@ internal sealed unsafe class TriangleScene : IDisposable
     public ulong Pipeline { get; }
 
     public ulong VertexBuffer { get; }
+
+    public ulong IndexBuffer { get; }
 
     public VkPipeline PipelineHandle => GraphicsPipelines.TryGet(Pipeline, out PipelineCache.Entry entry) ? entry.Pipeline : throw new InvalidOperationException();
 
@@ -126,7 +139,7 @@ internal sealed unsafe class TriangleScene : IDisposable
         Assert.True(commands.IsSuccess, commands.ToString());
         VkCommandBuffer handle = commands.Value.Handle;
         Device device = _gpu.Core.Device;
-        Barrier(device, handle, VkImageLayout.Undefined, VkImageLayout.ColorAttachmentOptimal, VkPipelineStageFlags2.ColorAttachmentOutputBit, VkAccessFlags2.None, VkPipelineStageFlags2.ColorAttachmentOutputBit, VkAccessFlags2.ColorAttachmentWriteBit);
+        PrepareTarget(handle);
         record(handle);
         Barrier(device, handle, VkImageLayout.ColorAttachmentOptimal, VkImageLayout.TransferSrcOptimal, VkPipelineStageFlags2.ColorAttachmentOutputBit, VkAccessFlags2.ColorAttachmentWriteBit, VkPipelineStageFlags2.CopyBit, VkAccessFlags2.TransferReadBit);
         VkBufferImageCopy region = new()
@@ -143,6 +156,24 @@ internal sealed unsafe class TriangleScene : IDisposable
         Assert.True(_slots.Submit(0, [], []).IsSuccess);
         Assert.True(_slots.Wait(0, _timeout).IsSuccess);
         return new ReadOnlySpan<uint>((void*)_readback.MappedPointer, Size * Size).ToArray();
+    }
+
+    /// <summary>
+    /// Records the target's move to <c>COLOR_ATTACHMENT_OPTIMAL</c>, its contents discarded, after any earlier frame's
+    /// attachment writes.
+    /// </summary>
+    public void PrepareTarget(VkCommandBuffer commands) =>
+        Barrier(_gpu.Core.Device, commands, VkImageLayout.Undefined, VkImageLayout.ColorAttachmentOptimal, VkPipelineStageFlags2.ColorAttachmentOutputBit, VkAccessFlags2.ColorAttachmentWriteBit, VkPipelineStageFlags2.ColorAttachmentOutputBit, VkAccessFlags2.ColorAttachmentWriteBit);
+
+    /// <summary>
+    /// Binds, with a raw command, a pipeline like <see cref="Pipeline"/> that writes no color: a draw after it that the
+    /// recorder's pipeline record didn't rebind leaves the target as it was, where a draw with no pipeline at all would
+    /// crash the driver instead of failing a check.
+    /// </summary>
+    public void BindSilentRaw(VkCommandBuffer commands)
+    {
+        Assert.True(GraphicsPipelines.TryGet(_silent, out PipelineCache.Entry silent));
+        _gpu.Core.Device.PInvoke.vkCmdBindPipeline.Invoke(commands, VkPipelineBindPoint.Graphics, silent.Pipeline);
     }
 
     /// <summary>Records the triangle draw with raw commands: the pipeline, the vertex buffer at its vertices, three vertices.</summary>
@@ -164,8 +195,8 @@ internal sealed unsafe class TriangleScene : IDisposable
     {
         Assert.True(_slots.WaitIdle(_timeout).IsSuccess);
         _slots.Dispose();
-        Assert.True(_pipelines.Destroy(Pipeline) && Views.Destroy(View) && Textures.Destroy(_target));
-        Assert.True(Buffers.Destroy(VertexBuffer) && Buffers.Destroy(_readback.Id));
+        Assert.True(_pipelines.Destroy(Pipeline) && _pipelines.Destroy(_silent) && Views.Destroy(View) && Textures.Destroy(_target));
+        Assert.True(Buffers.Destroy(VertexBuffer) && Buffers.Destroy(IndexBuffer) && Buffers.Destroy(_readback.Id));
         _real.Dispose();
     }
 

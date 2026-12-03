@@ -2,6 +2,8 @@ using Brutal.VulkanApi;
 using Brutal.VulkanApi.Vma;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Descriptors;
+using BrutalEngine.Graphics.Vulkan.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Recording;
 using BrutalEngine.Graphics.Vulkan.Resources;
 
@@ -9,7 +11,8 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
 
 /// <summary>
 /// Made-up device tables for the recorder's rules over the recording seam: textures with made-up images, views with
-/// made-up handles (from 0x5000), and the front end's handle table mapping each view's texture handle to its texture's id.
+/// made-up handles (from 0x5000), the front end's handle table mapping each view's texture handle to its texture's id,
+/// and buffers, pipelines (each with a made-up layout) and bind groups with the made-up handles their callers give.
 /// </summary>
 internal sealed class FakeObjects
 {
@@ -22,7 +25,22 @@ internal sealed class FakeObjects
 
     public ObjectTable<ViewFactory.Entry> Views { get; } = new();
 
-    public RecorderContext Context => new(Objects, Textures, Views);
+    public ObjectTable<BufferFactory.Entry> Buffers { get; } = new();
+
+    public ObjectTable<PipelineCache.Entry> GraphicsPipelines { get; } = new();
+
+    public ObjectTable<PipelineCache.Entry> ComputePipelines { get; } = new();
+
+    public ObjectTable<PersistentPools.PooledSet> BindGroups { get; } = new();
+
+    public RecorderContext Context => new(Objects, Textures, Views, Buffers, GraphicsPipelines, ComputePipelines, BindGroups);
+
+    public ulong AddBuffer(nint handle) => Buffers.Add(new BufferFactory.Entry(new VkBuffer(handle), default(VmaAllocation), BackendMemory.DeviceLocal, null));
+
+    public ulong AddPipeline(bool compute, nint pipeline, nint layout) =>
+        (compute ? ComputePipelines : GraphicsPipelines).Add(new PipelineCache.Entry(new VkPipeline(pipeline), new VkPipelineLayout(layout), null));
+
+    public ulong AddBindGroup(nint pool, nint set) => BindGroups.Add(new PersistentPools.PooledSet(new VkDescriptorPool(pool), new VkDescriptorSet(set)));
 
     /// <summary>
     /// Adds a texture of the given size and a view of it at a base mip level, and records the texture's handle in the
