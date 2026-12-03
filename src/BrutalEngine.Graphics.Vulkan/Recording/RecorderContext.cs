@@ -1,4 +1,6 @@
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Descriptors;
+using BrutalEngine.Graphics.Vulkan.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Resources;
 
 namespace BrutalEngine.Graphics.Vulkan.Recording;
@@ -13,6 +15,10 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// </param>
 /// <param name="Textures">The live textures, by id.</param>
 /// <param name="Views">The live texture views, by id: a pass's attachments.</param>
+/// <param name="Buffers">The live buffers, by id: vertex and index buffers.</param>
+/// <param name="GraphicsPipelines">The live graphics pipelines, by id, each with its layout.</param>
+/// <param name="ComputePipelines">The live compute pipelines, by id, each with its layout.</param>
+/// <param name="BindGroups">The live bind groups, by id: each one's descriptor set and the pool it came from.</param>
 /// <remarks>
 /// The tables are the device's own, not copies: a lookup sees every object created or destroyed before the call. Immutable;
 /// used on the device's owner thread, like the tables. Recording passes it by reference and allocates nothing for it.
@@ -20,4 +26,8 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 internal readonly record struct RecorderContext(
     BackendObjectTable Objects,
     ObjectTable<TextureFactory.Entry> Textures,
-    ObjectTable<ViewFactory.Entry> Views);
+    ObjectTable<ViewFactory.Entry> Views,
+    ObjectTable<BufferFactory.Entry> Buffers,
+    ObjectTable<PipelineCache.Entry> GraphicsPipelines,
+    ObjectTable<PipelineCache.Entry> ComputePipelines,
+    ObjectTable<PersistentPools.PooledSet> BindGroups);

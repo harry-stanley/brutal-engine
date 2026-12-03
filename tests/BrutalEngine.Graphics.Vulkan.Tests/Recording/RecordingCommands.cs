@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Brutal;
 using Brutal.VulkanApi;
 using BrutalEngine.Graphics.Vulkan.Recording;
 
@@ -46,6 +47,42 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
         Inner?.SetScissor(commands, scissor);
     }
 
+    public void BindPipeline(VkCommandBuffer commands, VkPipelineBindPoint bindPoint, VkPipeline pipeline)
+    {
+        Calls.Add(new Pipeline(commands, bindPoint, pipeline));
+        Inner?.BindPipeline(commands, bindPoint, pipeline);
+    }
+
+    public void BindDescriptorSet(VkCommandBuffer commands, VkPipelineBindPoint bindPoint, VkPipelineLayout layout, int index, VkDescriptorSet* set)
+    {
+        Calls.Add(new Set(commands, bindPoint, layout, index, *set));
+        Inner?.BindDescriptorSet(commands, bindPoint, layout, index, set);
+    }
+
+    public void BindVertexBuffer(VkCommandBuffer commands, int slot, VkBuffer* buffer, ByteSize64* offset)
+    {
+        Calls.Add(new VertexBuffer(commands, slot, *buffer, offset->Value));
+        Inner?.BindVertexBuffer(commands, slot, buffer, offset);
+    }
+
+    public void BindIndexBuffer(VkCommandBuffer commands, VkBuffer buffer, ByteSize64 offset, VkIndexType type)
+    {
+        Calls.Add(new IndexBuffer(commands, buffer, offset.Value, (int)type));
+        Inner?.BindIndexBuffer(commands, buffer, offset, type);
+    }
+
+    public void Draw(VkCommandBuffer commands, int vertexCount, int instanceCount, int firstVertex, int firstInstance)
+    {
+        Calls.Add(new DrawCall(commands, vertexCount, instanceCount, firstVertex, firstInstance));
+        Inner?.Draw(commands, vertexCount, instanceCount, firstVertex, firstInstance);
+    }
+
+    public void DrawIndexed(VkCommandBuffer commands, int indexCount, int instanceCount, int firstIndex, int vertexOffset, int firstInstance)
+    {
+        Calls.Add(new DrawIndexedCall(commands, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance));
+        Inner?.DrawIndexed(commands, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+    }
+
     /// <summary>A <c>vkCmdBeginRendering</c>: the info (its pointers valid only during the call) and copies of what they pointed to.</summary>
     public sealed record Begin(VkCommandBuffer Commands, VkRenderingInfo Info, VkRenderingAttachmentInfo[] Colors, VkRenderingAttachmentInfo? Depth, bool NullColors, bool NullStencil);
 
@@ -54,4 +91,17 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
     public sealed record Viewport(VkCommandBuffer Commands, VkViewport Value);
 
     public sealed record Scissor(VkCommandBuffer Commands, VkRect2D Value);
+
+    public sealed record Pipeline(VkCommandBuffer Commands, VkPipelineBindPoint BindPoint, VkPipeline Handle);
+
+    public sealed record Set(VkCommandBuffer Commands, VkPipelineBindPoint BindPoint, VkPipelineLayout Layout, int Index, VkDescriptorSet Handle);
+
+    public sealed record VertexBuffer(VkCommandBuffer Commands, int Slot, VkBuffer Buffer, ulong Offset);
+
+    /// <summary>A <c>vkCmdBindIndexBuffer</c>, with the index type's numeric value.</summary>
+    public sealed record IndexBuffer(VkCommandBuffer Commands, VkBuffer Buffer, ulong Offset, int Type);
+
+    public sealed record DrawCall(VkCommandBuffer Commands, int VertexCount, int InstanceCount, int FirstVertex, int FirstInstance);
+
+    public sealed record DrawIndexedCall(VkCommandBuffer Commands, int IndexCount, int InstanceCount, int FirstIndex, int VertexOffset, int FirstInstance);
 }

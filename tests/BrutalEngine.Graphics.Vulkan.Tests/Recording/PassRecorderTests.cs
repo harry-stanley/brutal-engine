@@ -19,7 +19,7 @@ public sealed class PassRecorderTests
     private static readonly VkCommandBuffer _commands = new(0x7100);
 
     // AC3: each begin is followed by the full attachment's viewport (flipped: y = height, height = -height, depth 0 to 1)
-    // and scissor, for two passes of different sizes in one stream.
+    // and scissor, for two passes of different sizes in one stream, the first of which sets its own viewport and scissor.
     [Fact]
     public void Begin_ResetsViewportAndScissor()
     {
@@ -27,20 +27,25 @@ public sealed class PassRecorderTests
         ulong large = objects.AddView(64, 32).Id;
         ulong small = objects.AddView(16, 8).Id;
         using PlanBuilder plan = new();
-        plan.BeginPass([Color(large)]).EndPass().BeginPass([Color(small)]).EndPass();
+        plan.BeginPass([Color(large)])
+            .Add(CommandKind.SetViewport, new SetViewportCommand { Viewport = new Viewport(1, 2, 3, 4) })
+            .Add(CommandKind.SetScissor, new SetScissorCommand { Scissor = new ScissorRect(1, 2, 3, 4) })
+            .EndPass().BeginPass([Color(small)]).EndPass();
         RecordingCommands native = new();
 
         Assert.True(new FrameRecorder(native).Record(_commands, plan.Plan, objects.Context).IsSuccess);
 
-        Assert.Equal(8, native.Calls.Count);
+        Assert.Equal(10, native.Calls.Count);
         Assert.IsType<RecordingCommands.Begin>(native.Calls[0]);
         Assert.Equal((0f, 32f, 64f, -32f, 0f, 1f), Values(Assert.IsType<RecordingCommands.Viewport>(native.Calls[1]).Value));
         Assert.Equal((0, 0, 64, 32), Values(Assert.IsType<RecordingCommands.Scissor>(native.Calls[2]).Value));
-        Assert.IsType<RecordingCommands.End>(native.Calls[3]);
-        Assert.IsType<RecordingCommands.Begin>(native.Calls[4]);
-        Assert.Equal((0f, 8f, 16f, -8f, 0f, 1f), Values(Assert.IsType<RecordingCommands.Viewport>(native.Calls[5]).Value));
-        Assert.Equal((0, 0, 16, 8), Values(Assert.IsType<RecordingCommands.Scissor>(native.Calls[6]).Value));
-        Assert.IsType<RecordingCommands.End>(native.Calls[7]);
+        Assert.Equal((1f, 6f, 3f, -4f, 0f, 1f), Values(Assert.IsType<RecordingCommands.Viewport>(native.Calls[3]).Value));
+        Assert.Equal((1, 2, 3, 4), Values(Assert.IsType<RecordingCommands.Scissor>(native.Calls[4]).Value));
+        Assert.IsType<RecordingCommands.End>(native.Calls[5]);
+        Assert.IsType<RecordingCommands.Begin>(native.Calls[6]);
+        Assert.Equal((0f, 8f, 16f, -8f, 0f, 1f), Values(Assert.IsType<RecordingCommands.Viewport>(native.Calls[7]).Value));
+        Assert.Equal((0, 0, 16, 8), Values(Assert.IsType<RecordingCommands.Scissor>(native.Calls[8]).Value));
+        Assert.IsType<RecordingCommands.End>(native.Calls[9]);
         Assert.All(native.Calls, call => Assert.Equal(_commands, CommandsOf(call)));
     }
 
