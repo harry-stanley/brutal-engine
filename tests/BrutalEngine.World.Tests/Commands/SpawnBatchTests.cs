@@ -258,6 +258,32 @@ public sealed class SpawnBatchTests
     }
 
     [Fact]
+    public void ValueSpanOverlappingEntities_RecordsTheGivenValues()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            using CommandBuffer buffer = new(world);
+
+            // The values and the entities share one block: the entities must be written only after the values are read.
+            byte[] block = new byte[4 * 8];
+            Span<Position> positions = MemoryMarshal.Cast<byte, Position>(block.AsSpan());
+            Positions(4).CopyTo(positions);
+            Span<Entity> entities = MemoryMarshal.Cast<byte, Entity>(block.AsSpan());
+
+            buffer.SpawnBatch<Position>(positions, entities);
+            buffer.Playback();
+
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.True(EntityComponents.Same(new Position(i, -i), world.Get<Position>(entities[i])));
+            }
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
     public void PlaybackOutOfMemoryMidBatch_KeepsPlacedRows_ReleasesTheRest()
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();

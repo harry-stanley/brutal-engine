@@ -355,7 +355,8 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// One record holds the whole batch: the entities, then each component's values contiguously, so playback copies
     /// each column a chunk at a time. The record is 16 bytes, plus 8, plus 8 per entity, plus per component 8 and the
     /// values padded to 8 bytes (none for a tag). It counts as one command in <see cref="CommandCount"/>. An empty batch
-    /// records and registers nothing.
+    /// records and registers nothing. <paramref name="entities"/> is written last, after every value span has been read,
+    /// so a value span that overlaps it is recorded as given.
     /// </para>
     /// <para>
     /// The slots are taken in order as by <see cref="Spawn()"/>. Allocates no managed memory once the type is
@@ -374,9 +375,9 @@ public sealed unsafe class CommandBuffer : IDisposable
 
         ComponentId id1 = _world.Components.Register<T1>();
         long payload = BatchBytes(entities.Length) + ColumnBytes<T1>(entities.Length);
-        byte* column = BeginBatch(1, payload, entities);
+        byte* column = BeginBatch(1, payload, entities, out Entity* reserved);
         _ = WriteColumn(column, id1, c1);
-        EndRecord((int)payload);
+        EndBatch((int)payload, reserved, entities);
     }
 
     /// <summary>
@@ -416,10 +417,10 @@ public sealed unsafe class CommandBuffer : IDisposable
         ComponentId id2 = components.Register<T2>();
         int n = entities.Length;
         long payload = BatchBytes(n) + ColumnBytes<T1>(n) + ColumnBytes<T2>(n);
-        byte* column = BeginBatch(2, payload, entities);
+        byte* column = BeginBatch(2, payload, entities, out Entity* reserved);
         column = WriteColumn(column, id1, c1);
         _ = WriteColumn(column, id2, c2);
-        EndRecord((int)payload);
+        EndBatch((int)payload, reserved, entities);
     }
 
     /// <summary>
@@ -462,11 +463,11 @@ public sealed unsafe class CommandBuffer : IDisposable
         ComponentId id3 = components.Register<T3>();
         int n = entities.Length;
         long payload = BatchBytes(n) + ColumnBytes<T1>(n) + ColumnBytes<T2>(n) + ColumnBytes<T3>(n);
-        byte* column = BeginBatch(3, payload, entities);
+        byte* column = BeginBatch(3, payload, entities, out Entity* reserved);
         column = WriteColumn(column, id1, c1);
         column = WriteColumn(column, id2, c2);
         _ = WriteColumn(column, id3, c3);
-        EndRecord((int)payload);
+        EndBatch((int)payload, reserved, entities);
     }
 
     /// <summary>
@@ -520,12 +521,12 @@ public sealed unsafe class CommandBuffer : IDisposable
         ComponentId id4 = components.Register<T4>();
         int n = entities.Length;
         long payload = BatchBytes(n) + ColumnBytes<T1>(n) + ColumnBytes<T2>(n) + ColumnBytes<T3>(n) + ColumnBytes<T4>(n);
-        byte* column = BeginBatch(4, payload, entities);
+        byte* column = BeginBatch(4, payload, entities, out Entity* reserved);
         column = WriteColumn(column, id1, c1);
         column = WriteColumn(column, id2, c2);
         column = WriteColumn(column, id3, c3);
         _ = WriteColumn(column, id4, c4);
-        EndRecord((int)payload);
+        EndBatch((int)payload, reserved, entities);
     }
 
     /// <summary>Records the despawn of <paramref name="entity"/>.</summary>
@@ -811,11 +812,11 @@ public sealed unsafe class CommandBuffer : IDisposable
     }
 
     /// <summary>
-    /// Makes room for a batch record, reserves its entities, and writes its fixed part, count and entities; copies the
-    /// entities to <paramref name="entities"/> and returns the address of the first column. Nothing is committed: when
-    /// it throws, the entities it reserved are released and <paramref name="entities"/> is untouched.
+    /// Makes room for a batch record, reserves its entities, and writes its fixed part, count and entities; returns the
+    /// address of the first column, and the record's entities in <paramref name="reserved"/>. Nothing is committed: when
+    /// it throws, the entities it reserved are released. <paramref name="entities"/> isn't written here.
     /// </summary>
-    private byte* BeginBatch(int componentCount, long payloadBytes, Span<Entity> entities)
+    private byte* BeginBatch(int componentCount, long payloadBytes, ReadOnlySpan<Entity> entities, out Entity* reserved)
     {
         if (payloadBytes > CommandStream.MaxBytes - CommandRecord.Size)
         {
@@ -828,12 +829,12 @@ public sealed unsafe class CommandBuffer : IDisposable
         // Sound: BeginRecord reserved payloadBytes here, which starts with the count, its padding and the entities.
         *(int*)payload = entities.Length;
         *(int*)(payload + sizeof(int)) = 0;
-        var reserved = new Span<Entity>(payload + CommandRecord.BatchHeaderSize, entities.Length);
+        reserved = (Entity*)(payload + CommandRecord.BatchHeaderSize);
         EntityTable table = _world.Entities;
         int taken = 0;
         try
         {
-            for (; taken < reserved.Length; taken++)
+            for (; taken < entities.Length; taken++)
             {
                 reserved[taken] = table.Reserve();
             }
@@ -849,8 +850,20 @@ public sealed unsafe class CommandBuffer : IDisposable
             throw;
         }
 
-        reserved.CopyTo(entities);
         return payload + BatchBytes(entities.Length);
+    }
+
+    /// <summary>
+    /// Commits a batch record whose payload is <paramref name="payloadBytes"/> long and counts it, then copies its
+    /// entities to <paramref name="entities"/>: last, after every value span has been read, so a value span that
+    /// overlaps <paramref name="entities"/> is recorded as the caller gave it.
+    /// </summary>
+    private void EndBatch(int payloadBytes, Entity* reserved, Span<Entity> entities)
+    {
+        EndRecord(payloadBytes);
+
+        // Sound: reserved points at the committed record's entities, entities.Length of them, in the stream's block.
+        new ReadOnlySpan<Entity>(reserved, entities.Length).CopyTo(entities);
     }
 
     /// <summary>Makes room for a record and writes its fixed part; returns the payload's address. Nothing is committed.</summary>
