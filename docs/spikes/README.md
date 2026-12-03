@@ -6,11 +6,12 @@ The spikes from the [Roadmap](../09-roadmap.md) and [Risks](../10-risks.md), run
 - [`spike/s3-software-vulkan`](https://github.com/harry-stanley/brutal-engine/tree/spike/s3-software-vulkan/spikes/s3): S3 on GitHub's Linux and Windows runners.
 - [`spike/s1-macos-moltenvk`](https://github.com/harry-stanley/brutal-engine/tree/spike/s1-macos-moltenvk/spikes/smac): S1/S3 on GitHub's macOS runner.
 
-Local runs used the reference machine (Windows 11, Ryzen 9 5950X, RTX 2070 SUPER, NVIDIA 621.24). Package versions: `Ahwoo.Brutal.*` 2026.10.x, .NET SDK 10.0.404, runtime 10.0.15.
+Local runs used the reference machine (Windows 11, Ryzen 9 5950X, RTX 2070 SUPER, NVIDIA 621.24). Package versions: `Ahwoo.Brutal.*` 2026.10.x, .NET SDK 10.0.404, runtime 10.0.15. S1 on Arch Linux ran later, on 2026-11-30, on the same machine booted into Arch Linux ([S1 on Arch Linux](#s1-windowed-on-arch-linux-real-hardware)).
 
 | Spike | Result | Decision impact |
 |-------|--------|-----------------|
 | S1 Windows: SDL3 + Vulkan 1.3 swapchain | **Pass** | Platform.Sdl3 / Graphics.Vulkan approach confirmed. Binding gaps listed below |
+| S1 Arch Linux: windowed on real hardware (RTX 2070 SUPER), Wayland and X11, JIT and NativeAOT | **Pass** (2026-11-30, [details](#s1-windowed-on-arch-linux-real-hardware)) | S1's last criterion is met. Minimum glibc 2.34 (from symbol versions). An X11 drag-resize lag is recorded as a follow-up |
 | S1/S3 macOS: bundled loader + MoltenVK on GitHub runner | **Pass** (offscreen) | MoltenVK bundling works. macOS GPU tests can run on every PR. A real Mac is still needed before release (Q6 updated) |
 | S2 NativeAOT | **Pass** on all 3 OSes, 0 trim/AOT warnings: Windows locally, then Windows, Linux and macOS in CI ([CI run 45599521930](https://github.com/harry-stanley/brutal-engine/actions/runs/45599521930), [HelloWindow in CI](#hellowindow-in-ci)) | ADR-0007 confirmed for the code paths exercised |
 | S3 Linux + Windows software Vulkan on GitHub runners | **Pass** | Software-Vulkan GPU test jobs can go into `ci.yml` |
@@ -40,7 +41,60 @@ Local runs used the reference machine (Windows 11, Ryzen 9 5950X, RTX 2070 SUPER
 - `uint64` timeouts and timeline values are bound as signed `nint`. The SDL Vulkan binding covers only 3 functions (no presentation-support query).
 - `Ahwoo.Brutal.Strings` depends on **`Microsoft.Extensions.ObjectPool` 11.0.0-preview.5** (verified in the nuspec), and the BRUTAL logging and DI stack pulls in about 24 assemblies. That's a pre-release dependency in a .NET 10 LTS product, so it's tracked as risk R16.
 
-**Not verified:** manual drag-resize, minimise and close; SUBOPTIMAL; visual output, apart from one screenshot of HelloWindow's splash on the RTX 2070 SUPER (#50); long runs; windowed presentation on Linux or macOS; windowed presentation on any real GPU other than the RTX 2070 SUPER. S1's last criterion, windowed on Arch Linux on real hardware with the minimum glibc and macOS versions recorded, is deferred to the backlog ([#27](https://github.com/harry-stanley/brutal-engine/issues/27)). Since the spike, CI covers windowed presentation on Windows lavapipe with two resizes, and headless presentation on Linux ([HelloWindow in CI](#hellowindow-in-ci)). In M0 it also presented headless on macOS, until macOS left CI ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)).
+**Not verified:** manual drag-resize, minimise and close; SUBOPTIMAL; visual output, apart from one screenshot of HelloWindow's splash on the RTX 2070 SUPER (#50); long runs; windowed presentation on Linux or macOS at the time of the spike; windowed presentation on any real GPU other than the RTX 2070 SUPER. S1's last criterion, windowed on Arch Linux on real hardware with the minimum glibc and macOS versions recorded, was deferred when M0 closed. It passed on 2026-11-30, with a minimum glibc of 2.34 from symbol versions ([S1 on Arch Linux](#s1-windowed-on-arch-linux-real-hardware)). The minimum macOS version isn't recorded, because macOS is best-effort and unverified ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)). Since the spike, CI covers windowed presentation on Windows lavapipe with two resizes, and headless presentation on Linux ([HelloWindow in CI](#hellowindow-in-ci)). In M0 it also presented headless on macOS, until macOS left CI ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)).
+
+## S1: windowed on Arch Linux (real hardware)
+
+Run on 2026-11-30 at `main` `77fbb59`, on the reference machine booted into Arch Linux (CachyOS, bare metal), for [#27](https://github.com/harry-stanley/brutal-engine/issues/27). There was no spike code: the runs used `samples/HelloWindow` from `main`, which is written directly on BRUTAL's SDL3 and Vulkan bindings. This closes S1's last pass criterion.
+
+**Environment** (measured on the reference machine):
+- Kernel 7.3.6-3-cachyos, glibc 2.44.
+- NVIDIA GeForce RTX 2070 SUPER with the NVIDIA proprietary driver 620.73.04 (device API 1.4.357). `vulkaninfo --summary` also lists llvmpipe (Mesa 26.3.1).
+- Arch packages `vulkan-icd-loader` 1.4.363.0 and `vulkan-validation-layers` 1.4.363.1.
+- KDE Plasma 6.8.3 on KWin 6.8.3, in a Wayland session. X11 means XWayland under KWin; no Xorg session was run.
+- .NET runtime 11.0.0, `Ahwoo.Brutal.*` 2026.10.3.
+
+**What ran** (unattended, one run at a time, each under `timeout -k 5 -s KILL 120`):
+1. `verify.sh` at that commit: pass. That's a build with 0 warnings, 7,802 tests, the static-coverage run, format, the CI tier self-test, and the GPU smoke with its negative run exiting 2.
+2. JIT: `dotnet build samples/HelloWindow/HelloWindow.csproj -c Release` (0 warnings), run as `dotnet run --project samples/HelloWindow/HelloWindow.csproj -c Release --no-build -- <options>`. NativeAOT: `dotnet publish samples/HelloWindow/HelloWindow.csproj -c Release -r linux-x64 -o <dir>`, run as `<dir>/HelloWindow <options>`.
+3. For each of the two builds, five runs:
+
+| Run | Command line (after the build's own prefix) | Expected exit | JIT | NativeAOT |
+|-----|---------------------------------------------|---------------|-----|-----------|
+| Wayland | `env SDL_VIDEO_DRIVER=wayland ... --frames 600 --exercise-resize --validation` | 0 | 0 | 0 |
+| Wayland, injected error | `env SDL_VIDEO_DRIVER=wayland ... --inject-validation-error --frames 120` | 2 | 2 | 2 |
+| X11 (XWayland) | `env SDL_VIDEO_DRIVER=x11 ... --frames 600 --exercise-resize --validation` | 0 | 0 | 0 |
+| X11, injected error | `env SDL_VIDEO_DRIVER=x11 ... --inject-validation-error --frames 120` | 2 | 2 | 2 |
+| Headless | `... --headless --frames 120 --validation` | 0 | 0 | 0 |
+
+All 10 runs exited as expected. What they logged:
+
+| | Wayland | X11 (XWayland) | Headless |
+|---|---|---|---|
+| SDL video driver, surface | `wayland`, `VK_KHR_wayland_surface` | `x11`, `VK_KHR_xlib_surface` | `offscreen`, `VK_EXT_headless_surface` |
+| Device | RTX 2070 SUPER (device 0, queue family 0) | same | llvmpipe: the NVIDIA driver has no `VK_EXT_headless_surface`, so HelloWindow rejected the RTX ("no queue family with graphics and present support") |
+| Swapchain | 3 images, `B8G8R8A8SRGB`, FIFO | 4 images, same format, FIFO | 5 images, same format, FIFO |
+| 600-frame run, JIT / NativeAOT | 4.21 s / 4.20 s (142.5 / 143.0 fps). Splash 289 / 287 frames over 2.00 s, then the scene. 2 swapchain recreations (the two forced resizes, 1280x720 to 960x540 and back), 0 out-of-date, 0 suboptimal | 4.16 s / 4.15 s (144.1 / 144.5 fps). Splash 298 / 297 frames over 2.00 s. 3 recreations: the two forced resizes plus one at frame 5, right after window creation; 2 out-of-date, 1 suboptimal | 120 frames in 0.12 s / 0.09 s, all splash (the headless splash is the first 120 frames) |
+| Steady-state allocations | 0 managed bytes in every run: 595 to 596 loop iterations in the 600-frame runs, 118 to 119 in the 120-frame runs | same | same |
+| Validation, normal runs | 0 errors, 0 warnings | 0 errors, 0 warnings | 0 errors, 0 warnings |
+| Validation, injected error | 2 errors, the first `VUID-VkImageMemoryBarrier2-oldLayout-01211` from the deliberate barrier, then `FAIL (ValidationMessages)` | same | not run headless |
+
+**Minimum glibc: 2.34.** In `objdump -T`, the highest `GLIBC_` symbol version is `GLIBC_2.34` for the NativeAOT executable and for the bundled `libSDL3.so.0` (`libSDL3.so.0.4.12`). `libVulkanEx.so` references no versioned glibc symbols. This comes from the symbol versions only: nothing ran on a glibc 2.34 system. The Vulkan loader and the GPU driver come from the system, not the publish output, so they aren't part of this number.
+
+**Interactive checks** (manual): the maintainer ran the JIT build (`dotnet run`, Release) under SDL's default driver (Wayland) and under `SDL_VIDEO_DRIVER=x11`, and reported the results verbally.
+- Wayland: smooth, with no visual errors and no errors in the log. Splash, clear colour, drag-resize and the close button all worked.
+- X11 (XWayland): it started and most things worked, but during a drag-resize the clear colour lagged behind the window edge. While enlarging, the newly exposed area stayed empty until the content caught up. No errors were logged.
+
+**X11 resize lag (an observation, cause not proven).** HelloWindow's extent check is event-driven. It re-reads the drawable extent only when one is due (`samples/HelloWindow/HelloWindowApp.cs:156`): after SDL reports a pixel-size change, resize, minimise or restore (`samples/HelloWindow/HelloWindowApp.cs:365`), after a frame whose acquire or present reported out-of-date or suboptimal (`samples/HelloWindow/HelloWindowApp.cs:235`), or when there is no swapchain yet. It recreates the swapchain only when the extent changed (`samples/HelloWindow/HelloWindowApp.cs:174`). It presents with FIFO (`samples/HelloWindow/SwapchainPlanner.cs:10`) and keeps 2 frames in flight (`samples/HelloWindow/FrameRenderer.cs:27`). The likely cause, not proven: native Wayland holds the compositor for the client's next buffer at the new size, and XWayland doesn't, so the exposed area shows before a frame at the new size arrives. Because the check waits for SDL's size events, how promptly SDL delivers them under XWayland during a drag may also play a part; that wasn't measured either. This doesn't show a defect in engine code. It's a follow-up for the M1 Runtime host ([Runtime design](../design/runtime.md)), which HelloWindow moves onto when it is rewritten: reproduce it there, compare it with the Wayland run, and evaluate the mitigations (`_NET_WM_SYNC_REQUEST` resize sync in SDL's X11 backend under XWayland, rendering from an event watch during a live resize, fewer queued frames while resizing).
+
+**Not verified:**
+- The interactive checks ran with JIT only. NativeAOT ran only the unattended runs above.
+- No screenshots were taken. The procedure asked for one per session type, so the visual results are the maintainer's verbal report.
+- Minimise/restore CPU use (the procedure's `top` check) and Esc weren't reported separately for each session type. The maintainer reported no problems besides the X11 resize lag.
+- Procedure step 5, the original spike on both session types, wasn't run.
+- The headless runs used llvmpipe, not the RTX.
+- An Xorg session, other compositors (GNOME, wlroots), other distributions, HiDPI scaling and multiple monitors.
+- The minimum macOS version isn't recorded: macOS is best-effort and unverified ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)).
 
 ## S1 / S3: macOS on GitHub's `macos-15` runner
 
@@ -71,7 +125,7 @@ After the spikes, the `vulkan-smoke` CI job ([CI/CD](../06-ci-cd-and-release.md#
 
 **Finding (Windows):** no Windows driver offers `VK_EXT_headless_surface`. Neither the NVIDIA driver on the reference machine nor Mesa lavapipe 26.3.1 for Windows lists it (checked with `vulkaninfo` for #24). SDL's offscreen video driver needs it to create a Vulkan surface, so on Windows `--headless` fails with a clear message, and CI runs HelloWindow windowed instead. Linux and macOS headless runs were the first time `--headless` presented anywhere.
 
-This is software and paravirtual GPU coverage only. Real-GPU runs are the Windows ones on the reference machine.
+This is software and paravirtual GPU coverage only. Real-GPU runs are the ones on the reference machine: Windows in M0, and Linux since [S1 on Arch Linux](#s1-windowed-on-arch-linux-real-hardware).
 
 ## S3: software Vulkan on GitHub's Linux and Windows runners
 
