@@ -100,6 +100,33 @@ public sealed unsafe class DrawRecorderTests(GpuResourceFixture fixture) : IClas
         AssertFails(objects, plan, DrawRecorder.StalePipeline);
     }
 
+    // The last pipeline record sets the layout and bind point a later bind group uses: after a compute pipeline and then
+    // a graphics one (each with its own layout), the set binds at GRAPHICS on the graphics layout; in the reverse order at
+    // COMPUTE on the compute layout.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SetBindGroup_AfterSecondPipeline_UsesItsLayoutAndBindPoint(bool computeFirst)
+    {
+        FakeObjects objects = new();
+        ulong graphics = objects.AddPipeline(compute: false, 0x3001, 0x3101);
+        ulong compute = objects.AddPipeline(compute: true, 0x3002, 0x3102);
+        SetPipelineCommand first = computeFirst ? new() { Pipeline = compute, IsCompute = true } : new() { Pipeline = graphics };
+        SetPipelineCommand second = computeFirst ? new() { Pipeline = graphics } : new() { Pipeline = compute, IsCompute = true };
+        using PlanBuilder plan = new();
+        plan.Add(CommandKind.SetPipeline, first).Add(CommandKind.SetPipeline, second)
+            .Add(CommandKind.SetBindGroup, new SetBindGroupCommand { Index = 1, BindGroup = objects.AddBindGroup(0x3201, 0x3301) });
+        RecordingCommands native = new();
+
+        Assert.True(new FrameRecorder(native).Record(_commands, plan.Plan, objects.Context).IsSuccess);
+
+        RecordingCommands.Set expected = computeFirst
+            ? new(_commands, VkPipelineBindPoint.Graphics, new VkPipelineLayout(0x3101), 1, new VkDescriptorSet(0x3301))
+            : new(_commands, VkPipelineBindPoint.Compute, new VkPipelineLayout(0x3102), 1, new VkDescriptorSet(0x3301));
+        Assert.Equal(3, native.Calls.Count);
+        Assert.Equal(expected, native.Calls[2]);
+    }
+
     [Fact]
     public void SetBindGroup_BeforeAnyPipeline_IsNativeWithNoCall()
     {
