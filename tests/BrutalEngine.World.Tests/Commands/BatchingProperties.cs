@@ -11,15 +11,18 @@ namespace BrutalEngine.World.Tests.Commands;
 
 /// <summary>
 /// Batched playback gives the result that applying every record on its own gives: the same entities alive with the
-/// same components and values in the same rows, the same chunk ticks, and the same skipped count (docs/design/world.md, section 6, "Playback order"). Two
-/// worlds record the same random command mixes; one buffer batches, the other is the reference with batching off.
+/// same components and values, the same skipped count, the same slots freed in the same order, and every chunk's row
+/// count and Added ticks. Only the rows of survivors may differ, and with them the Changed ticks of the chunks that
+/// rows moved into (docs/design/world.md, section 6, "Playback order"). Two worlds record the same random command
+/// mixes; one buffer batches, the other is the reference with batching off.
 /// </summary>
 public sealed class BatchingProperties
 {
     private const int MaxSteps = 60;
 
-    // Every sample starts with a run of three spawns with the same set, so every sample batches at least one run.
-    private static readonly (int Kind, int A, int B)[] _prefix = [(0, 2, 1)];
+    // Every sample starts with a run of three spawns with the same set, then a run of despawns with a duplicate target,
+    // so every sample batches a spawn run and drops a duplicate despawn.
+    private static readonly (int Kind, int A, int B)[] _prefix = [(0, 2, 1), (2, 0, 0), (2, 0, 0), (2, 1, 0)];
 
     [Fact]
     public void SameResultAsUnbatched()
@@ -66,7 +69,9 @@ public sealed class BatchingProperties
 
             PlayBoth(fast, slow, batched, reference, known);
             Assert.True(fast.SpawnRun.CachedRecordCount > 0);
+            Assert.True(fast.DespawnRun.RunCount > 0);
             Assert.Equal(0, slow.SpawnRun.RunCount);
+            Assert.Equal(0, slow.DespawnRun.RunCount);
         }
 
         tracking.ThrowIfLeaks();
@@ -221,17 +226,22 @@ public sealed class BatchingProperties
                 Assert.True(EntityComponents.Same(payload, batched.Get<Payload>(entity)));
             }
 
-            // The same row: batching keeps record-by-record placement.
+            // The same archetype. The row may differ: a despawn run removes rows from the last down, which moves
+            // survivors to other rows than record-by-record playback does.
             Assert.True(reference.Entities.TryGetLocation(entity, out EntityRecord expected));
             Assert.True(batched.Entities.TryGetLocation(entity, out EntityRecord actual));
-            Assert.Equal((expected.Archetype, expected.Chunk, expected.Row), (actual.Archetype, actual.Chunk, actual.Row));
+            Assert.Equal(expected.Archetype, actual.Archetype);
         }
 
         AssertSameChunks(batched, reference);
         StructuralSupport.AssertDense(batched);
     }
 
-    /// <summary>Every archetype has the same chunks in both worlds: row counts and Changed and Added ticks.</summary>
+    /// <summary>
+    /// Every archetype has the same chunks in both worlds: row counts and Added ticks. Rows are only ever appended to an
+    /// archetype's last chunk, so where rows arrive doesn't depend on which survivors moved; Changed ticks do, because a
+    /// moved row stamps the chunk it moved into.
+    /// </summary>
     private static void AssertSameChunks(EcsWorld batched, EcsWorld reference)
     {
         for (int a = 0; a < reference.ArchetypeCount; a++)
@@ -242,7 +252,6 @@ public sealed class BatchingProperties
             for (int chunk = 0; chunk < expected.ChunkCount; chunk++)
             {
                 Assert.Equal(expected.GetCount(chunk), actual.GetCount(chunk));
-                Assert.Equal(expected.GetChanged(chunk).ToArray(), actual.GetChanged(chunk).ToArray());
                 Assert.Equal(expected.GetAdded(chunk).ToArray(), actual.GetAdded(chunk).ToArray());
             }
         }

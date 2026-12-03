@@ -34,6 +34,7 @@ public sealed class BatchingTests
 
             long nativeAllocations = tracking.TotalAllocationCount;
             int runs = buffer.SpawnRun.RunCount;
+            int despawnRuns = buffer.DespawnRun.RunCount;
             long recordAllocated = 0;
             long playbackAllocated = 0;
             long checksum = 0;
@@ -53,8 +54,10 @@ public sealed class BatchingTests
             Assert.Equal(nativeAllocations, tracking.TotalAllocationCount);
             Assert.NotEqual(0, checksum);
 
-            // Every round batched its runs (ten per round: the single spawns, each spawn arity and each batch arity), and left the world empty.
+            // Every round batched its spawn runs (the single spawns, each spawn arity and each batch arity) and its one
+            // despawn run, and left the world empty.
             Assert.Equal(runs + (SteadyRounds * Round.RunsPerRound), buffer.SpawnRun.RunCount);
+            Assert.Equal(despawnRuns + SteadyRounds, buffer.DespawnRun.RunCount);
             Assert.Equal(0, world.EntityCount);
             Assert.Equal(1, buffer.LastPlaybackSkippedCount);
         }

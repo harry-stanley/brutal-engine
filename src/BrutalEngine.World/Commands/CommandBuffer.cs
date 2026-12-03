@@ -52,6 +52,7 @@ public sealed unsafe class CommandBuffer : IDisposable
     private readonly ThreadAffinity _owner;
     private readonly CommandStream _stream;
     private readonly SpawnRun _spawnRun = new();
+    private readonly DespawnRun _despawnRun;
     private int _commandCount;
     private int _lastPlaybackSkippedCount;
     private bool _disposed;
@@ -81,6 +82,7 @@ public sealed unsafe class CommandBuffer : IDisposable
         _world = world;
         _owner = world.Owner;
         _stream = new CommandStream(world.Allocator, initialCapacityBytes);
+        _despawnRun = new DespawnRun(world.Allocator);
     }
 
     /// <summary>The world the buffer records commands for.</summary>
@@ -149,6 +151,9 @@ public sealed unsafe class CommandBuffer : IDisposable
 
     /// <summary>The buffer's spawn-run playback, for tests that read its counters.</summary>
     internal SpawnRun SpawnRun => _spawnRun;
+
+    /// <summary>The buffer's despawn-run playback, for tests that read its counters.</summary>
+    internal DespawnRun DespawnRun => _despawnRun;
 
     /// <summary>
     /// Test seam: whether <see cref="Playback"/> batches runs of records (the default), or applies every record on its
@@ -638,8 +643,9 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// <see cref="Clear"/>; the buffer is empty afterwards.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
-    /// The world's allocator can't provide a chunk, chunk arrays or an edge table that a command needs. The commands
-    /// before it stay applied and the rest are discarded, as for a pending target.
+    /// The world's allocator can't provide a chunk, chunk arrays or an edge table that a command needs, or the scratch
+    /// a run of despawns needs (then none of that run is applied). The commands before it stay applied and the rest are
+    /// discarded, as for a pending target.
     /// </exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
@@ -659,8 +665,16 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// of memory part way through a run, the entities placed before it stay placed.
     /// </para>
     /// <para>
+    /// A run of consecutive despawns is resolved once into scratch from the world's allocator, which keeps its capacity
+    /// across playbacks: dead and duplicate targets are dropped (and counted as skipped), and the rows are removed
+    /// sorted by archetype, then chunk and row descending, so a removal rarely moves a row that is about to go. This
+    /// changes only the rows the surviving entities end up in, the same way every time for a given buffer and world;
+    /// the slots are freed in recording order. A pending target in a run throws after the despawns before it.
+    /// </para>
+    /// <para>
     /// Allocates no managed memory once the archetypes the commands need exist (creating one is setup work); makes an
-    /// allocator call only when the world's storage grows, as its direct members do.
+    /// allocator call only when the world's storage grows, as its direct members do, or when a run of despawns is
+    /// longer than any before it.
     /// </para>
     /// </remarks>
     public void Playback()
@@ -678,6 +692,12 @@ public sealed unsafe class CommandBuffer : IDisposable
                 if (BatchingEnabled && record->Op is (CommandOp.Spawn or CommandOp.SpawnBatch))
                 {
                     offset = _spawnRun.Apply(_world, _stream, offset);
+                    continue;
+                }
+
+                if (BatchingEnabled && record->Op == CommandOp.Despawn)
+                {
+                    offset = _despawnRun.Apply(_world, _stream, offset, ref _lastPlaybackSkippedCount);
                     continue;
                 }
 
@@ -719,12 +739,12 @@ public sealed unsafe class CommandBuffer : IDisposable
 
     /// <summary>
     /// Discards the recorded commands and releases the buffer's reservations as <see cref="Clear"/> does, then frees
-    /// the stream. Idempotent: later calls do nothing.
+    /// the stream and the playback scratch. Idempotent: later calls do nothing.
     /// </summary>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <remarks>
-    /// If the world is already disposed, its entities are gone with it and only the stream is freed: the allocator
-    /// outlives the world, so the stream can still go back to it. Afterwards every member but this one throws
+    /// If the world is already disposed, its entities are gone with it and only the stream and the scratch are freed:
+    /// the allocator outlives the world, so they can still go back to it. Afterwards every member but this one throws
     /// <see cref="ObjectDisposedException"/>. Allocates nothing.
     /// </remarks>
     public void Dispose()
@@ -742,6 +762,7 @@ public sealed unsafe class CommandBuffer : IDisposable
         }
 
         _stream.Dispose();
+        _despawnRun.Dispose();
     }
 
     // The payload bytes of one component entry: the entry, then the value (none for a tag) padded to 8 bytes.
