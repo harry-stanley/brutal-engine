@@ -16,8 +16,8 @@ using Gpu = BrutalEngine.Graphics.Vulkan.Tests.Resources.GpuResourceFixture.Gpu;
 namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
 
 /// <summary>
-/// The frame recorder's loop (docs/design/graphics-vulkan.md section 10, "Render passes", and section 13, rule 3): kinds
-/// it doesn't record stop it with the internal error and nothing after them, an empty plan records nothing, a malformed
+/// The frame recorder's loop (docs/design/graphics-vulkan.md section 10, "Barriers and layouts", its "Render passes"
+/// bullet, and section 13, rule 3): kinds it doesn't record stop it with the internal error and nothing after them, an empty plan records nothing, a malformed
 /// stream throws, and neither successes nor failures allocate; and on every suitable real adapter of one shared validated
 /// instance passes that clear the target and draw the triangles, validation-clean and read back, and 1,000 frames of 100
 /// draws that allocate nothing.

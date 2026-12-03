@@ -9,8 +9,8 @@ using Xunit;
 namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
 
 /// <summary>
-/// The render pass rules (docs/design/graphics-vulkan.md section 10, "Render passes") over the recording seam and made-up
-/// tables: the attachment infos as given, the viewport and scissor reset to the full attachment at each begin, the render
+/// The render pass rules (docs/design/graphics-vulkan.md section 10, "Barriers and layouts", its "Render passes" bullet)
+/// over the recording seam and made-up tables: the attachment infos as given, the viewport and scissor reset to the full attachment at each begin, the render
 /// area over attachments of different sizes and mip levels, and the begin records the backend can't record. The GPU rows
 /// are in <see cref="FrameRecorderTests"/>.
 /// </summary>
@@ -171,7 +171,8 @@ public sealed class PassRecorderTests
     }
 
     // Trailing parts that don't match the payload, a pass with no attachment, and more color attachments than the stack
-    // bound (as the payload says or as a negative count reads unsigned) are the internal error with no call.
+    // bound are the internal error with no call. The negative count (-1 with depth, no trailing part) is rejected because
+    // the pass has no attachment.
     [Theory]
     [InlineData(2, false, 1)]
     [InlineData(1, false, 2)]

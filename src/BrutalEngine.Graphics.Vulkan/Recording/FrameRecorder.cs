@@ -8,10 +8,10 @@ using BrutalEngine.Graphics.Vulkan.Devices;
 namespace BrutalEngine.Graphics.Vulkan.Recording;
 
 /// <summary>
-/// Records a frame plan's command stream into a command buffer (docs/design/graphics-vulkan.md section 10, "Render
-/// passes", and section 13, rule 3): it reads the records in order with <see cref="CommandReader"/> and hands each kind to
-/// <see cref="PassRecorder"/> or <see cref="DrawRecorder"/>, which make the <c>vkCmd*</c> calls through the device's raw
-/// function table.
+/// Records a frame plan's command stream into a command buffer (docs/design/graphics-vulkan.md section 10, "Barriers and
+/// layouts", its "Render passes" bullet, and section 13, rule 3): it reads the records in order with
+/// <see cref="CommandReader"/> and hands each kind to <see cref="PassRecorder"/> or <see cref="DrawRecorder"/>, which make
+/// the <c>vkCmd*</c> calls through the device's raw function table.
 /// </summary>
 /// <remarks>
 /// <para>
