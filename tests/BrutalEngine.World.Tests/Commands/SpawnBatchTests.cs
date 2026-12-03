@@ -113,6 +113,7 @@ public sealed class SpawnBatchTests
             Entity spawned = buffer.Spawn(new Unused(2));
             buffer.Set(target, new Unused(3));
             int bytes = buffer.ByteCount;
+            int registered = world.Components.Count;
             var entities = new Entity[3];
             Array.Fill(entities, new Entity(9, 9));
 
@@ -124,6 +125,7 @@ public sealed class SpawnBatchTests
             Assert.Equal(2, buffer.CommandCount);
             Assert.Equal(bytes, buffer.ByteCount);
             Assert.Equal(1, CommandTestSupport.PendingCount(world));
+            Assert.Equal(registered, world.Components.Count);
             Assert.False(world.Components.TryGetId<Position>(out _));
 
             buffer.Playback();
@@ -215,6 +217,16 @@ public sealed class SpawnBatchTests
         using (world)
         {
             using CommandBuffer buffer = new(world, 8);
+
+            // Dirty the stream first: a set of a value whose bytes are all ones covers both padding ranges below.
+            Payload ones = default;
+            for (int i = 0; i < 32; i++)
+            {
+                ones.Values[i] = -1;
+            }
+
+            buffer.Set(world.Spawn(), ones);
+            buffer.Clear();
             var entities = new Entity[3];
             buffer.SpawnBatch<Health, Marker>(Healths(3), new Marker[3], entities);
 
@@ -240,6 +252,44 @@ public sealed class SpawnBatchTests
             Assert.True(world.Components.TryGetId<Marker>(out ComponentId markerId));
             Assert.Equal(markerId.Index, marker->Id);
             Assert.Equal(0, marker->ValueBytes);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void PlaybackOutOfMemoryMidBatch_KeepsPlacedRows_ReleasesTheRest()
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (EcsWorld world = EntityTestSupport.NewWorld(failing))
+        {
+            // The archetype and its first chunk exist, so the batch's first allocation is its second chunk.
+            _ = world.Spawn(new Payload(-1));
+            using CommandBuffer buffer = new(world);
+            var entities = new Entity[Rows];
+            buffer.SpawnBatch<Payload>(Payloads(Rows), entities);
+            Entity later = buffer.Spawn(new Health(1));
+
+            failing.FailNext = true;
+            _ = Assert.Throws<InsufficientMemoryException>(buffer.Playback);
+
+            int placed = world.EntityCount - 1;
+            Assert.InRange(placed, 1, Rows - 1);
+            for (int i = 0; i < Rows; i++)
+            {
+                Assert.Equal(i < placed, world.IsAlive(entities[i]));
+                Assert.False(world.IsPending(entities[i]));
+                if (i < placed)
+                {
+                    Assert.True(EntityComponents.Same(new Payload(i), world.Get<Payload>(entities[i])));
+                }
+            }
+
+            Assert.False(world.IsPending(later));
+            Assert.Equal(0, CommandTestSupport.PendingCount(world));
+            Assert.Equal(0, buffer.CommandCount);
+            StructuralSupport.AssertDense(world);
         }
 
         tracking.ThrowIfLeaks();
