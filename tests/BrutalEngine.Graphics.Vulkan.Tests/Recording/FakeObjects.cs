@@ -1,0 +1,44 @@
+using Brutal.VulkanApi;
+using Brutal.VulkanApi.Vma;
+using BrutalEngine.Core;
+using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Recording;
+using BrutalEngine.Graphics.Vulkan.Resources;
+
+namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
+
+/// <summary>
+/// Made-up device tables for the recorder's rules over the recording seam: textures with made-up images, views with
+/// made-up handles (from 0x5000), and the front end's handle table mapping each view's texture handle to its texture's id.
+/// </summary>
+internal sealed class FakeObjects
+{
+    private uint _nextHandle = 1;
+    private nint _nextView = 0x5000;
+
+    public BackendObjectTable Objects { get; } = new();
+
+    public ObjectTable<TextureFactory.Entry> Textures { get; } = new();
+
+    public ObjectTable<ViewFactory.Entry> Views { get; } = new();
+
+    public RecorderContext Context => new(Objects, Textures, Views);
+
+    /// <summary>
+    /// Adds a texture of the given size and a view of it at a base mip level, and records the texture's handle in the
+    /// handle table unless told not to; returns the view's id and handle and the texture's id.
+    /// </summary>
+    public (ulong Id, VkImageView Handle, ulong Texture) AddView(int width, int height, int baseMipLevel = 0, TextureFormat format = TextureFormat.Rgba8Unorm, bool recordHandle = true)
+    {
+        ulong texture = Textures.Add(new TextureFactory.Entry(new VkImage(0x4000 + (nint)_nextHandle), default(VmaAllocation), new TextureDescription { Format = format, Width = width, Height = height, MipLevels = 8, Usage = TextureUsage.ColorTarget }));
+        Handle handle = new(_nextHandle++, 1);
+        if (recordHandle)
+        {
+            GraphicsInternals.SetEntry(Objects, BackendObjectKind.Texture, handle, texture);
+        }
+
+        VkImageView view = new(_nextView++);
+        ulong id = Views.Add(new ViewFactory.Entry(view, new TextureViewDescription { Texture = GraphicsInternals.NewTextureHandle(handle), BaseMipLevel = baseMipLevel }));
+        return (id, view, texture);
+    }
+}

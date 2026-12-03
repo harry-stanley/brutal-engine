@@ -1,0 +1,23 @@
+using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Resources;
+
+namespace BrutalEngine.Graphics.Vulkan.Recording;
+
+/// <summary>
+/// The device's tables a frame's command stream resolves its backend ids in (docs/design/graphics-vulkan.md section 6,
+/// "The resource tracker and leak report"), for <see cref="FrameRecorder.Record"/>: one lookup per id a record names.
+/// </summary>
+/// <param name="Objects">
+/// The front end's handle table, which resolves a view's texture handle (<c>TextureViewDescription.Texture</c>) to the
+/// texture's id, so a pass knows its attachments' sizes.
+/// </param>
+/// <param name="Textures">The live textures, by id.</param>
+/// <param name="Views">The live texture views, by id: a pass's attachments.</param>
+/// <remarks>
+/// The tables are the device's own, not copies: a lookup sees every object created or destroyed before the call. Immutable;
+/// used on the device's owner thread, like the tables. Recording passes it by reference and allocates nothing for it.
+/// </remarks>
+internal readonly record struct RecorderContext(
+    BackendObjectTable Objects,
+    ObjectTable<TextureFactory.Entry> Textures,
+    ObjectTable<ViewFactory.Entry> Views);
