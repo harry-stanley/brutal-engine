@@ -40,7 +40,7 @@ internal ref struct PngChunkReader
     /// <summary>Gets the length of the current chunk's data, in bytes.</summary>
     public int Length { get; private set; }
 
-    /// <summary>Gets the current chunk's data.</summary>
+    /// <summary>Gets the current chunk's data. Valid only after a successful <see cref="Read"/>.</summary>
     public readonly ReadOnlySpan<byte> Data => _png.Slice(ChunkStart + 8, Length);
 
     /// <summary>Gets whether every byte of the input has been read.</summary>
