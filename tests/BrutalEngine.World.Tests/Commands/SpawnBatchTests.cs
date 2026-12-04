@@ -65,16 +65,21 @@ public sealed class SpawnBatchTests
     }
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
-    public void EveryArity_PlacesEveryValue(int arity)
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    [InlineData(4, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, true)]
+    [InlineData(4, true)]
+    public void EveryArity_PlacesEveryValue(int arity, bool batching)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
         using (world)
         {
             using CommandBuffer buffer = new(world);
+            buffer.BatchingEnabled = batching;
             var entities = new Entity[Rows];
             Batch(buffer, arity, Rows, entities);
 

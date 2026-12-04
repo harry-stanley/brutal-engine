@@ -51,6 +51,7 @@ public sealed unsafe class CommandBuffer : IDisposable
     private readonly EcsWorld _world;
     private readonly ThreadAffinity _owner;
     private readonly CommandStream _stream;
+    private readonly SpawnRun _spawnRun = new();
     private int _commandCount;
     private int _lastPlaybackSkippedCount;
     private bool _disposed;
@@ -145,6 +146,15 @@ public sealed unsafe class CommandBuffer : IDisposable
 
     /// <summary>The buffer's stream, for tests that read the records.</summary>
     internal CommandStream Stream => _stream;
+
+    /// <summary>The buffer's spawn-run playback, for tests that read its counters.</summary>
+    internal SpawnRun SpawnRun => _spawnRun;
+
+    /// <summary>
+    /// Test seam: whether <see cref="Playback"/> batches runs of records (the default), or applies every record on its
+    /// own, as the reference that batched playback must match.
+    /// </summary>
+    internal bool BatchingEnabled { get; set; } = true;
 
     /// <summary>Records the spawn of an entity with no components, and reserves the entity.</summary>
     /// <returns>The reserved entity, pending until the buffer places it.</returns>
@@ -643,6 +653,12 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// liveness checked once.
     /// </para>
     /// <para>
+    /// A run of consecutive spawn and batch records with the same components, in any order, is placed as one batch:
+    /// its archetype is looked up once, each chunk it fills is stamped once, and a batch's values are copied a column
+    /// and a chunk at a time. The result is the one applying each record on its own gives. When a chunk fails for lack
+    /// of memory part way through a run, the entities placed before it stay placed.
+    /// </para>
+    /// <para>
     /// Allocates no managed memory once the archetypes the commands need exist (creating one is setup work); makes an
     /// allocator call only when the world's storage grows, as its direct members do.
     /// </para>
@@ -657,8 +673,14 @@ public sealed unsafe class CommandBuffer : IDisposable
         {
             while (offset < _stream.Length)
             {
-                // Sound: offset is the start of a committed record: 0, or the previous record's start plus its length.
+                // Sound: offset is the start of a committed record: 0, or the end of the previous record or run.
                 var record = (CommandRecord*)_stream.At(offset);
+                if (BatchingEnabled && record->Op is (CommandOp.Spawn or CommandOp.SpawnBatch))
+                {
+                    offset = _spawnRun.Apply(_world, _stream, offset);
+                    continue;
+                }
+
                 if (!Commands.Playback.Apply(_world, record))
                 {
                     _lastPlaybackSkippedCount++;
@@ -669,7 +691,8 @@ public sealed unsafe class CommandBuffer : IDisposable
         }
         catch
         {
-            // The failing record and the rest are discarded; the ones before it stay applied.
+            // The failing record and the rest are discarded; the ones before it stay applied. A run that failed part
+            // way starts at offset: its placed entities aren't pending, so discarding from there releases only the rest.
             Discard(offset);
             throw;
         }
