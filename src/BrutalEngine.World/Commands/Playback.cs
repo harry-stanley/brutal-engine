@@ -48,10 +48,7 @@ internal static unsafe class Playback
         EntityTable entities = world.Entities;
         if (!entities.TryGetLocation(target, out EntityRecord location))
         {
-            return entities.IsPending(target)
-                ? throw new InvalidOperationException(
-                    $"{target} is pending: another command buffer reserved it and hasn't been played back. Play that buffer back first; this buffer's remaining commands were discarded.")
-                : false;
+            return entities.IsPending(target) ? throw PendingTarget(target) : false;
         }
 
         // Sound: a set or remove record holds exactly one entry, written by CommandBuffer, followed by its value.
@@ -72,6 +69,12 @@ internal static unsafe class Playback
 
         return true;
     }
+
+    /// <summary>The exception for a record whose target another buffer reserved and hasn't played back.</summary>
+    /// <param name="target">The pending target.</param>
+    /// <returns>The exception, naming the target, for the caller to throw.</returns>
+    public static InvalidOperationException PendingTarget(Entity target) =>
+        new($"{target} is pending: another command buffer reserved it and hasn't been played back. Play that buffer back first; this buffer's remaining commands were discarded.");
 
     /// <summary>Places a spawn record's reserved entity with the record's components.</summary>
     private static void Spawn(EcsWorld world, Entity entity, int componentCount, byte* payload)

@@ -34,6 +34,8 @@ public sealed class BatchingTests
 
             long nativeAllocations = tracking.TotalAllocationCount;
             int runs = buffer.SpawnRun.RunCount;
+            int despawnRuns = buffer.DespawnRun.RunCount;
+            int moved = buffer.DespawnRun.MovedRowCount;
             long recordAllocated = 0;
             long playbackAllocated = 0;
             long checksum = 0;
@@ -53,9 +55,12 @@ public sealed class BatchingTests
             Assert.Equal(nativeAllocations, tracking.TotalAllocationCount);
             Assert.NotEqual(0, checksum);
 
-            // Every round batched its runs (ten per round: the single spawns, each spawn arity and each batch arity), and left the world empty.
+            // Every round batched its spawn runs (the single spawns, each spawn arity and each batch arity) and its one
+            // despawn run, and left the world empty.
             Assert.Equal(runs + (SteadyRounds * Round.RunsPerRound), buffer.SpawnRun.RunCount);
-            Assert.Equal(0, world.EntityCount);
+            Assert.Equal(despawnRuns + SteadyRounds, buffer.DespawnRun.RunCount);
+            Assert.True(buffer.DespawnRun.MovedRowCount > moved, "No despawn in the measured rounds moved a row.");
+            Assert.Equal(1, world.EntityCount);
             Assert.Equal(1, buffer.LastPlaybackSkippedCount);
         }
 
@@ -64,7 +69,9 @@ public sealed class BatchingTests
 
     /// <summary>
     /// One round of commands: a run of single spawns of every arity, a batch of every arity, a despawn of an entity
-    /// already dead (skipped), and the despawns of everything the round spawned, so the world returns to empty.
+    /// already dead (skipped), and the despawns of everything the round spawned but its last single spawn, which
+    /// survives until the next round despawns it. The rows below that survivor go, so removals move it: the despawn
+    /// run's moved-row path runs in every round, and the world returns to the same single entity.
     /// </summary>
     private sealed class Round(int rows)
     {
@@ -77,6 +84,7 @@ public sealed class BatchingTests
         private readonly Entity[] _singles = new Entity[rows];
         private readonly Entity[][] _batches = [new Entity[rows], new Entity[rows], new Entity[rows], new Entity[rows]];
         private readonly Entity[] _spawns = new Entity[5];
+        private Entity _carried;
 
         public Entity[] Entities => _batches[3];
 
@@ -98,7 +106,13 @@ public sealed class BatchingTests
             buffer.SpawnBatch<Payload, Health, Marker, Position>(_payloads, _healths, _markers, _positions, _batches[3]);
             buffer.Despawn(_spawns[0]);
             buffer.Despawn(_spawns[0]);
-            DespawnAll(buffer, _singles);
+            if (!_carried.IsNull)
+            {
+                buffer.Despawn(_carried);
+            }
+
+            DespawnAll(buffer, _singles.AsSpan(0, rows - 1));
+            _carried = _singles[rows - 1];
             DespawnAll(buffer, _spawns.AsSpan(1));
             foreach (Entity[] batch in _batches)
             {
