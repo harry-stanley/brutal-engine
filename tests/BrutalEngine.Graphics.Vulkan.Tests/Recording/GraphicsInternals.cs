@@ -48,4 +48,20 @@ internal static class GraphicsInternals
     /// <summary><c>BackendObjectTable.Set(BackendObjectKind kind, Handle handle, ulong id)</c>.</summary>
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Set")]
     public static extern void SetEntry(BackendObjectTable table, BackendObjectKind kind, Handle handle, ulong id);
+
+    /// <summary><c>DebugLabel(Handle value)</c>.</summary>
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    public static extern DebugLabel NewDebugLabel(Handle value);
+
+    /// <summary><c>BackendObjectTable.SetLabel(DebugLabel label, string name)</c>.</summary>
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SetLabel")]
+    public static extern void SetLabel(BackendObjectTable table, DebugLabel label, string name);
+
+    /// <summary>Interns a label in a handle table at a slot of its own, as the front end does.</summary>
+    public static DebugLabel AddLabel(BackendObjectTable table, uint slot, string name)
+    {
+        DebugLabel label = NewDebugLabel(new Handle(slot, 1));
+        SetLabel(table, label, name);
+        return label;
+    }
 }

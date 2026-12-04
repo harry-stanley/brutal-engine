@@ -36,7 +36,10 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// attachments plus one with depth, when the pass has no attachment, or when it has more than
 /// <see cref="MaxColorAttachments"/> color attachments (the stack bound); <see cref="StaleAttachment"/> when a view id, or
 /// its texture's id, isn't live. A stale texture handle in a view throws from the handle table, as it documents. The
-/// pass's label and timestamp query indices aren't recorded: debug groups and timestamps are later issues'.
+/// pass's label is recorded through <see cref="DebugGroupRecorder"/>, its begin label after the checks and before
+/// <c>vkCmdBeginRendering</c>, its end label after <c>vkCmdEndRendering</c>; an end while a group opened in the pass is
+/// still open is its <see cref="DebugGroupRecorder.Unbalanced"/> error with no call. The timestamp query indices aren't
+/// recorded: timestamps are a later issue's.
 /// </para>
 /// <para>
 /// Pure apart from the native calls; the device's owner thread uses it. Allocates no managed memory: the attachment infos
@@ -60,8 +63,9 @@ internal static unsafe class PassRecorder
     /// <param name="pass">The begin record's payload.</param>
     /// <param name="attachments">The begin record's trailing part: the color attachments, then the depth one.</param>
     /// <param name="context">The device's tables.</param>
-    /// <returns>Success after the three calls, or the error with no call.</returns>
-    public static Result Begin(FrameRecorder.INative native, VkCommandBuffer commands, in BeginRenderPassCommand pass, ReadOnlySpan<AttachmentCommand> attachments, in RecorderContext context)
+    /// <param name="groups">The call's debug groups, which record the pass's label.</param>
+    /// <returns>Success after the calls, or the error with no call.</returns>
+    public static Result Begin(FrameRecorder.INative native, VkCommandBuffer commands, in BeginRenderPassCommand pass, ReadOnlySpan<AttachmentCommand> attachments, in RecorderContext context, ref DebugGroupRecorder groups)
     {
         int colors = pass.ColorCount;
         if (colors > MaxColorAttachments || attachments.Length == 0 || attachments.Length != colors + (pass.HasDepth ? 1 : 0))
@@ -117,6 +121,8 @@ internal static unsafe class PassRecorder
         };
         VkViewport viewport = ViewportMapping.ToVk(new Viewport(0, 0, width, height));
 
+        groups.BeginPass(pass.Label, context);
+
         // Sound: the info, its attachments, the viewport and the area are stack locals of this frame.
         native.BeginRendering(commands, &info);
         native.SetViewport(commands, &viewport);
@@ -127,10 +133,18 @@ internal static unsafe class PassRecorder
     /// <summary>Records the open pass's end.</summary>
     /// <param name="native">Makes the native call.</param>
     /// <param name="commands">The command buffer, recording, inside a pass.</param>
-    /// <returns>Success after the call.</returns>
-    public static Result End(FrameRecorder.INative native, VkCommandBuffer commands)
+    /// <param name="groups">The call's debug groups, which record the pass's end label.</param>
+    /// <returns>Success after the calls, or <see cref="DebugGroupRecorder.Unbalanced"/> with no call.</returns>
+    public static Result End(FrameRecorder.INative native, VkCommandBuffer commands, ref DebugGroupRecorder groups)
     {
+        Result balanced = groups.CheckPassEnd();
+        if (balanced.IsFailure)
+        {
+            return balanced;
+        }
+
         native.EndRendering(commands);
+        groups.EndPass();
         return Result.Success;
     }
 

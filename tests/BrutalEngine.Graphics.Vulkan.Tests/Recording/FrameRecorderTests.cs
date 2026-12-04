@@ -34,7 +34,8 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
     [
         CommandKind.BeginRenderPass, CommandKind.EndRenderPass, CommandKind.SetPipeline, CommandKind.SetBindGroup, CommandKind.SetVertexBuffer,
         CommandKind.SetIndexBuffer, CommandKind.SetViewport, CommandKind.SetScissor, CommandKind.Draw, CommandKind.DrawIndexed,
-        CommandKind.BeginComputePass, CommandKind.EndComputePass, CommandKind.PushConstants, CommandKind.Dispatch,
+        CommandKind.BeginComputePass, CommandKind.EndComputePass, CommandKind.PushConstants, CommandKind.Dispatch, CommandKind.PushDebugGroup,
+        CommandKind.PopDebugGroup,
     ];
 
     /// <summary>Every kind but the ones this recorder records.</summary>
@@ -57,12 +58,12 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         Assert.Equal([typeof(RecordingCommands.Begin), typeof(RecordingCommands.Viewport), typeof(RecordingCommands.Scissor)], native.Calls.Select(c => c.GetType()));
     }
 
-    // The theory's table is what later issues record: the swapchain clear, barriers, the copies and the debug groups.
+    // The theory's table is what later issues record: the swapchain clear, barriers and the copies.
     [Fact]
     public void UnhandledKinds_AreTheIssuesList()
     {
         Assert.Equal(
-            [CommandKind.Barrier, CommandKind.CopyBufferToBuffer, CommandKind.CopyBufferToTexture, CommandKind.CopyTextureToBuffer, CommandKind.CopyTextureToTexture, CommandKind.PushDebugGroup, CommandKind.PopDebugGroup, CommandKind.ClearSwapchainImage],
+            [CommandKind.Barrier, CommandKind.CopyBufferToBuffer, CommandKind.CopyBufferToTexture, CommandKind.CopyTextureToBuffer, CommandKind.CopyTextureToTexture, CommandKind.ClearSwapchainImage],
             UnhandledKinds.Select(row => row.Data));
         Assert.Equal(22, Enum.GetValues<CommandKind>().Length);
     }
@@ -251,7 +252,7 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
     }
 
     // The documented allocation-free failures, and successes over every recorded kind, on the host with a seam that does
-    // nothing: each stream is recorded once to warm up, then 100 times in the measured window.
+    // nothing and labels on: each stream is recorded once to warm up, then 100 times in the measured window.
     [Fact]
     public void Record_SuccessAndFailures_DoNotAllocate()
     {
@@ -262,7 +263,8 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         ulong group = objects.AddBindGroup(0x3201, 0x3301);
         ulong buffer = objects.AddBuffer(0x3401);
         PushConstantsCommand push = new() { Stages = ShaderStages.Compute, Size = 4 };
-        const int Successes = 2;
+        DebugGroupCommand group1 = new() { Label = GraphicsInternals.AddLabel(objects.Objects, 1, "Frame ü") };
+        const int Successes = 3;
         byte[][] streams =
         [
             Stream(p => p.BeginPass([color], color).Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = pipeline }).Add(CommandKind.SetBindGroup, new SetBindGroupCommand { BindGroup = group })
@@ -270,6 +272,9 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
                 .AddDefault(CommandKind.SetViewport).AddDefault(CommandKind.SetScissor).AddDefault(CommandKind.Draw).AddDefault(CommandKind.DrawIndexed).EndPass()),
             Stream(p => p.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = compute, IsCompute = true }).AddDefault(CommandKind.BeginComputePass)
                 .Add(CommandKind.PushConstants, push, (ReadOnlySpan<byte>)[1, 2, 3, 4]).AddDefault(CommandKind.Dispatch).AddDefault(CommandKind.EndComputePass)),
+            Stream(p => p.Add(CommandKind.PushDebugGroup, group1).Add(CommandKind.BeginRenderPass, new BeginRenderPassCommand { ColorCount = 1, Label = group1.Label }, (ReadOnlySpan<AttachmentCommand>)[color])
+                .AddDefault(CommandKind.PushDebugGroup).AddDefault(CommandKind.PopDebugGroup).EndPass().Add(CommandKind.BeginComputePass, new BeginComputePassCommand { Label = group1.Label })
+                .AddDefault(CommandKind.EndComputePass).Add(CommandKind.PopDebugGroup, group1)),
             Stream(p => p.AddDefault(CommandKind.Dispatch)),
             Stream(p => p.Add(CommandKind.BeginRenderPass, new BeginRenderPassCommand { ColorCount = 2 }, (ReadOnlySpan<AttachmentCommand>)[color])),
             Stream(p => p.BeginPass([color with { View = 999 }])),
@@ -284,8 +289,12 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
             Stream(p => p.AddDefault(CommandKind.EndComputePass)),
             Stream(p => p.Add(CommandKind.PushConstants, push, (ReadOnlySpan<byte>)[1, 2, 3, 4])),
             Stream(p => p.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = compute, IsCompute = true }).Add(CommandKind.PushConstants, push, (ReadOnlySpan<byte>)[1, 2])),
+            Stream(p => p.AddDefault(CommandKind.PopDebugGroup)),
+            Stream(p => p.Add(CommandKind.PushDebugGroup, group1)),
+            Stream(p => p.AddDefault(CommandKind.BeginComputePass).Add(CommandKind.PushDebugGroup, group1).AddDefault(CommandKind.EndComputePass)),
+            Stream(p => p.BeginPass([color]).Add(CommandKind.PushDebugGroup, group1).EndPass()),
         ];
-        FrameRecorder recorder = new(new NullCommands());
+        FrameRecorder recorder = new(new NullCommands(), labels: true);
         RecorderContext context = objects.Context;
         int failures = 0;
         foreach (byte[] stream in streams)
@@ -379,6 +388,14 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         }
 
         public void Dispatch(VkCommandBuffer commands, int groupCountX, int groupCountY, int groupCountZ)
+        {
+        }
+
+        public void BeginLabel(VkCommandBuffer commands, VkDebugUtilsLabelEXT* label)
+        {
+        }
+
+        public void EndLabel(VkCommandBuffer commands)
         {
         }
     }
