@@ -667,14 +667,14 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// <para>
     /// A run of consecutive despawns is resolved once into scratch from the world's allocator, which keeps its capacity
     /// across playbacks: dead and duplicate targets are dropped (and counted as skipped), and the rows are removed
-    /// sorted by archetype, then chunk and row descending, so a removal rarely moves a row that is about to go. This
+    /// sorted by archetype, then chunk and row descending, so a removal never moves a row that is about to go. This
     /// changes only the rows the surviving entities end up in, the same way every time for a given buffer and world;
     /// the slots are freed in recording order. A pending target in a run throws after the despawns before it.
     /// </para>
     /// <para>
     /// Allocates no managed memory once the archetypes the commands need exist (creating one is setup work); makes an
     /// allocator call only when the world's storage grows, as its direct members do, or when a run of despawns is
-    /// longer than any before it.
+    /// longer than any before it. The first run of despawns in a process also allocates the runtime's sort helper, once.
     /// </para>
     /// </remarks>
     public void Playback()

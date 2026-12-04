@@ -202,6 +202,42 @@ public sealed class DespawnRunTests
         tracking.ThrowIfLeaks();
     }
 
+    [Fact]
+    public void RowMovedFromALaterChunk_StampsOnlyTheChunkItFilled()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            // Two chunks, chunk 1 with three rows: removing a row of chunk 0 moves chunk 1's last row into it, and chunk
+            // 1 keeps two rows.
+            Entity probe = world.Spawn(new Payload(0), new Health(0));
+            Archetype archetype = ArchetypeOf(world, probe);
+            int capacity = archetype.Layout.Capacity;
+            var entities = new Entity[capacity + 3];
+            entities[0] = probe;
+            for (int i = 1; i < entities.Length; i++)
+            {
+                entities[i] = world.Spawn(new Payload(i), new Health(i));
+            }
+
+            uint spawned = world.ChangeTick;
+            world.AdvanceChangeTick();
+            using CommandBuffer buffer = new(world);
+            buffer.Despawn(entities[1]);
+
+            buffer.Playback();
+
+            Assert.Equal(1, buffer.DespawnRun.MovedRowCount);
+            Assert.Equal(2, archetype.Chunks.ChunkCount);
+            Assert.Equal(2, archetype.Chunks.GetCount(1));
+            Assert.Equal(entities[capacity + 2], EntityTestSupport.EntityAt(archetype, 0, 1));
+            Assert.All(archetype.Chunks.GetChanged(0).ToArray(), t => Assert.Equal(world.ChangeTick, t));
+            Assert.All(archetype.Chunks.GetChanged(1).ToArray(), t => Assert.Equal(spawned, t));
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

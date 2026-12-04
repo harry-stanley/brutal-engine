@@ -111,6 +111,7 @@ internal sealed unsafe class DespawnRun : IDisposable
     /// <summary>Removes the first <paramref name="count"/> gathered rows, sorted so the last rows go first.</summary>
     private void Remove(EcsWorld world, int count)
     {
+        // Sound: Apply wrote count <= _capacity targets at the start of the scratch, which holds _capacity of them.
         var targets = new Span<Target>(_targets, count);
         targets.Sort();
         EntityTable entities = world.Entities;
@@ -139,6 +140,7 @@ internal sealed unsafe class DespawnRun : IDisposable
         }
 
         int capacity = Math.Max(count, 2 * _capacity);
+        // Sound: the block holds capacity targets, aligned to 4 bytes, the alignment of Target's int fields.
         var targets = (Target*)_allocator.Allocate((nuint)capacity * (nuint)sizeof(Target), sizeof(int));
         Dispose();
         _targets = targets;
