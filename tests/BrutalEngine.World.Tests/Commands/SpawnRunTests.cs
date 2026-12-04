@@ -280,12 +280,14 @@ public sealed class SpawnRunTests
     }
 
     [Fact]
-    public void Run_StampsEveryChunkItFills()
+    public void Run_RestampsThePreExistingChunk_AndCountsEveryChunk()
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
         using (world)
         {
-            // An old row in chunk 0 at tick 1; the run fills the rest of chunk 0 and two more chunks at a later tick.
+            // An old row in chunk 0 at tick 1; the run fills the rest of chunk 0 and two new chunks at a later tick. Only
+            // the last chunk can have room, so chunk 0 is the only pre-existing chunk a run can reach; the new chunks get
+            // the tick from the chunk table, so the count of chunks the run stamped pins that each one was reached.
             Entity old = world.Spawn(new Payload(-1), new Health(-1));
             Archetype archetype = ArchetypeOf(world, old);
             int capacity = archetype.Layout.Capacity;
@@ -299,6 +301,7 @@ public sealed class SpawnRunTests
 
             uint tick = world.ChangeTick;
             Assert.Equal(3, archetype.Chunks.ChunkCount);
+            Assert.Equal(3, buffer.SpawnRun.ChunkCount);
             for (int chunk = 0; chunk < 3; chunk++)
             {
                 Assert.All(archetype.Chunks.GetChanged(chunk).ToArray(), t => Assert.Equal(tick, t));
@@ -307,6 +310,61 @@ public sealed class SpawnRunTests
         }
 
         tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void SecondPlayback_IntoTheSameChunk_StampsItAgain()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            using CommandBuffer buffer = new(world);
+            Entity first = buffer.Spawn(new Health(1));
+            buffer.Playback();
+            world.AdvanceChangeTick();
+            Entity second = buffer.Spawn(new Health(2));
+
+            // The second run starts in chunk 0, the chunk the previous playback's run ended in.
+            buffer.Playback();
+
+            Archetype archetype = ArchetypeOf(world, second);
+            Assert.Same(archetype, ArchetypeOf(world, first));
+            Assert.Equal(1, archetype.Chunks.ChunkCount);
+            AssertStamped(archetype, 0, world.ChangeTick);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void RunInAnotherArchetype_EndingAtTheSameChunkIndex_StampsItsOwnChunk()
+    {
+        (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
+        using (world)
+        {
+            Entity old = world.Spawn(new Position(0, 0));
+            world.AdvanceChangeTick();
+            world.AdvanceChangeTick();
+            using CommandBuffer buffer = new(world);
+
+            // Two runs in one playback, each in chunk 0 of its own archetype; the second chunk existed before.
+            _ = buffer.Spawn(new Health(1));
+            Entity position = buffer.Spawn(new Position(1, 1));
+            buffer.Playback();
+
+            Archetype archetype = ArchetypeOf(world, position);
+            Assert.Same(archetype, ArchetypeOf(world, old));
+            Assert.Equal(2, buffer.SpawnRun.RunCount);
+            AssertStamped(archetype, 0, world.ChangeTick);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    private static void AssertStamped(Archetype archetype, int chunk, uint tick)
+    {
+        Assert.All(archetype.Chunks.GetChanged(chunk).ToArray(), t => Assert.Equal(tick, t));
+        Assert.All(archetype.Chunks.GetAdded(chunk).ToArray(), t => Assert.Equal(tick, t));
     }
 
     /// <summary>The number of chunks rows <paramref name="start"/> to <paramref name="start"/> + <paramref name="rows"/> - 1 span.</summary>

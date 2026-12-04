@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.World.Commands;
+using BrutalEngine.World.Storage;
 using BrutalEngine.World.Tests.Entities;
 using BrutalEngine.World.Tests.Structural;
 using CsCheck;
@@ -10,7 +11,7 @@ namespace BrutalEngine.World.Tests.Commands;
 
 /// <summary>
 /// Batched playback gives the result that applying every record on its own gives: the same entities alive with the
-/// same components and values, and the same skipped count (docs/design/world.md, section 6, "Playback order"). Two
+/// same components and values in the same rows, the same chunk ticks, and the same skipped count (docs/design/world.md, section 6, "Playback order"). Two
 /// worlds record the same random command mixes; one buffer batches, the other is the reference with batching off.
 /// </summary>
 public sealed class BatchingProperties
@@ -219,8 +220,31 @@ public sealed class BatchingProperties
             {
                 Assert.True(EntityComponents.Same(payload, batched.Get<Payload>(entity)));
             }
+
+            // The same row: batching keeps record-by-record placement.
+            Assert.True(reference.Entities.TryGetLocation(entity, out EntityRecord expected));
+            Assert.True(batched.Entities.TryGetLocation(entity, out EntityRecord actual));
+            Assert.Equal((expected.Archetype, expected.Chunk, expected.Row), (actual.Archetype, actual.Chunk, actual.Row));
         }
 
+        AssertSameChunks(batched, reference);
         StructuralSupport.AssertDense(batched);
+    }
+
+    /// <summary>Every archetype has the same chunks in both worlds: row counts and Changed and Added ticks.</summary>
+    private static void AssertSameChunks(EcsWorld batched, EcsWorld reference)
+    {
+        for (int a = 0; a < reference.ArchetypeCount; a++)
+        {
+            ChunkTable expected = reference.Archetypes[a].Chunks;
+            ChunkTable actual = batched.Archetypes[a].Chunks;
+            Assert.Equal(expected.ChunkCount, actual.ChunkCount);
+            for (int chunk = 0; chunk < expected.ChunkCount; chunk++)
+            {
+                Assert.Equal(expected.GetCount(chunk), actual.GetCount(chunk));
+                Assert.Equal(expected.GetChanged(chunk).ToArray(), actual.GetChanged(chunk).ToArray());
+                Assert.Equal(expected.GetAdded(chunk).ToArray(), actual.GetAdded(chunk).ToArray());
+            }
+        }
     }
 }
