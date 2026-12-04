@@ -105,6 +105,28 @@ public sealed class DebugGroupRecorderTests(GpuResourceFixture fixture) : IClass
         Assert.Equal(new string('é', 127), Assert.IsType<RecordingCommands.BeginLabelCall>(native.Calls[0]).Name);
     }
 
+    // AC3: labels only for records that are recorded. With labels on, a labelled render pass that fails its checks (a
+    // color count its attachments don't match, a view that isn't live) is its error with no call at all: the begin label
+    // comes after the checks.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Labels_LabelledRenderPassFailingItsChecks_MakeNoCall(bool staleView)
+    {
+        FakeObjects objects = new();
+        DebugLabel label = GraphicsInternals.AddLabel(objects.Objects, 1, "Pass");
+        AttachmentCommand color = PassRecorderTests.Color(staleView ? 999 : objects.AddView(8, 8).Id);
+        using PlanBuilder plan = new();
+        plan.Add(CommandKind.BeginRenderPass, new BeginRenderPassCommand { ColorCount = staleView ? 1 : 2, Label = label }, (ReadOnlySpan<AttachmentCommand>)[color]).EndPass();
+        RecordingCommands native = new();
+
+        Result result = new FrameRecorder(native, true).Record(_commands, plan.Plan, objects.Context);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal((ErrorKind.Native, staleView ? PassRecorder.StaleAttachment : PassRecorder.MalformedPass), (result.Error.Kind, result.Error.Message));
+        Assert.Empty(native.Calls);
+    }
+
     // A label the handle table never interned is a front-end bug: on, the table throws before any call; off, labels
     // aren't read at all.
     [Theory]
