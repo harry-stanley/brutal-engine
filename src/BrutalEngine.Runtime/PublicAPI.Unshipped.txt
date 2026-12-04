@@ -145,6 +145,35 @@ BrutalEngine.Runtime.HostStep.Teardown = 160 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.UserData = 50 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.Window = 60 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.World = 95 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.ModuleFailurePolicy
+BrutalEngine.Runtime.ModuleFailurePolicy.Degradable = 1 -> BrutalEngine.Runtime.ModuleFailurePolicy
+BrutalEngine.Runtime.ModuleFailurePolicy.Fatal = 0 -> BrutalEngine.Runtime.ModuleFailurePolicy
+BrutalEngine.Runtime.ModuleInfo
+BrutalEngine.Runtime.ModuleInfo.<Clone>$() -> BrutalEngine.Runtime.ModuleInfo!
+BrutalEngine.Runtime.ModuleInfo.DependsOn.get -> System.Collections.Generic.IReadOnlyList<string!>!
+BrutalEngine.Runtime.ModuleInfo.DependsOn.init -> void
+BrutalEngine.Runtime.ModuleInfo.Equals(BrutalEngine.Runtime.ModuleInfo? other) -> bool
+BrutalEngine.Runtime.ModuleInfo.ModuleInfo() -> void
+BrutalEngine.Runtime.ModuleInfo.Name.get -> string!
+BrutalEngine.Runtime.ModuleInfo.Name.init -> void
+BrutalEngine.Runtime.ModuleInfo.OnStartFailure.get -> BrutalEngine.Runtime.ModuleFailurePolicy
+BrutalEngine.Runtime.ModuleInfo.OnStartFailure.init -> void
+BrutalEngine.Runtime.ModuleState
+BrutalEngine.Runtime.ModuleState.Degraded = 2 -> BrutalEngine.Runtime.ModuleState
+BrutalEngine.Runtime.ModuleState.Registered = 0 -> BrutalEngine.Runtime.ModuleState
+BrutalEngine.Runtime.ModuleState.Started = 1 -> BrutalEngine.Runtime.ModuleState
+BrutalEngine.Runtime.ModuleState.Stopped = 3 -> BrutalEngine.Runtime.ModuleState
+BrutalEngine.Runtime.ModuleStatus
+BrutalEngine.Runtime.ModuleStatus.Deconstruct(out string! Name, out BrutalEngine.Runtime.ModuleState State, out BrutalEngine.Core.EngineError? Error) -> void
+BrutalEngine.Runtime.ModuleStatus.Equals(BrutalEngine.Runtime.ModuleStatus other) -> bool
+BrutalEngine.Runtime.ModuleStatus.Error.get -> BrutalEngine.Core.EngineError?
+BrutalEngine.Runtime.ModuleStatus.Error.init -> void
+BrutalEngine.Runtime.ModuleStatus.ModuleStatus() -> void
+BrutalEngine.Runtime.ModuleStatus.ModuleStatus(string! Name, BrutalEngine.Runtime.ModuleState State, BrutalEngine.Core.EngineError? Error) -> void
+BrutalEngine.Runtime.ModuleStatus.Name.get -> string!
+BrutalEngine.Runtime.ModuleStatus.Name.init -> void
+BrutalEngine.Runtime.ModuleStatus.State.get -> BrutalEngine.Runtime.ModuleState
+BrutalEngine.Runtime.ModuleStatus.State.init -> void
 BrutalEngine.Runtime.RuntimeFeatures
 override BrutalEngine.Runtime.EngineOptions.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.EngineOptions.GetHashCode() -> int
@@ -164,6 +193,10 @@ override BrutalEngine.Runtime.HostFailure.ToString() -> string!
 override BrutalEngine.Runtime.HostRunResult.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.HostRunResult.GetHashCode() -> int
 override BrutalEngine.Runtime.HostRunResult.ToString() -> string!
+override BrutalEngine.Runtime.ModuleInfo.Equals(object? obj) -> bool
+override BrutalEngine.Runtime.ModuleInfo.GetHashCode() -> int
+override BrutalEngine.Runtime.ModuleInfo.ToString() -> string!
+override BrutalEngine.Runtime.ModuleStatus.GetHashCode() -> int
 static BrutalEngine.Runtime.EngineOptions.operator !=(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
 static BrutalEngine.Runtime.EngineOptions.operator ==(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
 static BrutalEngine.Runtime.FrameLoopOptions.operator !=(BrutalEngine.Runtime.FrameLoopOptions? left, BrutalEngine.Runtime.FrameLoopOptions? right) -> bool
@@ -178,7 +211,13 @@ static BrutalEngine.Runtime.HostFailure.operator !=(BrutalEngine.Runtime.HostFai
 static BrutalEngine.Runtime.HostFailure.operator ==(BrutalEngine.Runtime.HostFailure left, BrutalEngine.Runtime.HostFailure right) -> bool
 static BrutalEngine.Runtime.HostRunResult.operator !=(BrutalEngine.Runtime.HostRunResult? left, BrutalEngine.Runtime.HostRunResult? right) -> bool
 static BrutalEngine.Runtime.HostRunResult.operator ==(BrutalEngine.Runtime.HostRunResult? left, BrutalEngine.Runtime.HostRunResult? right) -> bool
+static BrutalEngine.Runtime.ModuleInfo.operator !=(BrutalEngine.Runtime.ModuleInfo? left, BrutalEngine.Runtime.ModuleInfo? right) -> bool
+static BrutalEngine.Runtime.ModuleInfo.operator ==(BrutalEngine.Runtime.ModuleInfo? left, BrutalEngine.Runtime.ModuleInfo? right) -> bool
+static BrutalEngine.Runtime.ModuleStatus.operator !=(BrutalEngine.Runtime.ModuleStatus left, BrutalEngine.Runtime.ModuleStatus right) -> bool
+static BrutalEngine.Runtime.ModuleStatus.operator ==(BrutalEngine.Runtime.ModuleStatus left, BrutalEngine.Runtime.ModuleStatus right) -> bool
 static BrutalEngine.Runtime.RuntimeFeatures.IsDevelopmentBuild.get -> bool
 ~override BrutalEngine.Runtime.FrameTiming.Equals(object obj) -> bool
 ~override BrutalEngine.Runtime.FrameTiming.ToString() -> string
 ~override BrutalEngine.Runtime.HostFailure.Equals(object obj) -> bool
+~override BrutalEngine.Runtime.ModuleStatus.Equals(object obj) -> bool
+~override BrutalEngine.Runtime.ModuleStatus.ToString() -> string
