@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Brutal;
 using Brutal.VulkanApi;
@@ -83,6 +84,18 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
         Inner?.DrawIndexed(commands, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
     }
 
+    public void PushConstants(VkCommandBuffer commands, VkPipelineLayout layout, VkShaderStageFlags stages, int offset, int size, byte* values)
+    {
+        Calls.Add(new PushConstantsCall(commands, layout, stages, offset, new ReadOnlySpan<byte>(values, size).ToArray()));
+        Inner?.PushConstants(commands, layout, stages, offset, size, values);
+    }
+
+    public void Dispatch(VkCommandBuffer commands, int groupCountX, int groupCountY, int groupCountZ)
+    {
+        Calls.Add(new DispatchCall(commands, groupCountX, groupCountY, groupCountZ));
+        Inner?.Dispatch(commands, groupCountX, groupCountY, groupCountZ);
+    }
+
     /// <summary>A <c>vkCmdBeginRendering</c>: the info (its pointers valid only during the call) and copies of what they pointed to.</summary>
     public sealed record Begin(VkCommandBuffer Commands, VkRenderingInfo Info, VkRenderingAttachmentInfo[] Colors, VkRenderingAttachmentInfo? Depth, bool NullColors, bool NullStencil);
 
@@ -104,4 +117,15 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
     public sealed record DrawCall(VkCommandBuffer Commands, int VertexCount, int InstanceCount, int FirstVertex, int FirstInstance);
 
     public sealed record DrawIndexedCall(VkCommandBuffer Commands, int IndexCount, int InstanceCount, int FirstIndex, int VertexOffset, int FirstInstance);
+
+    /// <summary>A <c>vkCmdPushConstants</c>, with a copy of the bytes it was given (as many as its size).</summary>
+    public sealed record PushConstantsCall(VkCommandBuffer Commands, VkPipelineLayout Layout, VkShaderStageFlags Stages, int Offset, byte[] Bytes)
+    {
+        public bool Equals(PushConstantsCall? other) =>
+            other is not null && (Commands, Layout, Stages, Offset).Equals((other.Commands, other.Layout, other.Stages, other.Offset)) && Bytes.AsSpan().SequenceEqual(other.Bytes);
+
+        public override int GetHashCode() => HashCode.Combine(Commands, Layout, Stages, Offset, Bytes.Length);
+    }
+
+    public sealed record DispatchCall(VkCommandBuffer Commands, int GroupCountX, int GroupCountY, int GroupCountZ);
 }
