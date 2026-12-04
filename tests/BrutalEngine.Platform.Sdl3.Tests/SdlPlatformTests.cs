@@ -447,6 +447,26 @@ public sealed unsafe class SdlPlatformTests
         Assert.Equal("display", thrown.ParamName);
     }
 
+    [Fact]
+    public void GetFullscreenModes_PixelFormatDuplicates_ListedOnce()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        List<DisplayId> asked = [];
+
+        // As SDL lists a mode once per pixel format: a, then a again in another format, b, a in a third format.
+        DisplayMode[] listed = [Mode('a'), Mode('a'), Mode('b'), Mode('a')];
+        using SdlPlatform platform = SdlPlatform.Create(Options(), null, SdlDisplays.Build, display =>
+        {
+            asked.Add(display);
+            return listed;
+        }).Value;
+
+        Result<IReadOnlyList<DisplayMode>> modes = platform.GetFullscreenModes(new DisplayId(7));
+
+        Assert.Equal([Mode('a'), Mode('b')], modes.Value);
+        Assert.Equal([new DisplayId(7)], asked);
+    }
+
     // SDL lists a mode once per pixel format; DisplayMode has no format, so those entries are equal values.
     [Theory]
     [InlineData("", "")]

@@ -38,6 +38,7 @@ public sealed class SdlPlatform : IPlatform
     private readonly WindowRegistry _windows = new();
     private readonly SdlEventPump _pump;
     private readonly Func<Result<IReadOnlyList<DisplayInfo>>> _displaySource;
+    private readonly Func<DisplayId, Result<IReadOnlyList<DisplayMode>>> _modeSource;
     private IReadOnlyList<DisplayInfo> _displays;
 
     // 1 once disposed. Written on the main thread; the immutable members read it from any thread.
@@ -48,7 +49,7 @@ public sealed class SdlPlatform : IPlatform
         PlatformOptions options,
         string baseDirectory,
         IReadOnlyList<DisplayInfo> displays,
-        Func<Result<IReadOnlyList<DisplayInfo>>> displaySource)
+        (Func<Result<IReadOnlyList<DisplayInfo>>> Displays, Func<DisplayId, Result<IReadOnlyList<DisplayMode>>> Modes) sources)
     {
         _session = session;
         _owner = ThreadAffinity.CurrentThread();
@@ -58,7 +59,7 @@ public sealed class SdlPlatform : IPlatform
         _paths = new SdlPaths(options);
         _pump = new SdlEventPump(options.EventCapacity, options.TextCapacityBytes, options.Clock, _windows);
         _displays = displays;
-        _displaySource = displaySource;
+        (_displaySource, _modeSource) = sources;
     }
 
     /// <inheritdoc/>
@@ -205,7 +206,7 @@ public sealed class SdlPlatform : IPlatform
             throw new ArgumentException("default(DisplayId) names no display: pass an id from Displays.", nameof(display));
         }
 
-        Result<IReadOnlyList<DisplayMode>> modes = SdlDisplays.GetFullscreenModes(display);
+        Result<IReadOnlyList<DisplayMode>> modes = _modeSource(display);
         return modes.TryGetValue(out IReadOnlyList<DisplayMode>? list) ? WithoutDuplicates(list) : modes;
     }
 
@@ -273,8 +274,9 @@ public sealed class SdlPlatform : IPlatform
     }
 
     /// <summary>
-    /// <see cref="Create(PlatformOptions, SdlPlatformOptions?)"/> with a display-list source, a test seam. A failure or
-    /// an exception after SDL video started (the source's included) stops SDL again, so no platform is left live.
+    /// <see cref="Create(PlatformOptions, SdlPlatformOptions?)"/> with display-list and mode-list sources, a test seam.
+    /// A failure or an exception after SDL video started (a source's included) stops SDL again, so no platform is left
+    /// live.
     /// </summary>
     /// <param name="options">The backend-neutral options.</param>
     /// <param name="sdlOptions">The SDL-specific options, or <see langword="null"/>.</param>
@@ -282,11 +284,16 @@ public sealed class SdlPlatform : IPlatform
     /// Lists the displays at creation and on the first <see cref="Displays"/> read after a display event:
     /// <see cref="SdlDisplays.Build"/>, or a test's fake.
     /// </param>
+    /// <param name="modeSource">
+    /// Lists a display's fullscreen modes for <see cref="GetFullscreenModes"/>, before de-duplication;
+    /// <see langword="null"/> for <see cref="SdlDisplays.GetFullscreenModes"/>.
+    /// </param>
     /// <returns>As the public overload; a failure the source returns, as it returned it.</returns>
     internal static Result<SdlPlatform> Create(
         PlatformOptions options,
         SdlPlatformOptions? sdlOptions,
-        Func<Result<IReadOnlyList<DisplayInfo>>> displaySource)
+        Func<Result<IReadOnlyList<DisplayInfo>>> displaySource,
+        Func<DisplayId, Result<IReadOnlyList<DisplayMode>>>? modeSource = null)
     {
         Result<SdlVideoSession> started = SdlVideoSession.Start(options, sdlOptions);
         if (!started.TryGetValue(out SdlVideoSession? session))
@@ -296,7 +303,7 @@ public sealed class SdlPlatform : IPlatform
 
         try
         {
-            Result<SdlPlatform> platform = Assemble(session, options, displaySource);
+            Result<SdlPlatform> platform = Assemble(session, options, (displaySource, modeSource ?? SdlDisplays.GetFullscreenModes));
             if (platform.IsFailure)
             {
                 session.Dispose();
@@ -333,7 +340,7 @@ public sealed class SdlPlatform : IPlatform
     private static Result<SdlPlatform> Assemble(
         SdlVideoSession session,
         PlatformOptions options,
-        Func<Result<IReadOnlyList<DisplayInfo>>> displaySource)
+        (Func<Result<IReadOnlyList<DisplayInfo>>> Displays, Func<DisplayId, Result<IReadOnlyList<DisplayMode>>> Modes) sources)
     {
         Result<string> baseDirectory = SdlPaths.ReadBaseDirectory();
         if (!baseDirectory.TryGetValue(out string? directory))
@@ -341,13 +348,13 @@ public sealed class SdlPlatform : IPlatform
             return baseDirectory.Error;
         }
 
-        Result<IReadOnlyList<DisplayInfo>> displays = displaySource();
+        Result<IReadOnlyList<DisplayInfo>> displays = sources.Displays();
         if (!displays.TryGetValue(out IReadOnlyList<DisplayInfo>? list))
         {
             return displays.Error;
         }
 
-        return new SdlPlatform(session, options, directory, list, displaySource);
+        return new SdlPlatform(session, options, directory, list, sources);
     }
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
