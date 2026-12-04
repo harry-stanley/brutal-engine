@@ -257,26 +257,60 @@ public sealed class SpawnBatchTests
         tracking.ThrowIfLeaks();
     }
 
-    [Fact]
-    public void ValueSpanOverlappingEntities_RecordsTheGivenValues()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void ValueSpanOverlappingEntities_RecordsTheGivenValues(int arity)
     {
         (TrackingAllocator tracking, EcsWorld world) = CommandTestSupport.NewTrackedWorld();
         using (world)
         {
             using CommandBuffer buffer = new(world);
 
-            // The values and the entities share one block: the entities must be written only after the values are read.
-            byte[] block = new byte[4 * 8];
-            Span<Position> positions = MemoryMarshal.Cast<byte, Position>(block.AsSpan());
-            Positions(4).CopyTo(positions);
+            // A data span read after the other columns shares its block with the entities: Position (8 bytes, as long as
+            // an entity) for arities 1, 2 and 4, Health for arity 3, whose last span is the tag Marker. The entities must
+            // be written only after every value span is read.
+            const int Count = 4;
+            byte[] block = new byte[Count * 8];
             Span<Entity> entities = MemoryMarshal.Cast<byte, Entity>(block.AsSpan());
+            Span<Position> positions = MemoryMarshal.Cast<byte, Position>(block.AsSpan());
+            Span<Health> healths = MemoryMarshal.Cast<byte, Health>(block.AsSpan())[..Count];
+            if (arity == 3)
+            {
+                Healths(Count).CopyTo(healths);
+            }
+            else
+            {
+                Positions(Count).CopyTo(positions);
+            }
 
-            buffer.SpawnBatch<Position>(positions, entities);
+            switch (arity)
+            {
+                case 1:
+                    buffer.SpawnBatch<Position>(positions, entities);
+                    break;
+                case 2:
+                    buffer.SpawnBatch<Health, Position>(Healths(Count), positions, entities);
+                    break;
+                case 3:
+                    buffer.SpawnBatch<Position, Health, Marker>(Positions(Count), healths, new Marker[Count], entities);
+                    break;
+                default:
+                    buffer.SpawnBatch<Health, Marker, Unused, Position>(Healths(Count), new Marker[Count], new Unused[Count], positions, entities);
+                    break;
+            }
+
             buffer.Playback();
 
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < Count; i++)
             {
                 Assert.True(EntityComponents.Same(new Position(i, -i), world.Get<Position>(entities[i])));
+                if (arity >= 2)
+                {
+                    Assert.Equal(1000 + i, world.Get<Health>(entities[i]).Value);
+                }
             }
         }
 
