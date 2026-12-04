@@ -389,13 +389,13 @@ public sealed class SplashLogo                       // immutable; thread-safe
 | Rule | Failure |
 |------|---------|
 | Input at most 64 MiB; the 8-byte signature first | `Unsupported` / `InvalidData` |
-| Chunks: each length at most 2³¹ - 1 and inside the input; every CRC-32 checked, ancillary chunks included; `IHDR` first (length 13, once), `IDAT` chunks contiguous with at least one, `IEND` last with length 0 and nothing after it | `InvalidData` |
+| Chunks: each length at most 2³¹ - 1 and inside the input; every CRC-32 checked, ancillary chunks included; each type four ASCII letters (`A`-`Z`, `a`-`z`); `IHDR` first (length 13, once), `IDAT` chunks contiguous with at least one, `IEND` last with length 0 and nothing after it | `InvalidData` |
 | `IHDR`: bit depth 8, colour type 2 (RGB) or 6 (RGBA), interlace 0 | others `Unsupported`; compression or filter method not 0, a zero size: `InvalidData` |
 | Width and height at most 8,192 each, and `width × height` at most 16,777,216 pixels (64 MiB of RGBA), computed with checked arithmetic **before** any pixel buffer is allocated | `Unsupported` |
 | The concatenated `IDAT` data is inflated into a buffer of exactly `height × (1 + width × bytesPerPixel)` bytes; the stream is then read to its end, which makes zlib verify the Adler-32 checksum, and any further output byte is an error. `IDAT` data left after the zlib stream's end is also an error, detected as the input stream's `Position` still short of its `Length`: on .NET 11, `ZLibStream` stops at the end of the zlib stream, while on net10.0 it consumes trailing bytes silently (scratch probe, review of this note). So this one check needs the retarget to .NET 11 (#68), which lands before R3c. A decompression bomb can therefore never produce more than that buffer | short, long or corrupt output: `InvalidData` (`ZLibStream`'s `InvalidDataException` is caught and mapped) |
 | Filter types 0-4 per row; any other filter byte | `InvalidData` |
 | Unknown critical chunks (upper-case first letter) other than `PLTE`, which is ignored for these colour types | `Unsupported` |
-| `tRNS` on colour type 2: pixels equal to its RGB value get alpha 0, the others 255 (`tRNS` on type 6 is invalid PNG: `InvalidData`). `gAMA`, `cHRM`, `iCCP`, `sRGB`, `sBIT` and other ancillary chunks are skipped: pixels are taken as sRGB-encoded, which is what `LogoCompositor` assumes | as stated |
+| `tRNS` on colour type 2: 6 bytes long, before the first `IDAT` and at most once (otherwise `InvalidData`); at bit depth 8 only the low byte of each 16-bit sample is used, as the PNG specification has decoders mask the unused bits; pixels equal to its RGB value get alpha 0, the others 255 (`tRNS` on type 6 is invalid PNG: `InvalidData`). `gAMA`, `cHRM`, `iCCP`, `sRGB`, `sBIT` and other ancillary chunks are skipped: pixels are taken as sRGB-encoded, which is what `LogoCompositor` assumes | as stated |
 
 The BRUTAL logo is 712x168, 8-bit RGBA, non-interlaced and `IDAT`-only, so it is well inside these rules.
 
