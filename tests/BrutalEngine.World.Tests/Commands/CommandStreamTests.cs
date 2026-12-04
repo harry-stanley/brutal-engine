@@ -182,7 +182,7 @@ public sealed unsafe class CommandStreamTests
     {
         Assert.Equal(sizeof(byte), Unsafe.SizeOf<CommandOp>());
         Assert.Equal(
-            [(CommandOp.Spawn, 1), (CommandOp.Despawn, 2), (CommandOp.Set, 3), (CommandOp.Remove, 4)],
+            [(CommandOp.Spawn, 1), (CommandOp.Despawn, 2), (CommandOp.Set, 3), (CommandOp.Remove, 4), (CommandOp.SpawnBatch, 5)],
             Array.ConvertAll(Enum.GetValues<CommandOp>(), op => (op, (int)op)));
     }
 

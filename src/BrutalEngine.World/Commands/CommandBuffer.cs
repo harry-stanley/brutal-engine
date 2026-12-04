@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using BrutalEngine.Core;
 using BrutalEngine.World.Storage;
 
@@ -94,7 +95,7 @@ public sealed unsafe class CommandBuffer : IDisposable
         }
     }
 
-    /// <summary>The number of commands recorded and not yet applied or discarded.</summary>
+    /// <summary>The number of commands recorded and not yet applied or discarded. A batch spawn counts as one.</summary>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
     /// <remarks>Allocates nothing.</remarks>
@@ -109,7 +110,8 @@ public sealed unsafe class CommandBuffer : IDisposable
 
     /// <summary>
     /// The bytes the recorded commands take in the stream: 16 per record, plus 8 per component, plus each component's
-    /// value padded to 8 bytes in a spawn or a set (a tag's value and a removal store none).
+    /// value padded to 8 bytes in a spawn or a set (a tag's value and a removal store none). A batch spawn's record is
+    /// laid out as <see cref="SpawnBatch{T1}"/> says.
     /// </summary>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
@@ -321,6 +323,212 @@ public sealed unsafe class CommandBuffer : IDisposable
         return entity;
     }
 
+    /// <summary>
+    /// Records the spawn of one entity per element of <paramref name="entities"/>, each with one component, and reserves
+    /// them: entity <c>i</c> gets <c>c1[i]</c>. The reserved entities are written to <paramref name="entities"/>.
+    /// </summary>
+    /// <typeparam name="T1">The component type. Registered with the world if it isn't yet.</typeparam>
+    /// <param name="c1">The values, one per entity, copied into the record now. Ignored for a tag, but its length counts.</param>
+    /// <param name="entities">
+    /// Receives the reserved entities, pending until the buffer places them; its length is the batch size. Untouched
+    /// when the call throws.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="c1"/>'s length isn't <paramref name="entities"/>'s, which is checked before anything else but the
+    /// thread and disposal checks; or <typeparamref name="T1"/> is new to the world and breaks a registration rule (see
+    /// <see cref="ComponentRegistry.Register{T}"/>). Nothing is recorded or reserved.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="T1"/> is new and can't be registered (a stable-id conflict, or the registry is full); or
+    /// fewer entity slots are left than the batch needs (see <see cref="WorldOptions.MaxEntities"/>); or the record
+    /// doesn't fit in the stream (2,147,483,640 bytes). The message names the cause. Nothing is recorded; when slots
+    /// run out part way, the entities reserved before that are released at once, with advanced generations.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The allocator can't provide a grown stream or entity table. Nothing is recorded, and reservations made before
+    /// the failure are released as for running out of slots.
+    /// </exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
+    /// <remarks>
+    /// <para>
+    /// One record holds the whole batch: the entities, then each component's values contiguously, so playback copies
+    /// each column a chunk at a time. The record is 16 bytes, plus 8, plus 8 per entity, plus per component 8 and the
+    /// values padded to 8 bytes (none for a tag). It counts as one command in <see cref="CommandCount"/>. An empty batch
+    /// records and registers nothing. <paramref name="entities"/> is written last, after every value span has been read,
+    /// so a value span that overlaps it is recorded as given.
+    /// </para>
+    /// <para>
+    /// The slots are taken in order as by <see cref="Spawn()"/>. Allocates no managed memory once the type is
+    /// registered; makes an allocator call only when the stream or the entity table grows.
+    /// </para>
+    /// </remarks>
+    public void SpawnBatch<T1>(ReadOnlySpan<T1> c1, Span<Entity> entities)
+        where T1 : unmanaged, IComponent
+    {
+        ThrowIfUnusable("CommandBuffer.SpawnBatch");
+        ThrowIfLengthDiffers(c1.Length, entities, nameof(c1));
+        if (entities.IsEmpty)
+        {
+            return;
+        }
+
+        ComponentId id1 = _world.Components.Register<T1>();
+        long payload = BatchBytes(entities.Length) + ColumnBytes<T1>(entities.Length);
+        byte* column = BeginBatch(1, payload, entities, out Entity* reserved);
+        _ = WriteColumn(column, id1, c1);
+        EndBatch((int)payload, reserved, entities);
+    }
+
+    /// <summary>
+    /// Records the spawn of one entity per element of <paramref name="entities"/>, each with two components, and
+    /// reserves them: entity <c>i</c> gets <c>c1[i]</c> and <c>c2[i]</c>.
+    /// </summary>
+    /// <typeparam name="T1">The first component type. Registered with the world if it isn't yet.</typeparam>
+    /// <typeparam name="T2">The second component type, not <typeparamref name="T1"/>. Registered if it isn't yet.</typeparam>
+    /// <param name="c1">The first component's values, one per entity, copied now.</param>
+    /// <param name="c2">The second component's values, one per entity, copied now.</param>
+    /// <param name="entities">Receives the reserved entities, as for <see cref="SpawnBatch{T1}"/>.</param>
+    /// <exception cref="ArgumentException">
+    /// The same type is given twice, which is checked first after the thread and disposal checks; or a span's length
+    /// isn't <paramref name="entities"/>'s, checked next, in parameter order; or a type is new and breaks a registration
+    /// rule. Nothing is recorded or reserved.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="SpawnBatch{T1}"/>.</exception>
+    /// <exception cref="OutOfMemoryException">As for <see cref="SpawnBatch{T1}"/>.</exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
+    /// <remarks>Records and allocates as <see cref="SpawnBatch{T1}"/> does.</remarks>
+    public void SpawnBatch<T1, T2>(ReadOnlySpan<T1> c1, ReadOnlySpan<T2> c2, Span<Entity> entities)
+        where T1 : unmanaged, IComponent
+        where T2 : unmanaged, IComponent
+    {
+        ThrowIfUnusable("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfSameType<T1, T2>("CommandBuffer.SpawnBatch", nameof(c2));
+        ThrowIfLengthDiffers(c1.Length, entities, nameof(c1));
+        ThrowIfLengthDiffers(c2.Length, entities, nameof(c2));
+        if (entities.IsEmpty)
+        {
+            return;
+        }
+
+        ComponentRegistry components = _world.Components;
+        ComponentId id1 = components.Register<T1>();
+        ComponentId id2 = components.Register<T2>();
+        int n = entities.Length;
+        long payload = BatchBytes(n) + ColumnBytes<T1>(n) + ColumnBytes<T2>(n);
+        byte* column = BeginBatch(2, payload, entities, out Entity* reserved);
+        column = WriteColumn(column, id1, c1);
+        _ = WriteColumn(column, id2, c2);
+        EndBatch((int)payload, reserved, entities);
+    }
+
+    /// <summary>
+    /// Records the spawn of one entity per element of <paramref name="entities"/>, each with three components, and
+    /// reserves them: entity <c>i</c> gets the <c>i</c>-th value of each span.
+    /// </summary>
+    /// <typeparam name="T1">The first component type. Registered with the world if it isn't yet.</typeparam>
+    /// <typeparam name="T2">The second component type. Registered if it isn't yet.</typeparam>
+    /// <typeparam name="T3">The third component type. Registered if it isn't yet. The three types are distinct.</typeparam>
+    /// <param name="c1">The first component's values, one per entity, copied now.</param>
+    /// <param name="c2">The second component's values, one per entity, copied now.</param>
+    /// <param name="c3">The third component's values, one per entity, copied now.</param>
+    /// <param name="entities">Receives the reserved entities, as for <see cref="SpawnBatch{T1}"/>.</param>
+    /// <exception cref="ArgumentException">As for <see cref="SpawnBatch{T1, T2}"/>.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="SpawnBatch{T1}"/>.</exception>
+    /// <exception cref="OutOfMemoryException">As for <see cref="SpawnBatch{T1}"/>.</exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
+    /// <remarks>Records and allocates as <see cref="SpawnBatch{T1}"/> does.</remarks>
+    public void SpawnBatch<T1, T2, T3>(ReadOnlySpan<T1> c1, ReadOnlySpan<T2> c2, ReadOnlySpan<T3> c3, Span<Entity> entities)
+        where T1 : unmanaged, IComponent
+        where T2 : unmanaged, IComponent
+        where T3 : unmanaged, IComponent
+    {
+        ThrowIfUnusable("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfSameType<T1, T2>("CommandBuffer.SpawnBatch", nameof(c2));
+        EcsWorld.ThrowIfSameType<T1, T3>("CommandBuffer.SpawnBatch", nameof(c3));
+        EcsWorld.ThrowIfSameType<T2, T3>("CommandBuffer.SpawnBatch", nameof(c3));
+        ThrowIfLengthDiffers(c1.Length, entities, nameof(c1));
+        ThrowIfLengthDiffers(c2.Length, entities, nameof(c2));
+        ThrowIfLengthDiffers(c3.Length, entities, nameof(c3));
+        if (entities.IsEmpty)
+        {
+            return;
+        }
+
+        ComponentRegistry components = _world.Components;
+        ComponentId id1 = components.Register<T1>();
+        ComponentId id2 = components.Register<T2>();
+        ComponentId id3 = components.Register<T3>();
+        int n = entities.Length;
+        long payload = BatchBytes(n) + ColumnBytes<T1>(n) + ColumnBytes<T2>(n) + ColumnBytes<T3>(n);
+        byte* column = BeginBatch(3, payload, entities, out Entity* reserved);
+        column = WriteColumn(column, id1, c1);
+        column = WriteColumn(column, id2, c2);
+        _ = WriteColumn(column, id3, c3);
+        EndBatch((int)payload, reserved, entities);
+    }
+
+    /// <summary>
+    /// Records the spawn of one entity per element of <paramref name="entities"/>, each with four components, and
+    /// reserves them: entity <c>i</c> gets the <c>i</c>-th value of each span.
+    /// </summary>
+    /// <typeparam name="T1">The first component type. Registered with the world if it isn't yet.</typeparam>
+    /// <typeparam name="T2">The second component type. Registered if it isn't yet.</typeparam>
+    /// <typeparam name="T3">The third component type. Registered if it isn't yet.</typeparam>
+    /// <typeparam name="T4">The fourth component type. Registered if it isn't yet. The four types are distinct.</typeparam>
+    /// <param name="c1">The first component's values, one per entity, copied now.</param>
+    /// <param name="c2">The second component's values, one per entity, copied now.</param>
+    /// <param name="c3">The third component's values, one per entity, copied now.</param>
+    /// <param name="c4">The fourth component's values, one per entity, copied now.</param>
+    /// <param name="entities">Receives the reserved entities, as for <see cref="SpawnBatch{T1}"/>.</param>
+    /// <exception cref="ArgumentException">As for <see cref="SpawnBatch{T1, T2}"/>.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="SpawnBatch{T1}"/>.</exception>
+    /// <exception cref="OutOfMemoryException">As for <see cref="SpawnBatch{T1}"/>.</exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
+    /// <remarks>
+    /// Records and allocates as <see cref="SpawnBatch{T1}"/> does. For more components, record sets after the batch.
+    /// </remarks>
+    public void SpawnBatch<T1, T2, T3, T4>(
+        ReadOnlySpan<T1> c1, ReadOnlySpan<T2> c2, ReadOnlySpan<T3> c3, ReadOnlySpan<T4> c4, Span<Entity> entities)
+        where T1 : unmanaged, IComponent
+        where T2 : unmanaged, IComponent
+        where T3 : unmanaged, IComponent
+        where T4 : unmanaged, IComponent
+    {
+        ThrowIfUnusable("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfSameType<T1, T2>("CommandBuffer.SpawnBatch", nameof(c2));
+        EcsWorld.ThrowIfSameType<T1, T3>("CommandBuffer.SpawnBatch", nameof(c3));
+        EcsWorld.ThrowIfSameType<T2, T3>("CommandBuffer.SpawnBatch", nameof(c3));
+        EcsWorld.ThrowIfSameType<T1, T4>("CommandBuffer.SpawnBatch", nameof(c4));
+        EcsWorld.ThrowIfSameType<T2, T4>("CommandBuffer.SpawnBatch", nameof(c4));
+        EcsWorld.ThrowIfSameType<T3, T4>("CommandBuffer.SpawnBatch", nameof(c4));
+        ThrowIfLengthDiffers(c1.Length, entities, nameof(c1));
+        ThrowIfLengthDiffers(c2.Length, entities, nameof(c2));
+        ThrowIfLengthDiffers(c3.Length, entities, nameof(c3));
+        ThrowIfLengthDiffers(c4.Length, entities, nameof(c4));
+        if (entities.IsEmpty)
+        {
+            return;
+        }
+
+        ComponentRegistry components = _world.Components;
+        ComponentId id1 = components.Register<T1>();
+        ComponentId id2 = components.Register<T2>();
+        ComponentId id3 = components.Register<T3>();
+        ComponentId id4 = components.Register<T4>();
+        int n = entities.Length;
+        long payload = BatchBytes(n) + ColumnBytes<T1>(n) + ColumnBytes<T2>(n) + ColumnBytes<T3>(n) + ColumnBytes<T4>(n);
+        byte* column = BeginBatch(4, payload, entities, out Entity* reserved);
+        column = WriteColumn(column, id1, c1);
+        column = WriteColumn(column, id2, c2);
+        column = WriteColumn(column, id3, c3);
+        _ = WriteColumn(column, id4, c4);
+        EndBatch((int)payload, reserved, entities);
+    }
+
     /// <summary>Records the despawn of <paramref name="entity"/>.</summary>
     /// <param name="entity">
     /// Any entity but <see cref="Entity.Null"/>: one that is alive, or reserved by this or another buffer. It is checked
@@ -430,8 +638,9 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// The world's <see cref="EcsWorld.ChangeTick"/> advances by one first, every time, so the commands are stamped
     /// with a tick no system or query has run at: change filters see what playback did, as for direct changes made
     /// after them. Spawns are placed in the archetypes of their components, created here if they don't exist yet, and
-    /// stamp as <see cref="EcsWorld.Spawn{T1}(in T1)"/> does; despawns, sets and removes act and stamp as the world's
-    /// own members do, with each target's liveness checked once.
+    /// stamp as <see cref="EcsWorld.Spawn{T1}(in T1)"/> does; a batch spawn places its entities in order, as that many
+    /// spawns would. Despawns, sets and removes act and stamp as the world's own members do, with each target's
+    /// liveness checked once.
     /// </para>
     /// <para>
     /// Allocates no managed memory once the archetypes the commands need exist (creating one is setup work); makes an
@@ -517,6 +726,14 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T : unmanaged, IComponent =>
         CommandComponent.Size + CommandRecord.Align(T.Info.IsTag ? 0 : sizeof(T));
 
+    // The payload bytes of a batch's count and entities.
+    private static long BatchBytes(int count) => CommandRecord.BatchHeaderSize + ((long)count * sizeof(Entity));
+
+    // The payload bytes of a batch's column: the entry, then count values (none for a tag) padded to 8 bytes.
+    private static long ColumnBytes<T>(int count)
+        where T : unmanaged, IComponent =>
+        CommandComponent.Size + CommandRecord.Align((long)count * (T.Info.IsTag ? 0 : sizeof(T)));
+
     /// <summary>
     /// Writes a component entry and a copy of <paramref name="value"/> at <paramref name="entry"/>, zeroing the
     /// padding, and returns the address after it.
@@ -540,6 +757,40 @@ public sealed unsafe class CommandBuffer : IDisposable
         return bytes + padded;
     }
 
+    /// <summary>
+    /// Writes a batch column's entry and a copy of <paramref name="values"/> at <paramref name="entry"/>, zeroing the
+    /// padding, and returns the address after it.
+    /// </summary>
+    private static byte* WriteColumn<T>(byte* entry, ComponentId id, ReadOnlySpan<T> values)
+        where T : unmanaged, IComponent
+    {
+        int size = T.Info.IsTag ? 0 : sizeof(T);
+        int bytes = values.Length * size;
+        int padded = CommandRecord.Align(bytes);
+
+        // Sound: the caller reserved ColumnBytes<T>(values.Length) bytes here, which is CommandComponent.Size + padded,
+        // and checked that the whole record fits in an int, so bytes doesn't overflow.
+        *(CommandComponent*)entry = new CommandComponent { Id = id.Index, ValueBytes = size };
+        byte* column = entry + CommandComponent.Size;
+        if (size > 0)
+        {
+            MemoryMarshal.AsBytes(values).CopyTo(new Span<byte>(column, bytes));
+        }
+
+        new Span<byte>(column + bytes, padded - bytes).Clear();
+        return column + padded;
+    }
+
+    private static void ThrowIfLengthDiffers(int length, ReadOnlySpan<Entity> entities, string paramName)
+    {
+        if (length != entities.Length)
+        {
+            throw new ArgumentException(
+                $"CommandBuffer.SpawnBatch was given {length} values in {paramName} for {entities.Length} entities; every span must have one value per entity.",
+                paramName);
+        }
+    }
+
     private static void ThrowIfNull(Entity entity)
     {
         if (entity.IsNull)
@@ -558,6 +809,61 @@ public sealed unsafe class CommandBuffer : IDisposable
         _ = _stream.Reserve(CommandRecord.Size + payloadBytes);
         entity = _world.Entities.Reserve();
         return BeginRecord(CommandOp.Spawn, componentCount, payloadBytes, entity);
+    }
+
+    /// <summary>
+    /// Makes room for a batch record, reserves its entities, and writes its fixed part, count and entities; returns the
+    /// address of the first column, and the record's entities in <paramref name="reserved"/>. Nothing is committed: when
+    /// it throws, the entities it reserved are released. <paramref name="entities"/> isn't written here.
+    /// </summary>
+    private byte* BeginBatch(int componentCount, long payloadBytes, ReadOnlySpan<Entity> entities, out Entity* reserved)
+    {
+        if (payloadBytes > CommandStream.MaxBytes - CommandRecord.Size)
+        {
+            throw new InvalidOperationException(
+                $"The command buffer is full: a batch of {entities.Length} entities needs {payloadBytes + CommandRecord.Size} bytes, more than a buffer holds, {CommandStream.MaxBytes} bytes. Record it in smaller batches.");
+        }
+
+        byte* payload = BeginRecord(CommandOp.SpawnBatch, componentCount, (int)payloadBytes, Entity.Null);
+
+        // Sound: BeginRecord reserved payloadBytes here, which starts with the count, its padding and the entities.
+        *(int*)payload = entities.Length;
+        *(int*)(payload + sizeof(int)) = 0;
+        reserved = (Entity*)(payload + CommandRecord.BatchHeaderSize);
+        EntityTable table = _world.Entities;
+        int taken = 0;
+        try
+        {
+            for (; taken < entities.Length; taken++)
+            {
+                reserved[taken] = table.Reserve();
+            }
+        }
+        catch
+        {
+            // Nothing is committed, so the slots taken so far would never be released: release them now.
+            for (int i = 0; i < taken; i++)
+            {
+                table.CancelPending(reserved[i]);
+            }
+
+            throw;
+        }
+
+        return payload + BatchBytes(entities.Length);
+    }
+
+    /// <summary>
+    /// Commits a batch record whose payload is <paramref name="payloadBytes"/> long and counts it, then copies its
+    /// entities to <paramref name="entities"/>: last, after every value span has been read, so a value span that
+    /// overlaps <paramref name="entities"/> is recorded as the caller gave it.
+    /// </summary>
+    private void EndBatch(int payloadBytes, Entity* reserved, Span<Entity> entities)
+    {
+        EndRecord(payloadBytes);
+
+        // Sound: reserved points at the committed record's entities, entities.Length of them, in the stream's block.
+        new ReadOnlySpan<Entity>(reserved, entities.Length).CopyTo(entities);
     }
 
     /// <summary>Makes room for a record and writes its fixed part; returns the payload's address. Nothing is committed.</summary>
@@ -596,10 +902,18 @@ public sealed unsafe class CommandBuffer : IDisposable
             // Sound: offset is the start of a committed record: 0, or the previous record's start plus its length.
             var record = (CommandRecord*)_stream.At(offset);
 
-            // A spawn whose placement failed for lack of memory has had its entity released already.
-            if (record->Op == CommandOp.Spawn && entities.IsPending(record->Target))
+            if (record->Op == CommandOp.Spawn)
             {
-                entities.CancelPending(record->Target);
+                Release(entities, record->Target);
+            }
+            else if (record->Op == CommandOp.SpawnBatch)
+            {
+                // Sound: a batch payload starts with its entity count, its padding, and then that many entities.
+                byte* payload = (byte*)(record + 1);
+                foreach (Entity entity in new ReadOnlySpan<Entity>(payload + CommandRecord.BatchHeaderSize, *(int*)payload))
+                {
+                    Release(entities, entity);
+                }
             }
 
             offset += CommandRecord.Size + record->PayloadBytes;
@@ -607,6 +921,16 @@ public sealed unsafe class CommandBuffer : IDisposable
 
         _stream.Reset();
         _commandCount = 0;
+    }
+
+    // Releases a reservation not played back. A spawn whose placement failed for lack of memory, and the entities a
+    // batch placed before it failed, aren't pending any more.
+    private static void Release(EntityTable entities, Entity entity)
+    {
+        if (entities.IsPending(entity))
+        {
+            entities.CancelPending(entity);
+        }
     }
 
     private void ThrowIfUnusable(string apiName)

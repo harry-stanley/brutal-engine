@@ -21,6 +21,7 @@ internal static class CommandTestSupport
     {
         CommandMember.Constructor => "CommandBuffer.CommandBuffer",
         CommandMember.Spawn0 or CommandMember.Spawn1 or CommandMember.Spawn2 or CommandMember.Spawn3 or CommandMember.Spawn4 => "CommandBuffer.Spawn",
+        CommandMember.SpawnBatch1 or CommandMember.SpawnBatch2 or CommandMember.SpawnBatch3 or CommandMember.SpawnBatch4 => "CommandBuffer.SpawnBatch",
         _ => "CommandBuffer." + member,
     };
 
@@ -57,6 +58,13 @@ internal static class CommandTestSupport
                 return buffer.Spawn(new Position(1, 2), new Health(3), default(Marker));
             case CommandMember.Spawn4:
                 return buffer.Spawn(new Position(1, 2), new Health(3), default(Marker), new Payload(4));
+            case CommandMember.SpawnBatch1:
+            case CommandMember.SpawnBatch2:
+            case CommandMember.SpawnBatch3:
+            case CommandMember.SpawnBatch4:
+                var batch = new Entity[1];
+                SpawnBatchTests.Batch(buffer, member - CommandMember.SpawnBatch1 + 1, 1, batch);
+                return batch[0];
             case CommandMember.Despawn:
                 buffer.Despawn(target);
                 break;

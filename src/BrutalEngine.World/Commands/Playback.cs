@@ -9,10 +9,10 @@ namespace BrutalEngine.World.Commands;
 /// </summary>
 /// <remarks>
 /// Each record's target is checked once. A spawn places its reserved entity in the archetype of its components,
-/// resolved now. Any other record skips a dead target (stale, retired, or out of the world's table) and reports it, and
-/// throws for a target that is still pending, which another buffer reserved and hasn't played back. The world's
-/// untyped entry points do the rest with the same steps as its typed members. Allocates no managed memory once the
-/// archetypes exist, except to throw.
+/// resolved now, and a batch places each of its entities so, in order. Any other record skips a dead target (stale,
+/// retired, or out of the world's table) and reports it, and throws for a target that is still pending, which another
+/// buffer reserved and hasn't played back. The world's untyped entry points do the rest with the same steps as its
+/// typed members. Allocates no managed memory once the archetypes exist, except to throw.
 /// </remarks>
 internal static unsafe class Playback
 {
@@ -36,6 +36,12 @@ internal static unsafe class Playback
         if (record->Op == CommandOp.Spawn)
         {
             Spawn(world, target, record->ComponentCount, payload);
+            return true;
+        }
+
+        if (record->Op == CommandOp.SpawnBatch)
+        {
+            SpawnBatch(world, record->ComponentCount, payload);
             return true;
         }
 
@@ -82,5 +88,38 @@ internal static unsafe class Playback
         }
 
         world.PlacePending(entity, ids[..componentCount], values[..componentCount]);
+    }
+
+    /// <summary>
+    /// Places a batch record's reserved entities one at a time, in entity order, as the same number of spawn records
+    /// would: the reference the batched playback of spawn runs must match.
+    /// </summary>
+    private static void SpawnBatch(EcsWorld world, int componentCount, byte* payload)
+    {
+        // Sound: a batch payload holds its count, its padding, that many entities, then componentCount columns, each an
+        // entry followed by count values of entry->ValueBytes bytes, padded to 8 bytes.
+        int count = *(int*)payload;
+        var entities = (Entity*)(payload + CommandRecord.BatchHeaderSize);
+        byte* column = (byte*)(entities + count);
+        Span<ComponentId> ids = stackalloc ComponentId[MaxSpawnComponents];
+        Span<nint> values = stackalloc nint[MaxSpawnComponents];
+        Span<int> sizes = stackalloc int[MaxSpawnComponents];
+        for (int i = 0; i < componentCount; i++)
+        {
+            var entry = (CommandComponent*)column;
+            ids[i] = new ComponentId(entry->Id);
+            sizes[i] = entry->ValueBytes;
+            values[i] = (nint)(entry + 1);
+            column = (byte*)(entry + 1) + CommandRecord.Align((long)count * entry->ValueBytes);
+        }
+
+        for (int e = 0; e < count; e++)
+        {
+            world.PlacePending(entities[e], ids[..componentCount], values[..componentCount]);
+            for (int i = 0; i < componentCount; i++)
+            {
+                values[i] += sizes[i];
+            }
+        }
     }
 }

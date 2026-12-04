@@ -29,6 +29,10 @@ BrutalEngine.World.Commands.CommandBuffer.Spawn<T1, T2, T3, T4>(in T1 c1, in T2 
 BrutalEngine.World.Commands.CommandBuffer.Spawn<T1, T2, T3>(in T1 c1, in T2 c2, in T3 c3) -> BrutalEngine.World.Entity
 BrutalEngine.World.Commands.CommandBuffer.Spawn<T1, T2>(in T1 c1, in T2 c2) -> BrutalEngine.World.Entity
 BrutalEngine.World.Commands.CommandBuffer.Spawn<T1>(in T1 c1) -> BrutalEngine.World.Entity
+BrutalEngine.World.Commands.CommandBuffer.SpawnBatch<T1, T2, T3, T4>(System.ReadOnlySpan<T1> c1, System.ReadOnlySpan<T2> c2, System.ReadOnlySpan<T3> c3, System.ReadOnlySpan<T4> c4, System.Span<BrutalEngine.World.Entity> entities) -> void
+BrutalEngine.World.Commands.CommandBuffer.SpawnBatch<T1, T2, T3>(System.ReadOnlySpan<T1> c1, System.ReadOnlySpan<T2> c2, System.ReadOnlySpan<T3> c3, System.Span<BrutalEngine.World.Entity> entities) -> void
+BrutalEngine.World.Commands.CommandBuffer.SpawnBatch<T1, T2>(System.ReadOnlySpan<T1> c1, System.ReadOnlySpan<T2> c2, System.Span<BrutalEngine.World.Entity> entities) -> void
+BrutalEngine.World.Commands.CommandBuffer.SpawnBatch<T1>(System.ReadOnlySpan<T1> c1, System.Span<BrutalEngine.World.Entity> entities) -> void
 BrutalEngine.World.Commands.CommandBuffer.World.get -> BrutalEngine.World.EcsWorld!
 BrutalEngine.World.ComponentId
 BrutalEngine.World.ComponentId.ComponentId() -> void
