@@ -187,7 +187,9 @@ public interface IWindow : IDisposable
     /// Success; <see cref="ErrorKind.NotFound"/> if the mode matches nothing (the display was unplugged, its modes changed,
     /// or the value was built by hand); or <see cref="ErrorKind.Native"/> if the OS refused.
     /// </returns>
-    /// <remarks>Main thread only.</remarks>
+    /// <remarks>
+    /// Main thread only. May allocate even when it succeeds: the SDL 3 backend re-reads the display's mode list.
+    /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="mode"/> has display <c>0</c>, as <c>default(DisplayMode)</c> does.</exception>
     /// <exception cref="ObjectDisposedException">The window has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
