@@ -13,6 +13,7 @@ public sealed class TestShadersTests
     [InlineData(TestShaders.Vertex)]
     [InlineData(TestShaders.Fragment)]
     [InlineData(TestShaders.Compute)]
+    [InlineData(TestShaders.Dispatch)]
     public void Embedded_EachModule_IsSpirV16(string name)
     {
         byte[] bytes = TestShaders.Load(name);

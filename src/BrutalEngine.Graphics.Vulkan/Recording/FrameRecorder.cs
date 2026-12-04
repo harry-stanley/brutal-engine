@@ -18,20 +18,23 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// The kinds recorded here are <see cref="CommandKind.BeginRenderPass"/>, <see cref="CommandKind.EndRenderPass"/>,
 /// <see cref="CommandKind.SetPipeline"/>, <see cref="CommandKind.SetBindGroup"/>, <see cref="CommandKind.SetVertexBuffer"/>,
 /// <see cref="CommandKind.SetIndexBuffer"/>, <see cref="CommandKind.SetViewport"/>, <see cref="CommandKind.SetScissor"/>,
-/// <see cref="CommandKind.Draw"/> and <see cref="CommandKind.DrawIndexed"/>. Every other kind stops the recording with the
+/// <see cref="CommandKind.Draw"/> and <see cref="CommandKind.DrawIndexed"/>, and through <see cref="ComputeRecorder"/>
+/// <see cref="CommandKind.BeginComputePass"/>, <see cref="CommandKind.EndComputePass"/>,
+/// <see cref="CommandKind.PushConstants"/> and <see cref="CommandKind.Dispatch"/>. Every other kind stops the recording with the
 /// <see cref="ErrorKind.Native"/> error <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently
-/// left out. The bound pipeline's layout and bind point last for the call: each call starts with none.
+/// left out. The bound pipeline's layout and bind point, and the open compute pass, last for the call: each call starts
+/// with none.
 /// </para>
 /// <para>
 /// A failure stops the recording at the failing record: the records before it are recorded, the failing one and every
 /// later one aren't, and the command buffer is left recording, for the caller to report the error and reset it. A
 /// malformed stream throws from <see cref="CommandReader.MoveNext"/>, as the reader documents. The recorder adds no checks
-/// beyond the ones <see cref="PassRecorder"/> and <see cref="DrawRecorder"/> name: values the front end encoded are
-/// recorded as given.
+/// beyond the ones <see cref="PassRecorder"/>, <see cref="DrawRecorder"/> and <see cref="ComputeRecorder"/> name: values
+/// the front end encoded are recorded as given.
 /// </para>
 /// <para>
 /// Not thread-safe: the device's owner thread uses it. <see cref="Record"/> allocates no managed memory, on success and on
-/// failure.
+/// failure, except to throw.
 /// </para>
 /// </remarks>
 internal sealed class FrameRecorder
@@ -64,17 +67,23 @@ internal sealed class FrameRecorder
     /// <exception cref="StaleHandleException">
     /// A pass's attachment view names a texture handle the front end's handle table has no entry for (a front-end bug).
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A push record's stages have a bit that isn't a <see cref="ShaderStages"/> member (a front-end bug).
+    /// </exception>
     public Result Record(VkCommandBuffer commands, in FramePlan plan, in RecorderContext context)
     {
         CommandReader reader = new(plan.Commands);
         DrawRecorder draws = new(_native, commands);
+        ComputeRecorder compute = new(_native, commands);
         while (reader.MoveNext())
         {
             Result recorded = reader.Kind switch
             {
                 CommandKind.BeginRenderPass => PassRecorder.Begin(_native, commands, reader.Payload<BeginRenderPassCommand>(), reader.Trailing<AttachmentCommand>(), context),
                 CommandKind.EndRenderPass => PassRecorder.End(_native, commands),
-                CommandKind.SetPipeline => draws.SetPipeline(reader.Payload<SetPipelineCommand>(), context),
+                CommandKind.BeginComputePass => compute.BeginPass(),
+                CommandKind.EndComputePass => compute.EndPass(),
+                CommandKind.SetPipeline => SetPipeline(ref draws, ref compute, reader.Payload<SetPipelineCommand>(), context),
                 CommandKind.SetBindGroup => draws.SetBindGroup(reader.Payload<SetBindGroupCommand>(), context),
                 CommandKind.SetVertexBuffer => draws.SetVertexBuffer(reader.Payload<SetVertexBufferCommand>(), context),
                 CommandKind.SetIndexBuffer => draws.SetIndexBuffer(reader.Payload<SetIndexBufferCommand>(), context),
@@ -82,6 +91,8 @@ internal sealed class FrameRecorder
                 CommandKind.SetScissor => draws.SetScissor(reader.Payload<SetScissorCommand>()),
                 CommandKind.Draw => draws.Draw(reader.Payload<DrawCommand>()),
                 CommandKind.DrawIndexed => draws.DrawIndexed(reader.Payload<DrawIndexedCommand>()),
+                CommandKind.PushConstants => compute.PushConstants(reader.Payload<PushConstantsCommand>(), reader.Trailing<byte>()),
+                CommandKind.Dispatch => compute.Dispatch(reader.Payload<DispatchCommand>()),
                 _ => new EngineError(ErrorKind.Native, UnhandledKind),
             };
             if (recorded.IsFailure)
@@ -91,6 +102,19 @@ internal sealed class FrameRecorder
         }
 
         return Result.Success;
+    }
+
+    // A pipeline record binds through the draw recorder, which keeps the state of binds and draws; the compute recorder
+    // then keeps the layout pushes use and whether a dispatch has a compute pipeline.
+    private static Result SetPipeline(ref DrawRecorder draws, ref ComputeRecorder compute, in SetPipelineCommand command, in RecorderContext context)
+    {
+        Result bound = draws.SetPipeline(command, context);
+        if (bound.IsSuccess)
+        {
+            compute.OnPipeline(command, context);
+        }
+
+        return bound;
     }
 
     /// <summary>Makes the native calls, so tests can observe them. Each takes the command buffer it records into.</summary>
@@ -159,6 +183,22 @@ internal sealed class FrameRecorder
         /// <param name="vertexOffset">The value added to each index.</param>
         /// <param name="firstInstance">The first instance.</param>
         public void DrawIndexed(VkCommandBuffer commands, int indexCount, int instanceCount, int firstIndex, int vertexOffset, int firstInstance);
+
+        /// <summary>Calls <c>vkCmdPushConstants</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        /// <param name="layout">The layout of the last pipeline bound.</param>
+        /// <param name="stages">The stages the bytes are for.</param>
+        /// <param name="offset">The byte offset in the push-constant block.</param>
+        /// <param name="size">The number of bytes; at least 1.</param>
+        /// <param name="values">The bytes, <paramref name="size"/> of them; valid during the call only.</param>
+        public void PushConstants(VkCommandBuffer commands, VkPipelineLayout layout, VkShaderStageFlags stages, int offset, int size, byte* values);
+
+        /// <summary>Calls <c>vkCmdDispatch</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        /// <param name="groupCountX">The workgroups along x.</param>
+        /// <param name="groupCountY">The workgroups along y.</param>
+        /// <param name="groupCountZ">The workgroups along z.</param>
+        public void Dispatch(VkCommandBuffer commands, int groupCountX, int groupCountY, int groupCountZ);
     }
 
     /// <summary>The real calls, through the device's raw function table (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs</c>).</summary>
@@ -167,7 +207,7 @@ internal sealed class FrameRecorder
     /// Sound: every member passes the caller's pointers straight to the driver, as the <see cref="INative"/> contract gives
     /// them: each points to one structure (with the arrays it points to) that the caller keeps valid for the whole call,
     /// and each count passed is 1 (no dynamic offsets, so that pointer is null), so the driver reads exactly one element of each. The commands copy what they read; no pointer is
-    /// kept after the call returns.
+    /// kept after the call returns. The push-constant bytes are the <c>size</c> bytes the caller keeps valid for the call.
     /// </remarks>
     internal sealed unsafe class NativeCommands(Device device) : INative
     {
@@ -203,5 +243,13 @@ internal sealed class FrameRecorder
         /// <inheritdoc/>
         public void DrawIndexed(VkCommandBuffer commands, int indexCount, int instanceCount, int firstIndex, int vertexOffset, int firstInstance) =>
             device.PInvoke.vkCmdDrawIndexed.Invoke(commands, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+
+        /// <inheritdoc/>
+        public void PushConstants(VkCommandBuffer commands, VkPipelineLayout layout, VkShaderStageFlags stages, int offset, int size, byte* values) =>
+            device.PInvoke.vkCmdPushConstants.Invoke(commands, layout, stages, offset, size, values);
+
+        /// <inheritdoc/>
+        public void Dispatch(VkCommandBuffer commands, int groupCountX, int groupCountY, int groupCountZ) =>
+            device.PInvoke.vkCmdDispatch.Invoke(commands, groupCountX, groupCountY, groupCountZ);
     }
 }

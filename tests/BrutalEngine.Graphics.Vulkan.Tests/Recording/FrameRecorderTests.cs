@@ -34,6 +34,7 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
     [
         CommandKind.BeginRenderPass, CommandKind.EndRenderPass, CommandKind.SetPipeline, CommandKind.SetBindGroup, CommandKind.SetVertexBuffer,
         CommandKind.SetIndexBuffer, CommandKind.SetViewport, CommandKind.SetScissor, CommandKind.Draw, CommandKind.DrawIndexed,
+        CommandKind.BeginComputePass, CommandKind.EndComputePass, CommandKind.PushConstants, CommandKind.Dispatch,
     ];
 
     /// <summary>Every kind but the ones this recorder records.</summary>
@@ -56,13 +57,12 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         Assert.Equal([typeof(RecordingCommands.Begin), typeof(RecordingCommands.Viewport), typeof(RecordingCommands.Scissor)], native.Calls.Select(c => c.GetType()));
     }
 
-    // The theory's table is the coordinator's list on the issue: the swapchain clear, the compute passes, barriers, the
-    // copies, push constants, dispatches and the debug groups.
+    // The theory's table is what later issues record: the swapchain clear, barriers, the copies and the debug groups.
     [Fact]
     public void UnhandledKinds_AreTheIssuesList()
     {
         Assert.Equal(
-            [CommandKind.Barrier, CommandKind.CopyBufferToBuffer, CommandKind.CopyBufferToTexture, CommandKind.CopyTextureToBuffer, CommandKind.CopyTextureToTexture, CommandKind.BeginComputePass, CommandKind.EndComputePass, CommandKind.PushConstants, CommandKind.Dispatch, CommandKind.PushDebugGroup, CommandKind.PopDebugGroup, CommandKind.ClearSwapchainImage],
+            [CommandKind.Barrier, CommandKind.CopyBufferToBuffer, CommandKind.CopyBufferToTexture, CommandKind.CopyTextureToBuffer, CommandKind.CopyTextureToTexture, CommandKind.PushDebugGroup, CommandKind.PopDebugGroup, CommandKind.ClearSwapchainImage],
             UnhandledKinds.Select(row => row.Data));
         Assert.Equal(22, Enum.GetValues<CommandKind>().Length);
     }
@@ -250,7 +250,7 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         });
     }
 
-    // The documented allocation-free failures, and a success over every recorded kind, on the host with a seam that does
+    // The documented allocation-free failures, and successes over every recorded kind, on the host with a seam that does
     // nothing: each stream is recorded once to warm up, then 100 times in the measured window.
     [Fact]
     public void Record_SuccessAndFailures_DoNotAllocate()
@@ -258,13 +258,18 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         FakeObjects objects = new();
         AttachmentCommand color = PassRecorderTests.Color(objects.AddView(8, 8).Id);
         ulong pipeline = objects.AddPipeline(false, 0x3001, 0x3101);
+        ulong compute = objects.AddPipeline(true, 0x3002, 0x3102);
         ulong group = objects.AddBindGroup(0x3201, 0x3301);
         ulong buffer = objects.AddBuffer(0x3401);
+        PushConstantsCommand push = new() { Stages = ShaderStages.Compute, Size = 4 };
+        const int Successes = 2;
         byte[][] streams =
         [
             Stream(p => p.BeginPass([color], color).Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = pipeline }).Add(CommandKind.SetBindGroup, new SetBindGroupCommand { BindGroup = group })
                 .Add(CommandKind.SetVertexBuffer, new SetVertexBufferCommand { Buffer = buffer }).Add(CommandKind.SetIndexBuffer, new SetIndexBufferCommand { Buffer = buffer })
                 .AddDefault(CommandKind.SetViewport).AddDefault(CommandKind.SetScissor).AddDefault(CommandKind.Draw).AddDefault(CommandKind.DrawIndexed).EndPass()),
+            Stream(p => p.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = compute, IsCompute = true }).AddDefault(CommandKind.BeginComputePass)
+                .Add(CommandKind.PushConstants, push, (ReadOnlySpan<byte>)[1, 2, 3, 4]).AddDefault(CommandKind.Dispatch).AddDefault(CommandKind.EndComputePass)),
             Stream(p => p.AddDefault(CommandKind.Dispatch)),
             Stream(p => p.Add(CommandKind.BeginRenderPass, new BeginRenderPassCommand { ColorCount = 2 }, (ReadOnlySpan<AttachmentCommand>)[color])),
             Stream(p => p.BeginPass([color with { View = 999 }])),
@@ -275,6 +280,10 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
             Stream(p => p.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = pipeline }).Add(CommandKind.SetBindGroup, new SetBindGroupCommand { BindGroup = 999 })),
             Stream(p => p.Add(CommandKind.SetVertexBuffer, new SetVertexBufferCommand { Buffer = 999 })),
             Stream(p => p.Add(CommandKind.SetIndexBuffer, new SetIndexBufferCommand { Buffer = 999 })),
+            Stream(p => p.AddDefault(CommandKind.BeginComputePass).AddDefault(CommandKind.Dispatch)),
+            Stream(p => p.AddDefault(CommandKind.EndComputePass)),
+            Stream(p => p.Add(CommandKind.PushConstants, push, (ReadOnlySpan<byte>)[1, 2, 3, 4])),
+            Stream(p => p.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = compute, IsCompute = true }).Add(CommandKind.PushConstants, push, (ReadOnlySpan<byte>)[1, 2])),
         ];
         FrameRecorder recorder = new(new NullCommands());
         RecorderContext context = objects.Context;
@@ -295,7 +304,7 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
 
         long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
         Assert.Equal(0, allocated);
-        Assert.Equal(101 * (streams.Length - 1), failures);
+        Assert.Equal(101 * (streams.Length - Successes), failures);
     }
 
     private static byte[] Stream(Func<PlanBuilder, PlanBuilder> build)
@@ -362,6 +371,14 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         }
 
         public void DrawIndexed(VkCommandBuffer commands, int indexCount, int instanceCount, int firstIndex, int vertexOffset, int firstInstance)
+        {
+        }
+
+        public void PushConstants(VkCommandBuffer commands, VkPipelineLayout layout, VkShaderStageFlags stages, int offset, int size, byte* values)
+        {
+        }
+
+        public void Dispatch(VkCommandBuffer commands, int groupCountX, int groupCountY, int groupCountZ)
         {
         }
     }

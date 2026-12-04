@@ -11,6 +11,10 @@
     {
       "source": "bindings.slang",
       "entries": [{ "name": "csMain", "stage": "compute" }]
+    },
+    {
+      "source": "dispatch.slang",
+      "entries": [{ "name": "csMain", "stage": "compute" }]
     }
   ]
 }

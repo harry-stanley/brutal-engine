@@ -18,7 +18,13 @@ internal static class TestShaders
     /// <summary>The compute entry point of bindings.slang, which reads every binding type in two sets.</summary>
     public const string Compute = "bindings.csMain.spv";
 
-    /// <summary>Gets every embedded module's name.</summary>
+    /// <summary>The compute entry point of dispatch.slang, which writes its push constants and its group ids.</summary>
+    public const string Dispatch = "dispatch.csMain.spv";
+
+    /// <summary>
+    /// Gets the names of the modules the shader module factory's tests create: every embedded module but
+    /// <see cref="Dispatch"/>, which the recorder's compute tests create.
+    /// </summary>
     public static string[] All => [Vertex, Fragment, Compute];
 
     /// <summary>Reads an embedded module's bytes into a new array.</summary>
