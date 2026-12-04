@@ -152,6 +152,25 @@ public sealed unsafe class ComputeRecorderTests(GpuResourceFixture fixture) : IC
 
     // In a compute pass, a dispatch before any compute pipeline (none at all, or only a graphics one) is the internal
     // error with no call: drivers crash on a dispatch with no compute pipeline bound.
+    // A graphics pipeline record before the compute one (a render pass, then a compute pass, in one frame): the later
+    // compute pipeline record still lets the dispatch through.
+    [Fact]
+    public void Dispatch_AfterGraphicsThenComputePipeline_Records()
+    {
+        FakeObjects objects = new();
+        using PlanBuilder plan = new();
+        plan.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = objects.AddPipeline(false, 0x3001, 0x3101) })
+            .Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = objects.AddPipeline(true, 0x3002, 0x3102), IsCompute = true })
+            .AddDefault(CommandKind.BeginComputePass).Add(CommandKind.Dispatch, new DispatchCommand { GroupCountX = 2, GroupCountY = 3, GroupCountZ = 4 }).AddDefault(CommandKind.EndComputePass);
+        RecordingCommands native = new();
+
+        Result result = new FrameRecorder(native).Record(_commands, plan.Plan, objects.Context);
+
+        Assert.True(result.IsSuccess, result.ToString());
+        Assert.Equal(new RecordingCommands.DispatchCall(_commands, 2, 3, 4), Assert.Single(native.Calls.OfType<RecordingCommands.DispatchCall>()));
+        Assert.Equal(3, native.Calls.Count);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -242,13 +261,14 @@ public sealed unsafe class ComputeRecorderTests(GpuResourceFixture fixture) : IC
     }
 
     // AC2: the shader copies the 20 push-constant bytes it sees: a 20-byte push, then a 12-byte push at offset 8 that
-    // ends on the last byte (0xA5). The block holds the first push's bytes 0 to 7 and the second push's 12 bytes, byte
+    // ends on the last byte (0x5A, where the first push had 0xA5, so only the second push's last byte reads back as
+    // 0x5A). The block holds the first push's bytes 0 to 7 and the second push's 12 bytes, byte
     // for byte, the last one included.
     [Fact]
     [Trait("Category", "Gpu")]
     public void PushConstants_ReachShaderExactly()
     {
-        byte[] second = [0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xBB, 0xA5];
+        byte[] second = [0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xBB, 0x5A];
         byte[] expected = [.. _bytes.AsSpan(0, 8), .. second];
         OnEveryGpu(gpu =>
         {
