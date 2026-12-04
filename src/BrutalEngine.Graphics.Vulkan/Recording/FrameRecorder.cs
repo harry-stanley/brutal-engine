@@ -20,17 +20,21 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <see cref="CommandKind.SetIndexBuffer"/>, <see cref="CommandKind.SetViewport"/>, <see cref="CommandKind.SetScissor"/>,
 /// <see cref="CommandKind.Draw"/> and <see cref="CommandKind.DrawIndexed"/>, and through <see cref="ComputeRecorder"/>
 /// <see cref="CommandKind.BeginComputePass"/>, <see cref="CommandKind.EndComputePass"/>,
-/// <see cref="CommandKind.PushConstants"/> and <see cref="CommandKind.Dispatch"/>. Every other kind stops the recording with the
+/// <see cref="CommandKind.PushConstants"/> and <see cref="CommandKind.Dispatch"/>, and through
+/// <see cref="DebugGroupRecorder"/> <see cref="CommandKind.PushDebugGroup"/> and <see cref="CommandKind.PopDebugGroup"/>,
+/// with the passes' labels. Every other kind stops the recording with the
 /// <see cref="ErrorKind.Native"/> error <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently
-/// left out. The bound pipeline's layout and bind point, and the open compute pass, last for the call: each call starts
-/// with none.
+/// left out. The bound pipeline's layout and bind point, the open compute pass and the open debug groups last for the
+/// call: each call starts with none. Labels are recorded when <see cref="Labels"/> is on: for a device, when it enabled
+/// <c>VK_EXT_debug_utils</c> (<see cref="LabelsEnabled"/>).
 /// </para>
 /// <para>
 /// A failure stops the recording at the failing record: the records before it are recorded, the failing one and every
-/// later one aren't, and the command buffer is left recording, for the caller to report the error and reset it. A
+/// later one aren't, and the command buffer is left recording, for the caller to report the error and reset it; a frame
+/// that ends with a debug group open fails after its last record (<see cref="DebugGroupRecorder.Finish"/>). A
 /// malformed stream throws from <see cref="CommandReader.MoveNext"/>, as the reader documents. The recorder adds no checks
-/// beyond the ones <see cref="PassRecorder"/>, <see cref="DrawRecorder"/> and <see cref="ComputeRecorder"/> name: values
-/// the front end encoded are recorded as given.
+/// beyond the ones <see cref="PassRecorder"/>, <see cref="DrawRecorder"/>, <see cref="ComputeRecorder"/> and
+/// <see cref="DebugGroupRecorder"/> name: values the front end encoded are recorded as given.
 /// </para>
 /// <para>
 /// Not thread-safe: the device's owner thread uses it. <see cref="Record"/> allocates no managed memory, on success and on
@@ -49,14 +53,34 @@ internal sealed class FrameRecorder
     /// <exception cref="ArgumentNullException"><paramref name="core"/> is <see langword="null"/>.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="core"/> is disposed.</exception>
     public FrameRecorder(VulkanDeviceCore core)
-        : this(new NativeCommands((core ?? throw new ArgumentNullException(nameof(core))).Device))
+        : this(new NativeCommands((core ?? throw new ArgumentNullException(nameof(core))).Device), LabelsEnabled(core))
     {
     }
 
     /// <summary>Creates a recorder over a given native seam, so tests can observe the calls.</summary>
     /// <param name="native">Makes the native calls.</param>
+    /// <param name="labels">Whether debug groups and pass labels are recorded as labels.</param>
     /// <exception cref="ArgumentNullException"><paramref name="native"/> is <see langword="null"/>.</exception>
-    internal FrameRecorder(INative native) => _native = native ?? throw new ArgumentNullException(nameof(native));
+    internal FrameRecorder(INative native, bool labels = false)
+    {
+        _native = native ?? throw new ArgumentNullException(nameof(native));
+        Labels = labels;
+    }
+
+    /// <summary>Gets whether debug groups and pass labels are recorded as labels (<see cref="DebugGroupRecorder"/>).</summary>
+    public bool Labels { get; }
+
+    /// <summary>Returns whether a device records labels.</summary>
+    /// <param name="core">The live device.</param>
+    /// <returns>Whether the device can name objects and its function table holds both label commands.</returns>
+    /// <exception cref="ObjectDisposedException"><paramref name="core"/> is disposed.</exception>
+    internal static unsafe bool LabelsEnabled(VulkanDeviceCore core)
+    {
+        // The table loads extension commands through vkGetDeviceProcAddr, which leaves them null when the extension isn't
+        // enabled; both are checked too, so a loader that left one null can never be called.
+        Device device = core.Device;
+        return core.Naming.Enabled && device.PInvoke.vkCmdBeginDebugUtilsLabelEXT.Invoke != null && device.PInvoke.vkCmdEndDebugUtilsLabelEXT.Invoke != null;
+    }
 
     /// <summary>Records a plan's command stream, as the remarks give it.</summary>
     /// <param name="commands">A command buffer of the device, recording.</param>
@@ -65,7 +89,8 @@ internal sealed class FrameRecorder
     /// <returns>Success once every record is recorded, or the first failure's error.</returns>
     /// <exception cref="InvalidOperationException">The stream is malformed (<see cref="CommandReader.MoveNext"/>).</exception>
     /// <exception cref="StaleHandleException">
-    /// A pass's attachment view names a texture handle the front end's handle table has no entry for (a front-end bug).
+    /// A pass's attachment view names a texture handle the front end's handle table has no entry for, or labels are on and
+    /// a group's or a pass's label was never interned (front-end bugs).
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// A push record's stages have a bit that isn't a <see cref="ShaderStages"/> member (a front-end bug).
@@ -75,14 +100,15 @@ internal sealed class FrameRecorder
         CommandReader reader = new(plan.Commands);
         DrawRecorder draws = new(_native, commands);
         ComputeRecorder compute = new(_native, commands);
+        DebugGroupRecorder groups = new(_native, commands, Labels);
         while (reader.MoveNext())
         {
             Result recorded = reader.Kind switch
             {
-                CommandKind.BeginRenderPass => PassRecorder.Begin(_native, commands, reader.Payload<BeginRenderPassCommand>(), reader.Trailing<AttachmentCommand>(), context),
-                CommandKind.EndRenderPass => PassRecorder.End(_native, commands),
-                CommandKind.BeginComputePass => compute.BeginPass(),
-                CommandKind.EndComputePass => compute.EndPass(),
+                CommandKind.BeginRenderPass => PassRecorder.Begin(_native, commands, reader.Payload<BeginRenderPassCommand>(), reader.Trailing<AttachmentCommand>(), context, ref groups),
+                CommandKind.EndRenderPass => PassRecorder.End(_native, commands, ref groups),
+                CommandKind.BeginComputePass => BeginComputePass(ref compute, ref groups, reader.Payload<BeginComputePassCommand>(), context),
+                CommandKind.EndComputePass => EndComputePass(ref compute, ref groups),
                 CommandKind.SetPipeline => SetPipeline(ref draws, ref compute, reader.Payload<SetPipelineCommand>(), context),
                 CommandKind.SetBindGroup => draws.SetBindGroup(reader.Payload<SetBindGroupCommand>(), context),
                 CommandKind.SetVertexBuffer => draws.SetVertexBuffer(reader.Payload<SetVertexBufferCommand>(), context),
@@ -93,6 +119,8 @@ internal sealed class FrameRecorder
                 CommandKind.DrawIndexed => draws.DrawIndexed(reader.Payload<DrawIndexedCommand>()),
                 CommandKind.PushConstants => compute.PushConstants(reader.Payload<PushConstantsCommand>(), reader.Trailing<byte>()),
                 CommandKind.Dispatch => compute.Dispatch(reader.Payload<DispatchCommand>()),
+                CommandKind.PushDebugGroup => groups.Push(reader.Payload<DebugGroupCommand>(), context),
+                CommandKind.PopDebugGroup => groups.Pop(),
                 _ => new EngineError(ErrorKind.Native, UnhandledKind),
             };
             if (recorded.IsFailure)
@@ -101,7 +129,30 @@ internal sealed class FrameRecorder
             }
         }
 
-        return Result.Success;
+        return groups.Finish();
+    }
+
+    private static Result BeginComputePass(ref ComputeRecorder compute, ref DebugGroupRecorder groups, in BeginComputePassCommand command, in RecorderContext context)
+    {
+        groups.BeginPass(command.Label, context);
+        return compute.BeginPass();
+    }
+
+    // Both checks come before the pass's end label.
+    private static Result EndComputePass(ref ComputeRecorder compute, ref DebugGroupRecorder groups)
+    {
+        Result ended = groups.CheckPassEnd();
+        if (ended.IsSuccess)
+        {
+            ended = compute.EndPass();
+        }
+
+        if (ended.IsSuccess)
+        {
+            groups.EndPass();
+        }
+
+        return ended;
     }
 
     // A pipeline record binds through the draw recorder, which keeps the state of binds and draws; the compute recorder
@@ -199,6 +250,15 @@ internal sealed class FrameRecorder
         /// <param name="groupCountY">The workgroups along y.</param>
         /// <param name="groupCountZ">The workgroups along z.</param>
         public void Dispatch(VkCommandBuffer commands, int groupCountX, int groupCountY, int groupCountZ);
+
+        /// <summary>Calls <c>vkCmdBeginDebugUtilsLabelEXT</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        /// <param name="label">The label, with its NUL-terminated name; valid during the call only.</param>
+        public void BeginLabel(VkCommandBuffer commands, VkDebugUtilsLabelEXT* label);
+
+        /// <summary>Calls <c>vkCmdEndDebugUtilsLabelEXT</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        public void EndLabel(VkCommandBuffer commands);
     }
 
     /// <summary>The real calls, through the device's raw function table (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs</c>).</summary>
@@ -251,5 +311,11 @@ internal sealed class FrameRecorder
         /// <inheritdoc/>
         public void Dispatch(VkCommandBuffer commands, int groupCountX, int groupCountY, int groupCountZ) =>
             device.PInvoke.vkCmdDispatch.Invoke(commands, groupCountX, groupCountY, groupCountZ);
+
+        /// <inheritdoc/>
+        public void BeginLabel(VkCommandBuffer commands, VkDebugUtilsLabelEXT* label) => device.PInvoke.vkCmdBeginDebugUtilsLabelEXT.Invoke(commands, label);
+
+        /// <inheritdoc/>
+        public void EndLabel(VkCommandBuffer commands) => device.PInvoke.vkCmdEndDebugUtilsLabelEXT.Invoke(commands);
     }
 }

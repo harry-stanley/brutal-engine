@@ -285,8 +285,8 @@ public sealed unsafe class ComputeRecorderTests(GpuResourceFixture fixture) : IC
         });
     }
 
-    // AC4: 1,000 frames of a compute pass with a push and a dispatch, through the real seam. The two warm-up frames are the
-    // measured frame once per slot (the JIT, the slots' first use).
+    // AC4: 1,000 frames of a labelled compute pass with a push and a dispatch, then a debug group, through the real seam
+    // with labels on. The two warm-up frames are the measured frame once per slot (the JIT, the slots' first use).
     [Fact]
     [Trait("Category", "Gpu")]
     public void Record_DoesNotAllocate()
@@ -294,8 +294,11 @@ public sealed unsafe class ComputeRecorderTests(GpuResourceFixture fixture) : IC
         OnEveryGpu(gpu =>
         {
             using ComputeScene scene = new(gpu);
-            using PlanBuilder plan = Pass(scene, plan => plan.Add(CommandKind.Dispatch, new DispatchCommand { GroupCountX = 3, GroupCountY = 2, GroupCountZ = 2 }));
+            DebugLabel label = GraphicsInternals.AddLabel(scene.Objects, 1, "Dispatch ü");
+            using PlanBuilder plan = Pass(scene, plan => plan.Add(CommandKind.Dispatch, new DispatchCommand { GroupCountX = 3, GroupCountY = 2, GroupCountZ = 2 }), label)
+                .Add(CommandKind.PushDebugGroup, new DebugGroupCommand { Label = label }).Add(CommandKind.PopDebugGroup, new DebugGroupCommand { Label = label });
             FrameRecorder recorder = new(gpu.Core);
+            Assert.True(recorder.Labels, gpu.Name);
             FramePlan frame = plan.Plan;
             RecorderContext context = scene.Context;
             bool ok = true;
@@ -325,12 +328,12 @@ public sealed unsafe class ComputeRecorderTests(GpuResourceFixture fixture) : IC
     }
 
     // The scene's pipeline and bind group, then a compute pass with the 20-byte push and the caller's records.
-    private static PlanBuilder Pass(ComputeScene scene, Func<PlanBuilder, PlanBuilder> records)
+    private static PlanBuilder Pass(ComputeScene scene, Func<PlanBuilder, PlanBuilder> records, DebugLabel label = default)
     {
         PlanBuilder plan = new();
         plan.Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = scene.Pipeline, IsCompute = true })
             .Add(CommandKind.SetBindGroup, new SetBindGroupCommand { Index = 0, BindGroup = scene.BindGroup })
-            .Add(CommandKind.BeginComputePass, new BeginComputePassCommand { TimestampQueryIndex = -1 })
+            .Add(CommandKind.BeginComputePass, new BeginComputePassCommand { Label = label, TimestampQueryIndex = -1 })
             .Add(CommandKind.PushConstants, new PushConstantsCommand { Stages = ShaderStages.Compute, Size = _bytes.Length }, (ReadOnlySpan<byte>)_bytes);
         return records(plan).Add(CommandKind.EndComputePass, new EndPassCommand { TimestampQueryIndex = -1 });
     }

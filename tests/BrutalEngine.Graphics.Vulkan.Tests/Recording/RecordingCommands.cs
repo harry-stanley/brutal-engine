@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using Brutal;
 using Brutal.VulkanApi;
+using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Recording;
+using Xunit;
 
 namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
 
@@ -96,6 +99,22 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
         Inner?.Dispatch(commands, groupCountX, groupCountY, groupCountZ);
     }
 
+    public void BeginLabel(VkCommandBuffer commands, VkDebugUtilsLabelEXT* label)
+    {
+        // The name must be NUL-terminated within the recorder's stack buffer.
+        ReadOnlySpan<byte> name = new(label->LabelName, DebugNames.BufferSize);
+        int length = name.IndexOf((byte)0);
+        Assert.InRange(length, 0, DebugNames.BufferSize - 1);
+        Calls.Add(new BeginLabelCall(commands, Encoding.UTF8.GetString(name[..length]), label->Next == null));
+        Inner?.BeginLabel(commands, label);
+    }
+
+    public void EndLabel(VkCommandBuffer commands)
+    {
+        Calls.Add(new EndLabelCall(commands));
+        Inner?.EndLabel(commands);
+    }
+
     /// <summary>A <c>vkCmdBeginRendering</c>: the info (its pointers valid only during the call) and copies of what they pointed to.</summary>
     public sealed record Begin(VkCommandBuffer Commands, VkRenderingInfo Info, VkRenderingAttachmentInfo[] Colors, VkRenderingAttachmentInfo? Depth, bool NullColors, bool NullStencil);
 
@@ -128,4 +147,9 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
     }
 
     public sealed record DispatchCall(VkCommandBuffer Commands, int GroupCountX, int GroupCountY, int GroupCountZ);
+
+    /// <summary>A <c>vkCmdBeginDebugUtilsLabelEXT</c>: the name read up to its NUL, and whether the chain was empty.</summary>
+    public sealed record BeginLabelCall(VkCommandBuffer Commands, string Name, bool NullNext);
+
+    public sealed record EndLabelCall(VkCommandBuffer Commands);
 }
