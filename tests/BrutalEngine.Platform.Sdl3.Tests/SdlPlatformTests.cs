@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using Brutal.SdlApi;
@@ -255,19 +256,21 @@ public sealed unsafe class SdlPlatformTests
         SdlPlatform platform = SdlPlatform.Create(Options(logger)).Value;
         IWindow closed = platform.CreateWindow(NoSurface with { Title = "Closed by its owner" }).Value;
         IWindow forgotten = platform.CreateWindow(NoSurface with { Title = "Created title" }).Value;
-        uint id = forgotten.Id.Value;
+        IWindow second = platform.CreateWindow(NoSurface with { Title = "Second forgotten window" }).Value;
         closed.Dispose();
 
         // The warning names the title the window has now, which SDL reports only before SDL_Quit.
         Assert.True(forgotten.SetTitle("Forgotten window").IsSuccess);
+        string[] expected = [$"Window 'Forgotten window' (id {forgotten.Id.Value})", $"Window 'Second forgotten window' (id {second.Id.Value})"];
         platform.Dispose();
 
         Assert.True(((SdlPlatformWindow)forgotten).IsDisposed);
+        Assert.True(((SdlPlatformWindow)second).IsDisposed);
         Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
-        (LogLevel level, string category, string message) = Assert.Single(Records(logger, sink));
-        Assert.Equal(LogLevel.Warning, level);
-        Assert.Equal("Platform", category);
-        Assert.Contains($"Window 'Forgotten window' (id {id})", message, StringComparison.Ordinal);
+        List<(LogLevel Level, string Category, string Message)> records = Records(logger, sink);
+        Assert.Equal(2, records.Count);
+        Assert.All(records, record => Assert.Equal((LogLevel.Warning, "Platform"), (record.Level, record.Category)));
+        Assert.All(expected, text => Assert.Single(records, record => record.Message.Contains(text, StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -285,6 +288,25 @@ public sealed unsafe class SdlPlatformTests
     }
 
     // The immutable members throw ObjectDisposedException on any thread, so their rows also call them from a worker.
+    [Fact]
+    public void CreateWindow_AfterOwnerDisposed_DropsDisposedWindow()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using SdlPlatform platform = SdlPlatform.Create(Options()).Value;
+        WeakReference disposed = CreateAndDisposeWindow(platform);
+
+        using IWindow next = platform.CreateWindow(NoSurface).Value;
+
+        // Bounded: a live reference fails the row instead of looping.
+        for (int i = 0; i < 10 && disposed.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.False(disposed.IsAlive);
+    }
+
     [Theory]
     [MemberData(nameof(MainThreadMembers))]
     [MemberData(nameof(ImmutableMembers))]
@@ -596,6 +618,15 @@ public sealed unsafe class SdlPlatformTests
         "Dispose" => DisposePlatform(platform),
         _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Unknown member."),
     };
+
+    // Not inlined, so no local of the caller keeps the window alive.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference CreateAndDisposeWindow(SdlPlatform platform)
+    {
+        IWindow window = platform.CreateWindow(NoSurface).Value;
+        window.Dispose();
+        return new WeakReference(window);
+    }
 
     private static bool DisposePlatform(SdlPlatform platform)
     {
