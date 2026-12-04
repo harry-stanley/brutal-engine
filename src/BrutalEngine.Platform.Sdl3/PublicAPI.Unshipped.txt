@@ -1,4 +1,23 @@
 #nullable enable
+BrutalEngine.Platform.Sdl3.SdlPlatform
+BrutalEngine.Platform.Sdl3.SdlPlatform.BackendName.get -> string!
+BrutalEngine.Platform.Sdl3.SdlPlatform.BaseDirectory.get -> string!
+BrutalEngine.Platform.Sdl3.SdlPlatform.Clock.get -> System.TimeProvider!
+BrutalEngine.Platform.Sdl3.SdlPlatform.CreateWindow(BrutalEngine.Platform.WindowOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.Platform.IWindow!>
+BrutalEngine.Platform.Sdl3.SdlPlatform.Displays.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.DisplayInfo!>!
+BrutalEngine.Platform.Sdl3.SdlPlatform.Dispose() -> void
+BrutalEngine.Platform.Sdl3.SdlPlatform.Events.get -> BrutalEngine.Platform.PlatformEventBatch
+BrutalEngine.Platform.Sdl3.SdlPlatform.GetClipboardText() -> BrutalEngine.Core.Result<string!>
+BrutalEngine.Platform.Sdl3.SdlPlatform.GetFullscreenModes(BrutalEngine.Platform.DisplayId display) -> BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.DisplayMode>!>
+BrutalEngine.Platform.Sdl3.SdlPlatform.GetUserDataDirectory() -> BrutalEngine.Core.Result<string!>
+BrutalEngine.Platform.Sdl3.SdlPlatform.Headless.get -> BrutalEngine.Platform.HeadlessMode
+BrutalEngine.Platform.Sdl3.SdlPlatform.PumpEvents() -> BrutalEngine.Platform.PlatformEventBatch
+BrutalEngine.Platform.Sdl3.SdlPlatform.SetClipboardText(string! text) -> BrutalEngine.Core.Result
+BrutalEngine.Platform.Sdl3.SdlPlatform.SetCursor(BrutalEngine.Platform.SystemCursor cursor) -> BrutalEngine.Core.Result
+BrutalEngine.Platform.Sdl3.SdlPlatform.SetCursorVisible(bool visible) -> BrutalEngine.Core.Result
+BrutalEngine.Platform.Sdl3.SdlPlatform.ShowMessageBox(BrutalEngine.Platform.MessageBoxRequest! request) -> BrutalEngine.Core.Result
+BrutalEngine.Platform.Sdl3.SdlPlatform.VideoDriver.get -> string!
+BrutalEngine.Platform.Sdl3.SdlPlatform.WaitForEvents(System.TimeSpan timeout) -> bool
 BrutalEngine.Platform.Sdl3.SdlPlatformOptions
 BrutalEngine.Platform.Sdl3.SdlPlatformOptions.<Clone>$() -> BrutalEngine.Platform.Sdl3.SdlPlatformOptions!
 BrutalEngine.Platform.Sdl3.SdlPlatformOptions.Equals(BrutalEngine.Platform.Sdl3.SdlPlatformOptions? other) -> bool
@@ -8,5 +27,7 @@ BrutalEngine.Platform.Sdl3.SdlPlatformOptions.VulkanLibraryPath.init -> void
 override BrutalEngine.Platform.Sdl3.SdlPlatformOptions.Equals(object? obj) -> bool
 override BrutalEngine.Platform.Sdl3.SdlPlatformOptions.GetHashCode() -> int
 override BrutalEngine.Platform.Sdl3.SdlPlatformOptions.ToString() -> string!
+static BrutalEngine.Platform.Sdl3.SdlPlatform.Create(BrutalEngine.Platform.PlatformOptions! options, BrutalEngine.Platform.Sdl3.SdlPlatformOptions? sdlOptions = null) -> BrutalEngine.Core.Result<BrutalEngine.Platform.Sdl3.SdlPlatform!>
+static BrutalEngine.Platform.Sdl3.SdlPlatform.TryShowFatalError(string! title, string! message) -> bool
 static BrutalEngine.Platform.Sdl3.SdlPlatformOptions.operator !=(BrutalEngine.Platform.Sdl3.SdlPlatformOptions? left, BrutalEngine.Platform.Sdl3.SdlPlatformOptions? right) -> bool
 static BrutalEngine.Platform.Sdl3.SdlPlatformOptions.operator ==(BrutalEngine.Platform.Sdl3.SdlPlatformOptions? left, BrutalEngine.Platform.Sdl3.SdlPlatformOptions? right) -> bool
