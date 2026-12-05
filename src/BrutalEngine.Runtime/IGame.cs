@@ -17,7 +17,7 @@ public interface IGame
 {
     /// <summary>
     /// Adds the game's modules with <see cref="ModuleRegistry.Add"/>, at the host's <see cref="HostStep.Modules"/> step,
-    /// after the host's own modules and before any module starts.
+    /// before any module starts.
     /// </summary>
     /// <param name="modules">The run's module registry, open for <see cref="ModuleRegistry.Add"/> during this call only.</param>
     public void ConfigureModules(ModuleRegistry modules);
