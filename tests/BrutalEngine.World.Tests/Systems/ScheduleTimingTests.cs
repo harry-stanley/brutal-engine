@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BrutalEngine.Core.Memory;
+using BrutalEngine.World.Tests.Entities;
 using Xunit;
 using static BrutalEngine.World.Tests.Systems.ScheduleOrderingTests;
 
@@ -40,6 +41,67 @@ public sealed class ScheduleTimingTests
                     new SystemTiming("Late", TimeSpan.FromMicroseconds(30)),
                 ],
                 timings);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Windows_CoverRunsAndSyncPlaybacks_NotImplicitPlaybacks()
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        ObservingClock clock = new();
+        using (EcsWorld world = NewWorld(tracking, clock))
+        {
+            clock.World = world;
+            Schedule schedule = new(world, ScheduleLabel.Update);
+            schedule.Add(new TestSystem(run: (in SystemContext c) => _ = c.Commands.Spawn()), Options("Spawner"));
+            schedule.Add(new TestSystem(b => b.Exclusive(), (in SystemContext c) => _ = c.Commands.Spawn()), Options("Exclusive", after: ["Spawner"]));
+            schedule.AddSyncPoint(Options("Sync", after: ["Exclusive"]));
+
+            schedule.Run(TimeSpan.Zero);
+
+            // The entity count at each clock read, a start and an end per entry: Exclusive's window opens after the
+            // implicit playback placed Spawner's entity; Sync's window straddles the playback placing Exclusive's.
+            Assert.Equal([0, 0, 1, 1, 1, 2], clock.EntityCounts);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void RunScheduleAndGetTimings_Steady_DoesNotAllocate()
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
+        {
+            Entity entity = world.Spawn(new Health(0));
+            Schedule schedule = world.Schedules[ScheduleLabel.Update];
+            schedule.Add(new TestSystem(b => b.Writes<Health>(), (in SystemContext c) => c.World.Write<Health>(entity).Value++), Options("Writer"));
+            schedule.Add(new TestSystem(run: (in SystemContext c) => c.Commands.Set(entity, new Health(1))), Options("Recorder", after: ["Writer"]));
+            schedule.AddSyncPoint(Options("Sync", after: ["Recorder"]));
+            schedule.Add(new TestSystem(b => b.Exclusive(), (in SystemContext c) => c.Commands.Set(entity, new Health(2))), Options("Exclusive", after: ["Sync"]));
+            var timings = new SystemTiming[4];
+            var delta = TimeSpan.FromMilliseconds(16);
+            for (int i = 0; i < 16; i++)
+            {
+                world.RunSchedule(ScheduleLabel.Update, delta);
+                _ = schedule.GetTimings(timings);
+            }
+
+            int copied = 0;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 1_000; i++)
+            {
+                world.RunSchedule(ScheduleLabel.Update, delta);
+                copied += schedule.GetTimings(timings);
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal(0, allocated);
+            Assert.Equal(4_000, copied);
+            Assert.Equal(2, world.Get<Health>(entity).Value);
         }
 
         tracking.ThrowIfLeaks();
@@ -162,7 +224,7 @@ public sealed class ScheduleTimingTests
         EcsWorld world = SystemTestSupport.NewWorld(tracking);
         Schedule schedule = new(world, ScheduleLabel.Update);
 
-        Exception? failure = Entities.EntityTestSupport.RunOnOtherThread(() => _ = schedule.GetTimings([]));
+        Exception? failure = EntityTestSupport.RunOnOtherThread(() => _ = schedule.GetTimings([]));
         world.Dispose();
         ObjectDisposedException disposed = Assert.Throws<ObjectDisposedException>(() => schedule.GetTimings([]));
 
@@ -191,6 +253,22 @@ public sealed class ScheduleTimingTests
                     _ = c.Commands.Spawn();
                 }
             });
+
+    /// <summary>A clock that records the world's entity count at every read, and ticks by one per read.</summary>
+    private sealed class ObservingClock : TimeProvider
+    {
+        private long _now;
+
+        public EcsWorld? World { get; set; }
+
+        public List<int> EntityCounts { get; } = [];
+
+        public override long GetTimestamp()
+        {
+            EntityCounts.Add(World!.EntityCount);
+            return ++_now;
+        }
+    }
 
     /// <summary>A clock that moves only when a test moves it, in microseconds.</summary>
     private sealed class ManualClock : TimeProvider

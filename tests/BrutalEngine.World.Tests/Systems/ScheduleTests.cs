@@ -142,6 +142,32 @@ public sealed class ScheduleTests
     }
 
     [Fact]
+    public void Build_BufferAllocationFails_SystemStaysUnconfigured()
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (EcsWorld world = SystemTestSupport.NewWorld(failing))
+        {
+            Schedule schedule = new(world, ScheduleLabel.Update);
+            TestSystem system = new();
+            schedule.Add(system, Options("A"));
+            int slots = world.TickConsumers.Count;
+            failing.FailNext = true;
+
+            _ = Assert.ThrowsAny<OutOfMemoryException>(schedule.Build);
+            Assert.Equal(0, system.ConfigureCount);
+            Assert.Equal(slots, world.TickConsumers.Count);
+
+            // The next build (here, the run's) configures the system.
+            schedule.Run(TimeSpan.Zero);
+            Assert.Equal(1, system.ConfigureCount);
+            Assert.Equal(1, system.RunCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
     public void Build_ConfigureThrows_LeavesItsBuilderCompleted()
     {
         TrackingAllocator tracking = SystemTestSupport.NewTracking();
