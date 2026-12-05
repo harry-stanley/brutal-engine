@@ -35,7 +35,11 @@ internal sealed class FakeObjects
 
     public RecorderContext Context => new(Objects, Textures, Views, Buffers, GraphicsPipelines, ComputePipelines, BindGroups);
 
-    public ulong AddBuffer(nint handle) => Buffers.Add(new BufferFactory.Entry(new VkBuffer(handle), default(VmaAllocation), BackendMemory.DeviceLocal, null));
+    public ulong AddBuffer(nint handle, BackendMemory memory = BackendMemory.DeviceLocal) => Buffers.Add(new BufferFactory.Entry(new VkBuffer(handle), default(VmaAllocation), memory, null));
+
+    /// <summary>Adds a texture with a made-up image and no view or handle.</summary>
+    public ulong AddTexture(nint image, TextureFormat format = TextureFormat.Rgba8Unorm) =>
+        Textures.Add(new TextureFactory.Entry(new VkImage(image), default(VmaAllocation), new TextureDescription { Format = format, Width = 64, Height = 64, MipLevels = 4, ArrayLayers = 4, Usage = TextureUsage.CopySource | TextureUsage.CopyDestination }));
 
     public ulong AddPipeline(bool compute, nint pipeline, nint layout) =>
         (compute ? ComputePipelines : GraphicsPipelines).Add(new PipelineCache.Entry(new VkPipeline(pipeline), new VkPipelineLayout(layout), null));

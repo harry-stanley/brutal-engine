@@ -10,8 +10,8 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <summary>
 /// Records a frame plan's command stream into a command buffer (docs/design/graphics-vulkan.md section 10, "Barriers and
 /// layouts", its "Render passes" bullet, and section 13, rule 3): it reads the records in order with
-/// <see cref="CommandReader"/> and hands each kind to <see cref="PassRecorder"/> or <see cref="DrawRecorder"/>, which make
-/// the <c>vkCmd*</c> calls through the device's raw function table.
+/// <see cref="CommandReader"/> and hands each kind to <see cref="PassRecorder"/>, <see cref="DrawRecorder"/> or
+/// <see cref="CopyRecorder"/>, which make the <c>vkCmd*</c> calls through the device's raw function table.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,11 +22,15 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <see cref="CommandKind.BeginComputePass"/>, <see cref="CommandKind.EndComputePass"/>,
 /// <see cref="CommandKind.PushConstants"/> and <see cref="CommandKind.Dispatch"/>, and through
 /// <see cref="DebugGroupRecorder"/> <see cref="CommandKind.PushDebugGroup"/> and <see cref="CommandKind.PopDebugGroup"/>,
-/// with the passes' labels. Every other kind stops the recording with the
+/// with the passes' labels, and through <see cref="CopyRecorder"/> <see cref="CommandKind.CopyBufferToBuffer"/>,
+/// <see cref="CommandKind.CopyBufferToTexture"/>, <see cref="CommandKind.CopyTextureToBuffer"/> and
+/// <see cref="CommandKind.CopyTextureToTexture"/>. Every other kind stops the recording with the
 /// <see cref="ErrorKind.Native"/> error <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently
 /// left out. The bound pipeline's layout and bind point, the open compute pass and the open debug groups last for the
 /// call: each call starts with none. Labels are recorded when <see cref="Labels"/> is on: for a device, when it enabled
-/// <c>VK_EXT_debug_utils</c> (<see cref="LabelsEnabled"/>).
+/// <c>VK_EXT_debug_utils</c> (<see cref="LabelsEnabled"/>). <see cref="WroteHostReadback"/> tells the caller whether the
+/// call recorded a copy to a <see cref="BackendMemory.HostReadback"/> buffer, so it can add the host-read barrier
+/// (docs/design/graphics-vulkan.md section 5, "Host visibility for readback").
 /// </para>
 /// <para>
 /// A failure stops the recording at the failing record: the records before it are recorded, the failing one and every
@@ -34,7 +38,7 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// that ends with a debug group open fails after its last record (<see cref="DebugGroupRecorder.Finish"/>). A
 /// malformed stream throws from <see cref="CommandReader.MoveNext"/>, as the reader documents. The recorder adds no checks
 /// beyond the ones <see cref="PassRecorder"/>, <see cref="DrawRecorder"/>, <see cref="ComputeRecorder"/> and
-/// <see cref="DebugGroupRecorder"/> name: values the front end encoded are recorded as given.
+/// <see cref="DebugGroupRecorder"/> and <see cref="CopyRecorder"/> name: values the front end encoded are recorded as given.
 /// </para>
 /// <para>
 /// Not thread-safe: the device's owner thread uses it. <see cref="Record"/> allocates no managed memory, on success and on
@@ -47,6 +51,7 @@ internal sealed class FrameRecorder
     internal const string UnhandledKind = "the command stream has a kind the frame recorder doesn't record";
 
     private readonly INative _native;
+    private bool _wroteHostReadback;
 
     /// <summary>Creates the recorder of a live device.</summary>
     /// <param name="core">The device; it outlives the recorder.</param>
@@ -69,6 +74,13 @@ internal sealed class FrameRecorder
 
     /// <summary>Gets whether debug groups and pass labels are recorded as labels (<see cref="DebugGroupRecorder"/>).</summary>
     public bool Labels { get; }
+
+    /// <summary>
+    /// Gets whether the last <see cref="Record"/> call recorded a copy to a <see cref="BackendMemory.HostReadback"/>
+    /// buffer: false before the first call; each call clears it first, and a failed call keeps what the copies recorded
+    /// before the failure set.
+    /// </summary>
+    public bool WroteHostReadback => _wroteHostReadback;
 
     /// <summary>Returns whether a device records labels.</summary>
     /// <param name="core">The live device.</param>
@@ -93,10 +105,12 @@ internal sealed class FrameRecorder
     /// a group's or a pass's label was never interned (front-end bugs).
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// A push record's stages have a bit that isn't a <see cref="ShaderStages"/> member (a front-end bug).
+    /// A push record's stages have a bit that isn't a <see cref="ShaderStages"/> member, or a copy record's aspect isn't a
+    /// <see cref="TextureAspect"/> member (front-end bugs).
     /// </exception>
     public Result Record(VkCommandBuffer commands, in FramePlan plan, in RecorderContext context)
     {
+        _wroteHostReadback = false;
         CommandReader reader = new(plan.Commands);
         DrawRecorder draws = new(_native, commands);
         ComputeRecorder compute = new(_native, commands);
@@ -121,6 +135,10 @@ internal sealed class FrameRecorder
                 CommandKind.Dispatch => compute.Dispatch(reader.Payload<DispatchCommand>()),
                 CommandKind.PushDebugGroup => groups.Push(reader.Payload<DebugGroupCommand>(), context),
                 CommandKind.PopDebugGroup => groups.Pop(),
+                CommandKind.CopyBufferToBuffer => CopyRecorder.BufferToBuffer(_native, commands, reader.Payload<CopyBufferToBufferCommand>(), context, ref _wroteHostReadback),
+                CommandKind.CopyBufferToTexture => CopyRecorder.BufferToTexture(_native, commands, reader.Payload<CopyBufferTextureCommand>(), context),
+                CommandKind.CopyTextureToBuffer => CopyRecorder.TextureToBuffer(_native, commands, reader.Payload<CopyBufferTextureCommand>(), context, ref _wroteHostReadback),
+                CommandKind.CopyTextureToTexture => CopyRecorder.TextureToTexture(_native, commands, reader.Payload<CopyTextureToTextureCommand>(), context),
                 _ => new EngineError(ErrorKind.Native, UnhandledKind),
             };
             if (recorded.IsFailure)
@@ -259,6 +277,26 @@ internal sealed class FrameRecorder
         /// <summary>Calls <c>vkCmdEndDebugUtilsLabelEXT</c>.</summary>
         /// <param name="commands">The command buffer.</param>
         public void EndLabel(VkCommandBuffer commands);
+
+        /// <summary>Calls <c>vkCmdCopyBuffer2</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        /// <param name="info">The copy, with its one region; valid during the call only.</param>
+        public void CopyBuffer(VkCommandBuffer commands, VkCopyBufferInfo2* info);
+
+        /// <summary>Calls <c>vkCmdCopyBufferToImage2</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        /// <param name="info">The copy, with its one region; valid during the call only.</param>
+        public void CopyBufferToImage(VkCommandBuffer commands, VkCopyBufferToImageInfo2* info);
+
+        /// <summary>Calls <c>vkCmdCopyImageToBuffer2</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        /// <param name="info">The copy, with its one region; valid during the call only.</param>
+        public void CopyImageToBuffer(VkCommandBuffer commands, VkCopyImageToBufferInfo2* info);
+
+        /// <summary>Calls <c>vkCmdCopyImage2</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        /// <param name="info">The copy, with its one region; valid during the call only.</param>
+        public void CopyImage(VkCommandBuffer commands, VkCopyImageInfo2* info);
     }
 
     /// <summary>The real calls, through the device's raw function table (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs</c>).</summary>
@@ -268,6 +306,7 @@ internal sealed class FrameRecorder
     /// them: each points to one structure (with the arrays it points to) that the caller keeps valid for the whole call,
     /// and each count passed is 1 (no dynamic offsets, so that pointer is null), so the driver reads exactly one element of each. The commands copy what they read; no pointer is
     /// kept after the call returns. The push-constant bytes are the <c>size</c> bytes the caller keeps valid for the call.
+    /// Each copy info's region count is 1 and its region pointer points to that one region, so the driver reads one region.
     /// </remarks>
     internal sealed unsafe class NativeCommands(Device device) : INative
     {
@@ -317,5 +356,17 @@ internal sealed class FrameRecorder
 
         /// <inheritdoc/>
         public void EndLabel(VkCommandBuffer commands) => device.PInvoke.vkCmdEndDebugUtilsLabelEXT.Invoke(commands);
+
+        /// <inheritdoc/>
+        public void CopyBuffer(VkCommandBuffer commands, VkCopyBufferInfo2* info) => device.PInvoke.vkCmdCopyBuffer2.Invoke(commands, info);
+
+        /// <inheritdoc/>
+        public void CopyBufferToImage(VkCommandBuffer commands, VkCopyBufferToImageInfo2* info) => device.PInvoke.vkCmdCopyBufferToImage2.Invoke(commands, info);
+
+        /// <inheritdoc/>
+        public void CopyImageToBuffer(VkCommandBuffer commands, VkCopyImageToBufferInfo2* info) => device.PInvoke.vkCmdCopyImageToBuffer2.Invoke(commands, info);
+
+        /// <inheritdoc/>
+        public void CopyImage(VkCommandBuffer commands, VkCopyImageInfo2* info) => device.PInvoke.vkCmdCopyImage2.Invoke(commands, info);
     }
 }

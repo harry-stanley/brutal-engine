@@ -115,6 +115,49 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
         Inner?.EndLabel(commands);
     }
 
+    public void CopyBuffer(VkCommandBuffer commands, VkCopyBufferInfo2* info)
+    {
+        Assert.True(info->Next == null && info->RegionCount == 1);
+        Calls.Add(new CopyBufferCall(commands, info->SrcBuffer, info->DstBuffer, Describe(*info->Regions)));
+        Inner?.CopyBuffer(commands, info);
+    }
+
+    public void CopyBufferToImage(VkCommandBuffer commands, VkCopyBufferToImageInfo2* info)
+    {
+        Assert.True(info->Next == null && info->RegionCount == 1);
+        Calls.Add(new CopyBufferToImageCall(commands, info->SrcBuffer, info->DstImage, info->DstImageLayout, Describe(*info->Regions)));
+        Inner?.CopyBufferToImage(commands, info);
+    }
+
+    public void CopyImageToBuffer(VkCommandBuffer commands, VkCopyImageToBufferInfo2* info)
+    {
+        Assert.True(info->Next == null && info->RegionCount == 1);
+        Calls.Add(new CopyImageToBufferCall(commands, info->SrcImage, info->SrcImageLayout, info->DstBuffer, Describe(*info->Regions)));
+        Inner?.CopyImageToBuffer(commands, info);
+    }
+
+    public void CopyImage(VkCommandBuffer commands, VkCopyImageInfo2* info)
+    {
+        Assert.True(info->Next == null && info->RegionCount == 1);
+        Calls.Add(new CopyImageCall(commands, info->SrcImage, info->SrcImageLayout, info->DstImage, info->DstImageLayout, Describe(*info->Regions)));
+        Inner?.CopyImage(commands, info);
+    }
+
+    /// <summary>A buffer region's fields, its chain's emptiness included, in one line a row can compare.</summary>
+    public static string Describe(VkBufferCopy2 r) => $"src={r.SrcOffset.Value} dst={r.DstOffset.Value} size={r.Size.Value} next={r.Next == null}";
+
+    /// <summary>A buffer-image region's fields in one line.</summary>
+    public static string Describe(VkBufferImageCopy2 r) =>
+        $"buffer={r.BufferOffset.Value} row={r.BufferRowLength} height={r.BufferImageHeight} {Describe(r.ImageSubresource)} at={Describe(r.ImageOffset)} extent=({r.ImageExtent.Width},{r.ImageExtent.Height},{r.ImageExtent.Depth}) next={r.Next == null}";
+
+    /// <summary>An image region's fields in one line.</summary>
+    public static string Describe(VkImageCopy2 r) =>
+        $"{Describe(r.SrcSubresource)} at={Describe(r.SrcOffset)} -> {Describe(r.DstSubresource)} at={Describe(r.DstOffset)} extent=({r.Extent.Width},{r.Extent.Height},{r.Extent.Depth}) next={r.Next == null}";
+
+    private static string Describe(VkImageSubresourceLayers s) => $"{s.AspectMask} mip={s.MipLevel} layer={s.BaseArrayLayer} layers={s.LayerCount}";
+
+    private static string Describe(VkOffset3D o) => $"({o.X},{o.Y},{o.Z})";
+
     /// <summary>A <c>vkCmdBeginRendering</c>: the info (its pointers valid only during the call) and copies of what they pointed to.</summary>
     public sealed record Begin(VkCommandBuffer Commands, VkRenderingInfo Info, VkRenderingAttachmentInfo[] Colors, VkRenderingAttachmentInfo? Depth, bool NullColors, bool NullStencil);
 
@@ -152,4 +195,13 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
     public sealed record BeginLabelCall(VkCommandBuffer Commands, string Name, bool NullNext);
 
     public sealed record EndLabelCall(VkCommandBuffer Commands);
+
+    /// <summary>A <c>vkCmdCopyBuffer2</c> of one region, the region as <see cref="Describe(VkBufferCopy2)"/> gives it.</summary>
+    public sealed record CopyBufferCall(VkCommandBuffer Commands, VkBuffer Source, VkBuffer Destination, string Region);
+
+    public sealed record CopyBufferToImageCall(VkCommandBuffer Commands, VkBuffer Source, VkImage Destination, VkImageLayout Layout, string Region);
+
+    public sealed record CopyImageToBufferCall(VkCommandBuffer Commands, VkImage Source, VkImageLayout Layout, VkBuffer Destination, string Region);
+
+    public sealed record CopyImageCall(VkCommandBuffer Commands, VkImage Source, VkImageLayout SourceLayout, VkImage Destination, VkImageLayout DestinationLayout, string Region);
 }
