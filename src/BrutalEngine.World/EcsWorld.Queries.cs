@@ -35,17 +35,18 @@ public sealed partial class EcsWorld
     internal void ThrowIfNotOwnerThread(string apiName) => _owner.ThrowIfNotCurrentThread(apiName);
 
     /// <summary>
-    /// Builds a query over <paramref name="terms"/> and adds it to the live queries. Its last-run tick slot starts at
-    /// the current change tick. The caller has checked the thread and disposal.
+    /// Builds a query over <paramref name="terms"/> and adds it to the live queries. A standalone query's last-run tick
+    /// slot starts at the current change tick; a system-owned one has none. The caller has checked the thread and disposal.
     /// </summary>
     /// <param name="terms">One term per component type, each with its merged flags.</param>
+    /// <param name="system">The owning system's builder, or <see langword="null"/> for a standalone query.</param>
     /// <returns>The live query.</returns>
     /// <exception cref="OutOfMemoryException">
     /// The allocator can't grow the tick-consumer list. Nothing is registered or linked, and nothing native is held.
     /// </exception>
-    internal Query AddQuery(ReadOnlySpan<QueryTerm> terms)
+    internal Query AddQuery(ReadOnlySpan<QueryTerm> terms, SystemBuilder? system)
     {
-        Query query = new(this, QueryTerms.Create(terms, _components.Capacity));
+        Query query = new(this, QueryTerms.Create(terms, _components.Capacity), system);
         query.Next = _firstQuery;
         if (_firstQuery is not null)
         {
@@ -57,7 +58,7 @@ public sealed partial class EcsWorld
         return query;
     }
 
-    /// <summary>Unlinks a live query and releases its tick slot. Allocates nothing and can't fail.</summary>
+    /// <summary>Unlinks a live query and releases its tick slot, if it has one. Allocates nothing and can't fail.</summary>
     /// <param name="query">A live query of this world.</param>
     internal void RemoveQuery(Query query)
     {
@@ -78,7 +79,10 @@ public sealed partial class EcsWorld
         query.Previous = null;
         query.Next = null;
         _liveQueries--;
-        _tickConsumers.Release(query.TickSlot);
+        if (query.TickSlot >= 0)
+        {
+            _tickConsumers.Release(query.TickSlot);
+        }
     }
 
     // Releases every live query: each is marked disposed and frees its match cache. Their tick slots go with the

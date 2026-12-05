@@ -352,7 +352,7 @@ public sealed class Schedule
 {
     public const string TransformSyncPointName = "TransformSystem.SyncPoint";   // reserved (section 8)
     public ScheduleLabel Label { get; }
-    public int SystemCount { get; }
+    public int SystemCount { get; }                              // systems and sync points
     public void Add(ISystem system, SystemOptions options);
     public void AddSyncPoint(SystemOptions options);             // ordered like a system
     public ScheduleReport Build();                               // Run builds first if needed
@@ -368,14 +368,18 @@ public sealed class ScheduleCollection
 }
 
 public sealed record ScheduleReport(IReadOnlyList<string> Order, IReadOnlyList<SystemConflict> UnorderedConflicts);
-public readonly record struct SystemConflict(string First, string Second, string ComponentName);
+public readonly record struct SystemConflict(string First, string Second, string ComponentName)
+{
+    public const string ExclusiveAccess = "(exclusive)";         // ComponentName when either system is exclusive
+}
+
 public readonly record struct SystemTiming(string Name, TimeSpan Elapsed);
 ```
 
 On `EcsWorld`: `public void RunSchedule(ScheduleLabel label, TimeSpan delta)` runs `Schedules[label]`. A new world has the three empty schedules `FixedUpdate`, `Update` and `PostUpdate` ([Architecture 3.2](../03-architecture.md#32-application-host-and-main-loop) runs them; the Runtime host decides when), and installs the transform system in `PostUpdate` (section 8).
 
 - **Ordering:** `Build` topologically sorts the systems and sync points by `After`/`Before`; ties go to insertion order. An unknown name throws `ArgumentException`, a duplicate name throws at `Add`, and a cycle throws `InvalidOperationException` listing it. Adding after a build marks the schedule for rebuild on the next `Run`. One built-in exception: `PostUpdate`'s `TransformSystem` is pinned last, with an implicit sync point before it, and ordering anything after it is a build error (section 8). `Build` calls each system's `Configure`, creates its command buffer, and allocates; `Run` doesn't.
-- **Access and conflicts:** a system's access is the union of its queries' terms (`Read`, `OptionalRead`, `Changed` and `Added` are reads; `Write` and `OptionalWrite` are writes; `With` and `Without` are neither), `Reads`, `Writes` and `Exclusive`. Two systems conflict when one writes a component the other reads or writes, or either is exclusive. `ScheduleReport.UnorderedConflicts` lists conflicting pairs with no ordering path between them, for the log and the debug overlay. That is not an error: such a pair runs in insertion order in M1, and the M2 executor never runs conflicting systems concurrently and keeps the same order, so results don't depend on threading.
+- **Access and conflicts:** a system's access is the union of its queries' terms (`Read`, `OptionalRead`, `Changed` and `Added` are reads; `Write` and `OptionalWrite` are writes; `With` and `Without` are neither), `Reads`, `Writes` and `Exclusive`. Two systems conflict when one writes a component the other reads or writes, or either is exclusive. `ScheduleReport.UnorderedConflicts` lists conflicting pairs with no ordering path between them, for the log and the debug overlay. That is not an error: such a pair runs in the order `Build` gives it in M1 (topological, ties to insertion order), and the M2 executor never runs conflicting systems concurrently and keeps the same order, so results don't depend on threading.
 - **Enforcement while a schedule runs:** the world knows the running system. Random access outside its `Reads`/`Writes`/query terms throws `InvalidOperationException`, and so does a direct structural call from a non-exclusive system (use `context.Commands`).
 - **Sync points:** every system gets its own command buffer. A sync point plays back, in system order, the buffers of all systems ordered before it that haven't been played. The end of every `Run` is an implicit sync point, and so is the start of each exclusive system.
 - **Ticks:** before each system runs, and at the start of each buffer's playback at a sync point, the world advances `ChangeTick`. When a system's `Run` returns, its last-run tick becomes the current `ChangeTick`; `context.LastRunTick` is that value from the previous run, and its queries filter against it (first runs: section 5).

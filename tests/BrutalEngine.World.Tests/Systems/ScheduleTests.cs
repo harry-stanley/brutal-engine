@@ -15,7 +15,7 @@ namespace BrutalEngine.World.Tests.Systems;
 public sealed class ScheduleTests
 {
     /// <summary>The members with the owner-thread and disposal checks.</summary>
-    public static TheoryData<string> Members => new() { "Add", "AddSyncPoint", "Build" };
+    public static TheoryData<string> Members => new() { "Add", "AddSyncPoint", "Build", "Run" };
 
     /// <summary>Invalid options: a name, an After list and a Before list, with the message each gives.</summary>
     public static TheoryData<string?, string[]?, string[]?, string> InvalidOptions => new()
@@ -119,13 +119,19 @@ public sealed class ScheduleTests
             });
             schedule.Add(good, Options("Good"));
             schedule.Add(flaky, Options("Flaky"));
+            int slots = world.TickConsumers.Count;
 
             Assert.Same(failure, Assert.Throws<InvalidCastException>(schedule.Build));
+            int afterFailure = world.TickConsumers.Count - slots;
             fail = false;
             ScheduleReport report = schedule.Build();
 
             Assert.Equal(1, good.ConfigureCount);
             Assert.Equal(2, flaky.ConfigureCount);
+
+            // The failed system's tick slot was released: only Good's is left, until the retry adds Flaky's.
+            Assert.Equal(1, afterFailure);
+            Assert.Equal(2, world.TickConsumers.Count - slots);
             Assert.Equal([new SystemConflict("Good", "Flaky", typeof(Position).FullName!)], report.UnorderedConflicts);
 
             // The retried call's builder was completed when Configure returned.
@@ -155,7 +161,7 @@ public sealed class ScheduleTests
             Assert.Same(failure, Assert.Throws<InvalidCastException>(schedule.Build));
             InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => stored!.Reads<Position>());
 
-            Assert.Contains("SystemBuilder.Reads: the system's Configure has returned", exception.Message, StringComparison.Ordinal);
+            Assert.Contains("SystemBuilder.Reads: the system's Configure has returned or thrown", exception.Message, StringComparison.Ordinal);
             Assert.False(world.Components.TryGetId<Position>(out _));
         }
 
@@ -254,6 +260,9 @@ public sealed class ScheduleTests
                 break;
             case "Build":
                 _ = schedule.Build();
+                break;
+            case "Run":
+                schedule.Run(TimeSpan.Zero);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, "Not a Schedule member.");

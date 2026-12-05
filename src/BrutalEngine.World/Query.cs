@@ -29,6 +29,11 @@ namespace BrutalEngine.World;
 /// advances the world's change tick; structural changes to the world throw while an enumeration is live.
 /// </para>
 /// <para>
+/// <b>System-owned queries</b>, built from <see cref="SystemBuilder.Query"/>, use their system's last-run tick and
+/// first-run flag instead: <see cref="LastRunTick"/> and <see cref="HasRun"/> read the system's, and a completed
+/// enumeration changes neither them nor the world's change tick (<see cref="SystemBuilder"/>).
+/// </para>
+/// <para>
 /// <b>Lifetime and ownership.</b> The world owns the query. <see cref="Dispose"/> releases it early; disposing the world
 /// releases every query it still holds. The cache comes from the world's allocator. Afterwards every member but
 /// <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/>.
@@ -43,24 +48,27 @@ public sealed class Query : IDisposable
     private readonly EcsWorld _world;
     private readonly QueryTerms _terms;
     private readonly ArchetypeMatchCache _cache;
+    private readonly SystemBuilder? _system;
     private readonly int _tickSlot;
     private readonly bool _hasFilters;
     private bool _hasRun;
     private bool _disposed;
 
     /// <summary>
-    /// Creates a query with an empty cache and registers its last-run tick with the world's tick consumers, at the
-    /// world's change tick. The caller links it into the world's live queries.
+    /// Creates a query with an empty cache. A standalone query registers its last-run tick with the world's tick
+    /// consumers, at the world's change tick; a system-owned one uses its system's and registers none (slot -1). The
+    /// caller links it into the world's live queries.
     /// </summary>
     /// <exception cref="OutOfMemoryException">
     /// The allocator can't grow the tick-consumer list. Nothing is registered, and the empty cache holds no native memory.
     /// </exception>
-    internal Query(EcsWorld world, QueryTerms terms)
+    internal Query(EcsWorld world, QueryTerms terms, SystemBuilder? system)
     {
         _world = world;
         _terms = terms;
         _cache = new ArchetypeMatchCache(world.Archetypes, terms);
-        _tickSlot = world.TickConsumers.Register(world.ChangeTick);
+        _system = system;
+        _tickSlot = system is null ? world.TickConsumers.Register(world.ChangeTick) : -1;
         for (int term = 0; term < terms.DataTermCount; term++)
         {
             _hasFilters |= (terms.GetDataTerm(term).Flags & (TermFlags.Changed | TermFlags.Added)) != 0;
@@ -84,7 +92,8 @@ public sealed class Query : IDisposable
     /// The query's last-run tick, which its change filters compare chunk ticks against. It starts at the world's
     /// <see cref="EcsWorld.ChangeTick"/> when the query is built, becomes the change tick current when an enumeration
     /// completes (before the world advances it), and the world's clamp raises it like every other last-run tick (see
-    /// <see cref="EcsWorld.AdvanceChangeTick"/>). Meaningful once <see cref="HasRun"/> is true.
+    /// <see cref="EcsWorld.AdvanceChangeTick"/>). Meaningful once <see cref="HasRun"/> is true. For a system-owned query,
+    /// the system's last-run tick (<see cref="SystemContext.LastRunTick"/>).
     /// </summary>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The query or its world is disposed.</exception>
@@ -94,7 +103,7 @@ public sealed class Query : IDisposable
         get
         {
             ThrowIfUnusable("Query.LastRunTick");
-            return _world.TickConsumers.Get(_tickSlot);
+            return LastRunTickCore;
         }
     }
 
@@ -102,7 +111,8 @@ public sealed class Query : IDisposable
     /// Whether an enumeration of the query has completed: <see cref="ChunkEnumerator.MoveNext"/> returned
     /// <see langword="false"/> at the end. Until then its change filters match every chunk, whatever the ticks, and
     /// <see cref="ChunkView.Changed{T}"/> and <see cref="ChunkView.Added{T}"/> return <see langword="true"/>: a flag,
-    /// not a baseline tick, so wrap-around can't defeat it. Never turns back to <see langword="false"/>.
+    /// not a baseline tick, so wrap-around can't defeat it. Never turns back to <see langword="false"/>. For a
+    /// system-owned query, whether its system has completed a run (the opposite of <see cref="SystemContext.IsFirstRun"/>).
     /// </summary>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The query or its world is disposed.</exception>
@@ -112,15 +122,15 @@ public sealed class Query : IDisposable
         get
         {
             ThrowIfUnusable("Query.HasRun");
-            return _hasRun;
+            return HasRunCore;
         }
     }
 
     /// <summary><see cref="HasRun"/> without the checks, for the enumerator and its views.</summary>
-    internal bool HasRunCore => _hasRun;
+    internal bool HasRunCore => _system?.HasRun ?? _hasRun;
 
     /// <summary><see cref="LastRunTick"/> without the checks, for the enumerator and its views.</summary>
-    internal uint LastRunTickCore => _world.TickConsumers.Get(_tickSlot);
+    internal uint LastRunTickCore => _system is null ? _world.TickConsumers.Get(_tickSlot) : _system.LastRunTick;
 
     /// <summary>The world, without the checks.</summary>
     internal EcsWorld Owner => _world;
@@ -131,7 +141,7 @@ public sealed class Query : IDisposable
     /// <summary>The query's match cache, which it owns and frees when it is released.</summary>
     internal ArchetypeMatchCache Cache => _cache;
 
-    /// <summary>The query's slot in the world's tick consumers.</summary>
+    /// <summary>The query's slot in the world's tick consumers, or -1 for a system-owned query.</summary>
     internal int TickSlot => _tickSlot;
 
     /// <summary>The previous (newer) query in the world's live list, or <see langword="null"/> for the first.</summary>
@@ -203,7 +213,7 @@ public sealed class Query : IDisposable
     /// <returns>Whether the enumerator yields the chunk.</returns>
     internal bool PassesFilters(int entry, Archetype archetype, int chunk)
     {
-        if (!_hasFilters || !_hasRun)
+        if (!_hasFilters || !HasRunCore)
         {
             return true;
         }
@@ -231,10 +241,16 @@ public sealed class Query : IDisposable
 
     /// <summary>
     /// Completes an enumeration: the last-run tick becomes the current change tick, the query has run, and then the
-    /// world advances its change tick, so the loop's own writes aren't newer than the last run and later ones are.
+    /// world advances its change tick, so the loop's own writes aren't newer than the last run and later ones are. Does
+    /// nothing for a system-owned query: its system completes the run.
     /// </summary>
     internal void CompleteRun()
     {
+        if (_system is not null)
+        {
+            return;
+        }
+
         _world.TickConsumers.Set(_tickSlot, _world.ChangeTick);
         _hasRun = true;
         _world.Advance();
