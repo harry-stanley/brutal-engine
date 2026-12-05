@@ -608,12 +608,15 @@ BrutalEngine.Graphics.ColorWriteMask.Red = 1 -> BrutalEngine.Graphics.ColorWrite
 BrutalEngine.Graphics.CommandList
 BrutalEngine.Graphics.CommandList.AcquireSwapchainImage(BrutalEngine.Graphics.SwapchainHandle swapchain, out BrutalEngine.Graphics.SwapchainImage image) -> BrutalEngine.Graphics.AcquireStatus
 BrutalEngine.Graphics.CommandList.AllocateTransient(long byteCount, BrutalEngine.Graphics.TransientUsage usage, out BrutalEngine.Graphics.TransientAllocation allocation) -> BrutalEngine.Core.Result
+BrutalEngine.Graphics.CommandList.BeginComputePass(BrutalEngine.Graphics.DebugLabel label = default(BrutalEngine.Graphics.DebugLabel)) -> BrutalEngine.Graphics.ComputePassEncoder
 BrutalEngine.Graphics.CommandList.BeginRenderPass(in BrutalEngine.Graphics.RenderPassDescription description) -> BrutalEngine.Graphics.RenderPassEncoder
 BrutalEngine.Graphics.CommandList.CommandList() -> void
 BrutalEngine.Graphics.CommandList.CopyBufferToBuffer(in BrutalEngine.Graphics.BufferCopy copy) -> void
 BrutalEngine.Graphics.CommandList.CopyBufferToTexture(in BrutalEngine.Graphics.TextureBufferCopy copy) -> void
 BrutalEngine.Graphics.CommandList.CopyTextureToBuffer(in BrutalEngine.Graphics.TextureBufferCopy copy) -> void
 BrutalEngine.Graphics.CommandList.CopyTextureToTexture(in BrutalEngine.Graphics.TextureCopy copy) -> void
+BrutalEngine.Graphics.CommandList.PopDebugGroup() -> void
+BrutalEngine.Graphics.CommandList.PushDebugGroup(BrutalEngine.Graphics.DebugLabel label) -> void
 BrutalEngine.Graphics.CompareFunction
 BrutalEngine.Graphics.CompareFunction.Always = 7 -> BrutalEngine.Graphics.CompareFunction
 BrutalEngine.Graphics.CompareFunction.Equal = 2 -> BrutalEngine.Graphics.CompareFunction
@@ -623,6 +626,12 @@ BrutalEngine.Graphics.CompareFunction.Less = 1 -> BrutalEngine.Graphics.CompareF
 BrutalEngine.Graphics.CompareFunction.LessOrEqual = 3 -> BrutalEngine.Graphics.CompareFunction
 BrutalEngine.Graphics.CompareFunction.Never = 0 -> BrutalEngine.Graphics.CompareFunction
 BrutalEngine.Graphics.CompareFunction.NotEqual = 5 -> BrutalEngine.Graphics.CompareFunction
+BrutalEngine.Graphics.ComputePassEncoder
+BrutalEngine.Graphics.ComputePassEncoder.ComputePassEncoder() -> void
+BrutalEngine.Graphics.ComputePassEncoder.Dispatch(int groupsX, int groupsY = 1, int groupsZ = 1) -> void
+BrutalEngine.Graphics.ComputePassEncoder.End() -> void
+BrutalEngine.Graphics.ComputePassEncoder.SetBindGroup(int index, BrutalEngine.Graphics.BindGroupHandle group) -> void
+BrutalEngine.Graphics.ComputePassEncoder.SetPipeline(BrutalEngine.Graphics.ComputePipelineHandle pipeline) -> void
 BrutalEngine.Graphics.ComputePipelineDescription
 BrutalEngine.Graphics.ComputePipelineDescription.<Clone>$() -> BrutalEngine.Graphics.ComputePipelineDescription!
 BrutalEngine.Graphics.ComputePipelineDescription.Compute.get -> BrutalEngine.Graphics.ShaderStage
@@ -965,6 +974,8 @@ BrutalEngine.Graphics.RenderPassEncoder
 BrutalEngine.Graphics.RenderPassEncoder.Draw(in BrutalEngine.Graphics.DrawArguments arguments) -> void
 BrutalEngine.Graphics.RenderPassEncoder.DrawIndexed(in BrutalEngine.Graphics.DrawIndexedArguments arguments) -> void
 BrutalEngine.Graphics.RenderPassEncoder.End() -> void
+BrutalEngine.Graphics.RenderPassEncoder.PopDebugGroup() -> void
+BrutalEngine.Graphics.RenderPassEncoder.PushDebugGroup(BrutalEngine.Graphics.DebugLabel label) -> void
 BrutalEngine.Graphics.RenderPassEncoder.RenderPassEncoder() -> void
 BrutalEngine.Graphics.RenderPassEncoder.SetBindGroup(int index, BrutalEngine.Graphics.BindGroupHandle group) -> void
 BrutalEngine.Graphics.RenderPassEncoder.SetIndexBuffer(BrutalEngine.Graphics.BufferHandle buffer, BrutalEngine.Graphics.IndexFormat format, long offset = 0) -> void

@@ -7,8 +7,8 @@ using BrutalEngine.Graphics.Internal;
 namespace BrutalEngine.Graphics.Recording;
 
 /// <summary>
-/// The open frame's pass state, which checks the pass-order and pipeline encoding rules of docs/design/graphics.md
-/// section 9 when a command is encoded and appends the command with resolved ids.
+/// The open frame's pass and debug-group state, which checks the pass-order, pipeline and debug-group encoding rules of
+/// docs/design/graphics.md section 9 when a command is encoded and appends the command with resolved ids.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,7 +19,7 @@ namespace BrutalEngine.Graphics.Recording;
 /// </para>
 /// <para>
 /// Not thread-safe: the device's owner thread only. Allocates no managed memory, except the exceptions and the growth of
-/// its attachment list the first time a render pass is begun.
+/// its lists past the most an earlier frame needed: attachments and nested debug groups.
 /// </para>
 /// </remarks>
 internal sealed class EncodingState
@@ -35,6 +35,10 @@ internal sealed class EncodingState
     private bool _hasPipeline;
     private bool _indexBound;
 
+    private DebugLabel[] _labels = new DebugLabel[8];
+    private int _frameDepth;
+    private int _passDepth;
+
     /// <summary>The kinds of pass, and none.</summary>
     internal enum PassKind
     {
@@ -43,6 +47,9 @@ internal sealed class EncodingState
 
         /// <summary>A render pass.</summary>
         Render,
+
+        /// <summary>A compute pass.</summary>
+        Compute,
     }
 
     private HandleTables Handles => _handles!;
@@ -60,11 +67,23 @@ internal sealed class EncodingState
         return this;
     }
 
-    /// <summary>Starts a frame: no pass.</summary>
+    /// <summary>Starts a frame: no pass and no debug group.</summary>
     public void BeginFrame()
     {
         ClosePass();
-        (_pass, _passCount) = (-1, 0);
+        (_pass, _passCount, _frameDepth) = (-1, 0, 0);
+    }
+
+    /// <summary>Throws when the open frame can't be submitted: a pass is open, or a frame debug group is.</summary>
+    /// <param name="api">The calling member, for the message.</param>
+    /// <exception cref="InvalidOperationException">A pass or a debug group is open.</exception>
+    public void ThrowIfUnfinished(string api)
+    {
+        ThrowIfPassOpen(api);
+        if (_frameDepth > 0)
+        {
+            throw Rule(api, $"{_frameDepth} debug group(s) pushed in the frame aren't popped; call PopDebugGroup first");
+        }
     }
 
     /// <summary>Throws while a pass is open, for a command that only runs between passes (a copy, a submission).</summary>
@@ -130,6 +149,20 @@ internal sealed class EncodingState
         return _pass;
     }
 
+    /// <summary>The checks and recording of <see cref="CommandList.BeginComputePass"/>, whose documentation is the contract.</summary>
+    /// <param name="label">The pass's label.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    /// <returns>The pass's index in the frame.</returns>
+    public int BeginComputePass(DebugLabel label, CommandWriter? stream)
+    {
+        const string Api = nameof(CommandList) + "." + nameof(CommandList.BeginComputePass);
+        ThrowIfPassOpen(Api);
+        Device.ThrowIfLabelInvalid(label);
+        stream?.Append(CommandKind.BeginComputePass, new BeginComputePassCommand { Label = label, TimestampQueryIndex = -1 });
+        OpenPass(PassKind.Compute);
+        return _pass;
+    }
+
     /// <summary>The checks and recording of a pass encoder's <c>SetPipeline</c>.</summary>
     /// <param name="pass">The encoder's pass.</param>
     /// <param name="kind">The encoder's kind.</param>
@@ -139,8 +172,9 @@ internal sealed class EncodingState
     public void SetPipeline(int pass, PassKind kind, Handle pipeline, CommandWriter? stream, string api)
     {
         ThrowIfNotOpen(pass, kind, api);
-        ulong id = Handles.GetId(BackendObjectKind.GraphicsPipeline, pipeline, nameof(pipeline));
-        stream?.Append(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = id, IsCompute = false });
+        BackendObjectKind objectKind = kind == PassKind.Render ? BackendObjectKind.GraphicsPipeline : BackendObjectKind.ComputePipeline;
+        ulong id = Handles.GetId(objectKind, pipeline, nameof(pipeline));
+        stream?.Append(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = id, IsCompute = kind == PassKind.Compute });
         _hasPipeline = true;
     }
 
@@ -247,6 +281,89 @@ internal sealed class EncodingState
         stream?.Append(CommandKind.DrawIndexed, new DrawIndexedCommand { Arguments = arguments });
     }
 
+    /// <summary>The checks and recording of <see cref="ComputePassEncoder.Dispatch"/>.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="command">The group counts, recorded as given.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    public void Dispatch(int pass, in DispatchCommand command, CommandWriter? stream)
+    {
+        ThrowIfNotDrawable(pass, PassKind.Compute, nameof(ComputePassEncoder) + "." + nameof(ComputePassEncoder.Dispatch));
+        stream?.Append(CommandKind.Dispatch, command);
+    }
+
+    /// <summary>The checks and recording of a debug group push, in the frame or in a render pass.</summary>
+    /// <param name="pass">The encoder's pass, or -1 for the command list.</param>
+    /// <param name="label">The group's label.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    /// <param name="api">The calling member, for the messages.</param>
+    public void PushDebugGroup(int pass, DebugLabel label, CommandWriter? stream, string api)
+    {
+        if (pass < 0)
+        {
+            ThrowIfPassOpen(api);
+        }
+        else
+        {
+            ThrowIfNotOpen(pass, PassKind.Render, api);
+        }
+
+        if (label.IsNull)
+        {
+            throw new ArgumentException($"{api}: a debug group needs a label; default(DebugLabel) names nothing.", nameof(label));
+        }
+
+        Device.ThrowIfLabelInvalid(label);
+        int depth = _frameDepth + _passDepth;
+        if (depth == _labels.Length)
+        {
+            Array.Resize(ref _labels, depth * 2);
+        }
+
+        stream?.Append(CommandKind.PushDebugGroup, new DebugGroupCommand { Label = label });
+        _labels[depth] = label;
+        if (pass < 0)
+        {
+            _frameDepth++;
+        }
+        else
+        {
+            _passDepth++;
+        }
+    }
+
+    /// <summary>The checks and recording of a debug group pop, in the frame or in a render pass.</summary>
+    /// <param name="pass">The encoder's pass, or -1 for the command list.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    /// <param name="api">The calling member, for the messages.</param>
+    public void PopDebugGroup(int pass, CommandWriter? stream, string api)
+    {
+        if (pass < 0)
+        {
+            ThrowIfPassOpen(api);
+        }
+        else
+        {
+            ThrowIfNotOpen(pass, PassKind.Render, api);
+        }
+
+        if ((pass < 0 ? _frameDepth : _passDepth) == 0)
+        {
+            throw Rule(api, pass < 0 ? "no debug group pushed in the frame is open" : "no debug group pushed in the pass is open");
+        }
+
+        int top = _frameDepth + _passDepth - 1;
+        stream?.Append(CommandKind.PopDebugGroup, new DebugGroupCommand { Label = _labels[top] });
+        _labels[top] = default;
+        if (pass < 0)
+        {
+            _frameDepth--;
+        }
+        else
+        {
+            _passDepth--;
+        }
+    }
+
     /// <summary>The checks and recording of a pass encoder's <c>End</c>.</summary>
     /// <param name="pass">The encoder's pass.</param>
     /// <param name="kind">The encoder's kind.</param>
@@ -255,7 +372,12 @@ internal sealed class EncodingState
     public void End(int pass, PassKind kind, CommandWriter? stream, string api)
     {
         ThrowIfNotOpen(pass, kind, api);
-        stream?.Append(CommandKind.EndRenderPass, new EndPassCommand { TimestampQueryIndex = -1 });
+        if (_passDepth > 0)
+        {
+            throw Rule(api, $"{_passDepth} debug group(s) pushed in the pass aren't popped; call PopDebugGroup first");
+        }
+
+        stream?.Append(kind == PassKind.Render ? CommandKind.EndRenderPass : CommandKind.EndComputePass, new EndPassCommand { TimestampQueryIndex = -1 });
         ClosePass();
     }
 
@@ -263,12 +385,12 @@ internal sealed class EncodingState
 
     private void OpenPass(PassKind kind)
     {
-        (_kind, _pass, _hasPipeline, _indexBound) = (kind, _passCount++, false, false);
+        (_kind, _pass, _hasPipeline, _indexBound, _passDepth) = (kind, _passCount++, false, false, 0);
     }
 
     private void ClosePass()
     {
-        (_kind, _hasPipeline) = (PassKind.None, false);
+        (_kind, _hasPipeline, _passDepth) = (PassKind.None, false, 0);
     }
 
     // The encoder's pass must be the open one: an ended pass's encoder, or one of another kind, is refused.

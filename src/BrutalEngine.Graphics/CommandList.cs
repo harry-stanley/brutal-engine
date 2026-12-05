@@ -1,5 +1,6 @@
 using System;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics.Recording;
 
 namespace BrutalEngine.Graphics;
 
@@ -14,6 +15,9 @@ namespace BrutalEngine.Graphics;
 /// </remarks>
 public readonly struct CommandList
 {
+    // The pass argument of the debug-group calls that come from the list rather than a pass encoder.
+    private const int Frame = -1;
+
     internal CommandList(GraphicsDevice device, long frameNumber)
     {
         Device = device;
@@ -209,6 +213,58 @@ public readonly struct CommandList
     /// </remarks>
     public RenderPassEncoder BeginRenderPass(in RenderPassDescription description) =>
         DeviceFor(nameof(BeginRenderPass)).BeginRenderPass(this, description);
+
+    /// <summary>Begins a compute pass of this frame.</summary>
+    /// <param name="label">The pass's label, which names its debug group; <c>default</c> for none.</param>
+    /// <returns>The pass's encoder, valid until its <see cref="ComputePassEncoder.End"/>.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The list isn't its device's open frame (<c>default</c>, or a copy from a submitted frame), or a pass is open.
+    /// </exception>
+    /// <exception cref="StaleHandleException"><paramref name="label"/> isn't a label of the device.</exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// Pass order, guard order and lost-device behaviour as for <see cref="BeginRenderPass"/>. Owner thread. Allocates
+    /// nothing, except the exceptions and the stream's growth.
+    /// </remarks>
+    public ComputePassEncoder BeginComputePass(DebugLabel label = default) =>
+        DeviceFor(nameof(BeginComputePass)).BeginComputePass(this, label);
+
+    /// <summary>Opens a debug group in the frame, outside any pass; <see cref="PopDebugGroup"/> closes it before submission.</summary>
+    /// <param name="label">The group's name: a label of the device, not <c>default</c>.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The list isn't its device's open frame (<c>default</c>, or a copy from a submitted frame), or a pass is open (its
+    /// encoder opens groups inside it).
+    /// </exception>
+    /// <exception cref="ArgumentException"><paramref name="label"/> is <c>default(DebugLabel)</c>.</exception>
+    /// <exception cref="StaleHandleException"><paramref name="label"/> isn't a label of the device.</exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// Groups nest without a limit and may span passes; they must balance within the frame, so
+    /// <see cref="GraphicsDevice.SubmitFrame"/> throws while one is open. Lost-device behaviour as for
+    /// <see cref="BeginRenderPass"/>. Owner thread. Allocates nothing, except the exceptions, the stream's growth and, past
+    /// the deepest nesting an earlier frame had, the device's label stack.
+    /// </remarks>
+    public void PushDebugGroup(DebugLabel label) =>
+        DeviceFor(nameof(PushDebugGroup)).PassState(FrameNumber, nameof(CommandList) + "." + nameof(PushDebugGroup), out CommandWriter? stream).PushDebugGroup(Frame, label, stream, nameof(CommandList) + "." + nameof(PushDebugGroup));
+
+    /// <summary>Closes the innermost debug group the frame opened outside passes.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The list isn't its device's open frame (<c>default</c>, or a copy from a submitted frame), a pass is open, or no
+    /// group the list opened is open.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// The record carries the closed group's label. Lost-device behaviour as for <see cref="BeginRenderPass"/>. Owner
+    /// thread. Allocates nothing, except the exceptions and the stream's growth.
+    /// </remarks>
+    public void PopDebugGroup() =>
+        DeviceFor(nameof(PopDebugGroup)).PassState(FrameNumber, nameof(CommandList) + "." + nameof(PopDebugGroup), out CommandWriter? stream).PopDebugGroup(Frame, stream, nameof(CommandList) + "." + nameof(PopDebugGroup));
 
     // The list's device, for a member that needs its open frame; the device checks that the frame is open.
     private GraphicsDevice DeviceFor(string member) => Device ?? throw new InvalidOperationException(
