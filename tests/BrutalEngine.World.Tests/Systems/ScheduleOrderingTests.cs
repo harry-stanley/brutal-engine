@@ -167,6 +167,29 @@ public sealed class ScheduleOrderingTests
     }
 
     [Fact]
+    public void Build_CycleReachedThroughAnEarlierEntry_ListsOnlyTheCycle()
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
+        {
+            // The walk that finds the cycle starts at D, the earliest unplaced entry, which only leads into the cycle.
+            Schedule schedule = new(world, ScheduleLabel.Update);
+            schedule.Add(new TestSystem(), Options("D", after: ["A"]));
+            schedule.Add(new TestSystem(), Options("A", after: ["B"]));
+            schedule.Add(new TestSystem(), Options("B", after: ["A"]));
+
+            InvalidOperationException exception = Assert.Throws<InvalidOperationException>(schedule.Build);
+
+            Assert.Equal(
+                "The schedule's order constraints form a cycle: A -> B -> A. Remove one of its After or Before constraints.",
+                exception.Message);
+            Assert.DoesNotContain("D", exception.Message, StringComparison.Ordinal);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
     public void Add_CopiesTheConstraintLists()
     {
         TrackingAllocator tracking = SystemTestSupport.NewTracking();
