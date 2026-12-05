@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
+using BrutalEngine.World.Hierarchy;
 using BrutalEngine.World.Storage;
 using BrutalEngine.World.Ticks;
 
@@ -43,11 +44,12 @@ namespace BrutalEngine.World;
 /// <b>Inside a running system</b> (<see cref="Schedules"/>, <see cref="RunSchedule"/>), the world enforces the system's
 /// declared access (<see cref="SystemBuilder"/>), throwing <see cref="InvalidOperationException"/> that names the system
 /// and the component, after the thread and disposal checks and before the entity is checked. <see cref="Has{T}"/>,
-/// <see cref="Get{T}"/> and <see cref="TryGet{T}"/> need read access to the component, <see cref="Write{T}"/> and
-/// <see cref="Set{T}"/> need write access, and the structural members (<see cref="Spawn()"/> and its overloads, <see cref="Despawn"/>,
-/// <see cref="Add{T}"/>, <see cref="Set{T}"/>, <see cref="Remove{T}"/>, and any <c>CommandBuffer.Playback</c>) need
-/// an exclusive system; <see cref="Set{T}"/> checks exclusivity first, then write access. Outside a system's run, sync
-/// points included, nothing is restricted.
+/// <see cref="Get{T}"/> and <see cref="TryGet{T}"/> need read access to the component, and <see cref="GetChildren"/> to
+/// <see cref="Children"/>; <see cref="Write{T}"/> and <see cref="Set{T}"/> need write access; and the structural members
+/// (<see cref="Spawn()"/> and its overloads, <see cref="Despawn"/>, <see cref="Add{T}"/>, <see cref="Set{T}"/>,
+/// <see cref="Remove{T}"/>, <see cref="SetParent"/>, and any <c>CommandBuffer.Playback</c>) need an exclusive system;
+/// <see cref="Set{T}"/> checks exclusivity first, then write access. Outside a system's run, sync points included,
+/// nothing is restricted.
 /// </para>
 /// </remarks>
 public sealed partial class EcsWorld : IDisposable
@@ -59,6 +61,8 @@ public sealed partial class EcsWorld : IDisposable
     private readonly ComponentRegistry _components;
     private readonly ChunkPool _chunkPool;
     private readonly ArchetypeSet _archetypes;
+    private readonly ChildrenSlab _childrenSlab;
+    private readonly int _maxHierarchyDepth;
     private bool _disposed;
 
     /// <summary>Creates an empty world owned by the calling thread.</summary>
@@ -96,6 +100,10 @@ public sealed partial class EcsWorld : IDisposable
         // Allocates nothing native until the first consumer registers, so it needs no release if the entity table
         // below throws.
         _tickConsumers = new TickConsumers(_allocator);
+
+        // Allocates nothing native until the first parenting, so it needs no release if the entity table below throws.
+        _childrenSlab = new ChildrenSlab(_allocator);
+        _maxHierarchyDepth = options.MaxHierarchyDepth;
 
         // Last but the schedules, so nothing allocated here needs releasing if an earlier step throws; the table frees
         // its own partial allocation if it throws.
@@ -248,8 +256,9 @@ public sealed partial class EcsWorld : IDisposable
     internal ArchetypeSet Archetypes => _archetypes;
 
     /// <summary>
-    /// Frees everything the world allocated, the entity table, the archetypes' chunks, pooled chunks, the caches of
-    /// queries not yet disposed and its schedules' command buffers included. Idempotent: later calls do nothing.
+    /// Frees everything the world allocated, the entity table, the archetypes' chunks, pooled chunks, the children
+    /// lists, the caches of queries not yet disposed and its schedules' command buffers included. Idempotent: later
+    /// calls do nothing.
     /// </summary>
     /// <remarks>
     /// Afterwards every other member, and every member of its queries but <see cref="Query.Dispose"/> (which does
@@ -273,6 +282,7 @@ public sealed partial class EcsWorld : IDisposable
         ReleaseQueries();
         _entities.Dispose();
         _tickConsumers.Dispose();
+        _childrenSlab.Dispose();
 
         // Before the pool: the archetypes return their chunks to it.
         try

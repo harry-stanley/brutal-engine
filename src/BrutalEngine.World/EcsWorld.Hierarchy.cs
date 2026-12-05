@@ -1,0 +1,339 @@
+using System;
+using BrutalEngine.Core;
+using BrutalEngine.World.Hierarchy;
+using BrutalEngine.World.Storage;
+
+namespace BrutalEngine.World;
+
+// The hierarchy: SetParent and GetChildren keep each child's Parent and its parent's children list in step
+// (docs/design/world.md, section 8).
+public sealed partial class EcsWorld
+{
+    /// <summary>The world's children lists, which the world owns and frees in <see cref="Dispose"/>.</summary>
+    internal ChildrenSlab ChildrenSlab => _childrenSlab;
+
+    /// <summary>
+    /// Makes <paramref name="parent"/> the parent of <paramref name="child"/>: the child gets a <see cref="Parent"/>
+    /// naming it and joins the end of the parent's children list, leaving its previous parent's list if it had one.
+    /// </summary>
+    /// <param name="child">An alive entity of this world.</param>
+    /// <param name="parent">An alive entity of this world, other than <paramref name="child"/> and its descendants.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="child"/> or <paramref name="parent"/> is <see cref="Entity.Null"/>; the parameter name says which.
+    /// </exception>
+    /// <exception cref="StaleHandleException">
+    /// <paramref name="child"/> or <paramref name="parent"/> is stale: despawned, its slot retired, or its index outside
+    /// this world's table.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="child"/> or <paramref name="parent"/> is pending; or <paramref name="parent"/> is
+    /// <paramref name="child"/> or one of its descendants (a cycle); or <paramref name="child"/> would end deeper than
+    /// <see cref="WorldOptions.MaxHierarchyDepth"/>; the message says which. Or
+    /// <see cref="Parent"/> or <see cref="Children"/> can't be registered (the registry is full), or a target archetype
+    /// is new and its row is too wide for a chunk; or a chunk enumeration of the world is live, or the running system
+    /// isn't exclusive, which are checked first.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The allocator can't provide what the change needs: a grown children slab, a chunk for an entity
+    /// that moves, grown chunk arrays or an edge table. Nothing changes, but for the types registered, the archetypes
+    /// created, the chunks pooled and the slab slots carved on the way, which stay for reuse.
+    /// </exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
+    /// <remarks>
+    /// <para>
+    /// <b>Order of checks:</b> the owner thread and disposal, the live enumeration and the running system, then
+    /// <paramref name="child"/>, then <paramref name="parent"/>, then the cycle and depth checks, all before anything
+    /// changes. An entity's depth is its number of ancestors: a root is at depth 0, its children at depth 1. Both checks
+    /// walk up from <paramref name="parent"/>, so they take at most <see cref="WorldOptions.MaxHierarchyDepth"/> steps.
+    /// Only the child's own depth is checked, not its descendants'.
+    /// </para>
+    /// <para>
+    /// <b>The change.</b> When <paramref name="parent"/> is already the child's parent, nothing changes. Otherwise the
+    /// child is appended to the parent's list, and removed from its previous parent's list with the order of the rest
+    /// kept. A parent gains <see cref="Children"/> with its first child, and a previous parent loses it with its last
+    /// child; the child gains <see cref="Parent"/> if it had none. Each of those is a move, stamped as
+    /// <c>Add</c> and <c>Remove</c> stamp. A <see cref="Parent"/> or <see cref="Children"/> that stays has its
+    /// <c>Changed</c> tick stamped where it is. Spans from <see cref="GetChildren"/> are invalidated, as by any
+    /// structural change.
+    /// </para>
+    /// <para>
+    /// Allocates no managed memory once both types are registered and the archetypes the moves land in exist. Makes an
+    /// allocator call when it creates one of those archetypes, when a list outgrows the capacity classes the slab has
+    /// free, or as <c>Add</c> does for a move (a chunk, chunk arrays, an edge); a hierarchy that keeps its sizes makes
+    /// none.
+    /// </para>
+    /// </remarks>
+    public void SetParent(Entity child, Entity parent)
+    {
+        ThrowIfStructuralUnusable("EcsWorld.SetParent");
+        EntityRecord childRecord = ValidateArgument(child, nameof(child));
+        EntityRecord parentRecord = ValidateArgument(parent, nameof(parent));
+        if (child == parent)
+        {
+            throw new InvalidOperationException($"EcsWorld.SetParent: {child} can't be its own parent.");
+        }
+
+        Entity previous = ParentOf(childRecord);
+        if (previous == parent)
+        {
+            return;
+        }
+
+        _ = ParentDepth(child, parent);
+
+        // From here on, only allocations can fail, and each comes before the first visible change.
+        ComponentId parentId = _components.Register<Parent>();
+        ComponentId childrenId = _components.Register<Children>();
+        Archetype parentArchetype = _archetypes[parentRecord.Archetype];
+        Archetype childArchetype = _archetypes[childRecord.Archetype];
+        bool hadChildren = TryGetChildren(parentRecord, out Children list);
+        bool leaving = TryGetLocationWithChildren(previous, out EntityRecord previousRecord, out Children previousList);
+        Archetype? parentTarget = hadChildren ? null : parentArchetype.WithAdded(childrenId);
+        Archetype? childTarget = childArchetype.Signature.Contains(parentId.Index) ? null : childArchetype.WithAdded(parentId);
+        Archetype? previousTarget = leaving && previousList.Count == 1
+            ? _archetypes[previousRecord.Archetype].WithRemoved(childrenId)
+            : null;
+
+        int sizeClass = hadChildren ? list.SizeClass : 0;
+        int start = -1;
+        if (!hadChildren || list.Count == 1 << list.SizeClass)
+        {
+            sizeClass = hadChildren ? sizeClass + 1 : 0;
+            start = _childrenSlab.Rent(sizeClass);
+        }
+
+        try
+        {
+            ReserveRows(parentTarget, childTarget, previousTarget);
+        }
+        catch
+        {
+            if (start >= 0)
+            {
+                _childrenSlab.Return(start, sizeClass);
+            }
+
+            throw;
+        }
+
+        if (start < 0)
+        {
+            start = list.Start;
+        }
+        else if (hadChildren)
+        {
+            _childrenSlab.Range(list.Start, list.Count).CopyTo(_childrenSlab.Range(start, list.Count));
+            _childrenSlab.Return(list.Start, list.SizeClass);
+        }
+
+        int count = hadChildren ? list.Count + 1 : 1;
+        _childrenSlab.Range(start, count)[^1] = child;
+        WriteHierarchyComponent(parent, childrenId, new Children(start, count, sizeClass));
+        WriteHierarchyComponent(child, parentId, new Parent(parent));
+        if (leaving)
+        {
+            RemoveChild(previous, child, childrenId);
+        }
+    }
+
+    /// <summary>Returns <paramref name="parent"/>'s children, in the order they were parented to it.</summary>
+    /// <param name="parent">An alive entity of this world.</param>
+    /// <returns>
+    /// The children, empty if the entity has none. The span reads the world's children slab: it is invalidated by any
+    /// structural change, so read it before the next one.
+    /// </returns>
+    /// <exception cref="ArgumentException"><paramref name="parent"/> is <see cref="Entity.Null"/>.</exception>
+    /// <exception cref="StaleHandleException">
+    /// <paramref name="parent"/> is stale: despawned, its slot retired, or its index outside this world's table.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="parent"/> is pending; or the running system didn't declare read access to
+    /// <see cref="Children"/>, which is checked before the entity, and the message names the system.
+    /// </exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
+    /// <remarks>
+    /// A read of <see cref="Children"/>: inside a running system it needs read access to it, declared with
+    /// <c>Reads&lt;Children&gt;()</c> or a query term that reads it. Stamps nothing. Allocates nothing.
+    /// </remarks>
+    public ReadOnlySpan<Entity> GetChildren(Entity parent)
+    {
+        ThrowIfUnusable("EcsWorld.GetChildren");
+        _accessGuard.ThrowIfCannotRead<Children>(_components, "EcsWorld.GetChildren");
+        EntityRecord record = ValidateArgument(parent, nameof(parent));
+        return TryGetChildren(record, out Children list) ? _childrenSlab.Range(list.Start, list.Count) : default;
+    }
+
+    // Validate, with the argument's own name in the exception for Entity.Null.
+    private EntityRecord ValidateArgument(Entity entity, string paramName)
+    {
+        if (entity.IsNull)
+        {
+            throw new ArgumentException("Entity.Null doesn't refer to an entity.", paramName);
+        }
+
+        return _entities.Validate(entity);
+    }
+
+    // The parent a Parent component names, or Entity.Null when the entity has none.
+    private Entity ParentOf(EntityRecord record)
+    {
+        Archetype archetype = _archetypes[record.Archetype];
+        return _components.TryGetId<Parent>(out ComponentId id) && archetype.Signature.Contains(id.Index)
+            ? ValueAt<Parent>(archetype, record.Chunk, record.Row, ColumnOf(archetype, id)).Value
+            : Entity.Null;
+    }
+
+    private bool TryGetChildren(EntityRecord record, out Children list)
+    {
+        Archetype archetype = _archetypes[record.Archetype];
+        if (_components.TryGetId<Children>(out ComponentId id) && archetype.Signature.Contains(id.Index))
+        {
+            list = ValueAt<Children>(archetype, record.Chunk, record.Row, ColumnOf(archetype, id));
+            return true;
+        }
+
+        list = default;
+        return false;
+    }
+
+    // Whether the entity is alive and has children; a dead parent or child is a leaf to the walks.
+    private bool TryGetLocationWithChildren(Entity entity, out EntityRecord record, out Children list)
+    {
+        if (_entities.TryGetLocation(entity, out record))
+        {
+            return TryGetChildren(record, out list);
+        }
+
+        list = default;
+        return false;
+    }
+
+    // Walks up from parent and returns its depth (its number of alive ancestors), after checking that child isn't one
+    // of them and that the child would be no deeper than MaxHierarchyDepth. Ancestors are within MaxHierarchyDepth
+    // steps, and the walk stops one step past the limit at the latest.
+    private int ParentDepth(Entity child, Entity parent)
+    {
+        Entity node = parent;
+        for (int depth = 0; ; depth++)
+        {
+            _ = _entities.TryGetLocation(node, out EntityRecord record);
+            Entity up = ParentOf(record);
+            if (up.IsNull || !_entities.IsAlive(up))
+            {
+                return depth;
+            }
+
+            if (up == child)
+            {
+                throw new InvalidOperationException(
+                    $"EcsWorld.SetParent: {parent} is a descendant of {child}, so parenting {child} to it would make a cycle.");
+            }
+
+            // up exists, so parent is at depth + 1 at least, and the child would be at depth + 2.
+            if (depth + 2 > _maxHierarchyDepth)
+            {
+                throw TooDeep(child, parent);
+            }
+
+            node = up;
+        }
+    }
+
+    private InvalidOperationException TooDeep(Entity child, Entity parent) => new(
+        $"EcsWorld.SetParent: parenting {child} to {parent} would put {child} deeper than WorldOptions.MaxHierarchyDepth ({_maxHierarchyDepth}).");
+
+    // Removes child from an alive owner's list, keeping the order of the rest; the owner loses Children with its last
+    // child. Its move can't fail: ReserveRows ran for it.
+    private void RemoveChild(Entity owner, Entity child, ComponentId childrenId)
+    {
+        EntityRecord record = _entities.GetRecord((int)owner.Index);
+        _ = TryGetChildren(record, out Children list);
+        if (list.Count == 1)
+        {
+            _childrenSlab.Return(list.Start, list.SizeClass);
+            _ = RemoveById(owner, record, childrenId);
+            return;
+        }
+
+        Span<Entity> entries = _childrenSlab.Range(list.Start, list.Count);
+        int at = entries.IndexOf(child);
+        entries[(at + 1)..].CopyTo(entries[at..]);
+        WriteHierarchyComponent(owner, childrenId, new Children(list.Start, list.Count - 1, list.SizeClass));
+    }
+
+    // Replaces an engine component in place, stamping its Changed tick, or adds it by a move as Add does.
+    private void WriteHierarchyComponent<T>(Entity entity, ComponentId id, in T value)
+        where T : unmanaged, IComponent
+    {
+        EntityRecord record = _entities.GetRecord((int)entity.Index);
+        Archetype source = _archetypes[record.Archetype];
+        if (source.Signature.Contains(id.Index))
+        {
+            ValueAt<T>(source, record.Chunk, record.Row, StampReplaced(source, record.Chunk, id)) = value;
+            return;
+        }
+
+        (Archetype target, int chunk, int row, int column) = MoveAdding(entity, record, source, id);
+        ValueAt<T>(target, chunk, row, column) = value;
+    }
+
+    // Makes sure the moves into the given archetypes (one row each; null for none) can append their rows without an
+    // allocator call, so the moves that follow can't fail: adds the chunks those rows would need, which grows the chunk
+    // arrays and fills the pool, then removes them again, returning their blocks to the pool. When it throws, the
+    // chunks added so far are removed and nothing else has changed. The callers never pass a third equal to first or
+    // second (a previous parent's target lacks the Children the parent's target has, and a child with a previous parent
+    // has Parent and no target), so the Same terms for third are 0; they keep the reservation right for any arguments.
+    private void ReserveRows(Archetype? first, Archetype? second, Archetype? third)
+    {
+        int addedFirst = 0;
+        int addedSecond = 0;
+        int addedThird = 0;
+        try
+        {
+            AddChunks(first, 1 + Same(second, first) + Same(third, first), ref addedFirst);
+            if (second != first)
+            {
+                AddChunks(second, 1 + Same(third, second), ref addedSecond);
+            }
+
+            if (third != first && third != second)
+            {
+                AddChunks(third, 1, ref addedThird);
+            }
+        }
+        finally
+        {
+            RemoveChunks(first, addedFirst);
+            RemoveChunks(second, addedSecond);
+            RemoveChunks(third, addedThird);
+        }
+    }
+
+    private static int Same(Archetype? candidate, Archetype? target) => candidate is not null && candidate == target ? 1 : 0;
+
+    private void AddChunks(Archetype? target, int rows, ref int added)
+    {
+        if (target is null)
+        {
+            return;
+        }
+
+        int last = target.Chunks.ChunkCount - 1;
+        int room = last < 0 ? 0 : target.Layout.Capacity - target.Chunks.GetCount(last);
+        for (; room < rows; room += target.Layout.Capacity)
+        {
+            _ = target.Chunks.AddChunk(_changeTick);
+            added++;
+        }
+    }
+
+    private static void RemoveChunks(Archetype? target, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            target!.Chunks.RemoveLastChunk();
+        }
+    }
+}

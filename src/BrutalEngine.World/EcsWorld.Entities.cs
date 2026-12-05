@@ -91,8 +91,9 @@ public sealed partial class EcsWorld
     /// spawn with an advanced generation, or retired once its generation reaches <see cref="uint.MaxValue"/>.
     /// </para>
     /// <para>
-    /// Once the world has a hierarchy (docs/design/world.md, section 8), despawning an entity also despawns its
-    /// descendants; until then it despawns the entity only.
+    /// Despawning doesn't change the hierarchy (docs/design/world.md, section 8): a despawned parent's children keep a
+    /// <see cref="Hierarchy.Parent"/> naming it, and its children list stays reserved until the world is disposed; a
+    /// despawned child stays in its parent's <see cref="GetChildren"/> list.
     /// </para>
     /// <para>Allocates no managed memory and makes no allocator call.</para>
     /// </remarks>
