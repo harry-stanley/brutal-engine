@@ -11,8 +11,10 @@ namespace BrutalEngine.Runtime;
 /// </summary>
 /// <remarks>
 /// A game never sets these: with the defaults the host uses the SDL 3 platform and the Vulkan backend. They exist for
-/// the headless test host and for servers. Equality compares the delegates and the backend by reference. An immutable
-/// record, safe to share between threads. Creating one allocates; reading it doesn't.
+/// the headless test host and for servers. Equality compares the delegates with <see cref="Delegate.Equals(object?)"/>,
+/// which compares their targets and methods, so two delegates made from the same method on the same target are equal;
+/// it compares the backend by reference. An immutable record, safe to share between threads. Creating one allocates;
+/// reading it doesn't.
 /// </remarks>
 public sealed record HostBackends
 {
