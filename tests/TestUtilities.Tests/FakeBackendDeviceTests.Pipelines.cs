@@ -84,6 +84,9 @@ public sealed partial class FakeBackendDeviceTests
         "CreateBindGroup of a destroyed layout",
         "CreateBindGroup of a destroyed sampler",
         "CreateBindGroup of a non-buffer id",
+        "CreateBindGroup of a destroyed sampler after a live entry",
+        "CreateBindGroup of a destroyed view",
+        "CreateBindGroup of a non-view id",
         "CreateBindGroup frame-lifetime with no frame open",
         "CreateBindGroup frame-lifetime after its frame was executed",
         "CreatePipelineLayout after Dispose",
@@ -124,6 +127,13 @@ public sealed partial class FakeBackendDeviceTests
                 Layout = live.GroupLayout,
                 Entries = new[] { BindGroupEntry.FromBuffer(0, new BufferBinding(PipelineHandles.NewBufferHandle(Record(BackendObjectKind.Buffer, sampler, 43)))) },
             }),
+            "CreateBindGroup of a destroyed sampler after a live entry" => () => device.CreateBindGroup(new BindGroupDescription
+            {
+                Layout = live.GroupLayout,
+                Entries = new[] { BindGroupEntry.FromSampler(0, live.Sampler), BindGroupEntry.FromSampler(1, dead.Sampler) },
+            }),
+            "CreateBindGroup of a destroyed view" => ViewGroupCall(DestroyedView()),
+            "CreateBindGroup of a non-view id" => ViewGroupCall(sampler),
             "CreateBindGroup frame-lifetime with no frame open" => () => device.CreateBindGroup(BindGroupOf(live, BindGroupLifetime.Frame)),
             "CreateBindGroup frame-lifetime after its frame was executed" => AfterExecute(() => device.CreateBindGroup(BindGroupOf(live, BindGroupLifetime.Frame))),
             "CreatePipelineLayout after Dispose" => AfterDispose(() => device.CreatePipelineLayout(PipelineLayoutOf(live.GroupLayout))),
@@ -144,6 +154,22 @@ public sealed partial class FakeBackendDeviceTests
         {
             device.Dispose();
             return action;
+        }
+
+        // A group of one texture entry, its view recorded in the table under a handle of its own before the calls are
+        // counted.
+        Action ViewGroupCall(ulong viewId)
+        {
+            BindGroupEntry[] entries = [BindGroupEntry.FromTexture(0, PipelineHandles.NewTextureViewHandle(Record(BackendObjectKind.TextureView, viewId, 44)))];
+            return () => device.CreateBindGroup(new BindGroupDescription { Layout = live.GroupLayout, Entries = entries });
+        }
+
+        ulong DestroyedView()
+        {
+            ulong texture = device.CreateTexture(FakeBackendFixture.Texture()).Value;
+            ulong view = device.CreateTextureView(_fixture.ViewOf(texture, 45)).Value;
+            device.Destroy(BackendObjectKind.TextureView, view);
+            return view;
         }
 
         Action AfterExecute(Action action)
@@ -338,5 +364,8 @@ public sealed partial class FakeBackendDeviceTests
 
         [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
         public static extern BufferHandle NewBufferHandle(Handle value);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+        public static extern TextureViewHandle NewTextureViewHandle(Handle value);
     }
 }
