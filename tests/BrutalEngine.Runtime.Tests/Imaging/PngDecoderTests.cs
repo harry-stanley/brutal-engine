@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using BrutalEngine.Core;
 using BrutalEngine.Runtime.Imaging;
+using BrutalEngine.Runtime.Tests.Splash;
 using Xunit;
 
 namespace BrutalEngine.Runtime.Tests.Imaging;
@@ -19,9 +20,10 @@ public sealed class PngDecoderTests
     /// <summary>
     /// SHA-256 of the 712 x 168 x 4 RGBA bytes the M0 path gives for samples/HelloWindow/Assets/LOGO_BRUTAL_WHT.png:
     /// HelloWindow's <c>SplashLogo.Load</c> (SDL_LoadPNG, SDL_ConvertSurface to SDL_PIXELFORMAT_RGBA32, rows copied
-    /// without the surface's pitch padding), hashed top row first by a scratch program on linux-x64 with SDL 3.4.
+    /// without the surface's pitch padding), hashed top row first by a scratch program on linux-x64 with SDL 3.4. Runtime's
+    /// embedded logo is the same file byte for byte (<see cref="SplashLogoTests.EmbeddedLogo_HashPinned"/>).
     /// </summary>
-    private const string M0LogoSha256 = "db74be66177e57bf65f912d9be1c554b47956bdccff392e72f444d3e066153c7";
+    internal const string M0LogoSha256 = "db74be66177e57bf65f912d9be1c554b47956bdccff392e72f444d3e066153c7";
 
     /// <summary>The bomb's copies of 258 bytes: it inflates to 4,295,700,001 bytes, past 2^32, from about 4 MiB.</summary>
     private const long BombCopies = 16_650_000;
@@ -65,7 +67,7 @@ public sealed class PngDecoderTests
     [Fact]
     public void BrutalLogo_MatchesM0Hash()
     {
-        byte[] png = File.ReadAllBytes(Path.Combine(RepositoryRoot(), "samples", "HelloWindow", "Assets", "LOGO_BRUTAL_WHT.png"));
+        byte[] png = SplashLogoTests.EmbeddedBrutalPng();
 
         (PngHeader header, byte[] rgba) = DecodeValid(png);
 

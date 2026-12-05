@@ -200,6 +200,9 @@ BrutalEngine.Runtime.ModuleStatus.Name.init -> void
 BrutalEngine.Runtime.ModuleStatus.State.get -> BrutalEngine.Runtime.ModuleState
 BrutalEngine.Runtime.ModuleStatus.State.init -> void
 BrutalEngine.Runtime.RuntimeFeatures
+BrutalEngine.Runtime.Splash.SplashLogo
+BrutalEngine.Runtime.Splash.SplashLogo.Height.get -> int
+BrutalEngine.Runtime.Splash.SplashLogo.Width.get -> int
 override BrutalEngine.Runtime.EngineOptions.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.EngineOptions.GetHashCode() -> int
 override BrutalEngine.Runtime.EngineOptions.ToString() -> string!
@@ -241,6 +244,8 @@ static BrutalEngine.Runtime.ModuleInfo.operator ==(BrutalEngine.Runtime.ModuleIn
 static BrutalEngine.Runtime.ModuleStatus.operator !=(BrutalEngine.Runtime.ModuleStatus left, BrutalEngine.Runtime.ModuleStatus right) -> bool
 static BrutalEngine.Runtime.ModuleStatus.operator ==(BrutalEngine.Runtime.ModuleStatus left, BrutalEngine.Runtime.ModuleStatus right) -> bool
 static BrutalEngine.Runtime.RuntimeFeatures.IsDevelopmentBuild.get -> bool
+static BrutalEngine.Runtime.Splash.SplashLogo.FromPng(System.ReadOnlySpan<byte> png) -> BrutalEngine.Core.Result<BrutalEngine.Runtime.Splash.SplashLogo!>
+static BrutalEngine.Runtime.Splash.SplashLogo.FromRgba(int width, int height, System.ReadOnlySpan<byte> rgba) -> BrutalEngine.Runtime.Splash.SplashLogo!
 ~override BrutalEngine.Runtime.FrameTiming.Equals(object obj) -> bool
 ~override BrutalEngine.Runtime.FrameTiming.ToString() -> string
 ~override BrutalEngine.Runtime.HostFailure.Equals(object obj) -> bool
