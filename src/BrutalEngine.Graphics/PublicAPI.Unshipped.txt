@@ -731,6 +731,7 @@ BrutalEngine.Graphics.GraphicsDevice.Adapter.get -> BrutalEngine.Graphics.Graphi
 BrutalEngine.Graphics.GraphicsDevice.BeginFrame(out BrutalEngine.Graphics.CommandList commands) -> BrutalEngine.Graphics.FrameStatus
 BrutalEngine.Graphics.GraphicsDevice.Capabilities.get -> BrutalEngine.Graphics.GraphicsCapabilities!
 BrutalEngine.Graphics.GraphicsDevice.CompletedFrameNumber.get -> long
+BrutalEngine.Graphics.GraphicsDevice.CreateBindGroup(in BrutalEngine.Graphics.BindGroupDescription description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.BindGroupHandle>
 BrutalEngine.Graphics.GraphicsDevice.CreateBindGroupLayout(in BrutalEngine.Graphics.BindGroupLayoutDescription description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.BindGroupLayoutHandle>
 BrutalEngine.Graphics.GraphicsDevice.CreateBuffer(in BrutalEngine.Graphics.BufferDescription description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.BufferHandle>
 BrutalEngine.Graphics.GraphicsDevice.CreateComputePipeline(BrutalEngine.Graphics.ComputePipelineDescription! description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.ComputePipelineHandle>

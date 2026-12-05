@@ -453,19 +453,32 @@ public sealed partial class GraphicsDevice
     /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
     public void Destroy(PipelineLayoutHandle layout) => DestroyObject(BackendObjectKind.PipelineLayout, layout.Value, nameof(layout));
 
-    /// <summary>Destroys a bind group: its handle and every copy become stale at once.</summary>
-    /// <param name="bindGroup">A live bind group of this device.</param>
-    /// <exception cref="ArgumentException"><paramref name="bindGroup"/> is the null handle.</exception>
+    /// <summary>Destroys a persistent bind group: its handle and every copy become stale at once.</summary>
+    /// <param name="bindGroup">A live persistent bind group of this device.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="bindGroup"/> is the null handle, or a frame group, which is released with its frame (it goes stale
+    /// when the frame is submitted); nothing changed.
+    /// </exception>
     /// <exception cref="StaleHandleException">
     /// <paramref name="bindGroup"/> isn't a live bind group of this device: it was destroyed already, or was never
-    /// issued here. A handle from another device is detected only when its index or generation doesn't match a live
-    /// bind group here; one that matches can't be told apart from it. Until bind groups can be created, every non-null
-    /// handle is stale.
+    /// issued here, or is a frame group of a submitted frame. A handle from another device is detected only when its index
+    /// or generation doesn't match a live bind group here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
-    public void Destroy(BindGroupHandle bindGroup) => DestroyObject(BackendObjectKind.BindGroup, bindGroup.Value, nameof(bindGroup));
+    public void Destroy(BindGroupHandle bindGroup)
+    {
+        ThrowIfUnusable(DestroyApi);
+        _handles.ThrowIfNotLive(BackendObjectKind.BindGroup, bindGroup.Value, nameof(bindGroup));
+        if (_handles.IsOwned(BackendObjectKind.BindGroup, bindGroup.Value))
+        {
+            throw new ArgumentException(
+                "Destroy: the bind group is a frame group, which is released with its frame; it goes stale when its frame is submitted.", nameof(bindGroup));
+        }
+
+        DestroyObject(BackendObjectKind.BindGroup, bindGroup.Value, nameof(bindGroup));
+    }
 
     /// <summary>Destroys a graphics pipeline: its handle and every copy become stale at once.</summary>
     /// <param name="pipeline">A live graphics pipeline of this device.</param>

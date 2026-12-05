@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Internal;
 using BrutalEngine.Graphics.Validation;
 
 namespace BrutalEngine.Graphics;
@@ -14,6 +15,10 @@ public sealed partial class GraphicsDevice
     private const string CreatePipelineLayoutApi = nameof(GraphicsDevice) + "." + nameof(CreatePipelineLayout);
     private const string CreateGraphicsPipelineApi = nameof(GraphicsDevice) + "." + nameof(CreateGraphicsPipeline);
     private const string CreateComputePipelineApi = nameof(GraphicsDevice) + "." + nameof(CreateComputePipeline);
+    private const string CreateBindGroupApi = nameof(GraphicsDevice) + "." + nameof(CreateBindGroup);
+
+    // The bind group checks, and the open frame's frame groups, which SubmitFrame makes stale.
+    private readonly BindGroupTracking _bindGroups = new();
 
     /// <summary>Creates a shader module from cooked shader code.</summary>
     /// <param name="description">The module's code, one entry per format, and its debug name.</param>
@@ -75,8 +80,9 @@ public sealed partial class GraphicsDevice
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
-    /// Destroying the layout doesn't affect pipeline layouts already created from it. A non-empty debug name names the
-    /// backend object. Owner thread. Allocates.
+    /// The device keeps a copy of the entries to check bind groups against. Destroying the layout doesn't affect pipeline
+    /// layouts and bind groups already created from it. A non-empty debug name names the backend object. Owner thread.
+    /// Allocates.
     /// </remarks>
     public Result<BindGroupLayoutHandle> CreateBindGroupLayout(in BindGroupLayoutDescription description)
     {
@@ -87,10 +93,16 @@ public sealed partial class GraphicsDevice
             return LostError(CreateBindGroupLayoutApi);
         }
 
+        BindGroupLayoutEntry[] entries = description.Entries.ToArray();
         Result<ulong> created = _backend.CreateBindGroupLayout(description);
-        return created.TryGetValue(out ulong id)
-            ? new BindGroupLayoutHandle(Register(BackendObjectKind.BindGroupLayout, id, description.DebugName, link: default))
-            : CreationFailed(CreateBindGroupLayoutApi, created.Error);
+        if (!created.TryGetValue(out ulong id))
+        {
+            return CreationFailed(CreateBindGroupLayoutApi, created.Error);
+        }
+
+        Handle layout = Register(BackendObjectKind.BindGroupLayout, id, description.DebugName, link: default);
+        _handles.SetLayoutEntries(layout, entries);
+        return new BindGroupLayoutHandle(layout);
     }
 
     /// <summary>Creates a pipeline layout: the bind group layouts of each group number and the push-constant range.</summary>
@@ -275,6 +287,122 @@ public sealed partial class GraphicsDevice
         return created.TryGetValue(out ulong id)
             ? new ComputePipelineHandle(Register(BackendObjectKind.ComputePipeline, id, description.DebugName, link: default))
             : CreationFailed(CreateComputePipelineApi, created.Error);
+    }
+
+    /// <summary>Creates a bind group: one resource for each binding (and array element) of its layout.</summary>
+    /// <param name="description">The layout, the entries, the lifetime and, for a persistent group, the debug name.</param>
+    /// <returns>
+    /// The group's handle. A <see cref="BindGroupLifetime.Persistent"/> group is owned by the device until
+    /// <see cref="Destroy(BindGroupHandle)"/> or <see cref="Dispose"/>; a <see cref="BindGroupLifetime.Frame"/> group goes
+    /// stale when the open frame is submitted, and its backend group is released with its frame slot, never through
+    /// <see cref="Destroy(BindGroupHandle)"/>. A backend failure is returned unchanged: <see cref="ErrorKind.OutOfMemory"/>,
+    /// or <see cref="ErrorKind.Unavailable"/> after device loss, reported as for <see cref="CreateBuffer"/>.
+    /// </returns>
+    /// <exception cref="ArgumentException">
+    /// The layout or an entry's resource is the null handle; an entry wasn't made by a factory; two entries share a binding
+    /// and array element; an entry's binding isn't in the layout or holds another resource type; a resource lacks the usage
+    /// its binding needs (<see cref="BufferUsage.Uniform"/> for a uniform buffer, <see cref="BufferUsage.Storage"/> for
+    /// either storage buffer, <see cref="TextureUsage.Sampled"/> or <see cref="TextureUsage.Storage"/> on a view's texture
+    /// for a sampled or storage texture); a uniform buffer's offset isn't a multiple of
+    /// <see cref="GraphicsLimits.MinUniformBufferOffsetAlignment"/>, or a storage buffer's of
+    /// <see cref="GraphicsLimits.MinStorageBufferOffsetAlignment"/>; a persistent group holds a transient allocation; or a
+    /// slot of the layout isn't filled. The message names the entry and the debug name.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The lifetime isn't a <see cref="BindGroupLifetime"/> member, an entry's array element is beyond its binding's count,
+    /// or a buffer range is negative or not inside its buffer.
+    /// </exception>
+    /// <exception cref="StaleHandleException">
+    /// The layout or an entry's resource isn't a live object of this device: it was destroyed already, or was never issued
+    /// here (a transient allocation's buffer goes stale when its frame is submitted). A handle from another device is
+    /// detected only when its index or generation doesn't match a live one here.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A frame group is created with no frame open; nothing is created. Or every bind group handle slot is live or retired
+    /// (the kind's handle allocator is exhausted): a new persistent backend group is destroyed, a frame group's is left to
+    /// its slot's pool.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The device's tables couldn't grow: before the backend call nothing is created; after it, a new persistent backend
+    /// group is destroyed and a frame group's is left to its slot's pool.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <remarks>
+    /// <para>
+    /// The description is checked against its layout and the live resources before the backend sees it, and misuse
+    /// throws on a lost device too: those checks, and a frame group's need for an open frame, come before the lost
+    /// refusal. A persistent group keeps a copy of the resources it references: once one of them is destroyed, binding
+    /// the group throws <see cref="StaleHandleException"/> naming it. Destroying the layout doesn't affect the group. A
+    /// non-empty debug name names a persistent group's backend object; a frame group's is ignored.
+    /// </para>
+    /// <para>
+    /// Owner thread. A persistent group allocates (load time). A frame group allocates no managed memory once the device's
+    /// tables have grown to the most frame groups a frame has created, except the exception; on a lost device it returns
+    /// <see cref="ErrorKind.Unavailable"/> without allocating.
+    /// </para>
+    /// </remarks>
+    public Result<BindGroupHandle> CreateBindGroup(in BindGroupDescription description)
+    {
+        ThrowIfUnusable(CreateBindGroupApi);
+        PipelineValidator.Validate(description);
+        _handles.ThrowIfNotLive(BackendObjectKind.BindGroupLayout, description.Layout.Value, nameof(description));
+        bool frame = description.Lifetime == BindGroupLifetime.Frame;
+        if (frame && !_frameOpen)
+        {
+            throw new InvalidOperationException($"{CreateBindGroupApi}: a Frame group needs an open frame; call BeginFrame first.");
+        }
+
+        BindGroupTracking.Validate(description, _handles, Capabilities.Limits);
+        if (IsLostCore)
+        {
+            // A constant message, so a lost frame's groups are refused without allocating.
+            return new EngineError(ErrorKind.Unavailable, CreateBindGroupApi + LostSuffix, LostNativeCode);
+        }
+
+        // Everything that can fail for lack of memory happens before the backend call, so no backend group is left over.
+        BindGroupTracking.Reference[]? references = frame ? null : BindGroupTracking.CopyReferences(description, _handles);
+        if (frame)
+        {
+            _bindGroups.ReserveFrameGroup();
+        }
+
+        Result<ulong> created = _backend.CreateBindGroup(description);
+        if (!created.TryGetValue(out ulong id))
+        {
+            return CreationFailed(CreateBindGroupApi, created.Error);
+        }
+
+        if (frame)
+        {
+            // A failure here leaves the backend group to its slot's pool reset; frame groups never go to Destroy.
+            Handle frameGroup = _handles.AddFrameGroup(id);
+            _bindGroups.AddFrameGroup(frameGroup);
+            return new BindGroupHandle(frameGroup);
+        }
+
+        Handle group = Register(BackendObjectKind.BindGroup, id, description.DebugName, link: default);
+        _handles.SetGroupReferences(group, references!);
+        return new BindGroupHandle(group);
+    }
+
+    /// <summary>
+    /// Throws unless a bind group can be bound: it is live, and for a persistent group, no resource it references was
+    /// destroyed since it was created; a frame group keeps no references, so only its liveness is checked. The check
+    /// binding runs (docs/design/graphics.md section 1).
+    /// </summary>
+    /// <param name="bindGroup">The group to check.</param>
+    /// <exception cref="ArgumentException"><paramref name="bindGroup"/> is the null handle.</exception>
+    /// <exception cref="StaleHandleException">
+    /// <paramref name="bindGroup"/> isn't live (a frame group of a submitted frame among them), or a resource a persistent
+    /// group references was destroyed; the message then names the resource.
+    /// </exception>
+    /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
+    internal void ThrowIfBindGroupUnusable(BindGroupHandle bindGroup)
+    {
+        ThrowIfUnusable(nameof(GraphicsDevice) + "." + nameof(ThrowIfBindGroupUnusable));
+        _handles.ThrowIfNotLive(BackendObjectKind.BindGroup, bindGroup.Value, nameof(bindGroup));
+        BindGroupTracking.ThrowIfReferencesDestroyed(_handles, bindGroup.Value, _handles.GetDebugName(BackendObjectKind.BindGroup, bindGroup.Value));
     }
 
     // The format support each target needs (color: ColorTarget, Blendable when it blends; depth: DepthStencilTarget;

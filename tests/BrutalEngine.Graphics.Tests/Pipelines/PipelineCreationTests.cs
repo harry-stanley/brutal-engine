@@ -10,9 +10,10 @@ using Xunit;
 namespace BrutalEngine.Graphics.Tests.Pipelines;
 
 /// <summary>
-/// Creating shader modules, layouts and pipelines through the device, against the fake backend (docs/design/graphics.md
-/// sections 7 and 8): each kind's backend call, name, deferred destruction and leak report, and the rules that need the
-/// device's limits, format support or live objects.
+/// Creating shader modules, layouts, pipelines and persistent bind groups through the device, against the fake backend
+/// (docs/design/graphics.md sections 7 and 8): each kind's backend call, name, deferred destruction and leak report, and
+/// the rules that need the device's limits, format support or live objects. Frame groups and the bind group rules that
+/// need no limit are in BindGroupTests.
 /// </summary>
 public sealed partial class PipelineCreationTests : IDisposable
 {
@@ -39,6 +40,8 @@ public sealed partial class PipelineCreationTests : IDisposable
         { "GraphicsPipeline", null },
         { "ComputePipeline", "Particles" },
         { "ComputePipeline", null },
+        { "BindGroup", "Material" },
+        { "BindGroup", null },
     };
 
     [Theory]
@@ -79,7 +82,7 @@ public sealed partial class PipelineCreationTests : IDisposable
         device.ThrowIfLeaks();
     }
 
-    public static TheoryData<string> CreatedKinds() => ["ShaderModule", "BindGroupLayout", "PipelineLayout", "GraphicsPipeline", "ComputePipeline"];
+    public static TheoryData<string> CreatedKinds() => ["ShaderModule", "BindGroupLayout", "PipelineLayout", "GraphicsPipeline", "ComputePipeline", "BindGroup"];
 
     [Theory]
     [MemberData(nameof(CreatedKinds))]
@@ -262,6 +265,19 @@ public sealed partial class PipelineCreationTests : IDisposable
         { "8 samples, not in ColorSampleCounts", 0, nameof(ErrorKind.Unsupported), "8 samples aren't supported for color targets" },
         { "2 samples, depth only", 0, "ok", null },
         { "2 samples, depth format lacks Multisample", 0, nameof(ErrorKind.Unsupported), "Depth format Depth32Float lacks Multisample support on this device." },
+        // Buffer offsets against the offset alignments: the usual 256, a real GPU's 64 (uniform) and 16 (storage), each
+        // rule with the other limit left at 256, so a check against the wrong limit fails a row.
+        { "MinUniformBufferOffsetAlignment 256", 0, "ok", null },
+        { "MinUniformBufferOffsetAlignment 256", 256, "ok", null },
+        { "MinUniformBufferOffsetAlignment 256", 272, nameof(ArgumentException), "offset 272 isn't a multiple of the device's MinUniformBufferOffsetAlignment (256)" },
+        { "MinUniformBufferOffsetAlignment 64", 64, "ok", null },
+        { "MinUniformBufferOffsetAlignment 64", 80, nameof(ArgumentException), "offset 80 isn't a multiple of the device's MinUniformBufferOffsetAlignment (64)" },
+        { "MinStorageBufferOffsetAlignment 16", 16, "ok", null },
+        { "MinStorageBufferOffsetAlignment 16", 272, "ok", null },
+        { "MinStorageBufferOffsetAlignment 16", 24, nameof(ArgumentException), "offset 24 isn't a multiple of the device's MinStorageBufferOffsetAlignment (16)" },
+        { "MinStorageBufferOffsetAlignment 256", 272, nameof(ArgumentException), "MinStorageBufferOffsetAlignment (256)" },
+        { "MinStorageBufferOffsetAlignment 16 read-only", 48, "ok", null },
+        { "MinStorageBufferOffsetAlignment 16 read-only", 40, nameof(ArgumentException), "offset 40 isn't a multiple of the device's MinStorageBufferOffsetAlignment (16)" },
     };
 
     [Theory]
@@ -269,7 +285,7 @@ public sealed partial class PipelineCreationTests : IDisposable
     public void LiveRules_Table(string row, int value, string expected, string? message)
     {
         string[] words = row.Split(' ');
-        int limit = words[0].StartsWith("Max", StringComparison.Ordinal) ? int.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
+        int limit = words[0].StartsWith('M') ? int.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
         GraphicsLimits limits = FakeBackendScript.DefaultCapabilities.Limits;
         _fixture.Script.Capabilities = FakeBackendScript.DefaultCapabilities with
         {
@@ -278,6 +294,8 @@ public sealed partial class PipelineCreationTests : IDisposable
                 "MaxBindGroups" => limits with { MaxBindGroups = limit },
                 "MaxPushConstantBytes" => limits with { MaxPushConstantBytes = limit },
                 "MaxColorTargets" => limits with { MaxColorTargets = limit },
+                "MinUniformBufferOffsetAlignment" => limits with { MinUniformBufferOffsetAlignment = limit },
+                "MinStorageBufferOffsetAlignment" => limits with { MinStorageBufferOffsetAlignment = limit },
                 _ => limits,
             },
         };
@@ -295,12 +313,23 @@ public sealed partial class PipelineCreationTests : IDisposable
         var opaque = new ColorTargetState(TextureFormat.Rgba16Float, null);
         var depth = new DepthState(TextureFormat.Depth32Float, Write: true);
         GraphicsPipelineDescription pipeline = Pipeline(prerequisites) with { DebugName = "Rows" };
+        // The alignment rows bind a 4096-byte uniform and storage buffer to a binding of the row's type.
+        BufferHandle buffer = device.CreateBuffer(new BufferDescription { Size = 4096, Usage = BufferUsage.Uniform | BufferUsage.Storage }).Value;
+        BindingType bufferType = words[0] == "MinUniformBufferOffsetAlignment" ? BindingType.UniformBuffer
+            : row.EndsWith("read-only", StringComparison.Ordinal) ? BindingType.ReadOnlyStorageBuffer : BindingType.StorageBuffer;
+        BindGroupLayoutHandle bufferLayout = device.CreateBindGroupLayout(Layout(new BindGroupLayoutEntry(0, ShaderStages.Compute, bufferType))).Value;
         ColorTargetState first = pipeline.ColorTargets.Span[0];
         Func<Result> create = words[0] switch
         {
             "MaxBindGroups" => () => Untyped(device.CreatePipelineLayout(PipelineLayout([.. Enumerable.Repeat(prerequisites.GroupLayout, value)], debugName: "Rows"))),
             "MaxPushConstantBytes" => () => Untyped(device.CreatePipelineLayout(PipelineLayout([], new PushConstantRange(ShaderStages.Vertex, value), "Rows"))),
             "MaxColorTargets" => () => Untyped(device.CreateGraphicsPipeline(pipeline with { ColorTargets = Enumerable.Repeat(opaque, value).ToArray() })),
+            "MinUniformBufferOffsetAlignment" or "MinStorageBufferOffsetAlignment" => () => Untyped(device.CreateBindGroup(new BindGroupDescription
+            {
+                Layout = bufferLayout,
+                Entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(buffer, value, 16))],
+                DebugName = "Rows",
+            })),
             _ => () => Untyped(device.CreateGraphicsPipeline(row switch
             {
                 "Second color target lacks ColorTarget" or "Opaque target lacks Blendable" => pipeline with { ColorTargets = new[] { first, opaque } },
@@ -324,9 +353,11 @@ public sealed partial class PipelineCreationTests : IDisposable
             return;
         }
 
-        if (expected == nameof(ArgumentOutOfRangeException))
+        if (expected is nameof(ArgumentOutOfRangeException) or nameof(ArgumentException))
         {
-            ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(() => create());
+            ArgumentException thrown = expected == nameof(ArgumentException)
+                ? Assert.Throws<ArgumentException>(() => create())
+                : Assert.Throws<ArgumentOutOfRangeException>(() => create());
             Assert.Equal("description", thrown.ParamName);
             Assert.Contains(message!, thrown.Message, StringComparison.Ordinal);
             Assert.Contains("'Rows'", thrown.Message, StringComparison.Ordinal);
@@ -370,6 +401,7 @@ public sealed partial class PipelineCreationTests : IDisposable
         BackendObjectKind.BindGroupLayout => FakeBackendOperation.CreateBindGroupLayout,
         BackendObjectKind.PipelineLayout => FakeBackendOperation.CreatePipelineLayout,
         BackendObjectKind.GraphicsPipeline => FakeBackendOperation.CreateGraphicsPipeline,
+        BackendObjectKind.BindGroup => FakeBackendOperation.CreateBindGroup,
         _ => FakeBackendOperation.CreateComputePipeline,
     };
 
@@ -395,7 +427,8 @@ public sealed partial class PipelineCreationTests : IDisposable
         BindGroupLayoutHandle groupLayout = device.CreateBindGroupLayout(Layout(new BindGroupLayoutEntry(0, ShaderStages.Fragment, BindingType.Sampler))).Value;
         ShaderModuleHandle module = device.CreateShaderModule(Module(_spirV)).Value;
         PipelineLayoutHandle pipelineLayout = device.CreatePipelineLayout(PipelineLayout([groupLayout])).Value;
-        return new Prerequisites(groupLayout, module, pipelineLayout);
+        SamplerHandle sampler = device.CreateSampler(new SamplerDescription()).Value;
+        return new Prerequisites(groupLayout, module, pipelineLayout, sampler);
     }
 
     private static ComputePipelineDescription Compute(Prerequisites prerequisites, string? debugName) =>
@@ -407,7 +440,15 @@ public sealed partial class PipelineCreationTests : IDisposable
         BackendObjectKind.BindGroupLayout => Untyped(device.CreateBindGroupLayout(Layout() with { DebugName = debugName })),
         BackendObjectKind.PipelineLayout => Untyped(device.CreatePipelineLayout(PipelineLayout([prerequisites.GroupLayout], new PushConstantRange(ShaderStages.Vertex, 16), debugName))),
         BackendObjectKind.GraphicsPipeline => Untyped(device.CreateGraphicsPipeline(Pipeline(prerequisites) with { DebugName = debugName })),
+        BackendObjectKind.BindGroup => Untyped(device.CreateBindGroup(BindGroup(prerequisites, debugName))),
         _ => Untyped(device.CreateComputePipeline(Compute(prerequisites, debugName))),
+    };
+
+    private static BindGroupDescription BindGroup(Prerequisites prerequisites, string? debugName) => new()
+    {
+        Layout = prerequisites.GroupLayout,
+        Entries = new[] { BindGroupEntry.FromSampler(0, prerequisites.Sampler) },
+        DebugName = debugName,
     };
 
     private static Result Untyped<T>(Result<T> result) => result.TryGetError(out EngineError error) ? error : Result.Success;
@@ -428,6 +469,9 @@ public sealed partial class PipelineCreationTests : IDisposable
             case BackendObjectKind.GraphicsPipeline:
                 GraphicsPipelineHandle graphics = device.CreateGraphicsPipeline(Pipeline(prerequisites) with { DebugName = debugName }).Value;
                 return new Made(objects => objects.GetId(graphics), () => device.Destroy(graphics));
+            case BackendObjectKind.BindGroup:
+                BindGroupHandle group = device.CreateBindGroup(BindGroup(prerequisites, debugName)).Value;
+                return new Made(objects => objects.GetId(group), () => device.Destroy(group));
             default:
                 ComputePipelineHandle compute = device.CreateComputePipeline(Compute(prerequisites, debugName)).Value;
                 return new Made(objects => objects.GetId(compute), () => device.Destroy(compute));
@@ -435,12 +479,13 @@ public sealed partial class PipelineCreationTests : IDisposable
     }
 
     /// <summary>The objects the other kinds' creations need, made first.</summary>
-    private sealed record Prerequisites(BindGroupLayoutHandle GroupLayout, ShaderModuleHandle Module, PipelineLayoutHandle PipelineLayout)
+    private sealed record Prerequisites(BindGroupLayoutHandle GroupLayout, ShaderModuleHandle Module, PipelineLayoutHandle PipelineLayout, SamplerHandle Sampler)
     {
-        public const int Count = 3;
+        public const int Count = 4;
 
         public void Destroy(GraphicsDevice device)
         {
+            device.Destroy(Sampler);
             device.Destroy(PipelineLayout);
             device.Destroy(Module);
             device.Destroy(GroupLayout);

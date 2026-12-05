@@ -10,8 +10,9 @@ namespace BrutalEngine.Graphics.Internal;
 /// A graphics device's handle tables: one Core <see cref="HandleAllocator"/> per <see cref="BackendObjectKind"/>, the
 /// handle-to-id entries of the device's <see cref="BackendObjectTable"/>, each live object's debug name and creation
 /// order, each texture's description and default view, each view's texture, each buffer's description, mapped pointer
-/// and last-written frame, and which handles the device owns itself: transient aliases and swapchain images
-/// (docs/design/graphics.md sections 1, 3 and 6).
+/// and last-written frame, each bind group layout's entries, each persistent bind group's resources, and which handles
+/// the device owns itself: transient aliases, swapchain images and frame bind groups (docs/design/graphics.md sections
+/// 1, 3, 6 and 8).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,10 +22,11 @@ namespace BrutalEngine.Graphics.Internal;
 /// <see cref="StaleHandleException"/>.
 /// </para>
 /// <para>
-/// An alias (<see cref="AddAlias"/>) is a live buffer handle for a staging block the device owns, and a swapchain image
-/// (<see cref="AddSwapchainImage"/>) a live texture and view pair its swapchain owns. Both are <i>owned</i> entries: they
-/// resolve like any handle, but <see cref="LiveCount"/>, <see cref="ListLive"/> and <see cref="TakeAll"/> leave them out,
-/// so they are never counted, reported as leaks or destroyed through the tables; only <see cref="Remove"/> (which
+/// An alias (<see cref="AddAlias"/>) is a live buffer handle for a staging block the device owns, a swapchain image
+/// (<see cref="AddSwapchainImage"/>) a live texture and view pair its swapchain owns, and a frame bind group
+/// (<see cref="AddFrameGroup"/>) a group its frame slot's pool owns. All are <i>owned</i> entries: they resolve like
+/// any handle, but <see cref="LiveCount"/>, <see cref="ListLive"/> and <see cref="TakeAll"/> leave them out, so they
+/// are never counted, reported as leaks or destroyed through the tables; only <see cref="Remove"/> (which
 /// <see cref="RemoveAlias"/> calls) or <see cref="TakeAll"/> ends them.
 /// </para>
 /// <para>
@@ -43,6 +45,8 @@ internal sealed class HandleTables
     private TextureDescription[] _textures = [];
     private BufferDescription[] _buffers = [];
     private BufferMemory[] _memory = [];
+    private BindGroupLayoutEntry[]?[] _layoutEntries = [];
+    private BindGroupTracking.Reference[]?[] _groupReferences = [];
     private long _nextSequence;
     private int _ownedCount;
 
@@ -108,6 +112,16 @@ internal sealed class HandleTables
                 Array.Resize(ref _memory, entries.Length);
             }
 
+            if (kind == BackendObjectKind.BindGroupLayout && handle.Index >= (uint)_layoutEntries.Length)
+            {
+                Array.Resize(ref _layoutEntries, entries.Length);
+            }
+
+            if (kind == BackendObjectKind.BindGroup && handle.Index >= (uint)_groupReferences.Length)
+            {
+                Array.Resize(ref _groupReferences, entries.Length);
+            }
+
             _objects.Set(kind, handle, id);
             entries[handle.Index] = new Entry(handle, id, debugName, _nextSequence++, link);
             return handle;
@@ -136,6 +150,22 @@ internal sealed class HandleTables
     /// <summary>Makes a live alias stale; its block is the caller's, and nothing is destroyed.</summary>
     /// <param name="alias">A live alias from <see cref="AddAlias"/>.</param>
     public void RemoveAlias(Handle alias) => _ = Remove(BackendObjectKind.Buffer, alias, nameof(alias));
+
+    /// <summary>
+    /// Issues a frame bind group's handle: an owned entry, so it is never counted, reported as a leak or destroyed through
+    /// the tables; the device makes it stale with <see cref="Remove"/> when its frame is submitted.
+    /// </summary>
+    /// <param name="id">The group's backend id, from the open frame slot's pool.</param>
+    /// <returns>The new live handle.</returns>
+    /// <exception cref="OutOfMemoryException">A table couldn't grow; nothing was recorded.</exception>
+    /// <exception cref="InvalidOperationException">The bind group handle allocator is exhausted; nothing was recorded.</exception>
+    /// <remarks>Allocates only when a table grows.</remarks>
+    public Handle AddFrameGroup(ulong id)
+    {
+        Handle group = Add(BackendObjectKind.BindGroup, id, debugName: null);
+        MarkOwned(BackendObjectKind.BindGroup, group);
+        return group;
+    }
 
     /// <summary>Whether a live buffer handle is an alias.</summary>
     /// <param name="buffer">A live buffer handle.</param>
@@ -233,6 +263,32 @@ internal sealed class HandleTables
     /// <returns>The pointer <see cref="SetBuffer"/> recorded, and the frame of the last <see cref="MarkWritten"/>; -1 before one.</returns>
     public BufferMemory GetMemory(Handle buffer) => _memory[buffer.Index];
 
+    /// <summary>Records a live bind group layout's entries, which bind groups are checked against.</summary>
+    /// <param name="layout">A live bind group layout.</param>
+    /// <param name="entries">A copy of its description's entries, owned by the tables from now on.</param>
+    public void SetLayoutEntries(Handle layout, BindGroupLayoutEntry[] entries) => _layoutEntries[layout.Index] = entries;
+
+    /// <summary>Returns the entries a live bind group layout was created with.</summary>
+    /// <param name="layout">A live bind group layout.</param>
+    /// <returns>The entries <see cref="SetLayoutEntries"/> recorded; empty before it. Allocates nothing.</returns>
+    public ReadOnlySpan<BindGroupLayoutEntry> GetLayoutEntries(Handle layout) => _layoutEntries[layout.Index];
+
+    /// <summary>Records the resources a live persistent bind group references.</summary>
+    /// <param name="group">A live persistent bind group.</param>
+    /// <param name="references">One reference per entry, owned by the tables from now on.</param>
+    public void SetGroupReferences(Handle group, BindGroupTracking.Reference[] references) => _groupReferences[group.Index] = references;
+
+    /// <summary>Returns the resources a live bind group references.</summary>
+    /// <param name="group">A live bind group.</param>
+    /// <returns>What <see cref="SetGroupReferences"/> recorded; empty for a frame group. Allocates nothing.</returns>
+    public ReadOnlySpan<BindGroupTracking.Reference> GetGroupReferences(Handle group) => _groupReferences[group.Index];
+
+    /// <summary>Whether a handle is a live object of a kind; the null handle isn't.</summary>
+    /// <param name="kind">The kind the handle must be.</param>
+    /// <param name="handle">The handle to check.</param>
+    /// <returns><see langword="true"/> when the kind's allocator holds the handle as live. Allocates nothing.</returns>
+    public bool IsLive(BackendObjectKind kind, Handle handle) => !handle.IsNull && _allocators[(int)kind].IsValid(handle);
+
     /// <summary>Returns the description a live buffer was created from.</summary>
     /// <param name="buffer">A live buffer.</param>
     /// <returns>The description, by reference into the table; valid until the buffer is removed.</returns>
@@ -300,6 +356,14 @@ internal sealed class HandleTables
         {
             _buffers[handle.Index] = default;
         }
+        else if (kind == BackendObjectKind.BindGroupLayout)
+        {
+            _layoutEntries[handle.Index] = null;
+        }
+        else if (kind == BackendObjectKind.BindGroup)
+        {
+            _groupReferences[handle.Index] = null;
+        }
 
         return id;
     }
@@ -341,6 +405,8 @@ internal sealed class HandleTables
 
         Array.Clear(_textures);
         Array.Clear(_buffers);
+        Array.Clear(_layoutEntries);
+        Array.Clear(_groupReferences);
         _ownedCount = 0;
         _objects.Clear();
         return live;

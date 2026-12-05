@@ -8,11 +8,14 @@ namespace BrutalEngine.Graphics.Tests.Device;
 /// <summary>
 /// Forwards every call to the fake's device and counts <see cref="Dispose"/> calls, including the ones the fake ignores
 /// because it is already disposed, so a test sees a second dispose the fake alone would hide. It also keeps the memory
-/// of the last <see cref="CreateBuffer"/> and every view description, which the fake doesn't record.
+/// of the last <see cref="CreateBuffer"/> and every view description, which the fake doesn't record, and counts
+/// <see cref="CreateBindGroup"/> calls before the fake checks them, so a call the fake rejects is still seen.
 /// </summary>
 internal sealed class CountingBackendDevice(IBackendDevice inner) : IBackendDevice
 {
     public int DisposeCalls { get; private set; }
+
+    public int CreateBindGroupCalls { get; private set; }
 
     public BackendMemory? LastBufferMemory { get; private set; }
 
@@ -53,7 +56,11 @@ internal sealed class CountingBackendDevice(IBackendDevice inner) : IBackendDevi
 
     public Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription description) => inner.CreatePipelineLayout(description);
 
-    public Result<ulong> CreateBindGroup(in BindGroupDescription description) => inner.CreateBindGroup(description);
+    public Result<ulong> CreateBindGroup(in BindGroupDescription description)
+    {
+        CreateBindGroupCalls++;
+        return inner.CreateBindGroup(description);
+    }
 
     public Result<ulong> CreateGraphicsPipeline(GraphicsPipelineDescription description) => inner.CreateGraphicsPipeline(description);
 
