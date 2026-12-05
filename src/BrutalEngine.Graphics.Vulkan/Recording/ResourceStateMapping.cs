@@ -1,6 +1,7 @@
 using System;
 using Brutal.VulkanApi;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Pipelines;
 
 namespace BrutalEngine.Graphics.Vulkan.Recording;
 
@@ -14,7 +15,8 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <see cref="ResourceState.StorageReadWrite"/> and <see cref="ResourceState.SampledRead"/>) take their stages from the
 /// transition: <see cref="ShaderStages.Vertex"/>, <see cref="ShaderStages.Fragment"/> and
 /// <see cref="ShaderStages.Compute"/> map to the <c>VERTEX_SHADER</c>, <c>FRAGMENT_SHADER</c> and <c>COMPUTE_SHADER</c>
-/// stage bits. Every other state has fixed stages and ignores the given ones.
+/// stage bits through <see cref="StageMapping.ToPipelineStages"/>, and a shader state needs at least one stage. Every other
+/// state has fixed stages and ignores the given ones.
 /// </para>
 /// <para>
 /// The buffer-only states (<see cref="ResourceState.VertexBuffer"/>, <see cref="ResourceState.IndexBuffer"/>,
@@ -85,30 +87,9 @@ internal static class ResourceStateMapping
         };
     }
 
-    // The shader stage bits for a shader state; at least one stage is required (stages is already range-checked).
-    private static VkPipelineStageFlags2 ShaderStagesOf(ShaderStages stages)
-    {
-        if (stages == ShaderStages.None)
-        {
-            throw new ArgumentException("A shader state needs at least one shader stage.", nameof(stages));
-        }
-
-        VkPipelineStageFlags2 flags = 0;
-        if ((stages & ShaderStages.Vertex) != 0)
-        {
-            flags |= VkPipelineStageFlags2.VertexShaderBit;
-        }
-
-        if ((stages & ShaderStages.Fragment) != 0)
-        {
-            flags |= VkPipelineStageFlags2.FragmentShaderBit;
-        }
-
-        if ((stages & ShaderStages.Compute) != 0)
-        {
-            flags |= VkPipelineStageFlags2.ComputeShaderBit;
-        }
-
-        return flags;
-    }
+    // The shader stage bits for a shader state; at least one stage is required, checked here because the stage mapping
+    // gives NONE for no stage (stages is already range-checked).
+    private static VkPipelineStageFlags2 ShaderStagesOf(ShaderStages stages) => stages == ShaderStages.None
+        ? throw new ArgumentException("A shader state needs at least one shader stage.", nameof(stages))
+        : StageMapping.ToPipelineStages(stages);
 }
