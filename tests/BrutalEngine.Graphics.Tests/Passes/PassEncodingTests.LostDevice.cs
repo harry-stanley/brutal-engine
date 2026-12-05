@@ -46,6 +46,36 @@ public sealed partial class PassEncodingTests
         Assert.Equal(plans, _fixture.BackendDevice.Plans.Count);
     }
 
+    [Fact]
+    public void LostDevice_ChecksDebugGroupsAndDispatch()
+    {
+        GraphicsDevice device = _fixture.Create();
+        var kit = new PassKit(device);
+        var stale = new DebugLabel(new Handle(40, 1));
+        Lose(device);
+        int calls = _fixture.BackendDevice.Calls.Count;
+        int plans = _fixture.BackendDevice.Plans.Count;
+        Assert.Equal(FrameStatus.DeviceLost, device.BeginFrame(out CommandList commands));
+
+        // Labels, balance and the dispatch's pipeline are still checked; each refused call leaves the state as it was.
+        Assert.Throws<ArgumentException>(() => commands.PushDebugGroup(default));
+        Assert.Throws<InvalidOperationException>(commands.PopDebugGroup);
+        Assert.Throws<StaleHandleException>(() => commands.BeginComputePass(stale));
+        commands.PushDebugGroup(kit.Label);
+        RenderPassEncoder render = commands.BeginRenderPass(kit.Pass());
+        Assert.Throws<StaleHandleException>(() => render.PushDebugGroup(stale));
+        Assert.Throws<InvalidOperationException>(render.PopDebugGroup);
+        render.End();
+        ComputePassEncoder compute = commands.BeginComputePass();
+        Assert.Throws<InvalidOperationException>(() => compute.Dispatch(1));
+        compute.End();
+        commands.PopDebugGroup();
+        Assert.Equal(FrameStatus.DeviceLost, device.SubmitFrame(commands));
+
+        Assert.Equal(calls, _fixture.BackendDevice.Calls.Count);
+        Assert.Equal(plans, _fixture.BackendDevice.Plans.Count);
+    }
+
     // Loses the device through a failed Execute.
     private void Lose(GraphicsDevice device)
     {
