@@ -8,6 +8,8 @@
   <ItemGroup>
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
     <ProjectReference Include="../BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
+    <!-- The default platform backend (docs/design/runtime.md section 1, "Backends"): the host creates it unless HostBackends.CreatePlatform is set. -->
+    <ProjectReference Include="../BrutalEngine.Platform.Sdl3/BrutalEngine.Platform.Sdl3.csproj" />
     <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
     <ProjectReference Include="../BrutalEngine.World/BrutalEngine.World.csproj" />
   </ItemGroup>

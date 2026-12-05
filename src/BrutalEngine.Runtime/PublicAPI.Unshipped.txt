@@ -78,6 +78,9 @@ BrutalEngine.Runtime.FrameTiming.FrameTiming() -> void
 BrutalEngine.Runtime.FrameTiming.FrameTiming(int Steps, float Alpha, System.TimeSpan Delta, bool Clamped) -> void
 BrutalEngine.Runtime.FrameTiming.Steps.get -> int
 BrutalEngine.Runtime.FrameTiming.Steps.init -> void
+BrutalEngine.Runtime.Game
+BrutalEngine.Runtime.Game.Game() -> void
+BrutalEngine.Runtime.GameHost
 BrutalEngine.Runtime.GraphicsSettings
 BrutalEngine.Runtime.GraphicsSettings.<Clone>$() -> BrutalEngine.Runtime.GraphicsSettings!
 BrutalEngine.Runtime.GraphicsSettings.Adapter.get -> BrutalEngine.Graphics.AdapterSelection
@@ -165,6 +168,10 @@ BrutalEngine.Runtime.IEngineModule
 BrutalEngine.Runtime.IEngineModule.Info.get -> BrutalEngine.Runtime.ModuleInfo!
 BrutalEngine.Runtime.IEngineModule.Start(BrutalEngine.Runtime.EngineContext! context) -> BrutalEngine.Core.Result
 BrutalEngine.Runtime.IEngineModule.Stop(BrutalEngine.Runtime.EngineContext! context) -> void
+BrutalEngine.Runtime.IGame
+BrutalEngine.Runtime.IGame.ConfigureModules(BrutalEngine.Runtime.ModuleRegistry! modules) -> void
+BrutalEngine.Runtime.IGame.Initialize(BrutalEngine.Runtime.EngineContext! context) -> BrutalEngine.Core.Result
+BrutalEngine.Runtime.IGame.Shutdown(BrutalEngine.Runtime.EngineContext! context) -> void
 BrutalEngine.Runtime.ModuleFailurePolicy
 BrutalEngine.Runtime.ModuleFailurePolicy.Degradable = 1 -> BrutalEngine.Runtime.ModuleFailurePolicy
 BrutalEngine.Runtime.ModuleFailurePolicy.Fatal = 0 -> BrutalEngine.Runtime.ModuleFailurePolicy
@@ -231,6 +238,9 @@ static BrutalEngine.Runtime.FrameLoopOptions.operator !=(BrutalEngine.Runtime.Fr
 static BrutalEngine.Runtime.FrameLoopOptions.operator ==(BrutalEngine.Runtime.FrameLoopOptions? left, BrutalEngine.Runtime.FrameLoopOptions? right) -> bool
 static BrutalEngine.Runtime.FrameTiming.operator !=(BrutalEngine.Runtime.FrameTiming left, BrutalEngine.Runtime.FrameTiming right) -> bool
 static BrutalEngine.Runtime.FrameTiming.operator ==(BrutalEngine.Runtime.FrameTiming left, BrutalEngine.Runtime.FrameTiming right) -> bool
+static BrutalEngine.Runtime.GameHost.Execute(BrutalEngine.Runtime.IGame! game, BrutalEngine.Runtime.EngineOptions! options) -> BrutalEngine.Runtime.HostRunResult!
+static BrutalEngine.Runtime.GameHost.Execute<TGame>(BrutalEngine.Runtime.EngineOptions! options) -> BrutalEngine.Runtime.HostRunResult!
+static BrutalEngine.Runtime.GameHost.Run<TGame>(BrutalEngine.Runtime.EngineOptions! options) -> int
 static BrutalEngine.Runtime.GraphicsSettings.operator !=(BrutalEngine.Runtime.GraphicsSettings? left, BrutalEngine.Runtime.GraphicsSettings? right) -> bool
 static BrutalEngine.Runtime.GraphicsSettings.operator ==(BrutalEngine.Runtime.GraphicsSettings? left, BrutalEngine.Runtime.GraphicsSettings? right) -> bool
 static BrutalEngine.Runtime.HostBackends.operator !=(BrutalEngine.Runtime.HostBackends? left, BrutalEngine.Runtime.HostBackends? right) -> bool
@@ -246,6 +256,9 @@ static BrutalEngine.Runtime.ModuleStatus.operator ==(BrutalEngine.Runtime.Module
 static BrutalEngine.Runtime.RuntimeFeatures.IsDevelopmentBuild.get -> bool
 static BrutalEngine.Runtime.Splash.SplashLogo.FromPng(System.ReadOnlySpan<byte> png) -> BrutalEngine.Core.Result<BrutalEngine.Runtime.Splash.SplashLogo!>
 static BrutalEngine.Runtime.Splash.SplashLogo.FromRgba(int width, int height, System.ReadOnlySpan<byte> rgba) -> BrutalEngine.Runtime.Splash.SplashLogo!
+virtual BrutalEngine.Runtime.Game.ConfigureModules(BrutalEngine.Runtime.ModuleRegistry! modules) -> void
+virtual BrutalEngine.Runtime.Game.Initialize(BrutalEngine.Runtime.EngineContext! context) -> BrutalEngine.Core.Result
+virtual BrutalEngine.Runtime.Game.Shutdown(BrutalEngine.Runtime.EngineContext! context) -> void
 ~override BrutalEngine.Runtime.FrameTiming.Equals(object obj) -> bool
 ~override BrutalEngine.Runtime.FrameTiming.ToString() -> string
 ~override BrutalEngine.Runtime.HostFailure.Equals(object obj) -> bool

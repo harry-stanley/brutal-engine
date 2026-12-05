@@ -1,0 +1,140 @@
+using System;
+using System.Threading;
+using BrutalEngine.Core;
+using BrutalEngine.Platform;
+using BrutalEngine.Platform.Sdl3;
+using BrutalEngine.Runtime.Internal;
+
+namespace BrutalEngine.Runtime;
+
+/// <summary>
+/// Runs a game: starts the engine in the documented order and shuts down in reverse (docs/design/runtime.md sections 1
+/// and 2). The frame loop isn't part of the host yet: a run shuts down as soon as start-up completes, after zero frames.
+/// A game's <c>Main</c> is one line:
+/// <c>return GameHost.Run&lt;MyGame&gt;(new EngineOptions { Organization = "Acme", Application = "Rocket" });</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Misuse</b> throws before anything starts: <see langword="null"/> or invalid options, a headless mode the host
+/// doesn't support yet, and a second run with the default SDL 3 platform while one is live in the process (SDL allows
+/// one platform per process). Every other way a run can end is reported in its <see cref="HostRunResult"/>: a fatal
+/// start-up step that fails ends it with <see cref="HostExitCode.StartupFailed"/> and <see cref="HostRunResult.Failure"/>
+/// naming the step, after the steps that completed were undone in reverse.
+/// </para>
+/// <para>
+/// <b>Exceptions</b> from the game, a module, a system or the engine itself propagate out of <c>Run</c> and
+/// <c>Execute</c> unchanged. Nothing that could touch game state or the platform runs after one: no
+/// <see cref="IGame.Shutdown"/>, no module stop, no disposal of the world or the platform; the host only flushes and
+/// disposes its log sinks. Crash reports, which will turn such exceptions into <see cref="HostExitCode.Crashed"/>, are
+/// not part of the host yet.
+/// </para>
+/// <para>
+/// <b>Threads.</b> The thread that calls <c>Run</c> or <c>Execute</c> is the run's main thread: every game and module
+/// callback and every schedule runs on it, and the call returns when the run ends. Runs with a custom
+/// <see cref="HostBackends.CreatePlatform"/> may run on several threads at once; each has its own state. The only state
+/// shared between runs is the count of live runs with the default platform. Start-up and shutdown allocate.
+/// </para>
+/// </remarks>
+public static class GameHost
+{
+    // The runs with the default SDL 3 platform that are live in this process. The one static field the static-state rule
+    // allows the host (docs/design/runtime.md section 10): a primitive, changed only with Interlocked.
+    private static int _liveSdlRuns;
+
+    /// <summary>Creates a <typeparamref name="TGame"/>, runs it with <see cref="Execute(IGame, EngineOptions)"/>, and returns the exit code.</summary>
+    /// <typeparam name="TGame">The game type, created with its parameterless constructor before the options are checked.</typeparam>
+    /// <param name="options">The run's options.</param>
+    /// <returns>The run's <see cref="HostRunResult.ExitCode"/> as an <see langword="int"/>, the process exit code.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="Execute(IGame, EngineOptions)"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">As for <see cref="Execute(IGame, EngineOptions)"/>.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="Execute(IGame, EngineOptions)"/>.</exception>
+    public static int Run<TGame>(EngineOptions options)
+        where TGame : IGame, new() => (int)Execute<TGame>(options).ExitCode;
+
+    /// <summary>Creates a <typeparamref name="TGame"/> and runs it with <see cref="Execute(IGame, EngineOptions)"/>.</summary>
+    /// <typeparam name="TGame">The game type, created with its parameterless constructor before the options are checked.</typeparam>
+    /// <param name="options">The run's options.</param>
+    /// <returns>How the run ended.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="Execute(IGame, EngineOptions)"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">As for <see cref="Execute(IGame, EngineOptions)"/>.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="Execute(IGame, EngineOptions)"/>.</exception>
+    public static HostRunResult Execute<TGame>(EngineOptions options)
+        where TGame : IGame, new() => Execute(new TGame(), options);
+
+    /// <summary>
+    /// Runs <paramref name="game"/> on the calling thread: the start-up steps of <see cref="HostStep"/> in order, then
+    /// shutdown in reverse.
+    /// </summary>
+    /// <param name="game">The game. Not owned: the host never disposes it.</param>
+    /// <param name="options">The run's options, checked before anything starts.</param>
+    /// <returns>How the run ended.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="game"/> or <paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// An option breaks its rule (see <see cref="EngineOptions"/>); or <see cref="EngineOptions.Headless"/> isn't
+    /// <see cref="HeadlessMode.NoSurface"/>: until the graphics steps land, the host runs only without a surface.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">A numeric option is out of range (see <see cref="EngineOptions"/>).</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="HostBackends.CreatePlatform"/> is <see langword="null"/> (the default SDL 3 platform) and another run
+    /// with the default platform is live in this process.
+    /// </exception>
+    public static HostRunResult Execute(IGame game, EngineOptions options) =>
+        Execute(game, options, ref _liveSdlRuns, CreateSdlPlatform);
+
+    /// <summary>
+    /// <see cref="Execute(IGame, EngineOptions)"/> with the live-run count and the default platform's factory passed in,
+    /// so tests can count runs of a stand-in for the default platform without starting SDL.
+    /// </summary>
+    /// <param name="game">The game.</param>
+    /// <param name="options">The run's options.</param>
+    /// <param name="liveSdlRuns">The count of live runs with the default platform, changed only with <see cref="Interlocked"/>.</param>
+    /// <param name="createSdlPlatform">Creates the default platform when <see cref="HostBackends.CreatePlatform"/> is <see langword="null"/>.</param>
+    /// <returns>How the run ended.</returns>
+    internal static HostRunResult Execute(
+        IGame game,
+        EngineOptions options,
+        ref int liveSdlRuns,
+        Func<PlatformOptions, Result<IPlatform>> createSdlPlatform)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        OptionsValidator.Validate(options);
+
+        // TODO(#366): accept None and Offscreen once the graphics steps run.
+        if (options.Headless != HeadlessMode.NoSurface)
+        {
+            throw new ArgumentException(
+                "EngineOptions.Headless must be HeadlessMode.NoSurface: the host doesn't run with a window or graphics yet.",
+                nameof(options));
+        }
+
+        Func<PlatformOptions, Result<IPlatform>>? createPlatform = options.Backends.CreatePlatform;
+        if (createPlatform is not null)
+        {
+            return new HostRun(game, options, createPlatform).Run();
+        }
+
+        // Claimed only from 0 to 1, so a rejected run never changes the count and can't turn away a later run.
+        if (Interlocked.CompareExchange(ref liveSdlRuns, 1, 0) != 0)
+        {
+            throw new InvalidOperationException(
+                "Another run with the default SDL 3 platform is live in this process; SDL allows one platform per process.");
+        }
+
+        try
+        {
+            return new HostRun(game, options, createSdlPlatform).Run();
+        }
+        finally
+        {
+            _ = Interlocked.Decrement(ref liveSdlRuns);
+        }
+    }
+
+    private static Result<IPlatform> CreateSdlPlatform(PlatformOptions options)
+    {
+        Result<SdlPlatform> created = SdlPlatform.Create(options);
+        return created.TryGetValue(out SdlPlatform? platform) ? platform : created.Error;
+    }
+}
