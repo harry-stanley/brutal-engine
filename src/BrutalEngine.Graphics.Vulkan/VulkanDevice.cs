@@ -1,0 +1,195 @@
+using System;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Descriptors;
+using BrutalEngine.Graphics.Vulkan.Devices;
+using BrutalEngine.Graphics.Vulkan.Instances;
+using BrutalEngine.Graphics.Vulkan.Memory;
+using BrutalEngine.Graphics.Vulkan.Pipelines;
+using BrutalEngine.Graphics.Vulkan.Recording;
+using BrutalEngine.Graphics.Vulkan.Resources;
+
+namespace BrutalEngine.Graphics.Vulkan;
+
+/// <summary>
+/// The Vulkan backend's device (docs/design/graphics-vulkan.md section 17, G9e): the contract's members over the
+/// components built for it (the object factories, the pipeline cache and the descriptor pools), each a thin delegation.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Ownership.</b> Made by <see cref="Create"/> from a device core the caller made on a chosen adapter; on success the
+/// device owns the core, every object it creates, and its instance when told to. Object ids are the factories' table ids,
+/// so they are non-zero and opaque. Handles in a description resolve through the front end's
+/// <see cref="BackendObjectTable"/>, which the front end keeps for the device's lifetime.
+/// </para>
+/// <para>
+/// <b>Errors and device loss</b> (section 12). The front end validates every argument first, so the device passes
+/// descriptions straight to its factories, which throw only for front-end bugs. Every native status goes through the
+/// device's <see cref="VulkanCallGate"/>. Once the gate is lost, every creation returns the gate's
+/// <see cref="VulkanCallGate.LostError"/> without calling the driver (<see cref="ErrorKind.Timeout"/> after a timeout
+/// loss, <see cref="ErrorKind.Unavailable"/> otherwise) and <c>SetDebugName</c> does nothing, while
+/// <c>Destroy</c> still destroys, because destroying stays valid after a reported loss. After a timeout loss
+/// (<see cref="VulkanCallGate.LostTimedOut"/>) nothing native is destroyed any more: a hung GPU may still use it, so
+/// <c>Destroy</c> only forgets the id and <see cref="Dispose"/> leaks every native object on purpose.
+/// </para>
+/// <para>
+/// <b>Threading.</b> Every member runs on the device's owner thread, never re-entrantly, so nothing locks. The creation
+/// members may allocate; the property getters, <c>GetFormatSupport</c>, <c>SetDebugName</c> and <c>Destroy</c>
+/// allocate no managed memory.
+/// </para>
+/// </remarks>
+internal sealed partial class VulkanDevice : IDisposable
+{
+    private readonly VulkanInstance _instance;
+    private readonly bool _ownsInstance;
+    private readonly VulkanDeviceCore _core;
+    private readonly VulkanCallGate _gate;
+    private readonly VmaHandle _vma;
+    private readonly BackendObjectTable _objects;
+    private readonly LogCategory _log;
+    private readonly PipelineCache _cache;
+    private readonly BufferFactory _buffers;
+    private readonly TextureFactory _textures;
+    private readonly ViewFactory _views;
+    private readonly SamplerFactory _samplers;
+    private readonly ShaderModuleFactory _modules;
+    private readonly SetLayoutFactory _setLayouts;
+    private readonly PipelineLayoutFactory _pipelineLayouts;
+    private readonly GraphicsPipelineFactory _graphicsPipelines;
+    private readonly ComputePipelineFactory _computePipelines;
+    private readonly ObjectTable<PersistentPools.PooledSet> _bindGroups = new();
+    private bool _disposed;
+
+    private VulkanDevice(in Parts parts, BackendObjectTable objects, VmaHandle vma, PipelineCache cache)
+    {
+        (_instance, _ownsInstance, _core, _gate, Adapter) = (parts.Instance, parts.OwnsInstance, parts.Core, parts.Gate, parts.Adapter);
+        (_objects, _vma, _cache, _log) = (objects, vma, cache, parts.Log);
+        _buffers = new BufferFactory(_core, vma, _gate, _log);
+        _textures = new TextureFactory(_core, vma, _gate, _log);
+        _views = new ViewFactory(_core, _gate);
+        _samplers = new SamplerFactory(_core, _gate);
+        _modules = new ShaderModuleFactory(_core, _gate);
+        _setLayouts = new SetLayoutFactory(_core, _gate);
+        _pipelineLayouts = new PipelineLayoutFactory(_core, _setLayouts.Table, _gate);
+        _graphicsPipelines = new GraphicsPipelineFactory(cache, _modules.Table, _pipelineLayouts.Table, _core.Portability);
+        _computePipelines = new ComputePipelineFactory(cache, _modules.Table, _pipelineLayouts.Table);
+    }
+
+    /// <summary>Gets the adapter the device was created on, as enumeration reported it; immutable.</summary>
+    public GraphicsAdapterInfo Adapter { get; }
+
+    /// <summary>Gets the enabled features and the adapter's limits, read once at creation; immutable.</summary>
+    public GraphicsCapabilities Capabilities => _core.Capabilities;
+
+    /// <summary>Gets the device's gate, for the fault seam of the backend's tests.</summary>
+    internal VulkanCallGate Gate => _gate;
+
+    /// <summary>Gets the tables a frame's ids resolve in: the device's own, not copies.</summary>
+    internal RecorderContext Context => new(_objects, _textures.Table, _views.Table, _buffers.Table, _graphicsPipelines.Table, _computePipelines.Table, _bindGroups);
+
+    /// <summary>Creates a device over a core made on a chosen adapter: its allocator, pipeline cache and factories.</summary>
+    /// <param name="parts">The instance, the core, its gate, the adapter's report and the log category.</param>
+    /// <param name="request">The front end's request the core was made for; its frames in flight and timeout are used.</param>
+    /// <param name="objects">The front end's handle table that descriptions' handles resolve in; it outlives the device.</param>
+    /// <returns>
+    /// The device, which then owns the core (and the instance when <see cref="Parts.OwnsInstance"/> is set); or the
+    /// first failure (the allocator's or the pipeline cache's, through the gate), after which everything this call made
+    /// is destroyed and the core and instance stay the caller's.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">A reference in <paramref name="parts"/>, <paramref name="request"/> or <paramref name="objects"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The core is disposed.</exception>
+    /// <remarks>Allocates. Not used by <c>VulkanBackend</c> yet; its tests make devices through it.</remarks>
+    internal static Result<VulkanDevice> Create(in Parts parts, BackendDeviceRequest request, BackendObjectTable objects)
+    {
+        ArgumentNullException.ThrowIfNull(parts.Instance, "parts.Instance");
+        ArgumentNullException.ThrowIfNull(parts.Core, "parts.Core");
+        ArgumentNullException.ThrowIfNull(parts.Gate, "parts.Gate");
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(objects);
+        Result<VmaHandle> vma = VmaAllocatorFactory.Create(parts.Core, parts.Gate);
+        if (!vma.TryGetValue(out VmaHandle allocator))
+        {
+            return vma.Error;
+        }
+
+        Result<PipelineCache> cache = PipelineCache.Create(parts.Core, parts.Gate);
+        if (cache.IsFailure)
+        {
+            allocator.Destroy();
+            return cache.Error;
+        }
+
+        return new VulkanDevice(parts, objects, allocator, cache.Value);
+    }
+
+    /// <summary>Reports what the device can do with textures of one format.</summary>
+    /// <param name="format">A defined format other than <see cref="TextureFormat.Undefined"/>.</param>
+    /// <returns>The supported uses, worked out at creation; <see cref="FormatSupport.None"/> when the format can't be used.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="format"/> isn't one of the 16 formats (a front-end bug).</exception>
+    public FormatSupport GetFormatSupport(TextureFormat format) => _core.GetFormatSupport(format);
+
+    /// <summary>
+    /// Destroys every object still alive, then the pipeline cache, the allocator, the core and, when owned, the instance;
+    /// once. After a timeout loss it destroys nothing and logs one <see cref="LogLevel.Error"/> line instead (section 5).
+    /// </summary>
+    /// <remarks>
+    /// The front end calls it once the device is idle. The objects go newest kind first: pipelines, layouts, shader
+    /// modules, samplers, views, then textures and buffers through the backend leak report, which logs each. May allocate.
+    /// </remarks>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        if (_gate.LostTimedOut)
+        {
+            _log.Error($"device abandoned after a GPU timeout: native objects leaked");
+            return;
+        }
+
+        DestroyAll(_graphicsPipelines.Table, _graphicsPipelines.Destroy);
+        DestroyAll(_computePipelines.Table, _computePipelines.Destroy);
+        DestroyAll(_pipelineLayouts.Table, _pipelineLayouts.Destroy);
+        DestroyAll(_setLayouts.Table, _setLayouts.Destroy);
+        DestroyAll(_modules.Table, _modules.Destroy);
+        DestroyAll(_samplers.Table, _samplers.Destroy);
+        DestroyAll(_views.Table, _views.Destroy);
+        _ = BackendLeakReport.DestroyAll(_textures, _buffers, _log);
+        _cache.Dispose();
+        _vma.Destroy();
+        _core.Dispose();
+        if (_ownsInstance)
+        {
+            _instance.Dispose();
+        }
+    }
+
+    // Destroys the newest entry until the table is empty, bounded by the count it started with.
+    private static void DestroyAll<TEntry>(ObjectTable<TEntry> table, Func<ulong, bool> destroy)
+    {
+        int left = table.Count;
+        for (int step = 0; step < left; step++)
+        {
+            ObjectTable<TEntry>.Enumerator entries = table.GetEnumerator();
+            if (!entries.MoveNext())
+            {
+                return;
+            }
+
+            _ = destroy(entries.Current.Id);
+        }
+    }
+
+    /// <summary>What <see cref="Create"/> builds the device over.</summary>
+    /// <param name="Instance">The instance the core was made from; it outlives the device unless the device owns it.</param>
+    /// <param name="OwnsInstance">Whether <see cref="Dispose"/> disposes <paramref name="Instance"/> after the core.</param>
+    /// <param name="Core">The device core, made on the adapter with <paramref name="Gate"/>.</param>
+    /// <param name="Gate">The core's gate, which every component shares.</param>
+    /// <param name="Adapter">The adapter as enumeration reported it.</param>
+    /// <param name="Log">The backend's <c>Graphics.Vulkan</c> category; <c>default</c> for nowhere.</param>
+    internal readonly record struct Parts(VulkanInstance Instance, bool OwnsInstance, VulkanDeviceCore Core, VulkanCallGate Gate, GraphicsAdapterInfo Adapter, LogCategory Log);
+}
