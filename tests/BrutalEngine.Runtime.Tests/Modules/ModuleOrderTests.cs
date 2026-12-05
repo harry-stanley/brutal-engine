@@ -43,6 +43,8 @@ public sealed class ModuleOrderTests
     [InlineData("a:b b:c c:a", typeof(InvalidOperationException), "cycle|a -> b -> c -> a.")]
     [InlineData("x c:b a:c b:a", typeof(InvalidOperationException), "cycle|: c -> b -> a -> c.")]
     [InlineData("d:a a:b b:a", typeof(InvalidOperationException), "cycle|: a -> b -> a.")]
+    [InlineData("a:b b:a c:d d:c", typeof(InvalidOperationException), "cycle|: a -> b -> a.")]   // two disjoint cycles:
+    [InlineData("c:d d:c a:b b:a", typeof(InvalidOperationException), "cycle|: c -> d -> c.")]   // the first registered
     [InlineData("a a", typeof(ArgumentException), "'a'|unique")]
     [InlineData("a:missing b a", typeof(ArgumentException), "'a'|unique")]
     public void Unknown_Self_Cycle_Duplicate_Throw(string spec, Type exceptionType, string fragments)
@@ -140,6 +142,29 @@ public sealed class ModuleOrderTests
         int[] dependants = ModuleOrder.Dependants(modules, [2, 1, 0], failed);
 
         Assert.Equal(failed == 0 ? "" : "b c", ModuleSpec.Names(modules, dependants));
+    }
+
+    [Fact]
+    public void Dependants_NullEntry_ThrowsArgumentException()
+    {
+        ModuleInfo[] modules = [new ModuleInfo { Name = "a" }, null!];
+
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => ModuleOrder.Dependants(modules, [0, 1], 0));
+
+        Assert.Contains("registered[1]", exception.Message, StringComparison.Ordinal);
+        Assert.Equal("registered", exception.ParamName);
+    }
+
+    [Fact]
+    public void Dependants_DuplicateName_ThrowsArgumentException()
+    {
+        ModuleInfo[] modules = ModuleSpec.Parse("a b a");
+
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => ModuleOrder.Dependants(modules, [0, 1, 2], 1));
+
+        Assert.Contains("'a'", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("unique", exception.Message, StringComparison.Ordinal);
+        Assert.Equal("registered", exception.ParamName);
     }
 
     [Fact]
