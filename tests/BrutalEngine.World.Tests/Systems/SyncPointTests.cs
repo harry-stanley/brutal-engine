@@ -141,14 +141,25 @@ public sealed class SyncPointTests
         {
             Schedule schedule = new(world, ScheduleLabel.Update);
             Entity spawned = Entity.Null;
+            Entity own = Entity.Null;
             List<string> states = [];
             schedule.Add(new TestSystem(run: (in SystemContext c) => spawned = c.Commands.Spawn(new Health(1))), Options("Spawner"));
             schedule.Add(new TestSystem(run: (in SystemContext c) => states.Add(State(c.World))), Options("Shared", after: ["Spawner"]));
-            schedule.Add(new TestSystem(b => b.Exclusive(), (in SystemContext c) => states.Add(State(c.World))), Options("Exclusive", after: ["Shared"]));
+            schedule.Add(
+                new TestSystem(
+                    b => b.Exclusive(),
+                    (in SystemContext c) =>
+                    {
+                        states.Add(State(c.World));
+                        own = c.Commands.Spawn();
+                    }),
+                Options("Exclusive", after: ["Shared"]));
 
             schedule.Run(TimeSpan.Zero);
 
+            // The exclusive system's own commands play back at the end of the run, like every other buffer.
             Assert.Equal(["pending", "alive"], states);
+            Assert.True(world.IsAlive(own));
 
             string State(EcsWorld w) => w.IsAlive(spawned) ? "alive" : w.IsPending(spawned) ? "pending" : "neither";
         }

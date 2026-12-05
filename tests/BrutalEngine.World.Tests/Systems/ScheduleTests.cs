@@ -119,13 +119,19 @@ public sealed class ScheduleTests
             });
             schedule.Add(good, Options("Good"));
             schedule.Add(flaky, Options("Flaky"));
+            int slots = world.TickConsumers.Count;
 
             Assert.Same(failure, Assert.Throws<InvalidCastException>(schedule.Build));
+            int afterFailure = world.TickConsumers.Count - slots;
             fail = false;
             ScheduleReport report = schedule.Build();
 
             Assert.Equal(1, good.ConfigureCount);
             Assert.Equal(2, flaky.ConfigureCount);
+
+            // The failed system's tick slot was released: only Good's is left, until the retry adds Flaky's.
+            Assert.Equal(1, afterFailure);
+            Assert.Equal(2, world.TickConsumers.Count - slots);
             Assert.Equal([new SystemConflict("Good", "Flaky", typeof(Position).FullName!)], report.UnorderedConflicts);
 
             // The retried call's builder was completed when Configure returned.
