@@ -279,6 +279,8 @@ BrutalEngine.Graphics.Backend.IBackendDevice.BeginFrame(int frameSlot) -> Brutal
 BrutalEngine.Graphics.Backend.IBackendDevice.Capabilities.get -> BrutalEngine.Graphics.GraphicsCapabilities!
 BrutalEngine.Graphics.Backend.IBackendDevice.CreateBindGroupLayout(in BrutalEngine.Graphics.BindGroupLayoutDescription description) -> BrutalEngine.Core.Result<ulong>
 BrutalEngine.Graphics.Backend.IBackendDevice.CreateBuffer(in BrutalEngine.Graphics.BufferDescription description, BrutalEngine.Graphics.Backend.BackendMemory memory) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.Backend.BackendBuffer>
+BrutalEngine.Graphics.Backend.IBackendDevice.CreateComputePipeline(BrutalEngine.Graphics.ComputePipelineDescription! description) -> BrutalEngine.Core.Result<ulong>
+BrutalEngine.Graphics.Backend.IBackendDevice.CreateGraphicsPipeline(BrutalEngine.Graphics.GraphicsPipelineDescription! description) -> BrutalEngine.Core.Result<ulong>
 BrutalEngine.Graphics.Backend.IBackendDevice.CreatePipelineLayout(in BrutalEngine.Graphics.PipelineLayoutDescription description) -> BrutalEngine.Core.Result<ulong>
 BrutalEngine.Graphics.Backend.IBackendDevice.CreateSampler(in BrutalEngine.Graphics.SamplerDescription description) -> BrutalEngine.Core.Result<ulong>
 BrutalEngine.Graphics.Backend.IBackendDevice.CreateShaderModule(in BrutalEngine.Graphics.ShaderModuleDescription description) -> BrutalEngine.Core.Result<ulong>
@@ -730,7 +732,9 @@ BrutalEngine.Graphics.GraphicsDevice.Capabilities.get -> BrutalEngine.Graphics.G
 BrutalEngine.Graphics.GraphicsDevice.CompletedFrameNumber.get -> long
 BrutalEngine.Graphics.GraphicsDevice.CreateBindGroupLayout(in BrutalEngine.Graphics.BindGroupLayoutDescription description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.BindGroupLayoutHandle>
 BrutalEngine.Graphics.GraphicsDevice.CreateBuffer(in BrutalEngine.Graphics.BufferDescription description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.BufferHandle>
+BrutalEngine.Graphics.GraphicsDevice.CreateComputePipeline(BrutalEngine.Graphics.ComputePipelineDescription! description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.ComputePipelineHandle>
 BrutalEngine.Graphics.GraphicsDevice.CreateDebugLabel(string! name) -> BrutalEngine.Graphics.DebugLabel
+BrutalEngine.Graphics.GraphicsDevice.CreateGraphicsPipeline(BrutalEngine.Graphics.GraphicsPipelineDescription! description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.GraphicsPipelineHandle>
 BrutalEngine.Graphics.GraphicsDevice.CreatePipelineLayout(in BrutalEngine.Graphics.PipelineLayoutDescription description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.PipelineLayoutHandle>
 BrutalEngine.Graphics.GraphicsDevice.CreateSampler(in BrutalEngine.Graphics.SamplerDescription description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.SamplerHandle>
 BrutalEngine.Graphics.GraphicsDevice.CreateShaderModule(in BrutalEngine.Graphics.ShaderModuleDescription description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.ShaderModuleHandle>

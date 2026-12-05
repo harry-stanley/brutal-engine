@@ -473,8 +473,7 @@ public sealed partial class GraphicsDevice
     /// <exception cref="StaleHandleException">
     /// <paramref name="pipeline"/> isn't a live graphics pipeline of this device: it was destroyed already, or was
     /// never issued here. A handle from another device is detected only when its index or generation doesn't match a
-    /// live graphics pipeline here; one that matches can't be told apart from it. Until graphics pipelines can be
-    /// created, every non-null handle is stale.
+    /// live graphics pipeline here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -488,8 +487,7 @@ public sealed partial class GraphicsDevice
     /// <exception cref="StaleHandleException">
     /// <paramref name="pipeline"/> isn't a live compute pipeline of this device: it was destroyed already, or was never
     /// issued here. A handle from another device is detected only when its index or generation doesn't match a live
-    /// compute pipeline here; one that matches can't be told apart from it. Until compute pipelines can be created,
-    /// every non-null handle is stale.
+    /// compute pipeline here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>

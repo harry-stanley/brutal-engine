@@ -133,6 +133,35 @@ public interface IBackendDevice : IDisposable
     /// </remarks>
     public Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription description);
 
+    /// <summary>Creates a graphics pipeline, its target formats and sample count baked in.</summary>
+    /// <param name="description">
+    /// The pipeline's description, already validated against the device's limits and format support; its layout and shader
+    /// module handles resolve through the device's <see cref="BackendObjectTable"/>.
+    /// </param>
+    /// <returns>
+    /// The pipeline's id. Fails with <see cref="ErrorKind.InvalidData"/> when the driver rejects the shaders (an entry
+    /// point the module lacks, interfaces that don't match), <see cref="ErrorKind.OutOfMemory"/>, or
+    /// <see cref="ErrorKind.Unavailable"/> after device loss.
+    /// </returns>
+    /// <remarks>
+    /// The description is read during the call only; compiling may take milliseconds. The pipeline lives until
+    /// <see cref="Destroy"/> or <see cref="IDisposable.Dispose"/>; it stays valid after its layout or modules are destroyed.
+    /// May allocate.
+    /// </remarks>
+    public Result<ulong> CreateGraphicsPipeline(GraphicsPipelineDescription description);
+
+    /// <summary>Creates a compute pipeline.</summary>
+    /// <param name="description">
+    /// The pipeline's description, already validated; its layout and shader module handles resolve through the device's
+    /// <see cref="BackendObjectTable"/>.
+    /// </param>
+    /// <returns>The pipeline's id, or a failure as for <see cref="CreateGraphicsPipeline"/>.</returns>
+    /// <remarks>
+    /// The pipeline lives until <see cref="Destroy"/> or <see cref="IDisposable.Dispose"/>; it stays valid after its layout
+    /// or module is destroyed. May allocate.
+    /// </remarks>
+    public Result<ulong> CreateComputePipeline(ComputePipelineDescription description);
+
     /// <summary>Names an object for debugging tools and validation messages.</summary>
     /// <param name="kind">The object's kind.</param>
     /// <param name="id">The object's id, live.</param>

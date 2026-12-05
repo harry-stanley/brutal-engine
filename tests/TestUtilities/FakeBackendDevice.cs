@@ -19,8 +19,8 @@ namespace BrutalEngine.TestUtilities;
 /// </para>
 /// <para>
 /// <b>Contract checks.</b> <see cref="Destroy"/> and <see cref="SetDebugName"/> take only a live id of the named kind,
-/// and <see cref="Destroy"/> never a swapchain image's; a view's texture, and every handle in a pipeline layout's
-/// description, must resolve, through the front end's table, to a live object of its kind;
+/// and <see cref="Destroy"/> never a swapchain image's; a view's texture, and every handle in a pipeline layout's or a
+/// pipeline's description, must resolve, through the front end's table, to a live object of its kind;
 /// <see cref="GetFormatSupport"/> takes only a defined format other than <see cref="TextureFormat.Undefined"/>; a
 /// window has at most one live surface, a surface at most one swapchain that isn't retired, and only a surface without
 /// swapchains is destroyed; a swapchain is created for a window that isn't minimised, from its surface's own source; a
@@ -326,6 +326,40 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
         }
 
         return CreateObject(FakeBackendOperation.CreatePipelineLayout, BackendObjectKind.PipelineLayout);
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="ArgumentNullException"><paramref name="description"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Contract violation: the layout or a stage's module doesn't resolve to a live object of its kind, or a call after
+    /// disposal.
+    /// </exception>
+    public Result<ulong> CreateGraphicsPipeline(GraphicsPipelineDescription description)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(description);
+        RequireLive(BackendObjectKind.PipelineLayout, Objects.GetId(description.Layout), "CreateGraphicsPipeline");
+        RequireLive(BackendObjectKind.ShaderModule, Objects.GetId(description.Vertex.Module), "CreateGraphicsPipeline");
+        if (description.Fragment is { } fragment)
+        {
+            RequireLive(BackendObjectKind.ShaderModule, Objects.GetId(fragment.Module), "CreateGraphicsPipeline");
+        }
+
+        return CreateObject(FakeBackendOperation.CreateGraphicsPipeline, BackendObjectKind.GraphicsPipeline);
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="ArgumentNullException"><paramref name="description"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Contract violation: the layout or the module doesn't resolve to a live object of its kind, or a call after disposal.
+    /// </exception>
+    public Result<ulong> CreateComputePipeline(ComputePipelineDescription description)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(description);
+        RequireLive(BackendObjectKind.PipelineLayout, Objects.GetId(description.Layout), "CreateComputePipeline");
+        RequireLive(BackendObjectKind.ShaderModule, Objects.GetId(description.Compute.Module), "CreateComputePipeline");
+        return CreateObject(FakeBackendOperation.CreateComputePipeline, BackendObjectKind.ComputePipeline);
     }
 
     /// <inheritdoc/>

@@ -17,6 +17,8 @@ public sealed partial class FakeBackendDeviceTests
         FakeBackendOperation.CreateShaderModule,
         FakeBackendOperation.CreateBindGroupLayout,
         FakeBackendOperation.CreatePipelineLayout,
+        FakeBackendOperation.CreateGraphicsPipeline,
+        FakeBackendOperation.CreateComputePipeline,
     ];
 
     [Theory]
@@ -73,9 +75,16 @@ public sealed partial class FakeBackendDeviceTests
     [
         "CreatePipelineLayout of a destroyed bind group layout",
         "CreatePipelineLayout of a non-layout id",
+        "CreateGraphicsPipeline of a destroyed layout",
+        "CreateGraphicsPipeline of a destroyed vertex module",
+        "CreateGraphicsPipeline of a destroyed fragment module",
+        "CreateComputePipeline of a destroyed layout",
+        "CreateComputePipeline of a non-module id",
         "CreatePipelineLayout after Dispose",
         "CreateShaderModule after Dispose",
         "CreateBindGroupLayout after Dispose",
+        "CreateGraphicsPipeline after Dispose",
+        "CreateComputePipeline after Dispose",
     ];
 
     [Theory]
@@ -83,17 +92,28 @@ public sealed partial class FakeBackendDeviceTests
     public void PipelineContractViolation_Throws(string violation)
     {
         FakeBackendDevice device = _fixture.CreateDevice();
-        PipelineObjects objects = CreatePipelineObjects(device);
-        ulong destroyedLayout = device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = Array.Empty<BindGroupLayoutEntry>() }).Value;
-        device.Destroy(BackendObjectKind.BindGroupLayout, destroyedLayout);
+        PipelineObjects live = CreatePipelineObjects(device);
+        PipelineObjects dead = CreatePipelineObjects(device, firstHandleIndex: 30);
+        device.Destroy(BackendObjectKind.PipelineLayout, dead.PipelineLayoutId);
+        device.Destroy(BackendObjectKind.BindGroupLayout, dead.GroupLayoutId);
+        device.Destroy(BackendObjectKind.ShaderModule, dead.ModuleId);
         ulong sampler = device.CreateSampler(new SamplerDescription()).Value;
+        GraphicsPipelineDescription graphics = GraphicsPipelineOf(live);
+        ComputePipelineDescription compute = ComputePipelineOf(live);
         Action call = violation switch
         {
-            "CreatePipelineLayout of a destroyed bind group layout" => () => device.CreatePipelineLayout(PipelineLayoutOf(Record(BackendObjectKind.BindGroupLayout, destroyedLayout, 40))),
-            "CreatePipelineLayout of a non-layout id" => () => device.CreatePipelineLayout(PipelineLayoutOf(Record(BackendObjectKind.BindGroupLayout, sampler, 41))),
-            "CreatePipelineLayout after Dispose" => AfterDispose(() => device.CreatePipelineLayout(PipelineLayoutOf(objects.GroupLayout))),
+            "CreatePipelineLayout of a destroyed bind group layout" => () => device.CreatePipelineLayout(PipelineLayoutOf(dead.GroupLayout)),
+            "CreatePipelineLayout of a non-layout id" => () => device.CreatePipelineLayout(PipelineLayoutOf(PipelineHandles.NewBindGroupLayoutHandle(Record(BackendObjectKind.BindGroupLayout, sampler, 41)))),
+            "CreateGraphicsPipeline of a destroyed layout" => () => device.CreateGraphicsPipeline(graphics with { Layout = dead.PipelineLayout }),
+            "CreateGraphicsPipeline of a destroyed vertex module" => () => device.CreateGraphicsPipeline(graphics with { Vertex = new(dead.Module, "main") }),
+            "CreateGraphicsPipeline of a destroyed fragment module" => () => device.CreateGraphicsPipeline(graphics with { Fragment = new ShaderStage(dead.Module, "main") }),
+            "CreateComputePipeline of a destroyed layout" => () => device.CreateComputePipeline(compute with { Layout = dead.PipelineLayout }),
+            "CreateComputePipeline of a non-module id" => () => device.CreateComputePipeline(compute with { Compute = new(PipelineHandles.NewShaderModuleHandle(Record(BackendObjectKind.ShaderModule, sampler, 42)), "main") }),
+            "CreatePipelineLayout after Dispose" => AfterDispose(() => device.CreatePipelineLayout(PipelineLayoutOf(live.GroupLayout))),
             "CreateShaderModule after Dispose" => AfterDispose(() => device.CreateShaderModule(Module())),
-            _ => AfterDispose(() => device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = Array.Empty<BindGroupLayoutEntry>() })),
+            "CreateBindGroupLayout after Dispose" => AfterDispose(() => device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = Array.Empty<BindGroupLayoutEntry>() })),
+            "CreateGraphicsPipeline after Dispose" => AfterDispose(() => device.CreateGraphicsPipeline(graphics)),
+            _ => AfterDispose(() => device.CreateComputePipeline(compute)),
         };
         int callsBefore = device.Calls.Count;
 
@@ -109,17 +129,41 @@ public sealed partial class FakeBackendDeviceTests
         }
     }
 
+    [Fact]
+    public void CreatePipelines_NullDescription_ThrowsArgumentNull()
+    {
+        FakeBackendDevice device = _fixture.CreateDevice();
+
+        Assert.Throws<ArgumentNullException>(() => device.CreateGraphicsPipeline(null!));
+        Assert.Throws<ArgumentNullException>(() => device.CreateComputePipeline(null!));
+    }
+
     private static BackendObjectKind PipelineKindOf(FakeBackendOperation operation) => operation switch
     {
         FakeBackendOperation.CreateShaderModule => BackendObjectKind.ShaderModule,
         FakeBackendOperation.CreateBindGroupLayout => BackendObjectKind.BindGroupLayout,
-        _ => BackendObjectKind.PipelineLayout,
+        FakeBackendOperation.CreatePipelineLayout => BackendObjectKind.PipelineLayout,
+        FakeBackendOperation.CreateGraphicsPipeline => BackendObjectKind.GraphicsPipeline,
+        _ => BackendObjectKind.ComputePipeline,
     };
 
     private static ShaderModuleDescription Module() => new() { Code = new ShaderCode[] { new(ShaderCodeFormat.SpirV, _spirV) } };
 
+    private static BindGroupLayoutDescription EmptyLayout() => new() { Entries = Array.Empty<BindGroupLayoutEntry>() };
+
     private static PipelineLayoutDescription PipelineLayoutOf(BindGroupLayoutHandle layout) =>
         new() { BindGroupLayouts = new[] { layout } };
+
+    private static GraphicsPipelineDescription GraphicsPipelineOf(PipelineObjects objects) => new()
+    {
+        Layout = objects.PipelineLayout,
+        Vertex = new(objects.Module, "vertexMain"),
+        Fragment = new ShaderStage(objects.Module, "fragmentMain"),
+        ColorTargets = new[] { new ColorTargetState(TextureFormat.Rgba8Unorm, null) },
+    };
+
+    private static ComputePipelineDescription ComputePipelineOf(PipelineObjects objects) =>
+        new() { Layout = objects.PipelineLayout, Compute = new(objects.Module, "main") };
 
     private static Result<ulong> InvokePipeline(FakeBackendDevice device, FakeBackendOperation operation, PipelineObjects objects) => operation switch
     {
@@ -128,25 +172,39 @@ public sealed partial class FakeBackendDeviceTests
         {
             Entries = new BindGroupLayoutEntry[] { new(0, ShaderStages.Fragment, BindingType.SampledTexture) },
         }),
-        _ => device.CreatePipelineLayout(PipelineLayoutOf(objects.GroupLayout)),
+        FakeBackendOperation.CreatePipelineLayout => device.CreatePipelineLayout(PipelineLayoutOf(objects.GroupLayout)),
+        FakeBackendOperation.CreateGraphicsPipeline => device.CreateGraphicsPipeline(GraphicsPipelineOf(objects)),
+        _ => device.CreateComputePipeline(ComputePipelineOf(objects)),
     };
 
-    // The objects the pipeline members' descriptions refer to, each recorded in the table under a handle of its own.
-    private PipelineObjects CreatePipelineObjects(FakeBackendDevice device)
+    // The objects the pipeline members' descriptions refer to, each recorded in the table under a handle of its own, as
+    // the front end records them.
+    private PipelineObjects CreatePipelineObjects(FakeBackendDevice device, uint firstHandleIndex = 20)
     {
-        ulong layout = device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = Array.Empty<BindGroupLayoutEntry>() }).Value;
-        return new PipelineObjects(Record(BackendObjectKind.BindGroupLayout, layout, 20));
+        ulong groupLayoutId = device.CreateBindGroupLayout(EmptyLayout()).Value;
+        BindGroupLayoutHandle groupLayout = PipelineHandles.NewBindGroupLayoutHandle(Record(BackendObjectKind.BindGroupLayout, groupLayoutId, firstHandleIndex));
+        ulong moduleId = device.CreateShaderModule(Module()).Value;
+        ShaderModuleHandle module = PipelineHandles.NewShaderModuleHandle(Record(BackendObjectKind.ShaderModule, moduleId, firstHandleIndex));
+        ulong pipelineLayoutId = device.CreatePipelineLayout(PipelineLayoutOf(groupLayout)).Value;
+        PipelineLayoutHandle pipelineLayout = PipelineHandles.NewPipelineLayoutHandle(Record(BackendObjectKind.PipelineLayout, pipelineLayoutId, firstHandleIndex));
+        return new PipelineObjects(groupLayout, groupLayoutId, module, moduleId, pipelineLayout, pipelineLayoutId);
     }
 
-    // Records an id in the table under a new handle of the kind, as the front end does, and returns the typed handle.
-    private BindGroupLayoutHandle Record(BackendObjectKind kind, ulong id, uint handleIndex)
+    // Records an id in the table under a new handle of the kind, as the front end does.
+    private Handle Record(BackendObjectKind kind, ulong id, uint handleIndex)
     {
         var handle = new Handle(handleIndex, 1);
         GraphicsInternals.SetEntry(_fixture.Objects, kind, handle, id);
-        return PipelineHandles.NewBindGroupLayoutHandle(handle);
+        return handle;
     }
 
-    private sealed record PipelineObjects(BindGroupLayoutHandle GroupLayout);
+    private sealed record PipelineObjects(
+        BindGroupLayoutHandle GroupLayout,
+        ulong GroupLayoutId,
+        ShaderModuleHandle Module,
+        ulong ModuleId,
+        PipelineLayoutHandle PipelineLayout,
+        ulong PipelineLayoutId);
 
     /// <summary>
     /// The internal handle constructors these tests need, reached as <see cref="GraphicsInternals"/> reaches its members:
@@ -157,5 +215,11 @@ public sealed partial class FakeBackendDeviceTests
     {
         [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
         public static extern BindGroupLayoutHandle NewBindGroupLayoutHandle(Handle value);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+        public static extern ShaderModuleHandle NewShaderModuleHandle(Handle value);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+        public static extern PipelineLayoutHandle NewPipelineLayoutHandle(Handle value);
     }
 }
