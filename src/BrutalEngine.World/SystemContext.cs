@@ -8,9 +8,10 @@ namespace BrutalEngine.World;
 /// system's last-run tick (docs/design/world.md, section 7).
 /// </summary>
 /// <remarks>
-/// Only schedules make contexts; <c>default(SystemContext)</c> has a <see langword="null"/> <see cref="World"/> and
-/// <see cref="Commands"/>. A read-only value: every member only reads a field, allocates nothing and is safe from any
-/// thread. The context doesn't own the world or the buffer.
+/// It has no public constructor: contexts are made for running systems. <c>default(SystemContext)</c> has a
+/// <see langword="null"/> <see cref="World"/> and <see cref="Commands"/>. A read-only value: every member reads a field
+/// (<see cref="DeltaSeconds"/> converts one), allocates nothing and is safe from any thread. The context doesn't own the
+/// world or the buffer.
 /// </remarks>
 public readonly struct SystemContext
 {

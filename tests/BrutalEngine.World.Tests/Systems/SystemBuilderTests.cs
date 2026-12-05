@@ -289,6 +289,23 @@ public sealed class SystemBuilderTests
         tracking.ThrowIfLeaks();
     }
 
+    [Theory]
+    [MemberData(nameof(Members))]
+    public void Member_WorldDisposedAfterComplete_DisposalCheckWins(string member)
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        EcsWorld world = SystemTestSupport.NewWorld(tracking);
+        SystemBuilder builder = new(world);
+        builder.Complete();
+        world.Dispose();
+
+        // Exact type: ObjectDisposedException derives from InvalidOperationException, which the completed check throws.
+        ObjectDisposedException exception = Assert.Throws<ObjectDisposedException>(() => Call(builder, member));
+
+        Assert.Equal(typeof(EcsWorld).FullName, exception.ObjectName);
+        tracking.ThrowIfLeaks();
+    }
+
     private static void Call(SystemBuilder builder, string member)
     {
         switch (member)

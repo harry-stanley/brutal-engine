@@ -8,7 +8,7 @@ namespace BrutalEngine.World.Tests.Systems;
 
 /// <summary>
 /// Schedule ordering (docs/design/world.md, section 7, "Ordering"): constraints with insertion-order ties, sync points,
-/// unknown names, duplicates and cycles.
+/// unknown names, duplicates, cycles and the reserved sync-point name.
 /// </summary>
 public sealed class ScheduleOrderingTests
 {
@@ -166,6 +166,34 @@ public sealed class ScheduleOrderingTests
         tracking.ThrowIfLeaks();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReservedName_Throws(bool syncPoint)
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
+        {
+            Schedule schedule = new(world, ScheduleLabel.PostUpdate);
+            SystemOptions options = Options("TransformSystem.SyncPoint");
+
+            ArgumentException exception = syncPoint
+                ? Assert.Throws<ArgumentException>(() => schedule.AddSyncPoint(options))
+                : Assert.Throws<ArgumentException>(() => schedule.Add(new TestSystem(), options));
+
+            Assert.Equal("TransformSystem.SyncPoint", Schedule.TransformSyncPointName);
+            Assert.Contains("'TransformSystem.SyncPoint' is reserved", exception.Message, StringComparison.Ordinal);
+            Assert.Equal("options", exception.ParamName);
+            Assert.Equal(0, schedule.SystemCount);
+
+            // Only the exact name is reserved.
+            schedule.AddSyncPoint(Options("transformsystem.syncpoint"));
+            Assert.Equal(1, schedule.SystemCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
     [Fact]
     public void Build_CycleReachedThroughAnEarlierEntry_ListsOnlyTheCycle()
     {
@@ -263,7 +291,16 @@ public sealed class ScheduleOrderingTests
             Assert.Equal(report.UnorderedConflicts, two.Build().UnorderedConflicts);
             Assert.Equal(report.Order, one.Build().Order);
             Assert.Equal(report.UnorderedConflicts, one.Build().UnorderedConflicts);
+            // B -> S -> D is a path, and so is C -> A; every other pair of systems is unordered.
             Assert.Equal(["B", "C", "A", "S", "D"], report.Order);
+            Assert.Equal(
+                [
+                    new SystemConflict("B", "C", typeof(Health).FullName!),
+                    new SystemConflict("B", "A", typeof(Position).FullName!),
+                    new SystemConflict("C", "D", SystemConflict.ExclusiveAccess),
+                    new SystemConflict("A", "D", SystemConflict.ExclusiveAccess),
+                ],
+                report.UnorderedConflicts);
         }
 
         tracking.ThrowIfLeaks();

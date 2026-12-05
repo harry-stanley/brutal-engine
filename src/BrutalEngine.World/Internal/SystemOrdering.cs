@@ -4,7 +4,8 @@ using System.Collections.Generic;
 namespace BrutalEngine.World.Internal;
 
 /// <summary>
-/// The run order of a schedule's systems and sync points (docs/design/world.md, section 7, "Ordering").
+/// The run order of a schedule's systems and sync points, and which of them have an ordering path between them
+/// (docs/design/world.md, section 7, "Ordering").
 /// </summary>
 /// <remarks>
 /// <see cref="Create"/> sorts topologically by the <see cref="SystemOptions.After"/> and
@@ -14,10 +15,23 @@ namespace BrutalEngine.World.Internal;
 /// </remarks>
 internal sealed class SystemOrdering
 {
-    private SystemOrdering(int[] order) => Order = order;
+    // _reaches[a][b]: there is a path of one or more constraints from entry a to entry b, so a runs before b.
+    private readonly bool[][] _reaches;
+
+    private SystemOrdering(int[] order, bool[][] reaches)
+    {
+        Order = order;
+        _reaches = reaches;
+    }
 
     /// <summary>Gets the entries' indexes, in insertion order, arranged in run order.</summary>
     public IReadOnlyList<int> Order { get; }
+
+    /// <summary>Returns whether constraints order entry <paramref name="from"/> before entry <paramref name="to"/>.</summary>
+    /// <param name="from">An entry's index in insertion order.</param>
+    /// <param name="to">Another entry's index in insertion order.</param>
+    /// <returns><see langword="true"/> if a path of one or more constraints leads from one to the other.</returns>
+    public bool HasPath(int from, int to) => _reaches[from][to];
 
     /// <summary>Orders entries.</summary>
     /// <param name="entries">The entries in insertion order, with distinct, non-null names and lists.</param>
@@ -50,7 +64,8 @@ internal sealed class SystemOrdering
             }
         }
 
-        return new SystemOrdering(Sort(entries, successors, predecessors));
+        int[] order = Sort(entries, successors, predecessors);
+        return new SystemOrdering(order, Reachability(order, successors));
     }
 
     private static int[] Sort(IReadOnlyList<SystemOptions> entries, List<int>[] successors, List<int>[] predecessors)
@@ -86,6 +101,28 @@ internal sealed class SystemOrdering
         }
 
         return order;
+    }
+
+    // Visits entries last to first in run order, so each successor's row is complete before its predecessors read it.
+    private static bool[][] Reachability(int[] order, List<int>[] successors)
+    {
+        bool[][] reaches = new bool[order.Length][];
+        for (int position = order.Length - 1; position >= 0; position--)
+        {
+            bool[] row = new bool[order.Length];
+            foreach (int successor in successors[order[position]])
+            {
+                row[successor] = true;
+                for (int i = 0; i < row.Length; i++)
+                {
+                    row[i] |= reaches[successor][i];
+                }
+            }
+
+            reaches[order[position]] = row;
+        }
+
+        return reaches;
     }
 
     // Every unplaced entry has an unplaced predecessor, so walking back from one reaches an entry already on the walk:
