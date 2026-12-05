@@ -47,8 +47,9 @@ namespace BrutalEngine.World;
 /// <see cref="Get{T}"/> and <see cref="TryGet{T}"/> need read access to the component, and <see cref="GetChildren"/> to
 /// <see cref="Children"/>; <see cref="Write{T}"/> and <see cref="Set{T}"/> need write access; and the structural members
 /// (<see cref="Spawn()"/> and its overloads, <see cref="Despawn"/>, <see cref="Add{T}"/>, <see cref="Set{T}"/>,
-/// <see cref="Remove{T}"/>, <see cref="SetParent"/>, and any <c>CommandBuffer.Playback</c>) need an exclusive system; <see cref="Set{T}"/> checks exclusivity first, then write access. Outside a system's run, sync
-/// points included, nothing is restricted.
+/// <see cref="Remove{T}"/>, <see cref="SetParent"/>, and any <c>CommandBuffer.Playback</c>) need an exclusive system;
+/// <see cref="Set{T}"/> checks exclusivity first, then write access. Outside a system's run, sync points included,
+/// nothing is restricted.
 /// </para>
 /// </remarks>
 public sealed partial class EcsWorld : IDisposable
@@ -256,7 +257,8 @@ public sealed partial class EcsWorld : IDisposable
 
     /// <summary>
     /// Frees everything the world allocated, the entity table, the archetypes' chunks, pooled chunks, the children
-    /// lists, the caches of queries not yet disposed and its schedules' command buffers included. Idempotent: later calls do nothing.
+    /// lists, the caches of queries not yet disposed and its schedules' command buffers included. Idempotent: later
+    /// calls do nothing.
     /// </summary>
     /// <remarks>
     /// Afterwards every other member, and every member of its queries but <see cref="Query.Dispose"/> (which does

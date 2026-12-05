@@ -59,8 +59,9 @@ public sealed partial class EcsWorld
     /// </para>
     /// <para>
     /// Allocates no managed memory once both types are registered and the archetypes the moves land in exist. Makes an
-    /// allocator call only when a list outgrows the capacity classes the slab has free, or a move needs a chunk as
-    /// <c>Add</c> does; a hierarchy that keeps within the sizes it reached makes none.
+    /// allocator call when it creates one of those archetypes, when a list outgrows the capacity classes the slab has
+    /// free, or as <c>Add</c> does for a move (a chunk, chunk arrays, an edge); a hierarchy that keeps its sizes makes
+    /// none.
     /// </para>
     /// </remarks>
     public void SetParent(Entity child, Entity parent)
@@ -281,7 +282,9 @@ public sealed partial class EcsWorld
     // Makes sure the moves into the given archetypes (one row each; null for none) can append their rows without an
     // allocator call, so the moves that follow can't fail: adds the chunks those rows would need, which grows the chunk
     // arrays and fills the pool, then removes them again, returning their blocks to the pool. When it throws, the
-    // chunks added so far are removed and nothing else has changed.
+    // chunks added so far are removed and nothing else has changed. The callers never pass a third equal to first or
+    // second (a previous parent's target lacks the Children the parent's target has, and a child with a previous parent
+    // has Parent and no target), so the Same terms for third are 0; they keep the reservation right for any arguments.
     private void ReserveRows(Archetype? first, Archetype? second, Archetype? third)
     {
         int addedFirst = 0;
