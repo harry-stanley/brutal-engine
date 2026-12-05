@@ -12,10 +12,13 @@ namespace BrutalEngine.Graphics.Tests.Pipelines;
 /// <summary>
 /// Creating shader modules, layouts and pipelines through the device, against the fake backend (docs/design/graphics.md
 /// sections 7 and 8): each kind's backend call, name, deferred destruction and leak report, and the rules that need the
-/// device's limits or live objects.
+/// device's limits, format support or live objects.
 /// </summary>
 public sealed partial class PipelineCreationTests : IDisposable
 {
+    // Every FormatSupport flag.
+    private const FormatSupport AllSupport = (FormatSupport)511;
+
     // The smallest structurally valid SPIR-V: the magic number (little-endian), then a version word.
     private static readonly byte[] _spirV = [0x03, 0x02, 0x23, 0x07, 0x00, 0x06, 0x01, 0x00];
 
@@ -32,6 +35,10 @@ public sealed partial class PipelineCreationTests : IDisposable
         { "BindGroupLayout", null },
         { "PipelineLayout", "Sprite layout" },
         { "PipelineLayout", null },
+        { "GraphicsPipeline", "Sprites" },
+        { "GraphicsPipeline", null },
+        { "ComputePipeline", "Particles" },
+        { "ComputePipeline", null },
     };
 
     [Theory]
@@ -42,10 +49,12 @@ public sealed partial class PipelineCreationTests : IDisposable
         using GraphicsDevice device = GraphicsDevice.Create(counting, _fixture.Options()).Value;
         FakeBackendDevice backend = _fixture.BackendDevice;
         BackendObjectKind expectedKind = Enum.Parse<BackendObjectKind>(kind);
-        Made made = Make(device, expectedKind, debugName);
+        Prerequisites prerequisites = CreatePrerequisites(device);
+        int callsBefore = backend.Calls.Count;
+        Made made = Make(device, expectedKind, prerequisites, debugName);
 
         // Exactly one backend creation, of this kind, whose id the table resolves the new handle to.
-        FakeBackendCall create = Assert.Single(backend.Calls.Skip(made.CallsBefore), call => call.Operation != FakeBackendOperation.SetDebugName);
+        FakeBackendCall create = Assert.Single(backend.Calls.Skip(callsBefore), call => call.Operation is not (FakeBackendOperation.SetDebugName or FakeBackendOperation.GetFormatSupport));
         Assert.Equal((CreateOperation(expectedKind), (BackendObjectKind?)expectedKind), (create.Operation, create.Kind));
         Assert.Equal(create.Id, made.TableId(backend.Objects));
         (BackendObjectKind, ulong, string)[] expectedNames = string.IsNullOrEmpty(debugName)
@@ -66,32 +75,34 @@ public sealed partial class PipelineCreationTests : IDisposable
         Assert.True(device.WaitIdle().IsSuccess);
         Assert.Single(backend.Calls, call => call.Operation == FakeBackendOperation.Destroy && call.Id == create.Id && call.Kind == expectedKind);
 
-        made.DestroyPrerequisites();
+        prerequisites.Destroy(device);
         device.ThrowIfLeaks();
     }
 
-    public static TheoryData<string> BackendFailureKinds() => ["ShaderModule", "BindGroupLayout", "PipelineLayout"];
+    public static TheoryData<string> CreatedKinds() => ["ShaderModule", "BindGroupLayout", "PipelineLayout", "GraphicsPipeline", "ComputePipeline"];
 
     [Theory]
-    [MemberData(nameof(BackendFailureKinds))]
+    [MemberData(nameof(CreatedKinds))]
     public void Create_BackendFailure_ReturnedUnchanged_CreatesNothing(string kind)
     {
         GraphicsDevice device = _fixture.Create();
         BackendObjectKind objectKind = Enum.Parse<BackendObjectKind>(kind);
         Prerequisites prerequisites = CreatePrerequisites(device);
+        int liveBefore = _fixture.BackendDevice.LiveObjectCount;
         var error = new EngineError(ErrorKind.InvalidData, "the driver rejected it", nativeCode: -13);
         _fixture.Script.FailNext(CreateOperation(objectKind), error);
 
-        EngineError returned = Assert.IsType<EngineError>(CreateOnly(device, objectKind, prerequisites, "Failing").Error);
+        Result created = CreateOnly(device, objectKind, prerequisites, "Failing");
 
-        Assert.Equal(error, returned);
+        Assert.Equal(error, created.Error);
         Assert.False(device.IsLost);
-        Assert.Equal(prerequisites.LiveCount, _fixture.BackendDevice.LiveObjectCount);
+        Assert.Equal(liveBefore, _fixture.BackendDevice.LiveObjectCount);
+        Assert.Equal(Prerequisites.Count, device.Statistics.LiveObjects);
         prerequisites.Destroy(device);
     }
 
     [Theory]
-    [MemberData(nameof(BackendFailureKinds))]
+    [MemberData(nameof(CreatedKinds))]
     public void Create_BackendLoss_MarksDeviceLost_ThenRefusesWithoutBackendCall(string kind)
     {
         GraphicsDevice device = _fixture.Create();
@@ -133,11 +144,26 @@ public sealed partial class PipelineCreationTests : IDisposable
         { "PipelineLayout push size not a multiple of 4", typeof(ArgumentException) },
         { "PipelineLayout null layout", typeof(ArgumentException) },
         { "PipelineLayout destroyed layout", typeof(StaleHandleException) },
+        { "GraphicsPipeline null description", typeof(ArgumentNullException) },
+        { "GraphicsPipeline empty entry point", typeof(ArgumentException) },
+        { "GraphicsPipeline sample count 3", typeof(ArgumentOutOfRangeException) },
+        { "GraphicsPipeline null layout", typeof(ArgumentException) },
+        { "GraphicsPipeline destroyed layout", typeof(StaleHandleException) },
+        { "GraphicsPipeline destroyed vertex module", typeof(StaleHandleException) },
+        { "GraphicsPipeline destroyed fragment module", typeof(StaleHandleException) },
+        { "ComputePipeline null description", typeof(ArgumentNullException) },
+        { "ComputePipeline empty entry point", typeof(ArgumentException) },
+        { "ComputePipeline destroyed layout", typeof(StaleHandleException) },
+        { "ComputePipeline null module", typeof(ArgumentException) },
+        { "ComputePipeline destroyed module", typeof(StaleHandleException) },
         // Every layout is checked, not only the first.
         { "PipelineLayout live then null layout", typeof(ArgumentException) },
         { "PipelineLayout live then destroyed layout", typeof(StaleHandleException) },
-        // Misuse throws on a lost device too: the handles are checked before the lost refusal.
+        // Misuse throws on a lost device too: the description, limits and handles are checked before the lost refusal.
         { "PipelineLayout destroyed layout on a lost device", typeof(StaleHandleException) },
+        { "GraphicsPipeline destroyed layout on a lost device", typeof(StaleHandleException) },
+        { "GraphicsPipeline 9 color targets on a lost device", typeof(ArgumentOutOfRangeException) },
+        { "ComputePipeline destroyed module on a lost device", typeof(StaleHandleException) },
     };
 
     [Theory]
@@ -145,9 +171,9 @@ public sealed partial class PipelineCreationTests : IDisposable
     public void Create_InvalidDescription_ThrowsBeforeTheBackend(string row, Type expected)
     {
         GraphicsDevice device = _fixture.Create();
-        BindGroupLayoutHandle live = device.CreateBindGroupLayout(Layout()).Value;
-        BindGroupLayoutHandle destroyed = device.CreateBindGroupLayout(Layout()).Value;
-        device.Destroy(destroyed);
+        Prerequisites live = CreatePrerequisites(device);
+        Prerequisites dead = CreatePrerequisites(device);
+        dead.Destroy(device);
         if (row.EndsWith("on a lost device", StringComparison.Ordinal))
         {
             _fixture.Script.FailNext(FakeBackendOperation.CreateSampler, new EngineError(ErrorKind.Unavailable, "lost", nativeCode: -4));
@@ -156,6 +182,8 @@ public sealed partial class PipelineCreationTests : IDisposable
         }
 
         int callsBefore = _fixture.BackendDevice.Calls.Count;
+        GraphicsPipelineDescription pipeline = Pipeline(live);
+        var compute = new ComputePipelineDescription { Layout = live.PipelineLayout, Compute = new(live.Module, "main") };
         Action create = row switch
         {
             "ShaderModule bad magic" => () => device.CreateShaderModule(Module([0x01, 0x02, 0x23, 0x07])),
@@ -164,9 +192,22 @@ public sealed partial class PipelineCreationTests : IDisposable
             "BindGroupLayout count 0" => () => device.CreateBindGroupLayout(Layout(new BindGroupLayoutEntry(0, ShaderStages.Vertex, BindingType.UniformBuffer, Count: 0))),
             "PipelineLayout push size not a multiple of 4" => () => device.CreatePipelineLayout(PipelineLayout([], new PushConstantRange(ShaderStages.Vertex, 6))),
             "PipelineLayout null layout" => () => device.CreatePipelineLayout(PipelineLayout([default])),
-            "PipelineLayout live then null layout" => () => device.CreatePipelineLayout(PipelineLayout([live, default])),
-            "PipelineLayout live then destroyed layout" => () => device.CreatePipelineLayout(PipelineLayout([live, destroyed])),
-            _ => () => device.CreatePipelineLayout(PipelineLayout([destroyed])),
+            "PipelineLayout live then null layout" => () => device.CreatePipelineLayout(PipelineLayout([live.GroupLayout, default])),
+            "PipelineLayout live then destroyed layout" => () => device.CreatePipelineLayout(PipelineLayout([live.GroupLayout, dead.GroupLayout])),
+            "PipelineLayout destroyed layout" or "PipelineLayout destroyed layout on a lost device" => () => device.CreatePipelineLayout(PipelineLayout([dead.GroupLayout])),
+            "GraphicsPipeline null description" => () => device.CreateGraphicsPipeline(null!),
+            "GraphicsPipeline empty entry point" => () => device.CreateGraphicsPipeline(pipeline with { Vertex = new(live.Module, "") }),
+            "GraphicsPipeline sample count 3" => () => device.CreateGraphicsPipeline(pipeline with { SampleCount = 3 }),
+            "GraphicsPipeline null layout" => () => device.CreateGraphicsPipeline(pipeline with { Layout = default }),
+            "GraphicsPipeline destroyed layout" or "GraphicsPipeline destroyed layout on a lost device" => () => device.CreateGraphicsPipeline(pipeline with { Layout = dead.PipelineLayout }),
+            "GraphicsPipeline 9 color targets on a lost device" => () => device.CreateGraphicsPipeline(pipeline with { ColorTargets = Enumerable.Repeat(pipeline.ColorTargets.Span[0], 9).ToArray() }),
+            "GraphicsPipeline destroyed vertex module" => () => device.CreateGraphicsPipeline(pipeline with { Vertex = new(dead.Module, "main") }),
+            "GraphicsPipeline destroyed fragment module" => () => device.CreateGraphicsPipeline(pipeline with { Fragment = new ShaderStage(dead.Module, "main") }),
+            "ComputePipeline null description" => () => device.CreateComputePipeline(null!),
+            "ComputePipeline empty entry point" => () => device.CreateComputePipeline(compute with { Compute = new(live.Module, null!) }),
+            "ComputePipeline destroyed layout" => () => device.CreateComputePipeline(compute with { Layout = dead.PipelineLayout }),
+            "ComputePipeline null module" => () => device.CreateComputePipeline(compute with { Compute = new(default, "main") }),
+            _ => () => device.CreateComputePipeline(compute with { Compute = new(dead.Module, "main") }),
         };
 
         Exception thrown = Assert.Throws(expected, create);
@@ -178,72 +219,158 @@ public sealed partial class PipelineCreationTests : IDisposable
 
         if (thrown is StaleHandleException stale)
         {
-            Assert.Equal(destroyed.Value, stale.Handle);
+            // The exception names the handle that was rejected.
+            Handle rejected = row.StartsWith("PipelineLayout", StringComparison.Ordinal) ? dead.GroupLayout.Value
+                : row.Contains("layout", StringComparison.Ordinal) ? dead.PipelineLayout.Value
+                : dead.Module.Value;
+            Assert.Equal(rejected, stale.Handle);
         }
 
         Assert.Equal(callsBefore, _fixture.BackendDevice.Calls.Count);
+        live.Destroy(device);
     }
 
-    public static TheoryData<string, int, int, bool> LiveRules() => new()
+    public static TheoryData<string, int, string, string?> LiveRules() => new()
     {
-        // Rule, the device's limit, the description's value, whether it is accepted. Real-hardware limits (4 groups, 128
-        // push-constant bytes), a device at the floor (1 group) and a large one.
-        { "MaxBindGroups", 4, 0, true },
-        { "MaxBindGroups", 4, 4, true },
-        { "MaxBindGroups", 4, 5, false },
-        { "MaxBindGroups", 1, 1, true },
-        { "MaxBindGroups", 1, 2, false },
-        { "MaxBindGroups", 8, 8, true },
-        { "MaxPushConstantBytes", 128, 0, true },
-        { "MaxPushConstantBytes", 128, 128, true },
-        { "MaxPushConstantBytes", 128, 132, false },
-        { "MaxPushConstantBytes", 256, 256, true },
-        { "MaxPushConstantBytes", 256, 260, false },
+        // Row, the number the row varies (a group, byte or target count; 0 for the others), the expected outcome ("ok", an
+        // exception type or an ErrorKind), and a part of the message. Limits at their usual values (4 groups, 128
+        // push-constant bytes, 8 color targets), at the floor (1) and above; format support and sample counts against
+        // the script.
+        { "MaxBindGroups 4", 0, "ok", null },
+        { "MaxBindGroups 4", 4, "ok", null },
+        { "MaxBindGroups 4", 5, nameof(ArgumentOutOfRangeException), "BindGroupLayouts is 5, above the device's MaxBindGroups (4)" },
+        { "MaxBindGroups 1", 1, "ok", null },
+        { "MaxBindGroups 1", 2, nameof(ArgumentOutOfRangeException), "MaxBindGroups (1)" },
+        { "MaxBindGroups 8", 8, "ok", null },
+        { "MaxPushConstantBytes 128", 0, "ok", null },
+        { "MaxPushConstantBytes 128", 128, "ok", null },
+        { "MaxPushConstantBytes 128", 132, nameof(ArgumentOutOfRangeException), "PushConstants.Size is 132, above the device's MaxPushConstantBytes (128)" },
+        { "MaxPushConstantBytes 256", 256, "ok", null },
+        { "MaxPushConstantBytes 256", 260, nameof(ArgumentOutOfRangeException), "MaxPushConstantBytes (256)" },
+        { "MaxColorTargets 8", 8, "ok", null },
+        { "MaxColorTargets 8", 9, nameof(ArgumentOutOfRangeException), "ColorTargets is 9, above the device's MaxColorTargets (8)" },
+        { "MaxColorTargets 1", 1, "ok", null },
+        { "MaxColorTargets 1", 2, nameof(ArgumentOutOfRangeException), "MaxColorTargets (1)" },
+        { "Second color target lacks ColorTarget", 0, nameof(ErrorKind.Unsupported), "ColorTargets[1] format Rgba16Float lacks ColorTarget support" },
+        { "Blending target lacks Blendable", 0, nameof(ErrorKind.Unsupported), "ColorTargets[1] format Rgba16Float lacks Blendable support" },
+        { "Opaque target lacks Blendable", 0, "ok", null },
+        { "Depth format lacks DepthStencilTarget", 0, nameof(ErrorKind.Unsupported), "Depth format Depth32Float lacks DepthStencilTarget support" },
+        { "Depth only, no color targets", 0, "ok", null },
+        { "4 samples, Multisample and in ColorSampleCounts", 0, "ok", null },
+        { "4 samples, color format lacks Multisample", 0, nameof(ErrorKind.Unsupported), "ColorTargets[0] format Rgba8Unorm lacks Multisample support" },
+        { "4 samples, depth format lacks Multisample", 0, nameof(ErrorKind.Unsupported), "Depth format Depth32Float lacks Multisample support" },
+        { "8 samples, not in ColorSampleCounts", 0, nameof(ErrorKind.Unsupported), "8 samples aren't supported for color targets" },
+        { "2 samples, depth only", 0, "ok", null },
+        { "2 samples, depth format lacks Multisample", 0, nameof(ErrorKind.Unsupported), "Depth format Depth32Float lacks Multisample support on this device." },
     };
 
     [Theory]
     [MemberData(nameof(LiveRules))]
-    public void LiveRules_Table(string rule, int limit, int value, bool accepted)
+    public void LiveRules_Table(string row, int value, string expected, string? message)
     {
+        string[] words = row.Split(' ');
+        int limit = words[0].StartsWith("Max", StringComparison.Ordinal) ? int.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
         GraphicsLimits limits = FakeBackendScript.DefaultCapabilities.Limits;
         _fixture.Script.Capabilities = FakeBackendScript.DefaultCapabilities with
         {
-            Limits = rule switch
+            Limits = words[0] switch
             {
                 "MaxBindGroups" => limits with { MaxBindGroups = limit },
-                _ => limits with { MaxPushConstantBytes = limit },
+                "MaxPushConstantBytes" => limits with { MaxPushConstantBytes = limit },
+                "MaxColorTargets" => limits with { MaxColorTargets = limit },
+                _ => limits,
             },
         };
-        GraphicsDevice device = _fixture.Create();
-        BindGroupLayoutHandle layout = device.CreateBindGroupLayout(Layout()).Value;
-        PipelineLayoutDescription description = rule switch
+        _fixture.Script.FormatSupport = row switch
         {
-            "MaxBindGroups" => PipelineLayout([.. Enumerable.Repeat(layout, value)], debugName: "Rows"),
-            _ => PipelineLayout([], new PushConstantRange(ShaderStages.Vertex, value), "Rows"),
+            "Second color target lacks ColorTarget" => Lacking(TextureFormat.Rgba16Float, FormatSupport.ColorTarget),
+            "Blending target lacks Blendable" or "Opaque target lacks Blendable" => Lacking(TextureFormat.Rgba16Float, FormatSupport.Blendable),
+            "Depth format lacks DepthStencilTarget" => Lacking(TextureFormat.Depth32Float, FormatSupport.DepthStencilTarget),
+            "4 samples, color format lacks Multisample" => Lacking(TextureFormat.Rgba8Unorm, FormatSupport.Multisample),
+            "4 samples, depth format lacks Multisample" or "2 samples, depth format lacks Multisample" => Lacking(TextureFormat.Depth32Float, FormatSupport.Multisample),
+            _ => static _ => AllSupport,
+        };
+        GraphicsDevice device = _fixture.Create();
+        Prerequisites prerequisites = CreatePrerequisites(device);
+        var opaque = new ColorTargetState(TextureFormat.Rgba16Float, null);
+        var depth = new DepthState(TextureFormat.Depth32Float, Write: true);
+        GraphicsPipelineDescription pipeline = Pipeline(prerequisites) with { DebugName = "Rows" };
+        ColorTargetState first = pipeline.ColorTargets.Span[0];
+        Func<Result> create = words[0] switch
+        {
+            "MaxBindGroups" => () => Untyped(device.CreatePipelineLayout(PipelineLayout([.. Enumerable.Repeat(prerequisites.GroupLayout, value)], debugName: "Rows"))),
+            "MaxPushConstantBytes" => () => Untyped(device.CreatePipelineLayout(PipelineLayout([], new PushConstantRange(ShaderStages.Vertex, value), "Rows"))),
+            "MaxColorTargets" => () => Untyped(device.CreateGraphicsPipeline(pipeline with { ColorTargets = Enumerable.Repeat(opaque, value).ToArray() })),
+            _ => () => Untyped(device.CreateGraphicsPipeline(row switch
+            {
+                "Second color target lacks ColorTarget" or "Opaque target lacks Blendable" => pipeline with { ColorTargets = new[] { first, opaque } },
+                "Blending target lacks Blendable" => pipeline with { ColorTargets = new[] { first, opaque with { Blend = BlendState.Additive } } },
+                "Depth format lacks DepthStencilTarget" => pipeline with { Depth = depth },
+                "Depth only, no color targets" => pipeline with { Depth = depth, ColorTargets = Array.Empty<ColorTargetState>(), Fragment = null },
+                "4 samples, Multisample and in ColorSampleCounts" or "4 samples, color format lacks Multisample" => pipeline with { SampleCount = 4 },
+                "4 samples, depth format lacks Multisample" => pipeline with { SampleCount = 4, Depth = depth },
+                "8 samples, not in ColorSampleCounts" => pipeline with { SampleCount = 8 },
+                // Depth only, so the color sample counts (no X2 in the script) play no part.
+                _ => pipeline with { SampleCount = 2, Depth = depth, ColorTargets = Array.Empty<ColorTargetState>(), Fragment = null },
+            })),
         };
         int liveBefore = _fixture.BackendDevice.LiveObjectCount;
+        int callsBefore = CallsButFormatQueries();
 
-        if (accepted)
+        if (expected == "ok")
         {
-            device.Destroy(device.CreatePipelineLayout(description).Value);
+            Assert.True(create().IsSuccess);
+            Assert.Equal(liveBefore + 1, _fixture.BackendDevice.LiveObjectCount);
+            return;
+        }
+
+        if (expected == nameof(ArgumentOutOfRangeException))
+        {
+            ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(() => create());
+            Assert.Equal("description", thrown.ParamName);
+            Assert.Contains(message!, thrown.Message, StringComparison.Ordinal);
+            Assert.Contains("'Rows'", thrown.Message, StringComparison.Ordinal);
         }
         else
         {
-            ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(() => device.CreatePipelineLayout(description));
-            Assert.Equal("description", thrown.ParamName);
-            Assert.Contains(rule, thrown.Message, StringComparison.Ordinal);
-            Assert.Contains("'Rows'", thrown.Message, StringComparison.Ordinal);
-            Assert.Equal(liveBefore, _fixture.BackendDevice.LiveObjectCount);
+            EngineError error = create().Error;
+            Assert.Equal(ErrorKind.Unsupported, error.Kind);
+            Assert.StartsWith("CreateGraphicsPipeline 'Rows': ", error.Message, StringComparison.Ordinal);
+            Assert.Contains(message!, error.Message, StringComparison.Ordinal);
         }
 
-        device.Destroy(layout);
+        // Refused before the backend: nothing created, no backend call but format queries.
+        Assert.Equal(liveBefore, _fixture.BackendDevice.LiveObjectCount);
+        Assert.Equal(callsBefore, CallsButFormatQueries());
+
+        int CallsButFormatQueries() => _fixture.BackendDevice.Calls.Count(call => call.Operation is not FakeBackendOperation.GetFormatSupport);
+
+        static Func<TextureFormat, FormatSupport> Lacking(TextureFormat lacking, FormatSupport missing) =>
+            format => format == lacking ? AllSupport & ~missing : AllSupport;
+    }
+
+    [Fact]
+    public void CreateGraphicsPipeline_OnLostDevice_DoesNotQueryFormatSupport()
+    {
+        GraphicsDevice device = _fixture.Create();
+        Prerequisites prerequisites = CreatePrerequisites(device);
+        _fixture.Script.FailNext(FakeBackendOperation.CreateSampler, new EngineError(ErrorKind.Unavailable, "lost", nativeCode: -4));
+        _ = device.CreateSampler(new SamplerDescription());
+        int callsAfterLoss = _fixture.BackendDevice.Calls.Count;
+
+        Result<GraphicsPipelineHandle> created = device.CreateGraphicsPipeline(Pipeline(prerequisites));
+
+        Assert.Equal(ErrorKind.Unavailable, created.Error.Kind);
+        Assert.Equal(callsAfterLoss, _fixture.BackendDevice.Calls.Count);
     }
 
     private static FakeBackendOperation CreateOperation(BackendObjectKind kind) => kind switch
     {
         BackendObjectKind.ShaderModule => FakeBackendOperation.CreateShaderModule,
         BackendObjectKind.BindGroupLayout => FakeBackendOperation.CreateBindGroupLayout,
-        _ => FakeBackendOperation.CreatePipelineLayout,
+        BackendObjectKind.PipelineLayout => FakeBackendOperation.CreatePipelineLayout,
+        BackendObjectKind.GraphicsPipeline => FakeBackendOperation.CreateGraphicsPipeline,
+        _ => FakeBackendOperation.CreateComputePipeline,
     };
 
     private static ShaderModuleDescription Module(byte[] code, string? debugName = null) =>
@@ -254,46 +381,72 @@ public sealed partial class PipelineCreationTests : IDisposable
     private static PipelineLayoutDescription PipelineLayout(BindGroupLayoutHandle[] layouts, PushConstantRange pushConstants = default, string? debugName = null) =>
         new() { BindGroupLayouts = layouts, PushConstants = pushConstants, DebugName = debugName };
 
-    private Prerequisites CreatePrerequisites(GraphicsDevice device)
+    // A valid pipeline: the prerequisites' layout and module for both stages, one blended color target.
+    private static GraphicsPipelineDescription Pipeline(Prerequisites prerequisites) => new()
     {
-        BindGroupLayoutHandle layout = device.CreateBindGroupLayout(Layout(new BindGroupLayoutEntry(0, ShaderStages.Fragment, BindingType.Sampler))).Value;
-        return new Prerequisites(layout, _fixture.BackendDevice.LiveObjectCount);
+        Layout = prerequisites.PipelineLayout,
+        Vertex = new(prerequisites.Module, "vertexMain"),
+        Fragment = new ShaderStage(prerequisites.Module, "fragmentMain"),
+        ColorTargets = new[] { new ColorTargetState(TextureFormat.Rgba8Unorm, BlendState.AlphaBlending) },
+    };
+
+    private static Prerequisites CreatePrerequisites(GraphicsDevice device)
+    {
+        BindGroupLayoutHandle groupLayout = device.CreateBindGroupLayout(Layout(new BindGroupLayoutEntry(0, ShaderStages.Fragment, BindingType.Sampler))).Value;
+        ShaderModuleHandle module = device.CreateShaderModule(Module(_spirV)).Value;
+        PipelineLayoutHandle pipelineLayout = device.CreatePipelineLayout(PipelineLayout([groupLayout])).Value;
+        return new Prerequisites(groupLayout, module, pipelineLayout);
     }
+
+    private static ComputePipelineDescription Compute(Prerequisites prerequisites, string? debugName) =>
+        new() { Layout = prerequisites.PipelineLayout, Compute = new(prerequisites.Module, "main"), DebugName = debugName };
 
     private static Result CreateOnly(GraphicsDevice device, BackendObjectKind kind, Prerequisites prerequisites, string? debugName) => kind switch
     {
         BackendObjectKind.ShaderModule => Untyped(device.CreateShaderModule(Module(_spirV, debugName))),
         BackendObjectKind.BindGroupLayout => Untyped(device.CreateBindGroupLayout(Layout() with { DebugName = debugName })),
-        _ => Untyped(device.CreatePipelineLayout(PipelineLayout([prerequisites.GroupLayout], new PushConstantRange(ShaderStages.Vertex, 16), debugName))),
+        BackendObjectKind.PipelineLayout => Untyped(device.CreatePipelineLayout(PipelineLayout([prerequisites.GroupLayout], new PushConstantRange(ShaderStages.Vertex, 16), debugName))),
+        BackendObjectKind.GraphicsPipeline => Untyped(device.CreateGraphicsPipeline(Pipeline(prerequisites) with { DebugName = debugName })),
+        _ => Untyped(device.CreateComputePipeline(Compute(prerequisites, debugName))),
     };
 
     private static Result Untyped<T>(Result<T> result) => result.TryGetError(out EngineError error) ? error : Result.Success;
 
-    private Made Make(GraphicsDevice device, BackendObjectKind kind, string? debugName)
+    private static Made Make(GraphicsDevice device, BackendObjectKind kind, Prerequisites prerequisites, string? debugName)
     {
-        Prerequisites prerequisites = CreatePrerequisites(device);
-        int callsBefore = _fixture.BackendDevice.Calls.Count;
-        void Cleanup() => prerequisites.Destroy(device);
         switch (kind)
         {
             case BackendObjectKind.ShaderModule:
                 ShaderModuleHandle module = device.CreateShaderModule(Module(_spirV, debugName)).Value;
-                return new Made(callsBefore, objects => objects.GetId(module), () => device.Destroy(module), Cleanup);
+                return new Made(objects => objects.GetId(module), () => device.Destroy(module));
             case BackendObjectKind.BindGroupLayout:
                 BindGroupLayoutHandle layout = device.CreateBindGroupLayout(Layout(new BindGroupLayoutEntry(1, ShaderStages.Vertex, BindingType.UniformBuffer)) with { DebugName = debugName }).Value;
-                return new Made(callsBefore, objects => objects.GetId(layout), () => device.Destroy(layout), Cleanup);
-            default:
+                return new Made(objects => objects.GetId(layout), () => device.Destroy(layout));
+            case BackendObjectKind.PipelineLayout:
                 PipelineLayoutHandle pipelineLayout = device.CreatePipelineLayout(PipelineLayout([prerequisites.GroupLayout], debugName: debugName)).Value;
-                return new Made(callsBefore, objects => objects.GetId(pipelineLayout), () => device.Destroy(pipelineLayout), Cleanup);
+                return new Made(objects => objects.GetId(pipelineLayout), () => device.Destroy(pipelineLayout));
+            case BackendObjectKind.GraphicsPipeline:
+                GraphicsPipelineHandle graphics = device.CreateGraphicsPipeline(Pipeline(prerequisites) with { DebugName = debugName }).Value;
+                return new Made(objects => objects.GetId(graphics), () => device.Destroy(graphics));
+            default:
+                ComputePipelineHandle compute = device.CreateComputePipeline(Compute(prerequisites, debugName)).Value;
+                return new Made(objects => objects.GetId(compute), () => device.Destroy(compute));
         }
     }
 
-    /// <summary>The objects a kind's creation needs, made first, and the backend's live count once they exist.</summary>
-    private sealed record Prerequisites(BindGroupLayoutHandle GroupLayout, int LiveCount)
+    /// <summary>The objects the other kinds' creations need, made first.</summary>
+    private sealed record Prerequisites(BindGroupLayoutHandle GroupLayout, ShaderModuleHandle Module, PipelineLayoutHandle PipelineLayout)
     {
-        public void Destroy(GraphicsDevice device) => device.Destroy(GroupLayout);
+        public const int Count = 3;
+
+        public void Destroy(GraphicsDevice device)
+        {
+            device.Destroy(PipelineLayout);
+            device.Destroy(Module);
+            device.Destroy(GroupLayout);
+        }
     }
 
-    /// <summary>A created object: the backend calls before it, its table lookup and its destruction.</summary>
-    private sealed record Made(int CallsBefore, Func<BackendObjectTable, ulong> TableId, Action Destroy, Action DestroyPrerequisites);
+    /// <summary>A created object: its table lookup and its destruction.</summary>
+    private sealed record Made(Func<BackendObjectTable, ulong> TableId, Action Destroy);
 }

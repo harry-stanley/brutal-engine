@@ -36,8 +36,9 @@ namespace BrutalEngine.Graphics.Backend;
 /// </para>
 /// <para>
 /// <b>Allocation.</b> <see cref="WaitForFrame"/>, <see cref="IsFrameComplete"/>, <see cref="BeginFrame"/>,
-/// <see cref="AcquireImage"/>, <see cref="Execute"/>, <see cref="Present"/>, <see cref="TryReadTimestamps"/> and
-/// <see cref="Destroy"/> allocate no managed memory. Creation calls may allocate.
+/// <see cref="AcquireImage"/>, <see cref="Execute"/>, <see cref="Present"/>, <see cref="TryReadTimestamps"/>, a
+/// frame-lifetime <see cref="CreateBindGroup"/> and <see cref="Destroy"/> allocate no managed memory. Other creation
+/// calls may allocate.
 /// </para>
 /// </remarks>
 public interface IBackendDevice : IDisposable
@@ -132,6 +133,53 @@ public interface IBackendDevice : IDisposable
     /// valid after it is destroyed. May allocate.
     /// </remarks>
     public Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription description);
+
+    /// <summary>Creates a bind group, persistent or from the open frame slot's pool.</summary>
+    /// <param name="description">
+    /// The group's description, already validated against its layout and the live resources; its layout and resource
+    /// handles resolve through the device's <see cref="BackendObjectTable"/>, a transient entry as its ring block's alias.
+    /// </param>
+    /// <returns>The group's id, or a failure as for <see cref="CreateTexture"/>.</returns>
+    /// <remarks>
+    /// <para>
+    /// A <see cref="BindGroupLifetime.Persistent"/> group lives until <see cref="Destroy"/> or
+    /// <see cref="IDisposable.Dispose"/>, and its debug name is applied through <see cref="SetDebugName"/>. A
+    /// <see cref="BindGroupLifetime.Frame"/> group is called for only between <see cref="BeginFrame"/> and
+    /// <see cref="Execute"/>, comes from that slot's per-frame pool, is never named or passed to <see cref="Destroy"/>, and
+    /// is released by the slot's next <see cref="BeginFrame"/>.
+    /// </para>
+    /// <para>A persistent group may allocate; a frame group allocates no managed memory.</para>
+    /// </remarks>
+    public Result<ulong> CreateBindGroup(in BindGroupDescription description);
+
+    /// <summary>Creates a graphics pipeline, its target formats and sample count baked in.</summary>
+    /// <param name="description">
+    /// The pipeline's description, already validated against the device's limits and format support; its layout and shader
+    /// module handles resolve through the device's <see cref="BackendObjectTable"/>.
+    /// </param>
+    /// <returns>
+    /// The pipeline's id. Fails with <see cref="ErrorKind.InvalidData"/> when the driver rejects the shaders (an entry
+    /// point the module lacks, interfaces that don't match), <see cref="ErrorKind.OutOfMemory"/>, or
+    /// <see cref="ErrorKind.Unavailable"/> after device loss.
+    /// </returns>
+    /// <remarks>
+    /// The description is read during the call only; compiling may take milliseconds. The pipeline lives until
+    /// <see cref="Destroy"/> or <see cref="IDisposable.Dispose"/>; it stays valid after its layout or modules are destroyed.
+    /// May allocate.
+    /// </remarks>
+    public Result<ulong> CreateGraphicsPipeline(GraphicsPipelineDescription description);
+
+    /// <summary>Creates a compute pipeline.</summary>
+    /// <param name="description">
+    /// The pipeline's description, already validated; its layout and shader module handles resolve through the device's
+    /// <see cref="BackendObjectTable"/>.
+    /// </param>
+    /// <returns>The pipeline's id, or a failure as for <see cref="CreateGraphicsPipeline"/>.</returns>
+    /// <remarks>
+    /// The pipeline lives until <see cref="Destroy"/> or <see cref="IDisposable.Dispose"/>; it stays valid after its layout
+    /// or module is destroyed. May allocate.
+    /// </remarks>
+    public Result<ulong> CreateComputePipeline(ComputePipelineDescription description);
 
     /// <summary>Names an object for debugging tools and validation messages.</summary>
     /// <param name="kind">The object's kind.</param>

@@ -24,10 +24,9 @@ public sealed class BackendInterfaceTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Interfaces))]
-    public void Interfaces_MatchDesign(string type)
+    public void MatchesNoteMembers(string type)
     {
-        // Written from the note's code block, in its order. IBackendDevice lacks the bind group and pipeline Create*
-        // members until the device creates them (#118).
+        // Written from the note's code block, in its order: each interface equals the note member for member.
         (Type interfaceType, string[] expected, Type[] bases) = type switch
         {
             nameof(IGraphicsBackend) => (
@@ -52,6 +51,9 @@ public sealed class BackendInterfaceTests : IDisposable
                     "Result<ulong> CreateShaderModule(in ShaderModuleDescription)",
                     "Result<ulong> CreateBindGroupLayout(in BindGroupLayoutDescription)",
                     "Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription)",
+                    "Result<ulong> CreateBindGroup(in BindGroupDescription)",
+                    "Result<ulong> CreateGraphicsPipeline(GraphicsPipelineDescription)",
+                    "Result<ulong> CreateComputePipeline(ComputePipelineDescription)",
                     "void SetDebugName(BackendObjectKind, ulong, ReadOnlySpan<byte>)",
                     "void Destroy(BackendObjectKind, ulong)",
                     "Result<ulong> CreateSurface(WindowSurfaceSource)",

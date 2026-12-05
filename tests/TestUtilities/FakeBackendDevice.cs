@@ -19,16 +19,17 @@ namespace BrutalEngine.TestUtilities;
 /// </para>
 /// <para>
 /// <b>Contract checks.</b> <see cref="Destroy"/> and <see cref="SetDebugName"/> take only a live id of the named kind,
-/// and <see cref="Destroy"/> never a swapchain image's; a view's texture, and every handle in a pipeline layout's
-/// description, must resolve, through the front end's table, to a live object of its kind;
+/// and <see cref="Destroy"/> never a swapchain image's; a view's texture, and every handle in a pipeline layout's or a
+/// pipeline's description, must resolve, through the front end's table, to a live object of its kind;
 /// <see cref="GetFormatSupport"/> takes only a defined format other than <see cref="TextureFormat.Undefined"/>; a
 /// window has at most one live surface, a surface at most one swapchain that isn't retired, and only a surface without
 /// swapchains is destroyed; a swapchain is created for a window that isn't minimised, from its surface's own source; a
 /// retired swapchain is only read or destroyed; image indices and frame slots are in range; frames follow the slot
 /// order below, and a plan's acquired images are exactly those its frame acquired; and nothing but
-/// <see cref="Dispose"/> is called after disposal. The fake can't tell which frames used an object (that needs the
-/// command reader), so it doesn't check that a destroyed object's frames completed. Nor does it check that the front
-/// end destroys every view before its texture: both checks come with #118.
+/// <see cref="Dispose"/> is called after disposal. A texture is destroyed only once none of its views is alive, and a
+/// frame-lifetime bind group is created only in an open frame and never destroyed (its slot's next frame releases it).
+/// The fake can't tell which frames used an object (that needs the command reader), so it doesn't check that a
+/// destroyed object's frames completed.
 /// </para>
 /// <para>
 /// <b>Memory.</b> Each <see cref="BackendMemory.HostUpload"/> or <see cref="BackendMemory.HostReadback"/> buffer gets a
@@ -86,6 +87,7 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
     private long _validationErrors;
     private long _validationWarnings;
     private ulong _selectionSurface;
+    private int _frameGroupCount;
     private bool _disposed;
 
     internal FakeBackendDevice(FakeBackendScript script, BackendDeviceRequest request, GraphicsAdapterInfo adapter, BackendObjectTable objects)
@@ -125,13 +127,13 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
 
     /// <summary>
     /// The number of objects, surfaces and swapchains created and not yet destroyed: everything the front end must destroy.
-    /// Swapchain images and a selection surface not yet handed over don't count.
+    /// Swapchain images, frame-lifetime bind groups and a selection surface not yet handed over don't count.
     /// </summary>
     public int LiveObjectCount
     {
         get
         {
-            int count = _live.Count + _swapchains.Count;
+            int count = _live.Count - _frameGroupCount + _swapchains.Count;
             foreach (SwapchainState swapchain in _swapchains.Values)
             {
                 count -= 2 * swapchain.ImageCount;
@@ -272,7 +274,13 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
             throw Violation($"CreateTextureView of texture id {texture}, not a live texture");
         }
 
-        return CreateObject(FakeBackendOperation.CreateTextureView, BackendObjectKind.TextureView);
+        if (_script.TakeFailure(FakeBackendOperation.CreateTextureView, out EngineError error))
+        {
+            Record(FakeBackendOperation.CreateTextureView, BackendObjectKind.TextureView, 0);
+            return error;
+        }
+
+        return Add(FakeBackendOperation.CreateTextureView, BackendObjectKind.TextureView, 0, texture);
     }
 
     /// <inheritdoc/>
@@ -329,6 +337,94 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
     }
 
     /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">
+    /// Contract violation: the layout or an entry's resource doesn't resolve to a live object of its kind, a frame-lifetime
+    /// group with no open frame, or a call after disposal.
+    /// </exception>
+    /// <remarks>
+    /// A frame-lifetime group belongs to the open slot (recorded as the call's frame slot): it isn't counted in
+    /// <see cref="LiveObjectCount"/>, <see cref="Destroy"/> rejects it, and the slot's next successful
+    /// <see cref="BeginFrame"/> releases it. Allocates nothing for a frame-lifetime group while
+    /// <see cref="FakeBackendScript.RecordCalls"/> is off, once the device's table has grown.
+    /// </remarks>
+    public Result<ulong> CreateBindGroup(in BindGroupDescription description)
+    {
+        ThrowIfDisposed();
+        RequireLive(BackendObjectKind.BindGroupLayout, Objects.GetId(description.Layout), "CreateBindGroup");
+        foreach (BindGroupEntry entry in description.Entries)
+        {
+            switch (entry.Kind)
+            {
+                case BindGroupEntryKind.Buffer:
+                    RequireLive(BackendObjectKind.Buffer, Objects.GetId(entry.Buffer.Buffer), "CreateBindGroup");
+                    break;
+                case BindGroupEntryKind.Texture:
+                    RequireLive(BackendObjectKind.TextureView, Objects.GetId(entry.View), "CreateBindGroup");
+                    break;
+                default:
+                    RequireLive(BackendObjectKind.Sampler, Objects.GetId(entry.Sampler), "CreateBindGroup");
+                    break;
+            }
+        }
+
+        int slot = -1;
+        if (description.Lifetime == BindGroupLifetime.Frame)
+        {
+            slot = Array.IndexOf(_slots, SlotState.Open);
+            if (slot < 0)
+            {
+                throw Violation("CreateBindGroup of a frame-lifetime group with no frame open");
+            }
+        }
+
+        if (_script.TakeFailure(FakeBackendOperation.CreateBindGroup, out EngineError error))
+        {
+            Record(FakeBackendOperation.CreateBindGroup, BackendObjectKind.BindGroup, 0, slot);
+            return error;
+        }
+
+        ulong id = _nextId++;
+        _live.Add(id, new ObjectEntry(BackendObjectKind.BindGroup, 0, FrameSlot: slot));
+        _frameGroupCount += slot >= 0 ? 1 : 0;
+        Record(FakeBackendOperation.CreateBindGroup, BackendObjectKind.BindGroup, id, slot);
+        return id;
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="ArgumentNullException"><paramref name="description"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Contract violation: the layout or a stage's module doesn't resolve to a live object of its kind, or a call after
+    /// disposal.
+    /// </exception>
+    public Result<ulong> CreateGraphicsPipeline(GraphicsPipelineDescription description)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(description);
+        RequireLive(BackendObjectKind.PipelineLayout, Objects.GetId(description.Layout), "CreateGraphicsPipeline");
+        RequireLive(BackendObjectKind.ShaderModule, Objects.GetId(description.Vertex.Module), "CreateGraphicsPipeline");
+        if (description.Fragment is { } fragment)
+        {
+            RequireLive(BackendObjectKind.ShaderModule, Objects.GetId(fragment.Module), "CreateGraphicsPipeline");
+        }
+
+        return CreateObject(FakeBackendOperation.CreateGraphicsPipeline, BackendObjectKind.GraphicsPipeline);
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="ArgumentNullException"><paramref name="description"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Contract violation: the layout or the module doesn't resolve to a live object of its kind, or a call after disposal.
+    /// </exception>
+    public Result<ulong> CreateComputePipeline(ComputePipelineDescription description)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(description);
+        RequireLive(BackendObjectKind.PipelineLayout, Objects.GetId(description.Layout), "CreateComputePipeline");
+        RequireLive(BackendObjectKind.ShaderModule, Objects.GetId(description.Compute.Module), "CreateComputePipeline");
+        return CreateObject(FakeBackendOperation.CreateComputePipeline, BackendObjectKind.ComputePipeline);
+    }
+
+    /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">Contract violation: an id that isn't a live object of that kind, or a call after disposal.</exception>
     public void SetDebugName(BackendObjectKind kind, ulong id, ReadOnlySpan<byte> utf8Name)
     {
@@ -343,8 +439,8 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
 
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">
-    /// Contract violation: an id that isn't a live object of that kind (unknown, already destroyed, or another kind), or a
-    /// call after disposal.
+    /// Contract violation: an id that isn't a live object of that kind (unknown, already destroyed, or another kind), a
+    /// swapchain image's, a texture with a live view, or a call after disposal.
     /// </exception>
     public void Destroy(BackendObjectKind kind, ulong id)
     {
@@ -357,6 +453,22 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
         if (_live[id].Swapchain != 0)
         {
             throw Violation($"Destroy of {kind} id {id}, an image of swapchain {_live[id].Swapchain}");
+        }
+
+        if (_live[id].FrameSlot >= 0)
+        {
+            throw Violation($"Destroy of frame-lifetime bind group id {id}, which slot {_live[id].FrameSlot}'s pool reset releases");
+        }
+
+        if (kind == BackendObjectKind.Texture)
+        {
+            foreach (KeyValuePair<ulong, ObjectEntry> view in _live)
+            {
+                if (view.Value.Kind == BackendObjectKind.TextureView && view.Value.Texture == id)
+                {
+                    throw Violation($"Destroy of texture id {id} before its view id {view.Key}");
+                }
+            }
         }
 
         Free(_live[id]);
@@ -643,10 +755,11 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
     /// call after disposal.
     /// </exception>
     /// <remarks>
-    /// Takes a pending <see cref="FakeBackendOperation.BeginFrame"/> failure, which leaves the slot closed. Otherwise opens the
-    /// slot and resets its queries, as a real backend resets the slot's query pool: <see cref="TryReadTimestamps"/> returns
-    /// <see langword="false"/> until the slot's next frame completes. Allocates nothing while
-    /// <see cref="FakeBackendScript.RecordCalls"/> is off; with it on, recording the call grows <see cref="Calls"/>.
+    /// Takes a pending <see cref="FakeBackendOperation.BeginFrame"/> failure, which leaves the slot closed. Otherwise
+    /// opens the slot, releases its frame-lifetime bind groups and resets its queries, as a real backend resets the
+    /// slot's descriptor and query pools: <see cref="TryReadTimestamps"/> returns <see langword="false"/> until the
+    /// slot's next frame completes. Allocates nothing while <see cref="FakeBackendScript.RecordCalls"/> is off; with it
+    /// on, recording the call grows <see cref="Calls"/>.
     /// </remarks>
     public Result BeginFrame(int frameSlot)
     {
@@ -665,6 +778,7 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
         }
 
         _slots[frameSlot] = SlotState.Open;
+        ReleaseFrameGroups(frameSlot);
         _acquiredCount[frameSlot] = 0;
         _executed[frameSlot] = -1;
         return Result.Success;
@@ -807,6 +921,7 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
         }
 
         _live.Clear();
+        _frameGroupCount = 0;
         _swapchains.Clear();
         _surfaces.Clear();
         _selectionSurface = 0;
@@ -827,12 +942,25 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
         return Add(operation, kind, 0);
     }
 
-    private ulong Add(FakeBackendOperation operation, BackendObjectKind kind, nint mapped)
+    private ulong Add(FakeBackendOperation operation, BackendObjectKind kind, nint mapped, ulong texture = 0)
     {
         ulong id = _nextId++;
-        _live.Add(id, new ObjectEntry(kind, mapped));
+        _live.Add(id, new ObjectEntry(kind, mapped, Texture: texture));
         Record(operation, kind, id);
         return id;
+    }
+
+    // The slot's pool reset: its frame-lifetime bind groups end. Removing while enumerating is allowed and allocates nothing.
+    private void ReleaseFrameGroups(int frameSlot)
+    {
+        foreach (KeyValuePair<ulong, ObjectEntry> entry in _live)
+        {
+            if (entry.Value.FrameSlot == frameSlot)
+            {
+                _ = _live.Remove(entry.Key);
+                _frameGroupCount--;
+            }
+        }
     }
 
     private bool IsLive(BackendObjectKind kind, ulong id) => _live.TryGetValue(id, out ObjectEntry entry) && entry.Kind == kind;
@@ -936,10 +1064,12 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
     }
 
     /// <summary>
-    /// A live object: its kind, its mapped block for a host-visible buffer, and the swapchain that owns it for a swapchain
-    /// image's texture or view (0 otherwise).
+    /// A live object: its kind, its mapped block for a host-visible buffer, the swapchain that owns it for a swapchain
+    /// image's texture or view (0 otherwise), a view's texture (0 for other kinds and swapchain image views), and a
+    /// frame-lifetime bind group's slot (-1 otherwise).
     /// </summary>
-    private readonly record struct ObjectEntry(BackendObjectKind Kind, nint Mapped, ulong Swapchain = 0);
+    private readonly record struct ObjectEntry(
+        BackendObjectKind Kind, nint Mapped, ulong Swapchain = 0, ulong Texture = 0, int FrameSlot = -1);
 
     /// <summary>Where a frame slot is: closed, waited for (<see cref="BeginFrame"/> may follow), or open.</summary>
     private enum SlotState

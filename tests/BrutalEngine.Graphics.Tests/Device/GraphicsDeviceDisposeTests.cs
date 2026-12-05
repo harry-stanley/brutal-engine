@@ -36,8 +36,9 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
     public static TheoryData<string> Members() =>
     [
         "GetFormatSupport", "CreateBuffer", "CreateTexture", "GetDefaultView", "CreateTextureView", "CreateSampler",
-        "CreateShaderModule", "CreateBindGroupLayout", "CreatePipelineLayout",
+        "CreateShaderModule", "CreateBindGroupLayout", "CreatePipelineLayout", "CreateGraphicsPipeline", "CreateComputePipeline",
         "CreateSampler(invalid)", "CreateShaderModule(invalid)", "CreateBindGroupLayout(invalid)", "CreatePipelineLayout(invalid)",
+        "CreateGraphicsPipeline(invalid)", "CreateComputePipeline(invalid)",
         "Destroy(Buffer)", "Destroy(Texture)", "Destroy(TextureView)", "Destroy(Sampler)", "Destroy(ShaderModule)",
         "Destroy(BindGroupLayout)", "Destroy(PipelineLayout)", "Destroy(BindGroup)", "Destroy(GraphicsPipeline)",
         "Destroy(ComputePipeline)", "Destroy(Swapchain)", "CreateDebugLabel", "GetDebugLabelName", "Statistics", "ThrowIfLeaks",
@@ -117,6 +118,18 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
                     PushConstants = new PushConstantRange(ShaderStages.Vertex, 6),
                 });
                 break;
+            case "CreateGraphicsPipeline(invalid)":
+                _ = device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+                {
+                    Layout = new PipelineLayoutHandle(anyHandle),
+                    Vertex = new(new ShaderModuleHandle(anyHandle), "main"),
+                    ColorTargets = new[] { new ColorTargetState(TextureFormat.Rgba8Unorm, null) },
+                    SampleCount = 3,
+                });
+                break;
+            case "CreateComputePipeline(invalid)":
+                _ = device.CreateComputePipeline(new ComputePipelineDescription { Layout = new PipelineLayoutHandle(anyHandle), Compute = new(new ShaderModuleHandle(anyHandle), "") });
+                break;
             case "CreateShaderModule":
                 _ = device.CreateShaderModule(new ShaderModuleDescription { Code = Array.Empty<ShaderCode>() });
                 break;
@@ -125,6 +138,17 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
                 break;
             case "CreatePipelineLayout":
                 _ = device.CreatePipelineLayout(new PipelineLayoutDescription { BindGroupLayouts = Array.Empty<BindGroupLayoutHandle>() });
+                break;
+            case "CreateGraphicsPipeline":
+                _ = device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+                {
+                    Layout = new PipelineLayoutHandle(anyHandle),
+                    Vertex = new(new ShaderModuleHandle(anyHandle), "main"),
+                    ColorTargets = new[] { new ColorTargetState(TextureFormat.Rgba8Unorm, null) },
+                });
+                break;
+            case "CreateComputePipeline":
+                _ = device.CreateComputePipeline(new ComputePipelineDescription { Layout = new PipelineLayoutHandle(anyHandle), Compute = new(new ShaderModuleHandle(anyHandle), "main") });
                 break;
             case "Destroy(Buffer)":
                 device.Destroy(prepared.Buffer);
