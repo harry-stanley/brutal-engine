@@ -161,6 +161,7 @@ public sealed partial class EcsWorld
         where T : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Set");
+        _accessGuard.ThrowIfCannotWrite<T>(_components, "EcsWorld.Set");
         EntityRecord record = _entities.Validate(entity);
         Archetype source = _archetypes[record.Archetype];
         if (_components.TryGetId<T>(out ComponentId present) && source.Signature.Contains(present.Index))
@@ -296,14 +297,15 @@ public sealed partial class EcsWorld
     }
 
     /// <summary>
-    /// The checks of a structural entry point: the owner thread and disposal, then the iteration guard, before any
-    /// argument is looked at.
+    /// The checks of a structural entry point: the owner thread and disposal, the iteration guard, then that a running
+    /// system is exclusive, before any argument is looked at.
     /// </summary>
     /// <param name="apiName">The member's name, for the exception message.</param>
     private void ThrowIfStructuralUnusable(string apiName)
     {
         ThrowIfUnusable(apiName);
         _iterationGuard.ThrowIfLive(apiName);
+        _accessGuard.ThrowIfNotExclusive(apiName);
     }
 
     /// <summary>

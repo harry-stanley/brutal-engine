@@ -29,7 +29,8 @@ namespace BrutalEngine.World;
 /// buffer (<see cref="SystemContext.Commands"/>). A sync point plays back, in run order, the buffers of the systems
 /// before it not yet played; so do the start of each exclusive system and the end of every run. Each playback
 /// advances the change tick first, so systems after it see what it placed and changed (docs/design/world.md, section 7,
-/// "Sync points" and "Ticks").
+/// "Sync points" and "Ticks"). While a system runs, the world enforces its declared access (<see cref="EcsWorld"/>,
+/// "Inside a running system").
 /// </para>
 /// <para>
 /// <b>Allocation and threading.</b> Setup work: <see cref="Add"/>, <see cref="AddSyncPoint"/> and <see cref="Build"/>
@@ -229,6 +230,7 @@ public sealed class Schedule
         }
         finally
         {
+            _world.AccessGuard.Exit();
             _world.RunningSchedule = null;
         }
     }
@@ -266,7 +268,9 @@ public sealed class Schedule
         SystemBuilder system = entry.Access!;
         _world.Advance();
         SystemContext context = new(_world, entry.Buffer!, delta, system.LastRunTick, !system.HasRun);
+        _world.AccessGuard.Enter(system, entry.Options.Name);
         entry.System!.Run(in context);
+        _world.AccessGuard.Exit();
 
         // A system that disposed the world ends the run here, before its tick slot (freed with the world) is touched.
         _world.ThrowIfUnusableFor("Schedule.Run");
