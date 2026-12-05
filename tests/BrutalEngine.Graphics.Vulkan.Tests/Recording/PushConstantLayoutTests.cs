@@ -180,6 +180,9 @@ public sealed unsafe class PushConstantLayoutTests(GpuResourceFixture fixture) :
             Barrier(handle, VkPipelineStageFlags2.ComputeShaderBit, VkAccessFlags2.ShaderStorageWriteBit, VkPipelineStageFlags2.HostBit, VkAccessFlags2.HostReadBit);
             Assert.True(_slots.Submit(0, [], []).IsSuccess);
             Assert.True(_slots.Wait(0, _timeout).IsSuccess);
+            // Sound: the output buffer is HostReadback, mapped persistently for its whole life, at least Words floats
+            // long, and alive until Dispose; the wait above and the host-read barrier make the GPU's writes visible, and
+            // ToArray copies them before the call returns.
             return new ReadOnlySpan<float>((void*)_output.MappedPointer, Words).ToArray();
         }
 
