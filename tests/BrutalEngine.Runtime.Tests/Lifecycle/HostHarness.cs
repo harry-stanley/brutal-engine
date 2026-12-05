@@ -56,9 +56,10 @@ internal sealed class HostHarness : IDisposable
 
     public string LoggerState() => Logger is null ? "none" : IsDisposed(Logger.Flush);
 
-    public List<(LogLevel Level, string Category, string Message)> LogTail()
+    // The memory log tail's entries: the context's, or the given sink's (a run that failed before the context existed).
+    public List<(LogLevel Level, string Category, string Message)> LogTail(MemoryLogSink? sink = null)
     {
-        MemoryLogSink tail = Context!.LogTail;
+        MemoryLogSink tail = sink ?? Context!.LogTail;
         var records = new MemoryLogRecord[tail.CapacityEntries];
         int count = tail.CopyTo(records, new byte[tail.CapacityBytes]);
         List<(LogLevel, string, string)> entries = [];
