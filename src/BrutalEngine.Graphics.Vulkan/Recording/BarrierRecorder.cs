@@ -9,7 +9,8 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 
 /// <summary>
 /// Records the barrier records of a frame's command stream (docs/design/graphics-vulkan.md section 10, "Barriers and
-/// layouts") with <c>vkCmdPipelineBarrier2</c> (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs:193</c>).
+/// layouts"), and the host-read barrier that ends a frame which wrote a readback buffer (section 5, "Host visibility for
+/// readback"), with <c>vkCmdPipelineBarrier2</c> (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs:193</c>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -155,6 +156,28 @@ internal static unsafe class BarrierRecorder
         }
 
         return Result.Success;
+    }
+
+    /// <summary>
+    /// Records the host-read barrier: one <c>VkMemoryBarrier2</c> from <c>COPY</c> / <c>TRANSFER_WRITE</c> to
+    /// <c>HOST</c> / <c>HOST_READ</c>, which makes a frame's copies to readback buffers visible to the host once its fence
+    /// has signalled.
+    /// </summary>
+    /// <param name="native">Makes the native call.</param>
+    /// <param name="commands">The command buffer, recording, outside a render pass.</param>
+    public static void HostRead(FrameRecorder.INative native, VkCommandBuffer commands)
+    {
+        VkMemoryBarrier2 barrier = new()
+        {
+            SrcStageMask = VkPipelineStageFlags2.CopyBit,
+            SrcAccessMask = VkAccessFlags2.TransferWriteBit,
+            DstStageMask = VkPipelineStageFlags2.HostBit,
+            DstAccessMask = VkAccessFlags2.HostReadBit,
+        };
+        VkDependencyInfo dependency = new() { MemoryBarrierCount = 1, MemoryBarriers = &barrier };
+
+        // Sound: the barrier and the dependency info are stack locals of this frame.
+        native.PipelineBarrier(commands, &dependency);
     }
 
     // Checks the count and every transition's id and states, so a record that fails makes no call.

@@ -30,8 +30,9 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently left out. The bound pipeline's layout and bind point, the open compute pass and the open debug groups last for the
 /// call: each call starts with none. Labels are recorded when <see cref="Labels"/> is on: for a device, when it enabled
 /// <c>VK_EXT_debug_utils</c> (<see cref="LabelsEnabled"/>). <see cref="WroteHostReadback"/> tells the caller whether the
-/// call recorded a copy to a <see cref="BackendMemory.HostReadback"/> buffer, so it can add the host-read barrier
-/// (docs/design/graphics-vulkan.md section 5, "Host visibility for readback").
+/// call recorded a copy to a <see cref="BackendMemory.HostReadback"/> buffer; when it did, a successful call ends with the
+/// host-read barrier (<see cref="BarrierRecorder.HostRead"/>, docs/design/graphics-vulkan.md section 5, "Host visibility
+/// for readback") as its last command, and a call without one records none.
 /// </para>
 /// <para>
 /// The frame's acquired swapchain images come resolved, as <see cref="AcquiredImage"/>s in the order of
@@ -169,7 +170,13 @@ internal sealed class FrameRecorder
             }
         }
 
-        return groups.Finish();
+        Result finished = groups.Finish();
+        if (finished.IsSuccess && _wroteHostReadback)
+        {
+            BarrierRecorder.HostRead(_native, commands);
+        }
+
+        return finished;
     }
 
     private static Result BeginComputePass(ref ComputeRecorder compute, ref DebugGroupRecorder groups, in BeginComputePassCommand command, in RecorderContext context)

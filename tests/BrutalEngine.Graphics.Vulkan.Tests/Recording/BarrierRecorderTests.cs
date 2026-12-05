@@ -3,20 +3,26 @@ using System.Collections.Generic;
 using System.Linq;
 using Brutal.Numerics;
 using Brutal.VulkanApi;
+using Brutal.VulkanApi.Abstractions;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan.Recording;
+using BrutalEngine.Graphics.Vulkan.Tests.Resources;
 using Xunit;
+using Gpu = BrutalEngine.Graphics.Vulkan.Tests.Resources.GpuResourceFixture.Gpu;
 
 namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
 
 /// <summary>
-/// Barriers and the swapchain clear (docs/design/graphics-vulkan.md section 10): over the recording seam, every state's
-/// stages, access and layout, the batches of 64, the acquired-image stage rules, the clear's pass, the failures with no
-/// call, and recording without allocating.
+/// Barriers, the swapchain clear and the host-read barrier (docs/design/graphics-vulkan.md sections 5 and 10): over the
+/// recording seam, every state's stages, access and layout, the batches of 64, the acquired-image stage rules, the clear's
+/// pass, the host-read barrier only after a readback copy, the failures with no call, and recording without allocating;
+/// and on every suitable real adapter of one shared validated instance, an upload and readback through barrier records
+/// whose values the CPU reads after the fence, validation-clean.
 /// </summary>
-public sealed unsafe class BarrierRecorderTests
+public sealed unsafe class BarrierRecorderTests(GpuResourceFixture fixture) : IClassFixture<GpuResourceFixture>
 {
+    private const long WaitNanoseconds = 5_000_000_000;
     private const VkPipelineStageFlags2 Attachment = VkPipelineStageFlags2.ColorAttachmentOutputBit;
     private const VkPipelineStageFlags2 Shaders = VkPipelineStageFlags2.VertexShaderBit | VkPipelineStageFlags2.FragmentShaderBit;
     private const VkPipelineStageFlags2 Tests = VkPipelineStageFlags2.EarlyFragmentTestsBit | VkPipelineStageFlags2.LateFragmentTestsBit;
@@ -259,8 +265,97 @@ public sealed unsafe class BarrierRecorderTests
         Assert.Empty(native.Calls);
     }
 
+    // AC4: a frame that copied into a readback buffer ends with exactly one barrier, after its later copies: one memory
+    // barrier from COPY / TRANSFER_WRITE to HOST / HOST_READ, nothing else.
+    [Fact]
+    public void HostReadback_RecordsBarrierLast()
+    {
+        FakeObjects objects = new();
+        ulong source = objects.AddBuffer(0x3401);
+        using PlanBuilder plan = new();
+        plan.Add(CommandKind.CopyBufferToBuffer, new CopyBufferToBufferCommand { Source = source, Destination = objects.AddBuffer(0x3402, BackendMemory.HostReadback), Size = 4 })
+            .Add(CommandKind.CopyBufferToBuffer, new CopyBufferToBufferCommand { Source = source, Destination = objects.AddBuffer(0x3403), Size = 4 });
+        RecordingCommands native = new();
+
+        Assert.True(new FrameRecorder(native).Record(_commands, plan.Plan, objects.Context).IsSuccess);
+
+        Assert.Equal([typeof(RecordingCommands.CopyBufferCall), typeof(RecordingCommands.CopyBufferCall), typeof(RecordingCommands.BarrierCall)], native.Calls.Select(c => c.GetType()));
+        var call = (RecordingCommands.BarrierCall)native.Calls[2];
+        Assert.Equal((_commands, (VkDependencyFlags)0, true, 0, 0), (call.Commands, call.Flags, call.NullNext, call.Buffers.Length, call.Images.Length));
+        VkMemoryBarrier2 barrier = Assert.Single(call.Memory);
+        Assert.Equal((VkPipelineStageFlags2.CopyBit, VkAccessFlags2.TransferWriteBit, VkPipelineStageFlags2.HostBit, VkAccessFlags2.HostReadBit, true), (barrier.SrcStageMask, barrier.SrcAccessMask, barrier.DstStageMask, barrier.DstAccessMask, barrier.Next == null));
+    }
+
+    // AC4: no host-read barrier for a frame whose copies went to device-local memory, for the frame after a readback
+    // frame, or for a frame that failed after a readback copy.
+    [Fact]
+    public void NoReadback_NoBarrier()
+    {
+        FakeObjects objects = new();
+        ulong source = objects.AddBuffer(0x3401);
+        CopyBufferToBufferCommand toReadback = new() { Source = source, Destination = objects.AddBuffer(0x3402, BackendMemory.HostReadback), Size = 4 };
+        RecordingCommands native = new();
+        FrameRecorder recorder = new(native);
+        using PlanBuilder local = new();
+        local.Add(CommandKind.CopyBufferToBuffer, toReadback with { Destination = objects.AddBuffer(0x3403) });
+        using PlanBuilder readback = new();
+        readback.Add(CommandKind.CopyBufferToBuffer, toReadback);
+        using PlanBuilder failing = new();
+        failing.Add(CommandKind.CopyBufferToBuffer, toReadback).Add(CommandKind.CopyBufferToBuffer, toReadback with { Destination = 999 });
+
+        Assert.True(recorder.Record(_commands, local.Plan, objects.Context).IsSuccess);
+        Assert.True(recorder.Record(_commands, readback.Plan, objects.Context).IsSuccess);
+        Assert.True(recorder.Record(_commands, local.Plan, objects.Context).IsSuccess);
+        Assert.True(recorder.Record(_commands, failing.Plan, objects.Context).IsFailure);
+
+        Assert.Equal(
+            [typeof(RecordingCommands.CopyBufferCall), typeof(RecordingCommands.CopyBufferCall), typeof(RecordingCommands.BarrierCall), typeof(RecordingCommands.CopyBufferCall), typeof(RecordingCommands.CopyBufferCall)],
+            native.Calls.Select(c => c.GetType()));
+    }
+
+    // AC4 through the real seam: barrier records move a texture to TRANSFER_DST, the upload lands, they move it to
+    // TRANSFER_SRC, and the readback copy fills a HostReadback buffer; no raw barrier is recorded around the frame, so the
+    // host-read barrier is the recorder's. The CPU reads the pattern after the fence, and validation (synchronization
+    // validation included) reports nothing: without the barriers the copies use images in the wrong layout.
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void HostReadback_BarrierAndValues()
+    {
+        const int Side = 64;
+        const int Pitch = Side * 4;
+        const int Size = Side * Pitch;
+        OnEveryGpu(gpu =>
+        {
+            using CopyScene scene = new(gpu);
+            BackendBuffer upload = scene.Buffer(Size, BackendMemory.HostUpload);
+            BackendBuffer readback = scene.Buffer(Size, BackendMemory.HostReadback);
+            ulong texture = scene.Texture(TextureFormat.Rgba8Unorm, Side);
+            CopyBufferTextureCommand rows = new() { BytesPerRow = Pitch, Texture = texture, Region = new TextureRegion(0, 0, Side, Side) };
+            ResourceTransition toDestination = new() { Resource = texture, IsTexture = true, Before = ResourceState.Undefined, After = ResourceState.CopyDestination, MipLevelCount = 1, ArrayLayerCount = 1 };
+            using PlanBuilder plan = new();
+            plan.Add(CommandKind.Barrier, new BarrierCommand { Count = 2 }, (ReadOnlySpan<ResourceTransition>)[toDestination, new ResourceTransition { Resource = readback.Id, Before = ResourceState.Undefined, After = ResourceState.CopyDestination }])
+                .Add(CommandKind.CopyBufferToTexture, rows with { Buffer = upload.Id })
+                .Add(CommandKind.Barrier, new BarrierCommand { Count = 1 }, (ReadOnlySpan<ResourceTransition>)[toDestination with { Before = ResourceState.CopyDestination, After = ResourceState.CopySource }])
+                .Add(CommandKind.CopyTextureToBuffer, rows with { Buffer = readback.Id });
+            FrameRecorder recorder = new(gpu.Core);
+            nint timeout = unchecked((nint)WaitNanoseconds);
+
+            Assert.True(scene.Slots.Wait(0, timeout).IsSuccess && scene.Slots.Begin(0).IsSuccess);
+            Result<CommandBuffer> commands = scene.Slots.BeginRecording(0);
+            Assert.True(commands.IsSuccess, commands.ToString());
+            Result recorded = recorder.Record(commands.Value.Handle, plan.Plan, scene.Context);
+            Assert.True(recorded.IsSuccess && scene.Slots.Submit(0, [], []).IsSuccess && scene.Slots.Wait(0, timeout).IsSuccess, recorded.ToString());
+
+            Assert.True(recorder.WroteHostReadback);
+            byte[] expected = [.. Enumerable.Range(0, Size).Select(CopyScene.Pattern)];
+            ReadOnlySpan<byte> actual = CopyScene.Bytes(readback, Size);
+            int index = expected.AsSpan().CommonPrefixLength(actual);
+            Assert.True(index == Size, $"{gpu.Name}: byte {index} differs");
+        });
+    }
+
     // AC5: recording barriers allocates nothing, on the host with a seam that does nothing: a 65-transition record with
-    // an acquired image, every state on both sides, the clear, and each failure (malformed, stale
+    // an acquired image, every state on both sides, the clear, the host-read barrier, and each failure (malformed, stale
     // buffer, stale texture, a clear outside the acquired images). Each stream is recorded once to warm up, then 100
     // times in the measured window.
     [Fact]
@@ -274,12 +369,14 @@ public sealed unsafe class BarrierRecorderTests
         ResourceState[] states = Enum.GetValues<ResourceState>();
         ulong tableBuffer = objects.AddBuffer(0x3503);
         ResourceTransition[] table = [.. states.Select((s, i) => new ResourceTransition { Resource = tableBuffer, Before = s, BeforeStages = ShaderStages.Compute, After = states[(i + 1) % states.Length], AfterStages = ShaderStages.Vertex })];
-        const int Successes = 3;
+        CopyBufferToBufferCommand toReadback = new() { Source = objects.AddBuffer(0x3501), Destination = objects.AddBuffer(0x3502, BackendMemory.HostReadback), Size = 4 };
+        const int Successes = 4;
         byte[][] streams =
         [
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = 65 }, (ReadOnlySpan<ResourceTransition>)mixed)),
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = table.Length }, (ReadOnlySpan<ResourceTransition>)table)),
             Stream(p => p.Add(CommandKind.ClearSwapchainImage, new ClearSwapchainImageCommand())),
+            Stream(p => p.Add(CommandKind.CopyBufferToBuffer, toReadback)),
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = 2 }, (ReadOnlySpan<ResourceTransition>)mixed.AsSpan(0, 1))),
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = 1 }, (ReadOnlySpan<ResourceTransition>)[mixed[4] with { Resource = 999 }])),
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = 1 }, (ReadOnlySpan<ResourceTransition>)[mixed[1] with { Resource = 999 }])),
@@ -385,5 +482,16 @@ public sealed unsafe class BarrierRecorderTests
     {
         using PlanBuilder plan = new();
         return build(plan).Commands.ToArray();
+    }
+
+    // Runs a row on every suitable adapter, checking the instance's validation counts didn't change.
+    private void OnEveryGpu(Action<Gpu> body)
+    {
+        foreach (Gpu gpu in fixture.Gpus)
+        {
+            (long Errors, long Warnings) counts = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
+            body(gpu);
+            Assert.True(counts == (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings), $"{gpu.Name}: validation reported {fixture.Instance.ValidationErrors - counts.Errors} errors, {fixture.Instance.ValidationWarnings - counts.Warnings} warnings: {string.Join(" | ", fixture.Sink.Entries.TakeLast(3))}");
+        }
     }
 }
