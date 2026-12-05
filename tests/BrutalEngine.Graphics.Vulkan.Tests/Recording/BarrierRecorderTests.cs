@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Brutal.Numerics;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
@@ -10,8 +11,9 @@ using Xunit;
 namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
 
 /// <summary>
-/// Barriers (docs/design/graphics-vulkan.md section 10): over the recording seam, every state's stages, access and layout,
-/// the batches of 64, the acquired-image stage rules, the failures with no call, and recording without allocating.
+/// Barriers and the swapchain clear (docs/design/graphics-vulkan.md section 10): over the recording seam, every state's
+/// stages, access and layout, the batches of 64, the acquired-image stage rules, the clear's pass, the failures with no
+/// call, and recording without allocating.
 /// </summary>
 public sealed unsafe class BarrierRecorderTests
 {
@@ -216,9 +218,50 @@ public sealed unsafe class BarrierRecorderTests
         Assert.Equal("stages", Throws<ArgumentException>(objects, transitions, last with { Before = ResourceState.SampledRead, BeforeStages = ShaderStages.None }).ParamName);
     }
 
+    // The clear of the second acquired image: one empty pass over the whole image in COLOR_ATTACHMENT_OPTIMAL, cleared to
+    // opaque black and stored, with no depth or stencil attachment, and no viewport, scissor or other call.
+    [Fact]
+    public void ClearSwapchainImage_ClearsWholeImageToBlack()
+    {
+        using PlanBuilder plan = new();
+        plan.Add(CommandKind.ClearSwapchainImage, new ClearSwapchainImageCommand { AcquiredIndex = 1 });
+        RecordingCommands native = new();
+
+        Result result = new FrameRecorder(native).Record(_commands, Acquiring(plan.Commands, 2), new FakeObjects().Context, [Image(0x4009, 0x5009), Image(0x4002, 0x5002)]);
+
+        Assert.True(result.IsSuccess, result.ToString());
+        Assert.Equal(2, native.Calls.Count);
+        RecordingCommands.Begin begin = Assert.IsType<RecordingCommands.Begin>(native.Calls[0]);
+        Assert.Equal(new RecordingCommands.End(_commands), native.Calls[1]);
+        VkRenderingInfo info = begin.Info;
+        Assert.Equal((_commands, 0, 0, 40, 24, 1, 0, 1), (begin.Commands, info.RenderArea.Offset.X, info.RenderArea.Offset.Y, info.RenderArea.Extent.Width, info.RenderArea.Extent.Height, info.LayerCount, info.ViewMask, info.ColorAttachmentCount));
+        Assert.Null(begin.Depth);
+        Assert.True(begin.NullStencil && info.Next == null);
+        VkRenderingAttachmentInfo color = Assert.Single(begin.Colors);
+        Assert.Equal(((nint)0x5002, VkImageLayout.ColorAttachmentOptimal, VkAttachmentLoadOp.Clear, VkAttachmentStoreOp.Store), (color.ImageView.VkHandle, color.ImageLayout, color.LoadOp, color.StoreOp));
+        Assert.Equal(new float4(0, 0, 0, 1), color.ClearValue.Color.Float32);
+    }
+
+    // An index outside the acquired images is an error with no call, at each end.
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(2)]
+    [InlineData(int.MinValue)]
+    public void ClearSwapchainImage_IndexOutsideAcquired_FailsWithNoCall(int index)
+    {
+        using PlanBuilder plan = new();
+        plan.Add(CommandKind.ClearSwapchainImage, new ClearSwapchainImageCommand { AcquiredIndex = index });
+        RecordingCommands native = new();
+
+        Result result = new FrameRecorder(native).Record(_commands, Acquiring(plan.Commands, 2), new FakeObjects().Context, [Image(0x4009, 0x5009), Image(0x4002, 0x5002)]);
+
+        Assert.Equal((ErrorKind.Native, SwapchainClear.NoImage), (result.Error.Kind, result.Error.Message));
+        Assert.Empty(native.Calls);
+    }
+
     // AC5: recording barriers allocates nothing, on the host with a seam that does nothing: a 65-transition record with
-    // an acquired image, every state on both sides, and each failure (malformed, stale
-    // buffer, stale texture). Each stream is recorded once to warm up, then 100
+    // an acquired image, every state on both sides, the clear, and each failure (malformed, stale
+    // buffer, stale texture, a clear outside the acquired images). Each stream is recorded once to warm up, then 100
     // times in the measured window.
     [Fact]
     public void Record_DoesNotAllocate()
@@ -231,14 +274,16 @@ public sealed unsafe class BarrierRecorderTests
         ResourceState[] states = Enum.GetValues<ResourceState>();
         ulong tableBuffer = objects.AddBuffer(0x3503);
         ResourceTransition[] table = [.. states.Select((s, i) => new ResourceTransition { Resource = tableBuffer, Before = s, BeforeStages = ShaderStages.Compute, After = states[(i + 1) % states.Length], AfterStages = ShaderStages.Vertex })];
-        const int Successes = 2;
+        const int Successes = 3;
         byte[][] streams =
         [
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = 65 }, (ReadOnlySpan<ResourceTransition>)mixed)),
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = table.Length }, (ReadOnlySpan<ResourceTransition>)table)),
+            Stream(p => p.Add(CommandKind.ClearSwapchainImage, new ClearSwapchainImageCommand())),
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = 2 }, (ReadOnlySpan<ResourceTransition>)mixed.AsSpan(0, 1))),
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = 1 }, (ReadOnlySpan<ResourceTransition>)[mixed[4] with { Resource = 999 }])),
             Stream(p => p.Add(CommandKind.Barrier, new BarrierCommand { Count = 1 }, (ReadOnlySpan<ResourceTransition>)[mixed[1] with { Resource = 999 }])),
+            Stream(p => p.Add(CommandKind.ClearSwapchainImage, new ClearSwapchainImageCommand { AcquiredIndex = 1 })),
         ];
         SwapchainImageUse[] uses = [new(1, 0)];
         FrameRecorder.AcquiredImage[] images = [Image(0x4002, 0x5002)];

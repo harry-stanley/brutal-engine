@@ -17,9 +17,8 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
 
 /// <summary>
 /// The frame recorder's loop (docs/design/graphics-vulkan.md section 10, "Barriers and layouts", its "Render passes"
-/// bullet, and section 13, rule 3): kinds it doesn't record stop it with the internal error and nothing after them,
-/// resolved acquired images must match the plan's, an empty plan records nothing, a malformed stream throws, and neither
-/// successes nor failures allocate; and on every suitable real adapter of one shared validated
+/// bullet, and section 13, rule 3): every kind is recorded, resolved acquired images must match the plan's, an empty plan
+/// records nothing, a malformed stream throws, and neither successes nor failures allocate; and on every suitable real adapter of one shared validated
 /// instance passes that clear the target and draw the triangles, validation-clean and read back, and 1,000 frames of 100
 /// draws that allocate nothing.
 /// </summary>
@@ -37,35 +36,15 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         CommandKind.SetIndexBuffer, CommandKind.SetViewport, CommandKind.SetScissor, CommandKind.Draw, CommandKind.DrawIndexed,
         CommandKind.BeginComputePass, CommandKind.EndComputePass, CommandKind.PushConstants, CommandKind.Dispatch, CommandKind.PushDebugGroup,
         CommandKind.PopDebugGroup, CommandKind.CopyBufferToBuffer, CommandKind.CopyBufferToTexture, CommandKind.CopyTextureToBuffer,
-        CommandKind.CopyTextureToTexture, CommandKind.Barrier,
+        CommandKind.CopyTextureToTexture, CommandKind.Barrier, CommandKind.ClearSwapchainImage,
     ];
 
-    /// <summary>Every kind but the ones this recorder records.</summary>
-    public static TheoryData<CommandKind> UnhandledKinds => new(Enum.GetValues<CommandKind>().Except(Handled));
-
-    // AC5: inside an open pass, an unhandled record stops the recording with the internal error; the pass's begin was
-    // recorded, and neither that record nor the end after it was.
-    [Theory]
-    [MemberData(nameof(UnhandledKinds))]
-    public void UnhandledKind_Fails(CommandKind kind)
-    {
-        FakeObjects objects = new();
-        using PlanBuilder plan = new();
-        plan.BeginPass([PassRecorderTests.Color(objects.AddView(8, 8).Id)]).AddDefault(kind).EndPass();
-        RecordingCommands native = new();
-
-        Result result = new FrameRecorder(native).Record(_commands, plan.Plan, objects.Context);
-
-        Assert.Equal((ErrorKind.Native, FrameRecorder.UnhandledKind), (result.Error.Kind, result.Error.Message));
-        Assert.Equal([typeof(RecordingCommands.Begin), typeof(RecordingCommands.Viewport), typeof(RecordingCommands.Scissor)], native.Calls.Select(c => c.GetType()));
-    }
-
-    // The theory's table is what a later issue records: the swapchain clear.
+    // Barriers and the swapchain clear were the last kinds left: every kind the reader accepts is recorded now.
     [Fact]
-    public void UnhandledKinds_AreTheIssuesList()
+    public void Handled_IsEveryKind()
     {
-        Assert.Equal([CommandKind.ClearSwapchainImage], UnhandledKinds.Select(row => row.Data));
-        Assert.Equal(22, Enum.GetValues<CommandKind>().Length);
+        Assert.Empty(Enum.GetValues<CommandKind>().Except(Handled));
+        Assert.Equal(22, Handled.Distinct().Count());
     }
 
     // The resolved images must match the plan's acquired list one to one; a mismatch throws before anything is recorded

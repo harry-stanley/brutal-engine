@@ -24,9 +24,10 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <see cref="DebugGroupRecorder"/> <see cref="CommandKind.PushDebugGroup"/> and <see cref="CommandKind.PopDebugGroup"/>,
 /// with the passes' labels, and through <see cref="CopyRecorder"/> <see cref="CommandKind.CopyBufferToBuffer"/>,
 /// <see cref="CommandKind.CopyBufferToTexture"/>, <see cref="CommandKind.CopyTextureToBuffer"/> and
-/// <see cref="CommandKind.CopyTextureToTexture"/>, and through <see cref="BarrierRecorder"/> <see cref="CommandKind.Barrier"/>.
-/// Every other kind stops the recording with the <see cref="ErrorKind.Native"/> error <see cref="UnhandledKind"/>, so a
-/// frame is never recorded with a command silently left out. The bound pipeline's layout and bind point, the open compute pass and the open debug groups last for the
+/// <see cref="CommandKind.CopyTextureToTexture"/>, and through <see cref="BarrierRecorder"/> <see cref="CommandKind.Barrier"/>
+/// and through <see cref="SwapchainClear"/> <see cref="CommandKind.ClearSwapchainImage"/>: every kind the reader accepts.
+/// A kind added later without a case here stops the recording with the <see cref="ErrorKind.Native"/> error
+/// <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently left out. The bound pipeline's layout and bind point, the open compute pass and the open debug groups last for the
 /// call: each call starts with none. Labels are recorded when <see cref="Labels"/> is on: for a device, when it enabled
 /// <c>VK_EXT_debug_utils</c> (<see cref="LabelsEnabled"/>). <see cref="WroteHostReadback"/> tells the caller whether the
 /// call recorded a copy to a <see cref="BackendMemory.HostReadback"/> buffer, so it can add the host-read barrier
@@ -34,8 +35,8 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// </para>
 /// <para>
 /// The frame's acquired swapchain images come resolved, as <see cref="AcquiredImage"/>s in the order of
-/// <see cref="FramePlan.Acquired"/>: a barrier on one of their images gets the acquired-image stage rules
-/// (<see cref="BarrierRecorder"/>).
+/// <see cref="FramePlan.Acquired"/>: a clear names one by position, and a barrier on one of their images gets the
+/// acquired-image stage rules (<see cref="BarrierRecorder"/>).
 /// </para>
 /// <para>
 /// A failure stops the recording at the failing record: the records before it are recorded, the failing one and every
@@ -43,7 +44,7 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// that ends with a debug group open fails after its last record (<see cref="DebugGroupRecorder.Finish"/>). A
 /// malformed stream throws from <see cref="CommandReader.MoveNext"/>, as the reader documents. The recorder adds no checks
 /// beyond the ones <see cref="PassRecorder"/>, <see cref="DrawRecorder"/>, <see cref="ComputeRecorder"/> and
-/// <see cref="DebugGroupRecorder"/>, <see cref="CopyRecorder"/> and <see cref="BarrierRecorder"/>
+/// <see cref="DebugGroupRecorder"/>, <see cref="CopyRecorder"/>, <see cref="BarrierRecorder"/> and <see cref="SwapchainClear"/>
 /// name: values the front end encoded are recorded as given.
 /// </para>
 /// <para>
@@ -159,6 +160,7 @@ internal sealed class FrameRecorder
                 CommandKind.CopyTextureToBuffer => CopyRecorder.TextureToBuffer(_native, commands, reader.Payload<CopyBufferTextureCommand>(), context, ref _wroteHostReadback),
                 CommandKind.CopyTextureToTexture => CopyRecorder.TextureToTexture(_native, commands, reader.Payload<CopyTextureToTextureCommand>(), context),
                 CommandKind.Barrier => BarrierRecorder.Record(_native, commands, reader.Payload<BarrierCommand>(), reader.Trailing<ResourceTransition>(), context, acquired),
+                CommandKind.ClearSwapchainImage => SwapchainClear.Record(_native, commands, reader.Payload<ClearSwapchainImageCommand>(), acquired),
                 _ => new EngineError(ErrorKind.Native, UnhandledKind),
             };
             if (recorded.IsFailure)
@@ -208,8 +210,8 @@ internal sealed class FrameRecorder
 
     /// <summary>An acquired swapchain image, resolved from its <see cref="SwapchainImageUse"/> by the device.</summary>
     /// <param name="Image">The image, as the swapchain's texture entry holds it.</param>
-    /// <param name="View">The image's view, for a clear.</param>
-    /// <param name="Extent">The swapchain's extent, for a clear.</param>
+    /// <param name="View">The image's view, a clear's attachment.</param>
+    /// <param name="Extent">The swapchain's extent, a clear's render area.</param>
     /// <remarks>Immutable. No member allocates, except <c>ToString</c>.</remarks>
     internal readonly record struct AcquiredImage(VkImage Image, VkImageView View, VkExtent2D Extent);
 
