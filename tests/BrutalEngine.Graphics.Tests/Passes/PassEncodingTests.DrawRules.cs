@@ -18,7 +18,7 @@ public sealed partial class PassEncodingTests
         // A pass starts with nothing bound, whatever the pass before it bound.
         ["Draw_PipelineOnlyInEarlierPass"] = Rule("no pipeline is set", f => f.Render = AfterBoundPass(f, index: false), f => f.Render.Draw(new DrawArguments(3)), f => f.Render.End()),
         ["SetBindGroup_PipelineOnlyInEarlierPass"] = Rule("no pipeline is set", f => f.Render = AfterBoundPass(f, index: false), f => f.Render.SetBindGroup(0, f.Kit.Textures), f => f.Render.End()),
-        ["DrawIndexed_IndexBufferOnlyInEarlierPass"] = Rule("no index buffer", f => { f.Render = AfterBoundPass(f, index: true); f.Render.SetPipeline(f.Kit.Pipeline); }, f => f.Render.DrawIndexed(new DrawIndexedArguments(3)), f => f.Render.End()),
+        ["DrawIndexed_IndexBufferOnlyInEarlierPass"] = Rule("no index buffer", f => { f.Render = AfterBoundPass(f, index: true); f.Render.SetPipeline(f.Kit.Pipeline); f.Render.SetBindGroup(0, f.Kit.Textures); f.Render.SetBindGroup(1, f.Kit.UniformGroup); f.Render.SetVertexBuffer(0, f.Kit.Vertices); }, f => f.Render.DrawIndexed(new DrawIndexedArguments(3)), f => f.Render.End()),
 
         // A refused SetPipeline or SetIndexBuffer leaves nothing bound: the draw after it is still refused.
         ["SetPipeline_NullThenDraw"] = Misuse<ArgumentException>("pipeline", "handle is null", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.SetPipeline(default), f => f.Render.End()) with { Then = f => f.Render.Draw(new DrawArguments(3)), ThenFragment = "no pipeline is set" },
@@ -44,10 +44,14 @@ public sealed partial class PassEncodingTests
         GraphicsDevice device = _fixture.Create();
         var kit = new PassKit(device);
 
-        // The index buffer is bound before the pipeline changes; the indexed draw after the change is recorded.
+        // The index buffer is bound before the pipeline changes (to one of the same layout, which keeps the groups); the
+        // indexed draw after the change is recorded.
         _ = device.BeginFrame(out CommandList commands);
         RenderPassEncoder render = commands.BeginRenderPass(kit.Pass());
         render.SetPipeline(kit.Pipeline);
+        render.SetBindGroup(0, kit.Textures);
+        render.SetBindGroup(1, kit.UniformGroup);
+        render.SetVertexBuffer(0, kit.Vertices);
         render.SetIndexBuffer(kit.Indices, IndexFormat.Uint16);
         render.SetPipeline(kit.Sibling);
         render.DrawIndexed(new DrawIndexedArguments(6));
