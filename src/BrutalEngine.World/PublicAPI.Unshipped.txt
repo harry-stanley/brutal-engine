@@ -81,6 +81,7 @@ BrutalEngine.World.EcsWorld.Dispose() -> void
 BrutalEngine.World.EcsWorld.EcsWorld(BrutalEngine.World.WorldOptions! options) -> void
 BrutalEngine.World.EcsWorld.EntityCount.get -> int
 BrutalEngine.World.EcsWorld.Get<T>(BrutalEngine.World.Entity entity) -> T
+BrutalEngine.World.EcsWorld.GetChildren(BrutalEngine.World.Entity parent) -> System.ReadOnlySpan<BrutalEngine.World.Entity>
 BrutalEngine.World.EcsWorld.Has<T>(BrutalEngine.World.Entity entity) -> bool
 BrutalEngine.World.EcsWorld.IsAlive(BrutalEngine.World.Entity entity) -> bool
 BrutalEngine.World.EcsWorld.IsPending(BrutalEngine.World.Entity entity) -> bool
@@ -91,6 +92,7 @@ BrutalEngine.World.EcsWorld.Remove<T>(BrutalEngine.World.Entity entity) -> bool
 BrutalEngine.World.EcsWorld.RunSchedule(BrutalEngine.World.ScheduleLabel label, System.TimeSpan delta) -> void
 BrutalEngine.World.EcsWorld.Schedules.get -> BrutalEngine.World.ScheduleCollection!
 BrutalEngine.World.EcsWorld.Set<T>(BrutalEngine.World.Entity entity, in T value) -> void
+BrutalEngine.World.EcsWorld.SetParent(BrutalEngine.World.Entity child, BrutalEngine.World.Entity parent) -> void
 BrutalEngine.World.EcsWorld.Spawn() -> BrutalEngine.World.Entity
 BrutalEngine.World.EcsWorld.Spawn<T1, T2, T3, T4>(in T1 c1, in T2 c2, in T3 c3, in T4 c4) -> BrutalEngine.World.Entity
 BrutalEngine.World.EcsWorld.Spawn<T1, T2, T3>(in T1 c1, in T2 c2, in T3 c3) -> BrutalEngine.World.Entity
@@ -120,6 +122,11 @@ BrutalEngine.World.EntityRef.Set<T>(in T value) -> void
 BrutalEngine.World.EntityRef.TryGet<T>(out T value) -> bool
 BrutalEngine.World.EntityRef.World.get -> BrutalEngine.World.EcsWorld!
 BrutalEngine.World.EntityRef.Write<T>() -> T
+BrutalEngine.World.Hierarchy.Children
+BrutalEngine.World.Hierarchy.Children.Children() -> void
+BrutalEngine.World.Hierarchy.Parent
+BrutalEngine.World.Hierarchy.Parent.Parent() -> void
+BrutalEngine.World.Hierarchy.Parent.Value.get -> BrutalEngine.World.Entity
 BrutalEngine.World.IComponent
 BrutalEngine.World.IComponent.Info.get -> BrutalEngine.World.ComponentInfo
 BrutalEngine.World.ISystem
