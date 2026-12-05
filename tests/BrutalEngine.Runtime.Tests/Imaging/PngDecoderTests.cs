@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using BrutalEngine.Core;
 using BrutalEngine.Runtime.Imaging;
+using BrutalEngine.Runtime.Tests.Splash;
 using Xunit;
 
 namespace BrutalEngine.Runtime.Tests.Imaging;
@@ -19,9 +20,10 @@ public sealed class PngDecoderTests
     /// <summary>
     /// SHA-256 of the 712 x 168 x 4 RGBA bytes the M0 path gives for samples/HelloWindow/Assets/LOGO_BRUTAL_WHT.png:
     /// HelloWindow's <c>SplashLogo.Load</c> (SDL_LoadPNG, SDL_ConvertSurface to SDL_PIXELFORMAT_RGBA32, rows copied
-    /// without the surface's pitch padding), hashed top row first by a scratch program on linux-x64 with SDL 3.4.
+    /// without the surface's pitch padding), hashed top row first by a scratch program on linux-x64 with SDL 3.4. Runtime's
+    /// embedded logo is the same file byte for byte (<see cref="SplashLogoTests.EmbeddedLogo_HashPinned"/>).
     /// </summary>
-    private const string M0LogoSha256 = "db74be66177e57bf65f912d9be1c554b47956bdccff392e72f444d3e066153c7";
+    internal const string M0LogoSha256 = "db74be66177e57bf65f912d9be1c554b47956bdccff392e72f444d3e066153c7";
 
     /// <summary>The bomb's copies of 258 bytes: it inflates to 4,295,700,001 bytes, past 2^32, from about 4 MiB.</summary>
     private const long BombCopies = 16_650_000;
@@ -49,7 +51,7 @@ public sealed class PngDecoderTests
         ["an empty IDAT"] = (() => Rgba16x8([]), "inflates to fewer bytes"),
         ["only the zlib header"] = (() => Rgba16x8([0x78, 0x9C]), "inflates to fewer bytes"),
         ["Adler-32 corrupted"] = (() => Rgba16x8(Flipped(Zlib(), ^1)), "isn't a valid zlib stream"),
-        ["Adler-32 corrupted, read only after the rows are full"] = (() => Stored12x167(adlerXor: 1), "isn't a valid zlib stream"),
+        ["Adler-32 corrupted, read only after the rows are full"] = (() => Stored9x1771(adlerXor: 1), "isn't a valid zlib stream"),
         ["zlib header check corrupted"] = (() => Rgba16x8(Flipped(Zlib(), 1)), "isn't a valid zlib stream"),
         ["reserved deflate block type 3"] = (() => Rgba16x8([0x78, 0x01, 0x07, 0x00]), "isn't a valid zlib stream"),
         // FDICT set (0x78 0xBB passes the header check): the BCL reports it with its own IOException, not InvalidDataException.
@@ -65,7 +67,7 @@ public sealed class PngDecoderTests
     [Fact]
     public void BrutalLogo_MatchesM0Hash()
     {
-        byte[] png = File.ReadAllBytes(Path.Combine(RepositoryRoot(), "samples", "HelloWindow", "Assets", "LOGO_BRUTAL_WHT.png"));
+        byte[] png = SplashLogoTests.EmbeddedBrutalPng();
 
         (PngHeader header, byte[] rgba) = DecodeValid(png);
 
@@ -116,6 +118,28 @@ public sealed class PngDecoderTests
     }
 
     [Fact]
+    public void Paeth_LeftTiesUpperLeft_PicksLeft()
+    {
+        // A 2x2 RGBA image, every channel alike. Row 0 (filter 0) is c = 100, b = 110. Row 1 (filter 4), PNG
+        // specification section 9.4:
+        //   pixel 0: a = 0, b = 100, c = 0, so p = 100, pa = 100, pb = 0, pc = 100: predictor b.
+        //   Raw 80 is stored as (80 - 100) & 255 = 236.
+        //   pixel 1: a = 80, b = 110, c = 100 (a = c - 2y, b = c + y with y = 10), so p = 90, pa = 10, pb = 20,
+        //   pc = 10: pa == pc < pb, a tie the specification gives to a. Raw 7 is stored as (7 - 80) & 255 = 183;
+        //   predictor c would give 27.
+        byte[] rows =
+        [
+            0, 100, 100, 100, 100, 110, 110, 110, 110,
+            4, 236, 236, 236, 236, 183, 183, 183, 183,
+        ];
+
+        (_, byte[] rgba) = DecodeValid(PngBuilder.Image(2, 2, 6, PngBuilder.Zlib(rows)));
+
+        byte[] expected = [100, 100, 100, 100, 110, 110, 110, 110, 80, 80, 80, 80, 7, 7, 7, 7];
+        Assert.Equal(expected, rgba);
+    }
+
+    [Fact]
     public void Inflate_LastAdlerByteMissing_IsZero()
     {
         // The row above drops a 0x00 byte, so a decoder that appends a zero guard byte sees a complete stream: only the
@@ -138,9 +162,9 @@ public sealed class PngDecoderTests
     [Fact]
     public void Inflate_AdlerPastInputBuffer_Decodes()
     {
-        (_, byte[] rgba) = DecodeValid(Stored12x167(adlerXor: 0));
+        (_, byte[] rgba) = DecodeValid(Stored9x1771(adlerXor: 0));
 
-        Assert.Equal(new byte[12 * 167 * 4], rgba);
+        Assert.Equal(new byte[9 * 1771 * 4], rgba);
     }
 
     [Fact]
@@ -273,11 +297,12 @@ public sealed class PngDecoderTests
     private static byte[] Rgba16x8(byte[] zlib, params int[] cuts) => PngBuilder.Image(16, 8, 6, zlib, null, cuts);
 
     /// <summary>
-    /// A 12x167 RGBA image of zeros (167 rows of 49 bytes: 8,183) in one stored block, so its Adler-32 sits at offsets
-    /// 8,190-8,193 of the IDAT data. ZLibStream reads its input 8 KiB at a time on .NET 11 (DeflateStream's buffer), so
-    /// the rows fill before zlib has the whole checksum: only reading on to the stream's end checks it.
+    /// A 9x1771 RGBA image of zeros (1,771 rows of 37 bytes: 65,527) in one stored block, so its Adler-32 sits at offsets
+    /// 65,534-65,537 of the IDAT data, across offset 65,536. ZLibStream reads its input in blocks of its buffer's size
+    /// (8 KiB on .NET 11, DeflateStream's buffer), so with any power-of-two buffer up to 64 KiB the rows fill before zlib
+    /// has the whole checksum: only reading on to the stream's end checks it.
     /// </summary>
-    private static byte[] Stored12x167(uint adlerXor) => PngBuilder.Image(12, 167, 6, PngBuilder.StoredZlib(new byte[167 * 49], adlerXor));
+    private static byte[] Stored9x1771(uint adlerXor) => PngBuilder.Image(9, 1771, 6, PngBuilder.StoredZlib(new byte[1771 * 37], adlerXor));
 
     private static byte[] Flipped(byte[] bytes, Index at)
     {

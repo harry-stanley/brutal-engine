@@ -13,6 +13,15 @@
   </ItemGroup>
 
   <!--
+    BRUTAL's logo, byte for byte docs/branding/LOGO_BRUTAL_WHT.png from BRUTAL (docs/design/runtime.md section 5,
+    "Shipping the logo"). Embedded so it can't be missing from a build; BRUTAL LICENSE 2.2 has it shown unaltered except
+    for scaling, and SplashLogoTests pins its SHA-256. The LogicalName is BuiltInLogos.BrutalResourceName.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Splash/LOGO_BRUTAL_WHT.png" LogicalName="BrutalEngine.Runtime.Splash.LOGO_BRUTAL_WHT.png" />
+  </ItemGroup>
+
+  <!--
     The development-build switch's props file (docs/design/runtime.md section 9). Under buildTransitive/, NuGet imports
     it into every consumer, also through another package; RuntimePropsTests reads it back from a packed package.
   -->
