@@ -5,7 +5,8 @@ namespace BrutalEngine.World;
 /// <summary>The name of a <see cref="Schedule"/> (docs/design/world.md, section 7).</summary>
 /// <param name="Name">The schedule's name: not empty or white space. Labels are equal when their names are, ordinally.</param>
 /// <remarks>
-/// A new world has the three schedules <see cref="FixedUpdate"/>, <see cref="Update"/> and <see cref="PostUpdate"/>.
+/// <see cref="FixedUpdate"/>, <see cref="Update"/> and <see cref="PostUpdate"/> are the labels of the world's built-in
+/// schedules.
 /// <c>default(ScheduleLabel)</c> has a <see langword="null"/> name and labels no schedule. An immutable value: safe from
 /// any thread.
 /// </remarks>

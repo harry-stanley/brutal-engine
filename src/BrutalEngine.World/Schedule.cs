@@ -31,9 +31,9 @@ namespace BrutalEngine.World;
 public sealed class Schedule
 {
     /// <summary>
-    /// The name of the sync point the world places before <c>TransformSystem</c> in <see cref="ScheduleLabel.PostUpdate"/>,
-    /// as it appears in <see cref="ScheduleReport.Order"/>: <c>"TransformSystem.SyncPoint"</c>. No system or sync point
-    /// added through this class can take it.
+    /// The name reserved for the sync point placed before <c>TransformSystem</c> in <see cref="ScheduleLabel.PostUpdate"/>,
+    /// and the name it has in <see cref="ScheduleReport.Order"/>: <c>"TransformSystem.SyncPoint"</c>. No system or sync
+    /// point added through this class can take it.
     /// </summary>
     public const string TransformSyncPointName = "TransformSystem.SyncPoint";
 
@@ -223,7 +223,7 @@ public sealed class Schedule
         if (string.Equals(name, TransformSyncPointName, StringComparison.Ordinal))
         {
             throw new ArgumentException(
-                $"The name '{name}' is reserved for the sync point the world places before TransformSystem in PostUpdate.",
+                $"The name '{name}' is reserved for the sync point placed before TransformSystem in PostUpdate.",
                 nameof(options));
         }
 
