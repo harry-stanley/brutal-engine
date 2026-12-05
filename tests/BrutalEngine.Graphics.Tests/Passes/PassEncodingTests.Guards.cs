@@ -16,10 +16,10 @@ public sealed partial class PassEncodingTests
     [
         "RenderPassEncoder.SetPipeline", "RenderPassEncoder.SetBindGroup", "RenderPassEncoder.SetVertexBuffer",
         "RenderPassEncoder.SetIndexBuffer", "RenderPassEncoder.SetViewport", "RenderPassEncoder.SetScissor",
-        "RenderPassEncoder.Draw", "RenderPassEncoder.DrawIndexed",
+        "RenderPassEncoder.PushConstants", "RenderPassEncoder.Draw", "RenderPassEncoder.DrawIndexed",
         "RenderPassEncoder.PushDebugGroup", "RenderPassEncoder.PopDebugGroup", "RenderPassEncoder.End",
-        "ComputePassEncoder.SetPipeline", "ComputePassEncoder.SetBindGroup", "ComputePassEncoder.Dispatch",
-        "ComputePassEncoder.End",
+        "ComputePassEncoder.SetPipeline", "ComputePassEncoder.SetBindGroup", "ComputePassEncoder.PushConstants",
+        "ComputePassEncoder.Dispatch", "ComputePassEncoder.End",
         "CommandList.BeginRenderPass", "CommandList.BeginComputePass", "CommandList.PushDebugGroup", "CommandList.PopDebugGroup",
     ];
 
@@ -126,6 +126,7 @@ public sealed partial class PassEncodingTests
             "RenderPassEncoder.SetIndexBuffer" => () => render.SetIndexBuffer(default, (IndexFormat)9),
             "RenderPassEncoder.SetViewport" => () => render.SetViewport(new Viewport(0, 0, -1, -1)),
             "RenderPassEncoder.SetScissor" => () => render.SetScissor(new ScissorRect(-1, -1, -1, -1)),
+            "RenderPassEncoder.PushConstants" => () => render.PushConstants(1, -1),
             "RenderPassEncoder.Draw" => () => render.Draw(new DrawArguments(3)),
             "RenderPassEncoder.DrawIndexed" => () => render.DrawIndexed(new DrawIndexedArguments(3)),
             "RenderPassEncoder.PushDebugGroup" => () => render.PushDebugGroup(default),
@@ -133,6 +134,7 @@ public sealed partial class PassEncodingTests
             "RenderPassEncoder.End" => () => render.End(),
             "ComputePassEncoder.SetPipeline" => () => compute.SetPipeline(default),
             "ComputePassEncoder.SetBindGroup" => () => compute.SetBindGroup(-1, default),
+            "ComputePassEncoder.PushConstants" => () => compute.PushConstants(1, -1),
             "ComputePassEncoder.Dispatch" => () => compute.Dispatch(1),
             "ComputePassEncoder.End" => () => compute.End(),
             "CommandList.BeginRenderPass" => () => commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = [] }),

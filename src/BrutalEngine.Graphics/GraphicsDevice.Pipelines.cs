@@ -163,9 +163,10 @@ public sealed partial class GraphicsDevice
             return LostError(CreatePipelineLayoutApi);
         }
 
+        var tracking = PipelineTracking.ForLayout(description);
         Result<ulong> created = _backend.CreatePipelineLayout(description);
         return created.TryGetValue(out ulong id)
-            ? new PipelineLayoutHandle(Register(BackendObjectKind.PipelineLayout, id, description.DebugName, link: default))
+            ? new PipelineLayoutHandle(Track(BackendObjectKind.PipelineLayout, Register(BackendObjectKind.PipelineLayout, id, description.DebugName, link: default), tracking))
             : CreationFailed(CreatePipelineLayoutApi, created.Error);
     }
 
@@ -238,9 +239,10 @@ public sealed partial class GraphicsDevice
             return unsupported;
         }
 
+        var tracking = PipelineTracking.ForGraphics(description, _handles.GetPipeline(BackendObjectKind.PipelineLayout, description.Layout.Value));
         Result<ulong> created = _backend.CreateGraphicsPipeline(description);
         return created.TryGetValue(out ulong id)
-            ? new GraphicsPipelineHandle(Register(BackendObjectKind.GraphicsPipeline, id, description.DebugName, link: default))
+            ? new GraphicsPipelineHandle(Track(BackendObjectKind.GraphicsPipeline, Register(BackendObjectKind.GraphicsPipeline, id, description.DebugName, link: default), tracking))
             : CreationFailed(CreateGraphicsPipelineApi, created.Error);
     }
 
@@ -283,9 +285,10 @@ public sealed partial class GraphicsDevice
             return LostError(CreateComputePipelineApi);
         }
 
+        var tracking = PipelineTracking.ForCompute(description, _handles.GetPipeline(BackendObjectKind.PipelineLayout, description.Layout.Value));
         Result<ulong> created = _backend.CreateComputePipeline(description);
         return created.TryGetValue(out ulong id)
-            ? new ComputePipelineHandle(Register(BackendObjectKind.ComputePipeline, id, description.DebugName, link: default))
+            ? new ComputePipelineHandle(Track(BackendObjectKind.ComputePipeline, Register(BackendObjectKind.ComputePipeline, id, description.DebugName, link: default), tracking))
             : CreationFailed(CreateComputePipelineApi, created.Error);
     }
 
@@ -338,7 +341,8 @@ public sealed partial class GraphicsDevice
     /// </para>
     /// <para>
     /// Owner thread. A persistent group allocates (load time). A frame group allocates no managed memory once the device's
-    /// tables have grown to the most frame groups a frame has created, except the exception; on a lost device it returns
+    /// tables have grown to the most frame groups, and texture entries in them, a frame has created, except the exception;
+    /// on a lost device it returns
     /// <see cref="ErrorKind.Unavailable"/> without allocating.
     /// </para>
     /// </remarks>
@@ -364,7 +368,7 @@ public sealed partial class GraphicsDevice
         BindGroupTracking.Reference[]? references = frame ? null : BindGroupTracking.CopyReferences(description, _handles);
         if (frame)
         {
-            _bindGroups.ReserveFrameGroup();
+            _bindGroups.ReserveFrameGroup(description);
         }
 
         Result<ulong> created = _backend.CreateBindGroup(description);
@@ -377,12 +381,13 @@ public sealed partial class GraphicsDevice
         {
             // A failure here leaves the backend group to its slot's pool reset; frame groups never go to Destroy.
             Handle frameGroup = _handles.AddFrameGroup(id);
-            _bindGroups.AddFrameGroup(frameGroup);
+            _bindGroups.AddFrameGroup(frameGroup, description, _handles);
             return new BindGroupHandle(frameGroup);
         }
 
         Handle group = Register(BackendObjectKind.BindGroup, id, description.DebugName, link: default);
         _handles.SetGroupReferences(group, references!);
+        _handles.SetGroup(group, new HandleTables.GroupEntry(description.Layout.Value, 0, 0));
         return new BindGroupHandle(group);
     }
 
@@ -403,6 +408,14 @@ public sealed partial class GraphicsDevice
         ThrowIfUnusable(nameof(GraphicsDevice) + "." + nameof(ThrowIfBindGroupUnusable));
         _handles.ThrowIfNotLive(BackendObjectKind.BindGroup, bindGroup.Value, nameof(bindGroup));
         BindGroupTracking.ThrowIfReferencesDestroyed(_handles, bindGroup.Value, _handles.GetDebugName(BackendObjectKind.BindGroup, bindGroup.Value));
+    }
+
+    // Records a new pipeline layout's or pipeline's encoding metadata, made before the backend call so nothing can fail
+    // after it.
+    private Handle Track(BackendObjectKind kind, Handle handle, PipelineTracking tracking)
+    {
+        _handles.SetPipeline(kind, handle, tracking);
+        return handle;
     }
 
     // The format support each target needs (color: ColorTarget, Blendable when it blends; depth: DepthStencilTarget;

@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Recording;
 
@@ -27,6 +28,7 @@ public readonly struct RenderPassEncoder
 {
     private const string SetPipelineApi = nameof(RenderPassEncoder) + "." + nameof(SetPipeline);
     private const string SetBindGroupApi = nameof(RenderPassEncoder) + "." + nameof(SetBindGroup);
+    private const string PushConstantsApi = nameof(RenderPassEncoder) + "." + nameof(PushConstants);
     private const string PushDebugGroupApi = nameof(RenderPassEncoder) + "." + nameof(PushDebugGroup);
     private const string PopDebugGroupApi = nameof(RenderPassEncoder) + "." + nameof(PopDebugGroup);
     private const string EndApi = nameof(RenderPassEncoder) + "." + nameof(End);
@@ -51,23 +53,28 @@ public readonly struct RenderPassEncoder
     /// <summary>Sets the graphics pipeline the draws after it use.</summary>
     /// <param name="pipeline">A live graphics pipeline of the encoder's device.</param>
     /// <exception cref="InvalidOperationException">
-    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted.
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or the pipeline's color target formats, depth format or sample count don't match the pass's attachments.
     /// </exception>
     /// <exception cref="ArgumentException"><paramref name="pipeline"/> is the null handle.</exception>
     /// <exception cref="StaleHandleException"><paramref name="pipeline"/> isn't a live graphics pipeline of the device.</exception>
     /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
-    /// <remarks>Vertex and index buffers stay bound. Allocates nothing, except the exceptions and the stream's growth.</remarks>
+    /// <remarks>
+    /// The pipeline must target exactly the pass's attachments: the same color formats in attachment order, the same
+    /// depth format (none without a depth attachment), and the same sample count. A pipeline whose layout handle differs
+    /// from the previous pipeline's in this pass forgets every bound group, as a Vulkan pipeline-layout change does;
+    /// pipelines that share a layout keep them. Vertex and index buffers stay bound. Allocates nothing, except the
+    /// exceptions and the stream's growth.
+    /// </remarks>
     public void SetPipeline(GraphicsPipelineHandle pipeline) =>
         State(SetPipelineApi, out CommandWriter? stream).SetPipeline(Pass, Kind, pipeline.Value, stream, SetPipelineApi);
 
     /// <summary>Binds a bind group at a group index for the draws after it.</summary>
-    /// <param name="index">The group index: at least 0.</param>
+    /// <param name="index">The group index: from 0 to the pipeline layout's group count minus 1.</param>
     /// <param name="group">A live bind group of the encoder's device.</param>
     /// <exception cref="InvalidOperationException">
-    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or no pipeline is set in
-    /// the pass.
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or no pipeline is set in the pass; <paramref name="index"/> is past the pipeline layout's groups; <paramref name="group"/> wasn't created from the bind group layout the pipeline layout has at <paramref name="index"/>; or it binds a view of a texture that is an attachment of the pass.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative.</exception>
     /// <exception cref="ArgumentException"><paramref name="group"/> is the null handle.</exception>
@@ -78,7 +85,10 @@ public readonly struct RenderPassEncoder
     /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
-    /// <remarks>Allocates nothing, except the exceptions and the stream's growth.</remarks>
+    /// <remarks>
+    /// A group matches when it was created from the very bind group layout handle the pipeline layout lists at that index.
+    /// Allocates nothing, except the exceptions and the stream's growth.
+    /// </remarks>
     public void SetBindGroup(int index, BindGroupHandle group) =>
         State(SetBindGroupApi, out CommandWriter? stream).SetBindGroup(Pass, Kind, index, group, stream, SetBindGroupApi);
 
@@ -154,10 +164,30 @@ public readonly struct RenderPassEncoder
     public void SetScissor(in ScissorRect scissor) =>
         State(nameof(RenderPassEncoder) + "." + nameof(SetScissor), out CommandWriter? stream).SetScissor(Pass, scissor, stream);
 
+    /// <summary>Writes push-constant bytes for the draws after it.</summary>
+    /// <typeparam name="T">The value's type, whose bytes are copied as they are in memory.</typeparam>
+    /// <param name="data">The value.</param>
+    /// <param name="offset">The byte offset in the push-constant range: at least 0, 0 by default.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or no pipeline is set in the pass, or the value's bytes at <paramref name="offset"/> don't lie inside the pipeline layout's push-constant range.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/> is negative.</exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// The stages are the pipeline layout's push-constant stages. The size isn't checked beyond the range: Vulkan's
+    /// <c>vkCmdPushConstants</c> requires it, and the offset, to be multiples of 4. Matrix layout is the shader's business
+    /// (section 9). Allocates nothing, except the exceptions and the stream's growth.
+    /// </remarks>
+    public void PushConstants<T>(in T data, int offset = 0)
+        where T : unmanaged =>
+        State(PushConstantsApi, out CommandWriter? stream).PushConstants(Pass, Kind, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in data)), offset, stream, PushConstantsApi);
+
     /// <summary>Records a non-indexed draw.</summary>
     /// <param name="arguments">The vertex and instance ranges, recorded as given.</param>
     /// <exception cref="InvalidOperationException">
-    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or no pipeline is set in the pass.
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or no pipeline is set in the pass, a group index its layout declares has no bind group, or a vertex buffer slot it declares has no buffer.
     /// </exception>
     /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>

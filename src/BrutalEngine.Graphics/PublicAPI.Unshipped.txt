@@ -630,6 +630,7 @@ BrutalEngine.Graphics.ComputePassEncoder
 BrutalEngine.Graphics.ComputePassEncoder.ComputePassEncoder() -> void
 BrutalEngine.Graphics.ComputePassEncoder.Dispatch(int groupsX, int groupsY = 1, int groupsZ = 1) -> void
 BrutalEngine.Graphics.ComputePassEncoder.End() -> void
+BrutalEngine.Graphics.ComputePassEncoder.PushConstants<T>(in T data, int offset = 0) -> void
 BrutalEngine.Graphics.ComputePassEncoder.SetBindGroup(int index, BrutalEngine.Graphics.BindGroupHandle group) -> void
 BrutalEngine.Graphics.ComputePassEncoder.SetPipeline(BrutalEngine.Graphics.ComputePipelineHandle pipeline) -> void
 BrutalEngine.Graphics.ComputePipelineDescription
@@ -975,6 +976,7 @@ BrutalEngine.Graphics.RenderPassEncoder.Draw(in BrutalEngine.Graphics.DrawArgume
 BrutalEngine.Graphics.RenderPassEncoder.DrawIndexed(in BrutalEngine.Graphics.DrawIndexedArguments arguments) -> void
 BrutalEngine.Graphics.RenderPassEncoder.End() -> void
 BrutalEngine.Graphics.RenderPassEncoder.PopDebugGroup() -> void
+BrutalEngine.Graphics.RenderPassEncoder.PushConstants<T>(in T data, int offset = 0) -> void
 BrutalEngine.Graphics.RenderPassEncoder.PushDebugGroup(BrutalEngine.Graphics.DebugLabel label) -> void
 BrutalEngine.Graphics.RenderPassEncoder.RenderPassEncoder() -> void
 BrutalEngine.Graphics.RenderPassEncoder.SetBindGroup(int index, BrutalEngine.Graphics.BindGroupHandle group) -> void

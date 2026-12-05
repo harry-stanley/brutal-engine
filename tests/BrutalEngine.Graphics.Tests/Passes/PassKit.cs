@@ -127,6 +127,27 @@ internal sealed class PassKit
         Label = Label,
     };
 
+    /// <summary>Begins the main pass and makes it drawable: the pipeline, both groups and the vertex buffer.</summary>
+    public RenderPassEncoder BeginDrawable(CommandList commands)
+    {
+        RenderPassEncoder pass = commands.BeginRenderPass(Pass());
+        pass.SetPipeline(Pipeline);
+        pass.SetBindGroup(0, Textures);
+        pass.SetBindGroup(1, UniformGroup);
+        pass.SetVertexBuffer(0, Vertices);
+        return pass;
+    }
+
+    /// <summary>Begins a compute pass and makes it dispatchable: the pipeline and both groups.</summary>
+    public ComputePassEncoder BeginDispatchable(CommandList commands, DebugLabel label = default)
+    {
+        ComputePassEncoder pass = commands.BeginComputePass(label);
+        pass.SetPipeline(Compute);
+        pass.SetBindGroup(0, Textures);
+        pass.SetBindGroup(1, UniformGroup);
+        return pass;
+    }
+
     /// <summary>A persistent group of <see cref="TextureLayout"/> sampling <paramref name="view"/>.</summary>
     public BindGroupHandle TextureGroup(TextureViewHandle view, string name, BindGroupLifetime lifetime = BindGroupLifetime.Persistent) =>
         Device.CreateBindGroup(new BindGroupDescription

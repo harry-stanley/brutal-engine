@@ -8,7 +8,8 @@ namespace BrutalEngine.Graphics.Internal;
 
 /// <summary>
 /// A device's bind group checks and tracking (docs/design/graphics.md sections 1 and 8): a description against its layout
-/// and the live resources it names, the resources a persistent group references, and the open frame's frame groups.
+/// and the live resources it names, the resources a persistent group references, and the open frame's frame groups and
+/// the textures they bind, for the encoding rule that a pass can't sample its own attachments (section 9).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,7 +19,7 @@ namespace BrutalEngine.Graphics.Internal;
 /// </para>
 /// <para>
 /// Not thread-safe: the device calls it on its owner thread only. <see cref="Validate"/>, <see cref="ReserveFrameGroup"/>
-/// once the list has room, <see cref="AddFrameGroup"/>, <see cref="ReleaseFrameGroups"/> and
+/// once the lists have room, <see cref="AddFrameGroup"/>, <see cref="ReleaseFrameGroups"/>, <see cref="FindTexture"/> and
 /// <see cref="ThrowIfReferencesDestroyed"/> allocate nothing, except an exception they throw; <see cref="CopyReferences"/>
 /// allocates the copy.
 /// </para>
@@ -29,21 +30,80 @@ internal sealed class BindGroupTracking
 
     private Handle[] _frameGroups = new Handle[16];
     private int _frameGroupCount;
+    private Handle[] _frameTextures = new Handle[16];
+    private int _frameTextureCount;
 
-    /// <summary>Makes room for one more frame group, so <see cref="AddFrameGroup"/> can't fail after the backend created it.</summary>
-    /// <exception cref="OutOfMemoryException">The list couldn't grow; nothing changed.</exception>
-    /// <remarks>Allocates only when the list is full: past the most frame groups an earlier frame had.</remarks>
-    public void ReserveFrameGroup()
+    /// <summary>
+    /// Makes room for one more frame group and the textures it binds, so <see cref="AddFrameGroup"/> can't fail after the
+    /// backend created it.
+    /// </summary>
+    /// <param name="description">The group's validated description.</param>
+    /// <exception cref="OutOfMemoryException">A list couldn't grow; the lists keep their entries.</exception>
+    /// <remarks>Allocates only when a list is full: past the most frame groups or textures an earlier frame had.</remarks>
+    public void ReserveFrameGroup(in BindGroupDescription description)
     {
         if (_frameGroupCount == _frameGroups.Length)
         {
             Array.Resize(ref _frameGroups, _frameGroups.Length * 2);
         }
+
+        int needed = _frameTextureCount + TextureCount(description.Entries);
+        if (needed > _frameTextures.Length)
+        {
+            Array.Resize(ref _frameTextures, Math.Max(needed, _frameTextures.Length * 2));
+        }
     }
 
-    /// <summary>Records a frame group of the open frame, in the room <see cref="ReserveFrameGroup"/> made.</summary>
+    /// <summary>
+    /// Records a frame group of the open frame, with its layout and the textures its views belong to, in the room
+    /// <see cref="ReserveFrameGroup"/> made.
+    /// </summary>
     /// <param name="group">The group's live handle.</param>
-    public void AddFrameGroup(Handle group) => _frameGroups[_frameGroupCount++] = group;
+    /// <param name="description">The description it was created from, whose views are live.</param>
+    /// <param name="handles">The device's handle tables, which record the group's layout and texture range.</param>
+    public void AddFrameGroup(Handle group, in BindGroupDescription description, HandleTables handles)
+    {
+        int first = _frameTextureCount;
+        foreach (BindGroupEntry entry in description.Entries)
+        {
+            if (entry.Kind == BindGroupEntryKind.Texture)
+            {
+                _frameTextures[_frameTextureCount++] = handles.GetLink(BackendObjectKind.TextureView, entry.View.Value);
+            }
+        }
+
+        _frameGroups[_frameGroupCount++] = group;
+        handles.SetGroup(group, new HandleTables.GroupEntry(description.Layout.Value, first, _frameTextureCount - first));
+    }
+
+    /// <summary>Finds the first of some textures that a live, usable bind group binds a view of.</summary>
+    /// <param name="handles">The device's handle tables.</param>
+    /// <param name="group">A live bind group whose references are all live (a persistent group's checked by
+    /// <see cref="ThrowIfReferencesDestroyed"/>).</param>
+    /// <param name="textures">The textures to look for.</param>
+    /// <returns>The first texture of <paramref name="textures"/>, in the group's entry order, that the group binds; the null handle for none.</returns>
+    public Handle FindTexture(HandleTables handles, Handle group, ReadOnlySpan<Handle> textures)
+    {
+        HandleTables.GroupEntry entry = handles.GetGroup(group);
+        foreach (Handle texture in _frameTextures.AsSpan(entry.FirstTexture, entry.TextureCount))
+        {
+            if (textures.Contains(texture))
+            {
+                return texture;
+            }
+        }
+
+        foreach (Reference reference in handles.GetGroupReferences(group))
+        {
+            Handle texture = reference.Kind == BackendObjectKind.TextureView ? handles.GetLink(BackendObjectKind.TextureView, reference.Resource) : default;
+            if (!texture.IsNull && textures.Contains(texture))
+            {
+                return texture;
+            }
+        }
+
+        return default;
+    }
 
     /// <summary>Makes every frame group of the closing frame stale; their backend groups are their slot pool's to release.</summary>
     /// <param name="handles">The device's handle tables, which issued the groups.</param>
@@ -56,6 +116,7 @@ internal sealed class BindGroupTracking
 
         Array.Clear(_frameGroups, 0, _frameGroupCount);
         _frameGroupCount = 0;
+        _frameTextureCount = 0;
     }
 
     /// <summary>Checks a bind group description against its live layout, the live resources and the device's limits.</summary>
@@ -163,6 +224,17 @@ internal sealed class BindGroupTracking
                     $"BindGroup '{groupName}': binding {reference.Binding} element {reference.ArrayElement} references {reference.Kind} {reference.Resource} '{reference.DebugName}', which was destroyed after the group was created."));
             }
         }
+    }
+
+    private static int TextureCount(ReadOnlySpan<BindGroupEntry> entries)
+    {
+        int count = 0;
+        foreach (BindGroupEntry entry in entries)
+        {
+            count += entry.Kind == BindGroupEntryKind.Texture ? 1 : 0;
+        }
+
+        return count;
     }
 
     private static BindGroupLayoutEntry FindBinding(ReadOnlySpan<BindGroupLayoutEntry> layout, int binding, in BindGroupDescription description, int index)

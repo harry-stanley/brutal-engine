@@ -201,8 +201,8 @@ public readonly struct CommandList
     /// <para>
     /// The pass maps to dynamic rendering: the backend begins rendering with the attachments in order, then the depth
     /// one, and with the viewport and scissor covering the whole attachments. One pass is open at a time, and its
-    /// <c>End</c> comes before the next pass, a copy or <see cref="GraphicsDevice.SubmitFrame"/>. A labelled pass is a
-    /// debug group in the backend's capture.
+    /// <c>End</c> comes before the next pass, a copy or <see cref="GraphicsDevice.SubmitFrame"/>. Inside the pass a bind
+    /// group can't bind a view of any attachment's texture. A labelled pass is a debug group in the backend's capture.
     /// </para>
     /// <para>
     /// The owner-thread and disposal guards come first, then the frame and pass checks, then the description; on a lost
