@@ -119,8 +119,9 @@ public sealed partial class GraphicsDevice
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
     /// The description is checked against <see cref="Capabilities"/> before the backend sees it. Destroying the layout, or
-    /// one of its bind group layouts, doesn't affect pipelines already created from it. A non-empty debug name names the
-    /// backend object. Owner thread. Allocates.
+    /// one of its bind group layouts, doesn't affect pipelines already created from it. Misuse throws on a lost device too:
+    /// the description, the limits and the handles are checked before a lost device's refusal. A non-empty debug name names
+    /// the backend object. Owner thread. Allocates.
     /// </remarks>
     public Result<PipelineLayoutHandle> CreatePipelineLayout(in PipelineLayoutDescription description)
     {

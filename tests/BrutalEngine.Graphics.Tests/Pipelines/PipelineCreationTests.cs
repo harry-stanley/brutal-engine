@@ -133,6 +133,11 @@ public sealed partial class PipelineCreationTests : IDisposable
         { "PipelineLayout push size not a multiple of 4", typeof(ArgumentException) },
         { "PipelineLayout null layout", typeof(ArgumentException) },
         { "PipelineLayout destroyed layout", typeof(StaleHandleException) },
+        // Every layout is checked, not only the first.
+        { "PipelineLayout live then null layout", typeof(ArgumentException) },
+        { "PipelineLayout live then destroyed layout", typeof(StaleHandleException) },
+        // Misuse throws on a lost device too: the handles are checked before the lost refusal.
+        { "PipelineLayout destroyed layout on a lost device", typeof(StaleHandleException) },
     };
 
     [Theory]
@@ -140,8 +145,16 @@ public sealed partial class PipelineCreationTests : IDisposable
     public void Create_InvalidDescription_ThrowsBeforeTheBackend(string row, Type expected)
     {
         GraphicsDevice device = _fixture.Create();
+        BindGroupLayoutHandle live = device.CreateBindGroupLayout(Layout()).Value;
         BindGroupLayoutHandle destroyed = device.CreateBindGroupLayout(Layout()).Value;
         device.Destroy(destroyed);
+        if (row.EndsWith("on a lost device", StringComparison.Ordinal))
+        {
+            _fixture.Script.FailNext(FakeBackendOperation.CreateSampler, new EngineError(ErrorKind.Unavailable, "lost", nativeCode: -4));
+            _ = device.CreateSampler(new SamplerDescription());
+            Assert.True(device.IsLost);
+        }
+
         int callsBefore = _fixture.BackendDevice.Calls.Count;
         Action create = row switch
         {
@@ -151,6 +164,8 @@ public sealed partial class PipelineCreationTests : IDisposable
             "BindGroupLayout count 0" => () => device.CreateBindGroupLayout(Layout(new BindGroupLayoutEntry(0, ShaderStages.Vertex, BindingType.UniformBuffer, Count: 0))),
             "PipelineLayout push size not a multiple of 4" => () => device.CreatePipelineLayout(PipelineLayout([], new PushConstantRange(ShaderStages.Vertex, 6))),
             "PipelineLayout null layout" => () => device.CreatePipelineLayout(PipelineLayout([default])),
+            "PipelineLayout live then null layout" => () => device.CreatePipelineLayout(PipelineLayout([live, default])),
+            "PipelineLayout live then destroyed layout" => () => device.CreatePipelineLayout(PipelineLayout([live, destroyed])),
             _ => () => device.CreatePipelineLayout(PipelineLayout([destroyed])),
         };
 
@@ -159,6 +174,11 @@ public sealed partial class PipelineCreationTests : IDisposable
         if (thrown is ArgumentException argument)
         {
             Assert.Equal("description", argument.ParamName);
+        }
+
+        if (thrown is StaleHandleException stale)
+        {
+            Assert.Equal(destroyed.Value, stale.Handle);
         }
 
         Assert.Equal(callsBefore, _fixture.BackendDevice.Calls.Count);
