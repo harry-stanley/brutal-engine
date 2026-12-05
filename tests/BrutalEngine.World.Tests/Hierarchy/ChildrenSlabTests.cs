@@ -221,18 +221,19 @@ public sealed class ChildrenSlabTests
     }
 
     [Theory]
-    [InlineData(-1, 1)]
-    [InlineData(0, -1)]
-    [InlineData(4, 2)]
-    [InlineData(6, 0)]
-    public void Range_OutsideCarvedSlots_Throws(int start, int length)
+    [InlineData(-1, 1, "start")]
+    [InlineData(0, -1, "length")]
+    [InlineData(-1, -1, "length")]
+    [InlineData(4, 2, "start")]
+    [InlineData(6, 0, "start")]
+    public void Range_OutsideCarvedSlots_Throws(int start, int length, string paramName)
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
         using (ChildrenSlab slab = new(tracking))
         {
             _ = slab.Rent(2);
             _ = slab.Rent(0);
-            Assert.Equal("start", Assert.Throws<ArgumentOutOfRangeException>(() => slab.Range(start, length)).ParamName);
+            Assert.Equal(paramName, Assert.Throws<ArgumentOutOfRangeException>(() => slab.Range(start, length)).ParamName);
             Assert.Equal(0, slab.Range(5, 0).Length);
             Assert.Equal(5, slab.Range(0, 5).Length);
         }

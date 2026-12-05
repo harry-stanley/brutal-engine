@@ -122,6 +122,10 @@ internal sealed unsafe class ChildrenSlab : IDisposable
     }
 
     /// <summary>Returns a rented range to its class's free list, for the next <see cref="Rent"/> of the class. Makes no allocator call.</summary>
+    /// <remarks>
+    /// Only the class and the bounds are checked: a range returned twice, or with another class than it was rented
+    /// with, isn't detected. It corrupts the class's free list, and later rents hand out the same slots twice.
+    /// </remarks>
     /// <param name="start">The range's first slot, from <see cref="Rent"/>, not returned since.</param>
     /// <param name="sizeClass">The class it was rented with.</param>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -141,10 +145,13 @@ internal sealed unsafe class ChildrenSlab : IDisposable
     }
 
     /// <summary>Returns a span over <paramref name="length"/> slots of a range, valid until the next <see cref="Rent"/>.</summary>
+    /// <remarks>Only the bounds are checked: a range that was returned isn't detected, and its first slot holds a free-list link.</remarks>
     /// <param name="start">The range's first slot.</param>
     /// <param name="length">The number of slots, from 0 to the range's capacity.</param>
     /// <returns>The slots.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The slots aren't inside the carved part of the block.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="length"/> is negative, or the slots aren't inside the carved part of the block.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The slab is disposed.</exception>
     public Span<Entity> Range(int start, int length)
     {
@@ -262,7 +269,8 @@ internal sealed unsafe class ChildrenSlab : IDisposable
 
     private void ThrowIfOutside(int start, long length)
     {
-        if (start < 0 || length < 0 || start + length > _used)
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        if (start < 0 || start + length > _used)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(start), start, $"The slots [{start}, {start} + {length}) aren't inside the slab's carved {_used} slots.");
