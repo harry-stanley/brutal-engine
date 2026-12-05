@@ -3,11 +3,11 @@ using System.Collections.Generic;
 namespace BrutalEngine.World;
 
 /// <summary>
-/// How a system or sync point is added to a <c>Schedule</c>: its name and its order constraints
+/// How a system or sync point is added to a <see cref="Schedule"/>: its name and its order constraints
 /// (docs/design/world.md, section 7, "Ordering").
 /// </summary>
 /// <remarks>
-/// Names compare ordinally. <c>Schedule.Add</c> and <c>Schedule.AddSyncPoint</c> validate the options and
+/// Names compare ordinally. <see cref="Schedule.Add"/> and <see cref="Schedule.AddSyncPoint"/> validate the options and
 /// copy the lists, so changing a list afterwards doesn't change the schedule. An immutable record: safe to read from
 /// any thread.
 /// </remarks>

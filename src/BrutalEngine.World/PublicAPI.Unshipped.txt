@@ -140,6 +140,12 @@ BrutalEngine.World.QueryBuilder.Read<T>() -> BrutalEngine.World.QueryBuilder!
 BrutalEngine.World.QueryBuilder.With<T>() -> BrutalEngine.World.QueryBuilder!
 BrutalEngine.World.QueryBuilder.Without<T>() -> BrutalEngine.World.QueryBuilder!
 BrutalEngine.World.QueryBuilder.Write<T>() -> BrutalEngine.World.QueryBuilder!
+BrutalEngine.World.Schedule
+BrutalEngine.World.Schedule.Add(BrutalEngine.World.ISystem! system, BrutalEngine.World.SystemOptions! options) -> void
+BrutalEngine.World.Schedule.AddSyncPoint(BrutalEngine.World.SystemOptions! options) -> void
+BrutalEngine.World.Schedule.Build() -> BrutalEngine.World.ScheduleReport!
+BrutalEngine.World.Schedule.Label.get -> BrutalEngine.World.ScheduleLabel
+BrutalEngine.World.Schedule.SystemCount.get -> int
 BrutalEngine.World.ScheduleLabel
 BrutalEngine.World.ScheduleLabel.Deconstruct(out string! Name) -> void
 BrutalEngine.World.ScheduleLabel.Equals(BrutalEngine.World.ScheduleLabel other) -> bool
