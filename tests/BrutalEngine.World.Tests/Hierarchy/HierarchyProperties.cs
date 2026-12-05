@@ -18,7 +18,8 @@ public sealed class HierarchyProperties
     private const int Steps = 1500;
 
     /// <summary>
-    /// Five samples of 1,500 steps over 16 entities, with a depth limit from 1 to 5 so every rule is reached. After each
+    /// Five samples of 1,500 steps over 16 entities, with a depth limit from 1 to 5 so every rule is reached, generated
+    /// from a pinned PCG stream and seed so every run checks the same samples and a failure reproduces. After each
     /// step the world agrees with the model on every entity's parent, children (in order) and <see cref="Children"/>
     /// component; each refused call threw <see cref="InvalidOperationException"/> for the reason the model gives and
     /// changed nothing; and each sample leaves no native block behind.
@@ -27,25 +28,25 @@ public sealed class HierarchyProperties
     public void MatchesReferenceTree()
     {
         int[] totals = new int[4];
-        Gen.Select(Gen.Int[1, 5], Gen.Int[0, 99].Array[Steps], Gen.Int[0, Entities - 1].Array[Steps], Gen.Int[0, Entities - 1].Array[Steps])
-            .Sample((maxDepth, operations, children, parents) =>
+        var gen = Gen.Select(Gen.Int[1, 5], Gen.Int[0, 99].Array[Steps], Gen.Int[0, Entities - 1].Array[Steps], Gen.Int[0, Entities - 1].Array[Steps]);
+        PCG pcg = new(stream: 1, seed: 1);
+        for (int sample = 0; sample < 5; sample++)
+        {
+            (int maxDepth, int[] operations, int[] children, int[] parents) = gen.Generate(pcg, null, out _);
+            TrackingAllocator tracking = EntityTestSupport.NewTracking();
+            using (EcsWorld world = HierarchyTestSupport.NewWorld(tracking, maxDepth))
             {
-                TrackingAllocator tracking = EntityTestSupport.NewTracking();
-                bool matches;
-                using (EcsWorld world = HierarchyTestSupport.NewWorld(tracking, maxDepth))
-                {
-                    matches = MatchesModel(world, maxDepth, operations, children, parents, totals);
-                }
+                RunAgainstModel(world, maxDepth, operations, children, parents, totals);
+            }
 
-                tracking.ThrowIfLeaks();
-                return matches;
-            }, iter: 5, threads: 1);
+            tracking.ThrowIfLeaks();
+        }
 
         // Every outcome is reached: parented, refused as a cycle (self included), refused as too deep, cleared.
         Assert.All(totals, count => Assert.True(count > 0, $"outcome counts {string.Join(", ", totals)}"));
     }
 
-    private static bool MatchesModel(EcsWorld world, int maxDepth, int[] operations, int[] children, int[] parents, int[] totals)
+    private static void RunAgainstModel(EcsWorld world, int maxDepth, int[] operations, int[] children, int[] parents, int[] totals)
     {
         Entity[] e = HierarchyTestSupport.SpawnMany(world, Entities);
         Dictionary<Entity, Entity> parentOf = [];
@@ -93,8 +94,6 @@ public sealed class HierarchyProperties
                 Assert.Equal(expectedChildren.Length > 0, world.Has<Children>(entity));
             }
         }
-
-        return true;
     }
 
     // Why the model refuses the change, as the message's distinguishing text, or null if it allows it.
