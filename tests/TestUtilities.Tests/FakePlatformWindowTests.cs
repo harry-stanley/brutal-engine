@@ -33,7 +33,7 @@ public sealed class FakePlatformWindowTests : IDisposable
     public static TheoryData<string> CreateCases() =>
     [
         "sizes", "smallest size", "largest size", "surface none", "no-surface Vulkan", "requested display",
-        "no primary display", "unlisted display", "no display", "scripted failure",
+        "no primary display", "single non-primary display", "unlisted display", "no display", "scripted failure",
         "null options", "null title", "zero width", "zero height", "width above max", "height above max",
         "exclusive mode", "negative mode", "mode above last", "negative surface", "surface above last", "default display",
     ];
@@ -104,6 +104,14 @@ public sealed class FakePlatformWindowTests : IDisposable
                 using (FakePlatform none = Platform(new FakePlatformOptions { Headless = HeadlessMode.None, Displays = [Second(), notPrimary] }))
                 {
                     Assert.Equal(new DisplayId(7), Create(new WindowOptions(), none).Display);
+                }
+
+                break;
+
+            case "single non-primary display":
+                using (FakePlatform single = Platform(new FakePlatformOptions { Headless = HeadlessMode.None, Displays = [Second()] }))
+                {
+                    Assert.Equal(new DisplayId(7), Create(new WindowOptions(), single).Display);
                 }
 
                 break;
@@ -263,27 +271,42 @@ public sealed class FakePlatformWindowTests : IDisposable
     public void Changes_QueueFull_ThrowAndChangeNothing(string change)
     {
         FakePlatformWindow window = Create();
-        Action act = change switch
-        {
-            "size" => () => window.ChangeSize(new WindowSize(1, 1)),
-            "pixel size" => () => window.ChangePixelSize(new WindowSize(1, 1)),
-            "display scale" => () => window.ChangeDisplayScale(2f),
-            "state" => () => window.ChangeState(AllFlags),
-            "close" => window.RequestClose,
-            _ => throw new ArgumentOutOfRangeException(nameof(change), change, "Unknown change."),
-        };
+        (Action act, PlatformEventKind[] kinds) = QueueChange(window, change);
 
-        // ChangeState(AllFlags) from Visible queues five events: room for four must take none of them.
-        int queued = FakePlatform.PendingEventCapacity - (change == "state" ? 4 : 0);
-        for (int i = 0; i < queued; i++)
-        {
-            _platform.Enqueue(PlatformEvent.Create(new PlatformEventHeader(PlatformEventKind.QuitRequested, default, 0)));
-        }
+        // One slot too few: a change with several events must take none of them.
+        int queued = FakePlatform.PendingEventCapacity - (kinds.Length - 1);
+        Fill(queued);
 
         Assert.Throws<InvalidOperationException>(act);
 
         Assert.Equal(queued, Pump().Length);
         AssertUnchanged(window);
+    }
+
+    [Theory]
+    [MemberData(nameof(QueueFullChanges))]
+    public void Changes_QueueExactlyFits_Succeed(string change)
+    {
+        FakePlatformWindow window = Create();
+        (Action act, PlatformEventKind[] kinds) = QueueChange(window, change);
+        int queued = FakePlatform.PendingEventCapacity - kinds.Length;
+        Fill(queued);
+
+        act();
+
+        (WindowSize, WindowSize, float, WindowState) expected = change switch
+        {
+            "size" => (new WindowSize(1, 1), new WindowSize(1280, 720), 1f, WindowState.Visible),
+            "pixel size" => (new WindowSize(1280, 720), new WindowSize(1, 1), 1f, WindowState.Visible),
+            "display scale" => (new WindowSize(1280, 720), new WindowSize(1280, 720), 2f, WindowState.Visible),
+            "state" => (new WindowSize(1280, 720), new WindowSize(1280, 720), 1f, AllFlags),
+            _ => (new WindowSize(1280, 720), new WindowSize(1280, 720), 1f, WindowState.Visible),
+        };
+        Assert.Equal(expected, (window.Size, window.PixelSize, window.DisplayScale, window.State));
+        PlatformEvent[] pumped = Pump();
+        Assert.Equal(FakePlatform.PendingEventCapacity, pumped.Length);
+        Assert.All(pumped[..queued], platformEvent => Assert.Equal(PlatformEventKind.QuitRequested, platformEvent.Kind));
+        Assert.Equal([.. kinds.Select(kind => (kind, window.Id, 0L))], Headers(pumped[queued..]));
     }
 
     [Fact]
@@ -518,6 +541,21 @@ public sealed class FakePlatformWindowTests : IDisposable
         Assert.Equal(0x1_0000_0001L, (long)surface.CreateVulkanSurface(-1).Value);
     }
 
+    // A change of each kind, with the events it queues on a new window.
+    private static (Action Act, PlatformEventKind[] Kinds) QueueChange(FakePlatformWindow window, string change) => change switch
+    {
+        "size" => (() => window.ChangeSize(new WindowSize(1, 1)), [PlatformEventKind.WindowResized]),
+        "pixel size" => (() => window.ChangePixelSize(new WindowSize(1, 1)), [PlatformEventKind.WindowPixelSizeChanged]),
+        "display scale" => (() => window.ChangeDisplayScale(2f), [PlatformEventKind.WindowDisplayScaleChanged]),
+        "state" => (() => window.ChangeState(AllFlags),
+        [
+            PlatformEventKind.WindowMinimized, PlatformEventKind.WindowMaximized, PlatformEventKind.WindowFocusGained,
+            PlatformEventKind.WindowMouseEntered, PlatformEventKind.WindowOccluded,
+        ]),
+        "close" => (window.RequestClose, [PlatformEventKind.WindowCloseRequested]),
+        _ => throw new ArgumentOutOfRangeException(nameof(change), change, "Unknown change."),
+    };
+
     private static (WindowState Start, WindowState Next, PlatformEventKind[] Expected)? StateRow(string change) => change switch
     {
         "minimise" => (WindowState.Visible, WindowState.Visible | WindowState.Minimized, [PlatformEventKind.WindowMinimized]),
@@ -659,6 +697,14 @@ public sealed class FakePlatformWindowTests : IDisposable
         Assert.Equal((new WindowSize(1280, 720), new WindowSize(1280, 720), new WindowSize(1280, 720)), (window.Size, window.PixelSize, window.ContentSize));
         Assert.Equal((1f, WindowState.Visible), (window.DisplayScale, window.State));
         Assert.DoesNotContain(Pump(), platformEvent => platformEvent.Window == window.Id);
+    }
+
+    private void Fill(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            _platform.Enqueue(PlatformEvent.Create(new PlatformEventHeader(PlatformEventKind.QuitRequested, default, 0)));
+        }
     }
 
     private PlatformEvent[] Pump() => _platform.PumpEvents().Events.ToArray();
