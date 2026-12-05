@@ -37,60 +37,63 @@ public enum FakeBackendOperation
     /// <summary><see cref="FakeBackendDevice.CreatePipelineLayout"/>.</summary>
     CreatePipelineLayout = 9,
 
+    /// <summary><see cref="FakeBackendDevice.CreateBindGroup"/>.</summary>
+    CreateBindGroup = 10,
+
     /// <summary><see cref="FakeBackendDevice.CreateGraphicsPipeline"/>.</summary>
-    CreateGraphicsPipeline = 10,
+    CreateGraphicsPipeline = 11,
 
     /// <summary><see cref="FakeBackendDevice.CreateComputePipeline"/>.</summary>
-    CreateComputePipeline = 11,
+    CreateComputePipeline = 12,
 
     /// <summary><see cref="FakeBackendDevice.SetDebugName"/>.</summary>
-    SetDebugName = 12,
+    SetDebugName = 13,
 
     /// <summary><see cref="FakeBackendDevice.Destroy"/>.</summary>
-    Destroy = 13,
+    Destroy = 14,
 
     /// <summary><see cref="FakeBackendDevice.CreateSurface"/>.</summary>
-    CreateSurface = 14,
+    CreateSurface = 15,
 
     /// <summary><see cref="FakeBackendDevice.DestroySurface"/>.</summary>
-    DestroySurface = 15,
+    DestroySurface = 16,
 
     /// <summary><see cref="FakeBackendDevice.CreateSwapchain"/>.</summary>
-    CreateSwapchain = 16,
+    CreateSwapchain = 17,
 
     /// <summary><see cref="FakeBackendDevice.DestroySwapchain"/>.</summary>
-    DestroySwapchain = 17,
+    DestroySwapchain = 18,
 
     /// <summary><see cref="FakeBackendDevice.GetSwapchainImage"/>.</summary>
-    GetSwapchainImage = 18,
+    GetSwapchainImage = 19,
 
     /// <summary><see cref="FakeBackendDevice.AcquireImage"/>.</summary>
-    AcquireImage = 19,
+    AcquireImage = 20,
 
     /// <summary><see cref="FakeBackendDevice.Present"/>.</summary>
-    Present = 20,
+    Present = 21,
 
     /// <summary><see cref="FakeBackendDevice.WaitForFrame"/>.</summary>
-    WaitForFrame = 21,
+    WaitForFrame = 22,
 
     /// <summary><see cref="FakeBackendDevice.IsFrameComplete"/>.</summary>
-    IsFrameComplete = 22,
+    IsFrameComplete = 23,
 
     /// <summary><see cref="FakeBackendDevice.BeginFrame"/>.</summary>
-    BeginFrame = 23,
+    BeginFrame = 24,
 
     /// <summary><see cref="FakeBackendDevice.Execute"/>.</summary>
-    Execute = 24,
+    Execute = 25,
 
     /// <summary><see cref="FakeBackendDevice.TryReadTimestamps"/>.</summary>
-    TryReadTimestamps = 25,
+    TryReadTimestamps = 26,
 
     /// <summary><see cref="FakeBackendDevice.WaitIdle"/>.</summary>
-    WaitIdle = 26,
+    WaitIdle = 27,
 
     /// <summary><see cref="FakeBackendDevice.InjectValidationError"/>.</summary>
-    InjectValidationError = 27,
+    InjectValidationError = 28,
 
     /// <summary><see cref="FakeBackendDevice.Dispose"/> (its first call; later calls do nothing).</summary>
-    Dispose = 28,
+    Dispose = 29,
 }

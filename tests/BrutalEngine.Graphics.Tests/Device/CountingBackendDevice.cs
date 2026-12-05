@@ -53,6 +53,8 @@ internal sealed class CountingBackendDevice(IBackendDevice inner) : IBackendDevi
 
     public Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription description) => inner.CreatePipelineLayout(description);
 
+    public Result<ulong> CreateBindGroup(in BindGroupDescription description) => inner.CreateBindGroup(description);
+
     public Result<ulong> CreateGraphicsPipeline(GraphicsPipelineDescription description) => inner.CreateGraphicsPipeline(description);
 
     public Result<ulong> CreateComputePipeline(ComputePipelineDescription description) => inner.CreateComputePipeline(description);

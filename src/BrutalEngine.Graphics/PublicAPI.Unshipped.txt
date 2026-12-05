@@ -277,6 +277,7 @@ BrutalEngine.Graphics.Backend.IBackendDevice.AcquireImage(ulong swapchain, int f
 BrutalEngine.Graphics.Backend.IBackendDevice.Adapter.get -> BrutalEngine.Graphics.GraphicsAdapterInfo!
 BrutalEngine.Graphics.Backend.IBackendDevice.BeginFrame(int frameSlot) -> BrutalEngine.Core.Result
 BrutalEngine.Graphics.Backend.IBackendDevice.Capabilities.get -> BrutalEngine.Graphics.GraphicsCapabilities!
+BrutalEngine.Graphics.Backend.IBackendDevice.CreateBindGroup(in BrutalEngine.Graphics.BindGroupDescription description) -> BrutalEngine.Core.Result<ulong>
 BrutalEngine.Graphics.Backend.IBackendDevice.CreateBindGroupLayout(in BrutalEngine.Graphics.BindGroupLayoutDescription description) -> BrutalEngine.Core.Result<ulong>
 BrutalEngine.Graphics.Backend.IBackendDevice.CreateBuffer(in BrutalEngine.Graphics.BufferDescription description, BrutalEngine.Graphics.Backend.BackendMemory memory) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.Backend.BackendBuffer>
 BrutalEngine.Graphics.Backend.IBackendDevice.CreateComputePipeline(BrutalEngine.Graphics.ComputePipelineDescription! description) -> BrutalEngine.Core.Result<ulong>

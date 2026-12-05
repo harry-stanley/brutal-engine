@@ -100,6 +100,7 @@ public sealed partial class FakeBackendDeviceTests : IDisposable
         "CreateTextureView of a destroyed texture",
         "CreateTextureView of a non-texture id",
         "Destroy a texture before its view",
+        "Destroy a frame-lifetime bind group",
         "GetFormatSupport Undefined",
         "GetFormatSupport below range",
         "GetFormatSupport above range",
@@ -134,6 +135,7 @@ public sealed partial class FakeBackendDeviceTests : IDisposable
             "CreateTextureView of a destroyed texture" => View(_fixture.ViewOf(destroyed, 1)),
             "CreateTextureView of a non-texture id" => View(_fixture.ViewOf(buffer, 1)),
             "Destroy a texture before its view" => DestroyBeforeView(),
+            "Destroy a frame-lifetime bind group" => DestroyFrameGroup(),
             "GetFormatSupport Undefined" => () => device.GetFormatSupport(TextureFormat.Undefined),
             "GetFormatSupport below range" => () => device.GetFormatSupport((TextureFormat)(-1)),
             "GetFormatSupport above range" => () => device.GetFormatSupport(TextureFormat.Depth32Float + 1),
@@ -154,6 +156,22 @@ public sealed partial class FakeBackendDeviceTests : IDisposable
         Assert.Equal(callsBefore, device.Calls.Count);
 
         Action View(TextureViewDescription description) => () => device.CreateTextureView(description);
+
+        // A frame group of an open frame; the slot's next frame would release it, so destroying it is a violation.
+        Action DestroyFrameGroup()
+        {
+            ulong layout = device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = Array.Empty<BindGroupLayoutEntry>() }).Value;
+            var handle = new Handle(9, 1);
+            GraphicsInternals.SetEntry(_fixture.Objects, BackendObjectKind.BindGroupLayout, handle, layout);
+            FakeBackendFixture.OpenFrame(device, 0);
+            ulong group = device.CreateBindGroup(new BindGroupDescription
+            {
+                Layout = PipelineHandles.NewBindGroupLayoutHandle(handle),
+                Entries = [],
+                Lifetime = BindGroupLifetime.Frame,
+            }).Value;
+            return () => device.Destroy(BackendObjectKind.BindGroup, group);
+        }
 
         // Two views of the texture, the first destroyed already: the one still alive makes destroying the texture a violation.
         Action DestroyBeforeView()

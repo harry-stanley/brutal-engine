@@ -169,8 +169,9 @@ public sealed class FakeGraphicsBackendTests : IDisposable
         string[] expected =
         [
             "EnumerateAdapters", "CreateDevice", "GetFormatSupport", "CreateBuffer", "CreateTexture", "CreateTextureView",
-            "CreateSampler", "CreateShaderModule", "CreateBindGroupLayout", "CreatePipelineLayout", "CreateGraphicsPipeline",
-            "CreateComputePipeline", "SetDebugName", "Destroy", "CreateSurface", "DestroySurface", "CreateSwapchain",
+            "CreateSampler", "CreateShaderModule", "CreateBindGroupLayout", "CreatePipelineLayout", "CreateBindGroup",
+            "CreateGraphicsPipeline", "CreateComputePipeline", "SetDebugName", "Destroy", "CreateSurface", "DestroySurface",
+            "CreateSwapchain",
             "DestroySwapchain", "GetSwapchainImage", "AcquireImage", "Present", "WaitForFrame", "IsFrameComplete",
             "BeginFrame", "Execute", "TryReadTimestamps", "WaitIdle", "InjectValidationError", "Dispose",
         ];

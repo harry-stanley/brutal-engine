@@ -11,12 +11,13 @@ namespace BrutalEngine.Graphics.Tests.Device;
 /// the front end passes back are turned into the fake's again before they reach it.
 /// </summary>
 /// <remarks>
-/// The fake resolves a view's texture handle through the table it was created with. That is <paramref name="fakeObjects"/>,
-/// not the front end's <paramref name="objects"/>, which holds negated ids: <see cref="CreateTextureView"/> records the
-/// texture's fake id there for the length of the call. Surface and swapchain ids aren't object ids and pass through
-/// unchanged. <see cref="GetSwapchainImage"/>, <see cref="Execute"/> and the creations whose descriptions hold handles
-/// (<see cref="CreatePipelineLayout"/> and the pipelines) name object ids this wrapper doesn't map, so they throw
-/// <see cref="NotSupportedException"/> rather than hand the fake ids it never issued.
+/// The fake resolves a view's texture handle through the table it was created with. That is
+/// <paramref name="fakeObjects"/>, not the front end's <paramref name="objects"/>, which holds negated ids:
+/// <see cref="CreateTextureView"/> records the texture's fake id there for the length of the call. Surface and
+/// swapchain ids aren't object ids and pass through unchanged. <see cref="GetSwapchainImage"/>, <see cref="Execute"/>
+/// and the creations whose descriptions hold handles (<see cref="CreatePipelineLayout"/>, <see cref="CreateBindGroup"/>
+/// and the pipelines) name object ids this wrapper doesn't map, so they throw <see cref="NotSupportedException"/>
+/// rather than hand the fake ids it never issued.
 /// </remarks>
 internal sealed class ReversedIdBackendDevice(IBackendDevice inner, BackendObjectTable objects, BackendObjectTable fakeObjects) : IBackendDevice
 {
@@ -66,6 +67,9 @@ internal sealed class ReversedIdBackendDevice(IBackendDevice inner, BackendObjec
 
     public Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription description) =>
         throw new NotSupportedException("The bind group layout ids in the description aren't mapped.");
+
+    public Result<ulong> CreateBindGroup(in BindGroupDescription description) =>
+        throw new NotSupportedException("The layout and resource ids in the description aren't mapped.");
 
     public Result<ulong> CreateGraphicsPipeline(GraphicsPipelineDescription description) =>
         throw new NotSupportedException("The layout and shader module ids in the description aren't mapped.");

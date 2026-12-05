@@ -7,7 +7,7 @@ using Xunit;
 
 namespace BrutalEngine.TestUtilities.Tests;
 
-/// <summary>The fake backend device's shader module, layout and pipeline members, and their contract checks.</summary>
+/// <summary>The fake backend device's shader module, layout, bind group and pipeline members, and their contract checks.</summary>
 public sealed partial class FakeBackendDeviceTests
 {
     private static readonly byte[] _spirV = [0x03, 0x02, 0x23, 0x07, 0x00, 0x06, 0x01, 0x00];
@@ -17,6 +17,7 @@ public sealed partial class FakeBackendDeviceTests
         FakeBackendOperation.CreateShaderModule,
         FakeBackendOperation.CreateBindGroupLayout,
         FakeBackendOperation.CreatePipelineLayout,
+        FakeBackendOperation.CreateBindGroup,
         FakeBackendOperation.CreateGraphicsPipeline,
         FakeBackendOperation.CreateComputePipeline,
     ];
@@ -80,11 +81,17 @@ public sealed partial class FakeBackendDeviceTests
         "CreateGraphicsPipeline of a destroyed fragment module",
         "CreateComputePipeline of a destroyed layout",
         "CreateComputePipeline of a non-module id",
+        "CreateBindGroup of a destroyed layout",
+        "CreateBindGroup of a destroyed sampler",
+        "CreateBindGroup of a non-buffer id",
+        "CreateBindGroup frame-lifetime with no frame open",
+        "CreateBindGroup frame-lifetime after its frame was executed",
         "CreatePipelineLayout after Dispose",
         "CreateShaderModule after Dispose",
         "CreateBindGroupLayout after Dispose",
         "CreateGraphicsPipeline after Dispose",
         "CreateComputePipeline after Dispose",
+        "CreateBindGroup after Dispose",
     ];
 
     [Theory]
@@ -97,6 +104,7 @@ public sealed partial class FakeBackendDeviceTests
         device.Destroy(BackendObjectKind.PipelineLayout, dead.PipelineLayoutId);
         device.Destroy(BackendObjectKind.BindGroupLayout, dead.GroupLayoutId);
         device.Destroy(BackendObjectKind.ShaderModule, dead.ModuleId);
+        device.Destroy(BackendObjectKind.Sampler, dead.SamplerId);
         ulong sampler = device.CreateSampler(new SamplerDescription()).Value;
         GraphicsPipelineDescription graphics = GraphicsPipelineOf(live);
         ComputePipelineDescription compute = ComputePipelineOf(live);
@@ -109,11 +117,21 @@ public sealed partial class FakeBackendDeviceTests
             "CreateGraphicsPipeline of a destroyed fragment module" => () => device.CreateGraphicsPipeline(graphics with { Fragment = new ShaderStage(dead.Module, "main") }),
             "CreateComputePipeline of a destroyed layout" => () => device.CreateComputePipeline(compute with { Layout = dead.PipelineLayout }),
             "CreateComputePipeline of a non-module id" => () => device.CreateComputePipeline(compute with { Compute = new(PipelineHandles.NewShaderModuleHandle(Record(BackendObjectKind.ShaderModule, sampler, 42)), "main") }),
+            "CreateBindGroup of a destroyed layout" => () => device.CreateBindGroup(BindGroupOf(live with { GroupLayout = dead.GroupLayout })),
+            "CreateBindGroup of a destroyed sampler" => () => device.CreateBindGroup(BindGroupOf(live with { Sampler = dead.Sampler })),
+            "CreateBindGroup of a non-buffer id" => () => device.CreateBindGroup(new BindGroupDescription
+            {
+                Layout = live.GroupLayout,
+                Entries = new[] { BindGroupEntry.FromBuffer(0, new BufferBinding(PipelineHandles.NewBufferHandle(Record(BackendObjectKind.Buffer, sampler, 43)))) },
+            }),
+            "CreateBindGroup frame-lifetime with no frame open" => () => device.CreateBindGroup(BindGroupOf(live, BindGroupLifetime.Frame)),
+            "CreateBindGroup frame-lifetime after its frame was executed" => AfterExecute(() => device.CreateBindGroup(BindGroupOf(live, BindGroupLifetime.Frame))),
             "CreatePipelineLayout after Dispose" => AfterDispose(() => device.CreatePipelineLayout(PipelineLayoutOf(live.GroupLayout))),
             "CreateShaderModule after Dispose" => AfterDispose(() => device.CreateShaderModule(Module())),
             "CreateBindGroupLayout after Dispose" => AfterDispose(() => device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = Array.Empty<BindGroupLayoutEntry>() })),
             "CreateGraphicsPipeline after Dispose" => AfterDispose(() => device.CreateGraphicsPipeline(graphics)),
-            _ => AfterDispose(() => device.CreateComputePipeline(compute)),
+            "CreateComputePipeline after Dispose" => AfterDispose(() => device.CreateComputePipeline(compute)),
+            _ => AfterDispose(() => device.CreateBindGroup(BindGroupOf(live))),
         };
         int callsBefore = device.Calls.Count;
 
@@ -126,6 +144,86 @@ public sealed partial class FakeBackendDeviceTests
         {
             device.Dispose();
             return action;
+        }
+
+        Action AfterExecute(Action action)
+        {
+            FakeBackendFixture.OpenFrame(device, 0);
+            Assert.True(device.Execute(GraphicsInternals.NewFramePlan(0, 0, [], [])).IsSuccess);
+            return action;
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void FrameBindGroup_BelongsToItsSlot_ReleasedByItsNextBeginFrame(int framesInFlight)
+    {
+        FakeBackendDevice device = Assert.IsType<FakeBackendDevice>(_fixture.Backend.CreateDevice(_fixture.Request(framesInFlight: framesInFlight), 0, _fixture.Objects).Value);
+        PipelineObjects objects = CreatePipelineObjects(device);
+        int liveBefore = device.LiveObjectCount;
+        int slot = framesInFlight - 1;
+        for (int earlier = 0; earlier < slot; earlier++)
+        {
+            ExecuteEmpty(device, earlier);
+        }
+
+        FakeBackendFixture.OpenFrame(device, slot);
+        ulong group = device.CreateBindGroup(BindGroupOf(objects, BindGroupLifetime.Frame)).Value;
+
+        Assert.Equal(new FakeBackendCall(FakeBackendOperation.CreateBindGroup, BackendObjectKind.BindGroup, group, slot), device.Calls[^1]);
+        Assert.Equal(liveBefore, device.LiveObjectCount);
+        Assert.True(device.Execute(GraphicsInternals.NewFramePlan(slot, slot, [], [])).IsSuccess);
+        // Every other slot's frames leave it alive (it answers SetDebugName); the slot's next BeginFrame releases it.
+        for (int other = 0; other < slot; other++)
+        {
+            ExecuteEmpty(device, other);
+            device.SetDebugName(BackendObjectKind.BindGroup, group, "alive"u8);
+        }
+
+        FakeBackendFixture.OpenFrame(device, slot);
+        InvalidOperationException released = Assert.Throws<InvalidOperationException>(() => device.SetDebugName(BackendObjectKind.BindGroup, group, "gone"u8));
+        Assert.Contains("not a live BindGroup", released.Message, StringComparison.Ordinal);
+        Assert.Equal(liveBefore, device.LiveObjectCount);
+        device.Dispose();
+
+        static void ExecuteEmpty(FakeBackendDevice device, int slot)
+        {
+            FakeBackendFixture.OpenFrame(device, slot);
+            Assert.True(device.Execute(GraphicsInternals.NewFramePlan(slot, slot, [], [])).IsSuccess);
+        }
+    }
+
+    [Fact]
+    public void FrameBindGroup_RecordCallsOff_DoesNotAllocate()
+    {
+        FakeBackendDevice device = _fixture.CreateDevice();
+        PipelineObjects objects = CreatePipelineObjects(device);
+        _fixture.Script.RecordCalls = false;
+        BindGroupEntry[] entries = [BindGroupEntry.FromSampler(0, objects.Sampler)];
+        RunFrames(device, objects.GroupLayout, entries, 8);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        RunFrames(device, objects.GroupLayout, entries, 100);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+
+        static void RunFrames(FakeBackendDevice device, BindGroupLayoutHandle layout, BindGroupEntry[] entries, int frames)
+        {
+            for (int frame = 0; frame < frames; frame++)
+            {
+                int slot = frame % 2;
+                _ = device.WaitForFrame(slot);
+                _ = device.BeginFrame(slot);
+                for (int i = 0; i < 4; i++)
+                {
+                    _ = device.CreateBindGroup(new BindGroupDescription { Layout = layout, Entries = entries, Lifetime = BindGroupLifetime.Frame });
+                }
+
+                _ = device.Execute(GraphicsInternals.NewFramePlan(slot, frame, [], []));
+            }
         }
     }
 
@@ -143,6 +241,7 @@ public sealed partial class FakeBackendDeviceTests
         FakeBackendOperation.CreateShaderModule => BackendObjectKind.ShaderModule,
         FakeBackendOperation.CreateBindGroupLayout => BackendObjectKind.BindGroupLayout,
         FakeBackendOperation.CreatePipelineLayout => BackendObjectKind.PipelineLayout,
+        FakeBackendOperation.CreateBindGroup => BackendObjectKind.BindGroup,
         FakeBackendOperation.CreateGraphicsPipeline => BackendObjectKind.GraphicsPipeline,
         _ => BackendObjectKind.ComputePipeline,
     };
@@ -162,6 +261,13 @@ public sealed partial class FakeBackendDeviceTests
         ColorTargets = new[] { new ColorTargetState(TextureFormat.Rgba8Unorm, null) },
     };
 
+    private static BindGroupDescription BindGroupOf(PipelineObjects objects, BindGroupLifetime lifetime = BindGroupLifetime.Persistent) => new()
+    {
+        Layout = objects.GroupLayout,
+        Entries = new[] { BindGroupEntry.FromSampler(0, objects.Sampler) },
+        Lifetime = lifetime,
+    };
+
     private static ComputePipelineDescription ComputePipelineOf(PipelineObjects objects) =>
         new() { Layout = objects.PipelineLayout, Compute = new(objects.Module, "main") };
 
@@ -173,6 +279,7 @@ public sealed partial class FakeBackendDeviceTests
             Entries = new BindGroupLayoutEntry[] { new(0, ShaderStages.Fragment, BindingType.SampledTexture) },
         }),
         FakeBackendOperation.CreatePipelineLayout => device.CreatePipelineLayout(PipelineLayoutOf(objects.GroupLayout)),
+        FakeBackendOperation.CreateBindGroup => device.CreateBindGroup(BindGroupOf(objects)),
         FakeBackendOperation.CreateGraphicsPipeline => device.CreateGraphicsPipeline(GraphicsPipelineOf(objects)),
         _ => device.CreateComputePipeline(ComputePipelineOf(objects)),
     };
@@ -187,7 +294,9 @@ public sealed partial class FakeBackendDeviceTests
         ShaderModuleHandle module = PipelineHandles.NewShaderModuleHandle(Record(BackendObjectKind.ShaderModule, moduleId, firstHandleIndex));
         ulong pipelineLayoutId = device.CreatePipelineLayout(PipelineLayoutOf(groupLayout)).Value;
         PipelineLayoutHandle pipelineLayout = PipelineHandles.NewPipelineLayoutHandle(Record(BackendObjectKind.PipelineLayout, pipelineLayoutId, firstHandleIndex));
-        return new PipelineObjects(groupLayout, groupLayoutId, module, moduleId, pipelineLayout, pipelineLayoutId);
+        ulong samplerId = device.CreateSampler(new SamplerDescription()).Value;
+        SamplerHandle sampler = PipelineHandles.NewSamplerHandle(Record(BackendObjectKind.Sampler, samplerId, firstHandleIndex));
+        return new PipelineObjects(groupLayout, groupLayoutId, module, moduleId, pipelineLayout, pipelineLayoutId, sampler, samplerId);
     }
 
     // Records an id in the table under a new handle of the kind, as the front end does.
@@ -204,7 +313,9 @@ public sealed partial class FakeBackendDeviceTests
         ShaderModuleHandle Module,
         ulong ModuleId,
         PipelineLayoutHandle PipelineLayout,
-        ulong PipelineLayoutId);
+        ulong PipelineLayoutId,
+        SamplerHandle Sampler,
+        ulong SamplerId);
 
     /// <summary>
     /// The internal handle constructors these tests need, reached as <see cref="GraphicsInternals"/> reaches its members:
@@ -221,5 +332,11 @@ public sealed partial class FakeBackendDeviceTests
 
         [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
         public static extern PipelineLayoutHandle NewPipelineLayoutHandle(Handle value);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+        public static extern SamplerHandle NewSamplerHandle(Handle value);
+
+        [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+        public static extern BufferHandle NewBufferHandle(Handle value);
     }
 }

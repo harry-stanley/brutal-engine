@@ -267,7 +267,7 @@ public sealed class FakeBackendScript
     private static bool ReturnsResult(FakeBackendOperation operation) => operation is FakeBackendOperation.EnumerateAdapters
         or FakeBackendOperation.CreateDevice or FakeBackendOperation.CreateBuffer or FakeBackendOperation.CreateTexture
         or FakeBackendOperation.CreateTextureView or FakeBackendOperation.CreateSampler or FakeBackendOperation.CreateShaderModule
-        or FakeBackendOperation.CreateBindGroupLayout or FakeBackendOperation.CreatePipelineLayout
+        or FakeBackendOperation.CreateBindGroupLayout or FakeBackendOperation.CreatePipelineLayout or FakeBackendOperation.CreateBindGroup
         or FakeBackendOperation.CreateGraphicsPipeline or FakeBackendOperation.CreateComputePipeline or FakeBackendOperation.CreateSurface
         or FakeBackendOperation.CreateSwapchain or FakeBackendOperation.WaitForFrame or FakeBackendOperation.IsFrameComplete
         or FakeBackendOperation.BeginFrame or FakeBackendOperation.Execute or FakeBackendOperation.WaitIdle;
