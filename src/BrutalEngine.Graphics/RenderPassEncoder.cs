@@ -176,7 +176,9 @@ public readonly struct RenderPassEncoder
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
     /// <remarks>
-    /// The stages are the pipeline layout's push-constant stages. The size isn't checked beyond the range: Vulkan's
+    /// The recorded stages are the pipeline layout's push-constant stages as the layout declares them, in a render or a
+    /// compute pass alike: making them cover the pipeline's shader stages is the layout author's job. The size isn't
+    /// checked beyond the range: Vulkan's
     /// <c>vkCmdPushConstants</c> requires it, and the offset, to be multiples of 4. Matrix layout is the shader's business
     /// (section 9). Allocates nothing, except the exceptions and the stream's growth.
     /// </remarks>
