@@ -72,7 +72,8 @@ public readonly struct CommandList
     /// <summary>Records a copy of a byte range from one buffer to another, or within one.</summary>
     /// <param name="copy">The buffers, the offsets and the size; checked by the copy rules of docs/design/graphics.md section 6.</param>
     /// <exception cref="InvalidOperationException">
-    /// The list isn't its device's open frame: <c>default</c>, or a copy from a submitted frame.
+    /// The list isn't its device's open frame: <c>default</c>, or a copy from a submitted frame. Or a pass is open (its
+    /// encoder's <c>End</c> comes first), on a lost device too.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// A buffer is the null handle, or the copy breaks a copy rule (<see cref="ArgumentOutOfRangeException"/> for a range);
