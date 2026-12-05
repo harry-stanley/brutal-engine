@@ -358,12 +358,11 @@ public sealed class FakePlatformTests : IDisposable
     }
 
     [Fact]
-    public void CreateWindow_ReturnsUnsupported()
+    public void CreateWindow_NullOptions_Throws()
     {
         using FakePlatform platform = Create();
 
-        Assert.Equal(ErrorKind.Unsupported, platform.CreateWindow(new WindowOptions()).Error.Kind);
-        Assert.Throws<ArgumentNullException>(() => platform.CreateWindow(null!));
+        Assert.Equal("options", Assert.Throws<ArgumentNullException>(() => platform.CreateWindow(null!)).ParamName);
     }
 
     [Fact]
@@ -533,7 +532,7 @@ public sealed class FakePlatformTests : IDisposable
         "CreateWindow", "PumpEvents", "Events", "WaitForEvents", "Displays", "GetFullscreenModes", "GetClipboardText",
         "SetClipboardText", "SetCursor", "SetCursorVisible", "ShowMessageBox", "Enqueue", "EnqueueText", "PumpAdvance",
         "PumpAdvance.set", "ClipboardWrites", "CursorCalls", "CursorVisibleCalls", "MessageBoxes",
-        "FailNextGetUserDataDirectory", "FailNextShowMessageBox",
+        "FailNextGetUserDataDirectory", "FailNextShowMessageBox", "Windows", "FailNextCreateWindow",
     ];
 
     public static TheoryData<string> MainThreadMembers() =>
@@ -656,6 +655,8 @@ public sealed class FakePlatformTests : IDisposable
             "MessageBoxes" => () => _ = platform.MessageBoxes,
             "FailNextGetUserDataDirectory" => () => platform.FailNextGetUserDataDirectory(new EngineError(ErrorKind.Io, "x")),
             "FailNextShowMessageBox" => () => platform.FailNextShowMessageBox(new EngineError(ErrorKind.Native, "x")),
+            "Windows" => () => _ = platform.Windows,
+            "FailNextCreateWindow" => () => platform.FailNextCreateWindow(new EngineError(ErrorKind.Native, "x")),
             "Dispose" => platform.Dispose,
             _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Unknown member."),
         };

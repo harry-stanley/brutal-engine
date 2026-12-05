@@ -10,15 +10,21 @@ using BrutalEngine.Platform;
 namespace BrutalEngine.TestUtilities;
 
 /// <summary>
-/// An <see cref="IPlatform"/> without SDL for tests: events the test enqueues, a <see cref="ManualTimeProvider"/>
-/// clock, fresh temporary directories, scripted displays, and clipboard, cursor and message-box calls recorded instead
-/// of reaching the OS.
+/// An <see cref="IPlatform"/> without SDL for tests: events the test enqueues, <see cref="FakePlatformWindow"/>s whose changes the
+/// test scripts, a <see cref="ManualTimeProvider"/> clock, fresh temporary directories, scripted displays, and clipboard,
+/// cursor and message-box calls recorded instead of reaching the OS.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Identity.</b> <see cref="BackendName"/> is <c>Fake</c>, <see cref="VideoDriver"/> is <c>fake</c>, and
-/// <see cref="Headless"/> is <see cref="FakePlatformOptions.Headless"/>, which the fake only reports: it has no windows
-/// yet, so <see cref="CreateWindow"/> returns <see cref="ErrorKind.Unsupported"/>.
+/// <see cref="Headless"/> is <see cref="FakePlatformOptions.Headless"/>. The fake only reports it, except where the
+/// platform contract makes it matter: <see cref="HeadlessMode.NoSurface"/> refuses Vulkan windows, and every headless
+/// mode refuses message boxes.
+/// </para>
+/// <para>
+/// <b>Windows.</b> <see cref="CreateWindow"/> returns <see cref="FakePlatformWindow"/>s, listed in <see cref="Windows"/>, whose
+/// sizes and states the test changes and whose surface source only a fake graphics backend accepts.
+/// <see cref="Dispose"/> disposes every window the host forgot, as the real platform does.
 /// </para>
 /// <para>
 /// <b>Time.</b> Nothing waits for real time. <see cref="PumpEvents"/> advances <see cref="Clock"/> by
@@ -55,12 +61,14 @@ public sealed class FakePlatform : IPlatform
     private readonly List<string> _clipboardWrites = [];
     private readonly List<SystemCursor> _cursorCalls = [];
     private readonly List<bool> _cursorVisibleCalls = [];
+    private readonly List<FakePlatformWindow> _windows = [];
     private PlatformEventBuffer _pending = new(PendingEventCapacity, PendingTextCapacityBytes);
     private PlatformEventBuffer _current = new(PendingEventCapacity, PendingTextCapacityBytes);
     private TimeSpan _pumpAdvance;
     private string _clipboard = string.Empty;
     private EngineError? _userDataFailure;
     private EngineError? _messageBoxFailure;
+    private EngineError? _createWindowFailure;
     private volatile bool _disposed;
 
     /// <summary>Creates the platform and its directories; the calling thread becomes its main thread.</summary>
@@ -180,6 +188,11 @@ public sealed class FakePlatform : IPlatform
         }
     }
 
+    /// <summary>Every window <see cref="CreateWindow"/> returned, in creation order, disposed ones included.</summary>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public IReadOnlyList<FakePlatformWindow> Windows => Checked(_windows.AsReadOnly(), nameof(Windows));
+
     /// <summary>Every request <see cref="ShowMessageBox"/> accepted, in call order, whatever it returned.</summary>
     /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
@@ -251,6 +264,20 @@ public sealed class FakePlatform : IPlatform
         Script(ref _messageBoxFailure, error, nameof(ShowMessageBox));
     }
 
+    /// <summary>
+    /// Makes the next <see cref="CreateWindow"/> that passes its argument checks return an error, once, before any other
+    /// failure it could return; the call after it behaves normally again.
+    /// </summary>
+    /// <param name="error">The error to return, for example <see cref="ErrorKind.Native"/>.</param>
+    /// <exception cref="InvalidOperationException">A failure of it is already pending.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public void FailNextCreateWindow(EngineError error)
+    {
+        Check(nameof(FailNextCreateWindow));
+        Script(ref _createWindowFailure, error, nameof(CreateWindow));
+    }
+
     /// <summary>Gets the fresh user data directory, or the scripted failure once.</summary>
     /// <returns>The same absolute directory on every call; or the error of <see cref="FailNextGetUserDataDirectory"/>.</returns>
     /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
@@ -261,18 +288,50 @@ public sealed class FakePlatform : IPlatform
         return Take(ref _userDataFailure, out EngineError error) ? error : _userDataDirectory;
     }
 
-    /// <summary>Creates nothing: the fake has no windows yet.</summary>
-    /// <param name="options">The window's options.</param>
-    /// <returns>Always <see cref="ErrorKind.Unsupported"/>.</returns>
+    /// <summary>
+    /// Checks the options as the platform contract requires and creates a <see cref="FakePlatformWindow"/> with the next id,
+    /// from 1, listed in <see cref="Windows"/>.
+    /// </summary>
+    /// <param name="options">The window's options; <see cref="WindowOptions.Display"/> <see langword="null"/> for the first primary display, or the first display when none is primary.</param>
+    /// <returns>
+    /// The window; or the error of <see cref="FailNextCreateWindow"/> once; or <see cref="ErrorKind.Unsupported"/> for a
+    /// <see cref="WindowSurface.Vulkan"/> window under <see cref="HeadlessMode.NoSurface"/>; or
+    /// <see cref="ErrorKind.NotFound"/> when the display isn't listed, or no display is.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="options"/>' title is <see langword="null"/>, its mode is <see cref="WindowMode.ExclusiveFullscreen"/>,
+    /// or its display is <c>default(DisplayId)</c>.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A side of <paramref name="options"/>' content size is outside 1 to <see cref="FakePlatformWindow.MaxContentSide"/>, or its
+    /// mode or surface isn't a value of its enum.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public Result<IWindow> CreateWindow(WindowOptions options)
     {
-        // TODO(#359): fake windows and their surface source.
         Check(nameof(CreateWindow));
-        ArgumentNullException.ThrowIfNull(options);
-        return new EngineError(ErrorKind.Unsupported, "FakePlatform has no windows.");
+        ValidateWindowOptions(options);
+        if (Take(ref _createWindowFailure, out EngineError error))
+        {
+            return error;
+        }
+
+        if (options.Surface == WindowSurface.Vulkan && Headless == HeadlessMode.NoSurface)
+        {
+            return new EngineError(ErrorKind.Unsupported, "HeadlessMode.NoSurface has no Vulkan: create the window with WindowSurface.None.");
+        }
+
+        DisplayInfo? display = FindDisplay(options.Display);
+        if (display is null)
+        {
+            return new EngineError(ErrorKind.NotFound, "The requested display isn't listed, or no display is.");
+        }
+
+        FakePlatformWindow window = new(this, _owner, new WindowId((uint)_windows.Count + 1), display.Id, options);
+        _windows.Add(window);
+        return new Result<IWindow>(window);
     }
 
     /// <summary>
@@ -456,10 +515,73 @@ public sealed class FakePlatform : IPlatform
         }
 
         _disposed = true;
+        foreach (FakePlatformWindow window in _windows)
+        {
+            window.Dispose();
+        }
+
         if (Directory.Exists(_folder))
         {
             Directory.Delete(_folder, recursive: true);
         }
+    }
+
+    /// <summary>Queues every event or, when they don't all fit, none, for a window's scripted change.</summary>
+    internal void EnqueueAll(ReadOnlySpan<PlatformEvent> events)
+    {
+        Check(nameof(Enqueue));
+        if (PendingEventCapacity - _pending.Count < events.Length)
+        {
+            throw new InvalidOperationException("The platform's event queue can't take the window's events.");
+        }
+
+        foreach (PlatformEvent platformEvent in events)
+        {
+            _pending.Add(platformEvent);
+        }
+    }
+
+    private static void ValidateWindowOptions(WindowOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Title is null)
+        {
+            throw new ArgumentException("WindowOptions.Title must not be null.", nameof(options));
+        }
+
+        FakePlatformWindow.RequireContentSize(options.ContentSize, nameof(options));
+        if ((uint)options.Mode > (uint)WindowMode.ExclusiveFullscreen)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.Mode, "WindowOptions.Mode isn't a WindowMode value.");
+        }
+
+        if (options.Mode == WindowMode.ExclusiveFullscreen)
+        {
+            throw new ArgumentException("WindowOptions.Mode must not be ExclusiveFullscreen: use SetExclusiveFullscreen.", nameof(options));
+        }
+
+        if ((uint)options.Surface > (uint)WindowSurface.Vulkan)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.Surface, "WindowOptions.Surface isn't a WindowSurface value.");
+        }
+
+        if (options.Display is { Value: 0 })
+        {
+            throw new ArgumentException("WindowOptions.Display must not be default(DisplayId): use null for the primary display.", nameof(options));
+        }
+    }
+
+    private DisplayInfo? FindDisplay(DisplayId? requested)
+    {
+        foreach (DisplayInfo info in _displays)
+        {
+            if (requested is { } id ? info.Id == id : info.IsPrimary)
+            {
+                return info;
+            }
+        }
+
+        return requested is null && _displays.Count > 0 ? _displays[0] : null;
     }
 
     private static void Script(ref EngineError? slot, EngineError error, string operation)
