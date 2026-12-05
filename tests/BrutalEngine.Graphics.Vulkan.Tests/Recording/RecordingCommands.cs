@@ -143,6 +143,22 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
         Inner?.CopyImage(commands, info);
     }
 
+    public void PipelineBarrier(VkCommandBuffer commands, VkDependencyInfo* dependency)
+    {
+        // Each count must match its pointer: null exactly when the count is 0.
+        Assert.True((dependency->MemoryBarriers == null) == (dependency->MemoryBarrierCount == 0));
+        Assert.True((dependency->BufferMemoryBarriers == null) == (dependency->BufferMemoryBarrierCount == 0));
+        Assert.True((dependency->ImageMemoryBarriers == null) == (dependency->ImageMemoryBarrierCount == 0));
+        Calls.Add(new BarrierCall(
+            commands,
+            dependency->DependencyFlags,
+            dependency->Next == null,
+            new ReadOnlySpan<VkMemoryBarrier2>(dependency->MemoryBarriers, dependency->MemoryBarrierCount).ToArray(),
+            new ReadOnlySpan<VkBufferMemoryBarrier2>(dependency->BufferMemoryBarriers, dependency->BufferMemoryBarrierCount).ToArray(),
+            new ReadOnlySpan<VkImageMemoryBarrier2>(dependency->ImageMemoryBarriers, dependency->ImageMemoryBarrierCount).ToArray()));
+        Inner?.PipelineBarrier(commands, dependency);
+    }
+
     /// <summary>A buffer region's fields, its chain's emptiness included, in one line a row can compare.</summary>
     public static string Describe(VkBufferCopy2 r) => $"src={r.SrcOffset.Value} dst={r.DstOffset.Value} size={r.Size.Value} next={r.Next == null}";
 
@@ -202,6 +218,9 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
     public sealed record CopyBufferToImageCall(VkCommandBuffer Commands, VkBuffer Source, VkImage Destination, VkImageLayout Layout, string Region);
 
     public sealed record CopyImageToBufferCall(VkCommandBuffer Commands, VkImage Source, VkImageLayout Layout, VkBuffer Destination, string Region);
+
+    /// <summary>A <c>vkCmdPipelineBarrier2</c>: the flags, whether the chain was empty, and copies of its three arrays.</summary>
+    public sealed record BarrierCall(VkCommandBuffer Commands, VkDependencyFlags Flags, bool NullNext, VkMemoryBarrier2[] Memory, VkBufferMemoryBarrier2[] Buffers, VkImageMemoryBarrier2[] Images);
 
     public sealed record CopyImageCall(VkCommandBuffer Commands, VkImage Source, VkImageLayout SourceLayout, VkImage Destination, VkImageLayout DestinationLayout, string Region);
 }

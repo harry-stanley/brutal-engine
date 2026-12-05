@@ -17,8 +17,9 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Recording;
 
 /// <summary>
 /// The frame recorder's loop (docs/design/graphics-vulkan.md section 10, "Barriers and layouts", its "Render passes"
-/// bullet, and section 13, rule 3): kinds it doesn't record stop it with the internal error and nothing after them, an empty plan records nothing, a malformed
-/// stream throws, and neither successes nor failures allocate; and on every suitable real adapter of one shared validated
+/// bullet, and section 13, rule 3): kinds it doesn't record stop it with the internal error and nothing after them,
+/// resolved acquired images must match the plan's, an empty plan records nothing, a malformed stream throws, and neither
+/// successes nor failures allocate; and on every suitable real adapter of one shared validated
 /// instance passes that clear the target and draw the triangles, validation-clean and read back, and 1,000 frames of 100
 /// draws that allocate nothing.
 /// </summary>
@@ -36,7 +37,7 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         CommandKind.SetIndexBuffer, CommandKind.SetViewport, CommandKind.SetScissor, CommandKind.Draw, CommandKind.DrawIndexed,
         CommandKind.BeginComputePass, CommandKind.EndComputePass, CommandKind.PushConstants, CommandKind.Dispatch, CommandKind.PushDebugGroup,
         CommandKind.PopDebugGroup, CommandKind.CopyBufferToBuffer, CommandKind.CopyBufferToTexture, CommandKind.CopyTextureToBuffer,
-        CommandKind.CopyTextureToTexture,
+        CommandKind.CopyTextureToTexture, CommandKind.Barrier,
     ];
 
     /// <summary>Every kind but the ones this recorder records.</summary>
@@ -59,12 +60,36 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         Assert.Equal([typeof(RecordingCommands.Begin), typeof(RecordingCommands.Viewport), typeof(RecordingCommands.Scissor)], native.Calls.Select(c => c.GetType()));
     }
 
-    // The theory's table is what later issues record: barriers and the swapchain clear.
+    // The theory's table is what a later issue records: the swapchain clear.
     [Fact]
     public void UnhandledKinds_AreTheIssuesList()
     {
-        Assert.Equal([CommandKind.Barrier, CommandKind.ClearSwapchainImage], UnhandledKinds.Select(row => row.Data));
+        Assert.Equal([CommandKind.ClearSwapchainImage], UnhandledKinds.Select(row => row.Data));
         Assert.Equal(22, Enum.GetValues<CommandKind>().Length);
+    }
+
+    // The resolved images must match the plan's acquired list one to one; a mismatch throws before anything is recorded
+    // and leaves the readback flag as the last call set it.
+    [Fact]
+    public void Record_AcquiredLengthMismatch_ThrowsBeforeRecording()
+    {
+        FakeObjects objects = new();
+        ulong readback = objects.AddBuffer(0x3402, BackendMemory.HostReadback);
+        using PlanBuilder copy = new();
+        copy.Add(CommandKind.CopyBufferToBuffer, new CopyBufferToBufferCommand { Source = objects.AddBuffer(0x3401), Destination = readback, Size = 4 });
+        RecordingCommands native = new();
+        FrameRecorder recorder = new(native);
+        Assert.True(recorder.Record(_commands, copy.Plan, objects.Context).IsSuccess);
+        native.Calls.Clear();
+        FrameRecorder.AcquiredImage image = new(new VkImage(0x4100), new VkImageView(0x5100), new VkExtent2D(8, 8));
+        byte[] stream = copy.Commands.ToArray();
+
+        ArgumentException none = Assert.Throws<ArgumentException>(() => recorder.Record(_commands, GraphicsInternals.NewFramePlan(0, 0, stream, [new SwapchainImageUse(1, 0)]), objects.Context));
+        ArgumentException extra = Assert.Throws<ArgumentException>(() => recorder.Record(_commands, GraphicsInternals.NewFramePlan(0, 0, stream, []), objects.Context, [image]));
+
+        Assert.Equal(("acquired", "acquired"), (none.ParamName, extra.ParamName));
+        Assert.Empty(native.Calls);
+        Assert.True(recorder.WroteHostReadback);
     }
 
     [Fact]
@@ -346,8 +371,8 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         }
     }
 
-    /// <summary>A seam that does nothing, for the host allocation row.</summary>
-    private sealed class NullCommands : FrameRecorder.INative
+    /// <summary>A seam that does nothing, for the host allocation rows.</summary>
+    internal sealed class NullCommands : FrameRecorder.INative
     {
         public void BeginRendering(VkCommandBuffer commands, VkRenderingInfo* info)
         {
@@ -418,6 +443,10 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         }
 
         public void CopyImage(VkCommandBuffer commands, VkCopyImageInfo2* info)
+        {
+        }
+
+        public void PipelineBarrier(VkCommandBuffer commands, VkDependencyInfo* dependency)
         {
         }
     }
