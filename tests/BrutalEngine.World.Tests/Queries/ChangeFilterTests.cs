@@ -1,3 +1,4 @@
+using System;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.World.Storage;
 using BrutalEngine.World.Tests.Entities;
@@ -156,28 +157,52 @@ public sealed class ChangeFilterTests
         tracking.ThrowIfLeaks();
     }
 
-    [Fact]
-    public void TagFilter_HoldsOnlyOnTheFirstRun()
+    [Theory]
+    [InlineData("Changed")]
+    [InlineData("Added")]
+    public void TagFilter_ThrowsAtBuild(string filter)
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
         using (EcsWorld world = EntityTestSupport.NewWorld(tracking))
         {
+            // A tag has no ticks, so its filter could never hold after the first run. A valid term comes first.
+            QueryBuilder builder = world.Query().Read<Position>();
+            _ = filter == "Changed" ? builder.Changed<Marker>() : builder.Added<Marker>();
+            InvalidOperationException exception = Assert.Throws<InvalidOperationException>(builder.Build);
+            Assert.StartsWith(
+                $"QueryBuilder.Build: {filter}<{typeof(Marker).FullName}>: a tag has no change ticks",
+                exception.Message,
+                StringComparison.Ordinal);
+
+            // The same filters on a data component build.
+            using Query data = (filter == "Changed" ? world.Query().Changed<Position>() : world.Query().Added<Position>()).Build();
+            Assert.False(data.HasRun);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void TagViewChanged_HoldsOnlyOnTheFirstRun()
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        using (EcsWorld world = EntityTestSupport.NewWorld(tracking))
+        {
+            // The chunk view's Changed and Added on a tag (no ticks): true before the query's first run only.
             _ = world.Spawn(new Position(1, 1), new Marker());
-            using Query query = world.Query().Read<Position>().Changed<Marker>().Build();
-            foreach (ChunkView chunk in query)
+            using Query plain = world.Query().Read<Position>().Read<Marker>().Build();
+            foreach (ChunkView chunk in plain)
             {
                 Assert.True(chunk.Changed<Marker>());
                 Assert.True(chunk.Added<Marker>());
             }
 
-            // A tag has no ticks: nothing can stamp it, so after the first run its filter never holds.
             _ = world.Spawn(new Position(2, 2), new Marker());
-            Assert.Empty(EnumerationSupport.YieldedChunks(world, query));
-            using Query plain = world.Query().Read<Position>().Read<Marker>().Build();
             Assert.Single(EnumerationSupport.YieldedChunks(world, plain));
             foreach (ChunkView chunk in plain)
             {
                 Assert.False(chunk.Changed<Marker>());
+                Assert.False(chunk.Added<Marker>());
             }
         }
 

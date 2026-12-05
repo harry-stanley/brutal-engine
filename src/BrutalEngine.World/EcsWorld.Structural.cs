@@ -55,6 +55,8 @@ public sealed partial class EcsWorld
     /// <paramref name="entity"/> is stale: despawned, its slot retired, or its index outside this world's table.
     /// </exception>
     /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="T"/> is <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, which only
+    /// <see cref="SetParent"/> and <see cref="ClearParent"/> change, checked before the entity; or
     /// <paramref name="entity"/> is pending; or it already has <typeparamref name="T"/> (use <c>Set</c> to replace a
     /// value), which the message says, naming the entity and the component; or <typeparamref name="T"/> is new and
     /// can't be registered (a stable-id conflict, or the registry is full); or the target archetype is new and its row
@@ -96,6 +98,7 @@ public sealed partial class EcsWorld
         where T : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Add");
+        ThrowIfHierarchy<T>("EcsWorld.Add");
         EntityRecord record = _entities.Validate(entity);
         Archetype source = _archetypes[record.Archetype];
 
@@ -127,10 +130,13 @@ public sealed partial class EcsWorld
     /// <paramref name="entity"/> is stale: despawned, its slot retired, or its index outside this world's table.
     /// </exception>
     /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="T"/> is <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, which only
+    /// <see cref="SetParent"/> and <see cref="ClearParent"/> change, checked before the entity; or
     /// <paramref name="entity"/> is pending; or <typeparamref name="T"/> is new and can't be registered (a stable-id
     /// conflict, or the registry is full); or the entity lacks <typeparamref name="T"/> and the target archetype is new
-    /// and its row is too wide for a chunk, which the message says, naming the components; or a chunk enumeration of the
-    /// world is live, whether or not the entity has <typeparamref name="T"/>, which is checked first, so nothing changes.
+    /// and its row is too wide for a chunk, which the message says, naming the components; or a chunk enumeration of
+    /// the world is live, whether or not the entity has <typeparamref name="T"/>, which is checked first, so nothing
+    /// changes.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The entity lacks <typeparamref name="T"/> and the allocator can't provide what the move needs: a new chunk for
@@ -162,6 +168,7 @@ public sealed partial class EcsWorld
     {
         ThrowIfStructuralUnusable("EcsWorld.Set");
         _accessGuard.ThrowIfCannotWrite<T>(_components, "EcsWorld.Set");
+        ThrowIfHierarchy<T>("EcsWorld.Set");
         EntityRecord record = _entities.Validate(entity);
         Archetype source = _archetypes[record.Archetype];
         if (_components.TryGetId<T>(out ComponentId present) && source.Signature.Contains(present.Index))
@@ -194,6 +201,8 @@ public sealed partial class EcsWorld
     /// <paramref name="entity"/> is stale: despawned, its slot retired, or its index outside this world's table.
     /// </exception>
     /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="T"/> is <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, which only
+    /// <see cref="SetParent"/> and <see cref="ClearParent"/> change, checked before the entity; or
     /// <paramref name="entity"/> is pending: reserved and not placed yet; or a chunk enumeration of the world is live,
     /// whether or not the entity has <typeparamref name="T"/>, which is checked first, so nothing changes.
     /// </exception>
@@ -227,6 +236,7 @@ public sealed partial class EcsWorld
         where T : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Remove");
+        ThrowIfHierarchy<T>("EcsWorld.Remove");
         EntityRecord record = _entities.Validate(entity);
         return _components.TryGetId<T>(out ComponentId id) && RemoveById(entity, record, id);
     }

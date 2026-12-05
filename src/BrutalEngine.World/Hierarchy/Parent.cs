@@ -1,13 +1,17 @@
 namespace BrutalEngine.World.Hierarchy;
 
 /// <summary>
-/// An entity's parent in the world's hierarchy (docs/design/world.md, section 8). Engine-managed: the world adds and
-/// replaces it in <see cref="EcsWorld.SetParent"/>, together with the parent's <see cref="Children"/>.
+/// An entity's parent in the world's hierarchy (docs/design/world.md, section 8). Engine-managed: the world adds,
+/// replaces and removes it in <see cref="EcsWorld.SetParent"/> and <see cref="EcsWorld.ClearParent"/>, together with
+/// the parent's <see cref="Children"/>.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Read it as any component: <c>EcsWorld.Has</c>, <c>Get</c> and <c>TryGet</c>, and query <c>Read</c>, <c>With</c>,
 /// <c>Without</c>, <c>Changed</c> and <c>Added</c> terms. Its <c>Changed</c> tick moves when the entity is re-parented.
+/// <c>EcsWorld.Add</c>, <c>Set</c>, <c>Remove</c>, <c>Write</c> and the typed <c>Spawn</c>s
+/// throw <see cref="System.InvalidOperationException"/> for it, and so do <c>QueryBuilder.Build</c> for a
+/// <c>Write</c> or <c>OptionalWrite</c> term on it and <c>SystemBuilder.Writes</c> when a system declares it.
 /// </para>
 /// <para>
 /// Immutable and safe to read from any thread. <c>default(Parent)</c> has a <see cref="Value"/> of

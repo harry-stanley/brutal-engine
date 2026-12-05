@@ -97,11 +97,16 @@ public sealed class SystemBuilder
     /// Declares random write access to <typeparamref name="T"/> (<c>EcsWorld.Write</c>, <c>Set</c>), which includes read
     /// access, registering the type as <see cref="ComponentRegistry.Register{T}"/> does.
     /// </summary>
-    /// <typeparam name="T">The component type.</typeparam>
+    /// <typeparam name="T">
+    /// The component type, other than <see cref="Hierarchy.Parent"/> and <see cref="Hierarchy.Children"/>, which only
+    /// <see cref="EcsWorld.SetParent"/> and <see cref="EcsWorld.ClearParent"/> change (declare <see cref="Reads{T}"/>).
+    /// </typeparam>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The system's <see cref="ISystem.Configure"/> has returned or thrown, or registering the type fails as
-    /// <see cref="ComponentRegistry.Register{T}"/> documents.
+    /// The system's <see cref="ISystem.Configure"/> has returned or thrown, which is checked first; or
+    /// <typeparamref name="T"/> is <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, checked before the
+    /// type is registered: the call throws inside <see cref="ISystem.Configure"/>, so <see cref="Schedule.Build"/> throws
+    /// it; or registering the type fails as <see cref="ComponentRegistry.Register{T}"/> documents.
     /// </exception>
     /// <exception cref="ArgumentException">The type can't be registered (<see cref="ComponentRegistry.Register{T}"/>).</exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
@@ -175,6 +180,11 @@ public sealed class SystemBuilder
         where T : unmanaged, IComponent
     {
         ThrowIfUnusable(apiName);
+        if (write)
+        {
+            EcsWorld.ThrowIfHierarchy<T>(apiName);
+        }
+
         int component = _world.Components.Register<T>().Index;
         _access[component] = write || (_access.TryGetValue(component, out bool written) && written);
         return this;
