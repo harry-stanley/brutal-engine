@@ -37,6 +37,7 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
     [
         "GetFormatSupport", "CreateBuffer", "CreateTexture", "GetDefaultView", "CreateTextureView", "CreateSampler",
         "CreateShaderModule", "CreateBindGroupLayout", "CreatePipelineLayout", "CreateGraphicsPipeline", "CreateComputePipeline",
+        "CreateBindGroup",
         "CreateSampler(invalid)", "CreateShaderModule(invalid)", "CreateBindGroupLayout(invalid)", "CreatePipelineLayout(invalid)",
         "CreateGraphicsPipeline(invalid)", "CreateComputePipeline(invalid)",
         "Destroy(Buffer)", "Destroy(Texture)", "Destroy(TextureView)", "Destroy(Sampler)", "Destroy(ShaderModule)",
@@ -149,6 +150,9 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
                 break;
             case "CreateComputePipeline":
                 _ = device.CreateComputePipeline(new ComputePipelineDescription { Layout = new PipelineLayoutHandle(anyHandle), Compute = new(new ShaderModuleHandle(anyHandle), "main") });
+                break;
+            case "CreateBindGroup":
+                _ = device.CreateBindGroup(new BindGroupDescription { Layout = new BindGroupLayoutHandle(anyHandle), Entries = [] });
                 break;
             case "Destroy(Buffer)":
                 device.Destroy(prepared.Buffer);

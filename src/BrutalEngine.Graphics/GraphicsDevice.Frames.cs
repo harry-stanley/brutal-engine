@@ -138,7 +138,7 @@ public sealed partial class GraphicsDevice
     /// or recorded copies wrote, and lists the acquired images. After a successful submission each acquired image is presented, in acquire order;
     /// a suboptimal or out-of-date present marks its swapchain for recreation, a lost surface sticks to its swapchain,
     /// and a device loss returns <see cref="FrameStatus.DeviceLost"/>. Once the frame is closed, on a lost device too,
-    /// the buffer handles of its transient allocations are stale. A failed submission marks the device lost and presents
+    /// the buffer handles of its transient allocations and its frame bind groups are stale. A failed submission marks the device lost and presents
     /// nothing; on a lost device the backend isn't called and the frame completes empty, its writes dropped. A newly
     /// detected loss raises <see cref="DeviceLost"/> once the frame is closed; a handler's exception propagates. Owner
     /// thread. Allocates nothing, except the exception, the growth of the stream or the acquired lists, and a newly
@@ -153,6 +153,7 @@ public sealed partial class GraphicsDevice
         FramePlan plan = IsLostCore ? default : PlanFrame(slotIndex, slot);
         long frame = _frameNumber++;
         _frameOpen = false;
+        _bindGroups.ReleaseFrameGroups(_handles);
         slot.LastSubmittedFrame = frame;
         bool submitted = !IsLostCore && CheckFrameCall(Faults.TryTake(FaultSeam.Operation.Execute, out EngineError fault) ? fault : _backend.Execute(plan), nameof(SubmitFrame));
         EndUploads(slot);
