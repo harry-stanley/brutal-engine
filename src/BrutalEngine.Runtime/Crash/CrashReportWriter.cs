@@ -202,7 +202,7 @@ internal static class CrashReportWriter
         {
             _ = text.Append(Timestamp(record.Timestamp)).Append(' ').Append(LevelToken(record.Level))
                 .Append(" [").Append(record.Category).Append("] ")
-                .Append(Encoding.UTF8.GetString(record.Message.Span)).Append('\n');
+                .Append(Encoding.UTF8.GetString(record.Message.Span).ReplaceLineEndings("\n")).Append('\n');
         }
     }
 

@@ -53,7 +53,7 @@ internal static class ReportFixture
 
         var tail = new MemoryLogSink(16, 4_096);
         Log(tail, LogLevel.Information, "Runtime", Time, "Started.");
-        Log(tail, LogLevel.Warning, "Graphics", Time.AddMilliseconds(1), "Héllo, wörld.");
+        Log(tail, LogLevel.Warning, "Graphics", Time.AddMilliseconds(1), "Héllo,\r\nwörld.");
         Log(tail, LogLevel.Critical, "Game", Time.AddSeconds(2), "Last line.");
 
         return new CrashReportInput
@@ -121,7 +121,7 @@ internal static class ReportFixture
     public const string ExceptionLogTail =
         "== Log tail ==\n" +
         "2026-12-06T01:02:03.456Z INFO [Runtime] Started.\n" +
-        "2026-12-06T01:02:03.457Z WARN [Graphics] Héllo, wörld.\n" +
+        "2026-12-06T01:02:03.457Z WARN [Graphics] Héllo,\nwörld.\n" + // a message's CRLF becomes LF
         "2026-12-06T01:02:05.456Z CRIT [Game] Last line.\n";
 
     public const string ExceptionLogFile =
