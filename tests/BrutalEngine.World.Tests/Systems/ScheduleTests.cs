@@ -135,6 +135,33 @@ public sealed class ScheduleTests
         tracking.ThrowIfLeaks();
     }
 
+    [Fact]
+    public void Build_ConfigureThrows_LeavesItsBuilderCompleted()
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
+        {
+            Schedule schedule = new(world, ScheduleLabel.Update);
+            InvalidCastException failure = new("configure failed");
+            SystemBuilder? stored = null;
+            schedule.Add(
+                new TestSystem(b =>
+                {
+                    stored = b;
+                    throw failure;
+                }),
+                Options("A"));
+
+            Assert.Same(failure, Assert.Throws<InvalidCastException>(schedule.Build));
+            InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => stored!.Reads<Position>());
+
+            Assert.Contains("SystemBuilder.Reads: the system's Configure has returned", exception.Message, StringComparison.Ordinal);
+            Assert.False(world.Components.TryGetId<Position>(out _));
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
     [Theory]
     [MemberData(nameof(Members))]
     public void Member_FromConfigure_Throws(string member)

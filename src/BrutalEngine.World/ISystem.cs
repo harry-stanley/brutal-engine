@@ -12,10 +12,10 @@ namespace BrutalEngine.World;
 public interface ISystem
 {
     /// <summary>
-    /// Declares the system's queries and random access. A schedule calls it once per addition, from the first
-    /// <see cref="Schedule.Build"/> after the system was added.
+    /// Declares the system's queries and random access. A schedule calls it from the first <see cref="Schedule.Build"/>
+    /// after the system was added, and again from the next build only if it threw, with a new builder.
     /// </summary>
-    /// <param name="builder">The system's builder. It can't be used after this method returns.</param>
+    /// <param name="builder">The system's builder. It can't be used after this method returns or throws.</param>
     public void Configure(SystemBuilder builder);
 
     /// <summary>Runs the system once, when its schedule runs.</summary>

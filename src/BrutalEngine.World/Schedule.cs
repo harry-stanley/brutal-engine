@@ -105,8 +105,9 @@ public sealed class Schedule
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <remarks>
-    /// An exception from a system's <see cref="ISystem.Configure"/> propagates unchanged; that system stays unconfigured
-    /// and the next build configures it again, while the systems configured before it stay configured.
+    /// An exception from a system's <see cref="ISystem.Configure"/> propagates unchanged. Its builder is completed and
+    /// discarded, so that system stays unconfigured and the next build configures it again with a new builder, while the
+    /// systems configured before it stay configured.
     /// </remarks>
     public ScheduleReport Build()
     {
@@ -138,9 +139,17 @@ public sealed class Schedule
             {
                 if (entry.System is not null && entry.Access is null)
                 {
+                    // Completed even when Configure throws, so a builder the system kept can't be used afterwards.
                     SystemBuilder builder = new(_world);
-                    entry.System.Configure(builder);
-                    builder.Complete();
+                    try
+                    {
+                        entry.System.Configure(builder);
+                    }
+                    finally
+                    {
+                        builder.Complete();
+                    }
+
                     entry.Access = builder;
                 }
             }
