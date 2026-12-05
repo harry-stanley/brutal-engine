@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/BrutalEngine.Runtime/BrutalEngine.Runtime.csproj" />
+    <!-- FakePlatform for the engine context's tests, and the fake graphics backend for a real device without a GPU. -->
+    <ProjectReference Include="../TestUtilities/TestUtilities.csproj" />
   </ItemGroup>
 
   <!--

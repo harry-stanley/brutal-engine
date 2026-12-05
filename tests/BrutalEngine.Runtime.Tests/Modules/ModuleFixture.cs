@@ -5,31 +5,26 @@ using System.Text;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Runtime.Tests.Context;
 using Xunit;
 
 namespace BrutalEngine.Runtime.Tests.Modules;
 
 /// <summary>
-/// A context over a logger that records every entry, and a journal the probe modules write to. Modules are described with
+/// A context whose logger records every entry, and a journal the probe modules write to. Modules are described with
 /// <see cref="ModuleSpec"/>'s "name:dep1,dep2" entries; a trailing '?' makes a module degradable.
 /// </summary>
 internal sealed class ModuleFixture : IDisposable
 {
-    private readonly Logger _logger;
+    private readonly ContextFixture _services = new();
 
-    public ModuleFixture()
-    {
-        _logger = new Logger(new LoggerOptions { MinimumLevel = LogLevel.Trace, Sinks = [Log] });
-        Context = new EngineContext(_logger);
-    }
-
-    public EngineContext Context { get; }
+    public EngineContext Context => _services.Context;
 
     public ModuleRegistry Registry => Context.Modules;
 
     public List<string> Journal { get; } = [];
 
-    public RecordingLogSink Log { get; } = new();
+    public RecordingLogSink Log => _services.Log;
 
     public static ModuleInfo Info(string entry)
     {
@@ -76,7 +71,7 @@ internal sealed class ModuleFixture : IDisposable
 
     public string JournalText() => string.Join(", ", Journal);
 
-    public void Dispose() => _logger.Dispose();
+    public void Dispose() => _services.Dispose();
 
     /// <summary>Runs an action on a new thread and returns what it threw, or null.</summary>
     public static Exception? RunOnOtherThread(Action action)

@@ -17,7 +17,9 @@ namespace BrutalEngine.Runtime;
 /// <para>
 /// <see cref="DependsOn"/> keeps the list it is given, without copying it, and the registry reads it when it orders the
 /// modules. Equality is the record's: it compares <see cref="Name"/> (ordinal), <see cref="OnStartFailure"/> and
-/// <see cref="DependsOn"/> by reference, so two descriptions with equal but separate lists aren't equal.
+/// <see cref="DependsOn"/> with the list's own <see cref="object.Equals(object)"/>. For arrays and
+/// <see cref="List{T}"/> that is reference equality, so two descriptions with equal but separate lists aren't equal; a
+/// list type that overrides <see cref="object.Equals(object)"/> decides for itself.
 /// </para>
 /// <para>
 /// An immutable record, safe to share between threads as long as the <see cref="DependsOn"/> list isn't changed. Creating
