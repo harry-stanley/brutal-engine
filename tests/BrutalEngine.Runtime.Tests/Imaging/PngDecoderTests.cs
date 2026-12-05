@@ -49,6 +49,7 @@ public sealed class PngDecoderTests
         ["an empty IDAT"] = (() => Rgba16x8([]), "inflates to fewer bytes"),
         ["only the zlib header"] = (() => Rgba16x8([0x78, 0x9C]), "inflates to fewer bytes"),
         ["Adler-32 corrupted"] = (() => Rgba16x8(Flipped(Zlib(), ^1)), "isn't a valid zlib stream"),
+        ["Adler-32 corrupted, read only after the rows are full"] = (() => Stored12x167(adlerXor: 1), "isn't a valid zlib stream"),
         ["zlib header check corrupted"] = (() => Rgba16x8(Flipped(Zlib(), 1)), "isn't a valid zlib stream"),
         ["reserved deflate block type 3"] = (() => Rgba16x8([0x78, 0x01, 0x07, 0x00]), "isn't a valid zlib stream"),
         // FDICT set (0x78 0xBB passes the header check): the BCL reports it with its own IOException, not InvalidDataException.
@@ -135,18 +136,28 @@ public sealed class PngDecoderTests
     }
 
     [Fact]
+    public void Inflate_AdlerPastInputBuffer_Decodes()
+    {
+        (_, byte[] rgba) = DecodeValid(Stored12x167(adlerXor: 0));
+
+        Assert.Equal(new byte[12 * 167 * 4], rgba);
+    }
+
+    [Fact]
     public void Bomb_StopsAtExpectedLength()
     {
-        byte[] bomb = PngBuilder.Bomb(BombCopies);
+        // Its Adler-32 is wrong: a decoder that inflated the whole bomb, even through a small buffer, would report that.
+        byte[] bomb = PngBuilder.Bomb(BombCopies, adlerXor: 1);
         byte[] png = PngBuilder.Image(1, 1, 6, bomb);
         PngContainer container = PngContainer.Read(png).Value;
-        _ = PngDecoder.Decode(PngBuilder.Image(1, 1, 6, PngBuilder.Bomb(1)), PngContainer.Read(PngBuilder.Image(1, 1, 6, PngBuilder.Bomb(1))).Value);
+        _ = Decode(PngBuilder.Image(1, 1, 6, PngBuilder.Bomb(1)));
 
         long before = GC.GetAllocatedBytesForCurrentThread();
         Result<byte[]> result = PngDecoder.Decode(png, container);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
-        // A 1x1 RGBA image needs 5 bytes: the decoder copies the IDAT data and stops one byte past those 5.
+        // A 1x1 RGBA image needs 5 bytes: the decoder copies the IDAT data and stops one byte past those 5, long before
+        // the checksum.
         Assert.InRange(bomb.Length, 4_000_000, 4_400_000);
         Assert.InRange(allocated, 0, bomb.Length + AllocationSlack);
         AssertInvalidData(result, "inflates to more bytes");
@@ -260,6 +271,13 @@ public sealed class PngDecoderTests
     private static byte[] Zlib() => PngBuilder.Zlib(_image);
 
     private static byte[] Rgba16x8(byte[] zlib, params int[] cuts) => PngBuilder.Image(16, 8, 6, zlib, null, cuts);
+
+    /// <summary>
+    /// A 12x167 RGBA image of zeros (167 rows of 49 bytes: 8,183) in one stored block, so its Adler-32 sits at offsets
+    /// 8,190-8,193 of the IDAT data. ZLibStream reads its input 8 KiB at a time on .NET 11 (DeflateStream's buffer), so
+    /// the rows fill before zlib has the whole checksum: only reading on to the stream's end checks it.
+    /// </summary>
+    private static byte[] Stored12x167(uint adlerXor) => PngBuilder.Image(12, 167, 6, PngBuilder.StoredZlib(new byte[167 * 49], adlerXor));
 
     private static byte[] Flipped(byte[] bytes, Index at)
     {

@@ -138,6 +138,32 @@ internal sealed class PngBuilder
     }
 
     /// <summary>
+    /// A hand-built zlib stream (RFC 1950) holding <paramref name="data"/> (at most 65,535 bytes) in one stored deflate
+    /// block: the header 78 01, the block header byte 01 (final, stored), LEN and its complement little-endian, the data,
+    /// then the Adler-32 XOR <paramref name="adlerXor"/>. Its trailer starts at offset <c>7 + data.Length</c>.
+    /// </summary>
+    public static byte[] StoredZlib(ReadOnlySpan<byte> data, uint adlerXor = 0)
+    {
+        byte[] trailer = new byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(trailer, Adler32(data) ^ adlerXor);
+        ushort length = checked((ushort)data.Length);
+        return [0x78, 0x01, 0x01, (byte)length, (byte)(length >> 8), (byte)~length, (byte)(~length >> 8), .. data, .. trailer];
+    }
+
+    /// <summary>Adler-32 as RFC 1950 section 8.2 defines it, one byte at a time.</summary>
+    public static uint Adler32(ReadOnlySpan<byte> data)
+    {
+        (uint a, uint b) = (1, 0);
+        foreach (byte value in data)
+        {
+            a = (a + value) % 65521;
+            b = (b + a) % 65521;
+        }
+
+        return (b << 16) | a;
+    }
+
+    /// <summary>
     /// Filters raw rows of <paramref name="bytesPerPixel"/>-byte pixels the forward way (PNG specification section 9.2):
     /// row <c>y</c> uses <c>filters[y]</c>, and the row above the first is zeros. Returns the rows with their filter bytes.
     /// </summary>
@@ -176,9 +202,10 @@ internal sealed class PngBuilder
     /// <summary>
     /// A hand-built zlib bomb: one dynamic-Huffman deflate block (RFC 1951 section 3.2.7) holding a literal 0, then
     /// <paramref name="copies"/> copies of length 258 at distance 1 (one bit each for the length and the distance code),
-    /// then the end of the block, and the Adler-32 of the <c>1 + 258 x copies</c> zero bytes it inflates to.
+    /// then the end of the block, and the Adler-32 of the <c>1 + 258 x copies</c> zero bytes it inflates to, XOR
+    /// <paramref name="adlerXor"/>.
     /// </summary>
-    public static byte[] Bomb(long copies)
+    public static byte[] Bomb(long copies, uint adlerXor = 0)
     {
         var bits = new BitWriter();
         bits.Value(0b101, 3);                  // BFINAL 1, BTYPE 10 (dynamic Huffman), least significant bit first.
@@ -204,7 +231,7 @@ internal sealed class PngBuilder
         bits.Zeros(2 * copies);
         bits.Code(0b11, 2);
         long length = 1 + (258 * copies);
-        uint adler = ((uint)(length % 65521) << 16) | 1;
+        uint adler = (((uint)(length % 65521) << 16) | 1) ^ adlerXor;
         byte[] trailer = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(trailer, adler);
         return [0x78, 0x01, .. bits.ToArray(), .. trailer];
