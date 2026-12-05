@@ -110,6 +110,23 @@ public sealed class SystemAccessTests
         tracking.ThrowIfLeaks();
     }
 
+    [Fact]
+    public void Set_NonExclusiveWithoutWrites_ExclusivityCheckWins()
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
+        {
+            Entity entity = world.Spawn(new Health(5));
+
+            InvalidOperationException exception = RunExpectingFailure(world, "none", w => w.Set(entity, new Health(9)));
+
+            Assert.Contains("EcsWorld.Set: the running system 'S' isn't exclusive", exception.Message, StringComparison.Ordinal);
+            Assert.Equal(5, world.Get<Health>(entity).Value);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
     [Theory]
     [MemberData(nameof(StructuralMembers))]
     public void NonExclusiveStructural_Throws(string member)

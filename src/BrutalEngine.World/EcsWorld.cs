@@ -46,7 +46,8 @@ namespace BrutalEngine.World;
 /// <see cref="Get{T}"/> and <see cref="TryGet{T}"/> need read access to the component, <see cref="Write{T}"/> and
 /// <see cref="Set{T}"/> need write access, and the structural members (<see cref="Spawn()"/> and its overloads, <see cref="Despawn"/>,
 /// <see cref="Add{T}"/>, <see cref="Set{T}"/>, <see cref="Remove{T}"/>, and any <c>CommandBuffer.Playback</c>) need
-/// an exclusive system. Outside a system's run, sync points included, nothing is restricted.
+/// an exclusive system; <see cref="Set{T}"/> checks exclusivity first, then write access. Outside a system's run, sync
+/// points included, nothing is restricted.
 /// </para>
 /// </remarks>
 public sealed partial class EcsWorld : IDisposable
