@@ -228,7 +228,7 @@ public sealed partial class GraphicsDevice
         state.AcquiredFrame = _frameNumber;
         image = state.Images[acquired.ImageIndex];
         _acquiredUses.Add(new SwapchainImageUse(state.Id, acquired.ImageIndex));
-        _acquiredImages.Add(new AcquiredImage(state, _handles.GetId(BackendObjectKind.Texture, image.Texture.Value, nameof(image))));
+        _acquiredImages.Add(new AcquiredImage(state, _handles.GetId(BackendObjectKind.Texture, image.Texture.Value, nameof(image)), _handles.GetId(BackendObjectKind.TextureView, image.View.Value, nameof(image))));
         return recreated ? AcquireStatus.Recreated : AcquireStatus.Acquired;
     }
 
@@ -464,13 +464,14 @@ public sealed partial class GraphicsDevice
     }
 
     // At submit, before planning: a clear record for each acquired image nothing in the frame wrote (a WriteTexture in the
-    // upload stream, or a recorded copy), then the plan with the acquired list. Allocates nothing once the stream has grown.
+    // upload stream, a recorded copy, or a render pass with its view as an attachment), then the plan with the acquired
+    // list. Allocates nothing once the stream has grown.
     private FramePlan PlanFrame(int slotIndex, FrameSlot slot)
     {
         for (int i = 0; i < _acquiredImages.Count; i++)
         {
-            ulong texture = _acquiredImages[i].Texture;
-            if (!Writes(slot.Uploads.Written, texture) && !Writes(slot.Commands.Written, texture))
+            (ulong texture, ulong view) = (_acquiredImages[i].Texture, _acquiredImages[i].View);
+            if (!Writes(slot.Uploads.Written, texture, view) && !Writes(slot.Commands.Written, texture, view))
             {
                 slot.Commands.Append(CommandKind.ClearSwapchainImage, new ClearSwapchainImageCommand { AcquiredIndex = i });
             }
@@ -480,9 +481,10 @@ public sealed partial class GraphicsDevice
         return new FramePlan(plan.FrameSlot, plan.FrameNumber, plan.Commands, CollectionsMarshal.AsSpan(_acquiredUses));
     }
 
-    // Whether a stream holds a record that writes a texture: today a copy whose destination it is. The upload stream holds
-    // only copies from staging (WriteBuffer, WriteTexture), so the same scan reads both streams.
-    private static bool Writes(ReadOnlySpan<byte> stream, ulong texture)
+    // Whether a stream holds a record that writes a texture: a copy whose destination it is, or a render pass with its view
+    // (a swapchain image's only view) as an attachment. The upload stream holds only copies from staging (WriteBuffer,
+    // WriteTexture), so the same scan reads both streams.
+    private static bool Writes(ReadOnlySpan<byte> stream, ulong texture, ulong view)
     {
         var reader = new CommandReader(stream);
         while (reader.MoveNext())
@@ -491,9 +493,23 @@ public sealed partial class GraphicsDevice
             {
                 CommandKind.CopyBufferToTexture => reader.Payload<CopyBufferTextureCommand>().Texture == texture,
                 CommandKind.CopyTextureToTexture => reader.Payload<CopyTextureToTextureCommand>().Destination == texture,
+                CommandKind.BeginRenderPass => Targets(reader.Trailing<AttachmentCommand>(), view),
                 _ => false,
             };
             if (written)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool Targets(ReadOnlySpan<AttachmentCommand> attachments, ulong view)
+    {
+        foreach (AttachmentCommand attachment in attachments)
+        {
+            if (attachment.View == view)
             {
                 return true;
             }
@@ -628,8 +644,8 @@ public sealed partial class GraphicsDevice
         public long AcquiredFrame { get; set; } = -1;
     }
 
-    /// <summary>An image acquired in the open frame: its swapchain, and its texture's backend id for the clear scan.</summary>
-    private readonly record struct AcquiredImage(SwapchainState State, ulong Texture);
+    /// <summary>An image acquired in the open frame: its swapchain, and its texture's and view's backend ids for the clear scan.</summary>
+    private readonly record struct AcquiredImage(SwapchainState State, ulong Texture, ulong View);
 
     /// <summary>A destroyed swapchain still in a deletion queue, retired once <paramref name="Frame"/> has completed.</summary>
     private readonly record struct RetiringSwapchain(IWindow Window, long Frame);

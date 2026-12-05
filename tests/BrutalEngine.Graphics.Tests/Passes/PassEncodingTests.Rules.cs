@@ -1,0 +1,137 @@
+using System;
+using System.Collections.Generic;
+using BrutalEngine.Core;
+using Xunit;
+
+namespace BrutalEngine.Graphics.Tests.Passes;
+
+/// <content>
+/// The encoding rules and argument checks, table-tested: each row records a valid frame, then the same frame with one
+/// offending call added, which must throw at that call, and both frames' command streams must be byte-identical.
+/// </content>
+public sealed partial class PassEncodingTests
+{
+    // Each row: the exception's type, a fragment of its message, the parameter it names (or null), and the calls before,
+    // the offending call, and the calls after it that close the frame.
+    private static readonly Dictionary<string, Row> _rows = new()
+    {
+        // One pass at a time, and End before the next pass, a copy or SubmitFrame.
+        ["BeginRenderPass_WhileRenderPassOpen"] = Rule("pass 0 is open", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.End()),
+        ["Copy_WhilePassOpen"] = Rule("pass 0 is open", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Commands.CopyBufferToBuffer(new BufferCopy { Source = f.Kit.Copies, Destination = f.Kit.Copies, DestinationOffset = 128, Size = 64 }), f => f.Render.End()),
+        ["SubmitFrame_WhilePassOpen"] = Rule("pass 1 is open", f => { f.Commands.BeginRenderPass(f.Kit.Pass()).End(); f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Device.SubmitFrame(f.Commands), f => f.Render.End()),
+        ["EndedEncoder_Used"] = Rule("pass 0 has ended", f => { f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); f.Render.End(); f.Other = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Render.End(), f => f.Other.End()),
+        ["EndedEncoder_EndedAgain"] = Rule("pass 0 has ended", f => { f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); f.Render.End(); }, f => f.Render.End(), f => { }),
+
+        // Argument checks.
+        ["BeginRenderPass_TooManyColors"] = Misuse<ArgumentOutOfRangeException>("description", "9 color attachments", f => { }, f => f.Commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = new ColorAttachment[9] }), f => { }),
+        ["BeginRenderPass_NoAttachment"] = Misuse<ArgumentException>("description", "at least one", f => { }, f => f.Commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = [] }), f => { }),
+        ["BeginRenderPass_NullView"] = Misuse<ArgumentException>("description", "handle is null", f => { }, f => f.Commands.BeginRenderPass(Colors(f, f.Kit.ColorView, default)), f => { }),
+        ["BeginRenderPass_StaleView"] = Misuse<StaleHandleException>(null, "", f => f.View = Doomed(f), f => f.Commands.BeginRenderPass(Colors(f, f.Kit.ColorView, f.View)), f => { }),
+        ["BeginRenderPass_ColorLacksUsage"] = Misuse<ArgumentException>("description", "color attachment 1 is a view of texture 'sampled'", f => { }, f => f.Commands.BeginRenderPass(Colors(f, f.Kit.ColorView, f.Kit.SampledView)), f => { }),
+        ["BeginRenderPass_DepthLacksUsage"] = Misuse<ArgumentException>("description", "the depth attachment is a view of texture 'color'", f => { }, f => f.Commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = [], Depth = new DepthAttachment(f.Kit.ColorView, LoadOp.Clear, StoreOp.Store) }), f => { }),
+        ["BeginRenderPass_SampleCountsDiffer"] = Misuse<ArgumentException>("description", "color attachment 1 has 4 sample(s)", f => f.View = f.Device.GetDefaultView(f.Kit.Texture(TextureFormat.Rgba8Unorm, TextureUsage.ColorTarget, "msaa", 4)), f => f.Commands.BeginRenderPass(Colors(f, f.Kit.ColorView, f.View)), f => { }),
+        ["BeginRenderPass_LoadBelow"] = Misuse<ArgumentOutOfRangeException>("description", "load or store", f => { }, f => f.Commands.BeginRenderPass(Ops(f, (LoadOp)(-1), StoreOp.Store)), f => { }),
+        ["BeginRenderPass_LoadAbove"] = Misuse<ArgumentOutOfRangeException>("description", "load or store", f => { }, f => f.Commands.BeginRenderPass(Ops(f, (LoadOp)3, StoreOp.Store)), f => { }),
+        ["BeginRenderPass_StoreBelow"] = Misuse<ArgumentOutOfRangeException>("description", "load or store", f => { }, f => f.Commands.BeginRenderPass(Ops(f, LoadOp.Load, (StoreOp)(-1))), f => { }),
+        ["BeginRenderPass_StoreAbove"] = Misuse<ArgumentOutOfRangeException>("description", "load or store", f => { }, f => f.Commands.BeginRenderPass(Ops(f, LoadOp.Load, (StoreOp)2)), f => { }),
+        ["BeginRenderPass_DepthOpsAbove"] = Misuse<ArgumentOutOfRangeException>("description", "the depth attachment's load or store", f => { }, f => f.Commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = [], Depth = new DepthAttachment(f.Kit.DepthView, (LoadOp)3, StoreOp.Store) }), f => { }),
+        ["BeginRenderPass_DepthClearBelow"] = Misuse<ArgumentOutOfRangeException>("description", "clear depth -0.01", f => { }, f => f.Commands.BeginRenderPass(Depth(f, -0.01f)), f => { }),
+        ["BeginRenderPass_DepthClearAbove"] = Misuse<ArgumentOutOfRangeException>("description", "clear depth 1.01", f => { }, f => f.Commands.BeginRenderPass(Depth(f, 1.01f)), f => { }),
+        ["BeginRenderPass_DepthClearNaN"] = Misuse<ArgumentOutOfRangeException>("description", "clear depth NaN", f => { }, f => f.Commands.BeginRenderPass(Depth(f, float.NaN)), f => { }),
+        ["BeginRenderPass_StaleLabel"] = Misuse<StaleHandleException>(null, "", f => { }, f => f.Commands.BeginRenderPass(f.Kit.Pass() with { Label = new DebugLabel(new Handle(40, 1)) }), f => { }),
+    };
+
+    public static TheoryData<string> Rules() => [.. _rows.Keys];
+
+    [Theory]
+    [MemberData(nameof(Rules))]
+    public void Rules_Table(string name)
+    {
+        Row row = _rows[name];
+        GraphicsDevice device = _fixture.Create();
+        var kit = new PassKit(device);
+
+        // The valid frame, then the same calls with the offending one in the middle.
+        byte[] valid = RecordFrame(new Frame(device, kit), row, offend: false);
+        var frame = new Frame(device, kit);
+        byte[] refused = RecordFrame(frame, row, offend: true);
+
+        Assert.NotNull(frame.Thrown);
+        Assert.IsType(row.Expected, frame.Thrown);
+        Assert.Contains(row.Fragment, frame.Thrown.Message, StringComparison.Ordinal);
+        if (row.ParamName is not null)
+        {
+            Assert.Equal(row.ParamName, ((ArgumentException)frame.Thrown).ParamName);
+        }
+
+        Assert.Equal(valid, refused);
+    }
+
+    private static Row Rule(string fragment, Action<Frame> before, Action<Frame> offend, Action<Frame> after, int[]? groups = null) =>
+        new(typeof(InvalidOperationException), null, fragment, before, offend, after, groups);
+
+    private static Row Misuse<TException>(string? paramName, string fragment, Action<Frame> before, Action<Frame> offend, Action<Frame> after)
+        where TException : Exception => new(typeof(TException), paramName, fragment, before, offend, after, null);
+
+    private static RenderPassDescription Colors(Frame frame, TextureViewHandle first, TextureViewHandle second) =>
+        new() { ColorAttachments = new ColorAttachment[] { new(first, LoadOp.Clear, StoreOp.Store), new(second, LoadOp.Clear, StoreOp.Store) }, Label = frame.Kit.Label };
+
+    private static RenderPassDescription Ops(Frame frame, LoadOp load, StoreOp store) =>
+        new() { ColorAttachments = new ColorAttachment[] { new(frame.Kit.ColorView, LoadOp.Clear, StoreOp.Store), new(frame.Kit.ColorView, load, store) } };
+
+    private static RenderPassDescription Depth(Frame frame, float clear) =>
+        new() { ColorAttachments = new ColorAttachment[] { new(frame.Kit.ColorView, LoadOp.Clear, StoreOp.Store) }, Depth = new DepthAttachment(frame.Kit.DepthView, LoadOp.Clear, StoreOp.Store, clear) };
+
+    private static TextureViewHandle Doomed(Frame frame)
+    {
+        TextureHandle texture = frame.Kit.Texture(TextureFormat.Rgba8Unorm, TextureUsage.ColorTarget, "doomed");
+        TextureViewHandle view = frame.Device.GetDefaultView(texture);
+        frame.Device.Destroy(texture);
+        return view;
+    }
+
+    // Records one frame: the row's calls before, the offending call when asked (catching what it throws), the calls after.
+    private byte[] RecordFrame(Frame frame, Row row, bool offend)
+    {
+        frame.Groups = row.Groups ?? [0, 1];
+        _ = frame.Device.BeginFrame(out CommandList commands);
+        frame.Commands = commands;
+        row.Before(frame);
+        if (offend)
+        {
+            frame.Thrown = Record.Exception(() => row.Offend(frame));
+        }
+
+        row.After(frame);
+        Assert.Equal(FrameStatus.Ready, frame.Device.SubmitFrame(commands));
+        return _fixture.BackendDevice.Plans[^1].Commands.ToArray();
+    }
+
+    private sealed record Row(Type Expected, string? ParamName, string Fragment, Action<Frame> Before, Action<Frame> Offend, Action<Frame> After, int[]? Groups);
+
+    /// <summary>One recorded frame's list, encoders and objects, which a row's calls share.</summary>
+    private sealed class Frame(GraphicsDevice device, PassKit kit)
+    {
+        public GraphicsDevice Device { get; } = device;
+
+        public PassKit Kit { get; } = kit;
+
+        public CommandList Commands { get; set; }
+
+        public RenderPassEncoder Render { get; set; }
+
+        public RenderPassEncoder Other { get; set; }
+
+        public GraphicsPipelineHandle Graphics { get; set; }
+
+        public BindGroupHandle Group { get; set; }
+
+        public TextureViewHandle View { get; set; }
+
+        public BufferHandle Buffer { get; set; }
+
+        public int[] Groups { get; set; } = [0, 1];
+
+        public Exception? Thrown { get; set; }
+    }
+}

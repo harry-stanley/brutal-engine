@@ -14,7 +14,7 @@ namespace BrutalEngine.Graphics;
 /// <remarks>
 /// <para>
 /// Part of a <see cref="RenderPassDescription"/> (docs/design/graphics.md section 9). The type itself accepts any values;
-/// <c>CommandList.BeginRenderPass</c> checks them.
+/// <see cref="CommandList.BeginRenderPass"/> checks them.
 /// </para>
 /// <para>
 /// A plain immutable value: safe to copy and to use from any thread. Equality compares every field (floating-point

@@ -1,0 +1,57 @@
+using System;
+using BrutalEngine.Core;
+using BrutalEngine.Graphics.Recording;
+
+namespace BrutalEngine.Graphics;
+
+/// <content>Pass encoding state (docs/design/graphics.md section 9).</content>
+public sealed partial class GraphicsDevice
+{
+    // The open frame's passes and debug groups; made with the device.
+    private readonly EncodingState _passes = new();
+
+    /// <summary>
+    /// The pass state of the open frame for a pass or debug-group call, after the owner-thread and disposal guards and a
+    /// check that the caller belongs to the open frame.
+    /// </summary>
+    /// <param name="frameNumber">The frame the caller (a command list or a pass encoder) belongs to.</param>
+    /// <param name="api">The calling member, for the exceptions.</param>
+    /// <param name="stream">The frame's command stream; <see langword="null"/> on a lost device, where nothing is recorded.</param>
+    /// <returns>The state, tied to this device.</returns>
+    /// <exception cref="InvalidOperationException">No frame is open, or the caller belongs to another frame.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    internal EncodingState PassState(long frameNumber, string api, out CommandWriter? stream)
+    {
+        ThrowIfUnusable(api);
+        if (!_frameOpen || frameNumber != _frameNumber)
+        {
+            throw new InvalidOperationException(
+                $"{api}: the caller belongs to frame {frameNumber}, which isn't the open frame (open frame: {(_frameOpen ? _frameNumber : -1)}). Use the command list the last BeginFrame returned, and its encoders.");
+        }
+
+        stream = IsLostCore ? null : _slots[CurrentSlot()].Commands;
+        return _passes.Bind(this, _handles);
+    }
+
+    /// <summary>Begins a pass of the open frame: <see cref="CommandList.BeginRenderPass"/>'s device side.</summary>
+    /// <param name="commands">The open frame's list.</param>
+    /// <param name="description">The pass.</param>
+    /// <returns>The pass's encoder.</returns>
+    internal RenderPassEncoder BeginRenderPass(CommandList commands, in RenderPassDescription description)
+    {
+        EncodingState state = PassState(commands.FrameNumber, nameof(CommandList) + "." + nameof(CommandList.BeginRenderPass), out CommandWriter? stream);
+        return new RenderPassEncoder(this, commands.FrameNumber, state.BeginRenderPass(description, stream));
+    }
+
+    /// <summary>Throws unless a label is the null label or one this device interned.</summary>
+    /// <param name="label">The label.</param>
+    /// <exception cref="StaleHandleException"><paramref name="label"/> isn't null and isn't a label of this device.</exception>
+    internal void ThrowIfLabelInvalid(DebugLabel label)
+    {
+        if (!label.IsNull && !_labels.IsValid(label.Value))
+        {
+            throw new StaleHandleException(label.Value);
+        }
+    }
+}

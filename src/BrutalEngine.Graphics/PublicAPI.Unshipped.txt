@@ -608,6 +608,7 @@ BrutalEngine.Graphics.ColorWriteMask.Red = 1 -> BrutalEngine.Graphics.ColorWrite
 BrutalEngine.Graphics.CommandList
 BrutalEngine.Graphics.CommandList.AcquireSwapchainImage(BrutalEngine.Graphics.SwapchainHandle swapchain, out BrutalEngine.Graphics.SwapchainImage image) -> BrutalEngine.Graphics.AcquireStatus
 BrutalEngine.Graphics.CommandList.AllocateTransient(long byteCount, BrutalEngine.Graphics.TransientUsage usage, out BrutalEngine.Graphics.TransientAllocation allocation) -> BrutalEngine.Core.Result
+BrutalEngine.Graphics.CommandList.BeginRenderPass(in BrutalEngine.Graphics.RenderPassDescription description) -> BrutalEngine.Graphics.RenderPassEncoder
 BrutalEngine.Graphics.CommandList.CommandList() -> void
 BrutalEngine.Graphics.CommandList.CopyBufferToBuffer(in BrutalEngine.Graphics.BufferCopy copy) -> void
 BrutalEngine.Graphics.CommandList.CopyBufferToTexture(in BrutalEngine.Graphics.TextureBufferCopy copy) -> void
@@ -960,6 +961,9 @@ BrutalEngine.Graphics.RenderPassDescription.Depth.init -> void
 BrutalEngine.Graphics.RenderPassDescription.Label.get -> BrutalEngine.Graphics.DebugLabel
 BrutalEngine.Graphics.RenderPassDescription.Label.init -> void
 BrutalEngine.Graphics.RenderPassDescription.RenderPassDescription() -> void
+BrutalEngine.Graphics.RenderPassEncoder
+BrutalEngine.Graphics.RenderPassEncoder.End() -> void
+BrutalEngine.Graphics.RenderPassEncoder.RenderPassEncoder() -> void
 BrutalEngine.Graphics.SampleCounts
 BrutalEngine.Graphics.SampleCounts.None = 0 -> BrutalEngine.Graphics.SampleCounts
 BrutalEngine.Graphics.SampleCounts.X1 = 1 -> BrutalEngine.Graphics.SampleCounts

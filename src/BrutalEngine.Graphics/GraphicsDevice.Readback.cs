@@ -182,12 +182,13 @@ public sealed partial class GraphicsDevice
         Region = copy.Region,
     };
 
-    // The open frame's command stream a copy records into, once the list is that frame's; null on a lost device, where
-    // a copy is still checked but records nothing (section 12).
+    // The open frame's command stream a copy records into, once the list is that frame's and no pass is open; null on a
+    // lost device, where a copy is still checked but records nothing (section 12).
     private CommandWriter? CopyStream(CommandList commands, string api)
     {
         ThrowIfUnusable(api);
         ThrowIfNotOpenFrame(commands, api);
+        _passes.ThrowIfPassOpen(api);
         return IsLostCore ? null : _slots[CurrentSlot()].Commands;
     }
 }

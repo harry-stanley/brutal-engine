@@ -6,7 +6,7 @@ namespace BrutalEngine.Graphics;
 /// <remarks>
 /// <para>
 /// Passes map to dynamic rendering: there are no render pass or framebuffer objects, so a pass is described each frame
-/// by the attachments it renders to. <c>CommandList.BeginRenderPass</c> checks the description and copies what it
+/// by the attachments it renders to. <see cref="CommandList.BeginRenderPass"/> checks the description and copies what it
 /// needs; it keeps no reference to it.
 /// </para>
 /// <para>
