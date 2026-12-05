@@ -245,8 +245,8 @@ public sealed class EngineContext
     public void RequestExit() => _exitRequested = true;
 
     /// <summary>
-    /// Marks the current frame as doing load-time work, so the frame-time measurement leaves it out. The host clears the
-    /// mark once per frame.
+    /// Marks the current frame as doing load-time work (creating GPU objects, loading), so the host leaves its managed
+    /// allocations out of the steady-state allocation measurement. The host clears the mark once per frame.
     /// </summary>
     /// <exception cref="WrongThreadException">Called off the main thread.</exception>
     public void MarkFrameNonSteady()
