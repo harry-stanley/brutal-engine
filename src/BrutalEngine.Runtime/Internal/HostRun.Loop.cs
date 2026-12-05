@@ -29,7 +29,8 @@ internal sealed partial class HostRun
                 context.RequestExit();
             }
 
-            FrameTiming timing = frameClock.Advance(clock.GetTimestamp());
+            long frameTimestamp = clock.GetTimestamp();
+            FrameTiming timing = frameClock.Advance(frameTimestamp);
             for (int step = 0; step < timing.Steps; step++)
             {
                 world.RunSchedule(ScheduleLabel.FixedUpdate, frameClock.FixedDelta);
@@ -38,9 +39,13 @@ internal sealed partial class HostRun
             world.RunSchedule(ScheduleLabel.Update, timing.Delta);
             world.RunSchedule(ScheduleLabel.PostUpdate, timing.Delta);
 
-            // Sleep until the next fixed step is due, or an event arrives: the remaining fraction of a step, rounded up
-            // so the next frame doesn't wake just short of it.
-            _ = platform.WaitForEvents(TimeSpan.FromTicks((long)Math.Ceiling((1.0 - timing.Alpha) * frameClock.FixedDelta.Ticks)));
+            // Sleep until the next fixed step is due, or an event arrives: the fraction of a step that remained at the
+            // frame's timestamp, rounded up so the next frame doesn't wake just short of it, less the time the frame has
+            // spent since. A frame that took longer than that waits zero, which only checks for events: never negative,
+            // so never an infinite wait.
+            long remaining = (long)Math.Ceiling((1.0 - timing.Alpha) * frameClock.FixedDelta.Ticks);
+            long wait = Math.Max(0, remaining - clock.GetElapsedTime(frameTimestamp).Ticks);
+            _ = platform.WaitForEvents(TimeSpan.FromTicks(wait));
             _framesRun++;
         }
     }

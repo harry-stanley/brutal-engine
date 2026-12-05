@@ -115,6 +115,23 @@ public sealed class NoSurfaceLoopTests
         Assert.Equal((3 * 250_000) + 83_334 + 83_333 + 83_334, clock!.GetTimestamp() - start);
     }
 
+    [Theory]
+    [InlineData(40_000, 126_667)]
+    [InlineData(166_666, 1)]
+    [InlineData(166_667, 0)] // exactly the step that remained
+    [InlineData(400_000, 0)] // longer than the step that remained: a zero wait only checks for events
+    public void Pacing_SubtractsTheFramesWork(long workTicks, long waitTicks)
+    {
+        // Frame 1's 500,000 ticks give exactly 3 steps, so a whole step (166,667 ticks) remained at its timestamp. Its
+        // Update takes workTicks of the platform's clock, and the wait is shorter by exactly that, down to zero.
+        (List<string> frames, _, _) = Run(
+            TimeSpan.FromMilliseconds(50),
+            frameLimit: 1,
+            onUpdate: context => Advance(context, TimeSpan.FromTicks(workTicks)));
+
+        Assert.Equal(["pump", "F 166667", "F 166667", "F 166667", "U 500000", "P 500000", $"wait {waitTicks}"], frames);
+    }
+
     [Fact]
     public void Exception_FromASystem_PropagatesAndOnlyLoggingStops()
     {

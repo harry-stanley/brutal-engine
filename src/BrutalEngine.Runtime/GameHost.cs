@@ -25,7 +25,9 @@ namespace BrutalEngine.Runtime;
 /// simulated. Each frame pumps the platform's events, advances <see cref="EngineContext.FrameClock"/> to the platform
 /// clock's time, runs the world's <c>FixedUpdate</c> schedule once per fixed step with the fixed delta, then
 /// <c>Update</c> and <c>PostUpdate</c> once with the frame's delta, and then waits for events
-/// (<see cref="IPlatform.WaitForEvents"/>) until the next fixed step is due. A pumped
+/// (<see cref="IPlatform.WaitForEvents"/>) until the next fixed step is due: the rest of the step that remained at the
+/// frame's timestamp, less the time the frame took since. A frame that took longer waits zero, which only checks for
+/// events; the loop never sleeps on the wall clock. A pumped
 /// <see cref="PlatformEventKind.QuitRequested"/> or <see cref="EngineContext.RequestExit"/> ends the run after the
 /// current frame, and so does reaching <see cref="EngineOptions.FrameLimit"/> frames, counted in
 /// <see cref="HostRunResult.FramesRun"/>.
