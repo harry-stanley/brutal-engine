@@ -207,6 +207,86 @@ public sealed class PassTimingTests : IDisposable
     }
 
     [Fact]
+    public void LargeAndWrappedTicks_ConvertExactly()
+    {
+        // Pass 0 starts at 2^60, where doubles are 256 apart; pass 1 starts just before the 64-bit counter wraps.
+        _fixture.Script.TimestampTicks = static (_, index) => index switch
+        {
+            0 => 1UL << 60,
+            1 => (1UL << 60) + 1001,
+            2 => ulong.MaxValue - 499,
+            _ => 500,
+        };
+        GraphicsDevice device = Create();
+        var kit = new PassKit(device);
+        _ = device.BeginFrame(out CommandList commands);
+        commands.BeginComputePass(kit.Label).End();
+        commands.BeginComputePass(kit.Inner).End();
+        _ = device.SubmitFrame(commands);
+        Assert.True(device.WaitIdle().IsSuccess);
+        var timings = new PassTiming[2];
+
+        Assert.True(device.TryGetPassTimings(0, timings, out int written));
+
+        Assert.Equal(2, written);
+        Assert.Equal(1001 * Period / 1e6, timings[0].Milliseconds);
+        Assert.Equal(1000 * Period / 1e6, timings[1].Milliseconds);
+    }
+
+    [Fact]
+    public void ReusedSlot_ReadsOnlyItsOwnFrame()
+    {
+        GraphicsDevice device = Create();
+        var kit = new PassKit(device);
+
+        // Frame 0 has two labelled passes in slot 0; frame 2 comes back to slot 0 with one.
+        _ = device.BeginFrame(out CommandList commands);
+        commands.BeginComputePass(kit.Label).End();
+        commands.BeginComputePass(kit.Label).End();
+        _ = device.SubmitFrame(commands);
+        _ = device.BeginFrame(out commands);
+        _ = device.SubmitFrame(commands);
+        _ = device.BeginFrame(out commands);
+        commands.BeginComputePass(kit.Inner).End();
+        _ = device.SubmitFrame(commands);
+        Assert.Equal([(0, 1)], Queries());
+        Assert.True(device.WaitIdle().IsSuccess);
+        var timings = new PassTiming[3];
+
+        Assert.True(device.TryGetPassTimings(2, timings, out int written));
+
+        // Queries 0 and 1 of frame 2: 1001 ticks.
+        Assert.Equal(1, written);
+        Assert.Equal(new PassTiming(0, kit.Inner, 1001 * Period / 1e6), timings[0]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NegativeFrame_ThrowsBeforeLostAndFeatureChecks(bool lost)
+    {
+        GraphicsDevice device;
+        if (lost)
+        {
+            device = Create();
+            _fixture.Script.FailNext(FakeBackendOperation.Execute, new EngineError(ErrorKind.Unavailable, "lost"));
+            _ = device.BeginFrame(out CommandList commands);
+            _ = device.SubmitFrame(commands);
+            Assert.True(device.IsLost);
+        }
+        else
+        {
+            _fixture.Script.Capabilities = FakeBackendScript.DefaultCapabilities;
+            device = _fixture.Create();
+        }
+
+        ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(() => device.TryGetPassTimings(-1, new PassTiming[1], out _));
+
+        Assert.Equal("frameNumber", thrown.ParamName);
+        Assert.Equal(0, Reads());
+    }
+
+    [Fact]
     public void NegativeFrame_Throws()
     {
         GraphicsDevice device = Create();
