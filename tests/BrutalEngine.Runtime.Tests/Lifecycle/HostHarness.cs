@@ -35,7 +35,7 @@ internal sealed class HostHarness : IDisposable
 
     public static EngineError Error(string what) => new(ErrorKind.Unavailable, what + " failed", 42);
 
-    // Options for a run on this harness's platform, changed further by configure.
+    // Options for a run of one frame on this harness's platform, changed further by configure.
     public EngineOptions Options(Func<EngineOptions, EngineOptions>? configure = null)
     {
         EngineOptions options = new()
@@ -43,6 +43,7 @@ internal sealed class HostHarness : IDisposable
             Organization = "BrutalEngine",
             Application = "LifecycleTests",
             Headless = HeadlessMode.NoSurface,
+            FrameLimit = 1,
             Backends = new HostBackends { CreatePlatform = CreatePlatform },
         };
         return configure is null ? options : configure(options);
@@ -55,9 +56,10 @@ internal sealed class HostHarness : IDisposable
 
     public string LoggerState() => Logger is null ? "none" : IsDisposed(Logger.Flush);
 
-    public List<(LogLevel Level, string Category, string Message)> LogTail()
+    // The memory log tail's entries: the context's, or the given sink's (a run that failed before the context existed).
+    public List<(LogLevel Level, string Category, string Message)> LogTail(MemoryLogSink? sink = null)
     {
-        MemoryLogSink tail = Context!.LogTail;
+        MemoryLogSink tail = sink ?? Context!.LogTail;
         var records = new MemoryLogRecord[tail.CapacityEntries];
         int count = tail.CopyTo(records, new byte[tail.CapacityBytes]);
         List<(LogLevel, string, string)> entries = [];

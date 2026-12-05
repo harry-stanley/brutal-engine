@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Platform.Vfs;
+using BrutalEngine.Runtime.Internal;
 using BrutalEngine.World;
 using Xunit;
 
@@ -14,6 +17,7 @@ public sealed class LifecycleTests
 {
     private const string Created = "create platform BrutalEngine/LifecycleTests NoSurface, logger alive";
     private const string Disposed = "dispose platform, world disposed, logger alive";
+    private const string Wait = "wait 166667"; // a whole fixed step at the default 60 per second
 
     [Fact]
     public void StepOrder_RecordedByProbes()
@@ -25,11 +29,12 @@ public sealed class LifecycleTests
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.Null(result.Failure);
+        Assert.Equal(1, result.FramesRun);
         Assert.Equal(Path.GetFullPath("user"), harness.PlatformOptions!.UserDataDirectory);
         Assert.Equal(
             [
                 Created, "user data", "configure modules", "start a, world alive", "start b, world alive", "initialize Starting",
-                "shutdown ShuttingDown, world alive", "stop b, world alive", "stop a, world alive", Disposed,
+                "pump", Wait, "shutdown ShuttingDown, world alive", "stop b, world alive", "stop a, world alive", Disposed,
             ],
             harness.Journal);
         Assert.Equal("disposed", harness.LoggerState());
@@ -55,7 +60,7 @@ public sealed class LifecycleTests
 
         int initialize = harness.Journal.IndexOf("initialize Starting");
         Assert.Equal(
-            ["initialize Starting", "build FixedUpdate", "build Update", "build PostUpdate", "shutdown ShuttingDown, world alive"],
+            ["initialize Starting", "build FixedUpdate", "build Update", "build PostUpdate", "pump"],
             harness.Journal[initialize..(initialize + 5)]);
     }
 
@@ -120,6 +125,21 @@ public sealed class LifecycleTests
             Assert.Equal((LogLevel.Critical, "Runtime"), (level, category));
             Assert.Contains($"{failing} step", message, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void PlatformFailure_IsLoggedAtCritical()
+    {
+        using HostHarness harness = new() { PlatformFailure = HostHarness.Error("Platform") };
+        EngineOptions options = harness.Options();
+        HostRun run = new(new ProbeGame(harness), options, options.Backends.CreatePlatform!);
+
+        _ = run.Run();
+
+        // No context exists after a platform failure, so the memory tail is read from the run itself.
+        Assert.Contains(
+            harness.LogTail(LogTailOf(run)),
+            entry => entry is (LogLevel.Critical, "Runtime", string message) && message.Contains("Platform step", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -268,7 +288,7 @@ public sealed class LifecycleTests
         HostRunResult result = GameHost.Execute<DefaultGame>(harness.Options());
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
-        Assert.Equal([Created, "user data", "dispose platform, world none, logger alive"], harness.Journal);
+        Assert.Equal([Created, "user data", "pump", Wait, "dispose platform, world none, logger alive"], harness.Journal);
     }
 
     [Fact]
@@ -295,6 +315,11 @@ public sealed class LifecycleTests
         Assert.Equal(("alive", "disposed"), (harness.WorldState(), harness.LoggerState()));
         harness.Context!.World.Dispose();
     }
+
+    // The run's memory log sink. Bound by name when the test runs: renaming the field fails this with
+    // MissingFieldException, not the build.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_logTail")]
+    private static extern ref MemoryLogSink? LogTailOf(HostRun run);
 
     private sealed class DefaultGame : Game
     {
