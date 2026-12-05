@@ -91,15 +91,20 @@ public sealed class SystemAccessTests
         tracking.ThrowIfLeaks();
     }
 
-    [Fact]
-    public void Undeclared_NullEntity_AccessCheckWins()
+    [Theory]
+    [InlineData("Has", "none", "read")]
+    [InlineData("Get", "none", "read")]
+    [InlineData("TryGet", "none", "read")]
+    [InlineData("Write", "none", "write")]
+    [InlineData("Set", "exclusive reads", "write")]
+    public void Undeclared_NullEntity_AccessCheckWins(string member, string declaration, string access)
     {
         TrackingAllocator tracking = SystemTestSupport.NewTracking();
         using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
         {
-            InvalidOperationException exception = RunExpectingFailure(world, "none", w => _ = w.Get<Health>(Entity.Null));
+            InvalidOperationException exception = RunExpectingFailure(world, declaration, w => Call(w, member, Entity.Null));
 
-            Assert.Contains("didn't declare read access", exception.Message, StringComparison.Ordinal);
+            Assert.Contains($"EcsWorld.{member}<{typeof(Health).FullName}>: the running system 'S' didn't declare {access} access", exception.Message, StringComparison.Ordinal);
         }
 
         tracking.ThrowIfLeaks();
