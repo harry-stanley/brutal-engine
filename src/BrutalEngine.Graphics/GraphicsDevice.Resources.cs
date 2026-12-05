@@ -480,7 +480,6 @@ public sealed partial class GraphicsDevice
         DestroyObject(BackendObjectKind.BindGroup, bindGroup.Value, nameof(bindGroup));
     }
 
-
     /// <summary>Destroys a graphics pipeline: its handle and every copy become stale at once.</summary>
     /// <param name="pipeline">A live graphics pipeline of this device.</param>
     /// <exception cref="ArgumentException"><paramref name="pipeline"/> is the null handle.</exception>

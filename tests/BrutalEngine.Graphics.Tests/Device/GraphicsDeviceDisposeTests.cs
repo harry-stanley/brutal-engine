@@ -39,7 +39,7 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
         "CreateShaderModule", "CreateBindGroupLayout", "CreatePipelineLayout", "CreateGraphicsPipeline", "CreateComputePipeline",
         "CreateBindGroup",
         "CreateSampler(invalid)", "CreateShaderModule(invalid)", "CreateBindGroupLayout(invalid)", "CreatePipelineLayout(invalid)",
-        "CreateGraphicsPipeline(invalid)", "CreateComputePipeline(invalid)",
+        "CreateGraphicsPipeline(invalid)", "CreateComputePipeline(invalid)", "CreateBindGroup(invalid)",
         "Destroy(Buffer)", "Destroy(Texture)", "Destroy(TextureView)", "Destroy(Sampler)", "Destroy(ShaderModule)",
         "Destroy(BindGroupLayout)", "Destroy(PipelineLayout)", "Destroy(BindGroup)", "Destroy(GraphicsPipeline)",
         "Destroy(ComputePipeline)", "Destroy(Swapchain)", "CreateDebugLabel", "GetDebugLabelName", "Statistics", "ThrowIfLeaks",
@@ -150,6 +150,9 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
                 break;
             case "CreateComputePipeline":
                 _ = device.CreateComputePipeline(new ComputePipelineDescription { Layout = new PipelineLayoutHandle(anyHandle), Compute = new(new ShaderModuleHandle(anyHandle), "main") });
+                break;
+            case "CreateBindGroup(invalid)":
+                _ = device.CreateBindGroup(new BindGroupDescription { Layout = new BindGroupLayoutHandle(anyHandle), Entries = [], Lifetime = (BindGroupLifetime)2 });
                 break;
             case "CreateBindGroup":
                 _ = device.CreateBindGroup(new BindGroupDescription { Layout = new BindGroupLayoutHandle(anyHandle), Entries = [] });

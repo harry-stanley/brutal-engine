@@ -330,10 +330,11 @@ public sealed partial class GraphicsDevice
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
     /// <para>
-    /// The description is checked against its layout and the live resources before the backend sees it. A persistent group
-    /// keeps a copy of the resources it references: once one of them is destroyed, binding the group throws
-    /// <see cref="StaleHandleException"/> naming it. Destroying the layout doesn't affect the group. A non-empty debug name
-    /// names a persistent group's backend object; a frame group's is ignored.
+    /// The description is checked against its layout and the live resources before the backend sees it, and misuse
+    /// throws on a lost device too: those checks, and a frame group's need for an open frame, come before the lost
+    /// refusal. A persistent group keeps a copy of the resources it references: once one of them is destroyed, binding
+    /// the group throws <see cref="StaleHandleException"/> naming it. Destroying the layout doesn't affect the group. A
+    /// non-empty debug name names a persistent group's backend object; a frame group's is ignored.
     /// </para>
     /// <para>
     /// Owner thread. A persistent group allocates (load time). A frame group allocates no managed memory once the device's
@@ -386,14 +387,15 @@ public sealed partial class GraphicsDevice
     }
 
     /// <summary>
-    /// Throws unless a bind group can be bound: it is live, and no resource it references was destroyed since it was
-    /// created. The check binding runs (docs/design/graphics.md section 1).
+    /// Throws unless a bind group can be bound: it is live, and for a persistent group, no resource it references was
+    /// destroyed since it was created; a frame group keeps no references, so only its liveness is checked. The check
+    /// binding runs (docs/design/graphics.md section 1).
     /// </summary>
     /// <param name="bindGroup">The group to check.</param>
     /// <exception cref="ArgumentException"><paramref name="bindGroup"/> is the null handle.</exception>
     /// <exception cref="StaleHandleException">
-    /// <paramref name="bindGroup"/> isn't live (a frame group of a submitted frame among them), or a resource it references
-    /// was destroyed; the message then names the resource.
+    /// <paramref name="bindGroup"/> isn't live (a frame group of a submitted frame among them), or a resource a persistent
+    /// group references was destroyed; the message then names the resource.
     /// </exception>
     /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
     internal void ThrowIfBindGroupUnusable(BindGroupHandle bindGroup)

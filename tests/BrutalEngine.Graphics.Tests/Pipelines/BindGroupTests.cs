@@ -106,6 +106,62 @@ public sealed class BindGroupTests : IDisposable
     }
 
     [Fact]
+    public void FrameGroups_ManyInOneFrame_EachUsableThenEachStaleAtSubmit()
+    {
+        GraphicsDevice device = _fixture.Create();
+        SamplerHandle sampler = device.CreateSampler(new SamplerDescription()).Value;
+        BindGroupLayoutHandle layout = device.CreateBindGroupLayout(SamplerLayout()).Value;
+        BindGroupEntry[] entries = [BindGroupEntry.FromSampler(0, sampler)];
+        // Past the tracking list's first 16 and past its first doubling.
+        var groups = new BindGroupHandle[40];
+        Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
+
+        for (int i = 0; i < groups.Length; i++)
+        {
+            groups[i] = device.CreateBindGroup(FrameGroup(layout, entries)).Value;
+        }
+
+        foreach (BindGroupHandle group in groups)
+        {
+            device.ThrowIfBindGroupUnusable(group);
+        }
+
+        Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
+        foreach (BindGroupHandle group in groups)
+        {
+            Assert.Throws<StaleHandleException>(() => device.ThrowIfBindGroupUnusable(group));
+        }
+
+        device.Destroy(layout);
+        device.Destroy(sampler);
+    }
+
+    [Theory]
+    [InlineData("misaligned uniform offset")]
+    [InlineData("frame group with no frame open")]
+    public void CreateBindGroup_OnLostDevice_MisuseStillThrows(string row)
+    {
+        GraphicsDevice device = _fixture.Create();
+        BufferHandle uniform = device.CreateBuffer(new BufferDescription { Size = 4096, Usage = BufferUsage.Uniform }).Value;
+        BindGroupLayoutHandle layout = device.CreateBindGroupLayout(new BindGroupLayoutDescription
+        {
+            Entries = new BindGroupLayoutEntry[] { new(0, ShaderStages.Vertex, BindingType.UniformBuffer) },
+        }).Value;
+        _fixture.Script.FailNext(FakeBackendOperation.CreateSampler, new EngineError(ErrorKind.Unavailable, "lost", nativeCode: -4));
+        _ = device.CreateSampler(new SamplerDescription());
+        Assert.True(device.IsLost);
+        int callsAfterLoss = _fixture.BackendDevice.Calls.Count;
+        bool misaligned = row == "misaligned uniform offset";
+        BindGroupEntry[] entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(uniform, misaligned ? 16 : 0, 16))];
+        BindGroupLifetime lifetime = misaligned ? BindGroupLifetime.Persistent : BindGroupLifetime.Frame;
+
+        Exception thrown = Assert.ThrowsAny<Exception>(() => device.CreateBindGroup(new BindGroupDescription { Layout = layout, Entries = entries, Lifetime = lifetime }));
+
+        Assert.IsType(misaligned ? typeof(ArgumentException) : typeof(InvalidOperationException), thrown);
+        Assert.Equal(callsAfterLoss, _fixture.BackendDevice.Calls.Count);
+    }
+
+    [Fact]
     public void FrameGroup_DoesNotAllocate()
     {
         _fixture.Script.RecordCalls = false;
@@ -293,6 +349,7 @@ public sealed class BindGroupTests : IDisposable
         { "destroyed layout", typeof(StaleHandleException), null },
         { "lifetime out of range", typeof(ArgumentOutOfRangeException), "BindGroupLifetime" },
         { "same binding and element twice", typeof(ArgumentException), "must not repeat a binding and array element" },
+        { "empty entry after valid ones", typeof(ArgumentException), null },
     };
 
     [Theory]
@@ -300,8 +357,12 @@ public sealed class BindGroupTests : IDisposable
     public void BindGroupRules_Table(string row, Type? expected, string? message)
     {
         _fixture.Script.FormatSupport = static _ => AllSupport;
-        GraphicsDevice device = _fixture.Create();
+        // Over the counting decorator, which sees a CreateBindGroup call even when the fake's own checks reject it.
+        var counting = new CountingBackend(_fixture.Backend);
+        GraphicsDevice device = _fixture.Create(counting);
+        CountingBackendDevice counted = counting.LastDevice!;
         FakeBackendDevice backend = _fixture.BackendDevice;
+        Handle destroyed = default;
         BufferHandle uniform = device.CreateBuffer(new BufferDescription { Size = 4096, Usage = BufferUsage.Uniform }).Value;
         BufferHandle storage = device.CreateBuffer(new BufferDescription { Size = 4096, Usage = BufferUsage.Storage }).Value;
         TextureViewHandle sampled = device.CreateTextureView(new TextureViewDescription { Texture = device.CreateTexture(Texture(TextureUsage.Sampled)).Value }).Value;
@@ -356,9 +417,10 @@ public sealed class BindGroupTests : IDisposable
             "last array element left empty" => [.. valid.Where((_, i) => i != 2)],
             "first binding left empty" => valid[1..],
             "transient allocation in a persistent group" => Replace(0, transientEntry),
-            "destroyed buffer" => Destroyed(() => device.Destroy(storage)),
-            "destroyed view" => Destroyed(() => device.Destroy(sampled)),
-            "destroyed sampler" => Destroyed(() => device.Destroy(sampler)),
+            "destroyed buffer" => Destroyed(storage.Value, () => device.Destroy(storage)),
+            "destroyed view" => Destroyed(sampled.Value, () => device.Destroy(sampled)),
+            "destroyed sampler" => Destroyed(sampler.Value, () => device.Destroy(sampler)),
+            "empty entry after valid ones" => [.. valid, default],
             "same binding and element twice" => [.. valid, valid[3]],
             _ => valid,
         };
@@ -369,7 +431,7 @@ public sealed class BindGroupTests : IDisposable
             _ => layout,
         };
         lifetime = row == "lifetime out of range" ? (BindGroupLifetime)2 : lifetime;
-        int callsBefore = backend.Calls.Count(call => call.Operation == FakeBackendOperation.CreateBindGroup);
+        int callsBefore = counted.CreateBindGroupCalls;
         int liveBefore = backend.LiveObjectCount;
 
         BindGroupHandle created = default;
@@ -395,7 +457,13 @@ public sealed class BindGroupTests : IDisposable
                 Assert.Equal("description", argument.ParamName);
             }
 
-            Assert.Equal(callsBefore, backend.Calls.Count(call => call.Operation == FakeBackendOperation.CreateBindGroup));
+            if (thrown is StaleHandleException stale)
+            {
+                Assert.Equal(destroyed, stale.Handle);
+            }
+
+            // Refused by the device: nothing reached the backend's CreateBindGroup.
+            Assert.Equal(callsBefore, counted.CreateBindGroupCalls);
             Assert.Equal(liveBefore, backend.LiveObjectCount);
         }
 
@@ -408,9 +476,10 @@ public sealed class BindGroupTests : IDisposable
             return copy;
         }
 
-        BindGroupEntry[] Destroyed(Action destroy)
+        BindGroupEntry[] Destroyed(Handle handle, Action destroy)
         {
             destroy();
+            destroyed = handle;
             return valid;
         }
 
@@ -418,6 +487,7 @@ public sealed class BindGroupTests : IDisposable
         {
             BindGroupLayoutHandle dead = device.CreateBindGroupLayout(SamplerLayout()).Value;
             device.Destroy(dead);
+            destroyed = dead.Value;
             return dead;
         }
     }
