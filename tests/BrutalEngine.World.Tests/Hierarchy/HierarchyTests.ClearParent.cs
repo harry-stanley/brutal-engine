@@ -204,18 +204,20 @@ public sealed partial class HierarchyTests
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
         using (EcsWorld world = NewWorld(tracking))
         {
-            Entity[] e = SpawnMany(world, 6);
-            ParentAndClear(world, e);
+            Entity[] e = SpawnMany(world, 7);
+            _ = ParentAndClear(world, e);
             long allocations = tracking.TotalAllocationCount;
 
             long before = GC.GetAllocatedBytesForCurrentThread();
+            long checksum = 0;
             for (int cycle = 0; cycle < 1000; cycle++)
             {
-                ParentAndClear(world, e);
+                checksum += ParentAndClear(world, e);
             }
 
             Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
             Assert.Equal(allocations, tracking.TotalAllocationCount);
+            Assert.Equal(1000, checksum);
         }
 
         tracking.ThrowIfLeaks();
@@ -289,8 +291,10 @@ public sealed partial class HierarchyTests
         tracking.ThrowIfLeaks();
     }
 
-    // Parents e1-e4 to e0 and e5 to e1, then clears them all, children first.
-    private static void ParentAndClear(EcsWorld world, Entity[] e)
+    // Parents e1-e4 to e0, e5 to e1 and e6 to e5, re-parents e1 (its subtree two levels deep, so the depth walk
+    // descends) to e2, reads e2's children and those of the leaf e6, then clears them all, children first. Returns the
+    // number of children read: 1.
+    private static long ParentAndClear(EcsWorld world, Entity[] e)
     {
         for (int i = 1; i < 5; i++)
         {
@@ -298,9 +302,14 @@ public sealed partial class HierarchyTests
         }
 
         world.SetParent(e[5], e[1]);
-        for (int i = 5; i > 0; i--)
+        world.SetParent(e[6], e[5]);
+        world.SetParent(e[1], e[2]);
+        long children = world.GetChildren(e[2]).Length + world.GetChildren(e[6]).Length;
+        for (int i = 6; i > 0; i--)
         {
             world.ClearParent(e[i]);
         }
+
+        return children;
     }
 }
