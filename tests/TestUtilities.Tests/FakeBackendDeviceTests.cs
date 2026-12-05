@@ -99,6 +99,7 @@ public sealed partial class FakeBackendDeviceTests : IDisposable
         "SetDebugName wrong kind",
         "CreateTextureView of a destroyed texture",
         "CreateTextureView of a non-texture id",
+        "Destroy a texture before its view",
         "GetFormatSupport Undefined",
         "GetFormatSupport below range",
         "GetFormatSupport above range",
@@ -132,6 +133,7 @@ public sealed partial class FakeBackendDeviceTests : IDisposable
             "SetDebugName wrong kind" => () => device.SetDebugName(BackendObjectKind.Sampler, texture, "x"u8),
             "CreateTextureView of a destroyed texture" => View(_fixture.ViewOf(destroyed, 1)),
             "CreateTextureView of a non-texture id" => View(_fixture.ViewOf(buffer, 1)),
+            "Destroy a texture before its view" => DestroyBeforeView(),
             "GetFormatSupport Undefined" => () => device.GetFormatSupport(TextureFormat.Undefined),
             "GetFormatSupport below range" => () => device.GetFormatSupport((TextureFormat)(-1)),
             "GetFormatSupport above range" => () => device.GetFormatSupport(TextureFormat.Depth32Float + 1),
@@ -152,6 +154,14 @@ public sealed partial class FakeBackendDeviceTests : IDisposable
         Assert.Equal(callsBefore, device.Calls.Count);
 
         Action View(TextureViewDescription description) => () => device.CreateTextureView(description);
+
+        // Two views of the texture, the first destroyed already: the one still alive makes destroying the texture a violation.
+        Action DestroyBeforeView()
+        {
+            device.Destroy(BackendObjectKind.TextureView, device.CreateTextureView(_fixture.ViewOf(texture, 2)).Value);
+            _ = device.CreateTextureView(_fixture.ViewOf(texture, 3)).Value;
+            return () => device.Destroy(BackendObjectKind.Texture, texture);
+        }
 
         Action AfterDispose(Action action)
         {
