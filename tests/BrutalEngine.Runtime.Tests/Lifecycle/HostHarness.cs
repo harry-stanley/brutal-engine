@@ -19,10 +19,12 @@ internal sealed class HostHarness : IDisposable
 {
     public List<string> Journal { get; } = [];
 
-    // The platform the run created; the logger the host gave its factory; the context the first module or the game saw.
+    // The platform the run created; the options the host gave its factory; the context the first module or the game saw.
     public RecordingPlatform? Platform { get; private set; }
 
-    public Logger? Logger { get; private set; }
+    public PlatformOptions? PlatformOptions { get; private set; }
+
+    public Logger? Logger => PlatformOptions?.Logger;
 
     public EngineContext? Context { get; set; }
 
@@ -85,7 +87,7 @@ internal sealed class HostHarness : IDisposable
 
     private Result<IPlatform> CreatePlatform(PlatformOptions options)
     {
-        Logger = options.Logger;
+        PlatformOptions = options;
         Journal.Add($"create platform {options.Organization}/{options.Application} {options.Headless}, logger {LoggerState()}");
         if (PlatformFailure is { } failure)
         {

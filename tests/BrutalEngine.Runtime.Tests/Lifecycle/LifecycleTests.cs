@@ -21,10 +21,11 @@ public sealed class LifecycleTests
         using HostHarness harness = new();
         ProbeGame game = new(harness, new JournalModule(harness, "a"), new JournalModule(harness, "b"));
 
-        HostRunResult result = harness.Run(game);
+        HostRunResult result = harness.Run(game, options => options with { UserDataDirectory = Path.GetFullPath("user") });
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.Null(result.Failure);
+        Assert.Equal(Path.GetFullPath("user"), harness.PlatformOptions!.UserDataDirectory);
         Assert.Equal(
             [
                 Created, "user data", "configure modules", "start a, world alive", "start b, world alive", "initialize Starting",
@@ -256,6 +257,7 @@ public sealed class LifecycleTests
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.Equal([new HostFailure(HostStep.Modules, error)], result.Degradations);
+        Assert.Equal([new HostFailure(HostStep.Modules, error)], harness.Context!.Degradations);
     }
 
     [Fact]
