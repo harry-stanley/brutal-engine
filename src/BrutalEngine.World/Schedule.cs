@@ -16,9 +16,10 @@ namespace BrutalEngine.World;
 /// unique within the schedule and compare ordinally.
 /// </para>
 /// <para>
-/// <b>Access.</b> <see cref="Build"/> configures each system once and keeps its access set (<see cref="SystemBuilder"/>).
-/// Reporting conflicting systems with no order between them comes with the rest of the schedule work: until then
-/// <see cref="ScheduleReport.UnorderedConflicts"/> is empty.
+/// <b>Conflicts.</b> A system's access set is its queries' terms plus its declared reads and writes
+/// (<see cref="SystemBuilder"/>). Two systems conflict when one writes a component the other reads or writes, or either
+/// is exclusive. <see cref="Build"/> reports each conflicting pair with no ordering path between them in
+/// <see cref="ScheduleReport.UnorderedConflicts"/>; that isn't an error. Sync points have no access.
 /// </para>
 /// <para>
 /// <b>Allocation and threading.</b> Setup work: <see cref="Add"/>, <see cref="AddSyncPoint"/> and <see cref="Build"/>
@@ -91,9 +92,10 @@ public sealed class Schedule
 
     /// <summary>
     /// Orders the systems and sync points, calls <see cref="ISystem.Configure"/> on each system not configured yet (in
-    /// insertion order), and reports the order. The same additions always give an equal report.
+    /// insertion order), and reports the order and the unordered conflicts. The same additions always give an equal
+    /// report.
     /// </summary>
-    /// <returns>The order, with no conflicts yet (see the class remarks). Allocates it.</returns>
+    /// <returns>The order and the unordered conflicts. Allocates it.</returns>
     /// <exception cref="ArgumentException">
     /// An order constraint names no system or sync point in the schedule. The exception has no parameter name: the
     /// constraint came from an earlier <see cref="Add"/> or <see cref="AddSyncPoint"/>.
@@ -126,8 +128,7 @@ public sealed class Schedule
             order[i] = options[ordering.Order[i]].Name;
         }
 
-        // TODO(#345): report the unordered conflicts.
-        return new ScheduleReport(order, []);
+        return new ScheduleReport(order, FindConflicts(ordering));
     }
 
     private void ConfigureNewSystems()
@@ -157,6 +158,47 @@ public sealed class Schedule
         finally
         {
             _building = false;
+        }
+    }
+
+    // Pairs in run order: a later entry never has a path to an earlier one, so one HasPath per pair is enough.
+    private List<SystemConflict> FindConflicts(SystemOrdering ordering)
+    {
+        List<SystemConflict> conflicts = [];
+        IReadOnlyList<int> order = ordering.Order;
+        for (int a = 0; a < order.Count; a++)
+        {
+            for (int b = a + 1; b < order.Count; b++)
+            {
+                Entry first = _entries[order[a]];
+                Entry second = _entries[order[b]];
+                if (first.Access is not null && second.Access is not null && !ordering.HasPath(order[a], order[b]))
+                {
+                    AddConflicts(conflicts, first, second);
+                }
+            }
+        }
+
+        return conflicts;
+    }
+
+    private void AddConflicts(List<SystemConflict> conflicts, Entry first, Entry second)
+    {
+        SystemBuilder firstAccess = first.Access!;
+        SystemBuilder secondAccess = second.Access!;
+        if (firstAccess.IsExclusive || secondAccess.IsExclusive)
+        {
+            conflicts.Add(new SystemConflict(first.Options.Name, second.Options.Name, SystemConflict.ExclusiveAccess));
+            return;
+        }
+
+        foreach ((int component, bool write) in firstAccess.Access)
+        {
+            if (secondAccess.Access.TryGetValue(component, out bool otherWrite) && (write || otherWrite))
+            {
+                string name = _world.Components.GetComponentType(new ComponentId(component)).Info.FullName;
+                conflicts.Add(new SystemConflict(first.Options.Name, second.Options.Name, name));
+            }
         }
     }
 

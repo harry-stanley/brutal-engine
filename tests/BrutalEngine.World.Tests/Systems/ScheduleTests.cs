@@ -126,7 +126,7 @@ public sealed class ScheduleTests
 
             Assert.Equal(1, good.ConfigureCount);
             Assert.Equal(2, flaky.ConfigureCount);
-            Assert.Equal(["Good", "Flaky"], report.Order);
+            Assert.Equal([new SystemConflict("Good", "Flaky", typeof(Position).FullName!)], report.UnorderedConflicts);
 
             // The retried call's builder was completed when Configure returned.
             Assert.Throws<InvalidOperationException>(() => flaky.LastBuilder!.Exclusive());

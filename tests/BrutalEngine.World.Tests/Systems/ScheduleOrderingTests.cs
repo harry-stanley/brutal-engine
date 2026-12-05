@@ -263,7 +263,16 @@ public sealed class ScheduleOrderingTests
             Assert.Equal(report.UnorderedConflicts, two.Build().UnorderedConflicts);
             Assert.Equal(report.Order, one.Build().Order);
             Assert.Equal(report.UnorderedConflicts, one.Build().UnorderedConflicts);
+            // B -> S -> D is a path, and so is C -> A; every other pair of systems is unordered.
             Assert.Equal(["B", "C", "A", "S", "D"], report.Order);
+            Assert.Equal(
+                [
+                    new SystemConflict("B", "C", typeof(Health).FullName!),
+                    new SystemConflict("B", "A", typeof(Position).FullName!),
+                    new SystemConflict("C", "D", SystemConflict.ExclusiveAccess),
+                    new SystemConflict("A", "D", SystemConflict.ExclusiveAccess),
+                ],
+                report.UnorderedConflicts);
         }
 
         tracking.ThrowIfLeaks();

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using BrutalEngine.Core.Memory;
@@ -9,8 +10,8 @@ using static BrutalEngine.World.Tests.Systems.ScheduleOrderingTests;
 namespace BrutalEngine.World.Tests.Systems;
 
 /// <summary>
-/// Random acyclic constraint graphs against the ordering rules (docs/design/world.md, section 7, "Ordering"), checked
-/// by a model written from the rules rather than the code.
+/// Random acyclic constraint graphs against the ordering and conflict rules (docs/design/world.md, section 7,
+/// "Ordering" and "Access and conflicts"), checked by a model written from the rules rather than the code.
 /// </summary>
 public sealed class ScheduleOrderingProperties
 {
@@ -62,10 +63,12 @@ public sealed class ScheduleOrderingProperties
         ScheduleReport again = Build(n, syncPoints, after, before);
 
         Assert.Equal(ExpectedOrder(n, successors), report.Order);
+        Assert.Equal(ExpectedConflicts(n, successors, syncPoints, report.Order), report.UnorderedConflicts);
         Assert.Equal(report.Order, again.Order);
         Assert.Equal(report.UnorderedConflicts, again.UnorderedConflicts);
     }
 
+    // Every system writes Position, so every unordered pair of systems conflicts.
     private static ScheduleReport Build(int n, bool[] syncPoints, List<string>[] after, List<string>[] before)
     {
         TrackingAllocator tracking = SystemTestSupport.NewTracking();
@@ -120,6 +123,40 @@ public sealed class ScheduleOrderingProperties
         return order;
     }
 
+    // Pairs of systems with no path between them, by position in the order.
+    private static List<SystemConflict> ExpectedConflicts(int n, bool[,] successors, bool[] syncPoints, IReadOnlyList<string> order)
+    {
+        // Floyd-Warshall transitive closure.
+        bool[,] path = (bool[,])successors.Clone();
+        for (int k = 0; k < n; k++)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                for (int j = 0; j < n; j++)
+                {
+                    path[i, j] |= path[i, k] && path[k, j];
+                }
+            }
+        }
+
+        List<SystemConflict> conflicts = [];
+        for (int a = 0; a < order.Count; a++)
+        {
+            for (int b = a + 1; b < order.Count; b++)
+            {
+                int first = Index(order[a]);
+                int second = Index(order[b]);
+                if (!syncPoints[first] && !syncPoints[second] && !path[first, second] && !path[second, first])
+                {
+                    conflicts.Add(new SystemConflict(order[a], order[b], typeof(Position).FullName!));
+                }
+            }
+        }
+
+        return conflicts;
+    }
+
     private static string Name(int index) => "S" + index.ToString(CultureInfo.InvariantCulture);
 
+    private static int Index(string name) => int.Parse(name.AsSpan(1), CultureInfo.InvariantCulture);
 }
