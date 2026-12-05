@@ -35,7 +35,7 @@ internal sealed class HostHarness : IDisposable
 
     public static EngineError Error(string what) => new(ErrorKind.Unavailable, what + " failed", 42);
 
-    // Options for a run on this harness's platform, changed further by configure.
+    // Options for a run of one frame on this harness's platform, changed further by configure.
     public EngineOptions Options(Func<EngineOptions, EngineOptions>? configure = null)
     {
         EngineOptions options = new()
@@ -43,6 +43,7 @@ internal sealed class HostHarness : IDisposable
             Organization = "BrutalEngine",
             Application = "LifecycleTests",
             Headless = HeadlessMode.NoSurface,
+            FrameLimit = 1,
             Backends = new HostBackends { CreatePlatform = CreatePlatform },
         };
         return configure is null ? options : configure(options);

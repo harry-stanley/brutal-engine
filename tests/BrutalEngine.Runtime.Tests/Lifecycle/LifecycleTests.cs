@@ -14,6 +14,7 @@ public sealed class LifecycleTests
 {
     private const string Created = "create platform BrutalEngine/LifecycleTests NoSurface, logger alive";
     private const string Disposed = "dispose platform, world disposed, logger alive";
+    private const string Wait = "wait 166667"; // a whole fixed step at the default 60 per second
 
     [Fact]
     public void StepOrder_RecordedByProbes()
@@ -25,11 +26,12 @@ public sealed class LifecycleTests
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.Null(result.Failure);
+        Assert.Equal(1, result.FramesRun);
         Assert.Equal(Path.GetFullPath("user"), harness.PlatformOptions!.UserDataDirectory);
         Assert.Equal(
             [
                 Created, "user data", "configure modules", "start a, world alive", "start b, world alive", "initialize Starting",
-                "shutdown ShuttingDown, world alive", "stop b, world alive", "stop a, world alive", Disposed,
+                "pump", Wait, "shutdown ShuttingDown, world alive", "stop b, world alive", "stop a, world alive", Disposed,
             ],
             harness.Journal);
         Assert.Equal("disposed", harness.LoggerState());
@@ -55,7 +57,7 @@ public sealed class LifecycleTests
 
         int initialize = harness.Journal.IndexOf("initialize Starting");
         Assert.Equal(
-            ["initialize Starting", "build FixedUpdate", "build Update", "build PostUpdate", "shutdown ShuttingDown, world alive"],
+            ["initialize Starting", "build FixedUpdate", "build Update", "build PostUpdate", "pump"],
             harness.Journal[initialize..(initialize + 5)]);
     }
 
@@ -268,7 +270,7 @@ public sealed class LifecycleTests
         HostRunResult result = GameHost.Execute<DefaultGame>(harness.Options());
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
-        Assert.Equal([Created, "user data", "dispose platform, world none, logger alive"], harness.Journal);
+        Assert.Equal([Created, "user data", "pump", Wait, "dispose platform, world none, logger alive"], harness.Journal);
     }
 
     [Fact]

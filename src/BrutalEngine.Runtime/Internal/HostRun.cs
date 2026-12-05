@@ -11,8 +11,8 @@ using BrutalEngine.World;
 namespace BrutalEngine.Runtime.Internal;
 
 /// <summary>
-/// One run of the host: the start-up steps and the shutdown that undoes the completed steps in reverse
-/// (docs/design/runtime.md section 2). <see cref="GameHost"/> checks for misuse before it creates one.
+/// One run of the host: the start-up steps, the frame loop and the shutdown that undoes the completed steps in reverse
+/// (docs/design/runtime.md sections 2 and 4). <see cref="GameHost"/> checks for misuse before it creates one.
 /// </summary>
 /// <remarks>
 /// Holds all of the run's state, so runs share nothing. Used once, on the main thread (the thread that calls
@@ -48,6 +48,7 @@ internal sealed partial class HostRun
     private EcsWorld? _world;
     private FixedStepClock? _frameClock;
     private EngineContext? _context;
+    private long _framesRun;
 
     /// <summary>Prepares a run; nothing starts until <see cref="Run"/>.</summary>
     /// <param name="game">The game.</param>
@@ -60,10 +61,10 @@ internal sealed partial class HostRun
         _createPlatform = createPlatform;
     }
 
-    /// <summary>Starts the engine and undoes every completed step in reverse.</summary>
+    /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
     /// <see cref="HostExitCode.Success"/>, or <see cref="HostExitCode.StartupFailed"/> with the failed step; with the
-    /// degradations.
+    /// frames run and the degradations.
     /// </returns>
     /// <remarks>
     /// An exception from any step, the game, a module or a system propagates unchanged after the log sinks are flushed and
@@ -74,11 +75,17 @@ internal sealed partial class HostRun
         try
         {
             HostFailure? failure = Start();
+            if (failure is null)
+            {
+                RunFrames();
+            }
+
             TearDown();
             return new HostRunResult
             {
                 ExitCode = failure is null ? HostExitCode.Success : HostExitCode.StartupFailed,
                 Failure = failure,
+                FramesRun = _framesRun,
                 Degradations = _degradations.ToArray(),
             };
         }

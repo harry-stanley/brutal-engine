@@ -8,9 +8,8 @@ using BrutalEngine.Runtime.Internal;
 namespace BrutalEngine.Runtime;
 
 /// <summary>
-/// Runs a game: starts the engine in the documented order and shuts down in reverse (docs/design/runtime.md sections 1
-/// and 2). The frame loop isn't part of the host yet: a run shuts down as soon as start-up completes, after zero frames.
-/// A game's <c>Main</c> is one line:
+/// Runs a game: starts the engine in the documented order, runs the frame loop until the game or the user asks to exit,
+/// and shuts down in reverse (docs/design/runtime.md sections 1, 2 and 4). A game's <c>Main</c> is one line:
 /// <c>return GameHost.Run&lt;MyGame&gt;(new EngineOptions { Organization = "Acme", Application = "Rocket" });</c>.
 /// </summary>
 /// <remarks>
@@ -20,6 +19,16 @@ namespace BrutalEngine.Runtime;
 /// one platform per process). Every other way a run can end is reported in its <see cref="HostRunResult"/>: a fatal
 /// start-up step that fails ends it with <see cref="HostExitCode.StartupFailed"/> and <see cref="HostRunResult.Failure"/>
 /// naming the step, after the steps that completed were undone in reverse.
+/// </para>
+/// <para>
+/// <b>The frame loop</b> starts in <see cref="HostPhase.Running"/>, with the frame clock rebased so start-up time isn't
+/// simulated. Each frame pumps the platform's events, advances <see cref="EngineContext.FrameClock"/> to the platform
+/// clock's time, runs the world's <c>FixedUpdate</c> schedule once per fixed step with the fixed delta, then
+/// <c>Update</c> and <c>PostUpdate</c> once with the frame's delta, and then waits for events
+/// (<see cref="IPlatform.WaitForEvents"/>) until the next fixed step is due. A pumped
+/// <see cref="PlatformEventKind.QuitRequested"/> or <see cref="EngineContext.RequestExit"/> ends the run after the
+/// current frame, and so does reaching <see cref="EngineOptions.FrameLimit"/> frames, counted in
+/// <see cref="HostRunResult.FramesRun"/>.
 /// </para>
 /// <para>
 /// <b>Exceptions</b> from the game, a module, a system or the engine itself propagate out of <c>Run</c> and
@@ -64,8 +73,9 @@ public static class GameHost
         where TGame : IGame, new() => Execute(new TGame(), options);
 
     /// <summary>
-    /// Runs <paramref name="game"/> on the calling thread: the start-up steps of <see cref="HostStep"/> in order, then
-    /// shutdown in reverse.
+    /// Runs <paramref name="game"/> on the calling thread: the start-up steps of <see cref="HostStep"/> in order, the
+    /// frame loop until an exit is requested or <see cref="EngineOptions.FrameLimit"/> frames ran, then shutdown in
+    /// reverse.
     /// </summary>
     /// <param name="game">The game. Not owned: the host never disposes it.</param>
     /// <param name="options">The run's options, checked before anything starts.</param>
