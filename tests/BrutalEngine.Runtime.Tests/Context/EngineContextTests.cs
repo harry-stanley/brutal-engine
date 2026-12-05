@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -102,6 +104,12 @@ public sealed class EngineContextTests
         using ContextFixture fixture = new();
         EngineContext context = fixture.Context;
         HostFailure failure = new(HostStep.UserData, new EngineError(ErrorKind.Io, "no user data"));
+        bool consume = member == "ConsumeFrameNonSteady";
+        if (consume)
+        {
+            context.MarkFrameNonSteady(); // so a clear before the thread check shows below
+        }
+
         Action call = member switch
         {
             "Options" => () => _ = context.Options,
@@ -130,9 +138,28 @@ public sealed class EngineContextTests
         Assert.Equal("EngineContext." + member, wrongThread.ApiName);
 
         // Nothing changed.
-        Assert.False(context.ConsumeFrameNonSteady());
+        Assert.Equal(consume, context.ConsumeFrameNonSteady());
         Assert.Equal(HostPhase.Starting, context.Phase);
         Assert.Empty(context.Degradations);
+    }
+
+    // Every public and internal member but RequestExit has an OtherThread_Throws row, so a new member needs one too.
+    [Fact]
+    public void CheckedMembers_ListEveryMemberButRequestExit()
+    {
+        const BindingFlags Declared =
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        IEnumerable<string> properties = typeof(EngineContext).GetProperties(Declared)
+            .Where(property => property.GetMethod is { IsPublic: true } or { IsAssembly: true })
+            .Select(property => property.Name);
+        IEnumerable<string> methods = typeof(EngineContext).GetMethods(Declared)
+            .Where(method => !method.IsSpecialName && (method.IsPublic || method.IsAssembly))
+            .Select(method => method.Name);
+
+        string[] members =
+            [.. properties.Concat(methods).Where(name => name != nameof(EngineContext.RequestExit)).Order(StringComparer.Ordinal)];
+
+        Assert.Equal([.. CheckedMembers.Select(row => row.Data).Order(StringComparer.Ordinal)], members);
     }
 
     [Fact]
