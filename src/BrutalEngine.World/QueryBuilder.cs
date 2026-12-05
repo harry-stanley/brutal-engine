@@ -61,6 +61,9 @@ public sealed class QueryBuilder
 
     internal QueryBuilder(EcsWorld world) => _world = world;
 
+    /// <summary>Gets the terms so far, one per component type, in the order the types were first named.</summary>
+    internal ReadOnlySpan<QueryTerm> Terms => CollectionsMarshal.AsSpan(_terms);
+
     /// <summary>Requires <typeparamref name="T"/>, with read access to its column.</summary>
     /// <typeparam name="T">The component type.</typeparam>
     /// <returns>This builder.</returns>

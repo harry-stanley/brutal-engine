@@ -120,6 +120,9 @@ BrutalEngine.World.EntityRef.World.get -> BrutalEngine.World.EcsWorld!
 BrutalEngine.World.EntityRef.Write<T>() -> T
 BrutalEngine.World.IComponent
 BrutalEngine.World.IComponent.Info.get -> BrutalEngine.World.ComponentInfo
+BrutalEngine.World.ISystem
+BrutalEngine.World.ISystem.Configure(BrutalEngine.World.SystemBuilder! builder) -> void
+BrutalEngine.World.ISystem.Run(in BrutalEngine.World.SystemContext context) -> void
 BrutalEngine.World.Query
 BrutalEngine.World.Query.CountEntities() -> int
 BrutalEngine.World.Query.Dispose() -> void
@@ -159,6 +162,11 @@ BrutalEngine.World.StableComponentId.StableComponentId() -> void
 BrutalEngine.World.StableComponentId.StableComponentId(ulong Value) -> void
 BrutalEngine.World.StableComponentId.Value.get -> ulong
 BrutalEngine.World.StableComponentId.Value.init -> void
+BrutalEngine.World.SystemBuilder
+BrutalEngine.World.SystemBuilder.Exclusive() -> BrutalEngine.World.SystemBuilder!
+BrutalEngine.World.SystemBuilder.Query() -> BrutalEngine.World.QueryBuilder!
+BrutalEngine.World.SystemBuilder.Reads<T>() -> BrutalEngine.World.SystemBuilder!
+BrutalEngine.World.SystemBuilder.Writes<T>() -> BrutalEngine.World.SystemBuilder!
 BrutalEngine.World.SystemConflict
 BrutalEngine.World.SystemConflict.ComponentName.get -> string!
 BrutalEngine.World.SystemConflict.ComponentName.init -> void

@@ -4,7 +4,7 @@ using BrutalEngine.World.Commands;
 namespace BrutalEngine.World;
 
 /// <summary>
-/// What a system's <c>ISystem.Run</c> receives: the world, the system's own command buffer, the delta and the
+/// What a system's <see cref="ISystem.Run"/> receives: the world, the system's own command buffer, the delta and the
 /// system's last-run tick (docs/design/world.md, section 7).
 /// </summary>
 /// <remarks>
