@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
 using Xunit;
 
 namespace BrutalEngine.Runtime.Tests.Modules;
@@ -138,5 +140,22 @@ public sealed class ModuleInfoTests
         Assert.NotEqual(info, info with { DependsOn = ["core"] });
         Assert.NotEqual(info, info with { Name = "Audio" });
         Assert.NotEqual(info, info with { OnStartFailure = ModuleFailurePolicy.Fatal });
+    }
+
+    [Fact]
+    public void Equality_ListThatOverridesEquals_DecidesItself()
+    {
+        var info = new ModuleInfo { Name = "audio", DependsOn = new ValueList("core") };
+
+        Assert.Equal(info, info with { DependsOn = new ValueList("core") });
+        Assert.NotEqual(info, info with { DependsOn = new ValueList("render") });
+    }
+
+    // A list with value equality, as some immutable collection types have.
+    private sealed class ValueList(params string[] items) : ReadOnlyCollection<string>(items)
+    {
+        public override bool Equals(object? obj) => obj is ValueList other && this.SequenceEqual(other);
+
+        public override int GetHashCode() => Count;
     }
 }
