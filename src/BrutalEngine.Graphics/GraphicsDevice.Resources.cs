@@ -419,8 +419,7 @@ public sealed partial class GraphicsDevice
     /// <exception cref="StaleHandleException">
     /// <paramref name="shaderModule"/> isn't a live shader module of this device: it was destroyed already, or was
     /// never issued here. A handle from another device is detected only when its index or generation doesn't match a
-    /// live shader module here; one that matches can't be told apart from it. Until shader modules can be created,
-    /// every non-null handle is stale.
+    /// live shader module here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -434,8 +433,7 @@ public sealed partial class GraphicsDevice
     /// <exception cref="StaleHandleException">
     /// <paramref name="layout"/> isn't a live bind group layout of this device: it was destroyed already, or was never
     /// issued here. A handle from another device is detected only when its index or generation doesn't match a live
-    /// bind group layout here; one that matches can't be told apart from it. Until bind group layouts can be created,
-    /// every non-null handle is stale.
+    /// bind group layout here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -448,8 +446,7 @@ public sealed partial class GraphicsDevice
     /// <exception cref="StaleHandleException">
     /// <paramref name="layout"/> isn't a live pipeline layout of this device: it was destroyed already, or was never
     /// issued here. A handle from another device is detected only when its index or generation doesn't match a live
-    /// pipeline layout here; one that matches can't be told apart from it. Until pipeline layouts can be created, every
-    /// non-null handle is stale.
+    /// pipeline layout here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>

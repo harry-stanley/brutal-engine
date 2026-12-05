@@ -99,6 +99,40 @@ public interface IBackendDevice : IDisposable
     /// <remarks>The sampler lives until <see cref="Destroy"/> or <see cref="IDisposable.Dispose"/>. May allocate.</remarks>
     public Result<ulong> CreateSampler(in SamplerDescription description);
 
+    /// <summary>Creates a shader module from the code format this backend consumes.</summary>
+    /// <param name="description">The module's description, already validated (each format at most once, SPIR-V well formed).</param>
+    /// <returns>
+    /// The module's id. Fails with <see cref="ErrorKind.Unsupported"/> when no code entry has a format this backend
+    /// consumes, <see cref="ErrorKind.InvalidData"/> when the driver rejects the code, <see cref="ErrorKind.OutOfMemory"/>,
+    /// or <see cref="ErrorKind.Unavailable"/> after device loss.
+    /// </returns>
+    /// <remarks>
+    /// The code is read during the call only. The module lives until <see cref="Destroy"/> or
+    /// <see cref="IDisposable.Dispose"/>. May allocate.
+    /// </remarks>
+    public Result<ulong> CreateShaderModule(in ShaderModuleDescription description);
+
+    /// <summary>Creates a bind group layout.</summary>
+    /// <param name="description">The layout's description, already validated (binding numbers unique, counts at least 1).</param>
+    /// <returns>The layout's id, or a failure as for <see cref="CreateTexture"/>.</returns>
+    /// <remarks>
+    /// The entries are read during the call only. The layout lives until <see cref="Destroy"/> or
+    /// <see cref="IDisposable.Dispose"/>; objects created from it stay valid after it is destroyed. May allocate.
+    /// </remarks>
+    public Result<ulong> CreateBindGroupLayout(in BindGroupLayoutDescription description);
+
+    /// <summary>Creates a pipeline layout.</summary>
+    /// <param name="description">
+    /// The layout's description, already validated against the device's limits; its bind group layout handles, one per
+    /// group number, resolve through the device's <see cref="BackendObjectTable"/>.
+    /// </param>
+    /// <returns>The layout's id, or a failure as for <see cref="CreateTexture"/>.</returns>
+    /// <remarks>
+    /// The layout lives until <see cref="Destroy"/> or <see cref="IDisposable.Dispose"/>; pipelines created from it stay
+    /// valid after it is destroyed. May allocate.
+    /// </remarks>
+    public Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription description);
+
     /// <summary>Names an object for debugging tools and validation messages.</summary>
     /// <param name="kind">The object's kind.</param>
     /// <param name="id">The object's id, live.</param>

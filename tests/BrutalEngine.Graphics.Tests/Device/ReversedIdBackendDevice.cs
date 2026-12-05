@@ -14,8 +14,9 @@ namespace BrutalEngine.Graphics.Tests.Device;
 /// The fake resolves a view's texture handle through the table it was created with. That is <paramref name="fakeObjects"/>,
 /// not the front end's <paramref name="objects"/>, which holds negated ids: <see cref="CreateTextureView"/> records the
 /// texture's fake id there for the length of the call. Surface and swapchain ids aren't object ids and pass through
-/// unchanged. <see cref="GetSwapchainImage"/> and <see cref="Execute"/> name object ids this wrapper doesn't map, so they
-/// throw <see cref="NotSupportedException"/> rather than hand the fake ids it never issued.
+/// unchanged. <see cref="GetSwapchainImage"/>, <see cref="Execute"/> and the creations whose descriptions hold handles
+/// (<see cref="CreatePipelineLayout"/>) name object ids this wrapper doesn't map, so they throw
+/// <see cref="NotSupportedException"/> rather than hand the fake ids it never issued.
 /// </remarks>
 internal sealed class ReversedIdBackendDevice(IBackendDevice inner, BackendObjectTable objects, BackendObjectTable fakeObjects) : IBackendDevice
 {
@@ -58,6 +59,13 @@ internal sealed class ReversedIdBackendDevice(IBackendDevice inner, BackendObjec
     }
 
     public Result<ulong> CreateSampler(in SamplerDescription description) => FlipResult(inner.CreateSampler(description));
+
+    public Result<ulong> CreateShaderModule(in ShaderModuleDescription description) => FlipResult(inner.CreateShaderModule(description));
+
+    public Result<ulong> CreateBindGroupLayout(in BindGroupLayoutDescription description) => FlipResult(inner.CreateBindGroupLayout(description));
+
+    public Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription description) =>
+        throw new NotSupportedException("The bind group layout ids in the description aren't mapped.");
 
     public void SetDebugName(BackendObjectKind kind, ulong id, ReadOnlySpan<byte> utf8Name) => inner.SetDebugName(kind, Flip(id), utf8Name);
 

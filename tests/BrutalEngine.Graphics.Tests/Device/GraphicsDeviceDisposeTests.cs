@@ -32,6 +32,7 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
     public static TheoryData<string> Members() =>
     [
         "GetFormatSupport", "CreateBuffer", "CreateTexture", "GetDefaultView", "CreateTextureView", "CreateSampler",
+        "CreateShaderModule", "CreateBindGroupLayout", "CreatePipelineLayout",
         "Destroy(Buffer)", "Destroy(Texture)", "Destroy(TextureView)", "Destroy(Sampler)", "Destroy(ShaderModule)",
         "Destroy(BindGroupLayout)", "Destroy(PipelineLayout)", "Destroy(BindGroup)", "Destroy(GraphicsPipeline)",
         "Destroy(ComputePipeline)", "Destroy(Swapchain)", "CreateDebugLabel", "GetDebugLabelName", "Statistics", "ThrowIfLeaks",
@@ -88,6 +89,15 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
                 break;
             case "CreateSampler":
                 _ = device.CreateSampler(new SamplerDescription());
+                break;
+            case "CreateShaderModule":
+                _ = device.CreateShaderModule(new ShaderModuleDescription { Code = Array.Empty<ShaderCode>() });
+                break;
+            case "CreateBindGroupLayout":
+                _ = device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = Array.Empty<BindGroupLayoutEntry>() });
+                break;
+            case "CreatePipelineLayout":
+                _ = device.CreatePipelineLayout(new PipelineLayoutDescription { BindGroupLayouts = Array.Empty<BindGroupLayoutHandle>() });
                 break;
             case "Destroy(Buffer)":
                 device.Destroy(prepared.Buffer);
