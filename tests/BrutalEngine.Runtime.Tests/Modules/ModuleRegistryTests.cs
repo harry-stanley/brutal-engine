@@ -202,16 +202,19 @@ public sealed class ModuleRegistryTests
         using ModuleFixture fixture = new();
         ProbeModule[] probes = fixture.AddProbes("a");
         ModuleRegistry registry = fixture.Registry;
-        EngineContext context = fixture.Context;
+
+        // Started, window closed, null arguments: every other guard is true too, so the thread check must come first.
+        Assert.True(registry.Start(fixture.Context).IsSuccess);
+        fixture.Journal.Clear();
         Action call = member switch
         {
-            "Add" => () => registry.Add(null!), // the thread check comes before the argument checks
+            "Add" => () => registry.Add(null!),
             "Get" => () => registry.Get<ProbeModule>(),
             "TryGet" => () => registry.TryGet(out ProbeModule? _),
             "Statuses" => () => _ = registry.Statuses,
             "OpenConfiguration" => registry.OpenConfiguration,
-            "Start" => () => registry.Start(context),
-            _ => () => registry.Stop(context),
+            "Start" => () => registry.Start(null!),
+            _ => () => registry.Stop(null!),
         };
 
         Exception? exception = ModuleFixture.RunOnOtherThread(call);
@@ -220,5 +223,6 @@ public sealed class ModuleRegistryTests
         Assert.Equal("ModuleRegistry." + member, wrongThread.ApiName);
         Assert.Empty(fixture.Journal);
         Assert.Equal(1, probes[0].InfoReads);
+        Assert.Equal("a=Started", fixture.Statuses());
     }
 }
