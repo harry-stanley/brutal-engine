@@ -15,6 +15,9 @@ internal sealed partial class VulkanDevice
     /// <summary>The internal error for a view whose texture id isn't live: a front-end bug, reported without a driver call.</summary>
     internal const string StaleTexture = "texture view names no live texture of this device";
 
+    /// <summary>The internal error for a swapchain whose surface id isn't live: a front-end bug, reported without a driver call.</summary>
+    internal const string StaleSurface = "swapchain names no live surface of this device";
+
     /// <summary>The internal error for a bind group whose layout id isn't live: a front-end bug, reported without a driver call.</summary>
     internal const string StaleLayout = "bind group names no live bind group layout of this device";
 

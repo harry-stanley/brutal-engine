@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics.Backend;
@@ -11,13 +12,16 @@ using BrutalEngine.Graphics.Vulkan.Memory;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Recording;
 using BrutalEngine.Graphics.Vulkan.Resources;
+using BrutalEngine.Graphics.Vulkan.Swapchains;
+using BrutalEngine.Graphics.Vulkan.Validation;
 
 namespace BrutalEngine.Graphics.Vulkan;
 
 /// <summary>
 /// The Vulkan backend's device (docs/design/graphics-vulkan.md section 17, G9e): the contract's members over the
-/// components built for it (the object factories, the pipeline cache, the descriptor pools, the frame slots and the frame
-/// recorder), each a thin delegation.
+/// components built for it (the object factories, the pipeline cache, the descriptor pools, the frame slots, the frame
+/// recorder, the swapchains and the validation canary), each a thin delegation. Every member of
+/// <see cref="IBackendDevice"/> but <c>CreateSurface</c>, which arrives with the backend's public device creation.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -71,6 +75,13 @@ internal sealed partial class VulkanDevice : IDisposable
     private readonly nint _timeout;
     private readonly ulong[][] _frameGroups;
     private readonly int[] _frameGroupCounts;
+    private readonly FrameRecorder.INative _commands;
+    private readonly ValidationCanary? _canary;
+    private readonly ObjectTable<Surface> _surfaces = new();
+    private readonly ObjectTable<SwapchainState> _swapchains = new();
+    private FrameRecorder.AcquiredImage[] _acquired = new FrameRecorder.AcquiredImage[FrameSlots.StackSemaphores];
+    private VkSemaphore[] _waits = new VkSemaphore[FrameSlots.StackSemaphores];
+    private VkSemaphore[] _signals = new VkSemaphore[FrameSlots.StackSemaphores];
     private int _openSlot;
     private bool _disposed;
 
@@ -81,7 +92,9 @@ internal sealed partial class VulkanDevice : IDisposable
         _timeout = ToNanoseconds(request.GpuTimeout);
         _persistentPools = new PersistentPools(_core, _gate);
         _writer = new BindGroupWriter(_core);
-        _recorder = new FrameRecorder(parts.Commands ?? new FrameRecorder.NativeCommands(_core.Device), FrameRecorder.LabelsEnabled(_core));
+        _commands = parts.Commands ?? new FrameRecorder.NativeCommands(_core.Device);
+        _recorder = new FrameRecorder(_commands, FrameRecorder.LabelsEnabled(_core));
+        _canary = request.Validation ? new ValidationCanary(_core, vma, _gate) : null;
         _frameGroups = new ulong[request.FramesInFlight][];
         _frameGroupCounts = new int[request.FramesInFlight];
         Array.Fill(_frameGroups, []);
@@ -101,6 +114,12 @@ internal sealed partial class VulkanDevice : IDisposable
 
     /// <summary>Gets the enabled features and the adapter's limits, read once at creation; immutable.</summary>
     public GraphicsCapabilities Capabilities => _core.Capabilities;
+
+    /// <summary>Gets the error messages the validation layer reported on the device's instance; 0 without validation. Only grows.</summary>
+    public long ValidationErrors => _instance.ValidationErrors;
+
+    /// <summary>Gets the warning messages the validation layer reported on the device's instance; 0 without validation. Only grows.</summary>
+    public long ValidationWarnings => _instance.ValidationWarnings;
 
     /// <summary>Gets the device's gate, for the fault seam of the backend's tests.</summary>
     internal VulkanCallGate Gate => _gate;
@@ -176,8 +195,32 @@ internal sealed partial class VulkanDevice : IDisposable
     public FormatSupport GetFormatSupport(TextureFormat format) => _core.GetFormatSupport(format);
 
     /// <summary>
-    /// Waits, bounded, for the device to go idle, then destroys every object still alive, the frame slots and descriptor
-    /// pools, the pipeline cache, the allocator, the core and, when owned, the instance; once. After a timeout loss
+    /// Test only, the negative canary (section 1): makes the next <c>Execute</c> record, first in its prologue, one image
+    /// barrier on a backend-owned image that claims a layout the image is never in, which the validation layer reports.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The device was created without validation.</exception>
+    /// <remarks>
+    /// Injections before one <c>Execute</c> coalesce into one message, and the layer stops repeating it after its
+    /// duplicate-message limit. A canary image that can't be created is logged at <see cref="LogLevel.Error"/> and nothing
+    /// is pending; on a lost device nothing is injected and the driver isn't called. May allocate (the first injection).
+    /// </remarks>
+    public void InjectValidationError()
+    {
+        if (_canary is null)
+        {
+            throw new InvalidOperationException("InjectValidationError needs a device created with validation: without the layer the violation is undefined behaviour.");
+        }
+
+        if (!_gate.IsLost && _canary.Inject().TryGetError(out EngineError error))
+        {
+            _log.Error($"validation canary not injected: {error.Message} ({error.NativeCode})");
+        }
+    }
+
+    /// <summary>
+    /// Waits, bounded, for the device to go idle, then destroys every swapchain and owned surface, every object still
+    /// alive, the canary, the frame slots and descriptor pools, the pipeline cache, the allocator, the core and, when
+    /// owned, the instance; once. After a timeout loss
     /// (including one that wait meets) it destroys nothing native and logs one <see cref="LogLevel.Error"/> line instead
     /// (section 5); the slots' and pools' unmanaged arrays are freed either way.
     /// </summary>
@@ -207,6 +250,9 @@ internal sealed partial class VulkanDevice : IDisposable
             return;
         }
 
+        DestroyAll(_swapchains, id => { DestroySwapchain(id); return true; });
+        DestroyAll(_surfaces, id => { DestroySurface(id); return true; });
+        _canary?.Dispose();
         _slots.Dispose();
         _framePools.Dispose();
         _persistentPools.Dispose();
@@ -250,6 +296,14 @@ internal sealed partial class VulkanDevice : IDisposable
     /// <param name="Gate">The core's gate, which every component shares.</param>
     /// <param name="Adapter">The adapter as enumeration reported it.</param>
     /// <param name="Log">The backend's <c>Graphics.Vulkan</c> category; <c>default</c> for nowhere.</param>
-    /// <param name="Commands">The frame recorder's native seam, for tests that observe the recorded calls; <see langword="null"/> for the device's own.</param>
+    /// <param name="Commands">The frame recorder's and the canary's native seam, for tests that observe the recorded calls; <see langword="null"/> for the device's own.</param>
     internal readonly record struct Parts(VulkanInstance Instance, bool OwnsInstance, VulkanDeviceCore Core, VulkanCallGate Gate, GraphicsAdapterInfo Adapter, LogCategory Log, FrameRecorder.INative? Commands = null);
+
+    /// <summary>A surface the device holds: its handle and whether the device destroys it.</summary>
+    /// <param name="Handle">The surface.</param>
+    /// <param name="Owned">Whether <c>DestroySurface</c> and disposal destroy it; a test's surface stays the test's.</param>
+    private readonly record struct Surface(VkSurfaceKHR Handle, bool Owned);
+
+    /// <summary>A live swapchain and the texture and view ids its images were registered under.</summary>
+    private sealed record SwapchainState(VulkanSwapchain Swapchain, ulong[] Textures, ulong[] Views);
 }

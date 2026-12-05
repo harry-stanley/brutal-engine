@@ -37,7 +37,9 @@ public sealed partial class VulkanDeviceTests
         nameof(VulkanDevice.IsFrameComplete),
         nameof(VulkanDevice.BeginFrame),
         nameof(VulkanDevice.Execute),
-        nameof(VulkanDevice.WaitIdle));
+        nameof(VulkanDevice.WaitIdle),
+        nameof(VulkanDevice.CreateSwapchain),
+        nameof(VulkanDevice.InjectValidationError));
 
     [Theory]
     [MemberData(nameof(LostMembers))]
@@ -347,6 +349,11 @@ public sealed partial class VulkanDeviceTests
                 return d.Device.Execute(Empty(0)).Error;
             case nameof(VulkanDevice.WaitIdle):
                 return d.Device.WaitIdle().Error;
+            case nameof(VulkanDevice.CreateSwapchain):
+                return d.Device.CreateSwapchain(new BackendSwapchainRequest(0, PixelSizeWindow.Source(), new SwapchainOptions(), 0)).Error;
+            case nameof(VulkanDevice.InjectValidationError):
+                d.Device.InjectValidationError();
+                return null;
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, "No call for this member.");
         }
