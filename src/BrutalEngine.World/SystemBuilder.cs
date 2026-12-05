@@ -18,6 +18,13 @@ namespace BrutalEngine.World;
 /// when <see cref="ISystem.Configure"/> returns, so terms added to a query builder later don't count.
 /// </para>
 /// <para>
+/// <b>System-owned queries.</b> A query built from <see cref="Query"/> belongs to the system: its <c>Changed</c> and
+/// <c>Added</c> filters compare against the system's last-run tick (<see cref="SystemContext.LastRunTick"/>) and match
+/// every chunk until the system's first run completes, and its enumerations neither set a tick of their own nor advance
+/// the world's change tick. So the system never sees its own writes as changes, however many loops it runs and whether
+/// or not it enumerates the query on a given run (docs/design/world.md, section 5).
+/// </para>
+/// <para>
 /// <b>Lifetime, allocation and threading.</b> Usable only until <see cref="ISystem.Configure"/> returns or throws:
 /// afterwards every member throws <see cref="InvalidOperationException"/>. Members allocate as the set grows and register
 /// types as the query terms do. Every member is for the world's owner thread and throws <see cref="WrongThreadException"/> on
@@ -37,7 +44,19 @@ public sealed class SystemBuilder
     private bool _exclusive;
     private bool _complete;
 
+    // The system's slot in the world's tick consumers, or -1 before the schedule registers it and after a release.
+    private int _tickSlot = -1;
+
     internal SystemBuilder(EcsWorld world) => _world = world;
+
+    /// <summary>Gets whether the system has completed a run: until then its queries' change filters match every chunk.</summary>
+    internal bool HasRun { get; private set; }
+
+    /// <summary>
+    /// Gets the system's last-run tick: the change tick when its last run returned, or, before its first run, when its
+    /// schedule built it. <c>0</c> while no slot is registered (a system whose <see cref="ISystem.Configure"/> threw).
+    /// </summary>
+    internal uint LastRunTick => _tickSlot >= 0 ? _world.TickConsumers.Get(_tickSlot) : 0u;
 
     /// <summary>Gets the access set (see the class remarks): component id index to write access, by index.</summary>
     internal IReadOnlyDictionary<int, bool> Access => _access;
@@ -53,7 +72,7 @@ public sealed class SystemBuilder
     public QueryBuilder Query()
     {
         ThrowIfUnusable("SystemBuilder.Query");
-        QueryBuilder query = new(_world);
+        QueryBuilder query = new(_world, this);
         _queries.Add(query);
         return query;
     }
@@ -126,6 +145,30 @@ public sealed class SystemBuilder
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Registers the system's last-run tick with the world's tick consumers, at the current change tick, so the world's
+    /// clamp reaches it. The schedule calls it once, before <see cref="ISystem.Configure"/>.
+    /// </summary>
+    /// <exception cref="OutOfMemoryException">The allocator can't grow the tick-consumer list. Nothing is registered.</exception>
+    internal void RegisterTick() => _tickSlot = _world.TickConsumers.Register(_world.ChangeTick);
+
+    /// <summary>Releases the tick slot, if registered: the schedule calls it when <see cref="ISystem.Configure"/> throws.</summary>
+    internal void ReleaseTick()
+    {
+        if (_tickSlot >= 0)
+        {
+            _world.TickConsumers.Release(_tickSlot);
+            _tickSlot = -1;
+        }
+    }
+
+    /// <summary>Completes a run: the last-run tick becomes the current change tick, and the system has run.</summary>
+    internal void CompleteRun()
+    {
+        _world.TickConsumers.Set(_tickSlot, _world.ChangeTick);
+        HasRun = true;
     }
 
     private SystemBuilder Declare<T>(bool write, string apiName)

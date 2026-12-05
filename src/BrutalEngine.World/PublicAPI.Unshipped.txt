@@ -280,3 +280,4 @@ static BrutalEngine.World.WorldOptions.operator ==(BrutalEngine.World.WorldOptio
 ~override BrutalEngine.World.StableComponentId.ToString() -> string
 ~override BrutalEngine.World.SystemConflict.Equals(object obj) -> bool
 ~override BrutalEngine.World.SystemConflict.ToString() -> string
+BrutalEngine.World.Schedule.Run(System.TimeSpan delta) -> void

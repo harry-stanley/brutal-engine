@@ -234,8 +234,8 @@ public sealed partial class EcsWorld : IDisposable
     internal ArchetypeSet Archetypes => _archetypes;
 
     /// <summary>
-    /// Frees everything the world allocated, the entity table, the archetypes' chunks, pooled chunks and the caches of
-    /// queries not yet disposed included. Idempotent: later calls do nothing.
+    /// Frees everything the world allocated, the entity table, the archetypes' chunks, pooled chunks, the caches of
+    /// queries not yet disposed and its schedules' command buffers included. Idempotent: later calls do nothing.
     /// </summary>
     /// <remarks>
     /// Afterwards every other member, and every member of its queries but <see cref="Query.Dispose"/> (which does
@@ -253,6 +253,7 @@ public sealed partial class EcsWorld : IDisposable
 
         _disposed = true;
         _components.MarkDisposed();
+        ReleaseSchedules();
 
         // Before the tick-consumer list, which holds their last-run tick slots.
         ReleaseQueries();

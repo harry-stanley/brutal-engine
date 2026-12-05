@@ -15,7 +15,7 @@ namespace BrutalEngine.World.Tests.Systems;
 public sealed class ScheduleTests
 {
     /// <summary>The members with the owner-thread and disposal checks.</summary>
-    public static TheoryData<string> Members => new() { "Add", "AddSyncPoint", "Build" };
+    public static TheoryData<string> Members => new() { "Add", "AddSyncPoint", "Build", "Run" };
 
     /// <summary>Invalid options: a name, an After list and a Before list, with the message each gives.</summary>
     public static TheoryData<string?, string[]?, string[]?, string> InvalidOptions => new()
@@ -254,6 +254,9 @@ public sealed class ScheduleTests
                 break;
             case "Build":
                 _ = schedule.Build();
+                break;
+            case "Run":
+                schedule.Run(TimeSpan.Zero);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, "Not a Schedule member.");

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BrutalEngine.Core;
+using BrutalEngine.World.Commands;
 using BrutalEngine.World.Internal;
 
 namespace BrutalEngine.World;
@@ -22,10 +23,21 @@ namespace BrutalEngine.World;
 /// <see cref="ScheduleReport.UnorderedConflicts"/>; that isn't an error. Sync points have no access.
 /// </para>
 /// <para>
+/// <b>Running.</b> <see cref="Run"/> runs the entries in the order <see cref="Build"/> reports, on the calling thread.
+/// Before each system the world advances <see cref="EcsWorld.ChangeTick"/>; when the system's
+/// <see cref="ISystem.Run"/> returns, its last-run tick becomes the current change tick. Each system has its own command
+/// buffer (<see cref="SystemContext.Commands"/>). A sync point plays back, in run order, the buffers of the systems
+/// before it not yet played; so do the start of each exclusive system and the end of every run. Each playback
+/// advances the change tick first, so systems after it see what it placed and changed (docs/design/world.md, section 7,
+/// "Sync points" and "Ticks").
+/// </para>
+/// <para>
 /// <b>Allocation and threading.</b> Setup work: <see cref="Add"/>, <see cref="AddSyncPoint"/> and <see cref="Build"/>
-/// allocate. They are for the world's owner thread and throw <see cref="WrongThreadException"/> on any other thread,
-/// and <see cref="ObjectDisposedException"/> once the world is disposed. The properties only read fields. The schedule
-/// doesn't own its systems.
+/// allocate. <see cref="Run"/> allocates no managed memory once the schedule is built and the archetypes its commands
+/// need exist. Every member but the properties is for the world's owner thread and throws
+/// <see cref="WrongThreadException"/> on any other thread, and <see cref="ObjectDisposedException"/> once the world is
+/// disposed; and none of them can be called while a schedule of the same world runs. The properties only read fields.
+/// The schedule doesn't own its systems; the world owns the systems' command buffers and disposes them with itself.
 /// </para>
 /// </remarks>
 public sealed class Schedule
@@ -42,13 +54,17 @@ public sealed class Schedule
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
     private bool _building;
 
-    /// <summary>Makes an empty schedule for <paramref name="world"/>.</summary>
+    // The entries in run order, from the last build; null until the first build and after an addition.
+    private Entry[]? _runOrder;
+
+    /// <summary>Makes an empty schedule for <paramref name="world"/>, which disposes its systems' buffers with itself.</summary>
     /// <param name="world">The world the schedule's systems belong to.</param>
     /// <param name="label">The schedule's label.</param>
     internal Schedule(EcsWorld world, ScheduleLabel label)
     {
         _world = world;
         Label = label;
+        world.AddSchedule(this);
     }
 
     /// <summary>Gets the schedule's label.</summary>
@@ -62,7 +78,8 @@ public sealed class Schedule
 
     /// <summary>
     /// Adds a system under <paramref name="options"/>. The first <see cref="Build"/> afterwards calls its
-    /// <see cref="ISystem.Configure"/>. The same system object can be added under several names.
+    /// <see cref="ISystem.Configure"/>; the next <see cref="Run"/> builds first. The same system object can be added
+    /// under several names.
     /// </summary>
     /// <param name="system">The system. The schedule keeps a reference but doesn't own it.</param>
     /// <param name="options">Its name and order constraints. Validated and copied.</param>
@@ -72,7 +89,9 @@ public sealed class Schedule
     /// schedule, or <see cref="SystemOptions.After"/> or <see cref="SystemOptions.Before"/> is <see langword="null"/> or
     /// holds a <see langword="null"/>, empty or white-space name. Nothing is added.
     /// </exception>
-    /// <exception cref="InvalidOperationException">Called from a system's <see cref="ISystem.Configure"/> during <see cref="Build"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Called from a system's <see cref="ISystem.Configure"/> during <see cref="Build"/>, or while a schedule of the world runs.
+    /// </exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     public void Add(ISystem system, SystemOptions options)
@@ -84,12 +103,14 @@ public sealed class Schedule
 
     /// <summary>
     /// Adds a sync point under <paramref name="options"/>: an entry ordered like a system, with no access of its own.
-    /// Sync points are where a running schedule will play back the command buffers of the systems before them.
+    /// <see cref="Run"/> plays back the command buffers of the systems before it there; the next run builds first.
     /// </summary>
     /// <param name="options">Its name and order constraints. Validated and copied.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">The options are invalid, as for <see cref="Add"/>. Nothing is added.</exception>
-    /// <exception cref="InvalidOperationException">Called from a system's <see cref="ISystem.Configure"/> during <see cref="Build"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Called from a system's <see cref="ISystem.Configure"/> during <see cref="Build"/>, or while a schedule of the world runs.
+    /// </exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     public void AddSyncPoint(SystemOptions options)
@@ -101,7 +122,8 @@ public sealed class Schedule
     /// <summary>
     /// Orders the systems and sync points, calls <see cref="ISystem.Configure"/> on each system not configured yet (in
     /// insertion order), and reports the order and the unordered conflicts. The same additions always give an equal
-    /// report.
+    /// report. Configuring a system also makes its command buffer and registers its last-run tick with the world, at the
+    /// current change tick.
     /// </summary>
     /// <returns>The order and the unordered conflicts. Allocates it.</returns>
     /// <exception cref="ArgumentException">
@@ -110,14 +132,18 @@ public sealed class Schedule
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The constraints form a cycle (the message lists it), or this is called from a system's
-    /// <see cref="ISystem.Configure"/> during a build. Both are checked before any system is configured.
+    /// <see cref="ISystem.Configure"/> during a build or while a schedule of the world runs. All are checked before any
+    /// system is configured.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The world's allocator can't provide a system's command buffer or tick slot. That system stays unconfigured.
     /// </exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <remarks>
     /// An exception from a system's <see cref="ISystem.Configure"/> propagates unchanged. Its builder is completed and
-    /// discarded, so that system stays unconfigured and the next build configures it again with a new builder, while the
-    /// systems configured before it stay configured.
+    /// discarded, its buffer disposed and its tick slot released, so that system stays unconfigured and the next build
+    /// configures it again with a new builder, while the systems configured before it stay configured.
     /// </remarks>
     public ScheduleReport Build()
     {
@@ -131,12 +157,113 @@ public sealed class Schedule
         var ordering = SystemOrdering.Create(options);
         ConfigureNewSystems();
         string[] order = new string[options.Length];
+        var runOrder = new Entry[options.Length];
         for (int i = 0; i < order.Length; i++)
         {
             order[i] = options[ordering.Order[i]].Name;
+            runOrder[i] = _entries[ordering.Order[i]];
         }
 
+        _runOrder = runOrder;
         return new ScheduleReport(order, FindConflicts(ordering));
+    }
+
+    /// <summary>
+    /// Runs the schedule once (see the class remarks, "Running"), building it first if a system or sync point was
+    /// added since the last build. Each system's <see cref="ISystem.Run"/> gets its own buffer, <paramref name="delta"/>
+    /// and its last-run tick, with <see cref="SystemContext.IsFirstRun"/> set on its first run.
+    /// </summary>
+    /// <param name="delta">The time step handed to every system.</param>
+    /// <exception cref="InvalidOperationException">
+    /// Called from a system's <see cref="ISystem.Configure"/> during <see cref="Build"/> or while a schedule of the
+    /// world runs (a system can't run a schedule); or a playback refuses a command (<see cref="CommandBuffer.Playback"/>).
+    /// </exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed, before the run or by one of its systems.</exception>
+    /// <remarks>
+    /// A build this run makes throws what <see cref="Build"/> throws, before any system runs. An exception from a system
+    /// or a playback propagates unchanged: the run stops there, every buffer of the schedule not played back yet is
+    /// cleared (its reservations released), and the schedule stays usable. A system that throws doesn't complete its
+    /// run, so its last-run tick and first-run flag stay as they were. The entries run on the calling thread, one after
+    /// another; the M2 executor will keep this order.
+    /// </remarks>
+    public void Run(TimeSpan delta)
+    {
+        ThrowIfUnusable("Schedule.Run");
+        if (_runOrder is null)
+        {
+            _ = Build();
+        }
+
+        Entry[] order = _runOrder!;
+        _world.RunningSchedule = this;
+        try
+        {
+            for (int position = 0; position < order.Length; position++)
+            {
+                Entry entry = order[position];
+                if (entry.System is not null)
+                {
+                    RunSystem(entry, delta);
+                }
+            }
+
+            _ = PlayBack(order, 0, order.Length);
+        }
+        catch
+        {
+            // A world disposed by a system has disposed the buffers already.
+            if (!_world.IsDisposed)
+            {
+                ClearBuffers(order);
+            }
+
+            throw;
+        }
+        finally
+        {
+            _world.RunningSchedule = null;
+        }
+    }
+
+    /// <summary>Disposes the systems' command buffers: the world calls it once, when it is disposed.</summary>
+    internal void ReleaseBuffers()
+    {
+        foreach (Entry entry in _entries)
+        {
+            entry.Buffer?.Dispose();
+        }
+    }
+
+    // Plays back, in run order, the buffers of the systems at positions from..to-1, and returns to.
+    private static int PlayBack(Entry[] order, int from, int to)
+    {
+        for (int position = from; position < to; position++)
+        {
+            order[position].Buffer?.Playback();
+        }
+
+        return to;
+    }
+
+    private static void ClearBuffers(Entry[] order)
+    {
+        foreach (Entry entry in order)
+        {
+            entry.Buffer?.Clear();
+        }
+    }
+
+    private void RunSystem(Entry entry, TimeSpan delta)
+    {
+        SystemBuilder system = entry.Access!;
+        _world.Advance();
+        SystemContext context = new(_world, entry.Buffer!, delta, system.LastRunTick, !system.HasRun);
+        entry.System!.Run(in context);
+
+        // A system that disposed the world ends the run here, before its tick slot (freed with the world) is touched.
+        _world.ThrowIfUnusableFor("Schedule.Run");
+        system.CompleteRun();
     }
 
     private void ConfigureNewSystems()
@@ -148,18 +275,7 @@ public sealed class Schedule
             {
                 if (entry.System is not null && entry.Access is null)
                 {
-                    // Completed even when Configure throws, so a builder the system kept can't be used afterwards.
-                    SystemBuilder builder = new(_world);
-                    try
-                    {
-                        entry.System.Configure(builder);
-                    }
-                    finally
-                    {
-                        builder.Complete();
-                    }
-
-                    entry.Access = builder;
+                    Configure(entry, entry.System);
                 }
             }
         }
@@ -167,6 +283,35 @@ public sealed class Schedule
         {
             _building = false;
         }
+    }
+
+    // The buffer and the tick slot come first, so Configure's queries can link to the slot; both go if anything throws.
+    private void Configure(Entry entry, ISystem system)
+    {
+        SystemBuilder builder = new(_world);
+        CommandBuffer buffer = new(_world);
+        try
+        {
+            builder.RegisterTick();
+            try
+            {
+                system.Configure(builder);
+            }
+            finally
+            {
+                // Completed even when Configure throws, so a builder the system kept can't be used afterwards.
+                builder.Complete();
+            }
+        }
+        catch
+        {
+            builder.ReleaseTick();
+            buffer.Dispose();
+            throw;
+        }
+
+        entry.Access = builder;
+        entry.Buffer = buffer;
     }
 
     // Pairs in run order: a later entry never has a path to an earlier one, so one HasPath per pair is enough.
@@ -235,6 +380,7 @@ public sealed class Schedule
         }
 
         _entries.Add(new Entry(system, options with { After = after, Before = before }));
+        _runOrder = null;
     }
 
     private static string[] CopyNames(IReadOnlyList<string>? names, string owner, string list, string paramName)
@@ -262,9 +408,14 @@ public sealed class Schedule
         {
             throw new InvalidOperationException($"{apiName}: the schedule is building; a system's Configure can't change or build its schedule.");
         }
+
+        if (_world.RunningSchedule is not null)
+        {
+            throw new InvalidOperationException($"{apiName}: a schedule of this world is running; schedules can't change, build or run until it returns.");
+        }
     }
 
-    /// <summary>A system or sync point, with its validated options and, once configured, the system's access.</summary>
+    /// <summary>A system or sync point, with its validated options and, once configured, the system's access and buffer.</summary>
     private sealed class Entry(ISystem? system, SystemOptions options)
     {
         public ISystem? System { get; } = system;
@@ -272,5 +423,7 @@ public sealed class Schedule
         public SystemOptions Options { get; } = options;
 
         public SystemBuilder? Access { get; set; }
+
+        public CommandBuffer? Buffer { get; set; }
     }
 }

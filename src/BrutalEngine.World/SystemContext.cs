@@ -19,7 +19,9 @@ public readonly struct SystemContext
     /// <param name="world">The world the system runs on.</param>
     /// <param name="commands">The system's own command buffer.</param>
     /// <param name="delta">The time step of this run.</param>
-    /// <param name="lastRunTick">The world's change tick when the system's previous run returned.</param>
+    /// <param name="lastRunTick">
+    /// The world's change tick when the system's previous run returned, or when its schedule built it before its first run.
+    /// </param>
     /// <param name="isFirstRun">Whether this is the system's first run.</param>
     internal SystemContext(EcsWorld world, CommandBuffer commands, TimeSpan delta, uint lastRunTick, bool isFirstRun)
     {
@@ -43,8 +45,8 @@ public readonly struct SystemContext
     public float DeltaSeconds => (float)Delta.TotalSeconds;
 
     /// <summary>
-    /// Gets the world's change tick when the system's previous run returned. The system's queries filter
-    /// <c>Changed</c> and <c>Added</c> against it.
+    /// Gets the world's change tick when the system's previous run returned (before its first run, when its schedule
+    /// built it). The system's queries filter <c>Changed</c> and <c>Added</c> against it.
     /// </summary>
     public uint LastRunTick { get; }
 

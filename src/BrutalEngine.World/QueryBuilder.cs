@@ -56,10 +56,20 @@ public sealed class QueryBuilder
     private const TermFlags FilterTerms = TermFlags.Changed | TermFlags.Added;
 
     private readonly EcsWorld _world;
+    private readonly SystemBuilder? _system;
     private readonly List<QueryTerm> _terms = [];
     private bool _built;
 
     internal QueryBuilder(EcsWorld world) => _world = world;
+
+    /// <summary>Starts a query owned by a system: the built query uses the system's last-run tick (<see cref="SystemBuilder"/>).</summary>
+    /// <param name="world">The system's world.</param>
+    /// <param name="system">The builder of the system that owns the query.</param>
+    internal QueryBuilder(EcsWorld world, SystemBuilder system)
+    {
+        _world = world;
+        _system = system;
+    }
 
     /// <summary>Gets the terms so far, one per component type, in the order the types were first named.</summary>
     internal ReadOnlySpan<QueryTerm> Terms => CollectionsMarshal.AsSpan(_terms);
@@ -144,7 +154,8 @@ public sealed class QueryBuilder
 
     /// <summary>
     /// Builds the query over the terms so far; with no terms it matches every archetype. Its cache starts empty and is
-    /// filled at first use, and its <see cref="Query.LastRunTick"/> starts at the world's current change tick.
+    /// filled at first use, and its <see cref="Query.LastRunTick"/> starts at the world's current change tick. A query
+    /// started from <see cref="SystemBuilder.Query"/> uses its system's last-run tick instead (<see cref="SystemBuilder"/>).
     /// </summary>
     /// <returns>The query, owned by the world.</returns>
     /// <exception cref="InvalidOperationException">The builder has built its query already.</exception>
@@ -156,7 +167,7 @@ public sealed class QueryBuilder
     public Query Build()
     {
         ThrowIfUnusable("QueryBuilder.Build");
-        Query query = _world.AddQuery(CollectionsMarshal.AsSpan(_terms));
+        Query query = _world.AddQuery(CollectionsMarshal.AsSpan(_terms), _system);
         _built = true;
         return query;
     }
