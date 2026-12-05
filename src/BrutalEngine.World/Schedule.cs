@@ -7,7 +7,7 @@ namespace BrutalEngine.World;
 
 /// <summary>
 /// An ordered set of systems and sync points in one world, named by a <see cref="ScheduleLabel"/>
-/// (docs/design/world.md, section 7). Worlds make schedules.
+/// (docs/design/world.md, section 7). It has no public constructor: the engine makes schedules.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -34,8 +34,8 @@ public sealed class Schedule
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
     private bool _building;
 
-    /// <summary>Makes an empty schedule; the world calls it.</summary>
-    /// <param name="world">The world the schedule's systems run on.</param>
+    /// <summary>Makes an empty schedule for <paramref name="world"/>.</summary>
+    /// <param name="world">The world the schedule's systems belong to.</param>
     /// <param name="label">The schedule's label.</param>
     internal Schedule(EcsWorld world, ScheduleLabel label)
     {
@@ -74,8 +74,8 @@ public sealed class Schedule
     }
 
     /// <summary>
-    /// Adds a sync point under <paramref name="options"/>, ordered like a system. It plays back the command buffers of
-    /// the systems before it when the schedule runs.
+    /// Adds a sync point under <paramref name="options"/>: an entry ordered like a system, with no access of its own.
+    /// Sync points are where a running schedule will play back the command buffers of the systems before them.
     /// </summary>
     /// <param name="options">Its name and order constraints. Validated and copied.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
