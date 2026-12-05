@@ -100,6 +100,30 @@ public sealed class ChildrenSlabTests
     }
 
     [Fact]
+    public void Grow_KeepsFreeLists()
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        using (ChildrenSlab slab = new(tracking))
+        {
+            int first = slab.Rent(1);
+            _ = slab.Rent(1);
+            int third = slab.Rent(1);
+            slab.Return(first, 1);
+            slab.Return(third, 1);
+
+            // 6 + 16 = 22 slots: the block grows from 16 to 32 with both class-1 ranges still free.
+            Assert.Equal(6, slab.Rent(4));
+            Assert.Equal(2 * ChildrenSlab.InitialCapacity, slab.Capacity);
+            Assert.Equal(third, slab.Rent(1));
+            Assert.Equal(first, slab.Rent(1));
+            Assert.Equal(22, slab.Rent(1));
+            Assert.Equal(24, slab.Used);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
     public void Grow_KeepsEveryRangesContents()
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
@@ -297,11 +321,18 @@ public sealed class ChildrenSlabTests
         tracking.ThrowIfLeaks();
         slab.Dispose();
         Assert.Equal(0, slab.Capacity);
+        Assert.Equal(0, slab.Used);
         Assert.Equal(0, slab.WalkCapacity);
         Assert.Throws<ObjectDisposedException>(() => slab.Rent(0));
         Assert.Throws<ObjectDisposedException>(() => slab.Return(0, 0));
         Assert.Throws<ObjectDisposedException>(() => slab.Range(0, 0));
         Assert.Throws<ObjectDisposedException>(() => slab.EnsureWalk(1));
+
+        // Disposal is checked before the arguments.
+        Assert.Throws<ObjectDisposedException>(() => slab.Rent(-1));
+        Assert.Throws<ObjectDisposedException>(() => slab.Return(-1, ChildrenSlab.ClassCount));
+        Assert.Throws<ObjectDisposedException>(() => slab.Range(-1, -1));
+        Assert.Throws<ObjectDisposedException>(() => slab.EnsureWalk(0));
     }
 
     [Fact]
@@ -329,6 +360,40 @@ public sealed class ChildrenSlabTests
         }
 
         tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void CarveAndGrowth_DoNotAllocate()
+    {
+        // Warm the same sequence on another slab first, so the window doesn't count first-use jitting. The heap
+        // allocator allocates no managed memory, unlike the tracking allocator's bookkeeping.
+        HeapAllocator heap = new();
+        using (ChildrenSlab warm = new(heap))
+        {
+            _ = CarveAndGrow(warm);
+        }
+
+        using ChildrenSlab slab = new(heap);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long checksum = CarveAndGrow(slab);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.NotEqual(0, checksum);
+        Assert.Equal(128, slab.Capacity);
+        Assert.Equal(4 * ChildrenSlab.InitialWalkCapacity, slab.WalkCapacity);
+    }
+
+    // Carves without growth and with growths of one and of several doublings, and grows the walk stack twice.
+    private static long CarveAndGrow(ChildrenSlab slab)
+    {
+        long checksum = slab.Rent(0);
+        checksum += slab.Rent(1);
+        checksum += slab.Rent(4);
+        checksum += slab.Rent(6);
+        checksum += slab.Capacity;
+        checksum += slab.EnsureWalk(1).Length;
+        checksum += slab.EnsureWalk((3 * ChildrenSlab.InitialWalkCapacity) + 1).Length;
+        return checksum;
     }
 
     // Rents a range of each class 0-5 four times, writes and reads them back through Range, then returns them all.
