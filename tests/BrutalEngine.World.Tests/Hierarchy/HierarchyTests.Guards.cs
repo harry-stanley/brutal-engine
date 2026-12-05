@@ -2,6 +2,7 @@ using System;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.World.Hierarchy;
 using BrutalEngine.World.Tests.Entities;
+using BrutalEngine.World.Tests.Systems;
 using Xunit;
 using static BrutalEngine.World.Tests.Hierarchy.HierarchyTestSupport;
 
@@ -100,13 +101,11 @@ public sealed partial class HierarchyTests
         Entity[] e = SpawnMany(world, 2);
         world.SetParent(e[1], e[0]);
 
-        // Inside a system: a Write without write access fails on access; with it, on the hierarchy rule. A Set from a
-        // non-exclusive system fails on exclusivity first.
+        // Inside a system: a Write fails on access (write access to Parent can't be declared), and a Set from a
+        // non-exclusive system fails on exclusivity first. Outside a system, the hierarchy rule (DirectWrites_Throw).
         Exception? undeclared = RunInSystem(world, b => b.Reads<Parent>(), w => w.Write<Parent>(Entity.Null));
-        Exception? declared = RunInSystem(world, b => b.Writes<Parent>(), w => w.Write<Parent>(Entity.Null));
-        Exception? notExclusive = RunInSystem(world, b => b.Writes<Parent>(), w => w.Set(Entity.Null, default(Parent)));
+        Exception? notExclusive = RunInSystem(world, b => b.Writes<Health>(), w => w.Set(Entity.Null, default(Parent)));
         Assert.Contains("didn't declare write access", Assert.IsType<InvalidOperationException>(undeclared).Message, StringComparison.Ordinal);
-        Assert.Contains("engine-managed", Assert.IsType<InvalidOperationException>(declared).Message, StringComparison.Ordinal);
         Assert.Contains("isn't exclusive", Assert.IsType<InvalidOperationException>(notExclusive).Message, StringComparison.Ordinal);
 
         world.Dispose();
@@ -159,6 +158,55 @@ public sealed partial class HierarchyTests
             Assert.Equal(1, parents.CountEntities());
             Assert.Equal(1, children.CountEntities());
             Assert.Equal(1, optional.CountEntities());
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(nameof(Parent))]
+    [InlineData(nameof(Children))]
+    public void SystemWrites_OnHierarchyComponent_ThrowsAtScheduleBuild(string component)
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        using (EcsWorld world = NewWorld(tracking))
+        {
+            // A valid declaration first; the system's Configure runs inside Schedule.Build, which throws.
+            bool parent = component == nameof(Parent);
+            int types = world.Components.Count;
+            Schedule schedule = new(world, ScheduleLabel.Update);
+            schedule.Add(
+                new TestSystem(b => _ = parent ? b.Reads<Health>().Writes<Parent>() : b.Reads<Health>().Writes<Children>()),
+                ScheduleOrderingTests.Options("S"));
+
+            InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => schedule.Build());
+            string fullName = parent ? typeof(Parent).FullName! : typeof(Children).FullName!;
+            Assert.StartsWith($"SystemBuilder.Writes<{fullName}>: the hierarchy components are engine-managed", exception.Message, StringComparison.Ordinal);
+
+            // Only Health was registered: the check comes before the type is. The schedule fails the same way again.
+            Assert.Equal(types + 1, world.Components.Count);
+            Assert.False(world.Components.TryGetId<Parent>(out _));
+            Assert.False(world.Components.TryGetId<Children>(out _));
+            Assert.Throws<InvalidOperationException>(() => schedule.Build());
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void SystemReads_OnHierarchyComponents_Build_AndCompletedBuilderRefusesFirst()
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        using (EcsWorld world = NewWorld(tracking))
+        {
+            Schedule schedule = new(world, ScheduleLabel.Update);
+            TestSystem system = new(b => b.Reads<Parent>().Reads<Children>().Writes<Health>());
+            schedule.Add(system, ScheduleOrderingTests.Options("S"));
+            _ = schedule.Build();
+
+            // After Configure returned, the builder's own rule wins over the hierarchy rule.
+            InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => system.LastBuilder!.Writes<Parent>());
+            Assert.Contains("Configure has returned", exception.Message, StringComparison.Ordinal);
         }
 
         tracking.ThrowIfLeaks();

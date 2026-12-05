@@ -237,9 +237,15 @@ public sealed partial class EcsWorld
         (_components.TryGetId<Parent>(out ComponentId parent) && parent.Index == component)
         || (_components.TryGetId<Children>(out ComponentId children) && children.Index == component);
 
-    // Throws for Parent and Children, which only the hierarchy members change: the check of every direct add, set,
-    // remove, write and typed spawn. Value types, so the comparison is a constant the JIT folds away.
-    private static void ThrowIfHierarchy<T>(string apiName)
+    /// <summary>
+    /// Throws for <see cref="Parent"/> and <see cref="Children"/>, which only the hierarchy members change: the check of
+    /// every direct add, set, remove, write and typed spawn, and of <see cref="SystemBuilder.Writes{T}"/>. Value types,
+    /// so the comparison is a constant the JIT folds away.
+    /// </summary>
+    /// <typeparam name="T">The component type.</typeparam>
+    /// <param name="apiName">The member, for the message.</param>
+    /// <exception cref="InvalidOperationException"><typeparamref name="T"/> is a hierarchy component.</exception>
+    internal static void ThrowIfHierarchy<T>(string apiName)
         where T : unmanaged, IComponent
     {
         if (typeof(T) == typeof(Parent) || typeof(T) == typeof(Children))
