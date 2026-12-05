@@ -202,7 +202,10 @@ public sealed class FakePlatformWindow : IWindow
         _failures[index] = error;
     }
 
-    /// <summary>Changes <see cref="Size"/>, in window coordinates, and queues <see cref="PlatformEventKind.WindowResized"/> with it.</summary>
+    /// <summary>
+    /// Changes <see cref="Size"/>, in window coordinates, and queues <see cref="PlatformEventKind.WindowResized"/> with it.
+    /// An unchanged value still queues its event, as SDL's first event after a window's creation does (SDL itself drops other repeats).
+    /// </summary>
     /// <param name="size">The new size; a side may be zero.</param>
     /// <exception cref="ArgumentOutOfRangeException">A side is negative.</exception>
     /// <exception cref="InvalidOperationException">The platform's event queue is full.</exception>
@@ -218,7 +221,7 @@ public sealed class FakePlatformWindow : IWindow
 
     /// <summary>
     /// Changes <see cref="PixelSize"/> and the <see cref="ContentSize"/> computed from it, and queues
-    /// <see cref="PlatformEventKind.WindowPixelSizeChanged"/> with the pixel size.
+    /// <see cref="PlatformEventKind.WindowPixelSizeChanged"/> with the pixel size. An unchanged value still queues its event, as SDL's first event after a window's creation does (SDL itself drops other repeats).
     /// </summary>
     /// <param name="pixelSize">The new pixel size; a side may be zero, as a minimised window can report.</param>
     /// <exception cref="ArgumentOutOfRangeException">A side is negative.</exception>
@@ -236,7 +239,7 @@ public sealed class FakePlatformWindow : IWindow
 
     /// <summary>
     /// Changes <see cref="DisplayScale"/> and the <see cref="ContentSize"/> computed with it, and queues
-    /// <see cref="PlatformEventKind.WindowDisplayScaleChanged"/> with the scale.
+    /// <see cref="PlatformEventKind.WindowDisplayScaleChanged"/> with the scale. An unchanged value still queues its event, as SDL's first event after a window's creation does (SDL itself drops other repeats).
     /// </summary>
     /// <param name="displayScale">The new scale: finite and above 0.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="displayScale"/> isn't finite and above 0.</exception>

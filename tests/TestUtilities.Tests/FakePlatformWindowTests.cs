@@ -150,7 +150,8 @@ public sealed class FakePlatformWindowTests : IDisposable
 
     public static TheoryData<string> Changes() =>
     [
-        "size", "pixel size", "display scale", "pixel size at scale", "minimise", "restore minimised", "maximise",
+        "size", "pixel size", "display scale", "pixel size at scale", "unchanged size", "unchanged pixel size",
+        "unchanged display scale", "minimise", "restore minimised", "maximise",
         "restore maximised", "minimise maximised", "minimised to maximised", "hide", "show", "focus",
         "unfocus", "mouse enter", "mouse leave", "occlude", "expose", "unchanged", "every flag", "every flag off",
     ];
@@ -209,14 +210,32 @@ public sealed class FakePlatformWindowTests : IDisposable
                 Assert.Equal(new WindowSize(3, 5), window.ContentSize);
                 break;
 
+            case "unchanged size":
+                window.ChangeSize(new WindowSize(640, 480));
+                pumped = Assert.Single(Pump());
+                Assert.Equal((new WindowSize(640, 480), new WindowSize(640, 480)), (pumped.Size, window.Size));
+                break;
+
+            case "unchanged pixel size":
+                window.ChangePixelSize(new WindowSize(640, 480));
+                pumped = Assert.Single(Pump());
+                Assert.Equal((new WindowSize(640, 480), new WindowSize(640, 480), new WindowSize(640, 480)), (pumped.Size, window.PixelSize, window.ContentSize));
+                break;
+
+            case "unchanged display scale":
+                window.ChangeDisplayScale(1f);
+                pumped = Assert.Single(Pump());
+                Assert.Equal((1f, 1f, new WindowSize(640, 480)), (pumped.Scale, window.DisplayScale, window.ContentSize));
+                break;
+
             default:
                 throw new ArgumentOutOfRangeException(nameof(change), change, "Unknown change.");
         }
 
         PlatformEventKind kind = change switch
         {
-            "size" => PlatformEventKind.WindowResized,
-            "display scale" => PlatformEventKind.WindowDisplayScaleChanged,
+            "size" or "unchanged size" => PlatformEventKind.WindowResized,
+            "display scale" or "unchanged display scale" => PlatformEventKind.WindowDisplayScaleChanged,
             _ => PlatformEventKind.WindowPixelSizeChanged,
         };
         Assert.Equal(new PlatformEventHeader(kind, window.Id, 42), pumped.Header);
