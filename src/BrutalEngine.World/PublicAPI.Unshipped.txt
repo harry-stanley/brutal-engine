@@ -88,6 +88,8 @@ BrutalEngine.World.EcsWorld.Name.get -> string!
 BrutalEngine.World.EcsWorld.Query() -> BrutalEngine.World.QueryBuilder!
 BrutalEngine.World.EcsWorld.Ref(BrutalEngine.World.Entity entity) -> BrutalEngine.World.EntityRef
 BrutalEngine.World.EcsWorld.Remove<T>(BrutalEngine.World.Entity entity) -> bool
+BrutalEngine.World.EcsWorld.RunSchedule(BrutalEngine.World.ScheduleLabel label, System.TimeSpan delta) -> void
+BrutalEngine.World.EcsWorld.Schedules.get -> BrutalEngine.World.ScheduleCollection!
 BrutalEngine.World.EcsWorld.Set<T>(BrutalEngine.World.Entity entity, in T value) -> void
 BrutalEngine.World.EcsWorld.Spawn() -> BrutalEngine.World.Entity
 BrutalEngine.World.EcsWorld.Spawn<T1, T2, T3, T4>(in T1 c1, in T2 c2, in T3 c3, in T4 c4) -> BrutalEngine.World.Entity
@@ -144,8 +146,14 @@ BrutalEngine.World.Schedule
 BrutalEngine.World.Schedule.Add(BrutalEngine.World.ISystem! system, BrutalEngine.World.SystemOptions! options) -> void
 BrutalEngine.World.Schedule.AddSyncPoint(BrutalEngine.World.SystemOptions! options) -> void
 BrutalEngine.World.Schedule.Build() -> BrutalEngine.World.ScheduleReport!
+BrutalEngine.World.Schedule.GetTimings(System.Span<BrutalEngine.World.SystemTiming> destination) -> int
 BrutalEngine.World.Schedule.Label.get -> BrutalEngine.World.ScheduleLabel
+BrutalEngine.World.Schedule.Run(System.TimeSpan delta) -> void
 BrutalEngine.World.Schedule.SystemCount.get -> int
+BrutalEngine.World.ScheduleCollection
+BrutalEngine.World.ScheduleCollection.Create(BrutalEngine.World.ScheduleLabel label) -> BrutalEngine.World.Schedule!
+BrutalEngine.World.ScheduleCollection.TryGet(BrutalEngine.World.ScheduleLabel label, out BrutalEngine.World.Schedule? schedule) -> bool
+BrutalEngine.World.ScheduleCollection.this[BrutalEngine.World.ScheduleLabel label].get -> BrutalEngine.World.Schedule!
 BrutalEngine.World.ScheduleLabel
 BrutalEngine.World.ScheduleLabel.Deconstruct(out string! Name) -> void
 BrutalEngine.World.ScheduleLabel.Equals(BrutalEngine.World.ScheduleLabel other) -> bool
@@ -202,6 +210,15 @@ BrutalEngine.World.SystemOptions.Equals(BrutalEngine.World.SystemOptions? other)
 BrutalEngine.World.SystemOptions.Name.get -> string!
 BrutalEngine.World.SystemOptions.Name.init -> void
 BrutalEngine.World.SystemOptions.SystemOptions() -> void
+BrutalEngine.World.SystemTiming
+BrutalEngine.World.SystemTiming.Deconstruct(out string! Name, out System.TimeSpan Elapsed) -> void
+BrutalEngine.World.SystemTiming.Elapsed.get -> System.TimeSpan
+BrutalEngine.World.SystemTiming.Elapsed.init -> void
+BrutalEngine.World.SystemTiming.Equals(BrutalEngine.World.SystemTiming other) -> bool
+BrutalEngine.World.SystemTiming.Name.get -> string!
+BrutalEngine.World.SystemTiming.Name.init -> void
+BrutalEngine.World.SystemTiming.SystemTiming() -> void
+BrutalEngine.World.SystemTiming.SystemTiming(string! Name, System.TimeSpan Elapsed) -> void
 BrutalEngine.World.WorldOptions
 BrutalEngine.World.WorldOptions.<Clone>$() -> BrutalEngine.World.WorldOptions!
 BrutalEngine.World.WorldOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
@@ -239,6 +256,7 @@ override BrutalEngine.World.SystemConflict.GetHashCode() -> int
 override BrutalEngine.World.SystemOptions.Equals(object? obj) -> bool
 override BrutalEngine.World.SystemOptions.GetHashCode() -> int
 override BrutalEngine.World.SystemOptions.ToString() -> string!
+override BrutalEngine.World.SystemTiming.GetHashCode() -> int
 override BrutalEngine.World.WorldOptions.Equals(object? obj) -> bool
 override BrutalEngine.World.WorldOptions.GetHashCode() -> int
 override BrutalEngine.World.WorldOptions.ToString() -> string!
@@ -266,6 +284,8 @@ static BrutalEngine.World.SystemConflict.operator !=(BrutalEngine.World.SystemCo
 static BrutalEngine.World.SystemConflict.operator ==(BrutalEngine.World.SystemConflict left, BrutalEngine.World.SystemConflict right) -> bool
 static BrutalEngine.World.SystemOptions.operator !=(BrutalEngine.World.SystemOptions? left, BrutalEngine.World.SystemOptions? right) -> bool
 static BrutalEngine.World.SystemOptions.operator ==(BrutalEngine.World.SystemOptions? left, BrutalEngine.World.SystemOptions? right) -> bool
+static BrutalEngine.World.SystemTiming.operator !=(BrutalEngine.World.SystemTiming left, BrutalEngine.World.SystemTiming right) -> bool
+static BrutalEngine.World.SystemTiming.operator ==(BrutalEngine.World.SystemTiming left, BrutalEngine.World.SystemTiming right) -> bool
 static BrutalEngine.World.WorldOptions.operator !=(BrutalEngine.World.WorldOptions? left, BrutalEngine.World.WorldOptions? right) -> bool
 static BrutalEngine.World.WorldOptions.operator ==(BrutalEngine.World.WorldOptions? left, BrutalEngine.World.WorldOptions? right) -> bool
 ~override BrutalEngine.World.ComponentId.Equals(object obj) -> bool
@@ -280,4 +300,5 @@ static BrutalEngine.World.WorldOptions.operator ==(BrutalEngine.World.WorldOptio
 ~override BrutalEngine.World.StableComponentId.ToString() -> string
 ~override BrutalEngine.World.SystemConflict.Equals(object obj) -> bool
 ~override BrutalEngine.World.SystemConflict.ToString() -> string
-BrutalEngine.World.Schedule.Run(System.TimeSpan delta) -> void
+~override BrutalEngine.World.SystemTiming.Equals(object obj) -> bool
+~override BrutalEngine.World.SystemTiming.ToString() -> string

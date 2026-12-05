@@ -307,6 +307,7 @@ public sealed partial class EcsWorld
         where T : unmanaged, IComponent
     {
         ThrowIfUnusable("EcsWorld.Has");
+        _accessGuard.ThrowIfCannotRead<T>(_components, "EcsWorld.Has");
         EntityRecord record = _entities.Validate(entity);
         return _components.TryGetId<T>(out ComponentId id) && _archetypes[record.Archetype].Signature.Contains(id.Index);
     }
@@ -338,6 +339,7 @@ public sealed partial class EcsWorld
         where T : unmanaged, IComponent
     {
         ThrowIfUnusable("EcsWorld.Get");
+        _accessGuard.ThrowIfCannotRead<T>(_components, "EcsWorld.Get");
         EntityRecord record = _entities.Validate(entity);
         Archetype archetype = _archetypes[record.Archetype];
         int column = ColumnFor<T>(entity, archetype, "EcsWorld.Get");
@@ -379,6 +381,7 @@ public sealed partial class EcsWorld
         where T : unmanaged, IComponent
     {
         ThrowIfUnusable("EcsWorld.Write");
+        _accessGuard.ThrowIfCannotWrite<T>(_components, "EcsWorld.Write");
         EntityRecord record = _entities.Validate(entity);
         Archetype archetype = _archetypes[record.Archetype];
         int column = ColumnFor<T>(entity, archetype, "EcsWorld.Write");
@@ -414,6 +417,7 @@ public sealed partial class EcsWorld
         where T : unmanaged, IComponent
     {
         ThrowIfUnusable("EcsWorld.TryGet");
+        _accessGuard.ThrowIfCannotRead<T>(_components, "EcsWorld.TryGet");
         EntityRecord record = _entities.Validate(entity);
         Archetype archetype = _archetypes[record.Archetype];
         int column = ColumnFor<T>(entity, archetype, "EcsWorld.TryGet");
