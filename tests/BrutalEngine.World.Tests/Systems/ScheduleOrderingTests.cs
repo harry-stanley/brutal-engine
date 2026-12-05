@@ -189,6 +189,26 @@ public sealed class ScheduleOrderingTests
         tracking.ThrowIfLeaks();
     }
 
+    [Theory]
+    [InlineData("B", "A")]
+    [InlineData("B,B", "")]
+    public void Build_RedundantConstraints_OrderOnce(string after, string before)
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
+        {
+            // The same constraint twice: once from each side, or twice in one list.
+            Schedule schedule = new(world, ScheduleLabel.Update);
+            schedule.Add(new TestSystem(), Options("A", after: after.Split(',')));
+            schedule.Add(new TestSystem(), Options("B", before: before.Length == 0 ? [] : [before]));
+            schedule.Add(new TestSystem(), Options("C"));
+
+            Assert.Equal(["B", "A", "C"], schedule.Build().Order);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
     [Fact]
     public void Add_CopiesTheConstraintLists()
     {
