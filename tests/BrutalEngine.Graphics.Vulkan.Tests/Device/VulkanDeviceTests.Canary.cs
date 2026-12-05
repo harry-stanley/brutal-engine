@@ -1,5 +1,6 @@
 using System;
 using Brutal.VulkanApi;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan.Instances;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
@@ -108,6 +109,32 @@ public sealed partial class VulkanDeviceTests
 
             Assert.Equal(errors + 1, d.Device.ValidationErrors);
             Assert.Equal((instance.ValidationErrors, instance.ValidationWarnings), (d.Device.ValidationErrors, d.Device.ValidationWarnings));
+        }
+    }
+
+    // A canary image that can't be created is one Error line and nothing pending: the next frame reports nothing, and a
+    // later injection still fires once.
+    [Fact]
+    public void Canary_FailedImage_LoggedAndNothingPending()
+    {
+        foreach (GpuDevices.Adapter adapter in fixture.Raw.Presenting())
+        {
+            using TestDevice d = new(fixture.Raw.Instance, adapter);
+            long errors = d.Device.ValidationErrors;
+            VulkanFaultInjector faults = new();
+            faults.FailNth(VulkanCall.CreateImage, 1, VkResult.ErrorOutOfDeviceMemory);
+            d.Gate.Faults = faults;
+
+            d.Device.InjectValidationError();
+
+            d.Gate.Faults = null;
+            Assert.False(StillArmed(faults, VulkanCall.CreateImage), $"{d.Name}: the canary image was never made");
+            Assert.Single(d.Log.Entries, e => e.Level == LogLevel.Error && e.Message.StartsWith("validation canary not injected: ", StringComparison.Ordinal));
+            Assert.True(d.Device.BeginFrame(0).IsSuccess && d.Device.Execute(Empty(0)).IsSuccess && d.Device.WaitForFrame(0).IsSuccess, d.Name);
+            Assert.Equal(errors, d.Device.ValidationErrors);
+            d.Device.InjectValidationError();
+            Assert.True(d.Device.BeginFrame(0).IsSuccess && d.Device.Execute(Empty(0)).IsSuccess && d.Device.WaitForFrame(0).IsSuccess, d.Name);
+            Assert.Equal(errors + 1, d.Device.ValidationErrors);
         }
     }
 }

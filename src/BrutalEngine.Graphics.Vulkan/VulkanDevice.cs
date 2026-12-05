@@ -202,7 +202,9 @@ internal sealed partial class VulkanDevice : IDisposable
     /// <remarks>
     /// Injections before one <c>Execute</c> coalesce into one message, and the layer stops repeating it after its
     /// duplicate-message limit. A canary image that can't be created is logged at <see cref="LogLevel.Error"/> and nothing
-    /// is pending; on a lost device nothing is injected and the driver isn't called. May allocate (the first injection).
+    /// is pending; on a lost device nothing is injected and the driver isn't called. The next <c>Execute</c> takes the pending
+    /// barrier before it records the plan, so a frame whose recording then fails drops the injection unsubmitted. May
+    /// allocate (the first injection).
     /// </remarks>
     public void InjectValidationError()
     {
