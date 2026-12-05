@@ -15,7 +15,8 @@ namespace BrutalEngine.Runtime;
 /// <see cref="CrashException"/> and <see cref="Degradations"/> by reference.
 /// </para>
 /// <para>
-/// An immutable record, safe to share between threads. Creating one allocates; reading it doesn't. Its
+/// An immutable record, safe to share between threads, as long as nobody modifies the <see cref="Degradations"/> list
+/// it holds (see there). Creating one allocates; reading it doesn't. Its
 /// <see cref="object.ToString"/> is the compiler-generated record form, which formats the numbers with the current
 /// culture.
 /// </para>
@@ -58,5 +59,9 @@ public sealed record HostRunResult
     /// <summary>
     /// The degradable failures the run continued after, in the order they happened. Default empty.
     /// </summary>
+    /// <remarks>
+    /// Held by reference: the result doesn't copy the list, so whoever creates the result must not modify the list
+    /// afterwards. The host builds it from an array of its own.
+    /// </remarks>
     public IReadOnlyList<HostFailure> Degradations { get; init; } = [];
 }
