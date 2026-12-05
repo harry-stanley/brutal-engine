@@ -29,7 +29,13 @@ public sealed partial class VulkanDeviceTests
         nameof(VulkanDevice.CreatePipelineLayout),
         nameof(VulkanDevice.CreateGraphicsPipeline),
         nameof(VulkanDevice.CreateComputePipeline),
-        nameof(VulkanDevice.SetDebugName));
+        nameof(VulkanDevice.SetDebugName),
+        nameof(VulkanDevice.CreateBindGroup),
+        nameof(VulkanDevice.WaitForFrame),
+        nameof(VulkanDevice.IsFrameComplete),
+        nameof(VulkanDevice.BeginFrame),
+        nameof(VulkanDevice.Execute),
+        nameof(VulkanDevice.WaitIdle));
 
     [Theory]
     [MemberData(nameof(LostMembers))]
@@ -106,6 +112,9 @@ public sealed partial class VulkanDeviceTests
         Layouts layouts = CreateBindingsLayout(d);
         Triangle triangle = CreateTriangle(d);
         ulong buffer = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Uniform }, BackendMemory.HostUpload)).Id;
+
+        // A completed frame in slot 0, so its fence has had a submit: a wait or poll there would reach the driver.
+        Assert.True(d.Device.BeginFrame(0).IsSuccess && d.Device.Execute(Empty(0)).IsSuccess && d.Device.WaitForFrame(0).IsSuccess, d.Name);
         return new Prepared(texture, d.Handles.Texture(texture), layouts, triangle, buffer);
     }
 
@@ -176,6 +185,20 @@ public sealed partial class VulkanDeviceTests
             case nameof(VulkanDevice.SetDebugName):
                 d.Device.SetDebugName(BackendObjectKind.Buffer, p.Buffer, "lost"u8);
                 return null;
+            case nameof(VulkanDevice.CreateBindGroup):
+                BindGroupEntry[] entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(d.Handles.Buffer(p.Buffer)))];
+                result = d.Device.CreateBindGroup(new BindGroupDescription { Layout = d.Handles.GroupLayout(p.Layouts.Set1), Entries = entries });
+                break;
+            case nameof(VulkanDevice.WaitForFrame):
+                return d.Device.WaitForFrame(0).Error;
+            case nameof(VulkanDevice.IsFrameComplete):
+                return d.Device.IsFrameComplete(0).Error;
+            case nameof(VulkanDevice.BeginFrame):
+                return d.Device.BeginFrame(0).Error;
+            case nameof(VulkanDevice.Execute):
+                return d.Device.Execute(Empty(0)).Error;
+            case nameof(VulkanDevice.WaitIdle):
+                return d.Device.WaitIdle().Error;
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, "No call for this member.");
         }

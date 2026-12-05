@@ -287,6 +287,8 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
     [Theory]
     [InlineData((int)VulkanCall.CreateVmaAllocator)]
     [InlineData((int)VulkanCall.CreatePipelineCache)]
+    [InlineData((int)VulkanCall.CreateCommandPool)]
+    [InlineData((int)VulkanCall.CreateFence)]
     public void Create_InjectedFailure_ReturnsItAndLeavesTheCore(int call)
     {
         OnEveryAdapter(d =>
@@ -404,7 +406,7 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
         ColorTargets = new ColorTargetState[] { new(TextureFormat.Rgba8Unorm, null) },
     };
 
-    // One live object of every kind the device creates without a frame, unnamed, oldest first.
+    // One live object of every kind the device creates, unnamed, oldest first; the bind group is persistent.
     private static List<(BackendObjectKind Kind, ulong Id)> CreateOneOfEach(TestDevice d)
     {
         ulong buffer = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Uniform }, BackendMemory.HostUpload)).Id;
@@ -415,13 +417,15 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
         ulong compute = d.Created(d.Device.CreateComputePipeline(new ComputePipelineDescription { Layout = layouts.Handle, Compute = new ShaderStage(layouts.Module, "main") }));
         Triangle triangle = CreateTriangle(d);
         ulong graphics = d.Created(d.Device.CreateGraphicsPipeline(TriangleDescription(triangle)));
+        BindGroupEntry[] entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(d.Handles.Buffer(buffer)))];
+        ulong group = d.Created(d.Device.CreateBindGroup(new BindGroupDescription { Layout = d.Handles.GroupLayout(layouts.Set1), Entries = entries }));
         return
         [
             (BackendObjectKind.Buffer, buffer), (BackendObjectKind.Texture, texture), (BackendObjectKind.TextureView, view),
             (BackendObjectKind.Sampler, sampler), (BackendObjectKind.BindGroupLayout, layouts.Set0), (BackendObjectKind.BindGroupLayout, layouts.Set1),
             (BackendObjectKind.PipelineLayout, layouts.Layout), (BackendObjectKind.ShaderModule, layouts.ModuleId), (BackendObjectKind.ComputePipeline, compute),
             (BackendObjectKind.PipelineLayout, triangle.LayoutId), (BackendObjectKind.ShaderModule, triangle.VertexId),
-            (BackendObjectKind.ShaderModule, triangle.FragmentId), (BackendObjectKind.GraphicsPipeline, graphics),
+            (BackendObjectKind.ShaderModule, triangle.FragmentId), (BackendObjectKind.GraphicsPipeline, graphics), (BackendObjectKind.BindGroup, group),
         ];
     }
 

@@ -5,6 +5,7 @@ using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Instances;
+using BrutalEngine.Graphics.Vulkan.Recording;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
 using BrutalEngine.Graphics.Vulkan.Tests.Validation;
 using Xunit;
@@ -21,9 +22,10 @@ internal sealed class TestDevice : IDisposable
     public const int FramesInFlight = 2;
 
     private readonly Logger _logger;
+    private readonly FrameRecorder.INative? _commands;
     private bool _disposed;
 
-    public TestDevice(VulkanInstance instance, GpuDevices.Adapter adapter, int framesInFlight = FramesInFlight)
+    public TestDevice(VulkanInstance instance, GpuDevices.Adapter adapter, int framesInFlight = FramesInFlight, TimeSpan? timeout = null, FrameRecorder.INative? commands = null)
     {
         Name = adapter.Candidate.Name;
         Log = new ValidationLog();
@@ -35,11 +37,12 @@ internal sealed class TestDevice : IDisposable
             Allocator = Allocator,
             Validation = true,
             FramesInFlight = framesInFlight,
-            GpuTimeout = TimeSpan.FromSeconds(5),
+            GpuTimeout = timeout ?? TimeSpan.FromSeconds(5),
             ApplicationName = nameof(TestDevice),
         };
         Handles = new FrontEndHandles(new BackendObjectTable());
         Core = Created(GpuDevices.Create(instance, adapter, Gate, null));
+        _commands = commands;
         Info = new GraphicsAdapterInfo { Index = 0, Name = Name, Type = adapter.Candidate.Type, Driver = "test", ApiVersion = "test", RejectionReasons = [] };
         Result<VulkanDevice> device = VulkanDevice.Create(Parts(instance), Request, Handles.Table);
         if (!device.IsSuccess)
@@ -71,7 +74,7 @@ internal sealed class TestDevice : IDisposable
     /// <summary>Gets what the device logged under its own category (not the validation layer's messages).</summary>
     public ValidationLog Log { get; }
 
-    public VulkanDevice.Parts Parts(VulkanInstance instance) => new(instance, false, Core, Gate, Info, _logger.CreateCategory("Graphics.Vulkan"));
+    public VulkanDevice.Parts Parts(VulkanInstance instance) => new(instance, false, Core, Gate, Info, _logger.CreateCategory("Graphics.Vulkan"), _commands);
 
     public void Dispose()
     {

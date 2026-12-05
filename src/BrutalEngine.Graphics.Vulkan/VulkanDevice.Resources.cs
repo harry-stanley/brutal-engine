@@ -2,6 +2,7 @@ using System;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Descriptors;
 using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Resources;
@@ -13,6 +14,9 @@ internal sealed partial class VulkanDevice
 {
     /// <summary>The internal error for a view whose texture id isn't live: a front-end bug, reported without a driver call.</summary>
     internal const string StaleTexture = "texture view names no live texture of this device";
+
+    /// <summary>The internal error for a bind group whose layout id isn't live: a front-end bug, reported without a driver call.</summary>
+    internal const string StaleLayout = "bind group names no live bind group layout of this device";
 
     /// <summary>Creates a buffer through the buffer factory: mapped persistently in host memory, named after its description.</summary>
     /// <param name="description">The buffer's description, already validated.</param>
@@ -63,12 +67,84 @@ internal sealed partial class VulkanDevice
     public Result<ulong> CreateShaderModule(in ShaderModuleDescription description) =>
         _gate.IsLost ? _gate.LostError : _modules.Create(description);
 
-    /// <summary>Creates a bind group layout (a descriptor set layout).</summary>
+    /// <summary>Creates a bind group layout (a descriptor set layout), keeping a copy of its entries for its bind groups.</summary>
     /// <param name="description">The layout's description, already validated.</param>
     /// <returns>The layout's id, the factory's failure, or the gate's loss without a driver call.</returns>
-    /// <remarks>May allocate.</remarks>
-    public Result<ulong> CreateBindGroupLayout(in BindGroupLayoutDescription description) =>
-        _gate.IsLost ? _gate.LostError : _setLayouts.Create(description);
+    /// <remarks>Allocates (the copy).</remarks>
+    public Result<ulong> CreateBindGroupLayout(in BindGroupLayoutDescription description)
+    {
+        if (_gate.IsLost)
+        {
+            return _gate.LostError;
+        }
+
+        Result<ulong> created = _setLayouts.Create(description);
+        if (created.TryGetValue(out ulong id))
+        {
+            _layoutEntries[id] = description.Entries.ToArray();
+        }
+
+        return created;
+    }
+
+    /// <summary>
+    /// Creates a bind group: a descriptor set from the persistent pools, or for <see cref="BindGroupLifetime.Frame"/> from
+    /// the open slot's frame pools, with every entry's handle resolved through the front end's table and written into it.
+    /// </summary>
+    /// <param name="description">The group's description, already validated against its layout.</param>
+    /// <returns>
+    /// The group's id; the pools' or the writer's failure, after which no group is left (a persistent set is freed, a
+    /// frame set stays in its pool until the slot's next <c>BeginFrame</c>); <see cref="StaleLayout"/> without a driver
+    /// call for a layout id that isn't live; or the gate's loss without a driver call.
+    /// </returns>
+    /// <exception cref="StaleHandleException">A handle isn't in the front end's table (a front-end bug).</exception>
+    /// <remarks>
+    /// The entries are resolved and written in slices of at most <see cref="BindGroupWriter.StackEntries"/> (32), one
+    /// <c>vkUpdateDescriptorSets</c> call per slice, so the writer always builds its arrays on the stack: a group of any
+    /// size writes without allocating. A failing slice stops the writes; the slices before it went into the set, which
+    /// is never returned. A persistent group allocates (its table may grow); a frame group allocates no managed memory once
+    /// the device's tables have grown to the most frame groups a frame has created.
+    /// </remarks>
+    public Result<ulong> CreateBindGroup(in BindGroupDescription description)
+    {
+        if (_gate.IsLost)
+        {
+            return _gate.LostError;
+        }
+
+        ulong layoutId = _objects.GetId(description.Layout);
+        if (!_setLayouts.Table.TryGet(layoutId, out SetLayoutFactory.Entry layout) || !_layoutEntries.TryGetValue(layoutId, out BindGroupLayoutEntry[]? bindings))
+        {
+            return new EngineError(ErrorKind.Native, StaleLayout);
+        }
+
+        bool frame = description.Lifetime == BindGroupLifetime.Frame;
+        Result<PersistentPools.PooledSet> allocated = frame ? FrameSet(layout.Layout) : _persistentPools.Allocate(layout.Layout);
+        if (!allocated.TryGetValue(out PersistentPools.PooledSet set))
+        {
+            return allocated.Error;
+        }
+
+        Result written = Write(set.Set, bindings, description.Entries);
+        if (written.IsFailure)
+        {
+            // The write's error is the one reported; a frame set goes back with its pool's reset.
+            if (!frame)
+            {
+                _ = _persistentPools.Free(set);
+            }
+
+            return written.Error;
+        }
+
+        ulong id = _bindGroups.Add(set);
+        if (frame)
+        {
+            KeepFrameGroup(id);
+        }
+
+        return id;
+    }
 
     /// <summary>Creates a pipeline layout from its groups' layouts, each handle resolved through the front end's table.</summary>
     /// <param name="description">The layout's description, already validated.</param>
@@ -155,6 +231,11 @@ internal sealed partial class VulkanDevice
     public void Destroy(BackendObjectKind kind, ulong id)
     {
         bool forget = _gate.LostTimedOut;
+        if (kind == BackendObjectKind.BindGroupLayout)
+        {
+            _ = _layoutEntries.Remove(id);
+        }
+
         _ = kind switch
         {
             BackendObjectKind.Buffer => forget ? _buffers.Table.TryRemove(id, out _) : _buffers.Destroy(id),
@@ -166,6 +247,7 @@ internal sealed partial class VulkanDevice
             BackendObjectKind.PipelineLayout => forget ? _pipelineLayouts.Table.TryRemove(id, out _) : _pipelineLayouts.Destroy(id),
             BackendObjectKind.GraphicsPipeline => forget ? _graphicsPipelines.Table.TryRemove(id, out _) : _graphicsPipelines.Destroy(id),
             BackendObjectKind.ComputePipeline => forget ? _computePipelines.Table.TryRemove(id, out _) : _computePipelines.Destroy(id),
+            BackendObjectKind.BindGroup => _bindGroups.TryRemove(id, out PersistentPools.PooledSet set) && (forget || _persistentPools.Free(set).IsSuccess),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a kind this device creates."),
         };
     }
@@ -184,8 +266,61 @@ internal sealed partial class VulkanDevice
             BackendObjectKind.PipelineLayout when _pipelineLayouts.Table.TryGet(id, out PipelineLayoutFactory.Entry e) => (VkObjectType.PipelineLayout, (ulong)e.Layout.VkHandle),
             BackendObjectKind.GraphicsPipeline when _graphicsPipelines.Table.TryGet(id, out PipelineCache.Entry e) => (VkObjectType.Pipeline, (ulong)e.Pipeline.VkHandle),
             BackendObjectKind.ComputePipeline when _computePipelines.Table.TryGet(id, out PipelineCache.Entry e) => (VkObjectType.Pipeline, (ulong)e.Pipeline.VkHandle),
+            BackendObjectKind.BindGroup when _bindGroups.TryGet(id, out PersistentPools.PooledSet e) => (VkObjectType.DescriptorSet, (ulong)e.Set.VkHandle),
             _ => (default(VkObjectType), 0UL),
         };
         return handle != 0;
+    }
+
+    // A set from the open slot's frame pools, as a pooled set with no pool: frame groups are never freed singly.
+    private Result<PersistentPools.PooledSet> FrameSet(VkDescriptorSetLayout layout)
+    {
+        Result<VkDescriptorSet> set = _framePools.Allocate(_openSlot, layout);
+        return set.TryGetValue(out VkDescriptorSet value) ? new PersistentPools.PooledSet(default, value) : set.Error;
+    }
+
+    // Resolves and writes the entries in slices the writer keeps on the stack.
+    private Result Write(VkDescriptorSet set, ReadOnlySpan<BindGroupLayoutEntry> bindings, ReadOnlySpan<BindGroupEntry> entries)
+    {
+        Span<BindGroupWriter.Resource> slice = stackalloc BindGroupWriter.Resource[BindGroupWriter.StackEntries];
+        BindGroupWriter.Tables tables = new(_buffers.Table, _views.Table, _samplers.Table);
+        for (int start = 0; start < entries.Length; start += BindGroupWriter.StackEntries)
+        {
+            int count = Math.Min(BindGroupWriter.StackEntries, entries.Length - start);
+            for (int i = 0; i < count; i++)
+            {
+                slice[i] = Resolve(entries[start + i]);
+            }
+
+            Result written = _writer.Write(set, bindings, slice[..count], tables);
+            if (written.IsFailure)
+            {
+                return written;
+            }
+        }
+
+        return Result.Success;
+    }
+
+    // An entry with its resource's handle resolved to the backend id.
+    private BindGroupWriter.Resource Resolve(in BindGroupEntry entry) => entry.Kind switch
+    {
+        BindGroupEntryKind.Buffer => new(entry.Kind, entry.Binding, entry.ArrayElement, _objects.GetId(entry.Buffer.Buffer), entry.Buffer.Offset, entry.Buffer.Size),
+        BindGroupEntryKind.Texture => new(entry.Kind, entry.Binding, entry.ArrayElement, _objects.GetId(entry.View)),
+        _ => new(entry.Kind, entry.Binding, entry.ArrayElement, _objects.GetId(entry.Sampler)),
+    };
+
+    // Records a frame group under the open slot, so the slot's next BeginFrame forgets it; the list only grows.
+    private void KeepFrameGroup(ulong id)
+    {
+        ref ulong[] groups = ref _frameGroups[_openSlot];
+        int count = _frameGroupCounts[_openSlot];
+        if (count == groups.Length)
+        {
+            Array.Resize(ref groups, Math.Max(16, count * 2));
+        }
+
+        groups[count] = id;
+        _frameGroupCounts[_openSlot] = count + 1;
     }
 }
