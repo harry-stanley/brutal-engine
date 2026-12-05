@@ -116,6 +116,23 @@ public sealed partial class HierarchyTests
     }
 
     [Theory]
+    [MemberData(nameof(DirectWrites))]
+    public void DirectWrites_DisposedWorld_ThrowObjectDisposed(string member, string component, string apiName)
+    {
+        // Disposal is checked before the hierarchy rule on every route, with an entity that holds both components.
+        _ = apiName;
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        EcsWorld world = NewWorld(tracking);
+        Entity[] e = SpawnMany(world, 3);
+        world.SetParent(e[1], e[0]);
+        world.SetParent(e[2], e[1]);
+        world.Dispose();
+        tracking.ThrowIfLeaks();
+
+        Assert.Throws<ObjectDisposedException>(() => DirectWrite(world, member, component == nameof(Parent), e[1]));
+    }
+
+    [Theory]
     [MemberData(nameof(WriteTerms))]
     public void WriteTerm_OnHierarchyComponent_ThrowsAtBuild(string term, string component)
     {
