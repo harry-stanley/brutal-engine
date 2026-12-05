@@ -1,0 +1,108 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Logging.Sinks;
+using BrutalEngine.Platform;
+using BrutalEngine.Platform.Vfs;
+using BrutalEngine.World;
+
+namespace BrutalEngine.Runtime.Internal;
+
+/// <summary>
+/// One run of the host: the start-up steps and the shutdown that undoes the completed steps in reverse
+/// (docs/design/runtime.md section 2). <see cref="GameHost"/> checks for misuse before it creates one.
+/// </summary>
+/// <remarks>
+/// Holds all of the run's state, so runs share nothing. Used once, on the main thread (the thread that calls
+/// <see cref="Run"/>); not thread-safe. Start-up and shutdown allocate.
+/// </remarks>
+[SuppressMessage(
+    "Reliability",
+    "CA1001:Types that own disposable fields should be disposable",
+    Justification = "Run disposes them as it undoes the completed steps. After an exception it disposes only the log sinks: the world and the platform are abandoned on purpose (docs/design/runtime.md section 6).")]
+internal sealed partial class HostRun
+{
+    // The host's log category (docs/design/runtime.md section 7).
+    private const string LogCategoryName = "Runtime";
+
+    private readonly IGame _game;
+    private readonly EngineOptions _options;
+    private readonly Func<PlatformOptions, Result<IPlatform>> _createPlatform;
+
+    // How to undo each step that completed, newest on top: shutdown undoes exactly these, in reverse, so a step that
+    // never ran is never undone.
+    private readonly Stack<Action> _undo = new();
+
+    // The failures the run continues without, in order; copied into the context once it exists.
+    private readonly List<HostFailure> _degradations = [];
+    private readonly VirtualFileSystem _files = new();
+
+    // Set by the steps, in step order; each is non-null once its step completed.
+    private ConsoleLogSink? _console;
+    private MemoryLogSink? _logTail;
+    private Logger? _logger;
+    private LogCategory _log;
+    private IPlatform? _platform;
+    private EcsWorld? _world;
+    private FixedStepClock? _frameClock;
+    private EngineContext? _context;
+
+    /// <summary>Prepares a run; nothing starts until <see cref="Run"/>.</summary>
+    /// <param name="game">The game.</param>
+    /// <param name="options">The run's options, already validated.</param>
+    /// <param name="createPlatform">Creates the platform at the <see cref="HostStep.Platform"/> step.</param>
+    public HostRun(IGame game, EngineOptions options, Func<PlatformOptions, Result<IPlatform>> createPlatform)
+    {
+        _game = game;
+        _options = options;
+        _createPlatform = createPlatform;
+    }
+
+    /// <summary>Starts the engine and undoes every completed step in reverse.</summary>
+    /// <returns>
+    /// <see cref="HostExitCode.Success"/>, or <see cref="HostExitCode.StartupFailed"/> with the failed step; with the
+    /// degradations.
+    /// </returns>
+    /// <remarks>
+    /// An exception from any step, the game, a module or a system propagates unchanged after the log sinks are flushed and
+    /// disposed; nothing else is undone (docs/design/runtime.md section 6).
+    /// </remarks>
+    public HostRunResult Run()
+    {
+        try
+        {
+            HostFailure? failure = Start();
+            TearDown();
+            return new HostRunResult
+            {
+                ExitCode = failure is null ? HostExitCode.Success : HostExitCode.StartupFailed,
+                Failure = failure,
+                Degradations = _degradations.ToArray(),
+            };
+        }
+        catch
+        {
+            StopLogging();
+            throw;
+        }
+    }
+
+    // Undoes the completed steps, newest first; logging is always the oldest, so the logger goes last.
+    private void TearDown()
+    {
+        _context?.SetPhase(HostPhase.ShuttingDown);
+        while (_undo.TryPop(out Action? undo))
+        {
+            undo();
+        }
+    }
+
+    // Records a failure the run continues without, in the context too once it exists.
+    private void Degrade(HostFailure failure)
+    {
+        _degradations.Add(failure);
+        _context?.AddDegradation(failure);
+    }
+}
