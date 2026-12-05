@@ -3,7 +3,7 @@ namespace BrutalEngine.World.Hierarchy;
 /// <summary>
 /// Marks an entity that has children in the world's hierarchy, and locates its children list (docs/design/world.md,
 /// section 8). Engine-managed: an entity gains it with its first child and loses it with its last, in
-/// <see cref="EcsWorld.SetParent"/>.
+/// <see cref="EcsWorld.SetParent"/> and <see cref="EcsWorld.ClearParent"/>.
 /// </summary>
 /// <remarks>
 /// <para>

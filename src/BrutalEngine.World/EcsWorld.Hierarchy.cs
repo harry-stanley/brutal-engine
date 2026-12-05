@@ -5,10 +5,13 @@ using BrutalEngine.World.Storage;
 
 namespace BrutalEngine.World;
 
-// The hierarchy: SetParent and GetChildren keep each child's Parent and its parent's children list in step
+// The hierarchy: SetParent, ClearParent and GetChildren keep each child's Parent and its parent's children list in step
 // (docs/design/world.md, section 8).
 public sealed partial class EcsWorld
 {
+    // Ints per frame of the depth walk: a children list's start, its count, and the next entry to visit.
+    private const int WalkFrameInts = 3;
+
     /// <summary>The world's children lists, which the world owns and frees in <see cref="Dispose"/>.</summary>
     internal ChildrenSlab ChildrenSlab => _childrenSlab;
 
@@ -27,14 +30,14 @@ public sealed partial class EcsWorld
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="child"/> or <paramref name="parent"/> is pending; or <paramref name="parent"/> is
-    /// <paramref name="child"/> or one of its descendants (a cycle); or <paramref name="child"/> would end deeper than
-    /// <see cref="WorldOptions.MaxHierarchyDepth"/>; the message says which. Or
+    /// <paramref name="child"/> or one of its descendants (a cycle); or <paramref name="child"/> or one of its
+    /// descendants would end deeper than <see cref="WorldOptions.MaxHierarchyDepth"/>; the message says which. Or
     /// <see cref="Parent"/> or <see cref="Children"/> can't be registered (the registry is full), or a target archetype
     /// is new and its row is too wide for a chunk; or a chunk enumeration of the world is live, or the running system
     /// isn't exclusive, which are checked first.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
-    /// The allocator can't provide what the change needs: a grown children slab, a chunk for an entity
+    /// The allocator can't provide what the change needs: a grown children slab or walk stack, a chunk for an entity
     /// that moves, grown chunk arrays or an edge table. Nothing changes, but for the types registered, the archetypes
     /// created, the chunks pooled and the slab slots carved on the way, which stay for reuse.
     /// </exception>
@@ -44,9 +47,9 @@ public sealed partial class EcsWorld
     /// <para>
     /// <b>Order of checks:</b> the owner thread and disposal, the live enumeration and the running system, then
     /// <paramref name="child"/>, then <paramref name="parent"/>, then the cycle and depth checks, all before anything
-    /// changes. An entity's depth is its number of ancestors: a root is at depth 0, its children at depth 1. Both checks
-    /// walk up from <paramref name="parent"/>, so they take at most <see cref="WorldOptions.MaxHierarchyDepth"/> steps.
-    /// Only the child's own depth is checked, not its descendants'.
+    /// changes. An entity's depth is its number of ancestors: a root is at depth 0, its children at depth 1. The cycle
+    /// check walks up from <paramref name="parent"/>, so it takes at most <see cref="WorldOptions.MaxHierarchyDepth"/>
+    /// steps; the depth check then walks the child's descendants.
     /// </para>
     /// <para>
     /// <b>The change.</b> When <paramref name="parent"/> is already the child's parent, nothing changes. Otherwise the
@@ -59,9 +62,8 @@ public sealed partial class EcsWorld
     /// </para>
     /// <para>
     /// Allocates no managed memory once both types are registered and the archetypes the moves land in exist. Makes an
-    /// allocator call when it creates one of those archetypes, when a list outgrows the capacity classes the slab has
-    /// free, or as <c>Add</c> does for a move (a chunk, chunk arrays, an edge); a hierarchy that keeps its sizes makes
-    /// none.
+    /// allocator call only when a list outgrows the capacity classes the slab has free, the walk stack grows, or a
+    /// move needs a chunk as <c>Add</c> does; a hierarchy that keeps within the sizes it reached makes none.
     /// </para>
     /// </remarks>
     public void SetParent(Entity child, Entity parent)
@@ -80,7 +82,8 @@ public sealed partial class EcsWorld
             return;
         }
 
-        _ = ParentDepth(child, parent);
+        int parentDepth = ParentDepth(child, parent);
+        ThrowIfSubtreeTooDeep(child, parent, _maxHierarchyDepth - parentDepth - 1);
 
         // From here on, only allocations can fail, and each comes before the first visible change.
         ComponentId parentId = _components.Register<Parent>();
@@ -135,6 +138,65 @@ public sealed partial class EcsWorld
         {
             RemoveChild(previous, child, childrenId);
         }
+    }
+
+    /// <summary>
+    /// Removes <paramref name="child"/> from the hierarchy's relationship with its parent: the child loses its
+    /// <see cref="Parent"/> and leaves the parent's children list. Does nothing if the child has no parent.
+    /// </summary>
+    /// <param name="child">An alive entity of this world.</param>
+    /// <exception cref="ArgumentException"><paramref name="child"/> is <see cref="Entity.Null"/>.</exception>
+    /// <exception cref="StaleHandleException">
+    /// <paramref name="child"/> is stale: despawned, its slot retired, or its index outside this world's table.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="child"/> is pending; or a target archetype is new and its row is too wide for a chunk; or a
+    /// chunk enumeration of the world is live, or the running system isn't exclusive, which are checked first.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The allocator can't provide a chunk for an entity that moves, grown chunk arrays or an edge table. Nothing
+    /// changes, but for the archetypes created and the chunks pooled on the way, which stay.
+    /// </exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
+    /// <remarks>
+    /// <para>
+    /// The checks run in the order <see cref="SetParent"/> documents, before anything changes. The child moves to the
+    /// archetype without <see cref="Parent"/>, and its parent's list keeps the order of the rest; a parent left with
+    /// no children loses <see cref="Children"/> (a move), otherwise its <see cref="Children"/> has its <c>Changed</c>
+    /// tick stamped where it is. The child keeps its own children. Spans from <see cref="GetChildren"/> are
+    /// invalidated, as by any structural change.
+    /// </para>
+    /// <para>
+    /// Allocates no managed memory once the target archetypes exist. Makes an allocator call only when a move needs a
+    /// chunk as <c>Remove</c> does.
+    /// </para>
+    /// </remarks>
+    public void ClearParent(Entity child)
+    {
+        ThrowIfStructuralUnusable("EcsWorld.ClearParent");
+        EntityRecord childRecord = ValidateArgument(child, nameof(child));
+        Entity previous = ParentOf(childRecord);
+        if (previous.IsNull)
+        {
+            return;
+        }
+
+        // Both are registered: the child has a Parent, which only SetParent gives, after registering both.
+        _ = _components.TryGetId<Parent>(out ComponentId parentId);
+        _ = _components.TryGetId<Children>(out ComponentId childrenId);
+        bool leaving = TryGetLocationWithChildren(previous, out EntityRecord previousRecord, out Children previousList);
+        Archetype childTarget = _archetypes[childRecord.Archetype].WithRemoved(parentId);
+        Archetype? previousTarget = leaving && previousList.Count == 1
+            ? _archetypes[previousRecord.Archetype].WithRemoved(childrenId)
+            : null;
+        ReserveRows(childTarget, previousTarget, null);
+        if (leaving)
+        {
+            RemoveChild(previous, child, childrenId);
+        }
+
+        _ = RemoveById(child, _entities.GetRecord((int)child.Index), parentId);
     }
 
     /// <summary>Returns <paramref name="parent"/>'s children, in the order they were parented to it.</summary>
@@ -241,8 +303,57 @@ public sealed partial class EcsWorld
         }
     }
 
+    // Walks child's descendants depth first and throws when one lies more than levels below it.
+    private void ThrowIfSubtreeTooDeep(Entity child, Entity parent, int levels)
+    {
+        if (!TryGetLocationWithChildren(child, out _, out Children list))
+        {
+            return;
+        }
+
+        if (levels < 1)
+        {
+            throw TooDeep(child, parent);
+        }
+
+        // Frame k holds a list at level k + 1 below the child.
+        Span<int> stack = _childrenSlab.EnsureWalk(WalkFrameInts);
+        int top = 0;
+        stack[0] = list.Start;
+        stack[1] = list.Count;
+        stack[2] = 0;
+        while (top >= 0)
+        {
+            int frame = top * WalkFrameInts;
+            if (stack[frame + 2] == stack[frame + 1])
+            {
+                top--;
+                continue;
+            }
+
+            Entity next = _childrenSlab.Range(stack[frame], stack[frame + 1])[stack[frame + 2]++];
+            if (!TryGetLocationWithChildren(next, out _, out Children below))
+            {
+                continue;
+            }
+
+            // below's entries are at level top + 2.
+            if (top + 2 > levels)
+            {
+                throw TooDeep(child, parent);
+            }
+
+            top++;
+            stack = _childrenSlab.EnsureWalk((top + 1) * WalkFrameInts);
+            frame = top * WalkFrameInts;
+            stack[frame] = below.Start;
+            stack[frame + 1] = below.Count;
+            stack[frame + 2] = 0;
+        }
+    }
+
     private InvalidOperationException TooDeep(Entity child, Entity parent) => new(
-        $"EcsWorld.SetParent: parenting {child} to {parent} would put {child} deeper than WorldOptions.MaxHierarchyDepth ({_maxHierarchyDepth}).");
+        $"EcsWorld.SetParent: parenting {child} to {parent} would put {child} or one of its descendants deeper than WorldOptions.MaxHierarchyDepth ({_maxHierarchyDepth}).");
 
     // Removes child from an alive owner's list, keeping the order of the rest; the owner loses Children with its last
     // child. Its move can't fail: ReserveRows ran for it.

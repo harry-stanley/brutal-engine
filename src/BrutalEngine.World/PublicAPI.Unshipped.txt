@@ -75,6 +75,7 @@ BrutalEngine.World.EcsWorld.AdvanceChangeTick() -> void
 BrutalEngine.World.EcsWorld.ArchetypeCount.get -> int
 BrutalEngine.World.EcsWorld.ChangeTick.get -> uint
 BrutalEngine.World.EcsWorld.ChunkCount.get -> int
+BrutalEngine.World.EcsWorld.ClearParent(BrutalEngine.World.Entity child) -> void
 BrutalEngine.World.EcsWorld.Components.get -> BrutalEngine.World.ComponentRegistry!
 BrutalEngine.World.EcsWorld.Despawn(BrutalEngine.World.Entity entity) -> void
 BrutalEngine.World.EcsWorld.Dispose() -> void

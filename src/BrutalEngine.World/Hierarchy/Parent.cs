@@ -1,8 +1,9 @@
 namespace BrutalEngine.World.Hierarchy;
 
 /// <summary>
-/// An entity's parent in the world's hierarchy (docs/design/world.md, section 8). Engine-managed: the world adds and
-/// replaces it in <see cref="EcsWorld.SetParent"/>, together with the parent's <see cref="Children"/>.
+/// An entity's parent in the world's hierarchy (docs/design/world.md, section 8). Engine-managed: the world adds,
+/// replaces and removes it in <see cref="EcsWorld.SetParent"/> and <see cref="EcsWorld.ClearParent"/>, together with
+/// the parent's <see cref="Children"/>.
 /// </summary>
 /// <remarks>
 /// <para>

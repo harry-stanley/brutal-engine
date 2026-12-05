@@ -92,8 +92,9 @@ public sealed partial class EcsWorld
     /// </para>
     /// <para>
     /// Despawning doesn't change the hierarchy (docs/design/world.md, section 8): a despawned parent's children keep a
-    /// <see cref="Hierarchy.Parent"/> naming it, and its children list stays reserved until the world is disposed; a
-    /// despawned child stays in its parent's <see cref="GetChildren"/> list.
+    /// <see cref="Hierarchy.Parent"/> naming it, which <see cref="ClearParent"/> removes, and its children list stays
+    /// reserved until the world is disposed; a despawned child stays in its parent's <see cref="GetChildren"/> list.
+    /// <see cref="ClearParent"/> the entity and its children first to leave neither behind.
     /// </para>
     /// <para>Allocates no managed memory and makes no allocator call.</para>
     /// </remarks>

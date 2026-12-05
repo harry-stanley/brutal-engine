@@ -11,9 +11,9 @@ using static BrutalEngine.World.Tests.Hierarchy.HierarchyTestSupport;
 namespace BrutalEngine.World.Tests.Hierarchy;
 
 /// <summary>
-/// <see cref="EcsWorld.SetParent"/> and <see cref="EcsWorld.GetChildren"/> (docs/design/world.md, section 8): both sides
-/// change together, <see cref="Children"/> comes and goes with the first and last child, insertion order survives
-/// removals, and misuse throws before anything changes.
+/// <see cref="EcsWorld.SetParent"/>, <see cref="EcsWorld.ClearParent"/> and <see cref="EcsWorld.GetChildren"/>
+/// (docs/design/world.md, section 8): both sides change together, <see cref="Children"/> comes and goes with the first
+/// and last child, insertion order survives removals, and misuse throws before anything changes.
 /// </summary>
 public sealed partial class HierarchyTests
 {
@@ -24,6 +24,7 @@ public sealed partial class HierarchyTests
         { "child", "is a descendant of" },
         { "grandchild", "is a descendant of" },
         { "parent at the limit", "deeper than WorldOptions.MaxHierarchyDepth (3)" },
+        { "subtree past the limit", "deeper than WorldOptions.MaxHierarchyDepth (3)" },
         { "cycle at the limit", "is a descendant of" },
     };
 
@@ -220,6 +221,7 @@ public sealed partial class HierarchyTests
                 "child" => (a, b),
                 "grandchild" => (a, c),
                 "parent at the limit" => (y, c),
+                "subtree past the limit" => (x, b),
                 _ => (r, c),
             };
 
@@ -298,13 +300,16 @@ public sealed partial class HierarchyTests
             Assert.Equal("child", Assert.Throws<ArgumentException>(() => world.SetParent(Entity.Null, e[0])).ParamName);
             Assert.Equal("parent", Assert.Throws<ArgumentException>(() => world.SetParent(e[2], Entity.Null)).ParamName);
             Assert.Equal("child", Assert.Throws<ArgumentException>(() => world.SetParent(Entity.Null, Entity.Null)).ParamName);
+            Assert.Equal("child", Assert.Throws<ArgumentException>(() => world.ClearParent(Entity.Null)).ParamName);
             Assert.Equal("parent", Assert.Throws<ArgumentException>(() => world.GetChildren(Entity.Null)).ParamName);
             Assert.Equal(stale.Index, Assert.Throws<StaleHandleException>(() => world.SetParent(stale, e[0])).Handle.Index);
             Assert.Equal(stale.Index, Assert.Throws<StaleHandleException>(() => world.SetParent(e[2], stale)).Handle.Index);
             Assert.Throws<StaleHandleException>(() => world.GetChildren(stale));
+            Assert.Throws<StaleHandleException>(() => world.ClearParent(stale));
             Assert.Contains("pending", Assert.Throws<InvalidOperationException>(() => world.SetParent(pending, e[0])).Message, StringComparison.Ordinal);
             Assert.Contains("pending", Assert.Throws<InvalidOperationException>(() => world.SetParent(e[2], pending)).Message, StringComparison.Ordinal);
             Assert.Contains("pending", Assert.Throws<InvalidOperationException>(() => world.GetChildren(pending)).Message, StringComparison.Ordinal);
+            Assert.Contains("pending", Assert.Throws<InvalidOperationException>(() => world.ClearParent(pending)).Message, StringComparison.Ordinal);
 
             // The child is checked before the parent: a stale child with a null parent reports the child.
             Assert.Throws<StaleHandleException>(() => world.SetParent(stale, Entity.Null));
@@ -325,8 +330,10 @@ public sealed partial class HierarchyTests
 
         Assert.IsType<WrongThreadException>(EntityTestSupport.RunOnOtherThread(() => world.SetParent(Entity.Null, e[0])));
         Assert.IsType<WrongThreadException>(EntityTestSupport.RunOnOtherThread(() => world.GetChildren(Entity.Null)));
+        Assert.IsType<WrongThreadException>(EntityTestSupport.RunOnOtherThread(() => world.ClearParent(Entity.Null)));
         Assert.Throws<ObjectDisposedException>(() => world.SetParent(Entity.Null, e[0]));
         Assert.Throws<ObjectDisposedException>(() => world.GetChildren(Entity.Null));
+        Assert.Throws<ObjectDisposedException>(() => world.ClearParent(Entity.Null));
     }
 
     [Fact]
@@ -343,6 +350,7 @@ public sealed partial class HierarchyTests
             {
                 Assert.Contains("EcsWorld.SetParent", Assert.Throws<InvalidOperationException>(() => world.SetParent(Entity.Null, e[0])).Message, StringComparison.Ordinal);
                 Assert.Equal([e[1]], world.GetChildren(e[0]).ToArray());
+                Assert.Contains("EcsWorld.ClearParent", Assert.Throws<InvalidOperationException>(() => world.ClearParent(e[1])).Message, StringComparison.Ordinal);
             }
 
             Assert.Equal(before, Snapshot(world, e));
@@ -364,6 +372,8 @@ public sealed partial class HierarchyTests
             // Each check comes before the entity's: Entity.Null would otherwise throw ArgumentException.
             Exception? set = RunInSystem(world, b => b.Writes<Health>(), w => w.SetParent(Entity.Null, e[0]));
             Exception? read = RunInSystem(world, b => b.Reads<Parent>().Exclusive(), w => w.GetChildren(Entity.Null));
+            Exception? clear = RunInSystem(world, b => b.Writes<Health>(), w => w.ClearParent(Entity.Null));
+            Assert.Contains("EcsWorld.ClearParent: the running system 'S' isn't exclusive", Assert.IsType<InvalidOperationException>(clear).Message, StringComparison.Ordinal);
             Assert.Contains("EcsWorld.SetParent: the running system 'S' isn't exclusive", Assert.IsType<InvalidOperationException>(set).Message, StringComparison.Ordinal);
             Assert.Contains(
                 $"EcsWorld.GetChildren<{typeof(Children).FullName}>: the running system 'S' didn't declare read access",
@@ -378,7 +388,7 @@ public sealed partial class HierarchyTests
             Assert.Equal([e[1], e[2]], seen);
             Assert.Null(RunInSystem(world, b => b.Query().Read<Children>().Build(), w => seen = w.GetChildren(e[1]).ToArray()));
             Assert.Empty(seen);
-            Assert.Null(RunInSystem(world, b => b.Exclusive(), w => w.SetParent(e[2], e[1])));
+            Assert.Null(RunInSystem(world, b => b.Exclusive(), w => w.ClearParent(e[2])));
             Assert.Equal([e[1]], world.GetChildren(e[0]).ToArray());
         }
 
