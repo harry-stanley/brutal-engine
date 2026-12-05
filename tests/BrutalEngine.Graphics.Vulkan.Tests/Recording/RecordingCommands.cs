@@ -115,6 +115,21 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
         Inner?.EndLabel(commands);
     }
 
+    /// <summary>A buffer region's fields, its chain's emptiness included, in one line a row can compare.</summary>
+    public static string Describe(VkBufferCopy2 r) => $"src={r.SrcOffset.Value} dst={r.DstOffset.Value} size={r.Size.Value} next={r.Next == null}";
+
+    /// <summary>A buffer-image region's fields in one line.</summary>
+    public static string Describe(VkBufferImageCopy2 r) =>
+        $"buffer={r.BufferOffset.Value} row={r.BufferRowLength} height={r.BufferImageHeight} {Describe(r.ImageSubresource)} at={Describe(r.ImageOffset)} extent=({r.ImageExtent.Width},{r.ImageExtent.Height},{r.ImageExtent.Depth}) next={r.Next == null}";
+
+    /// <summary>An image region's fields in one line.</summary>
+    public static string Describe(VkImageCopy2 r) =>
+        $"{Describe(r.SrcSubresource)} at={Describe(r.SrcOffset)} -> {Describe(r.DstSubresource)} at={Describe(r.DstOffset)} extent=({r.Extent.Width},{r.Extent.Height},{r.Extent.Depth}) next={r.Next == null}";
+
+    private static string Describe(VkImageSubresourceLayers s) => $"{s.AspectMask} mip={s.MipLevel} layer={s.BaseArrayLayer} layers={s.LayerCount}";
+
+    private static string Describe(VkOffset3D o) => $"({o.X},{o.Y},{o.Z})";
+
     /// <summary>A <c>vkCmdBeginRendering</c>: the info (its pointers valid only during the call) and copies of what they pointed to.</summary>
     public sealed record Begin(VkCommandBuffer Commands, VkRenderingInfo Info, VkRenderingAttachmentInfo[] Colors, VkRenderingAttachmentInfo? Depth, bool NullColors, bool NullStencil);
 
