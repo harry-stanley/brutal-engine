@@ -41,8 +41,8 @@ public sealed class PassAllocationTests : IDisposable
         Assert.Equal(0, allocated);
     }
 
-    // Runs frames of the sequence, measuring the frames after the warm-up: a labelled render pass with a color and a
-    // depth attachment, and an unlabelled color-only one.
+    // Runs frames of the sequence, measuring the frames after the warm-up: a labelled render pass that uses every render
+    // command, and a frame bind group made each frame.
     private static void Run(GraphicsDevice device, PassKit kit, int frames, out long allocated)
     {
         long before = 0;
@@ -54,8 +54,24 @@ public sealed class PassAllocationTests : IDisposable
             }
 
             _ = device.BeginFrame(out CommandList commands);
-            commands.BeginRenderPass(kit.Pass()).End();
-            commands.BeginRenderPass(kit.Pass() with { Depth = null, Label = default }).End();
+            BindGroupHandle frameGroup = device.CreateBindGroup(new BindGroupDescription
+            {
+                Layout = kit.TextureLayout,
+                Entries = kit.FrameEntries,
+                Lifetime = BindGroupLifetime.Frame,
+            }).TryGetValue(out BindGroupHandle made) ? made : kit.Textures;
+            RenderPassEncoder render = commands.BeginRenderPass(kit.Pass());
+            render.SetPipeline(kit.Pipeline);
+            render.SetBindGroup(0, frameGroup);
+            render.SetBindGroup(1, kit.UniformGroup);
+            render.SetVertexBuffer(0, kit.Vertices, i % 16);
+            render.SetIndexBuffer(kit.Indices, IndexFormat.Uint16);
+            render.SetViewport(new Viewport(0, 0, 64, 32));
+            render.SetScissor(new ScissorRect(0, 0, 64, 32));
+            render.Draw(new DrawArguments(3));
+            render.DrawIndexed(new DrawIndexedArguments(6));
+            render.SetPipeline(kit.Stranger);
+            render.End();
             _ = device.SubmitFrame(commands);
         }
 

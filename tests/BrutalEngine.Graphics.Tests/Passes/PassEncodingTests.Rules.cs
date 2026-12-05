@@ -19,8 +19,16 @@ public sealed partial class PassEncodingTests
         ["BeginRenderPass_WhileRenderPassOpen"] = Rule("pass 0 is open", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.End()),
         ["Copy_WhilePassOpen"] = Rule("pass 0 is open", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Commands.CopyBufferToBuffer(new BufferCopy { Source = f.Kit.Copies, Destination = f.Kit.Copies, DestinationOffset = 128, Size = 64 }), f => f.Render.End()),
         ["SubmitFrame_WhilePassOpen"] = Rule("pass 1 is open", f => { f.Commands.BeginRenderPass(f.Kit.Pass()).End(); f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Device.SubmitFrame(f.Commands), f => f.Render.End()),
-        ["EndedEncoder_Used"] = Rule("pass 0 has ended", f => { f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); f.Render.End(); f.Other = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Render.End(), f => f.Other.End()),
+        ["EndedEncoder_Used"] = Rule("pass 0 has ended", f => { f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); f.Render.End(); f.Other = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Render.SetViewport(new Viewport(0, 0, 1, 1)), f => f.Other.End()),
         ["EndedEncoder_EndedAgain"] = Rule("pass 0 has ended", f => { f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); f.Render.End(); }, f => f.Render.End(), f => { }),
+
+        // Draws need a pipeline.
+        ["Draw_NoPipeline"] = Rule("no pipeline is set", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.Draw(new DrawArguments(3)), f => f.Render.End()),
+        ["DrawIndexed_NoPipeline"] = Rule("no pipeline is set", f => { f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); f.Render.SetIndexBuffer(f.Kit.Indices, IndexFormat.Uint16); }, f => f.Render.DrawIndexed(new DrawIndexedArguments(3)), f => f.Render.End()),
+        ["DrawIndexed_NoIndexBuffer"] = Rule("no index buffer", f => f.Render = Drawable(f), f => f.Render.DrawIndexed(new DrawIndexedArguments(3)), f => f.Render.End()),
+
+        // Bind groups need a pipeline.
+        ["SetBindGroup_BeforePipeline"] = Rule("no pipeline is set", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.SetBindGroup(0, f.Kit.Textures), f => f.Render.End()),
 
         // Argument checks.
         ["BeginRenderPass_TooManyColors"] = Misuse<ArgumentOutOfRangeException>("description", "9 color attachments", f => { }, f => f.Commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = new ColorAttachment[9] }), f => { }),
@@ -40,6 +48,18 @@ public sealed partial class PassEncodingTests
         ["BeginRenderPass_DepthClearAbove"] = Misuse<ArgumentOutOfRangeException>("description", "clear depth 1.01", f => { }, f => f.Commands.BeginRenderPass(Depth(f, 1.01f)), f => { }),
         ["BeginRenderPass_DepthClearNaN"] = Misuse<ArgumentOutOfRangeException>("description", "clear depth NaN", f => { }, f => f.Commands.BeginRenderPass(Depth(f, float.NaN)), f => { }),
         ["BeginRenderPass_StaleLabel"] = Misuse<StaleHandleException>(null, "", f => { }, f => f.Commands.BeginRenderPass(f.Kit.Pass() with { Label = new DebugLabel(new Handle(40, 1)) }), f => { }) with { Stale = _ => new Handle(40, 1) },
+        ["SetPipeline_Null"] = Misuse<ArgumentException>("pipeline", "handle is null", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.SetPipeline(default), f => f.Render.End()),
+        ["SetPipeline_Stale"] = Misuse<StaleHandleException>(null, "", f => { f.Graphics = f.Kit.Graphics(f.Kit.Layout, [TextureFormat.Rgba8Unorm], TextureFormat.Depth32Float, "doomed"); f.Device.Destroy(f.Graphics); f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Render.SetPipeline(f.Graphics), f => f.Render.End()),
+        ["SetBindGroup_NegativeIndex"] = Misuse<ArgumentOutOfRangeException>("index", "", f => f.Render = Drawable(f), f => f.Render.SetBindGroup(-1, f.Kit.Textures), f => f.Render.End()),
+        ["SetBindGroup_Null"] = Misuse<ArgumentException>("group", "handle is null", f => f.Render = Drawable(f), f => f.Render.SetBindGroup(0, default), f => f.Render.End()),
+        ["SetVertexBuffer_NegativeSlot"] = Misuse<ArgumentOutOfRangeException>("slot", "", f => f.Render = Drawable(f), f => f.Render.SetVertexBuffer(-1, f.Kit.Vertices), f => f.Render.End()),
+        ["SetVertexBuffer_NegativeOffset"] = Misuse<ArgumentOutOfRangeException>("offset", "", f => f.Render = Drawable(f), f => f.Render.SetVertexBuffer(0, f.Kit.Vertices, -1), f => f.Render.End()),
+        ["SetVertexBuffer_Null"] = Misuse<ArgumentException>("buffer", "handle is null", f => f.Render = Drawable(f), f => f.Render.SetVertexBuffer(0, default), f => f.Render.End()),
+        ["SetVertexBuffer_LacksUsage"] = Misuse<ArgumentException>("buffer", "'indices' lacks Vertex usage", f => f.Render = Drawable(f), f => f.Render.SetVertexBuffer(0, f.Kit.Indices), f => f.Render.End()),
+        ["SetIndexBuffer_FormatBelow"] = Misuse<ArgumentOutOfRangeException>("format", "IndexFormat member", f => f.Render = Drawable(f), f => f.Render.SetIndexBuffer(f.Kit.Indices, (IndexFormat)(-1)), f => f.Render.End()),
+        ["SetIndexBuffer_FormatAbove"] = Misuse<ArgumentOutOfRangeException>("format", "IndexFormat member", f => f.Render = Drawable(f), f => f.Render.SetIndexBuffer(f.Kit.Indices, (IndexFormat)2), f => f.Render.End()),
+        ["SetIndexBuffer_LacksUsage"] = Misuse<ArgumentException>("buffer", "'vertices' lacks Index usage", f => f.Render = Drawable(f), f => f.Render.SetIndexBuffer(f.Kit.Vertices, IndexFormat.Uint16), f => f.Render.End()),
+        ["SetIndexBuffer_Stale"] = Misuse<StaleHandleException>(null, "", f => { f.Buffer = f.Device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Index }).Value; f.Device.Destroy(f.Buffer); f.Render = Drawable(f); }, f => f.Render.SetIndexBuffer(f.Buffer, IndexFormat.Uint16), f => f.Render.End()),
     };
 
     public static TheoryData<string> Rules() => [.. _rows.Keys];
@@ -95,6 +115,20 @@ public sealed partial class PassEncodingTests
 
     private static Row Misuse<TException>(string? paramName, string fragment, Action<Frame> before, Action<Frame> offend, Action<Frame> after)
         where TException : Exception => new(typeof(TException), paramName, fragment, before, offend, after, null);
+
+    // The main pass with the pipeline and the vertex buffer at a slot; the row's group indices are bound (both by default).
+    private static RenderPassEncoder Drawable(Frame frame, int vertexSlot = 0)
+    {
+        RenderPassEncoder pass = frame.Commands.BeginRenderPass(frame.Kit.Pass());
+        pass.SetPipeline(frame.Kit.Pipeline);
+        foreach (int index in frame.Groups)
+        {
+            pass.SetBindGroup(index, index == 0 ? frame.Kit.Textures : frame.Kit.UniformGroup);
+        }
+
+        pass.SetVertexBuffer(vertexSlot, frame.Kit.Vertices);
+        return pass;
+    }
 
     private static RenderPassDescription Colors(Frame frame, TextureViewHandle first, TextureViewHandle second) =>
         new() { ColorAttachments = new ColorAttachment[] { new(first, LoadOp.Clear, StoreOp.Store), new(second, LoadOp.Clear, StoreOp.Store) }, Label = frame.Kit.Label };

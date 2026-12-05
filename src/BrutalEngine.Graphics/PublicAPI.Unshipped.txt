@@ -962,8 +962,16 @@ BrutalEngine.Graphics.RenderPassDescription.Label.get -> BrutalEngine.Graphics.D
 BrutalEngine.Graphics.RenderPassDescription.Label.init -> void
 BrutalEngine.Graphics.RenderPassDescription.RenderPassDescription() -> void
 BrutalEngine.Graphics.RenderPassEncoder
+BrutalEngine.Graphics.RenderPassEncoder.Draw(in BrutalEngine.Graphics.DrawArguments arguments) -> void
+BrutalEngine.Graphics.RenderPassEncoder.DrawIndexed(in BrutalEngine.Graphics.DrawIndexedArguments arguments) -> void
 BrutalEngine.Graphics.RenderPassEncoder.End() -> void
 BrutalEngine.Graphics.RenderPassEncoder.RenderPassEncoder() -> void
+BrutalEngine.Graphics.RenderPassEncoder.SetBindGroup(int index, BrutalEngine.Graphics.BindGroupHandle group) -> void
+BrutalEngine.Graphics.RenderPassEncoder.SetIndexBuffer(BrutalEngine.Graphics.BufferHandle buffer, BrutalEngine.Graphics.IndexFormat format, long offset = 0) -> void
+BrutalEngine.Graphics.RenderPassEncoder.SetPipeline(BrutalEngine.Graphics.GraphicsPipelineHandle pipeline) -> void
+BrutalEngine.Graphics.RenderPassEncoder.SetScissor(in BrutalEngine.Graphics.ScissorRect scissor) -> void
+BrutalEngine.Graphics.RenderPassEncoder.SetVertexBuffer(int slot, BrutalEngine.Graphics.BufferHandle buffer, long offset = 0) -> void
+BrutalEngine.Graphics.RenderPassEncoder.SetViewport(in BrutalEngine.Graphics.Viewport viewport) -> void
 BrutalEngine.Graphics.SampleCounts
 BrutalEngine.Graphics.SampleCounts.None = 0 -> BrutalEngine.Graphics.SampleCounts
 BrutalEngine.Graphics.SampleCounts.X1 = 1 -> BrutalEngine.Graphics.SampleCounts

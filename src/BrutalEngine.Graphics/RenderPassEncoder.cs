@@ -25,6 +25,8 @@ namespace BrutalEngine.Graphics;
 /// </remarks>
 public readonly struct RenderPassEncoder
 {
+    private const string SetPipelineApi = nameof(RenderPassEncoder) + "." + nameof(SetPipeline);
+    private const string SetBindGroupApi = nameof(RenderPassEncoder) + "." + nameof(SetBindGroup);
     private const string EndApi = nameof(RenderPassEncoder) + "." + nameof(End);
     private const EncodingState.PassKind Kind = EncodingState.PassKind.Render;
 
@@ -43,6 +45,143 @@ public readonly struct RenderPassEncoder
 
     /// <summary>The pass's index in its frame.</summary>
     internal int Pass { get; }
+
+    /// <summary>Sets the graphics pipeline the draws after it use.</summary>
+    /// <param name="pipeline">A live graphics pipeline of the encoder's device.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted.
+    /// </exception>
+    /// <exception cref="ArgumentException"><paramref name="pipeline"/> is the null handle.</exception>
+    /// <exception cref="StaleHandleException"><paramref name="pipeline"/> isn't a live graphics pipeline of the device.</exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>Vertex and index buffers stay bound. Allocates nothing, except the exceptions and the stream's growth.</remarks>
+    public void SetPipeline(GraphicsPipelineHandle pipeline) =>
+        State(SetPipelineApi, out CommandWriter? stream).SetPipeline(Pass, Kind, pipeline.Value, stream, SetPipelineApi);
+
+    /// <summary>Binds a bind group at a group index for the draws after it.</summary>
+    /// <param name="index">The group index: at least 0.</param>
+    /// <param name="group">A live bind group of the encoder's device.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or no pipeline is set in
+    /// the pass.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative.</exception>
+    /// <exception cref="ArgumentException"><paramref name="group"/> is the null handle.</exception>
+    /// <exception cref="StaleHandleException">
+    /// <paramref name="group"/> isn't a live bind group of the device (a frame group of a submitted frame among them), or
+    /// a resource a persistent group references was destroyed; the message then names it.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>Allocates nothing, except the exceptions and the stream's growth.</remarks>
+    public void SetBindGroup(int index, BindGroupHandle group) =>
+        State(SetBindGroupApi, out CommandWriter? stream).SetBindGroup(Pass, Kind, index, group, stream, SetBindGroupApi);
+
+    /// <summary>Binds a vertex buffer at a slot for the draws after it.</summary>
+    /// <param name="slot">The vertex buffer slot, as the pipeline's vertex layout numbers it: at least 0.</param>
+    /// <param name="buffer">A live buffer of the encoder's device with <see cref="BufferUsage.Vertex"/> usage, or a transient allocation's buffer.</param>
+    /// <param name="offset">The byte offset where the slot's vertices start: at least 0, 0 by default.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="slot"/> or <paramref name="offset"/> is negative.</exception>
+    /// <exception cref="ArgumentException"><paramref name="buffer"/> is the null handle or lacks <see cref="BufferUsage.Vertex"/> usage.</exception>
+    /// <exception cref="StaleHandleException"><paramref name="buffer"/> isn't a live buffer of the device.</exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// Vertex buffers stay bound across pipeline changes, until the pass ends. Beyond the offset's sign, the offset is
+    /// recorded as given: Vulkan's <c>vkCmdBindVertexBuffers</c> requires it to be less than the buffer's size. Allocates
+    /// nothing, except the exceptions, the stream's growth and, past the most slots an earlier pass bound, the state's slot
+    /// list.
+    /// </remarks>
+    public void SetVertexBuffer(int slot, BufferHandle buffer, long offset = 0) =>
+        State(nameof(RenderPassEncoder) + "." + nameof(SetVertexBuffer), out CommandWriter? stream).SetVertexBuffer(Pass, slot, buffer, offset, stream);
+
+    /// <summary>Binds the index buffer the indexed draws after it read.</summary>
+    /// <param name="buffer">A live buffer of the encoder's device with <see cref="BufferUsage.Index"/> usage, or a transient allocation's buffer.</param>
+    /// <param name="format">The size of each index.</param>
+    /// <param name="offset">The byte offset where the indices start, recorded as given, 0 by default.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="format"/> isn't an <see cref="IndexFormat"/> member.</exception>
+    /// <exception cref="ArgumentException"><paramref name="buffer"/> is the null handle or lacks <see cref="BufferUsage.Index"/> usage.</exception>
+    /// <exception cref="StaleHandleException"><paramref name="buffer"/> isn't a live buffer of the device.</exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// The offset isn't checked: Vulkan's <c>vkCmdBindIndexBuffer</c> requires it to be less than the buffer's size and a
+    /// multiple of the index size. Allocates nothing, except the exceptions and the stream's growth.
+    /// </remarks>
+    public void SetIndexBuffer(BufferHandle buffer, IndexFormat format, long offset = 0) =>
+        State(nameof(RenderPassEncoder) + "." + nameof(SetIndexBuffer), out CommandWriter? stream).SetIndexBuffer(Pass, buffer, format, offset, stream);
+
+    /// <summary>Sets the viewport for the draws after it; the pass starts with the viewport covering its whole attachments.</summary>
+    /// <param name="viewport">The viewport in pixels, recorded as given.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// Section 9's encoding rules don't check the values: Vulkan's <c>vkCmdSetViewport</c> requires a width above 0, a
+    /// height other than 0, and depths from 0 to 1. Allocates nothing, except the exceptions and the stream's growth.
+    /// </remarks>
+    public void SetViewport(in Viewport viewport) =>
+        State(nameof(RenderPassEncoder) + "." + nameof(SetViewport), out CommandWriter? stream).SetViewport(Pass, viewport, stream);
+
+    /// <summary>Sets the scissor rectangle for the draws after it; the pass starts with it covering its whole attachments.</summary>
+    /// <param name="scissor">The rectangle in pixels, recorded as given.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// Section 9's encoding rules don't check the values: Vulkan's <c>vkCmdSetScissor</c> requires a non-negative offset
+    /// whose sum with the extent fits a 32-bit signed integer. Allocates nothing, except the exceptions and the stream's
+    /// growth.
+    /// </remarks>
+    public void SetScissor(in ScissorRect scissor) =>
+        State(nameof(RenderPassEncoder) + "." + nameof(SetScissor), out CommandWriter? stream).SetScissor(Pass, scissor, stream);
+
+    /// <summary>Records a non-indexed draw.</summary>
+    /// <param name="arguments">The vertex and instance ranges, recorded as given.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or no pipeline is set in the pass.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// Section 9's encoding rules don't check the arguments: Vulkan's <c>vkCmdDraw</c> takes them as unsigned 32-bit
+    /// values. Allocates nothing, except the exceptions and the stream's growth.
+    /// </remarks>
+    public void Draw(in DrawArguments arguments) =>
+        State(nameof(RenderPassEncoder) + "." + nameof(Draw), out CommandWriter? stream).Draw(Pass, arguments, stream);
+
+    /// <summary>Records an indexed draw, which reads the index buffer <see cref="SetIndexBuffer"/> bound.</summary>
+    /// <param name="arguments">The index, vertex and instance ranges, recorded as given.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or as for <see cref="Draw"/>, or no index buffer is set in the pass.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// Section 9's encoding rules don't check the arguments: Vulkan's <c>vkCmdDrawIndexed</c> takes all but the base
+    /// vertex as unsigned 32-bit values. Allocates nothing, except the exceptions and the stream's growth.
+    /// </remarks>
+    public void DrawIndexed(in DrawIndexedArguments arguments) =>
+        State(nameof(RenderPassEncoder) + "." + nameof(DrawIndexed), out CommandWriter? stream).DrawIndexed(Pass, arguments, stream);
 
     /// <summary>Ends the pass; the encoder and its copies are invalid from then on.</summary>
     /// <exception cref="InvalidOperationException">

@@ -14,7 +14,9 @@ public sealed partial class PassEncodingTests
 {
     public static TheoryData<string> GuardedMembers() =>
     [
-        "RenderPassEncoder.End", "CommandList.BeginRenderPass",
+        "RenderPassEncoder.SetPipeline", "RenderPassEncoder.SetBindGroup", "RenderPassEncoder.SetVertexBuffer",
+        "RenderPassEncoder.SetIndexBuffer", "RenderPassEncoder.SetViewport", "RenderPassEncoder.SetScissor",
+        "RenderPassEncoder.Draw", "RenderPassEncoder.DrawIndexed", "RenderPassEncoder.End", "CommandList.BeginRenderPass",
     ];
 
     [Theory]
@@ -99,11 +101,20 @@ public sealed partial class PassEncodingTests
         }
     }
 
-    // Calls a member with an argument it would reject where it takes one: BeginRenderPass gets an empty pass.
+    // Calls a member with arguments it would reject: null handles, negative numbers, undefined enum values, an empty
+    // pass, and a draw without a pipeline.
     private static void CallInvalid(string member, CommandList commands, RenderPassEncoder render)
     {
         Action call = member switch
         {
+            "RenderPassEncoder.SetPipeline" => () => render.SetPipeline(default),
+            "RenderPassEncoder.SetBindGroup" => () => render.SetBindGroup(-1, default),
+            "RenderPassEncoder.SetVertexBuffer" => () => render.SetVertexBuffer(-1, default, -1),
+            "RenderPassEncoder.SetIndexBuffer" => () => render.SetIndexBuffer(default, (IndexFormat)9),
+            "RenderPassEncoder.SetViewport" => () => render.SetViewport(new Viewport(0, 0, -1, -1)),
+            "RenderPassEncoder.SetScissor" => () => render.SetScissor(new ScissorRect(-1, -1, -1, -1)),
+            "RenderPassEncoder.Draw" => () => render.Draw(new DrawArguments(3)),
+            "RenderPassEncoder.DrawIndexed" => () => render.DrawIndexed(new DrawIndexedArguments(3)),
             "RenderPassEncoder.End" => () => render.End(),
             _ => () => commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = [] }),
         };

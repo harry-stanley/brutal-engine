@@ -7,8 +7,8 @@ using BrutalEngine.Graphics.Internal;
 namespace BrutalEngine.Graphics.Recording;
 
 /// <summary>
-/// The open frame's pass state, which checks the pass-order encoding rules of docs/design/graphics.md section 9 and the
-/// attachments when a command is encoded and appends the command with resolved ids.
+/// The open frame's pass state, which checks the pass-order and pipeline encoding rules of docs/design/graphics.md
+/// section 9 when a command is encoded and appends the command with resolved ids.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -31,6 +31,9 @@ internal sealed class EncodingState
     private int _pass = -1;
     private int _passCount;
     private AttachmentCommand[] _attachmentCommands = [];
+
+    private bool _hasPipeline;
+    private bool _indexBound;
 
     /// <summary>The kinds of pass, and none.</summary>
     internal enum PassKind
@@ -127,6 +130,123 @@ internal sealed class EncodingState
         return _pass;
     }
 
+    /// <summary>The checks and recording of a pass encoder's <c>SetPipeline</c>.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="kind">The encoder's kind.</param>
+    /// <param name="pipeline">The pipeline's handle, of the kind's pipeline type.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    /// <param name="api">The calling member, for the messages.</param>
+    public void SetPipeline(int pass, PassKind kind, Handle pipeline, CommandWriter? stream, string api)
+    {
+        ThrowIfNotOpen(pass, kind, api);
+        ulong id = Handles.GetId(BackendObjectKind.GraphicsPipeline, pipeline, nameof(pipeline));
+        stream?.Append(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = id, IsCompute = false });
+        _hasPipeline = true;
+    }
+
+    /// <summary>The checks and recording of a pass encoder's <c>SetBindGroup</c>.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="kind">The encoder's kind.</param>
+    /// <param name="index">The group index.</param>
+    /// <param name="group">The group.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    /// <param name="api">The calling member, for the messages.</param>
+    public void SetBindGroup(int pass, PassKind kind, int index, BindGroupHandle group, CommandWriter? stream, string api)
+    {
+        ThrowIfNotOpen(pass, kind, api);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ulong id = Handles.GetId(BackendObjectKind.BindGroup, group.Value, nameof(group));
+        Device.ThrowIfBindGroupUnusable(group);
+        if (!_hasPipeline)
+        {
+            throw Rule(api, "no pipeline is set in the pass; call SetPipeline first");
+        }
+
+        stream?.Append(CommandKind.SetBindGroup, new SetBindGroupCommand { Index = index, BindGroup = id });
+    }
+
+    /// <summary>The checks and recording of <see cref="RenderPassEncoder.SetVertexBuffer"/>.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="slot">The vertex buffer slot.</param>
+    /// <param name="buffer">The buffer.</param>
+    /// <param name="offset">The byte offset.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    public void SetVertexBuffer(int pass, int slot, BufferHandle buffer, long offset, CommandWriter? stream)
+    {
+        const string Api = nameof(RenderPassEncoder) + "." + nameof(RenderPassEncoder.SetVertexBuffer);
+        ThrowIfNotOpen(pass, PassKind.Render, Api);
+        ArgumentOutOfRangeException.ThrowIfNegative(slot);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ulong id = BufferId(buffer, BufferUsage.Vertex, Api);
+        stream?.Append(CommandKind.SetVertexBuffer, new SetVertexBufferCommand { Slot = slot, Buffer = id, Offset = offset });
+    }
+
+    /// <summary>The checks and recording of <see cref="RenderPassEncoder.SetIndexBuffer"/>.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="buffer">The buffer.</param>
+    /// <param name="format">The index format.</param>
+    /// <param name="offset">The byte offset, recorded as given.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    public void SetIndexBuffer(int pass, BufferHandle buffer, IndexFormat format, long offset, CommandWriter? stream)
+    {
+        const string Api = nameof(RenderPassEncoder) + "." + nameof(RenderPassEncoder.SetIndexBuffer);
+        ThrowIfNotOpen(pass, PassKind.Render, Api);
+        if ((uint)format > (uint)IndexFormat.Uint32)
+        {
+            throw new ArgumentOutOfRangeException(nameof(format), format, $"{Api}: the format isn't an IndexFormat member.");
+        }
+
+        ulong id = BufferId(buffer, BufferUsage.Index, Api);
+        stream?.Append(CommandKind.SetIndexBuffer, new SetIndexBufferCommand { Format = format, Buffer = id, Offset = offset });
+        _indexBound = true;
+    }
+
+    /// <summary>The recording of <see cref="RenderPassEncoder.SetViewport"/>, which takes the viewport as given.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="viewport">The viewport.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    public void SetViewport(int pass, in Viewport viewport, CommandWriter? stream)
+    {
+        ThrowIfNotOpen(pass, PassKind.Render, nameof(RenderPassEncoder) + "." + nameof(RenderPassEncoder.SetViewport));
+        stream?.Append(CommandKind.SetViewport, new SetViewportCommand { Viewport = viewport });
+    }
+
+    /// <summary>The recording of <see cref="RenderPassEncoder.SetScissor"/>, which takes the rectangle as given.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="scissor">The rectangle.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    public void SetScissor(int pass, in ScissorRect scissor, CommandWriter? stream)
+    {
+        ThrowIfNotOpen(pass, PassKind.Render, nameof(RenderPassEncoder) + "." + nameof(RenderPassEncoder.SetScissor));
+        stream?.Append(CommandKind.SetScissor, new SetScissorCommand { Scissor = scissor });
+    }
+
+    /// <summary>The checks and recording of <see cref="RenderPassEncoder.Draw"/>.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="arguments">The arguments, recorded as given.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    public void Draw(int pass, in DrawArguments arguments, CommandWriter? stream)
+    {
+        ThrowIfNotDrawable(pass, PassKind.Render, nameof(RenderPassEncoder) + "." + nameof(RenderPassEncoder.Draw));
+        stream?.Append(CommandKind.Draw, new DrawCommand { Arguments = arguments });
+    }
+
+    /// <summary>The checks and recording of <see cref="RenderPassEncoder.DrawIndexed"/>.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="arguments">The arguments, recorded as given.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    public void DrawIndexed(int pass, in DrawIndexedArguments arguments, CommandWriter? stream)
+    {
+        const string Api = nameof(RenderPassEncoder) + "." + nameof(RenderPassEncoder.DrawIndexed);
+        ThrowIfNotDrawable(pass, PassKind.Render, Api);
+        if (!_indexBound)
+        {
+            throw Rule(Api, "no index buffer is set in the pass; call SetIndexBuffer first");
+        }
+
+        stream?.Append(CommandKind.DrawIndexed, new DrawIndexedCommand { Arguments = arguments });
+    }
+
     /// <summary>The checks and recording of a pass encoder's <c>End</c>.</summary>
     /// <param name="pass">The encoder's pass.</param>
     /// <param name="kind">The encoder's kind.</param>
@@ -143,12 +263,12 @@ internal sealed class EncodingState
 
     private void OpenPass(PassKind kind)
     {
-        (_kind, _pass) = (kind, _passCount++);
+        (_kind, _pass, _hasPipeline, _indexBound) = (kind, _passCount++, false, false);
     }
 
     private void ClosePass()
     {
-        _kind = PassKind.None;
+        (_kind, _hasPipeline) = (PassKind.None, false);
     }
 
     // The encoder's pass must be the open one: an ended pass's encoder, or one of another kind, is refused.
@@ -157,6 +277,16 @@ internal sealed class EncodingState
         if (_kind != kind || _pass != pass)
         {
             throw Rule(api, string.Create(CultureInfo.InvariantCulture, $"the encoder's pass {pass} has ended; use the encoder of the open pass"));
+        }
+    }
+
+    // A draw or dispatch needs the pass's pipeline.
+    private void ThrowIfNotDrawable(int pass, PassKind kind, string api)
+    {
+        ThrowIfNotOpen(pass, kind, api);
+        if (!_hasPipeline)
+        {
+            throw Rule(api, "no pipeline is set in the pass; call SetPipeline first");
         }
     }
 
@@ -198,5 +328,17 @@ internal sealed class EncodingState
         {
             _attachmentCommands = new AttachmentCommand[count];
         }
+    }
+
+    private ulong BufferId(BufferHandle buffer, BufferUsage usage, string api)
+    {
+        ulong id = Handles.GetId(BackendObjectKind.Buffer, buffer.Value, nameof(buffer));
+        BufferUsage has = Handles.GetBuffer(buffer.Value).Usage;
+        if ((has & usage) == 0)
+        {
+            throw new ArgumentException($"{api}: buffer '{Handles.GetDebugName(BackendObjectKind.Buffer, buffer.Value)}' lacks {usage} usage (it has {has}).", nameof(buffer));
+        }
+
+        return id;
     }
 }
