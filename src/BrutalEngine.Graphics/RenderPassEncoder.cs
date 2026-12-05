@@ -96,8 +96,7 @@ public readonly struct RenderPassEncoder
     /// <remarks>
     /// Vertex buffers stay bound across pipeline changes, until the pass ends. Beyond the offset's sign, the offset is
     /// recorded as given: Vulkan's <c>vkCmdBindVertexBuffers</c> requires it to be less than the buffer's size. Allocates
-    /// nothing, except the exceptions, the stream's growth and, past the most slots an earlier pass bound, the state's slot
-    /// list.
+    /// nothing, except the exceptions and the stream's growth.
     /// </remarks>
     public void SetVertexBuffer(int slot, BufferHandle buffer, long offset = 0) =>
         State(nameof(RenderPassEncoder) + "." + nameof(SetVertexBuffer), out CommandWriter? stream).SetVertexBuffer(Pass, slot, buffer, offset, stream);
