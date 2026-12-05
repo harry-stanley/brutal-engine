@@ -202,20 +202,22 @@ public readonly struct CommandList
     /// The pass maps to dynamic rendering: the backend begins rendering with the attachments in order, then the depth
     /// one, and with the viewport and scissor covering the whole attachments. One pass is open at a time, and its
     /// <c>End</c> comes before the next pass, a copy or <see cref="GraphicsDevice.SubmitFrame"/>. Inside the pass a bind
-    /// group can't bind a view of any attachment's texture. A labelled pass is a debug group in the backend's capture.
+    /// group can't bind a view of any attachment's texture. A labelled pass is a debug group and, with
+    /// <see cref="GraphicsFeatures.TimestampQueries"/> enabled, gets two timestamp queries (see
+    /// <see cref="GraphicsDevice.TryGetPassTimings"/>).
     /// </para>
     /// <para>
     /// The owner-thread and disposal guards come first, then the frame and pass checks, then the description; on a lost
     /// device every check still runs and the pass still opens, but nothing is recorded. Owner thread. Allocates nothing,
-    /// except the exceptions, the stream's growth, and the device's attachment lists the first time a render pass is
-    /// begun.
+    /// except the exceptions, the stream's growth, and the device's attachment and timing lists the first time they are
+    /// needed or past the most labelled passes an earlier frame in the slot had.
     /// </para>
     /// </remarks>
     public RenderPassEncoder BeginRenderPass(in RenderPassDescription description) =>
         DeviceFor(nameof(BeginRenderPass)).BeginRenderPass(this, description);
 
     /// <summary>Begins a compute pass of this frame.</summary>
-    /// <param name="label">The pass's label, which names its debug group; <c>default</c> for none.</param>
+    /// <param name="label">The pass's label, which names its debug group and its timestamps; <c>default</c> for none.</param>
     /// <returns>The pass's encoder, valid until its <see cref="ComputePassEncoder.End"/>.</returns>
     /// <exception cref="InvalidOperationException">
     /// The list isn't its device's open frame (<c>default</c>, or a copy from a submitted frame), or a pass is open.
@@ -225,8 +227,9 @@ public readonly struct CommandList
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
     /// <remarks>
-    /// Pass order, guard order and lost-device behaviour as for <see cref="BeginRenderPass"/>. Owner thread. Allocates
-    /// nothing, except the exceptions and the stream's growth.
+    /// Pass order, timestamps, guard order and lost-device behaviour as for <see cref="BeginRenderPass"/>. Owner thread.
+    /// Allocates nothing, except the exceptions, the stream's growth, and the slot's timing list past the most labelled
+    /// passes an earlier frame in the slot had.
     /// </remarks>
     public ComputePassEncoder BeginComputePass(DebugLabel label = default) =>
         DeviceFor(nameof(BeginComputePass)).BeginComputePass(this, label);

@@ -26,7 +26,8 @@ public readonly ref struct RenderPassDescription
     public DepthAttachment? Depth { get; init; }
 
     /// <summary>
-    /// The pass's label, which names its debug group; <c>default</c> (the default) for an unlabelled pass, which gets none.
+    /// The pass's label, which names its debug group and its timestamps (section 11); <c>default</c> (the default) for an
+    /// unlabelled pass, which gets neither.
     /// </summary>
     public DebugLabel Label { get; init; }
 }

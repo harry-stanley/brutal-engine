@@ -45,6 +45,7 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
         "Destroy(ComputePipeline)", "Destroy(Swapchain)", "CreateDebugLabel", "GetDebugLabelName", "Statistics", "ThrowIfLeaks",
         "BeginFrame", "SubmitFrame", "FrameNumber", "CompletedFrameNumber", "WaitIdle", "IsLost",
         "WriteBuffer", "WriteTexture", "TryReadBuffer", "CreateSwapchain", "GetSwapchainInfo", "RegisterOwner", "Recover",
+        "TryGetPassTimings", "TryGetPassTimings(invalid)",
     ];
 
     [Theory]
@@ -240,6 +241,12 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
                 break;
             case "Recover":
                 _ = device.Recover();
+                break;
+            case "TryGetPassTimings":
+                _ = device.TryGetPassTimings(0, new PassTiming[1], out _);
+                break;
+            case "TryGetPassTimings(invalid)":
+                _ = device.TryGetPassTimings(-1, new PassTiming[1], out _);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, null);

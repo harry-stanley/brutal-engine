@@ -103,7 +103,7 @@ public sealed partial class GraphicsDevice
         int slotIndex = CurrentSlot();
         FrameSlot slot = _slots[slotIndex];
         _frameOpen = true;
-        _passes.BeginFrame();
+        _passes.BeginFrame(slotIndex, _frameNumber);
         commands = new CommandList(this, _frameNumber);
         if (IsLostCore || !CheckFrameCall(Faults.TryTake(FaultSeam.Operation.WaitForFrame, out EngineError fault) ? fault : _backend.WaitForFrame(slotIndex), nameof(BeginFrame)))
         {
