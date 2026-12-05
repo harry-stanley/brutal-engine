@@ -39,6 +39,15 @@ namespace BrutalEngine.World;
 /// the component types are registered and their archetypes exist, and once the entity table and the chunk pool have
 /// grown to the churn's size they make no allocator calls either.
 /// </para>
+/// <para>
+/// <b>Inside a running system</b> (<see cref="Schedule.Run"/>), the world enforces the system's
+/// declared access (<see cref="SystemBuilder"/>), throwing <see cref="InvalidOperationException"/> that names the system
+/// and the component, after the thread and disposal checks and before the entity is checked. <see cref="Has{T}"/>,
+/// <see cref="Get{T}"/> and <see cref="TryGet{T}"/> need read access to the component, <see cref="Write{T}"/> and
+/// <see cref="Set{T}"/> need write access, and the structural members (<see cref="Spawn()"/> and its overloads, <see cref="Despawn"/>,
+/// <see cref="Add{T}"/>, <see cref="Set{T}"/>, <see cref="Remove{T}"/>, and any <c>CommandBuffer.Playback</c>) need
+/// an exclusive system. Outside a system's run, sync points included, nothing is restricted.
+/// </para>
 /// </remarks>
 public sealed partial class EcsWorld : IDisposable
 {
