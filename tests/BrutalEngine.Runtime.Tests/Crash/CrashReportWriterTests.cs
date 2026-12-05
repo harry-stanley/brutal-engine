@@ -222,12 +222,12 @@ public sealed class CrashReportWriterTests
     {
         CrashReportInput input = ReportFixture.ForException(new InvalidOperationException()) with
         {
-            LogFileFault = new EngineError(ErrorKind.Io, "Disk full.", 28),
+            LogFileFault = new EngineError((ErrorKind)(-3), "Disk\r\nfull.", 28), // undefined kind, CRLF in the message
         };
 
         Assert.EndsWith(
-            "== Log file ==\nPath: /home/user/.local/share/Org/App/logs/engine.log\nFault: Io: Disk full. (native code 28)\n",
-            CrashReportWriter.Write(input),
+            "== Log file ==\nPath: /home/user/.local/share/Org/App/logs/engine.log\nFault: -3: Disk\nfull. (native code 28)\n",
+            ReportFixture.UnderProbeCulture(() => CrashReportWriter.Write(input)),
             StringComparison.Ordinal);
     }
 

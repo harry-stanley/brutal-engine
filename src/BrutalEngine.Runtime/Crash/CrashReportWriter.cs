@@ -209,7 +209,10 @@ internal static class CrashReportWriter
     private static void AppendLogFile(StringBuilder text, CrashReportInput input)
     {
         _ = text.Append("== Log file ==\nPath: ").Append(input.LogFilePath ?? "(none)").Append('\n');
-        _ = input.LogFileFault is { } fault ? text.Append("Fault: ").Append(fault.ToString()).Append('\n') : text;
+        _ = input.LogFileFault is { } fault
+            ? text.Append("Fault: ").Append(Name(fault.Kind)).Append(": ").Append(fault.Message.ReplaceLineEndings("\n"))
+                .Append(fault.NativeCode == 0 ? "" : " (native code " + Invariant(fault.NativeCode) + ")").Append('\n')
+            : text;
     }
 
     // One line: the failure's type and message, or a note if reading the message throws too.
