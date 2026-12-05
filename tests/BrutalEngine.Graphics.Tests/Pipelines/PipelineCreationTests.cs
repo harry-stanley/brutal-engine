@@ -159,8 +159,11 @@ public sealed partial class PipelineCreationTests : IDisposable
         // Every layout is checked, not only the first.
         { "PipelineLayout live then null layout", typeof(ArgumentException) },
         { "PipelineLayout live then destroyed layout", typeof(StaleHandleException) },
-        // Misuse throws on a lost device too: the handles are checked before the lost refusal.
+        // Misuse throws on a lost device too: the description, limits and handles are checked before the lost refusal.
         { "PipelineLayout destroyed layout on a lost device", typeof(StaleHandleException) },
+        { "GraphicsPipeline destroyed layout on a lost device", typeof(StaleHandleException) },
+        { "GraphicsPipeline 9 color targets on a lost device", typeof(ArgumentOutOfRangeException) },
+        { "ComputePipeline destroyed module on a lost device", typeof(StaleHandleException) },
     };
 
     [Theory]
@@ -196,7 +199,8 @@ public sealed partial class PipelineCreationTests : IDisposable
             "GraphicsPipeline empty entry point" => () => device.CreateGraphicsPipeline(pipeline with { Vertex = new(live.Module, "") }),
             "GraphicsPipeline sample count 3" => () => device.CreateGraphicsPipeline(pipeline with { SampleCount = 3 }),
             "GraphicsPipeline null layout" => () => device.CreateGraphicsPipeline(pipeline with { Layout = default }),
-            "GraphicsPipeline destroyed layout" => () => device.CreateGraphicsPipeline(pipeline with { Layout = dead.PipelineLayout }),
+            "GraphicsPipeline destroyed layout" or "GraphicsPipeline destroyed layout on a lost device" => () => device.CreateGraphicsPipeline(pipeline with { Layout = dead.PipelineLayout }),
+            "GraphicsPipeline 9 color targets on a lost device" => () => device.CreateGraphicsPipeline(pipeline with { ColorTargets = Enumerable.Repeat(pipeline.ColorTargets.Span[0], 9).ToArray() }),
             "GraphicsPipeline destroyed vertex module" => () => device.CreateGraphicsPipeline(pipeline with { Vertex = new(dead.Module, "main") }),
             "GraphicsPipeline destroyed fragment module" => () => device.CreateGraphicsPipeline(pipeline with { Fragment = new ShaderStage(dead.Module, "main") }),
             "ComputePipeline null description" => () => device.CreateComputePipeline(null!),
@@ -213,9 +217,13 @@ public sealed partial class PipelineCreationTests : IDisposable
             Assert.Equal("description", argument.ParamName);
         }
 
-        if (thrown is StaleHandleException stale && row.StartsWith("PipelineLayout", StringComparison.Ordinal))
+        if (thrown is StaleHandleException stale)
         {
-            Assert.Equal(dead.GroupLayout.Value, stale.Handle);
+            // The exception names the handle that was rejected.
+            Handle rejected = row.StartsWith("PipelineLayout", StringComparison.Ordinal) ? dead.GroupLayout.Value
+                : row.Contains("layout", StringComparison.Ordinal) ? dead.PipelineLayout.Value
+                : dead.Module.Value;
+            Assert.Equal(rejected, stale.Handle);
         }
 
         Assert.Equal(callsBefore, _fixture.BackendDevice.Calls.Count);
@@ -253,6 +261,7 @@ public sealed partial class PipelineCreationTests : IDisposable
         { "4 samples, depth format lacks Multisample", 0, nameof(ErrorKind.Unsupported), "Depth format Depth32Float lacks Multisample support" },
         { "8 samples, not in ColorSampleCounts", 0, nameof(ErrorKind.Unsupported), "8 samples aren't supported for color targets" },
         { "2 samples, depth only", 0, "ok", null },
+        { "2 samples, depth format lacks Multisample", 0, nameof(ErrorKind.Unsupported), "Depth format Depth32Float lacks Multisample support on this device." },
     };
 
     [Theory]
@@ -278,7 +287,7 @@ public sealed partial class PipelineCreationTests : IDisposable
             "Blending target lacks Blendable" or "Opaque target lacks Blendable" => Lacking(TextureFormat.Rgba16Float, FormatSupport.Blendable),
             "Depth format lacks DepthStencilTarget" => Lacking(TextureFormat.Depth32Float, FormatSupport.DepthStencilTarget),
             "4 samples, color format lacks Multisample" => Lacking(TextureFormat.Rgba8Unorm, FormatSupport.Multisample),
-            "4 samples, depth format lacks Multisample" => Lacking(TextureFormat.Depth32Float, FormatSupport.Multisample),
+            "4 samples, depth format lacks Multisample" or "2 samples, depth format lacks Multisample" => Lacking(TextureFormat.Depth32Float, FormatSupport.Multisample),
             _ => static _ => AllSupport,
         };
         GraphicsDevice device = _fixture.Create();
@@ -301,6 +310,7 @@ public sealed partial class PipelineCreationTests : IDisposable
                 "4 samples, Multisample and in ColorSampleCounts" or "4 samples, color format lacks Multisample" => pipeline with { SampleCount = 4 },
                 "4 samples, depth format lacks Multisample" => pipeline with { SampleCount = 4, Depth = depth },
                 "8 samples, not in ColorSampleCounts" => pipeline with { SampleCount = 8 },
+                // Depth only, so the color sample counts (no X2 in the script) play no part.
                 _ => pipeline with { SampleCount = 2, Depth = depth, ColorTargets = Array.Empty<ColorTargetState>(), Fragment = null },
             })),
         };

@@ -256,6 +256,7 @@ public sealed partial class GraphicsDevice
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
+    /// The description is checked, then the handles; misuse throws on a lost device too, before the lost refusal.
     /// Destroying the layout or the module afterwards doesn't affect the pipeline. A non-empty debug name names the backend
     /// object. Owner thread. Allocates.
     /// </remarks>
