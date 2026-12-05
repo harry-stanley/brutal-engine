@@ -38,6 +38,7 @@ internal sealed partial class VulkanDevice
             return _gate.LostError;
         }
 
+        // Forgotten before the slots report: any failure of Begin is a loss to the front end, which makes no more groups.
         ulong[] groups = _frameGroups[frameSlot];
         for (int i = 0; i < _frameGroupCounts[frameSlot]; i++)
         {

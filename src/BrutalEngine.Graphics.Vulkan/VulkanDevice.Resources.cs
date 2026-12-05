@@ -252,8 +252,9 @@ internal sealed partial class VulkanDevice
         };
     }
 
-    // The native type and handle of a live object; false for a stale id.
-    private bool TryGetNative(BackendObjectKind kind, ulong id, out VkObjectType type, out ulong handle)
+    // The native type and handle of a live object; false for a stale id. Internal for tests, which name the native objects
+    // a timed-out loss leaves behind.
+    internal bool TryGetNative(BackendObjectKind kind, ulong id, out VkObjectType type, out ulong handle)
     {
         (type, handle) = kind switch
         {

@@ -105,12 +105,18 @@ internal sealed partial class VulkanDevice : IDisposable
     /// <summary>Gets the device's gate, for the fault seam of the backend's tests.</summary>
     internal VulkanCallGate Gate => _gate;
 
+    /// <summary>Gets the frame slots' descriptor pools; exists for tests, which observe which chain a frame group comes from.</summary>
+    internal FramePools FramePools => _framePools;
+
+    /// <summary>Gets the persistent descriptor pools; exists for tests, which check that frame groups never come from them.</summary>
+    internal PersistentPools PersistentPools => _persistentPools;
+
     /// <summary>Gets the tables a frame's ids resolve in: the device's own, not copies.</summary>
     internal RecorderContext Context => new(_objects, _textures.Table, _views.Table, _buffers.Table, _graphicsPipelines.Table, _computePipelines.Table, _bindGroups);
 
     /// <summary>Creates a device over a core made on a chosen adapter: its allocator, pipeline cache, factories and frame slots.</summary>
     /// <param name="parts">The instance, the core, its gate, the adapter's report and the log category.</param>
-    /// <param name="request">The front end's request the core was made for; only null-checked until the device runs frames.</param>
+    /// <param name="request">The front end's request the core was made for; its frames in flight and timeout are used.</param>
     /// <param name="objects">The front end's handle table that descriptions' handles resolve in; it outlives the device.</param>
     /// <returns>
     /// The device, which then owns the core (and the instance when <see cref="Parts.OwnsInstance"/> is set); or the

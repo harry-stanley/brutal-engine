@@ -175,6 +175,52 @@ public sealed partial class VulkanDeviceTests
         });
     }
 
+    // Frame groups come from the open slot's chain only: 300 of them, past one pool's 256 sets, after BeginFrame(1) grow
+    // slot 1's chain, while slot 0's chain and the persistent chain stay as they were.
+    [Fact]
+    public void BindGroups_FrameGroups_ComeFromTheOpenSlotsChainOnly()
+    {
+        OnEveryAdapter(d =>
+        {
+            using DispatchScene scene = new(d);
+            Assert.True(d.Device.BeginFrame(1).IsSuccess, d.Name);
+            (int Slot0, int Slot1, int Persistent) before = (d.Device.FramePools.PoolCount(0), d.Device.FramePools.PoolCount(1), d.Device.PersistentPools.PoolCount);
+
+            for (int i = 0; i < 300; i++)
+            {
+                _ = scene.Group(scene.B, BindGroupLifetime.Frame);
+            }
+
+            Assert.True(d.Device.FramePools.PoolCount(1) > before.Slot1, $"{d.Name}: slot 1's chain didn't grow");
+            Assert.Equal((before.Slot0, before.Persistent), (d.Device.FramePools.PoolCount(0), d.Device.PersistentPools.PoolCount));
+            Assert.True(d.Device.Execute(Empty(1)).IsSuccess && d.Device.WaitIdle().IsSuccess, d.Name);
+        });
+    }
+
+    // A layout id that isn't live is the internal error StaleLayout, with no driver call and no group.
+    [Fact]
+    public void BindGroups_DestroyedLayout_ReturnsStaleLayoutWithoutDriverCall()
+    {
+        OnEveryAdapter(d =>
+        {
+            ulong layout = d.Created(d.Device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = new BindGroupLayoutEntry[] { new(0, ShaderStages.Compute, BindingType.StorageBuffer) } }));
+            ulong buffer = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Storage }, BackendMemory.DeviceLocal)).Id;
+            BindGroupLayoutHandle handle = d.Handles.GroupLayout(layout);
+            d.Device.Destroy(BackendObjectKind.BindGroupLayout, layout);
+            BindGroupEntry[] entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(d.Handles.Buffer(buffer)))];
+            VulkanFaultInjector faults = ArmEveryCall(d);
+
+            Result<ulong> stale = d.Device.CreateBindGroup(new BindGroupDescription { Layout = handle, Entries = entries });
+
+            VulkanCall[] made = [.. Enum.GetValues<VulkanCall>().Where(call => !StillArmed(faults, call))];
+            d.Gate.Faults = null;
+            Assert.Equal((ErrorKind.Native, VulkanDevice.StaleLayout), (stale.Error.Kind, stale.Error.Message));
+            Assert.True(made.Length == 0, $"{d.Name}: called {string.Join(", ", made)}");
+            Assert.Equal(0, d.Device.Context.BindGroups.Count);
+            d.Device.Destroy(BackendObjectKind.Buffer, buffer);
+        });
+    }
+
     [Fact]
     public void Frames_RealDevice_NewSlotsCompleteAndWaitIdleWaits()
     {
@@ -223,6 +269,7 @@ public sealed partial class VulkanDeviceTests
         ok &= d.Device.CreateBindGroup(new BindGroupDescription { Layout = layout, Entries = entries, Lifetime = BindGroupLifetime.Frame }).IsSuccess;
         ok &= d.Device.Execute(GraphicsInternals.NewFramePlan(slot, frame, [], [])).IsSuccess;
         ok &= d.Device.IsFrameComplete(slot).IsSuccess;
+        ok &= d.Device.WaitIdle().IsSuccess;
         if (!ok)
         {
             Assert.Fail($"{d.Name}: frame {frame} failed");
