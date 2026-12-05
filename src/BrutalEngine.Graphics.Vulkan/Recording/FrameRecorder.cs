@@ -24,13 +24,20 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <see cref="DebugGroupRecorder"/> <see cref="CommandKind.PushDebugGroup"/> and <see cref="CommandKind.PopDebugGroup"/>,
 /// with the passes' labels, and through <see cref="CopyRecorder"/> <see cref="CommandKind.CopyBufferToBuffer"/>,
 /// <see cref="CommandKind.CopyBufferToTexture"/>, <see cref="CommandKind.CopyTextureToBuffer"/> and
-/// <see cref="CommandKind.CopyTextureToTexture"/>. Every other kind stops the recording with the
-/// <see cref="ErrorKind.Native"/> error <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently
-/// left out. The bound pipeline's layout and bind point, the open compute pass and the open debug groups last for the
+/// <see cref="CommandKind.CopyTextureToTexture"/>, and through <see cref="BarrierRecorder"/> <see cref="CommandKind.Barrier"/>
+/// and through <see cref="SwapchainClear"/> <see cref="CommandKind.ClearSwapchainImage"/>: every kind the reader accepts.
+/// A kind added later without a case here stops the recording with the <see cref="ErrorKind.Native"/> error
+/// <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently left out. The bound pipeline's layout and bind point, the open compute pass and the open debug groups last for the
 /// call: each call starts with none. Labels are recorded when <see cref="Labels"/> is on: for a device, when it enabled
 /// <c>VK_EXT_debug_utils</c> (<see cref="LabelsEnabled"/>). <see cref="WroteHostReadback"/> tells the caller whether the
-/// call recorded a copy to a <see cref="BackendMemory.HostReadback"/> buffer, so it can add the host-read barrier
-/// (docs/design/graphics-vulkan.md section 5, "Host visibility for readback").
+/// call recorded a copy to a <see cref="BackendMemory.HostReadback"/> buffer; when it did, a successful call ends with the
+/// host-read barrier (<see cref="BarrierRecorder.HostRead"/>, docs/design/graphics-vulkan.md section 5, "Host visibility
+/// for readback") as its last command, and a call without one records none.
+/// </para>
+/// <para>
+/// The frame's acquired swapchain images come resolved, as <see cref="AcquiredImage"/>s in the order of
+/// <see cref="FramePlan.Acquired"/>: a clear names one by position, and a barrier on one of their images gets the
+/// acquired-image stage rules (<see cref="BarrierRecorder"/>).
 /// </para>
 /// <para>
 /// A failure stops the recording at the failing record: the records before it are recorded, the failing one and every
@@ -38,7 +45,8 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// that ends with a debug group open fails after its last record (<see cref="DebugGroupRecorder.Finish"/>). A
 /// malformed stream throws from <see cref="CommandReader.MoveNext"/>, as the reader documents. The recorder adds no checks
 /// beyond the ones <see cref="PassRecorder"/>, <see cref="DrawRecorder"/>, <see cref="ComputeRecorder"/> and
-/// <see cref="DebugGroupRecorder"/> and <see cref="CopyRecorder"/> name: values the front end encoded are recorded as given.
+/// <see cref="DebugGroupRecorder"/>, <see cref="CopyRecorder"/>, <see cref="BarrierRecorder"/> and <see cref="SwapchainClear"/>
+/// name: values the front end encoded are recorded as given.
 /// </para>
 /// <para>
 /// Not thread-safe: the device's owner thread uses it. <see cref="Record"/> allocates no managed memory, on success and on
@@ -96,20 +104,33 @@ internal sealed class FrameRecorder
 
     /// <summary>Records a plan's command stream, as the remarks give it.</summary>
     /// <param name="commands">A command buffer of the device, recording.</param>
-    /// <param name="plan">The plan; only its <see cref="FramePlan.Commands"/> are read.</param>
+    /// <param name="plan">The plan; its <see cref="FramePlan.Commands"/> are read, and the length of its <see cref="FramePlan.Acquired"/>.</param>
     /// <param name="context">The device's tables the stream's ids resolve in.</param>
+    /// <param name="acquired">
+    /// The plan's acquired images resolved, one per <see cref="FramePlan.Acquired"/> entry in the same order: empty when
+    /// the frame acquired none. Read during the call only.
+    /// </param>
     /// <returns>Success once every record is recorded, or the first failure's error.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="acquired"/> doesn't have one entry per acquired image; thrown before anything is recorded or the
+    /// flag changes.
+    /// </exception>
     /// <exception cref="InvalidOperationException">The stream is malformed (<see cref="CommandReader.MoveNext"/>).</exception>
     /// <exception cref="StaleHandleException">
     /// A pass's attachment view names a texture handle the front end's handle table has no entry for, or labels are on and
     /// a group's or a pass's label was never interned (front-end bugs).
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// A push record's stages have a bit that isn't a <see cref="ShaderStages"/> member, or a copy record's aspect isn't a
-    /// <see cref="TextureAspect"/> member (front-end bugs).
+    /// A push record's stages have a bit that isn't a <see cref="ShaderStages"/> member, a copy record's aspect isn't a
+    /// <see cref="TextureAspect"/> member, or a transition's state or stages aren't members (front-end bugs).
     /// </exception>
-    public Result Record(VkCommandBuffer commands, in FramePlan plan, in RecorderContext context)
+    public Result Record(VkCommandBuffer commands, in FramePlan plan, in RecorderContext context, ReadOnlySpan<AcquiredImage> acquired = default)
     {
+        if (acquired.Length != plan.Acquired.Length)
+        {
+            throw new ArgumentException("Needs one resolved image per acquired image of the plan.", nameof(acquired));
+        }
+
         _wroteHostReadback = false;
         CommandReader reader = new(plan.Commands);
         DrawRecorder draws = new(_native, commands);
@@ -139,6 +160,8 @@ internal sealed class FrameRecorder
                 CommandKind.CopyBufferToTexture => CopyRecorder.BufferToTexture(_native, commands, reader.Payload<CopyBufferTextureCommand>(), context),
                 CommandKind.CopyTextureToBuffer => CopyRecorder.TextureToBuffer(_native, commands, reader.Payload<CopyBufferTextureCommand>(), context, ref _wroteHostReadback),
                 CommandKind.CopyTextureToTexture => CopyRecorder.TextureToTexture(_native, commands, reader.Payload<CopyTextureToTextureCommand>(), context),
+                CommandKind.Barrier => BarrierRecorder.Record(_native, commands, reader.Payload<BarrierCommand>(), reader.Trailing<ResourceTransition>(), context, acquired),
+                CommandKind.ClearSwapchainImage => SwapchainClear.Record(_native, commands, reader.Payload<ClearSwapchainImageCommand>(), acquired),
                 _ => new EngineError(ErrorKind.Native, UnhandledKind),
             };
             if (recorded.IsFailure)
@@ -147,7 +170,13 @@ internal sealed class FrameRecorder
             }
         }
 
-        return groups.Finish();
+        Result finished = groups.Finish();
+        if (finished.IsSuccess && _wroteHostReadback)
+        {
+            BarrierRecorder.HostRead(_native, commands);
+        }
+
+        return finished;
     }
 
     private static Result BeginComputePass(ref ComputeRecorder compute, ref DebugGroupRecorder groups, in BeginComputePassCommand command, in RecorderContext context)
@@ -185,6 +214,13 @@ internal sealed class FrameRecorder
 
         return bound;
     }
+
+    /// <summary>An acquired swapchain image, resolved from its <see cref="SwapchainImageUse"/> by the device.</summary>
+    /// <param name="Image">The image, as the swapchain's texture entry holds it.</param>
+    /// <param name="View">The image's view, a clear's attachment.</param>
+    /// <param name="Extent">The swapchain's extent, a clear's render area.</param>
+    /// <remarks>Immutable. No member allocates, except <c>ToString</c>.</remarks>
+    internal readonly record struct AcquiredImage(VkImage Image, VkImageView View, VkExtent2D Extent);
 
     /// <summary>Makes the native calls, so tests can observe them. Each takes the command buffer it records into.</summary>
     internal unsafe interface INative
@@ -297,6 +333,11 @@ internal sealed class FrameRecorder
         /// <param name="commands">The command buffer.</param>
         /// <param name="info">The copy, with its one region; valid during the call only.</param>
         public void CopyImage(VkCommandBuffer commands, VkCopyImageInfo2* info);
+
+        /// <summary>Calls <c>vkCmdPipelineBarrier2</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        /// <param name="dependency">The barriers, with their arrays; valid during the call only.</param>
+        public void PipelineBarrier(VkCommandBuffer commands, VkDependencyInfo* dependency);
     }
 
     /// <summary>The real calls, through the device's raw function table (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs</c>).</summary>
@@ -307,6 +348,8 @@ internal sealed class FrameRecorder
     /// and each count passed is 1 (no dynamic offsets, so that pointer is null), so the driver reads exactly one element of each. The commands copy what they read; no pointer is
     /// kept after the call returns. The push-constant bytes are the <c>size</c> bytes the caller keeps valid for the call.
     /// Each copy info's region count is 1 and its region pointer points to that one region, so the driver reads one region.
+    /// A dependency info's three counts are the numbers of elements its three array pointers point to (null with a count of
+    /// 0), so the driver reads exactly those barriers.
     /// </remarks>
     internal sealed unsafe class NativeCommands(Device device) : INative
     {
@@ -368,5 +411,8 @@ internal sealed class FrameRecorder
 
         /// <inheritdoc/>
         public void CopyImage(VkCommandBuffer commands, VkCopyImageInfo2* info) => device.PInvoke.vkCmdCopyImage2.Invoke(commands, info);
+
+        /// <inheritdoc/>
+        public void PipelineBarrier(VkCommandBuffer commands, VkDependencyInfo* dependency) => device.PInvoke.vkCmdPipelineBarrier2.Invoke(commands, dependency);
     }
 }
