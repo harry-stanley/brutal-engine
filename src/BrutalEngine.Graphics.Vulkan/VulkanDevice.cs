@@ -90,7 +90,7 @@ internal sealed partial class VulkanDevice : IDisposable
 
     /// <summary>Creates a device over a core made on a chosen adapter: its allocator, pipeline cache and factories.</summary>
     /// <param name="parts">The instance, the core, its gate, the adapter's report and the log category.</param>
-    /// <param name="request">The front end's request the core was made for; its frames in flight and timeout are used.</param>
+    /// <param name="request">The front end's request the core was made for; only null-checked until the device runs frames.</param>
     /// <param name="objects">The front end's handle table that descriptions' handles resolve in; it outlives the device.</param>
     /// <returns>
     /// The device, which then owns the core (and the instance when <see cref="Parts.OwnsInstance"/> is set); or the
