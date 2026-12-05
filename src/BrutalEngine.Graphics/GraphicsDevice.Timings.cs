@@ -32,7 +32,8 @@ public sealed partial class GraphicsDevice
     /// With the feature enabled, every labelled pass gets two timestamp queries, its start and its end, numbered from 0 in
     /// each frame; the number of queries a frame may use isn't bounded, and the backend grows its query pools to fit.
     /// A timing is the tick difference times <see cref="GraphicsLimits.TimestampPeriodNanoseconds"/>, in milliseconds. The
-    /// thread and disposal guards come before the argument check. Completion is the backend's non-blocking query result,
+    /// thread and disposal guards come before the argument check, and the argument check comes before the feature and
+    /// lost-device checks: a negative frame number throws without the feature and on a lost device too. Completion is the backend's non-blocking query result,
     /// so this can return <see langword="true"/> before <see cref="CompletedFrameNumber"/> reaches the frame. It never
     /// waits on the GPU.
     /// </para>
@@ -63,7 +64,8 @@ public sealed partial class GraphicsDevice
         written = Math.Min(passes.Length, destination.Length);
         for (int i = 0; i < written; i++)
         {
-            // Unsigned ticks: the difference is taken in ulong, so it stays correct when the counter wrapped once.
+            // Unsigned ticks: the difference is taken in ulong, so it stays correct when a counter with all 64 bits valid
+            // wrapped once. A counter with fewer valid bits wraps sooner, and its difference isn't unwrapped here.
             destination[i] = new PassTiming(passes[i], labels[i], unchecked(ticks[(2 * i) + 1] - ticks[2 * i]) * period / 1_000_000.0);
         }
 
