@@ -26,7 +26,8 @@ namespace BrutalEngine.Runtime;
 /// module's failed start marks it <see cref="ModuleState.Degraded"/> with a <see cref="Core.Logging.LogLevel.Warning"/>,
 /// and every module that depends on it, directly or not, isn't started and is marked degraded too, with a warning each
 /// (or stops start-up, if it is itself fatal). An exception from <see cref="IEngineModule.Start"/> is a crash: it
-/// propagates unchanged.
+/// propagates unchanged. A fatal module whose failure stopped start-up stays <see cref="ModuleState.Registered"/> with no
+/// error in <see cref="Statuses"/>: only the failure the host gets from starting the modules names it.
 /// </para>
 /// <para>
 /// The registry doesn't own its modules: it never disposes them. Adding and starting allocate.
