@@ -161,6 +161,44 @@ public sealed partial class HierarchyTests
     }
 
     [Fact]
+    public void ClearParent_OutOfMemoryAfterAnEarlierReservation_RemovesItsChunk()
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (EcsWorld world = NewWorld(failing))
+        {
+            Entity child = world.Spawn(new Health(1), new Position(1, 1));
+            Entity previous = world.Spawn(new Health(2), new Marker());
+            world.SetParent(child, previous);
+            Entity[] e = [child, previous];
+
+            // Twins create both targets and their edges. The child's target is reserved first: emptied after the trim,
+            // it takes its chunk back from the pool, and the previous parent's target needs the one allocation.
+            Entity twinChild = world.Spawn(new Health(3), new Position(3, 3));
+            Entity twinPrevious = world.Spawn(new Health(4), new Marker());
+            world.SetParent(twinChild, twinPrevious);
+            world.ClearParent(twinChild);
+            world.Despawn(twinPrevious);
+            world.TrimMemory();
+            world.Despawn(twinChild);
+            int chunks = world.ChunkCount;
+            string before = Snapshot(world, e);
+
+            failing.FailNext = true;
+            Assert.Throws<InsufficientMemoryException>(() => world.ClearParent(child));
+            Assert.Equal(before, Snapshot(world, e));
+            Assert.Equal(chunks, world.ChunkCount);
+
+            world.ClearParent(child);
+            Assert.False(world.Has<Parent>(child));
+            Assert.False(world.Has<Children>(previous));
+            Assert.Equal(chunks, world.ChunkCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
     public void ClearParent_Churn_DoesNotAllocate()
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();

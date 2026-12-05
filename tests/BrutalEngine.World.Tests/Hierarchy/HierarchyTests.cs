@@ -522,6 +522,46 @@ public sealed partial class HierarchyTests
     }
 
     [Fact]
+    public void SetParent_OutOfMemoryAfterAnEarlierReservation_RemovesItsChunk()
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        FailingAllocator failing = new(tracking);
+        using (EcsWorld world = NewWorld(failing))
+        {
+            Entity parent = world.Spawn(new Health(0));
+            Entity child = world.Spawn(new Health(1), new Position(1, 1));
+            Entity[] e = [parent, child];
+
+            // Twins create both targets and their edges. The parent's target is reserved first: emptied after the trim,
+            // it takes its chunk back from the pool, and the child's target needs the one allocation, which fails.
+            Entity twinParent = world.Spawn(new Health(2));
+            Entity twinChild = world.Spawn(new Health(3), new Position(3, 3));
+            world.SetParent(twinChild, twinParent);
+            Archetype parentTarget = world.Archetypes[world.Entities.Validate(twinParent).Archetype];
+            Archetype childTarget = world.Archetypes[world.Entities.Validate(twinChild).Archetype];
+            world.Despawn(twinChild);
+            world.TrimMemory();
+            world.Despawn(twinParent);
+            Assert.Equal(0, parentTarget.Chunks.ChunkCount);
+            Assert.Equal(0, childTarget.Chunks.ChunkCount);
+            string before = Snapshot(world, e);
+
+            failing.FailNext = true;
+            Assert.Throws<InsufficientMemoryException>(() => world.SetParent(child, parent));
+            Assert.Equal(before, Snapshot(world, e));
+            Assert.Equal(0, parentTarget.Chunks.ChunkCount);
+            Assert.Equal(0, childTarget.Chunks.ChunkCount);
+
+            world.SetParent(child, parent);
+            Assert.Equal([child], world.GetChildren(parent).ToArray());
+            Assert.Equal(1, parentTarget.Chunks.ChunkCount);
+            Assert.Equal(1, childTarget.Chunks.ChunkCount);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
     public void Despawn_LeavesTheHierarchy_WhichTheMembersTolerate()
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
