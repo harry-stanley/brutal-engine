@@ -30,7 +30,8 @@ namespace BrutalEngine.World;
 /// before it not yet played; so do the start of each exclusive system and the end of every run. Each playback
 /// advances the change tick first, so systems after it see what it placed and changed (docs/design/world.md, section 7,
 /// "Sync points" and "Ticks"). While a system runs, the world enforces its declared access (<see cref="EcsWorld"/>,
-/// "Inside a running system").
+/// "Inside a running system"). Each system's run and each sync point's playback is timed with
+/// <see cref="WorldOptions.Clock"/> (<see cref="GetTimings"/>).
 /// </para>
 /// <para>
 /// <b>Allocation and threading.</b> Setup work: <see cref="Add"/>, <see cref="AddSyncPoint"/> and <see cref="Build"/>
@@ -57,6 +58,10 @@ public sealed class Schedule
 
     // The entries in run order, from the last build; null until the first build and after an addition.
     private Entry[]? _runOrder;
+
+    // The timings of the current or last run, in run order, sized by the last build; _timingCount are valid.
+    private SystemTiming[] _timings = [];
+    private int _timingCount;
 
     /// <summary>Makes an empty schedule for <paramref name="world"/>, which disposes its systems' buffers with itself.</summary>
     /// <param name="world">The world the schedule's systems belong to.</param>
@@ -167,6 +172,8 @@ public sealed class Schedule
         }
 
         _runOrder = runOrder;
+        _timings = new SystemTiming[runOrder.Length];
+        _timingCount = 0;
         return new ScheduleReport(order, FindConflicts(ordering));
     }
 
@@ -199,21 +206,29 @@ public sealed class Schedule
 
         Entry[] order = _runOrder!;
         int played = 0;
+        _timingCount = 0;
         _world.RunningSchedule = this;
         try
         {
             for (int position = 0; position < order.Length; position++)
             {
                 Entry entry = order[position];
-                if (entry.System is null || entry.Access!.IsExclusive)
+                if (entry.System is not null && entry.Access!.IsExclusive)
                 {
                     played = PlayBack(order, played, position);
                 }
 
-                if (entry.System is not null)
+                long start = _world.Clock.GetTimestamp();
+                if (entry.System is null)
+                {
+                    played = PlayBack(order, played, position);
+                }
+                else
                 {
                     RunSystem(entry, delta);
                 }
+
+                _timings[_timingCount++] = new SystemTiming(entry.Options.Name, _world.Clock.GetElapsedTime(start));
             }
 
             _ = PlayBack(order, played, order.Length);
@@ -233,6 +248,36 @@ public sealed class Schedule
             _world.AccessGuard.Exit();
             _world.RunningSchedule = null;
         }
+    }
+
+    /// <summary>
+    /// Copies the timings of the schedule's current or last run into <paramref name="destination"/>: one per system and
+    /// sync point, in run order, each with its name and the time its run or playback took by
+    /// <see cref="WorldOptions.Clock"/>. The playbacks at the start of an exclusive system and at the end of a run aren't
+    /// listed.
+    /// </summary>
+    /// <param name="destination">Where to copy them; at least as long as the timings (<see cref="SystemCount"/> suffices).</param>
+    /// <returns>
+    /// The number copied: <c>0</c> before the first run and after a build; after a run that threw, the entries that
+    /// completed before the exception; called from a system during this schedule's run, the entries before it.
+    /// </returns>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> is shorter than the timings. Nothing is copied.</exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
+    /// <remarks>
+    /// Unlike the other members it can be called while a schedule runs, so a system (the debug overlay) can read other
+    /// schedules' timings. Allocates nothing.
+    /// </remarks>
+    public int GetTimings(Span<SystemTiming> destination)
+    {
+        _world.ThrowIfUnusableFor("Schedule.GetTimings");
+        if (destination.Length < _timingCount)
+        {
+            throw new ArgumentException($"The destination holds {destination.Length} timings; the last run has {_timingCount}.", nameof(destination));
+        }
+
+        _timings.AsSpan(0, _timingCount).CopyTo(destination);
+        return _timingCount;
     }
 
     /// <summary>Disposes the systems' command buffers: the world calls it once, when it is disposed.</summary>

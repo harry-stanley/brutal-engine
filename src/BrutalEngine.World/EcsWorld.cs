@@ -40,7 +40,7 @@ namespace BrutalEngine.World;
 /// grown to the churn's size they make no allocator calls either.
 /// </para>
 /// <para>
-/// <b>Inside a running system</b> (<see cref="Schedule.Run"/>), the world enforces the system's
+/// <b>Inside a running system</b> (<see cref="Schedules"/>, <see cref="RunSchedule"/>), the world enforces the system's
 /// declared access (<see cref="SystemBuilder"/>), throwing <see cref="InvalidOperationException"/> that names the system
 /// and the component, after the thread and disposal checks and before the entity is checked. <see cref="Has{T}"/>,
 /// <see cref="Get{T}"/> and <see cref="TryGet{T}"/> need read access to the component, <see cref="Write{T}"/> and
@@ -96,9 +96,13 @@ public sealed partial class EcsWorld : IDisposable
         // below throws.
         _tickConsumers = new TickConsumers(_allocator);
 
-        // Last, so nothing allocated here needs releasing if an earlier step throws; the table frees its own partial
-        // allocation if it throws.
+        // Last but the schedules, so nothing allocated here needs releasing if an earlier step throws; the table frees
+        // its own partial allocation if it throws.
         _entities = new EntityTable(_allocator, options.InitialEntityCapacity, options.MaxEntities);
+
+        // Managed only: empty schedules hold no buffers until a build configures their systems.
+        _clock = options.Clock;
+        _schedules = new ScheduleCollection(this);
     }
 
     /// <summary>The world's name, from <see cref="WorldOptions.Name"/>, for diagnostics and leak reports.</summary>
