@@ -28,10 +28,16 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
         Assert.Equal(0, backend.DisposeCalls);
     }
 
-    /// <summary>Every member that checks disposal, by the name <see cref="Call"/> takes.</summary>
+    /// <summary>
+    /// Every member that checks disposal, by the name <see cref="Call"/> takes. A row ending in "(invalid)" passes a
+    /// description that fails validation, so the owner-thread and disposal checks are shown to come before the argument
+    /// checks.
+    /// </summary>
     public static TheoryData<string> Members() =>
     [
         "GetFormatSupport", "CreateBuffer", "CreateTexture", "GetDefaultView", "CreateTextureView", "CreateSampler",
+        "CreateShaderModule", "CreateBindGroupLayout", "CreatePipelineLayout",
+        "CreateSampler(invalid)", "CreateShaderModule(invalid)", "CreateBindGroupLayout(invalid)", "CreatePipelineLayout(invalid)",
         "Destroy(Buffer)", "Destroy(Texture)", "Destroy(TextureView)", "Destroy(Sampler)", "Destroy(ShaderModule)",
         "Destroy(BindGroupLayout)", "Destroy(PipelineLayout)", "Destroy(BindGroup)", "Destroy(GraphicsPipeline)",
         "Destroy(ComputePipeline)", "Destroy(Swapchain)", "CreateDebugLabel", "GetDebugLabelName", "Statistics", "ThrowIfLeaks",
@@ -62,7 +68,10 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
         Assert.Same(_fixture.BackendDevice.Capabilities, device.Capabilities);
     }
 
-    /// <summary>Calls one member by name with valid arguments: live objects of each kind made beforehand.</summary>
+    /// <summary>
+    /// Calls one member by name with valid arguments (live objects of each kind made beforehand), or with an invalid
+    /// description for an "(invalid)" row.
+    /// </summary>
     internal static void Call(GraphicsDevice device, string member, Prepared prepared)
     {
         var anyHandle = new Handle(0, 1);
@@ -88,6 +97,34 @@ public sealed partial class GraphicsDeviceDisposeTests : IDisposable
                 break;
             case "CreateSampler":
                 _ = device.CreateSampler(new SamplerDescription());
+                break;
+            case "CreateSampler(invalid)":
+                _ = device.CreateSampler(new SamplerDescription { MaxAnisotropy = 0 });
+                break;
+            case "CreateShaderModule(invalid)":
+                _ = device.CreateShaderModule(new ShaderModuleDescription { Code = new ShaderCode[] { new(ShaderCodeFormat.SpirV, new byte[] { 1, 2, 3, 4 }) } });
+                break;
+            case "CreateBindGroupLayout(invalid)":
+                _ = device.CreateBindGroupLayout(new BindGroupLayoutDescription
+                {
+                    Entries = new BindGroupLayoutEntry[] { new(0, ShaderStages.Vertex, BindingType.UniformBuffer), new(0, ShaderStages.Fragment, BindingType.Sampler) },
+                });
+                break;
+            case "CreatePipelineLayout(invalid)":
+                _ = device.CreatePipelineLayout(new PipelineLayoutDescription
+                {
+                    BindGroupLayouts = Array.Empty<BindGroupLayoutHandle>(),
+                    PushConstants = new PushConstantRange(ShaderStages.Vertex, 6),
+                });
+                break;
+            case "CreateShaderModule":
+                _ = device.CreateShaderModule(new ShaderModuleDescription { Code = Array.Empty<ShaderCode>() });
+                break;
+            case "CreateBindGroupLayout":
+                _ = device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = Array.Empty<BindGroupLayoutEntry>() });
+                break;
+            case "CreatePipelineLayout":
+                _ = device.CreatePipelineLayout(new PipelineLayoutDescription { BindGroupLayouts = Array.Empty<BindGroupLayoutHandle>() });
                 break;
             case "Destroy(Buffer)":
                 device.Destroy(prepared.Buffer);

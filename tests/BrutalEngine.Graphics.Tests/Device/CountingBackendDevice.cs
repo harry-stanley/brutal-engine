@@ -47,6 +47,12 @@ internal sealed class CountingBackendDevice(IBackendDevice inner) : IBackendDevi
 
     public Result<ulong> CreateSampler(in SamplerDescription description) => inner.CreateSampler(description);
 
+    public Result<ulong> CreateShaderModule(in ShaderModuleDescription description) => inner.CreateShaderModule(description);
+
+    public Result<ulong> CreateBindGroupLayout(in BindGroupLayoutDescription description) => inner.CreateBindGroupLayout(description);
+
+    public Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription description) => inner.CreatePipelineLayout(description);
+
     public void SetDebugName(BackendObjectKind kind, ulong id, ReadOnlySpan<byte> utf8Name)
     {
         inner.SetDebugName(kind, id, utf8Name);

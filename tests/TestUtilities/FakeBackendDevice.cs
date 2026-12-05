@@ -18,16 +18,17 @@ namespace BrutalEngine.TestUtilities;
 /// reused within a device, whatever the kind.
 /// </para>
 /// <para>
-/// <b>Contract checks.</b> <see cref="Destroy"/> and <see cref="SetDebugName"/> take only a live id of the named kind, and
-/// <see cref="Destroy"/> never a swapchain image's; a view's texture must resolve, through the front end's table, to a live
-/// texture; <see cref="GetFormatSupport"/> takes only a defined format other than <see cref="TextureFormat.Undefined"/>; a
+/// <b>Contract checks.</b> <see cref="Destroy"/> and <see cref="SetDebugName"/> take only a live id of the named kind,
+/// and <see cref="Destroy"/> never a swapchain image's; a view's texture, and every handle in a pipeline layout's
+/// description, must resolve, through the front end's table, to a live object of its kind;
+/// <see cref="GetFormatSupport"/> takes only a defined format other than <see cref="TextureFormat.Undefined"/>; a
 /// window has at most one live surface, a surface at most one swapchain that isn't retired, and only a surface without
 /// swapchains is destroyed; a swapchain is created for a window that isn't minimised, from its surface's own source; a
-/// retired swapchain is only read or destroyed; image indices and frame slots are in range; frames follow the slot order
-/// below, and a plan's acquired images are exactly those its frame acquired; and nothing but <see cref="Dispose"/> is
-/// called after disposal. The fake can't tell which frames used an object (that needs the command reader), so it doesn't check that a
-/// destroyed object's frames completed. Nor does it check that the front end destroys every view before its texture: both
-/// checks come with #118.
+/// retired swapchain is only read or destroyed; image indices and frame slots are in range; frames follow the slot
+/// order below, and a plan's acquired images are exactly those its frame acquired; and nothing but
+/// <see cref="Dispose"/> is called after disposal. The fake can't tell which frames used an object (that needs the
+/// command reader), so it doesn't check that a destroyed object's frames completed. Nor does it check that the front
+/// end destroys every view before its texture: both checks come with #118.
 /// </para>
 /// <para>
 /// <b>Memory.</b> Each <see cref="BackendMemory.HostUpload"/> or <see cref="BackendMemory.HostReadback"/> buffer gets a
@@ -278,6 +279,54 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
     /// <exception cref="InvalidOperationException">Contract violation: a call after disposal.</exception>
     public Result<ulong> CreateSampler(in SamplerDescription description) =>
         CreateObject(FakeBackendOperation.CreateSampler, BackendObjectKind.Sampler);
+
+    /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">Contract violation: a call after disposal.</exception>
+    /// <remarks>
+    /// The fake consumes <see cref="ShaderCodeFormat.SpirV"/>: after a pending scripted failure, a module with no SPIR-V
+    /// entry fails with <see cref="ErrorKind.Unsupported"/> and creates nothing. The bytes aren't read.
+    /// </remarks>
+    public Result<ulong> CreateShaderModule(in ShaderModuleDescription description)
+    {
+        ThrowIfDisposed();
+        if (_script.TakeFailure(FakeBackendOperation.CreateShaderModule, out EngineError error))
+        {
+            Record(FakeBackendOperation.CreateShaderModule, BackendObjectKind.ShaderModule, 0);
+            return error;
+        }
+
+        foreach (ShaderCode code in description.Code.Span)
+        {
+            if (code.Format == ShaderCodeFormat.SpirV)
+            {
+                return Add(FakeBackendOperation.CreateShaderModule, BackendObjectKind.ShaderModule, 0);
+            }
+        }
+
+        Record(FakeBackendOperation.CreateShaderModule, BackendObjectKind.ShaderModule, 0);
+        return new EngineError(ErrorKind.Unsupported, "CreateShaderModule: the fake backend consumes SPIR-V, and the module has none.");
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">Contract violation: a call after disposal.</exception>
+    public Result<ulong> CreateBindGroupLayout(in BindGroupLayoutDescription description) =>
+        CreateObject(FakeBackendOperation.CreateBindGroupLayout, BackendObjectKind.BindGroupLayout);
+
+    /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">
+    /// Contract violation: a bind group layout handle doesn't resolve to a live bind group layout of this device, or a call
+    /// after disposal.
+    /// </exception>
+    public Result<ulong> CreatePipelineLayout(in PipelineLayoutDescription description)
+    {
+        ThrowIfDisposed();
+        foreach (BindGroupLayoutHandle layout in description.BindGroupLayouts.Span)
+        {
+            RequireLive(BackendObjectKind.BindGroupLayout, Objects.GetId(layout), "CreatePipelineLayout");
+        }
+
+        return CreateObject(FakeBackendOperation.CreatePipelineLayout, BackendObjectKind.PipelineLayout);
+    }
 
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">Contract violation: an id that isn't a live object of that kind, or a call after disposal.</exception>
@@ -787,6 +836,14 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
     }
 
     private bool IsLive(BackendObjectKind kind, ulong id) => _live.TryGetValue(id, out ObjectEntry entry) && entry.Kind == kind;
+
+    private void RequireLive(BackendObjectKind kind, ulong id, string member)
+    {
+        if (!IsLive(kind, id))
+        {
+            throw Violation($"{member} referencing {kind} id {id}, not a live {kind}");
+        }
+    }
 
     private void Free(ObjectEntry entry)
     {
