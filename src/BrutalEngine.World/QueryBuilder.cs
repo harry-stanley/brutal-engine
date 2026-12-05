@@ -36,6 +36,13 @@ namespace BrutalEngine.World;
 /// type, as <c>Write&lt;T&gt;().Changed&lt;T&gt;()</c> for a system that writes the rows it selects.
 /// </para>
 /// <para>
+/// <b>Rules checked at <see cref="Build"/></b>, which throws <see cref="InvalidOperationException"/> naming the term and
+/// the type and builds nothing: a <c>Write</c> or <c>OptionalWrite</c> term on <see cref="Hierarchy.Parent"/> or
+/// <see cref="Hierarchy.Children"/>, which only <see cref="EcsWorld.SetParent"/> and <see cref="EcsWorld.ClearParent"/>
+/// change (read them instead); and a <c>Changed</c> or <c>Added</c> term on a tag, which has no change ticks, so the
+/// filter could never hold after the first run (use <c>With</c>).
+/// </para>
+/// <para>
 /// <b>One build.</b> <see cref="Build"/> can succeed once: afterwards every member throws
 /// <see cref="InvalidOperationException"/>. Start another query with <see cref="EcsWorld.Query"/>.
 /// </para>
@@ -54,6 +61,7 @@ public sealed class QueryBuilder
     private const TermFlags RequiredTerms = TermFlags.Read | TermFlags.Write | TermFlags.With | TermFlags.Changed | TermFlags.Added;
     private const TermFlags OptionalTerms = TermFlags.OptionalRead | TermFlags.OptionalWrite;
     private const TermFlags FilterTerms = TermFlags.Changed | TermFlags.Added;
+    private const TermFlags WriteTerms = TermFlags.Write | TermFlags.OptionalWrite;
 
     private readonly EcsWorld _world;
     private readonly SystemBuilder? _system;
@@ -83,7 +91,10 @@ public sealed class QueryBuilder
     public QueryBuilder Read<T>()
         where T : unmanaged, IComponent => Add<T>(TermFlags.Read, "QueryBuilder.Read");
 
-    /// <summary>Requires <typeparamref name="T"/>, with write access to its column.</summary>
+    /// <summary>
+    /// Requires <typeparamref name="T"/>, with write access to its column. On <see cref="Hierarchy.Parent"/> or
+    /// <see cref="Hierarchy.Children"/>, <see cref="Build"/> throws.
+    /// </summary>
     /// <typeparam name="T">The component type.</typeparam>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">The term breaks a rule (see the class remarks), or the builder has built its query.</exception>
@@ -119,7 +130,10 @@ public sealed class QueryBuilder
     public QueryBuilder OptionalRead<T>()
         where T : unmanaged, IComponent => Add<T>(TermFlags.OptionalRead, "QueryBuilder.OptionalRead");
 
-    /// <summary>Gives write access to <typeparamref name="T"/> where it is present, without requiring it.</summary>
+    /// <summary>
+    /// Gives write access to <typeparamref name="T"/> where it is present, without requiring it. On
+    /// <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, <see cref="Build"/> throws.
+    /// </summary>
     /// <typeparam name="T">The component type.</typeparam>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">The term breaks a rule (see the class remarks), or the builder has built its query.</exception>
@@ -130,7 +144,8 @@ public sealed class QueryBuilder
 
     /// <summary>
     /// Requires <typeparamref name="T"/>, with read access, and filters chunks to those whose <c>Changed</c> tick for it
-    /// is newer than the query's <see cref="Query.LastRunTick"/>.
+    /// is newer than the query's <see cref="Query.LastRunTick"/>. <typeparamref name="T"/> must be a data component: a
+    /// tag has no change ticks, so on a tag <see cref="Build"/> throws (use <see cref="With{T}"/>).
     /// </summary>
     /// <typeparam name="T">The component type.</typeparam>
     /// <returns>This builder.</returns>
@@ -142,7 +157,8 @@ public sealed class QueryBuilder
 
     /// <summary>
     /// Requires <typeparamref name="T"/>, with read access, and filters chunks to those whose <c>Added</c> tick for it is
-    /// newer than the query's <see cref="Query.LastRunTick"/>.
+    /// newer than the query's <see cref="Query.LastRunTick"/>. <typeparamref name="T"/> must be a data component: a tag
+    /// has no change ticks, so on a tag <see cref="Build"/> throws (use <see cref="With{T}"/>).
     /// </summary>
     /// <typeparam name="T">The component type.</typeparam>
     /// <returns>This builder.</returns>
@@ -158,7 +174,11 @@ public sealed class QueryBuilder
     /// started from <see cref="SystemBuilder.Query"/> uses its system's last-run tick instead (<see cref="SystemBuilder"/>).
     /// </summary>
     /// <returns>The query, owned by the world.</returns>
-    /// <exception cref="InvalidOperationException">The builder has built its query already.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The builder has built its query already; or a term breaks a rule checked at <c>Build</c> (see the class
+    /// remarks): a write term on <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, or a change filter
+    /// on a tag, checked in term order. The message names the term and the type. Nothing is built.
+    /// </exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <exception cref="OutOfMemoryException">
@@ -167,6 +187,11 @@ public sealed class QueryBuilder
     public Query Build()
     {
         ThrowIfUnusable("QueryBuilder.Build");
+        foreach (QueryTerm term in _terms)
+        {
+            ThrowIfBuildRuleBroken(term);
+        }
+
         Query query = _world.AddQuery(CollectionsMarshal.AsSpan(_terms), _system);
         _built = true;
         return query;
@@ -196,6 +221,31 @@ public sealed class QueryBuilder
 
         return this;
     }
+
+    // The rules Build checks per term: no write access to the hierarchy components, no change filter on a tag.
+    private void ThrowIfBuildRuleBroken(QueryTerm term)
+    {
+        if ((term.Flags & WriteTerms) != 0 && _world.IsHierarchyComponent(term.Component))
+        {
+            throw BuildRuleBroken(
+                (term.Flags & TermFlags.Write) != 0 ? "Write" : "OptionalWrite",
+                term.Component,
+                "the hierarchy components are engine-managed and can't be written; read them, and change them with EcsWorld.SetParent and EcsWorld.ClearParent.");
+        }
+
+        if ((term.Flags & FilterTerms) != 0 && InfoOf(term.Component).IsTag)
+        {
+            throw BuildRuleBroken(
+                (term.Flags & TermFlags.Changed) != 0 ? "Changed" : "Added",
+                term.Component,
+                "a tag has no change ticks, so the filter could never hold after the first run; use With.");
+        }
+    }
+
+    private InvalidOperationException BuildRuleBroken(string termName, int component, string reason) =>
+        new($"QueryBuilder.Build: {termName}<{InfoOf(component).FullName}>: {reason}");
+
+    private ComponentInfo InfoOf(int component) => _world.Components.GetComponentType(new ComponentId(component)).Info;
 
     // The rule a new term breaks against the type's existing ones, as the message's reason, or null if it breaks none.
     private static string? Conflict(TermFlags existing, TermFlags added)

@@ -227,6 +227,28 @@ public sealed partial class EcsWorld
         return TryGetChildren(record, out Children list) ? _childrenSlab.Range(list.Start, list.Count) : default;
     }
 
+    /// <summary>
+    /// Whether <paramref name="component"/> is the world's <see cref="Parent"/> or <see cref="Children"/>: the query
+    /// builder's check of write terms at <c>Build</c>.
+    /// </summary>
+    /// <param name="component">A component id index of this world.</param>
+    /// <returns><see langword="true"/> for either hierarchy component.</returns>
+    internal bool IsHierarchyComponent(int component) =>
+        (_components.TryGetId<Parent>(out ComponentId parent) && parent.Index == component)
+        || (_components.TryGetId<Children>(out ComponentId children) && children.Index == component);
+
+    // Throws for Parent and Children, which only the hierarchy members change: the check of every direct add, set,
+    // remove, write and typed spawn. Value types, so the comparison is a constant the JIT folds away.
+    private static void ThrowIfHierarchy<T>(string apiName)
+        where T : unmanaged, IComponent
+    {
+        if (typeof(T) == typeof(Parent) || typeof(T) == typeof(Children))
+        {
+            throw new InvalidOperationException(
+                $"{apiName}<{T.Info.FullName}>: the hierarchy components are engine-managed; change them with EcsWorld.SetParent and EcsWorld.ClearParent.");
+        }
+    }
+
     // Validate, with the argument's own name in the exception for Entity.Null.
     private EntityRecord ValidateArgument(Entity entity, string paramName)
     {

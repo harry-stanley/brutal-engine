@@ -137,8 +137,11 @@ public sealed partial class EcsWorld
     /// <see cref="ComponentRegistry.Register{T}"/>). The world is unchanged.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T1"/> is new and can't be registered (a stable-id conflict, or the registry is full); or
-    /// the archetype is new and its row is too wide for a chunk; or every slot allowed by
+    /// <typeparamref name="T1"/> is <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, which only
+    /// <see cref="SetParent"/> and <see cref="ClearParent"/> change (in the overloads with more components, any of the
+    /// types is), checked before anything is registered; or <typeparamref name="T1"/> is new and can't be registered (a
+    /// stable-id conflict, or the registry is full); or the archetype is new and its row is too wide for a chunk; or
+    /// every slot allowed by
     /// <see cref="WorldOptions.MaxEntities"/> is live, pending or retired; or a chunk enumeration of the world is live,
     /// which is checked first, so nothing changes. The message names the cause. No entity is spawned; a type registered or an archetype created before the failure stays, as both are permanent.
     /// </exception>
@@ -157,6 +160,7 @@ public sealed partial class EcsWorld
         where T1 : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Spawn");
+        ThrowIfHierarchy<T1>("EcsWorld.Spawn");
         Span<ComponentId> ids = stackalloc ComponentId[1];
         ids[0] = _components.Register<T1>();
         Archetype archetype = _archetypes.GetOrCreate(ids);
@@ -188,6 +192,8 @@ public sealed partial class EcsWorld
         where T2 : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Spawn");
+        ThrowIfHierarchy<T1>("EcsWorld.Spawn");
+        ThrowIfHierarchy<T2>("EcsWorld.Spawn");
         ThrowIfSameType<T1, T2>("EcsWorld.Spawn", nameof(c2));
         Span<ComponentId> ids = stackalloc ComponentId[2];
         ids[0] = _components.Register<T1>();
@@ -225,6 +231,9 @@ public sealed partial class EcsWorld
         where T3 : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Spawn");
+        ThrowIfHierarchy<T1>("EcsWorld.Spawn");
+        ThrowIfHierarchy<T2>("EcsWorld.Spawn");
+        ThrowIfHierarchy<T3>("EcsWorld.Spawn");
         ThrowIfSameType<T1, T2>("EcsWorld.Spawn", nameof(c2));
         ThrowIfSameType<T1, T3>("EcsWorld.Spawn", nameof(c3));
         ThrowIfSameType<T2, T3>("EcsWorld.Spawn", nameof(c3));
@@ -270,6 +279,10 @@ public sealed partial class EcsWorld
         where T4 : unmanaged, IComponent
     {
         ThrowIfStructuralUnusable("EcsWorld.Spawn");
+        ThrowIfHierarchy<T1>("EcsWorld.Spawn");
+        ThrowIfHierarchy<T2>("EcsWorld.Spawn");
+        ThrowIfHierarchy<T3>("EcsWorld.Spawn");
+        ThrowIfHierarchy<T4>("EcsWorld.Spawn");
         ThrowIfSameType<T1, T2>("EcsWorld.Spawn", nameof(c2));
         ThrowIfSameType<T1, T3>("EcsWorld.Spawn", nameof(c3));
         ThrowIfSameType<T2, T3>("EcsWorld.Spawn", nameof(c3));
@@ -368,6 +381,8 @@ public sealed partial class EcsWorld
     /// <paramref name="entity"/> is stale: despawned, its slot retired, or its index outside this world's table.
     /// </exception>
     /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="T"/> is <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, which only
+    /// <see cref="SetParent"/> and <see cref="ClearParent"/> change, checked before the entity; or
     /// <paramref name="entity"/> is pending; or it doesn't have <typeparamref name="T"/> (including when the type isn't
     /// registered with this world); or <typeparamref name="T"/> is a tag, which has no data. The message names the
     /// entity and the component. Nothing is stamped.
@@ -384,6 +399,7 @@ public sealed partial class EcsWorld
     {
         ThrowIfUnusable("EcsWorld.Write");
         _accessGuard.ThrowIfCannotWrite<T>(_components, "EcsWorld.Write");
+        ThrowIfHierarchy<T>("EcsWorld.Write");
         EntityRecord record = _entities.Validate(entity);
         Archetype archetype = _archetypes[record.Archetype];
         int column = ColumnFor<T>(entity, archetype, "EcsWorld.Write");
