@@ -141,9 +141,9 @@ public sealed partial class EcsWorld
     /// <see cref="SetParent"/> and <see cref="ClearParent"/> change (in the overloads with more components, any of the
     /// types is), checked before anything is registered; or <typeparamref name="T1"/> is new and can't be registered (a
     /// stable-id conflict, or the registry is full); or the archetype is new and its row is too wide for a chunk; or
-    /// every slot allowed by
-    /// <see cref="WorldOptions.MaxEntities"/> is live, pending or retired; or a chunk enumeration of the world is live,
-    /// which is checked first, so nothing changes. The message names the cause. No entity is spawned; a type registered or an archetype created before the failure stays, as both are permanent.
+    /// every slot allowed by <see cref="WorldOptions.MaxEntities"/> is live, pending or retired; or a chunk enumeration
+    /// of the world is live, which is checked first, so nothing changes. The message names the cause. No entity is
+    /// spawned; a type registered or an archetype created before the failure stays, as both are permanent.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The allocator can't provide what the spawn needs. The entity is rolled back as for <see cref="Spawn()"/>.

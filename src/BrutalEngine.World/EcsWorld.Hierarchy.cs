@@ -62,8 +62,9 @@ public sealed partial class EcsWorld
     /// </para>
     /// <para>
     /// Allocates no managed memory once both types are registered and the archetypes the moves land in exist. Makes an
-    /// allocator call only when a list outgrows the capacity classes the slab has free, the walk stack grows, or a
-    /// move needs a chunk as <c>Add</c> does; a hierarchy that keeps within the sizes it reached makes none.
+    /// allocator call when it creates one of those archetypes, when a list outgrows the capacity classes the slab has
+    /// free, when the walk stack grows, or as <c>Add</c> does for a move (a chunk, chunk arrays, an edge); a hierarchy
+    /// that keeps its sizes makes none.
     /// </para>
     /// </remarks>
     public void SetParent(Entity child, Entity parent)
@@ -150,8 +151,8 @@ public sealed partial class EcsWorld
     /// <paramref name="child"/> is stale: despawned, its slot retired, or its index outside this world's table.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="child"/> is pending; or a target archetype is new and its row is too wide for a chunk; or a
-    /// chunk enumeration of the world is live, or the running system isn't exclusive, which are checked first.
+    /// <paramref name="child"/> is pending; or a chunk enumeration of the world is live, or the running system isn't
+    /// exclusive, which are checked first.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The allocator can't provide a chunk for an entity that moves, grown chunk arrays or an edge table. Nothing
@@ -168,8 +169,8 @@ public sealed partial class EcsWorld
     /// invalidated, as by any structural change.
     /// </para>
     /// <para>
-    /// Allocates no managed memory once the target archetypes exist. Makes an allocator call only when a move needs a
-    /// chunk as <c>Remove</c> does.
+    /// Allocates no managed memory once the target archetypes exist. Makes an allocator call when it creates one of
+    /// them, or as <c>Remove</c> does for a move (a chunk, chunk arrays, an edge).
     /// </para>
     /// </remarks>
     public void ClearParent(Entity child)

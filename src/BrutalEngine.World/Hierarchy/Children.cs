@@ -12,8 +12,8 @@ namespace BrutalEngine.World.Hierarchy;
 /// tested and filtered on as any other: <c>EcsWorld.Has</c>, and query <c>With</c>, <c>Without</c>, <c>Changed</c>
 /// and <c>Added</c> terms. Its <c>Changed</c> tick moves whenever the list changes.
 /// <c>EcsWorld.Add</c>, <c>Set</c>, <c>Remove</c>, <c>Write</c> and the typed <c>Spawn</c>s throw
-/// <see cref="System.InvalidOperationException"/> for it, and so does <c>QueryBuilder.Build</c> for a <c>Write</c> or
-/// <c>OptionalWrite</c> term on it.
+/// <see cref="System.InvalidOperationException"/> for it, and so do <c>QueryBuilder.Build</c> for a <c>Write</c> or
+/// <c>OptionalWrite</c> term on it and <c>SystemBuilder.Writes</c> when a system declares it.
 /// </para>
 /// <para>Immutable and safe to read from any thread. No member allocates.</para>
 /// </remarks>
