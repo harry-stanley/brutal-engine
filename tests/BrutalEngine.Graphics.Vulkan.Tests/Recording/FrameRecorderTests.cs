@@ -35,7 +35,8 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         CommandKind.BeginRenderPass, CommandKind.EndRenderPass, CommandKind.SetPipeline, CommandKind.SetBindGroup, CommandKind.SetVertexBuffer,
         CommandKind.SetIndexBuffer, CommandKind.SetViewport, CommandKind.SetScissor, CommandKind.Draw, CommandKind.DrawIndexed,
         CommandKind.BeginComputePass, CommandKind.EndComputePass, CommandKind.PushConstants, CommandKind.Dispatch, CommandKind.PushDebugGroup,
-        CommandKind.PopDebugGroup,
+        CommandKind.PopDebugGroup, CommandKind.CopyBufferToBuffer, CommandKind.CopyBufferToTexture, CommandKind.CopyTextureToBuffer,
+        CommandKind.CopyTextureToTexture,
     ];
 
     /// <summary>Every kind but the ones this recorder records.</summary>
@@ -58,13 +59,11 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         Assert.Equal([typeof(RecordingCommands.Begin), typeof(RecordingCommands.Viewport), typeof(RecordingCommands.Scissor)], native.Calls.Select(c => c.GetType()));
     }
 
-    // The theory's table is what later issues record: the swapchain clear, barriers and the copies.
+    // The theory's table is what later issues record: barriers and the swapchain clear.
     [Fact]
     public void UnhandledKinds_AreTheIssuesList()
     {
-        Assert.Equal(
-            [CommandKind.Barrier, CommandKind.CopyBufferToBuffer, CommandKind.CopyBufferToTexture, CommandKind.CopyTextureToBuffer, CommandKind.CopyTextureToTexture, CommandKind.ClearSwapchainImage],
-            UnhandledKinds.Select(row => row.Data));
+        Assert.Equal([CommandKind.Barrier, CommandKind.ClearSwapchainImage], UnhandledKinds.Select(row => row.Data));
         Assert.Equal(22, Enum.GetValues<CommandKind>().Length);
     }
 
@@ -257,14 +256,17 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
     public void Record_SuccessAndFailures_DoNotAllocate()
     {
         FakeObjects objects = new();
-        AttachmentCommand color = PassRecorderTests.Color(objects.AddView(8, 8).Id);
+        (ulong view, _, ulong texture) = objects.AddView(8, 8);
+        AttachmentCommand color = PassRecorderTests.Color(view);
+        ulong readback = objects.AddBuffer(0x3402, BackendMemory.HostReadback);
         ulong pipeline = objects.AddPipeline(false, 0x3001, 0x3101);
         ulong compute = objects.AddPipeline(true, 0x3002, 0x3102);
         ulong group = objects.AddBindGroup(0x3201, 0x3301);
         ulong buffer = objects.AddBuffer(0x3401);
         PushConstantsCommand push = new() { Stages = ShaderStages.Compute, Size = 4 };
         DebugGroupCommand group1 = new() { Label = GraphicsInternals.AddLabel(objects.Objects, 1, "Frame ü") };
-        const int Successes = 3;
+        CopyBufferTextureCommand rows = new() { Buffer = readback, BytesPerRow = 256, Texture = texture, Region = new TextureRegion(0, 0, 8, 8) };
+        const int Successes = 4;
         byte[][] streams =
         [
             Stream(p => p.BeginPass([color], color).Add(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = pipeline }).Add(CommandKind.SetBindGroup, new SetBindGroupCommand { BindGroup = group })
@@ -275,6 +277,10 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
             Stream(p => p.Add(CommandKind.PushDebugGroup, group1).Add(CommandKind.BeginRenderPass, new BeginRenderPassCommand { ColorCount = 1, Label = group1.Label }, (ReadOnlySpan<AttachmentCommand>)[color])
                 .AddDefault(CommandKind.PushDebugGroup).AddDefault(CommandKind.PopDebugGroup).EndPass().Add(CommandKind.BeginComputePass, new BeginComputePassCommand { Label = group1.Label })
                 .AddDefault(CommandKind.EndComputePass).Add(CommandKind.PopDebugGroup, group1)),
+            Stream(p => p.Add(CommandKind.CopyBufferToBuffer, new CopyBufferToBufferCommand { Source = buffer, Destination = readback, Size = 4 }).Add(CommandKind.CopyBufferToTexture, rows)
+                .Add(CommandKind.CopyTextureToBuffer, rows).Add(CommandKind.CopyTextureToTexture, new CopyTextureToTextureCommand { Source = texture, Destination = texture, SourceRegion = new TextureRegion(0, 0, 1, 1) })),
+            Stream(p => p.Add(CommandKind.CopyBufferToBuffer, new CopyBufferToBufferCommand { Source = buffer, Destination = 999 })),
+            Stream(p => p.Add(CommandKind.CopyTextureToBuffer, rows with { Texture = 999 })),
             Stream(p => p.AddDefault(CommandKind.Dispatch)),
             Stream(p => p.Add(CommandKind.BeginRenderPass, new BeginRenderPassCommand { ColorCount = 2 }, (ReadOnlySpan<AttachmentCommand>)[color])),
             Stream(p => p.BeginPass([color with { View = 999 }])),
@@ -396,6 +402,22 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         }
 
         public void EndLabel(VkCommandBuffer commands)
+        {
+        }
+
+        public void CopyBuffer(VkCommandBuffer commands, VkCopyBufferInfo2* info)
+        {
+        }
+
+        public void CopyBufferToImage(VkCommandBuffer commands, VkCopyBufferToImageInfo2* info)
+        {
+        }
+
+        public void CopyImageToBuffer(VkCommandBuffer commands, VkCopyImageToBufferInfo2* info)
+        {
+        }
+
+        public void CopyImage(VkCommandBuffer commands, VkCopyImageInfo2* info)
         {
         }
     }
