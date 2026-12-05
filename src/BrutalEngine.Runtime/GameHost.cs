@@ -115,9 +115,9 @@ public static class GameHost
             return new HostRun(game, options, createPlatform).Run();
         }
 
-        if (Interlocked.Increment(ref liveSdlRuns) > 1)
+        // Claimed only from 0 to 1, so a rejected run never changes the count and can't turn away a later run.
+        if (Interlocked.CompareExchange(ref liveSdlRuns, 1, 0) != 0)
         {
-            _ = Interlocked.Decrement(ref liveSdlRuns);
             throw new InvalidOperationException(
                 "Another run with the default SDL 3 platform is live in this process; SDL allows one platform per process.");
         }
