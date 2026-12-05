@@ -155,7 +155,7 @@ public sealed class ScheduleTests
             Assert.Same(failure, Assert.Throws<InvalidCastException>(schedule.Build));
             InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => stored!.Reads<Position>());
 
-            Assert.Contains("SystemBuilder.Reads: the system's Configure has returned", exception.Message, StringComparison.Ordinal);
+            Assert.Contains("SystemBuilder.Reads: the system's Configure has returned or thrown", exception.Message, StringComparison.Ordinal);
             Assert.False(world.Components.TryGetId<Position>(out _));
         }
 

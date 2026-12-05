@@ -18,9 +18,9 @@ namespace BrutalEngine.World;
 /// when <see cref="ISystem.Configure"/> returns, so terms added to a query builder later don't count.
 /// </para>
 /// <para>
-/// <b>Lifetime, allocation and threading.</b> Usable only until <see cref="ISystem.Configure"/> returns: afterwards
-/// every member throws <see cref="InvalidOperationException"/>. Members allocate as the set grows and register types as
-/// the query terms do. Every member is for the world's owner thread and throws <see cref="WrongThreadException"/> on
+/// <b>Lifetime, allocation and threading.</b> Usable only until <see cref="ISystem.Configure"/> returns or throws:
+/// afterwards every member throws <see cref="InvalidOperationException"/>. Members allocate as the set grows and register
+/// types as the query terms do. Every member is for the world's owner thread and throws <see cref="WrongThreadException"/> on
 /// any other thread, and <see cref="ObjectDisposedException"/> once the world is disposed.
 /// </para>
 /// </remarks>
@@ -47,7 +47,7 @@ public sealed class SystemBuilder
 
     /// <summary>Starts a query that belongs to the system: its terms declare the system's access.</summary>
     /// <returns>A new query builder for the system's world. Allocates it.</returns>
-    /// <exception cref="InvalidOperationException">The system's <see cref="ISystem.Configure"/> has returned.</exception>
+    /// <exception cref="InvalidOperationException">The system's <see cref="ISystem.Configure"/> has returned or thrown.</exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     public QueryBuilder Query()
@@ -65,7 +65,7 @@ public sealed class SystemBuilder
     /// <typeparam name="T">The component type.</typeparam>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The system's <see cref="ISystem.Configure"/> has returned, or registering the type fails as
+    /// The system's <see cref="ISystem.Configure"/> has returned or thrown, or registering the type fails as
     /// <see cref="ComponentRegistry.Register{T}"/> documents.
     /// </exception>
     /// <exception cref="ArgumentException">The type can't be registered (<see cref="ComponentRegistry.Register{T}"/>).</exception>
@@ -81,7 +81,7 @@ public sealed class SystemBuilder
     /// <typeparam name="T">The component type.</typeparam>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The system's <see cref="ISystem.Configure"/> has returned, or registering the type fails as
+    /// The system's <see cref="ISystem.Configure"/> has returned or thrown, or registering the type fails as
     /// <see cref="ComponentRegistry.Register{T}"/> documents.
     /// </exception>
     /// <exception cref="ArgumentException">The type can't be registered (<see cref="ComponentRegistry.Register{T}"/>).</exception>
@@ -95,7 +95,7 @@ public sealed class SystemBuilder
     /// Calling it again changes nothing.
     /// </summary>
     /// <returns>This builder.</returns>
-    /// <exception cref="InvalidOperationException">The system's <see cref="ISystem.Configure"/> has returned.</exception>
+    /// <exception cref="InvalidOperationException">The system's <see cref="ISystem.Configure"/> has returned or thrown.</exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     public SystemBuilder Exclusive()
@@ -107,7 +107,7 @@ public sealed class SystemBuilder
 
     /// <summary>
     /// Ends configuration: adds the queries' terms to the access set, and makes every public member throw from now on.
-    /// The schedule calls it once, when <see cref="ISystem.Configure"/> returns.
+    /// The schedule calls it once, when <see cref="ISystem.Configure"/> returns or throws.
     /// </summary>
     internal void Complete()
     {
@@ -142,7 +142,7 @@ public sealed class SystemBuilder
         _world.ThrowIfUnusableFor(apiName);
         if (_complete)
         {
-            throw new InvalidOperationException($"{apiName}: the system's Configure has returned; declare access inside Configure.");
+            throw new InvalidOperationException($"{apiName}: the system's Configure has returned or thrown; declare access inside Configure.");
         }
     }
 }

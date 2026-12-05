@@ -225,7 +225,7 @@ public sealed class SystemBuilderTests
 
             InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => Call(builder, member));
 
-            Assert.Contains($"SystemBuilder.{member}: the system's Configure has returned", exception.Message, StringComparison.Ordinal);
+            Assert.Contains($"SystemBuilder.{member}: the system's Configure has returned or thrown", exception.Message, StringComparison.Ordinal);
             Assert.False(builder.IsExclusive);
             Assert.Equal(new Dictionary<int, bool> { [SystemTestSupport.IdOf<Health>(world)] = false }, builder.Access);
             Assert.False(world.Components.TryGetId<Position>(out _));
