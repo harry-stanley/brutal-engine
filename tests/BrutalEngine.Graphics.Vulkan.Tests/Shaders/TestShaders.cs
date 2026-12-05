@@ -21,9 +21,12 @@ internal static class TestShaders
     /// <summary>The compute entry point of dispatch.slang, which writes its push constants and its group ids.</summary>
     public const string Dispatch = "dispatch.csMain.spv";
 
+    /// <summary>The compute entry point of matrices.slang, which writes the push-constant matrices it sees.</summary>
+    public const string Matrices = "matrices.csMain.spv";
+
     /// <summary>
     /// Gets the names of the modules the shader module factory's tests create: every embedded module but
-    /// <see cref="Dispatch"/>, which the recorder's compute tests create.
+    /// <see cref="Dispatch"/> and <see cref="Matrices"/>, which the recorder's compute and push-constant layout tests create.
     /// </summary>
     public static string[] All => [Vertex, Fragment, Compute];
 

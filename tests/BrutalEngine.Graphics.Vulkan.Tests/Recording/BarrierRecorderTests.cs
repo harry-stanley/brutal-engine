@@ -313,6 +313,25 @@ public sealed unsafe class BarrierRecorderTests(GpuResourceFixture fixture) : IC
             native.Calls.Select(c => c.GetType()));
     }
 
+    // AC4: a frame that copied into a readback buffer and then fails at its end (a debug group left open) records no
+    // host-read barrier: only a successful end records it.
+    [Fact]
+    public void HostReadback_FrameEndFails_NoBarrier()
+    {
+        FakeObjects objects = new();
+        using PlanBuilder plan = new();
+        plan.Add(CommandKind.CopyBufferToBuffer, new CopyBufferToBufferCommand { Source = objects.AddBuffer(0x3401), Destination = objects.AddBuffer(0x3402, BackendMemory.HostReadback), Size = 4 })
+            .Add(CommandKind.PushDebugGroup, new DebugGroupCommand());
+        RecordingCommands native = new();
+        FrameRecorder recorder = new(native);
+
+        Result result = recorder.Record(_commands, plan.Plan, objects.Context);
+
+        Assert.Equal((ErrorKind.Native, DebugGroupRecorder.Unbalanced), (result.Error.Kind, result.Error.Message));
+        Assert.True(recorder.WroteHostReadback);
+        Assert.Equal([typeof(RecordingCommands.CopyBufferCall)], native.Calls.Select(c => c.GetType()));
+    }
+
     // AC4 through the real seam: barrier records move a texture to TRANSFER_DST, the upload lands, they move it to
     // TRANSFER_SRC, and the readback copy fills a HostReadback buffer; no raw barrier is recorded around the frame, so the
     // host-read barrier is the recorder's. The CPU reads the pattern after the fence, and validation (synchronization

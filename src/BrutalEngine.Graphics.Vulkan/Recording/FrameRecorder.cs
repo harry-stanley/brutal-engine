@@ -27,7 +27,8 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <see cref="CommandKind.CopyTextureToTexture"/>, and through <see cref="BarrierRecorder"/> <see cref="CommandKind.Barrier"/>
 /// and through <see cref="SwapchainClear"/> <see cref="CommandKind.ClearSwapchainImage"/>: every kind the reader accepts.
 /// A kind added later without a case here stops the recording with the <see cref="ErrorKind.Native"/> error
-/// <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently left out. The bound pipeline's layout and bind point, the open compute pass and the open debug groups last for the
+/// <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently left out. The bound pipeline's
+/// layout and bind point, the open compute pass and the open debug groups last for the
 /// call: each call starts with none. Labels are recorded when <see cref="Labels"/> is on: for a device, when it enabled
 /// <c>VK_EXT_debug_utils</c> (<see cref="LabelsEnabled"/>). <see cref="WroteHostReadback"/> tells the caller whether the
 /// call recorded a copy to a <see cref="BackendMemory.HostReadback"/> buffer; when it did, a successful call ends with the
