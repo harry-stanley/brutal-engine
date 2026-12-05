@@ -2,7 +2,7 @@ using System;
 
 namespace BrutalEngine.World;
 
-/// <summary>The name of a <c>Schedule</c> (docs/design/world.md, section 7).</summary>
+/// <summary>The name of a <see cref="Schedule"/> (docs/design/world.md, section 7).</summary>
 /// <param name="Name">The schedule's name: not empty or white space. Labels are equal when their names are, ordinally.</param>
 /// <remarks>
 /// A new world has the three schedules <see cref="FixedUpdate"/>, <see cref="Update"/> and <see cref="PostUpdate"/>.

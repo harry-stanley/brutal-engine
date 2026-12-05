@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace BrutalEngine.World;
 
-/// <summary>What <c>Schedule.Build</c> found (docs/design/world.md, section 7).</summary>
+/// <summary>What <see cref="Schedule.Build"/> found (docs/design/world.md, section 7).</summary>
 /// <param name="Order">The names of the schedule's systems and sync points, in run order.</param>
 /// <param name="UnorderedConflicts">
 /// Each pair of systems whose access conflicts with no ordering path between them, once per conflicting component (once
