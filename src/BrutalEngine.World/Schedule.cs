@@ -196,19 +196,25 @@ public sealed class Schedule
         }
 
         Entry[] order = _runOrder!;
+        int played = 0;
         _world.RunningSchedule = this;
         try
         {
             for (int position = 0; position < order.Length; position++)
             {
                 Entry entry = order[position];
+                if (entry.System is null || entry.Access!.IsExclusive)
+                {
+                    played = PlayBack(order, played, position);
+                }
+
                 if (entry.System is not null)
                 {
                     RunSystem(entry, delta);
                 }
             }
 
-            _ = PlayBack(order, 0, order.Length);
+            _ = PlayBack(order, played, order.Length);
         }
         catch
         {
