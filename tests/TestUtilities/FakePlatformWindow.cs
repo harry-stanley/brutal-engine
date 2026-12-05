@@ -258,12 +258,16 @@ public sealed class FakePlatformWindow : IWindow
 
     /// <summary>
     /// Changes <see cref="State"/> and queues one event per flag that changed, in this order: shown or hidden
-    /// (<see cref="WindowState.Visible"/>), minimised, maximised, restored (once, when the window leaves both minimised
-    /// and maximised), focus gained or lost (<see cref="WindowState.InputFocus"/>), mouse entered or left
+    /// (<see cref="WindowState.Visible"/>), minimised, maximised, restored (when the window leaves minimised or maximised
+    /// for neither), focus gained or lost (<see cref="WindowState.InputFocus"/>), mouse entered or left
     /// (<see cref="WindowState.MouseFocus"/>), occluded or exposed. An unchanged state queues nothing.
     /// </summary>
-    /// <param name="state">The new state: any combination of the <see cref="WindowState"/> flags.</param>
+    /// <param name="state">
+    /// The new state: any combination of the <see cref="WindowState"/> flags except <see cref="WindowState.Minimized"/>
+    /// with <see cref="WindowState.Maximized"/>, which SDL never reports together (each clears the other).
+    /// </param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="state"/> has a bit no flag defines.</exception>
+    /// <exception cref="ArgumentException"><paramref name="state"/> has both <see cref="WindowState.Minimized"/> and <see cref="WindowState.Maximized"/>.</exception>
     /// <exception cref="InvalidOperationException">The platform's event queue can't take every event.</exception>
     /// <exception cref="ObjectDisposedException">The window has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
@@ -275,13 +279,18 @@ public sealed class FakePlatformWindow : IWindow
             throw new ArgumentOutOfRangeException(nameof(state), state, "The state has a bit no WindowState flag defines.");
         }
 
+        const WindowState sized = WindowState.Minimized | WindowState.Maximized;
+        if ((state & sized) == sized)
+        {
+            throw new ArgumentException("A window can't be minimised and maximised at once: SDL never reports both.", nameof(state));
+        }
+
         Span<PlatformEvent> events = stackalloc PlatformEvent[6];
         int count = 0;
         WindowState changed = _state ^ state;
         AddFlag(events, ref count, changed, state, WindowState.Visible, PlatformEventKind.WindowShown, PlatformEventKind.WindowHidden);
         AddFlag(events, ref count, changed & state, state, WindowState.Minimized, PlatformEventKind.WindowMinimized, default);
         AddFlag(events, ref count, changed & state, state, WindowState.Maximized, PlatformEventKind.WindowMaximized, default);
-        const WindowState sized = WindowState.Minimized | WindowState.Maximized;
         if ((_state & sized) != 0 && (state & sized) == 0)
         {
             events[count++] = PlatformEvent.Create(Header(PlatformEventKind.WindowRestored));

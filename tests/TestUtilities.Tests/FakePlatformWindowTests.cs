@@ -13,8 +13,9 @@ namespace BrutalEngine.TestUtilities.Tests;
 /// <summary>Fake windows and their surface source: creation, scripted changes, recorded setters, threads and disposal.</summary>
 public sealed class FakePlatformWindowTests : IDisposable
 {
-    private const WindowState AllFlags = WindowState.Visible | WindowState.Minimized | WindowState.Maximized
-        | WindowState.InputFocus | WindowState.MouseFocus | WindowState.Occluded;
+    // Every flag SDL can report at once: Minimized and Maximized clear each other.
+    private const WindowState EveryFlag = WindowState.Visible | WindowState.Maximized | WindowState.InputFocus
+        | WindowState.MouseFocus | WindowState.Occluded;
 
     private static EngineError Scripted => new(ErrorKind.Native, "scripted");
 
@@ -150,7 +151,7 @@ public sealed class FakePlatformWindowTests : IDisposable
     public static TheoryData<string> Changes() =>
     [
         "size", "pixel size", "display scale", "pixel size at scale", "minimise", "restore minimised", "maximise",
-        "restore maximised", "minimise maximised", "restore both", "minimised to maximised", "hide", "show", "focus",
+        "restore maximised", "minimise maximised", "minimised to maximised", "hide", "show", "focus",
         "unfocus", "mouse enter", "mouse leave", "occlude", "expose", "unchanged", "every flag", "every flag off",
     ];
 
@@ -264,6 +265,18 @@ public sealed class FakePlatformWindowTests : IDisposable
         AssertUnchanged(window);
     }
 
+    [Fact]
+    public void ChangeState_MinimizedAndMaximized_ThrowsAndChangesNothing()
+    {
+        FakePlatformWindow window = Create();
+
+        ArgumentException exception = Assert.Throws<ArgumentException>(
+            () => window.ChangeState(WindowState.Visible | WindowState.Minimized | WindowState.Maximized));
+
+        Assert.Equal("state", exception.ParamName);
+        AssertUnchanged(window);
+    }
+
     public static TheoryData<string> QueueFullChanges() => ["size", "pixel size", "display scale", "state", "close"];
 
     [Theory]
@@ -299,7 +312,7 @@ public sealed class FakePlatformWindowTests : IDisposable
             "size" => (new WindowSize(1, 1), new WindowSize(1280, 720), 1f, WindowState.Visible),
             "pixel size" => (new WindowSize(1280, 720), new WindowSize(1, 1), 1f, WindowState.Visible),
             "display scale" => (new WindowSize(1280, 720), new WindowSize(1280, 720), 2f, WindowState.Visible),
-            "state" => (new WindowSize(1280, 720), new WindowSize(1280, 720), 1f, AllFlags),
+            "state" => (new WindowSize(1280, 720), new WindowSize(1280, 720), 1f, EveryFlag),
             _ => (new WindowSize(1280, 720), new WindowSize(1280, 720), 1f, WindowState.Visible),
         };
         Assert.Equal(expected, (window.Size, window.PixelSize, window.DisplayScale, window.State));
@@ -547,10 +560,10 @@ public sealed class FakePlatformWindowTests : IDisposable
         "size" => (() => window.ChangeSize(new WindowSize(1, 1)), [PlatformEventKind.WindowResized]),
         "pixel size" => (() => window.ChangePixelSize(new WindowSize(1, 1)), [PlatformEventKind.WindowPixelSizeChanged]),
         "display scale" => (() => window.ChangeDisplayScale(2f), [PlatformEventKind.WindowDisplayScaleChanged]),
-        "state" => (() => window.ChangeState(AllFlags),
+        "state" => (() => window.ChangeState(EveryFlag),
         [
-            PlatformEventKind.WindowMinimized, PlatformEventKind.WindowMaximized, PlatformEventKind.WindowFocusGained,
-            PlatformEventKind.WindowMouseEntered, PlatformEventKind.WindowOccluded,
+            PlatformEventKind.WindowMaximized, PlatformEventKind.WindowFocusGained, PlatformEventKind.WindowMouseEntered,
+            PlatformEventKind.WindowOccluded,
         ]),
         "close" => (window.RequestClose, [PlatformEventKind.WindowCloseRequested]),
         _ => throw new ArgumentOutOfRangeException(nameof(change), change, "Unknown change."),
@@ -562,8 +575,7 @@ public sealed class FakePlatformWindowTests : IDisposable
         "restore minimised" => (WindowState.Visible | WindowState.Minimized, WindowState.Visible, [PlatformEventKind.WindowRestored]),
         "maximise" => (WindowState.Visible, WindowState.Visible | WindowState.Maximized, [PlatformEventKind.WindowMaximized]),
         "restore maximised" => (WindowState.Visible | WindowState.Maximized, WindowState.Visible, [PlatformEventKind.WindowRestored]),
-        "minimise maximised" => (WindowState.Maximized, WindowState.Maximized | WindowState.Minimized, [PlatformEventKind.WindowMinimized]),
-        "restore both" => (WindowState.Minimized | WindowState.Maximized, WindowState.None, [PlatformEventKind.WindowRestored]),
+        "minimise maximised" => (WindowState.Maximized, WindowState.Minimized, [PlatformEventKind.WindowMinimized]),
         "minimised to maximised" => (WindowState.Minimized, WindowState.Maximized, [PlatformEventKind.WindowMaximized]),
         "hide" => (WindowState.Visible, WindowState.None, [PlatformEventKind.WindowHidden]),
         "show" => (WindowState.None, WindowState.Visible, [PlatformEventKind.WindowShown]),
@@ -574,12 +586,12 @@ public sealed class FakePlatformWindowTests : IDisposable
         "occlude" => (WindowState.Visible, WindowState.Visible | WindowState.Occluded, [PlatformEventKind.WindowOccluded]),
         "expose" => (WindowState.Occluded, WindowState.None, [PlatformEventKind.WindowExposed]),
         "unchanged" => (WindowState.Visible | WindowState.InputFocus, WindowState.Visible | WindowState.InputFocus, []),
-        "every flag" => (WindowState.None, AllFlags,
+        "every flag" => (WindowState.None, EveryFlag,
         [
-            PlatformEventKind.WindowShown, PlatformEventKind.WindowMinimized, PlatformEventKind.WindowMaximized,
-            PlatformEventKind.WindowFocusGained, PlatformEventKind.WindowMouseEntered, PlatformEventKind.WindowOccluded,
+            PlatformEventKind.WindowShown, PlatformEventKind.WindowMaximized, PlatformEventKind.WindowFocusGained,
+            PlatformEventKind.WindowMouseEntered, PlatformEventKind.WindowOccluded,
         ]),
-        "every flag off" => (AllFlags, WindowState.None,
+        "every flag off" => (EveryFlag, WindowState.None,
         [
             PlatformEventKind.WindowHidden, PlatformEventKind.WindowRestored, PlatformEventKind.WindowFocusLost,
             PlatformEventKind.WindowMouseLeft, PlatformEventKind.WindowExposed,
