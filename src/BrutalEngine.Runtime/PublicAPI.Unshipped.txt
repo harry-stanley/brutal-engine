@@ -1,7 +1,20 @@
 #nullable enable
 BrutalEngine.Runtime.EngineContext
+BrutalEngine.Runtime.EngineContext.Degradations.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Runtime.HostFailure>!
+BrutalEngine.Runtime.EngineContext.Files.get -> BrutalEngine.Platform.Vfs.VirtualFileSystem!
+BrutalEngine.Runtime.EngineContext.FrameClock.get -> BrutalEngine.Runtime.FixedStepClock!
+BrutalEngine.Runtime.EngineContext.Graphics.get -> BrutalEngine.Graphics.GraphicsDevice?
+BrutalEngine.Runtime.EngineContext.LogTail.get -> BrutalEngine.Core.Logging.Sinks.MemoryLogSink!
 BrutalEngine.Runtime.EngineContext.Logger.get -> BrutalEngine.Core.Logging.Logger!
+BrutalEngine.Runtime.EngineContext.MarkFrameNonSteady() -> void
 BrutalEngine.Runtime.EngineContext.Modules.get -> BrutalEngine.Runtime.ModuleRegistry!
+BrutalEngine.Runtime.EngineContext.Options.get -> BrutalEngine.Runtime.EngineOptions!
+BrutalEngine.Runtime.EngineContext.Phase.get -> BrutalEngine.Runtime.HostPhase
+BrutalEngine.Runtime.EngineContext.Platform.get -> BrutalEngine.Platform.IPlatform!
+BrutalEngine.Runtime.EngineContext.RequestExit() -> void
+BrutalEngine.Runtime.EngineContext.Swapchain.get -> BrutalEngine.Graphics.SwapchainHandle
+BrutalEngine.Runtime.EngineContext.Window.get -> BrutalEngine.Platform.IWindow?
+BrutalEngine.Runtime.EngineContext.World.get -> BrutalEngine.World.EcsWorld!
 BrutalEngine.Runtime.EngineOptions
 BrutalEngine.Runtime.EngineOptions.<Clone>$() -> BrutalEngine.Runtime.EngineOptions!
 BrutalEngine.Runtime.EngineOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
