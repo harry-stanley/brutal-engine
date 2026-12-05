@@ -48,8 +48,10 @@ public sealed class RuntimePropsTests
     public async Task Package_ContainsBuildTransitiveProps()
     {
         // Packs the already built project into a fresh temporary directory (CI packs only after the tests run), then
-        // reads the package. --no-build packs this test run's configuration; the nuspec goes to the temporary
-        // directory too, so nothing in the repository changes.
+        // reads the package. --no-build packs this test run's configuration, and the package and the nuspec go to the
+        // temporary directory. Package validation is off: it isn't what this test checks, it costs tens of seconds on the
+        // instrumented coverage run, and it would write a semaphore file under the project's obj directory. Without it
+        // the pack writes nothing under the repository.
         string root = RepositoryRoot();
         string configuration = typeof(RuntimePropsTests).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
         string output = Path.Combine(Path.GetTempPath(), "BrutalEngine.Runtime.Tests", "pack-" + Guid.NewGuid().ToString("N"));
@@ -67,7 +69,7 @@ public sealed class RuntimePropsTests
                 [
                     "pack", Path.Combine(root, "src", ProjectName, ProjectName + ".csproj"), "-c", configuration, "--no-build",
                     "--no-restore", "-o", output, "-p:NuspecOutputPath=" + Path.Combine(output, "nuspec") + Path.DirectorySeparatorChar,
-                    "-nologo",
+                    "-p:EnablePackageValidation=false", "-nologo",
                 ])
             {
                 start.ArgumentList.Add(argument);
@@ -78,7 +80,10 @@ public sealed class RuntimePropsTests
             Task<string> stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
             if (!process.WaitForExit(PackTimeout))
             {
+                // Wait for the killed tree to exit, so its files are closed before the cleanup below deletes them: a
+                // sharing violation there (Windows) would otherwise hide this message.
                 process.Kill(entireProcessTree: true);
+                process.WaitForExit();
                 Assert.Fail($"dotnet pack didn't finish in {PackTimeout}.");
             }
 
