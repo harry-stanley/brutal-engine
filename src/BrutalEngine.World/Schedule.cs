@@ -79,7 +79,8 @@ public sealed class Schedule
     /// <summary>
     /// Adds a system under <paramref name="options"/>. The first <see cref="Build"/> afterwards calls its
     /// <see cref="ISystem.Configure"/>; the next <see cref="Run"/> builds first. The same system object can be added
-    /// under several names.
+    /// under several names, but a system that keeps a query from <see cref="ISystem.Configure"/> in a field keeps only
+    /// the last entry's, so use one system object per entry.
     /// </summary>
     /// <param name="system">The system. The schedule keeps a reference but doesn't own it.</param>
     /// <param name="options">Its name and order constraints. Validated and copied.</param>
