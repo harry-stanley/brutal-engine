@@ -1,4 +1,7 @@
 #nullable enable
+BrutalEngine.Runtime.EngineContext
+BrutalEngine.Runtime.EngineContext.Logger.get -> BrutalEngine.Core.Logging.Logger!
+BrutalEngine.Runtime.EngineContext.Modules.get -> BrutalEngine.Runtime.ModuleRegistry!
 BrutalEngine.Runtime.EngineOptions
 BrutalEngine.Runtime.EngineOptions.<Clone>$() -> BrutalEngine.Runtime.EngineOptions!
 BrutalEngine.Runtime.EngineOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
@@ -145,6 +148,10 @@ BrutalEngine.Runtime.HostStep.Teardown = 160 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.UserData = 50 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.Window = 60 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.World = 95 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.IEngineModule
+BrutalEngine.Runtime.IEngineModule.Info.get -> BrutalEngine.Runtime.ModuleInfo!
+BrutalEngine.Runtime.IEngineModule.Start(BrutalEngine.Runtime.EngineContext! context) -> BrutalEngine.Core.Result
+BrutalEngine.Runtime.IEngineModule.Stop(BrutalEngine.Runtime.EngineContext! context) -> void
 BrutalEngine.Runtime.ModuleFailurePolicy
 BrutalEngine.Runtime.ModuleFailurePolicy.Degradable = 1 -> BrutalEngine.Runtime.ModuleFailurePolicy
 BrutalEngine.Runtime.ModuleFailurePolicy.Fatal = 0 -> BrutalEngine.Runtime.ModuleFailurePolicy
@@ -158,6 +165,11 @@ BrutalEngine.Runtime.ModuleInfo.Name.get -> string!
 BrutalEngine.Runtime.ModuleInfo.Name.init -> void
 BrutalEngine.Runtime.ModuleInfo.OnStartFailure.get -> BrutalEngine.Runtime.ModuleFailurePolicy
 BrutalEngine.Runtime.ModuleInfo.OnStartFailure.init -> void
+BrutalEngine.Runtime.ModuleRegistry
+BrutalEngine.Runtime.ModuleRegistry.Add(BrutalEngine.Runtime.IEngineModule! module) -> void
+BrutalEngine.Runtime.ModuleRegistry.Get<T>() -> T!
+BrutalEngine.Runtime.ModuleRegistry.Statuses.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Runtime.ModuleStatus>!
+BrutalEngine.Runtime.ModuleRegistry.TryGet<T>(out T? module) -> bool
 BrutalEngine.Runtime.ModuleState
 BrutalEngine.Runtime.ModuleState.Degraded = 2 -> BrutalEngine.Runtime.ModuleState
 BrutalEngine.Runtime.ModuleState.Registered = 0 -> BrutalEngine.Runtime.ModuleState
