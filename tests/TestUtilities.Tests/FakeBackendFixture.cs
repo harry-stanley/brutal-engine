@@ -45,11 +45,22 @@ internal sealed class FakeBackendFixture : IDisposable
     public FakeBackendDevice CreateDevice(bool validation = false, WindowSurfaceSource? compatible = null) =>
         Assert.IsType<FakeBackendDevice>(Backend.CreateDevice(Request(validation, compatible: compatible), 0, Objects).Value);
 
-    /// <summary>A surface source for a new window of the given pixel size.</summary>
-    public static WindowSurfaceSource Window(int width = 640, int height = 480, bool minimised = false) =>
-        GraphicsInternals.NewSurfaceSource(
-            new TestWindow { PixelSize = new WindowSize(width, height), State = minimised ? WindowState.Minimized : default },
-            new TestSurfaceSource());
+    /// <summary>A surface source for a new fake window of the given pixel size, as the front end builds one.</summary>
+    /// <remarks>
+    /// The window's platform is disposed, and the window with it, before this returns: the source keeps the pixel size and
+    /// state it read when it was built, and the fake backend reads nothing else of the window.
+    /// </remarks>
+    public static WindowSurfaceSource Window(int width = 640, int height = 480, bool minimised = false)
+    {
+        using FakePlatform platform = new(new FakePlatformOptions { Headless = HeadlessMode.None });
+        FakePlatformWindow window = Assert.IsType<FakePlatformWindow>(platform.CreateWindow(new WindowOptions { ContentSize = new WindowSize(width, height) }).Value);
+        if (minimised)
+        {
+            window.ChangeState(WindowState.Minimized);
+        }
+
+        return GraphicsInternals.NewSurfaceSource(window, Assert.IsType<FakeSurfaceSource>(window.VulkanSurface));
+    }
 
     /// <summary>Waits for a slot and opens its frame, as the front end does at the start of each frame.</summary>
     public static void OpenFrame(FakeBackendDevice device, int slot)
