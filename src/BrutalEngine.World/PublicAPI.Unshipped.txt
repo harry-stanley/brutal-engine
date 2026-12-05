@@ -222,6 +222,7 @@ BrutalEngine.World.WorldOptions.MaxHierarchyDepth.init -> void
 BrutalEngine.World.WorldOptions.Name.get -> string!
 BrutalEngine.World.WorldOptions.Name.init -> void
 BrutalEngine.World.WorldOptions.WorldOptions() -> void
+const BrutalEngine.World.Schedule.TransformSyncPointName = "TransformSystem.SyncPoint" -> string!
 const BrutalEngine.World.SystemConflict.ExclusiveAccess = "(exclusive)" -> string!
 override BrutalEngine.World.ComponentId.GetHashCode() -> int
 override BrutalEngine.World.ComponentInfo.GetHashCode() -> int

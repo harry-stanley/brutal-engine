@@ -13,7 +13,7 @@ namespace BrutalEngine.World;
 /// <para>
 /// <b>Ordering.</b> <see cref="Build"/> sorts the systems and sync points topologically by
 /// <see cref="SystemOptions.After"/> and <see cref="SystemOptions.Before"/>; ties go to insertion order. Names are
-/// unique within the schedule and compare ordinally.
+/// unique within the schedule and compare ordinally. <see cref="TransformSyncPointName"/> is reserved in every schedule.
 /// </para>
 /// <para>
 /// <b>Conflicts.</b> A system's access set is its queries' terms plus its declared reads and writes
@@ -30,6 +30,13 @@ namespace BrutalEngine.World;
 /// </remarks>
 public sealed class Schedule
 {
+    /// <summary>
+    /// The name of the sync point the world places before <c>TransformSystem</c> in <see cref="ScheduleLabel.PostUpdate"/>,
+    /// as it appears in <see cref="ScheduleReport.Order"/>: <c>"TransformSystem.SyncPoint"</c>. No system or sync point
+    /// added through this class can take it.
+    /// </summary>
+    public const string TransformSyncPointName = "TransformSystem.SyncPoint";
+
     private readonly EcsWorld _world;
     private readonly List<Entry> _entries = [];
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
@@ -61,7 +68,8 @@ public sealed class Schedule
     /// <param name="options">Its name and order constraints. Validated and copied.</param>
     /// <exception cref="ArgumentNullException"><paramref name="system"/> or <paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
-    /// The name is <see langword="null"/>, empty, white space or already in the schedule, or <see cref="SystemOptions.After"/> or <see cref="SystemOptions.Before"/> is <see langword="null"/> or
+    /// The name is <see langword="null"/>, empty, white space, <see cref="TransformSyncPointName"/> or already in the
+    /// schedule, or <see cref="SystemOptions.After"/> or <see cref="SystemOptions.Before"/> is <see langword="null"/> or
     /// holds a <see langword="null"/>, empty or white-space name. Nothing is added.
     /// </exception>
     /// <exception cref="InvalidOperationException">Called from a system's <see cref="ISystem.Configure"/> during <see cref="Build"/>.</exception>
@@ -210,6 +218,13 @@ public sealed class Schedule
         if (string.IsNullOrWhiteSpace(name))
         {
             throw new ArgumentException("SystemOptions.Name must not be null, empty or white space.", nameof(options));
+        }
+
+        if (string.Equals(name, TransformSyncPointName, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"The name '{name}' is reserved for the sync point the world places before TransformSystem in PostUpdate.",
+                nameof(options));
         }
 
         string[] after = CopyNames(options.After, name, nameof(SystemOptions.After), nameof(options));

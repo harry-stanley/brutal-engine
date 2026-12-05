@@ -350,6 +350,7 @@ public sealed record SystemOptions
 
 public sealed class Schedule
 {
+    public const string TransformSyncPointName = "TransformSystem.SyncPoint";   // reserved (section 8)
     public ScheduleLabel Label { get; }
     public int SystemCount { get; }
     public void Add(ISystem system, SystemOptions options);
@@ -438,7 +439,7 @@ public sealed class TransformSystem : ISystem                   // Configure and
 
 `Vector2` (8 bytes) and `Matrix3x2` (24 bytes) are the BCL's `System.Numerics` types, so the transform components add no package dependency and are unmanaged. `Matrix3x2` uses the row-vector convention: `Vector2.Transform(v, a * b)` applies `a` first (observed with a scratch run: scale by 2 then translate by 10 maps (1, 0) to (12, 0), the reverse order to (22, 0)). `ToMatrix()` is `Matrix3x2.CreateScale(Scale) * Matrix3x2.CreateRotation(Rotation) * Matrix3x2.CreateTranslation(Position)`.
 
-**Ordering: pinned last in `PostUpdate`.** The world adds one `TransformSystem` to `PostUpdate` under the public name `TransformSystem.SystemName` (`"TransformSystem"`), and pins it last: `Build` gives every other `PostUpdate` system and sync point an implicit `Before = ["TransformSystem"]`, and places an implicit sync point immediately before it, so the buffers of every earlier `PostUpdate` system are played first and entities they spawn get their world transform in the same frame. A `PostUpdate` system or sync point whose options name `TransformSystem` in `After` makes `Build` throw `InvalidOperationException`. It can't be replaced: schedules have no remove member, and adding another system under its name throws at `Add` (duplicate name). A game that needs world transforms after propagation reads them in a later phase: the Runtime's render extract, or a schedule the game creates and runs after `PostUpdate`. Games may add more `TransformSystem` instances to other schedules, for example `FixedUpdate` when physics needs world transforms within a tick; those follow the ordinary ordering rules.
+**Ordering: pinned last in `PostUpdate`.** The world adds one `TransformSystem` to `PostUpdate` under the public name `TransformSystem.SystemName` (`"TransformSystem"`), and pins it last: `Build` gives every other `PostUpdate` system and sync point an implicit `Before = ["TransformSystem"]`, and places an implicit sync point immediately before it, so the buffers of every earlier `PostUpdate` system are played first and entities they spawn get their world transform in the same frame. That sync point is named `Schedule.TransformSyncPointName` (`"TransformSystem.SyncPoint"`) in `ScheduleReport.Order` and `GetTimings`. The name is reserved in every schedule: `Add` or `AddSyncPoint` with it throws `ArgumentException`, as a duplicate name does. A `PostUpdate` system or sync point whose options name `TransformSystem` in `After` makes `Build` throw `InvalidOperationException`. It can't be replaced: schedules have no remove member, and adding another system under its name throws at `Add` (duplicate name). A game that needs world transforms after propagation reads them in a later phase: the Runtime's render extract, or a schedule the game creates and runs after `PostUpdate`. Games may add more `TransformSystem` instances to other schedules, for example `FixedUpdate` when physics needs world transforms within a tick; those follow the ordinary ordering rules.
 
 **Propagation**, each run:
 
@@ -553,7 +554,7 @@ The M1 World API has no expected runtime failures besides lookups, which use `bo
 | `MaxEntities` exhausted | `InvalidOperationException` |
 | Hierarchy cycle or depth over `MaxHierarchyDepth`; direct write, or declared write access, to `Parent`/`Children` | `InvalidOperationException` (declared access at `Build`) |
 | Ordering a `PostUpdate` system or sync point `After` the pinned `TransformSystem` | `InvalidOperationException` at `Build` |
-| Schedule: duplicate or unknown system name, ordering cycle | `ArgumentException` / `InvalidOperationException` |
+| Schedule: duplicate, reserved (`Schedule.TransformSyncPointName`) or unknown system name, ordering cycle | `ArgumentException` / `InvalidOperationException` |
 | Playback of a command whose target another unplayed buffer reserved | `InvalidOperationException`; earlier commands stay applied, the rest are discarded |
 | Command targeting a dead entity | Skipped and counted (`LastPlaybackSkippedCount`) |
 | A system throws | Propagates out of `Schedule.Run`; the run's unplayed buffers are cleared |

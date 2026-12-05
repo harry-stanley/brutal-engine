@@ -8,7 +8,7 @@ namespace BrutalEngine.World.Tests.Systems;
 
 /// <summary>
 /// Schedule ordering (docs/design/world.md, section 7, "Ordering"): constraints with insertion-order ties, sync points,
-/// unknown names, duplicates and cycles.
+/// unknown names, duplicates, cycles and the reserved sync-point name.
 /// </summary>
 public sealed class ScheduleOrderingTests
 {
@@ -161,6 +161,34 @@ public sealed class ScheduleOrderingTests
 
             Assert.Contains(expected, exception.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("X", exception.Message, StringComparison.Ordinal);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReservedName_Throws(bool syncPoint)
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
+        {
+            Schedule schedule = new(world, ScheduleLabel.PostUpdate);
+            SystemOptions options = Options("TransformSystem.SyncPoint");
+
+            ArgumentException exception = syncPoint
+                ? Assert.Throws<ArgumentException>(() => schedule.AddSyncPoint(options))
+                : Assert.Throws<ArgumentException>(() => schedule.Add(new TestSystem(), options));
+
+            Assert.Equal("TransformSystem.SyncPoint", Schedule.TransformSyncPointName);
+            Assert.Contains("'TransformSystem.SyncPoint' is reserved", exception.Message, StringComparison.Ordinal);
+            Assert.Equal("options", exception.ParamName);
+            Assert.Equal(0, schedule.SystemCount);
+
+            // Only the exact name is reserved.
+            schedule.AddSyncPoint(Options("transformsystem.syncpoint"));
+            Assert.Equal(1, schedule.SystemCount);
         }
 
         tracking.ThrowIfLeaks();
