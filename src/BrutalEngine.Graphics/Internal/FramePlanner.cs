@@ -246,9 +246,11 @@ internal sealed unsafe class FramePlanner(INativeAllocator allocator) : IDisposa
             if (!States.Need(use, out ResourceState held, out int mip, out int layer))
             {
                 string unit = pass >= 0 ? string.Create(CultureInfo.InvariantCulture, $"pass {pass}") : $"a {kind} record";
+                string? name = States.NameOf(use.Resource);
+                string texture = string.IsNullOrEmpty(name) ? string.Create(CultureInfo.InvariantCulture, $"with backend id {use.Resource}") : $"'{name}'";
                 throw new InvalidOperationException(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"SubmitFrame: {unit} uses texture '{States.NameOf(use.Resource)}' (mip {mip}, layer {layer}) as both {held} and {use.State}; one subresource can't be in two states in one pass or copy."));
+                    $"SubmitFrame: {unit} uses texture {texture} (mip {mip}, layer {layer}) as both {held} and {use.State}; one subresource can't be in two states in one pass or copy."));
             }
         }
     }

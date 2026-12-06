@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Internal;
+using BrutalEngine.Graphics.Tests.Backend;
 using BrutalEngine.Graphics.Tests.Device;
 using BrutalEngine.Graphics.Tests.Passes;
+using BrutalEngine.Graphics.Tests.Swapchains;
 using Xunit;
 using Op = BrutalEngine.TestUtilities.FakeBackendOperation;
 
@@ -54,6 +56,7 @@ public sealed class FrameGraphDeviceTests : IDisposable
     {
         TextureHandle texture = _device.CreateTexture(new TextureDescription { Format = TextureFormat.Rgba8Unorm, Width = 8, Height = 8, Usage = TextureUsage.CopySource | TextureUsage.CopyDestination, DebugName = "atlas" }).Value;
         _ = _device.BeginFrame(out CommandList commands);
+        BindGroupHandle frameGroup = _kit.TextureGroup(_kit.SampledView, "frame", BindGroupLifetime.Frame);
         commands.CopyTextureToTexture(new TextureCopy
         {
             Source = new TextureLocation(texture),
@@ -71,6 +74,38 @@ public sealed class FrameGraphDeviceTests : IDisposable
         Assert.False(_device.IsLost);
         Assert.Contains("is already open", Assert.Throws<InvalidOperationException>(() => _device.BeginFrame(out _)).Message, StringComparison.Ordinal);
         Assert.Throws<InvalidOperationException>(() => _device.SubmitFrame(commands));
+
+        // The open frame's bind groups stay usable after the refused plan.
+        ComputePassEncoder compute = _kit.BeginDispatchable(commands);
+        compute.SetBindGroup(0, frameGroup);
+        compute.End();
+    }
+
+    [Fact]
+    public void CreateTexture_DefaultViewFails_DropsTheTextureState()
+    {
+        _fixture.Script.FailNext(Op.CreateTextureView, new EngineError(ErrorKind.OutOfMemory, "no view", 1));
+
+        Assert.True(_device.CreateTexture(new TextureDescription { Format = TextureFormat.Rgba8Unorm, Width = 8, Height = 8, Usage = TextureUsage.Sampled }).IsFailure);
+
+        Assert.Null(_device.Planner.States.Committed(true, SwapchainTestKit.LastId(_fixture.BackendDevice, Op.CreateTexture)));
+    }
+
+    [Fact]
+    public void DestroySwapchain_ImagesLeaveThePlanner()
+    {
+        using var fixture = new DeviceFixture();
+        FakeWindow window = SwapchainTestKit.Window();
+        GraphicsDevice device = SwapchainTestKit.NewDevice(fixture, window);
+        SwapchainHandle swapchain = device.CreateSwapchain(window, new SwapchainOptions()).Value;
+
+        // The fake numbers each image's texture and view after the swapchain's id: the last image's pair is checked.
+        ulong texture = SwapchainTestKit.LastId(fixture.BackendDevice, Op.CreateSwapchain) + (2 * (ulong)device.GetSwapchainInfo(swapchain).ImageCount) - 1;
+        Assert.NotNull(device.Planner.States.Committed(true, texture));
+        device.Destroy(swapchain);
+
+        Assert.Null(device.Planner.States.Committed(true, texture));
+        Assert.Throws<InvalidOperationException>(() => device.Planner.Uses.GetView(texture + 1, out _, out _));
     }
 
     [Fact]
