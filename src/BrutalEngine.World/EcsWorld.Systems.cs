@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using BrutalEngine.Core;
 using BrutalEngine.World.Internal;
+using BrutalEngine.World.Transforms;
 
 namespace BrutalEngine.World;
 
@@ -22,7 +23,8 @@ public sealed partial class EcsWorld
 
     /// <summary>
     /// The world's schedules by label: <see cref="ScheduleLabel.FixedUpdate"/>, <see cref="ScheduleLabel.Update"/> and
-    /// <see cref="ScheduleLabel.PostUpdate"/> from the start, and any made with <see cref="ScheduleCollection.Create"/>.
+    /// <see cref="ScheduleLabel.PostUpdate"/> from the start (<see cref="ScheduleLabel.PostUpdate"/> with the world's
+    /// <see cref="TransformSystem"/> installed, pinned last), and any made with <see cref="ScheduleCollection.Create"/>.
     /// </summary>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BrutalEngine.World.Transforms;
 
 namespace BrutalEngine.World.Internal;
 
@@ -35,10 +36,17 @@ internal sealed class SystemOrdering
 
     /// <summary>Orders entries.</summary>
     /// <param name="entries">The entries in insertion order, with distinct, non-null names and lists.</param>
+    /// <param name="pinTransformSystem">
+    /// Whether the entries hold the pinned <see cref="TransformSystem"/> and its sync point
+    /// (<see cref="Schedule.InstallTransformSystem"/>): every other entry then runs before the sync point, and may not
+    /// be ordered after either of them.
+    /// </param>
     /// <returns>The ordering.</returns>
     /// <exception cref="ArgumentException">A constraint names no entry.</exception>
-    /// <exception cref="InvalidOperationException">The constraints form a cycle; the message lists it.</exception>
-    public static SystemOrdering Create(IReadOnlyList<SystemOptions> entries)
+    /// <exception cref="InvalidOperationException">
+    /// The constraints form a cycle (the message lists it), or an entry is ordered after a pinned one.
+    /// </exception>
+    public static SystemOrdering Create(IReadOnlyList<SystemOptions> entries, bool pinTransformSystem = false)
     {
         int count = entries.Count;
         Dictionary<string, int> indexes = new(count, StringComparer.Ordinal);
@@ -51,11 +59,27 @@ internal sealed class SystemOrdering
             predecessors[i] = [];
         }
 
+        int syncPoint = pinTransformSystem ? indexes[Schedule.TransformSyncPointName] : -1;
+        int pinnedSystem = pinTransformSystem ? indexes[TransformSystem.SystemName] : -1;
         for (int i = 0; i < count; i++)
         {
+            bool pinned = i == syncPoint || i == pinnedSystem;
             foreach (string name in entries[i].After)
             {
-                Link(Find(indexes, entries[i].Name, nameof(SystemOptions.After), name), i, successors, predecessors);
+                int after = Find(indexes, entries[i].Name, nameof(SystemOptions.After), name);
+                if (!pinned && (after == syncPoint || after == pinnedSystem))
+                {
+                    throw new InvalidOperationException(
+                        $"'{entries[i].Name}' is ordered After '{name}', but TransformSystem runs last in PostUpdate; read world transforms in a later schedule.");
+                }
+
+                Link(after, i, successors, predecessors);
+            }
+
+            // The implicit constraint: before the sync point, so before TransformSystem behind it.
+            if (syncPoint >= 0 && !pinned)
+            {
+                Link(i, syncPoint, successors, predecessors);
             }
 
             foreach (string name in entries[i].Before)

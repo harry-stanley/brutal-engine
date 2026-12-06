@@ -6,7 +6,8 @@ namespace BrutalEngine.World.Transforms;
 
 /// <summary>
 /// The system that writes <see cref="WorldTransform2D"/> from <see cref="LocalTransform2D"/> through the hierarchy
-/// (docs/design/world.md, section 8, "2D transforms").
+/// (docs/design/world.md, section 8, "2D transforms"). Every world installs one in <see cref="ScheduleLabel.PostUpdate"/>
+/// under <see cref="SystemName"/>, pinned last behind <see cref="Schedule.TransformSyncPointName"/>.
 /// </summary>
 /// <remarks>
 /// <para>

@@ -4,8 +4,10 @@ using System.Numerics;
 namespace BrutalEngine.World.Transforms;
 
 /// <summary>
-/// An entity's 2D transform in world space (docs/design/world.md, section 8, "2D transforms"), which the transform
-/// system writes from the entity's <see cref="LocalTransform2D"/> and its parent's world transform.
+/// An entity's 2D transform in world space (docs/design/world.md, section 8, "2D transforms"), which the world's
+/// <see cref="TransformSystem"/>, pinned last in <see cref="ScheduleLabel.PostUpdate"/>, computes for an entity that
+/// also has a <see cref="LocalTransform2D"/>: that transform's matrix, times the parent's world matrix when the entity
+/// has a parent with both components (<see cref="TransformSystem"/> says when it writes).
 /// </summary>
 /// <remarks>
 /// <para>
