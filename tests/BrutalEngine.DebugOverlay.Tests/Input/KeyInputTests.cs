@@ -48,6 +48,24 @@ public sealed class KeyInputTests
         Assert.False(OverlayFixture.IsKeyDown(overlay, ImGuiKey.C));
     }
 
+    [Theory]
+    [MemberData(nameof(ModifierRows))]
+    public void Release_ModifiersStillHeld_SendsOnlyTheKey(KeyModifiers modifiers, bool ctrl, bool shift, bool alt, bool super)
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        fixture.EnqueueKey(true, Scancode.C, new Keycode('c'), modifiers);
+        fixture.Frame(overlay);
+
+        // C goes up while the same modifiers stay held: no modifier changes, so only the key is queued.
+        fixture.EnqueueKey(false, Scancode.C, new Keycode('c'), modifiers);
+        fixture.Frame(overlay);
+
+        Assert.Equal([(ImGuiKey.C, false)], OverlayFixture.KeyTrail(overlay));
+        Assert.Equal((ctrl, shift, alt, super), Modifiers(overlay));
+        Assert.False(OverlayFixture.IsKeyDown(overlay, ImGuiKey.C));
+    }
+
     [Fact]
     public void Modifiers_ComeFromEachEventNotTheKey()
     {
