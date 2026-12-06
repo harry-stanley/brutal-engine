@@ -8,4 +8,34 @@
   <ItemGroup>
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
   </ItemGroup>
+
+  <!--
+    The component generator ships inside this package (docs/design/world.md section 9): referenced like the analyzers
+    (build-time only, no package dependency), and packed under analyzers/dotnet/cs, so referencing World brings it.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Generators/BrutalEngine.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);BrutalEnginePackGenerator</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <!--
+    Asks the generator project for its built assembly (GetTargetPath builds nothing, so pack with no build works) in
+    this configuration. The pack's per-framework global properties are removed: the generator targets netstandard2.0.
+  -->
+  <Target Name="BrutalEnginePackGenerator">
+    <MSBuild Projects="../BrutalEngine.Generators/BrutalEngine.Generators.csproj"
+             Targets="GetTargetPath"
+             RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained">
+      <Output TaskParameter="TargetOutputs" ItemName="BrutalEngineGeneratorAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(BrutalEngineGeneratorAssembly)" PackagePath="analyzers/dotnet/cs" />
+    </ItemGroup>
+  </Target>
 </Project>
