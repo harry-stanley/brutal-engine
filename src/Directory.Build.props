@@ -3,7 +3,8 @@
 
   <!--
     Roslyn components (analyzers, source generators) live under src/ but are build-time tools: they target
-    netstandard2.0, aren't AOT-compiled, have no tracked public API, and aren't packed yet.
+    netstandard2.0, aren't AOT-compiled, have no tracked public API, and aren't packages of their own. The component
+    generator (BrutalEngine.Generators) is packed inside the BrutalEngine.World package, by BrutalEngine.World.csproj.
   -->
   <PropertyGroup>
     <IsRoslynComponentProject Condition="$(MSBuildProjectName.EndsWith('.Analyzers')) or $(MSBuildProjectName.EndsWith('.Generators'))">true</IsRoslynComponentProject>
