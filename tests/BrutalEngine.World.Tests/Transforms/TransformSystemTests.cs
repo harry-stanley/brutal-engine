@@ -148,6 +148,64 @@ public sealed partial class TransformSystemTests
     }
 
     [Fact]
+    public void DeepChain_EveryLevelWritten_SecondRunDoesNotAllocate()
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
+        {
+            // A chain at the default depth limit, 64 levels below its root: far past the walk stack's first 8 frames.
+            var chain = new Entity[65];
+            var locals = new LocalTransform2D[chain.Length];
+            for (int level = 0; level < chain.Length; level++)
+            {
+                locals[level] = Local(level % 5, 1f - (level % 3), 0.1f + (0.05f * level), 1f + (0.01f * (level % 4)), 1f - (0.01f * (level % 3)));
+                chain[level] = level == 0 ? world.Spawn(locals[0], World(Sentinel)) : SpawnChild(world, chain[level - 1], locals[level]);
+            }
+
+            _ = Install(world, out Schedule schedule);
+
+            // The first run grows the walk stack; the second walks through the grown stack and allocates nothing.
+            Run(schedule, world);
+            AssertChain(world, chain, locals);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            schedule.Run(TimeSpan.Zero);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal(0, allocated);
+            AssertChain(world, chain, locals);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void TwoWalkStartsInOneChunk_BothWalked()
+    {
+        TrackingAllocator tracking = SystemTestSupport.NewTracking();
+        using (EcsWorld world = SystemTestSupport.NewWorld(tracking))
+        {
+            LocalTransform2D a = Local(4f, -1f, 0.5f, 2f, 1f);
+            LocalTransform2D b = Local(-3f, 2f, 1f, 1f, 3f);
+            LocalTransform2D c = Local(1f, 6f, -0.75f, 0.5f, 2f);
+            LocalTransform2D d = Local(2f, 2f, 1.25f, 3f, 1f);
+            Entity first = world.Spawn(a, World(Sentinel));
+            Entity second = world.Spawn(b, World(Sentinel));
+            Entity firstChild = SpawnChild(world, first, c);
+            Entity secondChild = SpawnChild(world, second, d);
+            Assert.Equal(EnumerationSupport.ArchetypeOf(world, first), EnumerationSupport.ArchetypeOf(world, second));
+            Assert.Equal(EnumerationSupport.ChunkOf(world, first), EnumerationSupport.ChunkOf(world, second));
+            _ = Install(world, out Schedule schedule);
+
+            schedule.Run(TimeSpan.Zero);
+
+            Assert.Equal(c.ToMatrix() * a.ToMatrix(), WorldOf(world, firstChild));
+            Assert.Equal(d.ToMatrix() * b.ToMatrix(), WorldOf(world, secondChild));
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
     public void Run_Unconfigured_Throws()
     {
         TransformSystem system = new();
@@ -226,6 +284,17 @@ public sealed partial class TransformSystemTests
     }
 
     internal static SystemOptions Options(string name) => new() { Name = name };
+
+    // Each level's world matrix is its local's matrix times the level above's.
+    private static void AssertChain(EcsWorld world, Entity[] chain, LocalTransform2D[] locals)
+    {
+        Matrix3x2 parent = Matrix3x2.Identity;
+        for (int level = 0; level < chain.Length; level++)
+        {
+            parent = level == 0 ? locals[0].ToMatrix() : locals[level].ToMatrix() * parent;
+            Assert.Equal(parent, WorldOf(world, chain[level]));
+        }
+    }
 
     // The system alone in a schedule of its own, as a game may add one.
     internal static TransformSystem Install(EcsWorld world, out Schedule schedule)
