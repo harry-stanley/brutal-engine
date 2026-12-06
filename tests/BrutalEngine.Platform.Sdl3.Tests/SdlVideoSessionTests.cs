@@ -14,6 +14,11 @@ namespace BrutalEngine.Platform.Sdl3.Tests;
 public sealed class SdlVideoSessionTests
 {
     private const string VideoDriverVariable = "SDL_VIDEO_DRIVER";
+    private const string VulkanLibraryVariable = "SDL_VULKAN_LIBRARY";
+    private const string UnrelatedHint = "BRUTALENGINE_TEST_UNRELATED_HINT";
+
+    // A driver name SDL doesn't have, so SDL_Init(SDL_INIT_VIDEO) fails.
+    private const string MissingVideoDriver = "brutalengine-missing-driver";
 
     private static PlatformOptions Options(HeadlessMode headless, Logger? logger = null) =>
         new() { Organization = "BrutalEngine", Application = "Platform.Sdl3.Tests", Headless = headless, Logger = logger };
@@ -168,7 +173,7 @@ public sealed class SdlVideoSessionTests
     }
 
     [Fact]
-    public void Dispose_Twice_EndsTheSessionOnce()
+    public void Dispose_Twice_StopsOnce()
     {
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
         SdlVideoSession disposed = SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value;
@@ -177,8 +182,178 @@ public sealed class SdlVideoSessionTests
 
         disposed.Dispose();
 
+        // The second Dispose releases neither the live session's video reference nor the driver hint it set.
         Assert.Equal(SdlInitFlags.Video, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+        Assert.Equal("dummy", Sdl.PInvoke.GetHint(VideoDriverVariable));
         _ = Assert.Throws<InvalidOperationException>(() => SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null));
+    }
+
+    [Fact]
+    public void Dispose_WithAudioRunning_LeavesAudioRunning()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using RunningAudio audio = new();
+
+        SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value.Dispose();
+
+        Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+        Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+    }
+
+    [Fact]
+    public void Dispose_Alone_StopsSdl()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+
+        // A hint the session never touches: only SDL_Quit clears it, so its absence afterwards shows SDL fully stopped
+        // rather than only its subsystems.
+        Assert.NotEqual(0, Sdl.PInvoke.SetHint(UnrelatedHint, "1"));
+
+        SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value.Dispose();
+
+        Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(0));
+        Assert.Null(Sdl.PInvoke.GetHint(UnrelatedHint));
+    }
+
+    [Fact]
+    public void Dispose_WithAudioRunning_ResetsVulkanLibraryHint()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, null);
+        using RunningAudio audio = new();
+
+        SdlVideoSession.Start(Options(HeadlessMode.NoSurface), new() { VulkanLibraryPath = Path.GetTempPath() }).Value.Dispose();
+
+        Assert.Null(Sdl.PInvoke.GetHint(VulkanLibraryVariable));
+    }
+
+    [Fact]
+    public void Dispose_HintsSet_LogsNothing()
+    {
+        MemoryLogSink sink = new(16, 4096);
+        using Logger logger = new(new LoggerOptions { Sinks = [sink], MinimumLevel = LogLevel.Debug });
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, null);
+
+        SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), new() { VulkanLibraryPath = Path.GetTempPath() }).Value.Dispose();
+
+        Assert.Empty(Records(logger, sink));
+    }
+
+    [Fact]
+    public void Dispose_HintOverriddenByEnvironment_LogsDebug()
+    {
+        MemoryLogSink sink = new(16, 4096);
+        using Logger logger = new(new LoggerOptions { Sinks = [sink], MinimumLevel = LogLevel.Debug });
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, "from-environment");
+
+        SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), new() { VulkanLibraryPath = Path.GetTempPath() }).Value.Dispose();
+
+        // The refused hint is logged at Information when the session starts, and SDL has no such hint to reset at Dispose.
+        (LogLevel Level, string Category, string Message)[] records = Records(logger, sink);
+        Assert.Equal(2, records.Length);
+        Assert.Equal(LogLevel.Information, records[0].Level);
+        Assert.Equal(LogLevel.Debug, records[1].Level);
+        Assert.Equal("Platform", records[1].Category);
+        Assert.Contains(VulkanLibraryVariable, records[1].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FailedStart_WithAudioRunning_LeavesAudioRunning()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, "dummy");
+        using RunningAudio audio = new();
+
+        AssertFails(SdlVideoSession.Start(Options(HeadlessMode.Offscreen), null), ErrorKind.Unsupported);
+
+        Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+        Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+    }
+
+    [Fact]
+    public void FailedStart_WithAudioRunning_ResetsHints()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, "dummy");
+        using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, null);
+        using RunningAudio audio = new();
+
+        AssertFails(SdlVideoSession.Start(Options(HeadlessMode.Offscreen), new() { VulkanLibraryPath = Path.GetTempPath() }), ErrorKind.Unsupported);
+
+        Assert.Null(Sdl.PInvoke.GetHint(VulkanLibraryVariable));
+    }
+
+    [Fact]
+    public void FailedInit_WithAudioRunning_LeavesAudioRunning()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, MissingVideoDriver);
+        using RunningAudio audio = new();
+
+        AssertFails(SdlVideoSession.Start(Options(HeadlessMode.None), null), ErrorKind.Native);
+
+        Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+        Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+    }
+
+    [Fact]
+    public void FailedInit_WithAudioRunning_ResetsHints()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, MissingVideoDriver);
+        using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, null);
+        using RunningAudio audio = new();
+
+        AssertFails(SdlVideoSession.Start(Options(HeadlessMode.None), new() { VulkanLibraryPath = Path.GetTempPath() }), ErrorKind.Native);
+
+        Assert.Null(Sdl.PInvoke.GetHint(VulkanLibraryVariable));
+    }
+
+    [Fact]
+    public void Start_DisposedLogger_WithAudioRunning_LeavesAudioRunning()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using RunningAudio audio = new();
+        Logger logger = new(new LoggerOptions { Sinks = [new MemoryLogSink(1, 64)] });
+        logger.Dispose();
+
+        Result<SdlVideoSession> started = default;
+        try
+        {
+            _ = Assert.Throws<ObjectDisposedException>(() => started = SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), null));
+        }
+        finally
+        {
+            // A regression that returns a session instead of throwing must not leave SDL video started for later tests.
+            if (started.TryGetValue(out SdlVideoSession? leaked))
+            {
+                leaked.Dispose();
+            }
+        }
+
+        Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+    }
+
+    [Fact]
+    public void Start_AfterHeadlessSession_DoesNotInheritDriverHint()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+
+        // Audio keeps SDL running, so SDL_Quit (which clears every hint) doesn't run: only the session's own reset can
+        // clear the driver hint its headless request set.
+        using RunningAudio audio = new();
+        SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value.Dispose();
+
+        Assert.Null(Sdl.PInvoke.GetHint(VideoDriverVariable));
+        Result<SdlVideoSession> next = SdlVideoSession.Start(Options(HeadlessMode.None), null);
+
+        // With no request, SDL picks the host's own driver (or fails on a host with no display); only an inherited
+        // hint would give it 'dummy'.
+        if (next.TryGetValue(out SdlVideoSession? session))
+        {
+            using (session)
+            {
+                Assert.NotEqual("dummy", session.VideoDriver);
+            }
+        }
     }
 
     [Fact]
@@ -214,5 +389,63 @@ public sealed class SdlVideoSessionTests
         Assert.Equal(LogLevel.Information, record.Level);
         Assert.Equal("Platform", record.Category);
         Assert.Contains("SDL_VULKAN_LIBRARY", Encoding.UTF8.GetString(record.Message.Span), StringComparison.Ordinal);
+    }
+
+    private static void AssertFails(Result<SdlVideoSession> result, ErrorKind kind)
+    {
+        if (result.TryGetValue(out SdlVideoSession? leaked))
+        {
+            // A regression that starts must not leave SDL video started for later tests.
+            leaked.Dispose();
+            Assert.Fail("The start succeeded; a failure was expected.");
+        }
+
+        Assert.Equal(kind, result.Error.Kind);
+    }
+
+    private static (LogLevel Level, string Category, string Message)[] Records(Logger logger, MemoryLogSink sink)
+    {
+        logger.Flush();
+        var records = new MemoryLogRecord[16];
+        byte[] messages = new byte[4096];
+        int count = sink.CopyTo(records, messages);
+        var result = new (LogLevel, string, string)[count];
+        for (int i = 0; i < count; i++)
+        {
+            result[i] = (records[i].Level, records[i].Category, Encoding.UTF8.GetString(records[i].Message.Span));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// SDL's audio subsystem on its dummy driver, started as an audio backend beside the platform would start it.
+    /// Dispose stops it again, and SDL with it when nothing else is running, so later tests start from a stopped SDL.
+    /// </summary>
+    private sealed class RunningAudio : IDisposable
+    {
+        private readonly NativeEnvironmentVariable _driver;
+
+        public RunningAudio()
+        {
+            _driver = NativeEnvironmentVariable.Set("SDL_AUDIO_DRIVER", "dummy");
+            if (Sdl.PInvoke.InitSubSystem(SdlInitFlags.Audio) == 0)
+            {
+                string? error = Sdl.PInvoke.GetError();
+                _driver.Dispose();
+                Assert.Fail($"SDL_InitSubSystem(SDL_INIT_AUDIO) failed: {error}");
+            }
+        }
+
+        public void Dispose()
+        {
+            Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Audio);
+            if (Sdl.PInvoke.WasInit(0) == 0)
+            {
+                Sdl.PInvoke.Quit();
+            }
+
+            _driver.Dispose();
+        }
     }
 }

@@ -235,6 +235,7 @@ Changes for the milestone after the next release go in the *Next* section below 
 - `Logger.SetLevel` no longer allocates after a garbage collection. It validated the level with `Enum.IsDefined`, which rebuilds a weakly held runtime cache (240 bytes) on its first call after any collection.
 - `samples/HelloWindow`: `--require-driver MaxEnum` is rejected (it's Vulkan's sentinel value, not a driver), an unnamed `VkResult` appears once in error messages instead of twice, a failure inside an SDL callback is reported with its stack trace and the inner exception, and on the splash's 1:1 copy path the window's minimum size is recomputed when the pixel density changes (for example, after a move to another display).
 - `BrutalEngine.Graphics.Vulkan`: a swapchain whose image setup throws (out of memory, say) after the swapchain exists no longer leaks the swapchain and the image views, semaphores and present fences made before the throw. Creation destroys them and lets the exception propagate, as it already did for a failed result.
+- `BrutalEngine.Platform.Sdl3`: disposing a platform, or a failed `SdlPlatform.Create`, stops only SDL's video subsystem and resets the SDL hints the platform set, and stops SDL itself (`SDL_Quit`) only when no other SDL subsystem is running. Before, it always called `SDL_Quit`, which also stopped any SDL subsystem another module had started, such as an audio backend's ([platform design](docs/design/platform.md#10-native-status-checks-and-the-brutal-log-bridge)).
 
 ## Next: 0.3.0 (not in the next release)
 
