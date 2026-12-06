@@ -15,6 +15,9 @@ BrutalEngine.Runtime.EngineContext.RequestExit() -> void
 BrutalEngine.Runtime.EngineContext.Swapchain.get -> BrutalEngine.Graphics.SwapchainHandle
 BrutalEngine.Runtime.EngineContext.Window.get -> BrutalEngine.Platform.IWindow?
 BrutalEngine.Runtime.EngineContext.World.get -> BrutalEngine.World.EcsWorld!
+BrutalEngine.Runtime.EngineModule
+BrutalEngine.Runtime.EngineModule.EngineModule(BrutalEngine.Runtime.ModuleInfo! info) -> void
+BrutalEngine.Runtime.EngineModule.Info.get -> BrutalEngine.Runtime.ModuleInfo!
 BrutalEngine.Runtime.EngineOptions
 BrutalEngine.Runtime.EngineOptions.<Clone>$() -> BrutalEngine.Runtime.EngineOptions!
 BrutalEngine.Runtime.EngineOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
@@ -57,6 +60,12 @@ BrutalEngine.Runtime.FixedStepClock.FrameCount.get -> long
 BrutalEngine.Runtime.FixedStepClock.Rebase(long timestamp) -> void
 BrutalEngine.Runtime.FixedStepClock.SpiralCount.get -> long
 BrutalEngine.Runtime.FixedStepClock.StepCount.get -> long
+BrutalEngine.Runtime.FrameContext
+BrutalEngine.Runtime.FrameContext.Engine.get -> BrutalEngine.Runtime.EngineContext!
+BrutalEngine.Runtime.FrameContext.FrameContext() -> void
+BrutalEngine.Runtime.FrameContext.FrameNumber.get -> long
+BrutalEngine.Runtime.FrameContext.Phase.get -> BrutalEngine.Runtime.HostPhase
+BrutalEngine.Runtime.FrameContext.Timing.get -> BrutalEngine.Runtime.FrameTiming
 BrutalEngine.Runtime.FrameLoopOptions
 BrutalEngine.Runtime.FrameLoopOptions.<Clone>$() -> BrutalEngine.Runtime.FrameLoopOptions!
 BrutalEngine.Runtime.FrameLoopOptions.Equals(BrutalEngine.Runtime.FrameLoopOptions? other) -> bool
@@ -168,6 +177,12 @@ BrutalEngine.Runtime.IEngineModule
 BrutalEngine.Runtime.IEngineModule.Info.get -> BrutalEngine.Runtime.ModuleInfo!
 BrutalEngine.Runtime.IEngineModule.Start(BrutalEngine.Runtime.EngineContext! context) -> BrutalEngine.Core.Result
 BrutalEngine.Runtime.IEngineModule.Stop(BrutalEngine.Runtime.EngineContext! context) -> void
+BrutalEngine.Runtime.IFrameModule
+BrutalEngine.Runtime.IFrameModule.BeginFrame(in BrutalEngine.Runtime.FrameContext frame) -> void
+BrutalEngine.Runtime.IFrameModule.EndFrame(in BrutalEngine.Runtime.FrameContext frame) -> void
+BrutalEngine.Runtime.IFrameModule.Extract(in BrutalEngine.Runtime.FrameContext frame) -> void
+BrutalEngine.Runtime.IFrameModule.Prepare(in BrutalEngine.Runtime.FrameContext frame) -> void
+BrutalEngine.Runtime.IFrameModule.Record(in BrutalEngine.Runtime.FrameContext frame, BrutalEngine.Graphics.CommandList commands, in BrutalEngine.Runtime.RenderTarget target) -> void
 BrutalEngine.Runtime.IGame
 BrutalEngine.Runtime.IGame.ConfigureModules(BrutalEngine.Runtime.ModuleRegistry! modules) -> void
 BrutalEngine.Runtime.IGame.Initialize(BrutalEngine.Runtime.EngineContext! context) -> BrutalEngine.Core.Result
@@ -206,6 +221,15 @@ BrutalEngine.Runtime.ModuleStatus.Name.get -> string!
 BrutalEngine.Runtime.ModuleStatus.Name.init -> void
 BrutalEngine.Runtime.ModuleStatus.State.get -> BrutalEngine.Runtime.ModuleState
 BrutalEngine.Runtime.ModuleStatus.State.init -> void
+BrutalEngine.Runtime.RenderTarget
+BrutalEngine.Runtime.RenderTarget.Deconstruct(out BrutalEngine.Graphics.AcquireStatus Status, out BrutalEngine.Graphics.SwapchainImage Image) -> void
+BrutalEngine.Runtime.RenderTarget.Equals(BrutalEngine.Runtime.RenderTarget other) -> bool
+BrutalEngine.Runtime.RenderTarget.Image.get -> BrutalEngine.Graphics.SwapchainImage
+BrutalEngine.Runtime.RenderTarget.Image.init -> void
+BrutalEngine.Runtime.RenderTarget.RenderTarget() -> void
+BrutalEngine.Runtime.RenderTarget.RenderTarget(BrutalEngine.Graphics.AcquireStatus Status, BrutalEngine.Graphics.SwapchainImage Image) -> void
+BrutalEngine.Runtime.RenderTarget.Status.get -> BrutalEngine.Graphics.AcquireStatus
+BrutalEngine.Runtime.RenderTarget.Status.init -> void
 BrutalEngine.Runtime.RuntimeFeatures
 BrutalEngine.Runtime.Splash.SplashLogo
 BrutalEngine.Runtime.Splash.SplashLogo.Height.get -> int
@@ -232,6 +256,7 @@ override BrutalEngine.Runtime.ModuleInfo.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.ModuleInfo.GetHashCode() -> int
 override BrutalEngine.Runtime.ModuleInfo.ToString() -> string!
 override BrutalEngine.Runtime.ModuleStatus.GetHashCode() -> int
+override BrutalEngine.Runtime.RenderTarget.GetHashCode() -> int
 static BrutalEngine.Runtime.EngineOptions.operator !=(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
 static BrutalEngine.Runtime.EngineOptions.operator ==(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
 static BrutalEngine.Runtime.FrameLoopOptions.operator !=(BrutalEngine.Runtime.FrameLoopOptions? left, BrutalEngine.Runtime.FrameLoopOptions? right) -> bool
@@ -253,9 +278,18 @@ static BrutalEngine.Runtime.ModuleInfo.operator !=(BrutalEngine.Runtime.ModuleIn
 static BrutalEngine.Runtime.ModuleInfo.operator ==(BrutalEngine.Runtime.ModuleInfo? left, BrutalEngine.Runtime.ModuleInfo? right) -> bool
 static BrutalEngine.Runtime.ModuleStatus.operator !=(BrutalEngine.Runtime.ModuleStatus left, BrutalEngine.Runtime.ModuleStatus right) -> bool
 static BrutalEngine.Runtime.ModuleStatus.operator ==(BrutalEngine.Runtime.ModuleStatus left, BrutalEngine.Runtime.ModuleStatus right) -> bool
+static BrutalEngine.Runtime.RenderTarget.operator !=(BrutalEngine.Runtime.RenderTarget left, BrutalEngine.Runtime.RenderTarget right) -> bool
+static BrutalEngine.Runtime.RenderTarget.operator ==(BrutalEngine.Runtime.RenderTarget left, BrutalEngine.Runtime.RenderTarget right) -> bool
 static BrutalEngine.Runtime.RuntimeFeatures.IsDevelopmentBuild.get -> bool
 static BrutalEngine.Runtime.Splash.SplashLogo.FromPng(System.ReadOnlySpan<byte> png) -> BrutalEngine.Core.Result<BrutalEngine.Runtime.Splash.SplashLogo!>
 static BrutalEngine.Runtime.Splash.SplashLogo.FromRgba(int width, int height, System.ReadOnlySpan<byte> rgba) -> BrutalEngine.Runtime.Splash.SplashLogo!
+virtual BrutalEngine.Runtime.EngineModule.BeginFrame(in BrutalEngine.Runtime.FrameContext frame) -> void
+virtual BrutalEngine.Runtime.EngineModule.EndFrame(in BrutalEngine.Runtime.FrameContext frame) -> void
+virtual BrutalEngine.Runtime.EngineModule.Extract(in BrutalEngine.Runtime.FrameContext frame) -> void
+virtual BrutalEngine.Runtime.EngineModule.Prepare(in BrutalEngine.Runtime.FrameContext frame) -> void
+virtual BrutalEngine.Runtime.EngineModule.Record(in BrutalEngine.Runtime.FrameContext frame, BrutalEngine.Graphics.CommandList commands, in BrutalEngine.Runtime.RenderTarget target) -> void
+virtual BrutalEngine.Runtime.EngineModule.Start(BrutalEngine.Runtime.EngineContext! context) -> BrutalEngine.Core.Result
+virtual BrutalEngine.Runtime.EngineModule.Stop(BrutalEngine.Runtime.EngineContext! context) -> void
 virtual BrutalEngine.Runtime.Game.ConfigureModules(BrutalEngine.Runtime.ModuleRegistry! modules) -> void
 virtual BrutalEngine.Runtime.Game.Initialize(BrutalEngine.Runtime.EngineContext! context) -> BrutalEngine.Core.Result
 virtual BrutalEngine.Runtime.Game.Shutdown(BrutalEngine.Runtime.EngineContext! context) -> void
@@ -264,3 +298,5 @@ virtual BrutalEngine.Runtime.Game.Shutdown(BrutalEngine.Runtime.EngineContext! c
 ~override BrutalEngine.Runtime.HostFailure.Equals(object obj) -> bool
 ~override BrutalEngine.Runtime.ModuleStatus.Equals(object obj) -> bool
 ~override BrutalEngine.Runtime.ModuleStatus.ToString() -> string
+~override BrutalEngine.Runtime.RenderTarget.Equals(object obj) -> bool
+~override BrutalEngine.Runtime.RenderTarget.ToString() -> string
