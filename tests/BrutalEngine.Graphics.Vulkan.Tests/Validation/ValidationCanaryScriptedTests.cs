@@ -3,7 +3,10 @@ using Brutal.VulkanApi;
 using Brutal.VulkanApi.Vma;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Memory;
+using BrutalEngine.Graphics.Vulkan.Tests.Devices;
+using BrutalEngine.Graphics.Vulkan.Tests.Memory;
 using BrutalEngine.Graphics.Vulkan.Tests.Recording;
 using BrutalEngine.Graphics.Vulkan.Tests.Resources;
 using BrutalEngine.Graphics.Vulkan.Validation;
@@ -223,5 +226,29 @@ public sealed class ValidationCanaryScriptedTests
         Assert.Equal("native", Assert.Throws<ArgumentNullException>(() => new ValidationCanary(null!, new VulkanCallGate())).ParamName);
         Assert.Equal("gate", Assert.Throws<ArgumentNullException>(() => new ValidationCanary(new RecordingTextures(), null!)).ParamName);
         Assert.Equal("core", Assert.Throws<ArgumentNullException>(() => new ValidationCanary(null!, default, new VulkanCallGate())).ParamName);
+    }
+
+    // The constructor's documented misuse on a live device: a null VMA handle (refused by the texture seam it builds).
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void Constructor_NullVma_Throws()
+    {
+        using GpuResourceFixture fixture = new();
+        GpuResourceFixture.Gpu gpu = fixture.Gpus[0];
+
+        Assert.Equal("vma", Assert.Throws<ArgumentException>(() => new ValidationCanary(gpu.Core, default, gpu.Gate)).ParamName);
+    }
+
+    // The constructor's documented misuse: a core disposed before the canary is made.
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void Constructor_DisposedCore_Throws()
+    {
+        using GpuResourceFixture fixture = new();
+        GpuResourceFixture.Gpu gpu = fixture.Gpus[0];
+        VulkanDeviceCore core = GpuAllocators.CreateDevice(fixture.Instance, GpuDevices.Suitable(fixture.Instance)[0], withoutBudget: false);
+        core.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => new ValidationCanary(core, gpu.Vma, gpu.Gate));
     }
 }

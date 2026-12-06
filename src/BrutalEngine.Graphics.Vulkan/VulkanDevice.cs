@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan.Descriptors;
 using BrutalEngine.Graphics.Vulkan.Devices;
+using BrutalEngine.Graphics.Vulkan.Frames;
 using BrutalEngine.Graphics.Vulkan.Instances;
 using BrutalEngine.Graphics.Vulkan.Memory;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
@@ -14,7 +16,8 @@ namespace BrutalEngine.Graphics.Vulkan;
 
 /// <summary>
 /// The Vulkan backend's device (docs/design/graphics-vulkan.md section 17, G9e): the contract's members over the
-/// components built for it (the object factories, the pipeline cache and the descriptor pools), each a thin delegation.
+/// components built for it (the object factories, the pipeline cache, the descriptor pools, the frame slots and the frame
+/// recorder), each a thin delegation.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -59,12 +62,29 @@ internal sealed partial class VulkanDevice : IDisposable
     private readonly GraphicsPipelineFactory _graphicsPipelines;
     private readonly ComputePipelineFactory _computePipelines;
     private readonly ObjectTable<PersistentPools.PooledSet> _bindGroups = new();
+    private readonly Dictionary<ulong, BindGroupLayoutEntry[]> _layoutEntries = [];
+    private readonly PersistentPools _persistentPools;
+    private readonly FramePools _framePools;
+    private readonly FrameSlots _slots;
+    private readonly BindGroupWriter _writer;
+    private readonly FrameRecorder _recorder;
+    private readonly nint _timeout;
+    private readonly ulong[][] _frameGroups;
+    private readonly int[] _frameGroupCounts;
+    private int _openSlot;
     private bool _disposed;
 
-    private VulkanDevice(in Parts parts, BackendObjectTable objects, VmaHandle vma, PipelineCache cache)
+    private VulkanDevice(in Parts parts, BackendDeviceRequest request, BackendObjectTable objects, VmaHandle vma, PipelineCache cache, FramePools framePools, FrameSlots slots)
     {
         (_instance, _ownsInstance, _core, _gate, Adapter) = (parts.Instance, parts.OwnsInstance, parts.Core, parts.Gate, parts.Adapter);
-        (_objects, _vma, _cache, _log) = (objects, vma, cache, parts.Log);
+        (_objects, _vma, _cache, _log, _framePools, _slots) = (objects, vma, cache, parts.Log, framePools, slots);
+        _timeout = ToNanoseconds(request.GpuTimeout);
+        _persistentPools = new PersistentPools(_core, _gate);
+        _writer = new BindGroupWriter(_core);
+        _recorder = new FrameRecorder(parts.Commands ?? new FrameRecorder.NativeCommands(_core.Device), FrameRecorder.LabelsEnabled(_core));
+        _frameGroups = new ulong[request.FramesInFlight][];
+        _frameGroupCounts = new int[request.FramesInFlight];
+        Array.Fill(_frameGroups, []);
         _buffers = new BufferFactory(_core, vma, _gate, _log);
         _textures = new TextureFactory(_core, vma, _gate, _log);
         _views = new ViewFactory(_core, _gate);
@@ -85,19 +105,26 @@ internal sealed partial class VulkanDevice : IDisposable
     /// <summary>Gets the device's gate, for the fault seam of the backend's tests.</summary>
     internal VulkanCallGate Gate => _gate;
 
+    /// <summary>Gets the frame slots' descriptor pools; exists for tests, which observe which chain a frame group comes from.</summary>
+    internal FramePools FramePools => _framePools;
+
+    /// <summary>Gets the persistent descriptor pools; exists for tests, which check that frame groups never come from them.</summary>
+    internal PersistentPools PersistentPools => _persistentPools;
+
     /// <summary>Gets the tables a frame's ids resolve in: the device's own, not copies.</summary>
     internal RecorderContext Context => new(_objects, _textures.Table, _views.Table, _buffers.Table, _graphicsPipelines.Table, _computePipelines.Table, _bindGroups);
 
-    /// <summary>Creates a device over a core made on a chosen adapter: its allocator, pipeline cache and factories.</summary>
+    /// <summary>Creates a device over a core made on a chosen adapter: its allocator, pipeline cache, factories and frame slots.</summary>
     /// <param name="parts">The instance, the core, its gate, the adapter's report and the log category.</param>
-    /// <param name="request">The front end's request the core was made for; only null-checked until the device runs frames.</param>
+    /// <param name="request">The front end's request the core was made for; its frames in flight and timeout are used.</param>
     /// <param name="objects">The front end's handle table that descriptions' handles resolve in; it outlives the device.</param>
     /// <returns>
     /// The device, which then owns the core (and the instance when <see cref="Parts.OwnsInstance"/> is set); or the
-    /// first failure (the allocator's or the pipeline cache's, through the gate), after which everything this call made
-    /// is destroyed and the core and instance stay the caller's.
+    /// first failure (the allocator's, the pipeline cache's or the frame slots', through the gate), after which everything
+    /// this call made is destroyed and the core and instance stay the caller's.
     /// </returns>
     /// <exception cref="ArgumentNullException">A reference in <paramref name="parts"/>, <paramref name="request"/> or <paramref name="objects"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The request's frames in flight are outside 1 to 3 (a front-end bug).</exception>
     /// <exception cref="ObjectDisposedException">The core is disposed.</exception>
     /// <remarks>Allocates. Not used by <c>VulkanBackend</c> yet; its tests make devices through it.</remarks>
     internal static Result<VulkanDevice> Create(in Parts parts, BackendDeviceRequest request, BackendObjectTable objects)
@@ -120,8 +147,27 @@ internal sealed partial class VulkanDevice : IDisposable
             return cache.Error;
         }
 
-        return new VulkanDevice(parts, objects, allocator, cache.Value);
+        FramePools framePools = new(parts.Core, parts.Gate, request.FramesInFlight, request.Allocator, parts.Log);
+        Result<FrameSlots> slots = FrameSlots.Create(parts.Core, request.FramesInFlight, request.Allocator, parts.Gate, framePools);
+        if (slots.IsFailure)
+        {
+            framePools.Dispose();
+            cache.Value.Dispose();
+            allocator.Destroy();
+            return slots.Error;
+        }
+
+        return new VulkanDevice(parts, request, objects, allocator, cache.Value, framePools, slots.Value);
     }
+
+    /// <summary>
+    /// Converts <c>GpuTimeout</c> to the nanoseconds every wait takes, saturating at <see cref="long.MaxValue"/>: the
+    /// options have no upper bound, and <see cref="TimeSpan.MaxValue"/> in nanoseconds doesn't fit a <see langword="long"/>.
+    /// </summary>
+    /// <param name="timeout">The validated, positive timeout.</param>
+    /// <returns>The nanoseconds as BRUTAL's <c>nint</c> for <c>uint64_t</c> (section 13, rule 7); never negative.</returns>
+    internal static nint ToNanoseconds(TimeSpan timeout) =>
+        unchecked((nint)(timeout.Ticks > long.MaxValue / TimeSpan.NanosecondsPerTick ? long.MaxValue : timeout.Ticks * TimeSpan.NanosecondsPerTick));
 
     /// <summary>Reports what the device can do with textures of one format.</summary>
     /// <param name="format">A defined format other than <see cref="TextureFormat.Undefined"/>.</param>
@@ -130,12 +176,14 @@ internal sealed partial class VulkanDevice : IDisposable
     public FormatSupport GetFormatSupport(TextureFormat format) => _core.GetFormatSupport(format);
 
     /// <summary>
-    /// Destroys every object still alive, then the pipeline cache, the allocator, the core and, when owned, the instance;
-    /// once. After a timeout loss it destroys nothing and logs one <see cref="LogLevel.Error"/> line instead (section 5).
+    /// Waits, bounded, for the device to go idle, then destroys every object still alive, the frame slots and descriptor
+    /// pools, the pipeline cache, the allocator, the core and, when owned, the instance; once. After a timeout loss
+    /// (including one that wait meets) it destroys nothing native and logs one <see cref="LogLevel.Error"/> line instead
+    /// (section 5); the slots' and pools' unmanaged arrays are freed either way.
     /// </summary>
     /// <remarks>
-    /// The front end calls it once the device is idle. The objects go newest kind first: pipelines, layouts, shader
-    /// modules, samplers, views, then textures and buffers through the backend leak report, which logs each. May allocate.
+    /// The objects go newest kind first: bind groups (with their pools), pipelines, layouts, shader modules, samplers,
+    /// views, then textures and buffers through the backend leak report, which logs each. May allocate.
     /// </remarks>
     public void Dispose()
     {
@@ -145,12 +193,23 @@ internal sealed partial class VulkanDevice : IDisposable
         }
 
         _disposed = true;
+        if (!_gate.IsLost)
+        {
+            // A failure needs no handling here: a timeout marks the gate, checked next; a reported loss allows destroying.
+            _ = WaitIdle();
+        }
+
         if (_gate.LostTimedOut)
         {
             _log.Error($"device abandoned after a GPU timeout: native objects leaked");
+            _slots.Dispose();
+            _framePools.Dispose();
             return;
         }
 
+        _slots.Dispose();
+        _framePools.Dispose();
+        _persistentPools.Dispose();
         DestroyAll(_graphicsPipelines.Table, _graphicsPipelines.Destroy);
         DestroyAll(_computePipelines.Table, _computePipelines.Destroy);
         DestroyAll(_pipelineLayouts.Table, _pipelineLayouts.Destroy);
@@ -191,5 +250,6 @@ internal sealed partial class VulkanDevice : IDisposable
     /// <param name="Gate">The core's gate, which every component shares.</param>
     /// <param name="Adapter">The adapter as enumeration reported it.</param>
     /// <param name="Log">The backend's <c>Graphics.Vulkan</c> category; <c>default</c> for nowhere.</param>
-    internal readonly record struct Parts(VulkanInstance Instance, bool OwnsInstance, VulkanDeviceCore Core, VulkanCallGate Gate, GraphicsAdapterInfo Adapter, LogCategory Log);
+    /// <param name="Commands">The frame recorder's native seam, for tests that observe the recorded calls; <see langword="null"/> for the device's own.</param>
+    internal readonly record struct Parts(VulkanInstance Instance, bool OwnsInstance, VulkanDeviceCore Core, VulkanCallGate Gate, GraphicsAdapterInfo Adapter, LogCategory Log, FrameRecorder.INative? Commands = null);
 }

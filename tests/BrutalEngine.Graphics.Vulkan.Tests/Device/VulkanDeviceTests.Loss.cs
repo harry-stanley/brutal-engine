@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Descriptors;
 using BrutalEngine.Graphics.Vulkan.Instances;
 using BrutalEngine.Graphics.Vulkan.Resources;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
@@ -29,7 +31,13 @@ public sealed partial class VulkanDeviceTests
         nameof(VulkanDevice.CreatePipelineLayout),
         nameof(VulkanDevice.CreateGraphicsPipeline),
         nameof(VulkanDevice.CreateComputePipeline),
-        nameof(VulkanDevice.SetDebugName));
+        nameof(VulkanDevice.SetDebugName),
+        nameof(VulkanDevice.CreateBindGroup),
+        nameof(VulkanDevice.WaitForFrame),
+        nameof(VulkanDevice.IsFrameComplete),
+        nameof(VulkanDevice.BeginFrame),
+        nameof(VulkanDevice.Execute),
+        nameof(VulkanDevice.WaitIdle));
 
     [Theory]
     [MemberData(nameof(LostMembers))]
@@ -99,6 +107,152 @@ public sealed partial class VulkanDeviceTests
         GC.KeepAlive(logger);
     }
 
+    // Every kind's Destroy after a timed-out loss forgets the id and keeps the native object. The row then destroys each
+    // recorded handle itself: the layer checks a destroy's handle before the driver sees it, so an object the device had
+    // already destroyed (or a set it had freed) is a validation error, never a driver call on a dangling handle. Every
+    // check runs before anything can throw, so the abandoned device is always released (a device left alive crashes
+    // the driver's unload at the end of the run). On an instance of this row's own.
+    [Fact]
+    public void AfterTimeoutLoss_DestroyKeepsEveryKindsNativeObject()
+    {
+        ValidationLog sink = new();
+        (Logger logger, LogCategory category) = ValidationLog.Create(sink);
+        VulkanInstance instance = GpuDevices.CreateInstance(category, []);
+        List<string> destroyed = [];
+        foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(instance))
+        {
+            using TestDevice d = new(instance, adapter);
+            List<(BackendObjectKind Kind, ulong Id)> objects = CreateOneOfEach(d);
+            List<(BackendObjectKind Kind, VkObjectType Type, ulong Handle)> natives = [];
+            VkDescriptorPool pool = default;
+            foreach ((BackendObjectKind kind, ulong id) in objects)
+            {
+                Assert.True(d.Device.TryGetNative(kind, id, out VkObjectType type, out ulong handle), $"{d.Name}: {kind}");
+                natives.Add((kind, type, handle));
+                pool = kind == BackendObjectKind.BindGroup && d.Device.Context.BindGroups.TryGet(id, out PersistentPools.PooledSet set) ? set.Pool : pool;
+            }
+
+            d.Gate.MarkLost(timedOut: true);
+            foreach ((BackendObjectKind kind, ulong id) in objects)
+            {
+                d.Device.Destroy(kind, id);
+                if (d.Device.TryGetNative(kind, id, out _, out _))
+                {
+                    destroyed.Add($"{d.Name}: {kind} not forgotten");
+                }
+            }
+
+            d.Device.Dispose();
+            foreach ((BackendObjectKind kind, VkObjectType type, ulong handle) in natives.OrderBy(n => Array.IndexOf(_releaseOrder, n.Type)))
+            {
+                long errors = instance.ValidationErrors;
+                ReleaseNative(d.Core.Device, type, handle, pool);
+                if (instance.ValidationErrors != errors)
+                {
+                    destroyed.Add($"{d.Name}: {kind}");
+                }
+            }
+
+            d.Core.Dispose();
+        }
+
+        instance.Dispose();
+        GC.KeepAlive(logger);
+        Assert.True(destroyed.Count == 0, "destroyed after a timed-out loss: " + string.Join("; ", destroyed));
+    }
+
+    // Dispose waits for the device first: a submitted frame whose fence wait meets a timeout makes it abandon everything
+    // (one Error line) instead of destroying, so the row's own destroy of the buffer is valid. The wait that succeeds is
+    // every other row's Dispose.
+    [Fact]
+    public unsafe void Dispose_WaitMeetsTimeout_AbandonsWithoutDestroying()
+    {
+        ValidationLog sink = new();
+        (Logger logger, LogCategory category) = ValidationLog.Create(sink);
+        VulkanInstance instance = GpuDevices.CreateInstance(category, []);
+        List<string> problems = [];
+        foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(instance))
+        {
+            using TestDevice d = new(instance, adapter);
+            ulong buffer = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Vertex }, BackendMemory.DeviceLocal)).Id;
+            Assert.True(d.Device.TryGetNative(BackendObjectKind.Buffer, buffer, out _, out ulong handle));
+            Assert.True(d.Device.BeginFrame(0).IsSuccess && d.Device.Execute(Empty(0)).IsSuccess, d.Name);
+            VulkanFaultInjector faults = new();
+            faults.FailNth(VulkanCall.WaitForFences, 1, VkResult.Timeout);
+            d.Gate.Faults = faults;
+
+            d.Device.Dispose();
+
+            d.Gate.Faults = null;
+            problems.AddRange(StillArmed(faults, VulkanCall.WaitForFences) ? [$"{d.Name}: Dispose didn't wait for the frame"] : []);
+            problems.AddRange(d.Gate.LostTimedOut ? [] : [$"{d.Name}: no timeout loss"]);
+            problems.AddRange(d.Log.Entries.Any(e => e.Level == LogLevel.Error && e.Message == "device abandoned after a GPU timeout: native objects leaked") ? [] : [$"{d.Name}: no abandon line"]);
+            long errors = instance.ValidationErrors;
+            Device device = d.Core.Device;
+
+            // Sound: the device is alive (abandoned); the real frame is waited for before anything is released.
+            _ = device.PInvoke.vkDeviceWaitIdle.Invoke(device.Handle);
+            ReleaseNative(device, VkObjectType.Buffer, handle, default);
+            problems.AddRange(instance.ValidationErrors == errors ? [] : [$"{d.Name}: the buffer was destroyed"]);
+            d.Core.Dispose();
+        }
+
+        instance.Dispose();
+        GC.KeepAlive(logger);
+        Assert.True(problems.Count == 0, string.Join("; ", problems));
+    }
+
+    // Children before what they were made from: sets, pipelines, layouts, modules, samplers, views, images, buffers.
+    private static readonly VkObjectType[] _releaseOrder =
+    [
+        VkObjectType.DescriptorSet, VkObjectType.Pipeline, VkObjectType.PipelineLayout, VkObjectType.DescriptorSetLayout,
+        VkObjectType.ShaderModule, VkObjectType.Sampler, VkObjectType.ImageView, VkObjectType.Image, VkObjectType.Buffer,
+    ];
+
+    // Destroys one native object a timed-out device left behind (its memory goes with the abandoned allocator).
+    private static unsafe void ReleaseNative(Device device, VkObjectType type, ulong handle, VkDescriptorPool pool)
+    {
+        nint h = unchecked((nint)handle);
+        VkDevice dev = device.Handle;
+        ref VkDevice.FunctionTable api = ref device.PInvoke;
+
+        // Sound: the device is alive and every handle was made on it; the layer refuses a handle it no longer tracks
+        // before the driver sees it, and the set is a local.
+        switch (type)
+        {
+            case VkObjectType.DescriptorSet:
+                VkDescriptorSet set = new(h);
+                _ = api.vkFreeDescriptorSets.Invoke(dev, pool, 1, &set);
+                break;
+            case VkObjectType.Pipeline:
+                api.vkDestroyPipeline.Invoke(dev, new VkPipeline(h), null);
+                break;
+            case VkObjectType.PipelineLayout:
+                api.vkDestroyPipelineLayout.Invoke(dev, new VkPipelineLayout(h), null);
+                break;
+            case VkObjectType.DescriptorSetLayout:
+                api.vkDestroyDescriptorSetLayout.Invoke(dev, new VkDescriptorSetLayout(h), null);
+                break;
+            case VkObjectType.ShaderModule:
+                api.vkDestroyShaderModule.Invoke(dev, new VkShaderModule(h), null);
+                break;
+            case VkObjectType.Sampler:
+                api.vkDestroySampler.Invoke(dev, new VkSampler(h), null);
+                break;
+            case VkObjectType.ImageView:
+                api.vkDestroyImageView.Invoke(dev, new VkImageView(h), null);
+                break;
+            case VkObjectType.Image:
+                api.vkDestroyImage.Invoke(dev, new VkImage(h), null);
+                break;
+            case VkObjectType.Buffer:
+                api.vkDestroyBuffer.Invoke(dev, new VkBuffer(h), null);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(type), type, "Not a type the device creates.");
+        }
+    }
+
     // The objects every member's call needs, made before the loss and destroyed after it.
     private static Prepared Prepare(TestDevice d)
     {
@@ -106,6 +260,9 @@ public sealed partial class VulkanDeviceTests
         Layouts layouts = CreateBindingsLayout(d);
         Triangle triangle = CreateTriangle(d);
         ulong buffer = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Uniform }, BackendMemory.HostUpload)).Id;
+
+        // A completed frame in slot 0, so its fence has had a submit: a wait or poll there would reach the driver.
+        Assert.True(d.Device.BeginFrame(0).IsSuccess && d.Device.Execute(Empty(0)).IsSuccess && d.Device.WaitForFrame(0).IsSuccess, d.Name);
         return new Prepared(texture, d.Handles.Texture(texture), layouts, triangle, buffer);
     }
 
@@ -176,6 +333,20 @@ public sealed partial class VulkanDeviceTests
             case nameof(VulkanDevice.SetDebugName):
                 d.Device.SetDebugName(BackendObjectKind.Buffer, p.Buffer, "lost"u8);
                 return null;
+            case nameof(VulkanDevice.CreateBindGroup):
+                BindGroupEntry[] entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(d.Handles.Buffer(p.Buffer)))];
+                result = d.Device.CreateBindGroup(new BindGroupDescription { Layout = d.Handles.GroupLayout(p.Layouts.Set1), Entries = entries });
+                break;
+            case nameof(VulkanDevice.WaitForFrame):
+                return d.Device.WaitForFrame(0).Error;
+            case nameof(VulkanDevice.IsFrameComplete):
+                return d.Device.IsFrameComplete(0).Error;
+            case nameof(VulkanDevice.BeginFrame):
+                return d.Device.BeginFrame(0).Error;
+            case nameof(VulkanDevice.Execute):
+                return d.Device.Execute(Empty(0)).Error;
+            case nameof(VulkanDevice.WaitIdle):
+                return d.Device.WaitIdle().Error;
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, "No call for this member.");
         }
