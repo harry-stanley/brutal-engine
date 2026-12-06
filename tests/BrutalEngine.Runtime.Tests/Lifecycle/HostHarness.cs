@@ -44,6 +44,7 @@ internal sealed class HostHarness : IDisposable
             Application = "LifecycleTests",
             Headless = HeadlessMode.NoSurface,
             FrameLimit = 1,
+            Logging = new LoggingOptions { File = false }, // the fake platform deletes its folder at dispose, while a log file is open
             Backends = new HostBackends { CreatePlatform = CreatePlatform },
         };
         return configure is null ? options : configure(options);

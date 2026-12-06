@@ -34,7 +34,7 @@ namespace BrutalEngine.Runtime;
 /// writes one line naming the argument and the usage text to standard error and returns
 /// <see cref="HostExitCode.Usage"/> with a <see cref="HostRunResult.Failure"/> at <see cref="HostStep.Configure"/>
 /// (<see cref="ErrorKind.InvalidData"/>) before anything starts. <c>--log-level</c> sets the minimum level of the host's logger
-/// (<see cref="Core.Logging.LogLevel.Information"/> without it).
+/// over <see cref="LoggingOptions.MinimumLevel"/>.
 /// </para>
 /// <para>
 /// <b>Graphics.</b> Unless the run is <see cref="HeadlessMode.NoSurface"/>, the host creates the graphics backend (the
