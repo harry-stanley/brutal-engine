@@ -42,6 +42,8 @@ BrutalEngine.Runtime.EngineOptions.Headless.get -> BrutalEngine.Platform.Headles
 BrutalEngine.Runtime.EngineOptions.Headless.init -> void
 BrutalEngine.Runtime.EngineOptions.LeakCheck.get -> bool?
 BrutalEngine.Runtime.EngineOptions.LeakCheck.init -> void
+BrutalEngine.Runtime.EngineOptions.Logging.get -> BrutalEngine.Runtime.LoggingOptions!
+BrutalEngine.Runtime.EngineOptions.Logging.init -> void
 BrutalEngine.Runtime.EngineOptions.Loop.get -> BrutalEngine.Runtime.FrameLoopOptions!
 BrutalEngine.Runtime.EngineOptions.Loop.init -> void
 BrutalEngine.Runtime.EngineOptions.Organization.get -> string!
@@ -187,6 +189,22 @@ BrutalEngine.Runtime.IGame
 BrutalEngine.Runtime.IGame.ConfigureModules(BrutalEngine.Runtime.ModuleRegistry! modules) -> void
 BrutalEngine.Runtime.IGame.Initialize(BrutalEngine.Runtime.EngineContext! context) -> BrutalEngine.Core.Result
 BrutalEngine.Runtime.IGame.Shutdown(BrutalEngine.Runtime.EngineContext! context) -> void
+BrutalEngine.Runtime.LoggingOptions
+BrutalEngine.Runtime.LoggingOptions.<Clone>$() -> BrutalEngine.Runtime.LoggingOptions!
+BrutalEngine.Runtime.LoggingOptions.AdditionalSinks.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Core.Logging.ILogSink!>!
+BrutalEngine.Runtime.LoggingOptions.AdditionalSinks.init -> void
+BrutalEngine.Runtime.LoggingOptions.Console.get -> bool
+BrutalEngine.Runtime.LoggingOptions.Console.init -> void
+BrutalEngine.Runtime.LoggingOptions.Equals(BrutalEngine.Runtime.LoggingOptions? other) -> bool
+BrutalEngine.Runtime.LoggingOptions.File.get -> bool
+BrutalEngine.Runtime.LoggingOptions.File.init -> void
+BrutalEngine.Runtime.LoggingOptions.LoggingOptions() -> void
+BrutalEngine.Runtime.LoggingOptions.MemoryTailBytes.get -> int
+BrutalEngine.Runtime.LoggingOptions.MemoryTailBytes.init -> void
+BrutalEngine.Runtime.LoggingOptions.MemoryTailEntries.get -> int
+BrutalEngine.Runtime.LoggingOptions.MemoryTailEntries.init -> void
+BrutalEngine.Runtime.LoggingOptions.MinimumLevel.get -> BrutalEngine.Core.Logging.LogLevel
+BrutalEngine.Runtime.LoggingOptions.MinimumLevel.init -> void
 BrutalEngine.Runtime.ModuleFailurePolicy
 BrutalEngine.Runtime.ModuleFailurePolicy.Degradable = 1 -> BrutalEngine.Runtime.ModuleFailurePolicy
 BrutalEngine.Runtime.ModuleFailurePolicy.Fatal = 0 -> BrutalEngine.Runtime.ModuleFailurePolicy
@@ -252,6 +270,9 @@ override BrutalEngine.Runtime.HostFailure.ToString() -> string!
 override BrutalEngine.Runtime.HostRunResult.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.HostRunResult.GetHashCode() -> int
 override BrutalEngine.Runtime.HostRunResult.ToString() -> string!
+override BrutalEngine.Runtime.LoggingOptions.Equals(object? obj) -> bool
+override BrutalEngine.Runtime.LoggingOptions.GetHashCode() -> int
+override BrutalEngine.Runtime.LoggingOptions.ToString() -> string!
 override BrutalEngine.Runtime.ModuleInfo.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.ModuleInfo.GetHashCode() -> int
 override BrutalEngine.Runtime.ModuleInfo.ToString() -> string!
@@ -274,6 +295,8 @@ static BrutalEngine.Runtime.HostFailure.operator !=(BrutalEngine.Runtime.HostFai
 static BrutalEngine.Runtime.HostFailure.operator ==(BrutalEngine.Runtime.HostFailure left, BrutalEngine.Runtime.HostFailure right) -> bool
 static BrutalEngine.Runtime.HostRunResult.operator !=(BrutalEngine.Runtime.HostRunResult? left, BrutalEngine.Runtime.HostRunResult? right) -> bool
 static BrutalEngine.Runtime.HostRunResult.operator ==(BrutalEngine.Runtime.HostRunResult? left, BrutalEngine.Runtime.HostRunResult? right) -> bool
+static BrutalEngine.Runtime.LoggingOptions.operator !=(BrutalEngine.Runtime.LoggingOptions? left, BrutalEngine.Runtime.LoggingOptions? right) -> bool
+static BrutalEngine.Runtime.LoggingOptions.operator ==(BrutalEngine.Runtime.LoggingOptions? left, BrutalEngine.Runtime.LoggingOptions? right) -> bool
 static BrutalEngine.Runtime.ModuleInfo.operator !=(BrutalEngine.Runtime.ModuleInfo? left, BrutalEngine.Runtime.ModuleInfo? right) -> bool
 static BrutalEngine.Runtime.ModuleInfo.operator ==(BrutalEngine.Runtime.ModuleInfo? left, BrutalEngine.Runtime.ModuleInfo? right) -> bool
 static BrutalEngine.Runtime.ModuleStatus.operator !=(BrutalEngine.Runtime.ModuleStatus left, BrutalEngine.Runtime.ModuleStatus right) -> bool

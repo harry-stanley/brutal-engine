@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
 using BrutalEngine.World;
@@ -41,6 +42,15 @@ public sealed class EngineOptionsTests
         Assert.Equal(2, options.Graphics.FramesInFlight);
         Assert.Null(options.Graphics.VulkanLoaderPath);
 
+        Assert.NotNull(options.Logging);
+        Assert.Equal(LogLevel.Information, options.Logging.MinimumLevel);
+        Assert.True(options.Logging.Console);
+        Assert.True(options.Logging.File);
+        Assert.Equal(1000, options.Logging.MemoryTailEntries);
+        Assert.Equal(256 * 1024, options.Logging.MemoryTailBytes);
+        Assert.NotNull(options.Logging.AdditionalSinks);
+        Assert.Empty(options.Logging.AdditionalSinks);
+
         Assert.NotNull(options.Backends);
         Assert.Null(options.Backends.CreatePlatform);
         Assert.Null(options.Backends.Graphics);
@@ -56,6 +66,7 @@ public sealed class EngineOptionsTests
         Assert.Equal(first, second);
         Assert.NotSame(first.Graphics, second.Graphics);
         Assert.NotSame(first.Backends, second.Backends);
+        Assert.NotSame(first.Logging, second.Logging);
     }
 
     [Fact]
@@ -78,7 +89,7 @@ public sealed class EngineOptionsTests
     [Fact]
     public void Properties_AreTheNotesWithoutLaterOnes()
     {
-        // Splash, Logging, CrashReports and DebugOverlay arrive with the issues that add their types.
+        // Splash, CrashReports and DebugOverlay arrive with the issues that add their types.
         string[] names =
         [
             .. typeof(EngineOptions)
@@ -90,7 +101,7 @@ public sealed class EngineOptionsTests
         Assert.Equal(
             [
                 "Allocator", "Application", "ApplicationVersion", "Backends", "CommandLine", "ContentDirectory",
-                "FrameLimit", "Graphics", "Headless", "LeakCheck", "Loop", "Organization", "UserDataDirectory", "Window",
+                "FrameLimit", "Graphics", "Headless", "LeakCheck", "Logging", "Loop", "Organization", "UserDataDirectory", "Window",
                 "World",
             ],
             names);
