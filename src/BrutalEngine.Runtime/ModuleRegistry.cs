@@ -30,6 +30,11 @@ namespace BrutalEngine.Runtime;
 /// error in <see cref="Statuses"/>: only the failure the host gets from starting the modules names it.
 /// </para>
 /// <para>
+/// <b>Frame hooks.</b> When the modules start, the registry lists the started modules that implement
+/// <see cref="IFrameModule"/>, in start order, in an array; the frame loop calls their hooks from it, so calling the hooks
+/// allocates nothing. A degraded module, one that never started, and every module once the modules stop, gets no hook.
+/// </para>
+/// <para>
 /// The registry doesn't own its modules: it never disposes them. Adding and starting allocate.
 /// </para>
 /// </remarks>
@@ -40,6 +45,11 @@ public sealed class ModuleRegistry
 
     private readonly ThreadAffinity _mainThread;
     private readonly ModuleRunner _runner = new();
+
+    // Each added module that implements IFrameModule, by name (names are unique); and the started ones, in start order:
+    // the hooks' list, built when the modules start and emptied when they stop.
+    private readonly Dictionary<string, IFrameModule> _frameCandidates = new(StringComparer.Ordinal);
+    private IFrameModule[] _frameModules = [];
     private bool _configuring;
 
     /// <summary>Creates an empty registry, closed for configuration.</summary>
@@ -93,6 +103,10 @@ public sealed class ModuleRegistry
         }
 
         _runner.Add(module, info);
+        if (module is IFrameModule frameModule)
+        {
+            _frameCandidates.Add(info.Name, frameModule);
+        }
     }
 
     /// <summary>Returns the first started module, in start order, that is a <typeparamref name="T"/>.</summary>
@@ -150,7 +164,9 @@ public sealed class ModuleRegistry
         _mainThread.ThrowIfNotCurrentThread("ModuleRegistry.Start");
         ArgumentNullException.ThrowIfNull(context);
         _configuring = false;
-        return _runner.Start(context, context.Logger.CreateCategory(LogCategoryName));
+        Result started = _runner.Start(context, context.Logger.CreateCategory(LogCategoryName));
+        _frameModules = StartedFrameModules();
+        return started;
     }
 
     /// <summary>Stops the started modules in reverse start order; does nothing when none is started.</summary>
@@ -161,6 +177,47 @@ public sealed class ModuleRegistry
     {
         _mainThread.ThrowIfNotCurrentThread("ModuleRegistry.Stop");
         ArgumentNullException.ThrowIfNull(context);
+        _frameModules = [];
         _runner.Stop(context, context.Logger.CreateCategory(LogCategoryName));
+    }
+
+    /// <summary>Calls <see cref="IFrameModule.BeginFrame"/> on every started frame module, in start order.</summary>
+    /// <param name="frame">The frame.</param>
+    /// <remarks>
+    /// For the host's frame loop, on the main thread; no thread check, as it runs in every frame. Allocates nothing; an
+    /// exception from a hook propagates, and the modules after it aren't called.
+    /// </remarks>
+    internal void BeginFrame(in FrameContext frame)
+    {
+        foreach (IFrameModule module in _frameModules)
+        {
+            module.BeginFrame(in frame);
+        }
+    }
+
+    /// <summary>Calls <see cref="IFrameModule.EndFrame"/> on every started frame module, in start order.</summary>
+    /// <param name="frame">The frame.</param>
+    /// <remarks>As for <see cref="BeginFrame"/>.</remarks>
+    internal void EndFrame(in FrameContext frame)
+    {
+        foreach (IFrameModule module in _frameModules)
+        {
+            module.EndFrame(in frame);
+        }
+    }
+
+    // The started modules that implement IFrameModule, in start order (the statuses' order once started).
+    private IFrameModule[] StartedFrameModules()
+    {
+        List<IFrameModule> started = [];
+        foreach (ModuleStatus status in _runner.Statuses())
+        {
+            if (status.State == ModuleState.Started && _frameCandidates.TryGetValue(status.Name, out IFrameModule? module))
+            {
+                started.Add(module);
+            }
+        }
+
+        return [.. started];
     }
 }
