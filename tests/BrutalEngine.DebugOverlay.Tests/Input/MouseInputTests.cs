@@ -12,10 +12,12 @@ public sealed class MouseInputTests
         { 1f, 1f }, { 1f, 2f }, { 1.5f, 1f }, { 1.5f, 2f }, { 2f, 1f }, { 2f, 2f },
     };
 
-    // ImGui's numbering (imgui.h, ImGuiMouseButton): left 0, right 1, middle 2, then the two extra buttons.
-    public static TheoryData<MouseButton, int> ButtonNumbers => new()
+    // ImGui's numbering (imgui.h, ImGuiMouseButton): left 0, right 1, middle 2, then the two extra buttons; each at pixel
+    // density 1 and 2, since the button's position is converted like the motion's.
+    public static TheoryData<MouseButton, int, float> ButtonNumbers => new()
     {
-        { MouseButton.Left, 0 }, { MouseButton.Right, 1 }, { MouseButton.Middle, 2 }, { MouseButton.X1, 3 }, { MouseButton.X2, 4 },
+        { MouseButton.Left, 0, 1f }, { MouseButton.Right, 1, 1f }, { MouseButton.Middle, 2, 1f }, { MouseButton.X1, 3, 1f }, { MouseButton.X2, 4, 1f },
+        { MouseButton.Left, 0, 2f }, { MouseButton.Right, 1, 2f }, { MouseButton.Middle, 2, 2f }, { MouseButton.X1, 3, 2f }, { MouseButton.X2, 4, 2f },
     };
 
     [Theory]
@@ -35,9 +37,9 @@ public sealed class MouseInputTests
 
     [Theory]
     [MemberData(nameof(ButtonNumbers))]
-    public void MouseButton_ReachesImGuiByNumber(MouseButton button, int number)
+    public void MouseButton_ReachesImGuiByNumber(MouseButton button, int number, float density)
     {
-        using var fixture = new OverlayFixture();
+        using var fixture = new OverlayFixture(pixelDensity: density);
         using Overlay overlay = fixture.Create();
         fixture.FakeWindow.ChangeDisplayScale(2f);
         WindowId id = fixture.FakeWindow.Id;
@@ -48,12 +50,12 @@ public sealed class MouseInputTests
         // NewFrame is the button event's only when it was sent before the button.
         fixture.Platform.Enqueue(TestEvents.Button(id, button, true, 300, 120));
         fixture.Frame(overlay);
-        Assert.Equal((150f, 60f), MousePos(overlay));
+        Assert.Equal((150f * density, 60f * density), MousePos(overlay));
         Assert.Equal(Enumerable.Range(0, 5).Select(n => n == number), MouseDown(overlay));
 
         fixture.Platform.Enqueue(TestEvents.Button(id, button, false, 302, 124));
         fixture.Frame(overlay);
-        Assert.Equal((151f, 62f), MousePos(overlay));
+        Assert.Equal((151f * density, 62f * density), MousePos(overlay));
         Assert.Equal(new bool[5], MouseDown(overlay));
     }
 
