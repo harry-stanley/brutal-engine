@@ -52,6 +52,91 @@ public sealed unsafe class ImGuiScopeTests
     }
 
     [Fact]
+    public void EveryNativeCall_HoldsTheProcessWideLock()
+    {
+        using var fixture = new OverlayFixture();
+        Assert.False(ImGuiSerialisation.Lock.IsHeldByCurrentThread);
+        Overlay overlay = fixture.Create();
+        using (overlay.EnterScope())
+        {
+            using (overlay.EnterScope())
+            {
+                ImGuiProbe.RawFrame("Held"u8);
+            }
+        }
+
+        overlay.Dispose();
+
+        Assert.Equal(fixture.Native.Calls.Count, fixture.Native.LockHeld.Count);
+        Assert.Equal(15, fixture.Native.Calls.Count);
+        Assert.All(fixture.Native.LockHeld, Assert.True);
+    }
+
+    [Fact]
+    public void EnterScope_SetOwnContextThrows_LeavesTheLock()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        fixture.Native.FailSetOwnContext = new InvalidOperationException("injected");
+        try
+        {
+            InvalidOperationException e = Assert.Throws<InvalidOperationException>(() => overlay.EnterScope().Dispose());
+
+            Assert.Equal("injected", e.Message);
+            Assert.False(ImGuiSerialisation.Lock.IsHeldByCurrentThread);
+            using (overlay.EnterScope())
+            {
+                Assert.Equal(overlay.Context, ImGuiProbe.Current);
+            }
+
+            Assert.False(ImGuiSerialisation.Lock.IsHeldByCurrentThread);
+        }
+        finally
+        {
+            ReleaseLeakedLock();
+        }
+    }
+
+    [Fact]
+    public void ScopeDispose_RestoreThrows_LeavesTheLock()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        try
+        {
+            ImGuiScope outer = overlay.EnterScope();
+            ImGuiScope inner = overlay.EnterScope();
+
+            // The inner scope restores the outer scope's context, the overlay's own, so this fails the inner restore.
+            fixture.Native.FailSetOwnContext = new InvalidOperationException("injected");
+            InvalidOperationException? thrown = null;
+            try
+            {
+                inner.Dispose();
+            }
+            catch (InvalidOperationException e)
+            {
+                thrown = e;
+            }
+
+            Assert.Equal("injected", thrown?.Message);
+            Assert.True(ImGuiSerialisation.Lock.IsHeldByCurrentThread, "The outer scope's hold was released too.");
+            outer.Dispose();
+            Assert.False(ImGuiSerialisation.Lock.IsHeldByCurrentThread);
+            using (overlay.EnterScope())
+            {
+                Assert.Equal(overlay.Context, ImGuiProbe.Current);
+            }
+
+            Assert.False(ImGuiSerialisation.Lock.IsHeldByCurrentThread);
+        }
+        finally
+        {
+            ReleaseLeakedLock();
+        }
+    }
+
+    [Fact]
     public void Scope_ReenteredOnSameThread_DoesNotDeadlock()
     {
         using var fixture = new OverlayFixture();
@@ -109,6 +194,18 @@ public sealed unsafe class ImGuiScopeTests
         Assert.True(first.Join(OwnerThread.Timeout), "The first overlay's thread didn't finish in time.");
         Assert.True(second.Join(OwnerThread.Timeout), "The second overlay's thread didn't finish in time.");
         Assert.Empty(failures);
+    }
+
+    /// <summary>
+    /// Leaves every hold this thread still has on the lock, so a leak a broken scope caused fails only its own row instead
+    /// of blocking every other test's overlays.
+    /// </summary>
+    private static void ReleaseLeakedLock()
+    {
+        while (ImGuiSerialisation.Lock.IsHeldByCurrentThread)
+        {
+            ImGuiSerialisation.Lock.Exit();
+        }
     }
 
     private static void Drive(byte[] name, string other, Barrier barrier, ConcurrentQueue<Exception> failures)

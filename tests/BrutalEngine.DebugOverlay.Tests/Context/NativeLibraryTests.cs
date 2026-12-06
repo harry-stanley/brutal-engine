@@ -41,7 +41,7 @@ public sealed class NativeLibraryTests
 
         Assert.True(result.IsFailure);
         Assert.Equal(ErrorKind.Unsupported, result.Error.Kind);
-        Assert.Contains("version and data layout", result.Error.Message, StringComparison.Ordinal);
+        Assert.Contains($"version and data layout (ImGui {Constants.IMGUI_VERSION})", result.Error.Message, StringComparison.Ordinal);
         Assert.Empty(fixture.Native.Created);
         Assert.Equal(sentinel.Context, ImGuiProbe.Current);
     }
@@ -69,6 +69,37 @@ public sealed class NativeLibraryTests
         using var fixture = new OverlayFixture();
         using var sentinel = new SentinelContext();
         fixture.Native.FailSetOwnContext = new InvalidOperationException("injected");
+
+        InvalidOperationException e = Assert.Throws<InvalidOperationException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+
+        Assert.Equal("injected", e.Message);
+        Assert.Single(fixture.Native.Created);
+        Assert.Equal(fixture.Native.Created, fixture.Native.Destroyed);
+        Assert.Equal(sentinel.Context, ImGuiProbe.Current);
+    }
+
+    [Fact]
+    public void Create_LoadFailureWithOwnContextCurrent_RestoresPreviousContext()
+    {
+        using var fixture = new OverlayFixture();
+        using var sentinel = new SentinelContext();
+        fixture.Native.FailAfterSetOwnContext = new EntryPointNotFoundException("injected");
+
+        Result<Overlay> result = Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator);
+
+        Assert.Equal(ErrorKind.Unavailable, result.Error.Kind);
+        Assert.Contains(UnavailableText, result.Error.Message, StringComparison.Ordinal);
+        Assert.Single(fixture.Native.Created);
+        Assert.Equal(fixture.Native.Created, fixture.Native.Destroyed);
+        Assert.Equal(sentinel.Context, ImGuiProbe.Current);
+    }
+
+    [Fact]
+    public void Create_UnexpectedFailureWithOwnContextCurrent_RestoresPreviousContextAndThrows()
+    {
+        using var fixture = new OverlayFixture();
+        using var sentinel = new SentinelContext();
+        fixture.Native.FailAfterSetOwnContext = new InvalidOperationException("injected");
 
         InvalidOperationException e = Assert.Throws<InvalidOperationException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
 

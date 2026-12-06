@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -160,7 +161,8 @@ public sealed class Overlay : IDisposable
             {
                 return new EngineError(
                     ErrorKind.Unsupported,
-                    "Overlay.Create: the ImGui native library doesn't match the binding's version and data layout (ImGui 1.92.2).");
+                    "Overlay.Create: the ImGui native library doesn't match the binding's version and data layout "
+                    + $"(ImGui {Encoding.UTF8.GetString(ImGuiNative.Version)}).");
             }
 
             context = native.CreateContext();
