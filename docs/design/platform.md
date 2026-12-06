@@ -44,7 +44,7 @@ public interface IPlatform : IDisposable
 - **One per process.** SDL's video subsystem and hints are process-wide, so a second live `SdlPlatform` is misuse (`InvalidOperationException`). The backend counts live instances in a `static int`, which the static-state rule allows (primitive).
 - **Thread-safety:** main thread only, except `BackendName`, `VideoDriver`, `Headless`, `Clock` and `BaseDirectory` (immutable, any thread).
 - **Allocation:** in steady state, `PumpEvents`, `Events`, `WaitForEvents`, `Displays` and every `IWindow` getter allocate nothing (a pumped display event rebuilds `Displays`, which allocates). `CreateWindow`, clipboard, cursor creation (first use of each shape), display changes, message boxes, `GetFullscreenModes`, `IWindow.SetExclusiveFullscreen` (the SDL backend re-reads the display's mode list) and failures (the error message) allocate.
-- **Dispose** destroys any window the host forgot (logging a warning for each), then quits SDL. A second `Dispose` does nothing; every other member then throws `ObjectDisposedException`.
+- **Dispose** destroys any window the host forgot (logging a warning for each), then stops SDL's video subsystem, and SDL itself only when no other SDL subsystem is running ([section 10](#10-native-status-checks-and-the-brutal-log-bridge)). A second `Dispose` does nothing; every other member then throws `ObjectDisposedException`.
 
 ### Windows: an object, not a handle
 

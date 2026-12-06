@@ -260,7 +260,8 @@ public sealed class SdlPlatform : IPlatform
 
     /// <summary>
     /// Destroys every window the host didn't dispose, logging a warning naming each one's title, then frees the cursors
-    /// and stops SDL (<c>SDL_Quit</c>), in that order, and marks the platform disposed. Later calls do nothing. A
+    /// and stops SDL's video subsystem, in that order, and marks the platform disposed; SDL itself (<c>SDL_Quit</c>) is
+    /// stopped only when no other SDL subsystem is running. Later calls do nothing. A
     /// platform created with <see cref="PlatformOptions.Logger"/> also stops forwarding BRUTAL's log messages to it and
     /// disables BRUTAL's logging; one created without leaves BRUTAL's logging as it is.
     /// </summary>
@@ -290,8 +291,8 @@ public sealed class SdlPlatform : IPlatform
 
     /// <summary>
     /// <see cref="Create(PlatformOptions, SdlPlatformOptions?)"/> with display-list and mode-list sources, a test seam.
-    /// A failure or an exception after SDL video started (a source's included) stops SDL again, so no platform is left
-    /// live.
+    /// A failure or an exception after SDL video started (a source's included) stops SDL video again, so no platform is
+    /// left live.
     /// </summary>
     /// <param name="options">The backend-neutral options.</param>
     /// <param name="sdlOptions">The SDL-specific options, or <see langword="null"/>.</param>

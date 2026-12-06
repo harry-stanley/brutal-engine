@@ -78,6 +78,10 @@ internal sealed class SdlVideoSession : IDisposable
     /// <exception cref="ObjectDisposedException">
     /// <see cref="PlatformOptions.Logger"/> is disposed. No session is left live.
     /// </exception>
+    /// <exception cref="Exception">
+    /// Whatever the logger's <see cref="LoggerOptions.TimeProvider"/> throws while the start or its undo writes a log
+    /// line, propagated after SDL video is stopped as for a failed start; no session is left live.
+    /// </exception>
     public static Result<SdlVideoSession> Start(PlatformOptions options, SdlPlatformOptions? sdlOptions)
     {
         OptionsValidator.Validate(options, sdlOptions);
@@ -97,9 +101,16 @@ internal sealed class SdlVideoSession : IDisposable
         catch
         {
             // Undoes the steps done before whichever one threw, so a failed start leaves SDL video stopped by
-            // construction.
-            Stop(steps, log);
-            _ = Interlocked.Exchange(ref _liveSessions, 0);
+            // construction. The session ends even when the undo's log line throws.
+            try
+            {
+                Stop(steps, log);
+            }
+            finally
+            {
+                _ = Interlocked.Exchange(ref _liveSessions, 0);
+            }
+
             throw;
         }
 
@@ -136,7 +147,9 @@ internal sealed class SdlVideoSession : IDisposable
     /// Stops SDL's video subsystem (<c>SDL_QuitSubSystem</c>), resets the hints the session set (<c>SDL_ResetHint</c>),
     /// then stops SDL (<c>SDL_Quit</c>) only when no other SDL subsystem is running, and ends the session; once, later
     /// calls do nothing. A hint SDL doesn't have to reset (the environment variable of the same name refused it) is
-    /// logged at <see cref="LogLevel.Debug"/>.
+    /// logged at <see cref="LogLevel.Debug"/>, after every SDL call. Whatever the logger's
+    /// <see cref="LoggerOptions.TimeProvider"/> throws for that line propagates, after SDL video is stopped and the
+    /// session ended, so another session can start.
     /// </summary>
     public void Dispose()
     {
@@ -145,13 +158,20 @@ internal sealed class SdlVideoSession : IDisposable
             return;
         }
 
-        Stop(_steps, _log);
-        _ = Interlocked.Exchange(ref _liveSessions, 0);
+        try
+        {
+            Stop(_steps, _log);
+        }
+        finally
+        {
+            _ = Interlocked.Exchange(ref _liveSessions, 0);
+        }
     }
 
     // Releases the video subsystem reference SDL_Init took and resets the hints the start set, then stops SDL only when
     // no subsystem is left: SDL_Quit stops every subsystem, another module's included. Teardown returns nothing to
-    // check (section 10).
+    // check (section 10). Every SDL call comes before the log lines, so a log call that throws (the logger's
+    // TimeProvider) can't skip one.
     private static void Stop(StartSteps steps, LogCategory log)
     {
         if ((steps & StartSteps.Video) != 0)
@@ -159,30 +179,28 @@ internal sealed class SdlVideoSession : IDisposable
             Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Video);
         }
 
-        if ((steps & StartSteps.VideoDriverHint) != 0)
-        {
-            ResetHint(VideoDriverVariable, log);
-        }
-
-        if ((steps & StartSteps.VulkanLibraryHint) != 0)
-        {
-            ResetHint(Sdl.Constants.HintVulkanLibrary, log);
-        }
-
+        // SDL_ResetHint returns false when SDL has no such hint: the environment variable of the same name refused it
+        // when it was set.
+        bool videoDriverHintMissing = (steps & StartSteps.VideoDriverHint) != 0 && Sdl.PInvoke.ResetHint(VideoDriverVariable) == 0;
+        bool vulkanLibraryHintMissing = (steps & StartSteps.VulkanLibraryHint) != 0 && Sdl.PInvoke.ResetHint(Sdl.Constants.HintVulkanLibrary) == 0;
         if (Sdl.PInvoke.WasInit(0) == 0)
         {
             Sdl.PInvoke.Quit();
         }
-    }
 
-    // False when SDL has no such hint: the environment variable of the same name refused it when it was set.
-    private static void ResetHint(string name, LogCategory log)
-    {
-        if (Sdl.PInvoke.ResetHint(name) == 0)
+        if (videoDriverHintMissing)
         {
-            log.Debug($"SDL had no hint {name} to reset: the {name} environment variable overrides it.");
+            LogNoHintToReset(VideoDriverVariable, log);
+        }
+
+        if (vulkanLibraryHintMissing)
+        {
+            LogNoHintToReset(Sdl.Constants.HintVulkanLibrary, log);
         }
     }
+
+    private static void LogNoHintToReset(string name, LogCategory log) =>
+        log.Debug($"SDL had no hint {name} to reset: the {name} environment variable overrides it.");
 
     private static Result<SdlVideoSession> StartVideo(
         PlatformOptions options,
@@ -212,7 +230,8 @@ internal sealed class SdlVideoSession : IDisposable
         log = options.Logger?.CreateCategory("Platform") ?? default;
         if (requestedDriver is not null)
         {
-            // Recorded before the call, so a stop resets it even when the log call after a refusal throws.
+            // Recorded before the call: a hint set but not recorded would never be reset, while resetting one SDL refused
+            // only logs.
             steps |= StartSteps.VideoDriverHint;
             SetHint(VideoDriverVariable, requestedDriver, log);
         }

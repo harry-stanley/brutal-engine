@@ -260,6 +260,83 @@ public sealed class SdlVideoSessionTests
     }
 
     [Fact]
+    public void Dispose_LoggerTimeProviderThrows_StopsSdlAndEndsTheSession()
+    {
+        InvalidOperationException clockFailure = new("clock failure");
+        using Logger logger = new(new LoggerOptions { Sinks = [new MemoryLogSink(16, 4096)], MinimumLevel = LogLevel.Debug, TimeProvider = new ThrowingClock(2, clockFailure) });
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, "from-environment");
+
+        // A hint the session never touches: only SDL_Quit clears it, so its absence afterwards shows SDL fully stopped.
+        Assert.NotEqual(0, Sdl.PInvoke.SetHint(UnrelatedHint, "1"));
+        SdlVideoSession session = SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), new() { VulkanLibraryPath = Path.GetTempPath() }).Value;
+
+        // The refused Vulkan hint was logged at start (timestamp 1); the Debug line for the reset SDL refuses is the
+        // second entry, whose timestamp throws.
+        Assert.Same(clockFailure, Assert.Throws<InvalidOperationException>(session.Dispose));
+
+        Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+        Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(0));
+        Assert.Null(Sdl.PInvoke.GetHint(UnrelatedHint));
+    }
+
+    [Fact]
+    public void Dispose_LoggerTimeProviderThrows_LaterStartSucceeds()
+    {
+        InvalidOperationException clockFailure = new("clock failure");
+        using Logger logger = new(new LoggerOptions { Sinks = [new MemoryLogSink(16, 4096)], MinimumLevel = LogLevel.Debug, TimeProvider = new ThrowingClock(2, clockFailure) });
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, "from-environment");
+        SdlVideoSession first = SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), new() { VulkanLibraryPath = Path.GetTempPath() }).Value;
+        Assert.Same(clockFailure, Assert.Throws<InvalidOperationException>(first.Dispose));
+
+        using SdlVideoSession second = SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value;
+
+        Assert.Equal(HeadlessMode.NoSurface, second.Headless);
+        Assert.Equal(SdlInitFlags.Video, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+
+        // A Dispose that threw is still done: calling it again stops nothing, so the second session keeps its video
+        // reference.
+        first.Dispose();
+        Assert.Equal(SdlInitFlags.Video, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+    }
+
+    [Fact]
+    public void Start_StopAfterRefusedHeadlessThrows_LeavesNoSessionLive()
+    {
+        InvalidOperationException clockFailure = new("clock failure");
+        using Logger logger = new(new LoggerOptions { Sinks = [new MemoryLogSink(16, 4096)], MinimumLevel = LogLevel.Debug, TimeProvider = new ThrowingClock(2, clockFailure) });
+
+        // The environment forces 'dummy', so SDL refuses the 'offscreen' hint (logged at start, timestamp 1) and the
+        // offscreen request is refused after SDL_Init; the stop's Debug line for the hint SDL has no need to reset throws.
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, "dummy");
+
+        // A hint the session never touches: only SDL_Quit clears it, so its absence afterwards shows SDL fully stopped
+        // even though the driver hint's Debug line threw.
+        Assert.NotEqual(0, Sdl.PInvoke.SetHint(UnrelatedHint, "1"));
+        Result<SdlVideoSession> started = default;
+        try
+        {
+            Assert.Same(clockFailure, Assert.Throws<InvalidOperationException>(() => started = SdlVideoSession.Start(Options(HeadlessMode.Offscreen, logger), null)));
+        }
+        finally
+        {
+            // A regression that returns a session instead of throwing must not leave SDL started for later tests.
+            if (started.TryGetValue(out SdlVideoSession? leaked))
+            {
+                leaked.Dispose();
+            }
+        }
+
+        Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+        Assert.Null(Sdl.PInvoke.GetHint(UnrelatedHint));
+
+        using SdlVideoSession session = SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value;
+
+        Assert.Equal(HeadlessMode.NoSurface, session.Headless);
+    }
+
+    [Fact]
     public void FailedStart_WithAudioRunning_LeavesAudioRunning()
     {
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, "dummy");
@@ -416,6 +493,18 @@ public sealed class SdlVideoSessionTests
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// A clock whose <see cref="GetUtcNow"/> throws a given exception from its N-th call on (1-based), so the log lines
+    /// before it pass. The logger reads the time once per entry it dispatches.
+    /// </summary>
+    private sealed class ThrowingClock(int throwFromCall, Exception exception) : TimeProvider
+    {
+        private int _calls;
+
+        public override DateTimeOffset GetUtcNow() =>
+            Interlocked.Increment(ref _calls) >= throwFromCall ? throw exception : DateTimeOffset.UnixEpoch;
     }
 
     /// <summary>
