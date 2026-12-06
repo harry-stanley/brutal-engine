@@ -19,6 +19,10 @@ internal static class TestEvents
     public static PlatformEvent Wheel(WindowId window, float x, float y) =>
         PlatformEvent.CreateMouseWheel(Header(PlatformEventKind.MouseWheel, window), new MouseWheelData(x, y, 1, 1));
 
+    /// <summary>A key event: <see cref="PlatformEventKind.KeyDown"/> when <paramref name="down"/>, otherwise up.</summary>
+    public static PlatformEvent Key(WindowId window, bool down, Scancode scancode, Keycode keycode, KeyModifiers modifiers = KeyModifiers.None, bool repeat = false) =>
+        PlatformEvent.CreateKey(Header(down ? PlatformEventKind.KeyDown : PlatformEventKind.KeyUp, window), new KeyEventData(scancode, keycode, modifiers, repeat));
+
     /// <summary>An event without a payload, such as focus or leave.</summary>
     public static PlatformEvent Plain(WindowId window, PlatformEventKind kind) => PlatformEvent.Create(Header(kind, window));
 

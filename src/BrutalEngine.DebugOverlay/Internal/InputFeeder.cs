@@ -7,7 +7,7 @@ namespace BrutalEngine.DebugOverlay.Internal;
 
 /// <summary>
 /// Turns a frame's platform events into ImGui input events, as docs/design/debug-overlay.md section 2 ("Events") says:
-/// mouse motion, buttons, wheel and leave, focus, and text. Every other kind is ignored.
+/// mouse motion, buttons, wheel and leave, focus, keys with their modifiers, and text. Every other kind is ignored.
 /// </summary>
 /// <remarks>
 /// Call inside the overlay's serialised scope, with its context current. Reads the batch in place.
@@ -50,13 +50,33 @@ internal static class InputFeeder
                 case PlatformEventKind.WindowFocusGained or PlatformEventKind.WindowFocusLost:
                     io.AddFocusEvent(e.Kind == PlatformEventKind.WindowFocusGained);
                     break;
+                case PlatformEventKind.KeyDown or PlatformEventKind.KeyUp:
+                    FeedKey(io, e.Key, e.Kind == PlatformEventKind.KeyDown);
+                    break;
                 case PlatformEventKind.TextInput:
                     FeedText(io, batch.GetText(e));
                     break;
                 default:
-                    // TODO(#402): keys and modifiers. Window and display changes are read from the window's snapshots.
+                    // Window and display changes are read from the window's snapshots.
                     break;
             }
+        }
+    }
+
+    /// <summary>
+    /// ImGui's four modifier keys from the event's modifiers, either side counting, then the key from
+    /// <see cref="KeyMap"/>; a key the table doesn't map is skipped after the modifiers. Repeats are passed on.
+    /// </summary>
+    private static void FeedKey(ImGuiIOPtr io, KeyEventData key, bool down)
+    {
+        io.AddKeyEvent(ImGuiKey.Mod_Ctrl, (key.Modifiers & KeyModifiers.Control) != 0);
+        io.AddKeyEvent(ImGuiKey.Mod_Shift, (key.Modifiers & KeyModifiers.Shift) != 0);
+        io.AddKeyEvent(ImGuiKey.Mod_Alt, (key.Modifiers & KeyModifiers.Alt) != 0);
+        io.AddKeyEvent(ImGuiKey.Mod_Super, (key.Modifiers & KeyModifiers.Gui) != 0);
+        var mapped = KeyMap.ToImGuiKey(key.Scancode, key.Keycode);
+        if (mapped != ImGuiKey.None)
+        {
+            io.AddKeyEvent(mapped, down);
         }
     }
 

@@ -2,6 +2,7 @@ using System;
 using Brutal.ImGuiApi;
 using Brutal.Numerics;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.DebugOverlay.Internal;
 using BrutalEngine.Platform;
 
@@ -14,10 +15,30 @@ public sealed partial class Overlay
 
     // True between a NewFrame and the EndFrame that closes it.
     private bool _frameOpen;
+    private OverlayCapture _capture;
+
+    /// <summary>Gets which of the last <see cref="BeginFrame(in OverlayInput)"/> batch's input ImGui wants for itself.</summary>
+    /// <value>
+    /// ImGui's three capture flags read after the frame's <c>NewFrame</c>, valid until the next
+    /// <see cref="BeginFrame(in OverlayInput)"/>; <see cref="OverlayCapture.None"/> before the first one and after a
+    /// frame for a minimised window.
+    /// </value>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
+    /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
+    /// <remarks>The thread check runs first, then the disposal check.</remarks>
+    public OverlayCapture Capture
+    {
+        get
+        {
+            _owner.ThrowIfNotCurrentThread(nameof(Overlay) + "." + nameof(Capture));
+            ObjectDisposedException.ThrowIf(_context == 0, this);
+            return _capture;
+        }
+    }
 
     /// <summary>
-    /// Feeds this frame's mouse, wheel, focus and text events to the overlay's ImGui context and starts an ImGui frame.
-    /// Call it once per frame after the event pump.
+    /// Feeds this frame's mouse, wheel, focus, key and text events to the overlay's ImGui context, starts an ImGui frame
+    /// and updates <see cref="Capture"/>. Call it once per frame after the event pump.
     /// </summary>
     /// <param name="input">This frame's event batch and delta.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
@@ -34,13 +55,27 @@ public sealed partial class Overlay
     /// <see cref="IWindow.DisplayScale"/>); a button press or release sends its position, then the button by ImGui's
     /// number (left 0, right 1, middle 2, X1 3, X2 4; any other button is skipped); the wheel's X is negated and its Y
     /// passed unchanged; the mouse leaving the window sends ImGui's "no mouse" position; focus gained and lost are sent;
-    /// text is sent one Unicode scalar at a time. Every other kind is ignored.
+    /// text is sent one Unicode scalar at a time. A key press or release first sends ImGui's Ctrl, Shift, Alt and Super
+    /// modifiers from <see cref="KeyEventData.Modifiers"/> (either side counting), then the key: by
+    /// <see cref="KeyEventData.Keycode"/> when it is a letter, a digit or one of the eleven punctuation keys ImGui names,
+    /// otherwise by <see cref="KeyEventData.Scancode"/>; a key with neither mapping is skipped after the modifiers.
+    /// Repeats are passed on. Every other kind is ignored.
     /// </para>
     /// <para>
     /// <b>Frame.</b> ImGui's display size is the window's <see cref="IWindow.PixelSize"/> / <see cref="IWindow.DisplayScale"/>
     /// per side, unrounded; its framebuffer scale is the display scale on both axes; its delta is
     /// <see cref="OverlayInput.Delta"/> in seconds, at least 0.0001. Then an ImGui frame starts. A window with a zero
     /// pixel side (minimised) gets its events fed but no frame: they reach ImGui with the next frame that starts.
+    /// </para>
+    /// <para>
+    /// <b>Capture and text input.</b> After <c>NewFrame</c>, <see cref="Capture"/> takes ImGui's
+    /// <c>WantCaptureKeyboard</c>, <c>WantCaptureMouse</c> and <c>WantTextInput</c>; a minimised frame sets it to
+    /// <see cref="OverlayCapture.None"/>. Then: when <see cref="OverlayCapture.TextInput"/> is set and
+    /// <see cref="IWindow.IsTextInputActive"/> is <see langword="false"/>, the overlay calls
+    /// <see cref="IWindow.StartTextInput"/> and remembers that it did; when it is clear, the overlay calls
+    /// <see cref="IWindow.StopTextInput"/> only if it started text input, so text input the game started is never stopped.
+    /// A failed start or stop is retried at the next <see cref="BeginFrame(in OverlayInput)"/>; the first failure of each
+    /// logs one <see cref="LogLevel.Warning"/>.
     /// </para>
     /// </remarks>
     public void BeginFrame(in OverlayInput input)
@@ -52,6 +87,16 @@ public sealed partial class Overlay
         float density = _window.PixelDensity;
         float scale = _window.DisplayScale;
 
+        _capture = FeedAndStartFrame(input, window, pixels, density, scale);
+        _textInput.Update(_capture.TextInput);
+    }
+
+    /// <summary>
+    /// Under the ImGui lock: ends a frame left open, feeds the batch and, unless the window is minimised, starts a frame.
+    /// </summary>
+    /// <returns>ImGui's capture flags after <c>NewFrame</c>; <see cref="OverlayCapture.None"/> when minimised.</returns>
+    private OverlayCapture FeedAndStartFrame(in OverlayInput input, WindowId window, WindowSize pixels, float density, float scale)
+    {
         using ImGuiScope scope = new(_native, _context);
         if (_frameOpen)
         {
@@ -63,7 +108,7 @@ public sealed partial class Overlay
         InputFeeder.Feed(io, input.Events, window, density, scale);
         if (pixels.Width == 0 || pixels.Height == 0)
         {
-            return;
+            return OverlayCapture.None;
         }
 
         io.DisplaySize = new float2(pixels.Width / scale, pixels.Height / scale);
@@ -71,5 +116,6 @@ public sealed partial class Overlay
         io.DeltaTime = MathF.Max((float)input.Delta.TotalSeconds, MinDeltaTime);
         ImGui.NewFrame();
         _frameOpen = true;
+        return new OverlayCapture(io.WantCaptureKeyboard, io.WantCaptureMouse, io.WantTextInput);
     }
 }

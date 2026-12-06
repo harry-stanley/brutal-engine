@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Brutal.ImGuiApi;
 using BrutalEngine.Platform;
 using Xunit;
 
@@ -8,12 +9,12 @@ namespace BrutalEngine.DebugOverlay.Tests.Input;
 
 public sealed class EventFilterTests
 {
-    // The kinds the overlay feeds in this issue; every other kind must reach ImGui as nothing.
+    // The kinds the overlay feeds; every other kind must reach ImGui as nothing.
     private static readonly PlatformEventKind[] _fedKinds =
     [
         PlatformEventKind.MouseMotion, PlatformEventKind.MouseButtonDown, PlatformEventKind.MouseButtonUp,
         PlatformEventKind.MouseWheel, PlatformEventKind.WindowMouseLeft, PlatformEventKind.WindowFocusGained,
-        PlatformEventKind.WindowFocusLost, PlatformEventKind.TextInput,
+        PlatformEventKind.WindowFocusLost, PlatformEventKind.KeyDown, PlatformEventKind.KeyUp, PlatformEventKind.TextInput,
     ];
 
     [Fact]
@@ -33,6 +34,8 @@ public sealed class EventFilterTests
         fixture.Platform.Enqueue(TestEvents.Plain(other, PlatformEventKind.WindowMouseLeft));
         fixture.Platform.Enqueue(TestEvents.Plain(other, PlatformEventKind.WindowFocusLost));
         fixture.Platform.EnqueueText(other, 1, "x"u8);
+        fixture.Platform.Enqueue(TestEvents.Key(other, true, Scancode.A, new Keycode('a'), KeyModifiers.LeftControl));
+        fixture.Platform.Enqueue(TestEvents.Key(other, false, Scancode.Tab, Keycode.FromScancode(Scancode.Tab), KeyModifiers.RightAlt));
         fixture.Platform.Enqueue(TestEvents.Button(id, MouseButton.Middle, true, 20, 20));
         fixture.Frame(overlay);
 
@@ -51,6 +54,8 @@ public sealed class EventFilterTests
         Assert.Equal(middleOnly, MouseInputTests.MouseDown(overlay));
         Assert.Equal(0f, OverlayFixture.ReadIO(overlay, io => io.MouseWheelH));
         Assert.Empty(TextInputTests.QueuedCharacters(overlay));
+        Assert.Empty(OverlayFixture.KeysDown(overlay));
+        Assert.False(OverlayFixture.ReadIO(overlay, io => io.KeyCtrl || io.KeyAlt));
     }
 
     [Fact]
@@ -70,6 +75,10 @@ public sealed class EventFilterTests
         fixture.Frame(overlay);
         Assert.Equal([(uint)'q'], TextInputTests.QueuedCharacters(overlay));
         Assert.Equal(1f, OverlayFixture.ReadIO(overlay, io => io.MouseWheel));
+
+        fixture.Platform.Enqueue(TestEvents.Key(default, true, Scancode.Q, new Keycode('q'), KeyModifiers.LeftShift));
+        fixture.Frame(overlay);
+        Assert.Equal([(ImGuiKey.Mod_Shift, true), (ImGuiKey.Q, true)], OverlayFixture.KeyTrail(overlay));
     }
 
     [Fact]
@@ -117,9 +126,6 @@ public sealed class EventFilterTests
     private static void EnqueueEveryOtherKind(OverlayFixture fixture, WindowId id)
     {
         FakePlatformWindowEvents(fixture);
-        var key = new KeyEventData(Scancode.A, Keycode.FromScancode(Scancode.A), KeyModifiers.None, false);
-        fixture.Platform.Enqueue(PlatformEvent.CreateKey(new PlatformEventHeader(PlatformEventKind.KeyDown, id, 1), key));
-        fixture.Platform.Enqueue(PlatformEvent.CreateKey(new PlatformEventHeader(PlatformEventKind.KeyUp, id, 1), key));
         fixture.Platform.Enqueue(TestEvents.Plain(default, PlatformEventKind.QuitRequested));
         fixture.Platform.Enqueue(TestEvents.Plain(id, PlatformEventKind.WindowMoved));
         fixture.Platform.Enqueue(TestEvents.Plain(id, PlatformEventKind.WindowMouseEntered));

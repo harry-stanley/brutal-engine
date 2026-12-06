@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using Brutal.ImGuiApi;
+using Brutal.ImGuiApi.Internal;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.Core.Memory;
@@ -85,6 +87,41 @@ internal sealed class OverlayFixture : IDisposable
     {
         using ImGuiScope scope = overlay.EnterScope();
         return read(ImGui.GetIO());
+    }
+
+    /// <summary>Queues a key event for the fixture's window, for the next <see cref="Frame"/>.</summary>
+    public void EnqueueKey(bool down, Scancode scancode, Keycode keycode, KeyModifiers modifiers = KeyModifiers.None, bool repeat = false) =>
+        Platform.Enqueue(TestEvents.Key(FakeWindow.Id, down, scancode, keycode, modifiers, repeat));
+
+    /// <summary>Whether ImGui holds <paramref name="key"/> down after the last frame's <c>NewFrame</c>.</summary>
+    public static bool IsKeyDown(Overlay overlay, ImGuiKey key) => ReadContext(overlay, _ => (bool)ImGui.IsKeyDown(key));
+
+    /// <summary>The keyboard keys (<c>Tab</c> to <c>Oem102</c>) ImGui holds down.</summary>
+    public static ImGuiKey[] KeysDown(Overlay overlay) =>
+        ReadContext(overlay, _ => Enumerable.Range((int)ImGuiKey.Tab, 120).Select(k => (ImGuiKey)k).Where(k => ImGui.IsKeyDown(k)).ToArray());
+
+    /// <summary>The key events ImGui processed in the last frame's <c>NewFrame</c>, in order: each key and whether it went down.</summary>
+    public static (ImGuiKey Key, bool Down)[] KeyTrail(Overlay overlay) => ReadContext(overlay, context =>
+        context.InputEventsTrail.Span.ToArray().Where(e => e.Type == ImGuiInputEventType.Key).Select(e => (e.Key.Key, (bool)e.Key.Down)).ToArray());
+
+    /// <summary>Runs <paramref name="draw"/>'s ImGui calls inside the overlay's scope, in the frame <see cref="Frame"/> started.</summary>
+    public static void Draw(Overlay overlay, Action draw)
+    {
+        using ImGuiScope scope = overlay.EnterScope();
+        draw();
+    }
+
+    /// <summary>Every <see cref="LogLevel.Warning"/> entry of the overlay's category so far, with its message.</summary>
+    public string[] Warnings()
+    {
+        Logger.Flush();
+        var records = new MemoryLogRecord[Sink.CapacityEntries];
+        byte[] messages = new byte[Sink.CapacityBytes];
+        int count = Sink.CopyTo(records, messages);
+        return records.Take(count)
+            .Where(r => r.Level == LogLevel.Warning && r.Category == Overlay.LogCategoryName)
+            .Select(r => System.Text.Encoding.UTF8.GetString(r.Message.Span))
+            .ToArray();
     }
 
     /// <summary>Reads the overlay's ImGui context inside its scope.</summary>
