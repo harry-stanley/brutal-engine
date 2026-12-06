@@ -74,8 +74,17 @@ internal sealed partial class HostRun
 
         _platform = platform;
         _facts = _facts.WithPlatform(platform);
-        _undo.Push(platform.Dispose);
+        _undo.Push(DisposePlatform);
         return Result.Success;
+    }
+
+    // Teardown: the platform, unless a GPU timeout abandoned it (the window it would dispose may have a live device).
+    private void DisposePlatform()
+    {
+        if (!_abandonGpu)
+        {
+            _platform!.Dispose();
+        }
     }
 
     // UserData: res:// (read-only) at the content directory, and user:// at the user data directory, created if it is
@@ -114,11 +123,19 @@ internal sealed partial class HostRun
         _log.Warning($"There is no user data directory, so the run continues without user://: {error}");
     }
 
-    // World: the run's world, on the engine allocator and the platform's clock, and the context over the services.
+    // World: the run's world, on the engine allocator and the platform's clock, and the context over the services. With
+    // the leak check on, the world's allocations are also tracked on their own, for the check after a GPU timeout.
     private Result CreateWorld()
     {
         TimeProvider clock = _platform!.Clock;
-        _world = new EcsWorld(_options.World with { Allocator = EngineAllocator(), Clock = clock });
+        INativeAllocator allocator = EngineAllocator();
+        if (_leakTracker is not null)
+        {
+            _worldLeakTracker = new TrackingAllocator(allocator, "world");
+            allocator = _worldLeakTracker;
+        }
+
+        _world = new EcsWorld(_options.World with { Allocator = allocator, Clock = clock });
         _undo.Push(_world.Dispose);
         _frameClock = new FixedStepClock(_options.Loop, clock.TimestampFrequency, clock.GetTimestamp());
         _context = new EngineContext(_options, _logger!, _platform, _window, _graphics, _swapchain, _world, _files, _frameClock, _logTail!);
@@ -152,17 +169,26 @@ internal sealed partial class HostRun
     private bool LeakCheckOn => _options.LeakCheck ?? RuntimeFeatures.IsDevelopmentBuild;
 
     // LeakCheck: memory still allocated through the engine allocator once everything given it is disposed is a leak,
-    // logged at Error; the run then ends with exit code 4 unless it already failed.
+    // logged at Error; the run then ends with exit code 4 unless it already failed. After a GPU timeout only the world's
+    // allocations are checked: the abandoned device still holds its own.
     private void CheckLeaks()
     {
+        TrackingAllocator? tracker = _abandonGpu ? _worldLeakTracker : _leakTracker;
         try
         {
-            _leakTracker!.ThrowIfLeaks();
+            tracker?.ThrowIfLeaks();
         }
         catch (NativeMemoryLeakException leak)
         {
             _leaked = true;
-            _log.Error($"The leak check found native memory still allocated after the world and any graphics device were disposed: {leak.Message}");
+            if (_abandonGpu)
+            {
+                _log.Error($"The leak check, limited to the world's allocations because the graphics device was abandoned, found native memory still allocated after the world was disposed: {leak.Message}");
+            }
+            else
+            {
+                _log.Error($"The leak check found native memory still allocated after the world and any graphics device were disposed: {leak.Message}");
+            }
         }
     }
 

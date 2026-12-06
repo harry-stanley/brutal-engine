@@ -3,19 +3,22 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Runtime.Internal;
 using BrutalEngine.Runtime.Tests.Minimised;
 using BrutalEngine.Runtime.Tests.Rendering;
 using BrutalEngine.TestUtilities;
+using BrutalEngine.World.Commands;
 using Xunit;
 
 namespace BrutalEngine.Runtime.Tests.DeviceLoss;
 
 /// <summary>
 /// Device loss in the frame loop (docs/design/runtime.md section 4, "Device loss"): a reported loss is recovered before
-/// the next frame, and a failed recovery writes a crash report and ends the run with exit 4.
+/// the next frame, a failed recovery writes a crash report and ends the run with exit 4, and a loss to a GPU timeout ends
+/// it without waiting on the device, abandoning the GPU objects, the window and the platform.
 /// </summary>
 public sealed class DeviceLossTests
 {
@@ -148,6 +151,87 @@ public sealed class DeviceLossTests
         Assert.Contains(noUserData ? "no user data directory" : "crashes", line, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("BeginFrame")] // BeginFrame's fence wait timed out
+    [InlineData("SubmitFrame")] // the submission timed out
+    public void TimedOut_AbandonsWithoutWaiting(string call)
+    {
+        using GraphicsHarness harness = new();
+        CrashReportFiles report = new(harness);
+        LoopProbe probe = new(harness, "p") { OnEnd = frame => ScriptLossAfterFrame0(harness, frame, call, ErrorKind.Timeout), OnStop = _ => report.Capture() };
+        GraphicsDevice? graphics = null;
+        try
+        {
+            (HostRunResult result, HostRun run) = harness.Execute(new GraphicsGame(harness, probe) { OnInitialize = _ => report.Locate() }, harness.Options(o => o with { FrameLimit = 3 }));
+            graphics = harness.Context!.Graphics!;
+
+            // The run ended after frame 1 with exit 4 and a Timeout failure naming the call and the native code.
+            Assert.Equal(HostExitCode.RuntimeFailure, result.ExitCode);
+            EngineError error = result.Failure!.Value.Error;
+            Assert.Equal((HostStep.Running, ErrorKind.Timeout, -4), (result.Failure.Value.Step, error.Kind, error.NativeCode));
+            Assert.Contains(call, error.Message, StringComparison.Ordinal);
+            Assert.Equal(2, result.FramesRun);
+
+            // The game shut down and the modules stopped (on the lost device); nothing was disposed after them, and
+            // nothing waited on or destroyed through the device: no Recover, no Dispose (each logs the device's abandon
+            // line), no WaitIdle. The world was disposed. The host's abandon line came once.
+            int end = Nth(harness.Journal, "end p", 2);
+            Assert.Equal(["end p", "shutdown", "stop p, device lost True"], harness.Journal[end..]);
+            Assert.True(graphics.IsLost);
+            Assert.False(harness.Platform!.Windows[0].IsDisposed);
+            Assert.DoesNotContain(harness.Backend.LastDevice!.Calls, call => call.Operation is FakeBackendOperation.WaitIdle or FakeBackendOperation.Dispose
+                or FakeBackendOperation.DestroySwapchain or FakeBackendOperation.DestroySurface or FakeBackendOperation.Destroy);
+            Assert.Throws<ObjectDisposedException>(() => harness.Context.World.Spawn());
+            List<string> lines = GraphicsHarness.LogLines(run.LogTail!);
+            Assert.DoesNotContain(lines, line => line.StartsWith("Error Graphics Device abandoned", StringComparison.Ordinal));
+            Assert.Single(lines, line => line.StartsWith("Error Runtime The GPU stopped responding", StringComparison.Ordinal));
+            Assert.Contains(lines, line => line.StartsWith("Critical Runtime The run failed at the Running step", StringComparison.Ordinal));
+
+            (string path, string text) = Assert.Single(report.Files);
+            Assert.Equal(path, result.CrashReportPath);
+            Assert.Contains("\n== Error ==\n", text, StringComparison.Ordinal);
+            Assert.Contains(error.Message, text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            // The host abandoned the device: free its memory (no backend call after a timeout).
+            graphics?.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TimedOut_LeakCheckWorldOnly(bool worldLeaks)
+    {
+        using GraphicsHarness harness = new();
+        LeakingModule leaking = new(worldLeaks);
+        LoopProbe probe = new(harness, "p") { OnEnd = frame => ScriptLossAfterFrame0(harness, frame, "SubmitFrame", ErrorKind.Timeout) };
+        (HostRunResult result, HostRun run) = harness.Execute(new GraphicsGame(harness, probe, leaking), harness.Options(o => o with { FrameLimit = 3 }));
+        TrackingAllocator tracker = run.LeakTracker!;
+        List<string> leakLines = [.. GraphicsHarness.LogLines(run.LogTail!).Where(line => line.Contains("leak check", StringComparison.Ordinal))];
+
+        // The abandoned device still holds engine allocations, which the engine-wide check would report; only the world's
+        // are checked, and a world leak is still found.
+        Assert.Equal(HostExitCode.RuntimeFailure, result.ExitCode);
+        Assert.True(tracker.LiveAllocationCount > 0);
+        if (worldLeaks)
+        {
+            string line = Assert.Single(leakLines);
+            Assert.StartsWith("Error Runtime ", line, StringComparison.Ordinal);
+            Assert.Contains("Allocator 'world'", line, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(leakLines);
+        }
+
+        // Freeing the leak and the device leaves nothing: they were all the engine allocator still held.
+        leaking.Release();
+        harness.Context!.Graphics!.Dispose();
+        Assert.Equal(0, tracker.LiveAllocationCount);
+    }
+
     // At frame 0's end, scripts frame 1 to lose the device at the call, as a reported loss or, with Timeout, a hung GPU.
     private static void ScriptLossAfterFrame0(GraphicsHarness harness, FrameContext frame, string call, ErrorKind kind = ErrorKind.Unavailable)
     {
@@ -222,5 +306,19 @@ public sealed class DeviceLossTests
                 Files.AddRange(Directory.GetFiles(_folder).Select(file => (file, File.ReadAllText(file))));
             }
         }
+    }
+
+    /// <summary>A module that creates a command buffer from the world at start when told to leak, and never frees it itself.</summary>
+    private sealed class LeakingModule(bool leak) : EngineModule(new ModuleInfo { Name = "leaking" })
+    {
+        private CommandBuffer? _buffer;
+
+        public override Result Start(EngineContext context)
+        {
+            _buffer = leak ? new CommandBuffer(context.World) : null;
+            return Result.Success;
+        }
+
+        public void Release() => _buffer?.Dispose();
     }
 }

@@ -78,9 +78,14 @@ internal sealed partial class HostRun
     private string? _userDataDirectory;
     private string? _crashReportPath;
 
-    // The tracking wrapper around the engine allocator when the leak check is on, null when it is off; whether a leak
-    // check (the tracker's or the device's) found leaks; and whether the device's validation reported messages.
+    // Set when a loss to a GPU timeout ends the run: teardown then abandons the GPU objects, the window and the platform.
+    private bool _abandonGpu;
+
+    // The tracking wrapper around the engine allocator when the leak check is on, null when it is off, and the world's own
+    // wrapper around that one; whether a leak check (a tracker's or the device's) found leaks; and whether the device's
+    // validation reported messages.
     private TrackingAllocator? _leakTracker;
+    private TrackingAllocator? _worldLeakTracker;
     private bool _leaked;
     private bool _validationMessages;
     private long _framesRun;
@@ -218,10 +223,17 @@ internal sealed partial class HostRun
         }
     }
 
-    // Undoes the completed steps, newest first; logging is always the oldest, so the logger goes last.
+    // Undoes the completed steps, newest first; logging is always the oldest, so the logger goes last. After a GPU
+    // timeout the undo entries of the swapchain, the device, the window and the platform do nothing (they skip
+    // themselves), said once here.
     private void TearDown()
     {
         _context?.SetPhase(HostPhase.ShuttingDown);
+        if (_abandonGpu)
+        {
+            _log.Error($"The GPU stopped responding, so the swapchain, the graphics device, the window and the platform are abandoned, not disposed: waiting on the device could block forever. Process exit reclaims them.");
+        }
+
         while (_undo.TryPop(out Action? undo))
         {
             undo();

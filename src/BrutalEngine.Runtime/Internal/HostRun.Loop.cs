@@ -97,6 +97,7 @@ internal sealed partial class HostRun
             if (fatal is null && _deviceLoss?.AfterFrame() is { } lost)
             {
                 fatal = lost;
+                _abandonGpu = _deviceLoss.TimedOut;
                 WriteCrashReport(lost, frame.FrameNumber);
             }
         }

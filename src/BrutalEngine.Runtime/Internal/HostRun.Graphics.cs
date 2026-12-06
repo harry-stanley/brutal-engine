@@ -61,8 +61,18 @@ internal sealed partial class HostRun
 
         _window = window;
         _facts = _facts.WithWindow(window);
-        _undo.Push(window.Dispose);
+        _undo.Push(DisposeWindow);
         return Result.Success;
+    }
+
+    // Teardown: the main window, unless a GPU timeout abandoned it (the surface rule forbids disposing it under a live
+    // device).
+    private void DisposeWindow()
+    {
+        if (!_abandonGpu)
+        {
+            _window!.Dispose();
+        }
     }
 
     // GraphicsDevice: the device on the engine allocator (made first, so its tracking check runs after the device is
@@ -104,10 +114,11 @@ internal sealed partial class HostRun
     private Result<SwapchainHandle> CreateMainSwapchain(GraphicsDevice device) =>
         device.CreateSwapchain(_window!, new SwapchainOptions { PresentMode = _options.Graphics.PresentMode, DebugName = MainSwapchainName });
 
-    // Teardown: the main swapchain, the one the device holds now; none after a failed recreation.
+    // Teardown: the main swapchain, the one the device holds now; none after a failed recreation, and nothing after a GPU
+    // timeout (the swapchain is abandoned with the device).
     private void DestroySwapchain()
     {
-        if (!_swapchain.IsNull)
+        if (!_swapchain.IsNull && !_abandonGpu)
         {
             _graphics!.Destroy(_swapchain);
             _swapchain = default;
@@ -116,8 +127,14 @@ internal sealed partial class HostRun
 
     // Teardown and LeakCheck: the validation count, then (with the leak check on) the device's leak check, once the
     // swapchain is gone and before the device is disposed; leaks are logged at Error and end the run with exit code 4.
+    // After a GPU timeout nothing: the device is abandoned, because disposing it would wait for the hung GPU.
     private void DisposeDevice()
     {
+        if (_abandonGpu)
+        {
+            return;
+        }
+
         GraphicsDevice device = _graphics!;
         GraphicsStatistics statistics = device.Statistics;
         if (statistics.ValidationErrors > 0 || statistics.ValidationWarnings > 0)
