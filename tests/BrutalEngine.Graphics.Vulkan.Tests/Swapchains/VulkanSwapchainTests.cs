@@ -44,9 +44,11 @@ public sealed unsafe class VulkanSwapchainTests(VulkanSwapchainTests.SurfaceFixt
     // Image setup throwing at a call instead of reaching the driver (out of memory there leaves the same objects alive):
     // the call; which of its calls throws; then how many views, semaphores and present fences were created before it,
     // in the same constant + per image (N) + per frame slot (F) terms. Creation order as above, then with swapchain
-    // maintenance1 a present fence per image; the fence rows run on the adapters whose device enables it.
+    // maintenance1 a present fence per image; the fence rows run on the adapters whose device enables it. The image count
+    // query is the first call after the swapchain exists, so its row pins that the handle is stored before it.
     public static TheoryData<int, int[], int[], int[], int[]> ThrowSteps => new()
     {
+        { (int)VulkanCall.GetSwapchainImages, [1, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0] },
         { (int)VulkanCall.GetSwapchainImages, [2, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0] },
         { (int)VulkanCall.CreateImageView, [1, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0] },
         { (int)VulkanCall.CreateImageView, [2, 0, 0], [1, 0, 0], [1, 0, 0], [0, 0, 0] },
@@ -246,6 +248,40 @@ public sealed unsafe class VulkanSwapchainTests(VulkanSwapchainTests.SurfaceFixt
             Assert.Equal((swapchains, Of(views), Of(semaphores)), (destroys.Swapchains, destroys.Views, destroys.Semaphores));
 
             int Of(int[] terms) => terms[0] + (terms[1] * images) + (terms[2] * Frames);
+        });
+    }
+
+    // A throw at the swapchain's own creation (out of memory there, say), after the object exists: no swapchain exists
+    // yet, so nothing is destroyed or counted, the exception propagates as thrown, and the surface takes a new one.
+    [Fact]
+    public void Create_CreateSwapchainThrows_DestroysNothing()
+    {
+        OnEveryPresentingAdapter(gpu =>
+        {
+            VulkanFaultInjector faults = new();
+            InsufficientMemoryException injected = new("injected at swapchain creation");
+            faults.ThrowNth(VulkanCall.CreateSwapchain, 1, injected);
+            VulkanSwapchain.DestroyCounts destroys = new();
+            Result<VulkanSwapchain> returned = default;
+            try
+            {
+                InsufficientMemoryException thrown = Assert.Throws<InsufficientMemoryException>(() =>
+                    returned = VulkanSwapchain.Create(gpu.Core, gpu.Raw.Surface, gpu.Plan, null, 2, new VulkanCallGate { Faults = faults }, _timeout, destroys));
+
+                Assert.Same(injected, thrown);
+            }
+            finally
+            {
+                // A regression that returns instead of throwing must not leave its swapchain on the shared surface.
+                if (returned.IsSuccess)
+                {
+                    returned.Value.Dispose();
+                }
+            }
+
+            Assert.False(faults.TryTake(VulkanCall.CreateSwapchain, out _), "the fault didn't fire");
+            Assert.Equal((0, 0, 0, 0), (destroys.Swapchains, destroys.Views, destroys.Semaphores, destroys.Fences));
+            Assert.False(gpu.Create(2).Handle.IsNull());
         });
     }
 

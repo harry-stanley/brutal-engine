@@ -65,7 +65,9 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
     private VkSwapchainKHR _handle;
     private bool _disposed;
 
-    private VulkanSwapchain(VulkanDeviceCore core, VulkanCallGate gate, in SwapchainPlan plan, VkSwapchainKHR handle, int framesInFlight, nint timeout, LogCategory log, DestroyCounts? destroys)
+    // Built before vkCreateSwapchainKHR, with the null handle, so nothing is allocated between the native call and the
+    // protected region that destroys what it returned.
+    private VulkanSwapchain(VulkanDeviceCore core, VulkanCallGate gate, in SwapchainPlan plan, int framesInFlight, nint timeout, LogCategory log, DestroyCounts? destroys)
     {
         _timeout = timeout;
         _log = log;
@@ -73,7 +75,6 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
         _core = core;
         _gate = gate;
         Plan = plan;
-        _handle = handle;
         _acquired = new VkSemaphore[framesInFlight];
         _destroys = destroys;
     }
@@ -127,9 +128,11 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="framesInFlight"/> is outside 1 to 3.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="core"/> or <paramref name="oldSwapchain"/> is disposed.</exception>
     /// <remarks>
-    /// An exception thrown while the images' objects are set up after the swapchain exists (out of memory, say)
-    /// propagates after the swapchain and every view, semaphore and present fence created before it have been destroyed,
-    /// as for a failed result.
+    /// The swapchain object and its slot array are allocated before <c>vkCreateSwapchainKHR</c>, so once that call has
+    /// returned a handle nothing is allocated outside the region that cleans up. An exception thrown from then on (out of
+    /// memory while the images' objects are set up, say) propagates after the swapchain and every view, semaphore and
+    /// present fence created before it have been destroyed, as for a failed result; one thrown by the creation call itself
+    /// destroys nothing, because no swapchain exists yet.
     /// </remarks>
     public static Result<VulkanSwapchain> Create(
         VulkanDeviceCore core,
@@ -164,7 +167,6 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
             return new EngineError(ErrorKind.Cancelled, "surface extent is zero");
         }
 
-        // Sound: info and handle are stack locals that outlive the call; the driver copies the description.
         VkSwapchainCreateInfoKHR info = new()
         {
             Surface = surface,
@@ -181,18 +183,21 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
             Clipped = true,
             OldSwapchain = oldSwapchain?.Handle ?? default,
         };
-        VkSwapchainKHR handle = default;
-        VkResult result = gate.TryTakeFault(VulkanCall.CreateSwapchain, out VkResult injected) ? injected : device.PInvoke.vkCreateSwapchainKHR.Invoke(device.Handle, &info, null, &handle);
-        Result created = gate.Check(result, VulkanCall.CreateSwapchain);
-        if (created.IsFailure)
-        {
-            return created.Error;
-        }
-
-        VulkanSwapchain swapchain = new(core, gate, plan, handle, framesInFlight, timeout, log, destroys);
+        VulkanSwapchain swapchain = new(core, gate, plan, framesInFlight, timeout, log, destroys);
         bool keep = false;
         try
         {
+            // Sound: info and handle are stack locals that outlive the call; the driver copies the description.
+            VkSwapchainKHR handle = default;
+            VkResult result = gate.TryTakeFault(VulkanCall.CreateSwapchain, out VkResult injected) ? injected : device.PInvoke.vkCreateSwapchainKHR.Invoke(device.Handle, &info, null, &handle);
+            Result created = gate.Check(result, VulkanCall.CreateSwapchain);
+            if (created.IsFailure)
+            {
+                return created.Error;
+            }
+
+            // Stored before any other step, so a failure or throw from here on destroys it.
+            swapchain._handle = handle;
             Result filled = swapchain.CreateImageObjects(device);
             if (filled.IsFailure)
             {
@@ -204,7 +209,8 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
         }
         finally
         {
-            // A failed result or a throw (out of memory) part-way through: destroy exactly what was created so far.
+            // A failed result or a throw (out of memory) part-way through: destroy exactly what was created so far, which is
+            // nothing when the swapchain's own creation failed.
             if (!keep)
             {
                 swapchain.Dispose();
@@ -363,6 +369,10 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
     /// and destroys nothing; the getters still return the kept handles. After a reported loss
     /// (<c>VK_ERROR_DEVICE_LOST</c>) destroying stays valid, and everything is destroyed.
     /// </para>
+    /// <para>
+    /// A swapchain whose own creation failed or threw (disposed by <see cref="Create"/>, with the null handle) destroys,
+    /// counts and logs nothing: no swapchain, view, semaphore or present fence exists yet.
+    /// </para>
     /// </remarks>
     public void Dispose()
     {
@@ -372,6 +382,13 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
         }
 
         _disposed = true;
+        if (_handle.IsNull())
+        {
+            // Only Create disposes a swapchain whose own creation failed or threw: nothing native exists yet, so there is
+            // nothing to destroy, count or keep.
+            return;
+        }
+
         Device device = _core.Device;
         if (_presentFences is not null && !_gate.IsLost)
         {
