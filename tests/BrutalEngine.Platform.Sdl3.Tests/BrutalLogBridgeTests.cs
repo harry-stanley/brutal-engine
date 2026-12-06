@@ -129,7 +129,7 @@ public sealed class BrutalLogBridgeTests
         {
             using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
             ILogger? installed;
-            using (SdlPlatform platform = SdlPlatform.Create(Options(first)).Value)
+            using (SdlPlatform.Create(Options(first)).Value)
             {
                 installed = BrutalLogCategory.Get("Sdl").Logger;
                 Assert.True(BrutalLogBridge.IsInstalled);

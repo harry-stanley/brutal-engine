@@ -74,7 +74,9 @@ public sealed class BrutalLoggerProviderTests
             provider.SetTarget(logger);
             ILogger forwarder = provider.CreateLogger("Sdl");
             ILogger unbound = new BrutalLoggerProvider().CreateLogger("Sdl");
-            bool enabled = Send(forwarder, MelLogLevel.Trace) | Send(forwarder, MelLogLevel.Debug) | Send(unbound, MelLogLevel.Error); // warm-up
+            bool enabled = Send(forwarder, MelLogLevel.Trace); // warm-up
+            enabled |= Send(forwarder, MelLogLevel.Debug);
+            enabled |= Send(unbound, MelLogLevel.Error);
 
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 100; i++)
