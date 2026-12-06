@@ -210,20 +210,24 @@ public sealed class ComponentGeneratorTests
     }
 
     [Theory]
-    [InlineData("not partial", "[Component] public struct C { public int X; }")]
-    [InlineData("a class", "[Component] public partial class C { public int X; }")]
-    [InlineData("a record struct", "[Component] public partial record struct C(int X);")]
-    [InlineData("generic", "[Component] public partial struct C<T> where T : unmanaged { public T X; }")]
-    [InlineData("in a non-partial type", "public class O { [Component] public partial struct C { public int X; } }")]
-    [InlineData("in a generic type", "public partial class O<T> { [Component] public partial struct C { public int X; } }")]
-    public void UnsupportedShape_EmitsNothing(string shape, string declaration)
+    [InlineData("not partial", "[Component] public struct C { public int X; }", "BE2001")]
+    [InlineData("a class", "[Component] public partial class C { public int X; }", "BE2001")]
+    [InlineData("a record struct", "[Component] public partial record struct C(int X);", "BE2001")]
+    [InlineData("generic", "[Component] public partial struct C<T> where T : unmanaged { public T X; }", "BE2003")]
+    [InlineData("in a non-partial type", "public class O { [Component] public partial struct C { public int X; } }", "")]
+    [InlineData("in a generic type", "public partial class O<T> { [Component] public partial struct C { public int X; } }", "BE2003")]
+    public void UnsupportedShape_EmitsNothing(string shape, string declaration, string diagnostic)
     {
-        (_, GeneratorRunResult result) = GeneratorHarness.Run(
+        // Each shape reports its diagnostic (ComponentDiagnosticTests pins messages and locations); a component in a
+        // container that isn't partial has none of BE2001-BE2005 to report.
+        GeneratorRunResult result = GeneratorHarness.RunReporting(
             new ComponentGenerator().AsSourceGenerator(),
             GeneratorHarness.Compile(GeneratorHarness.References(), "using BrutalEngine.World;\nnamespace N;\n" + declaration),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.GeneratedSources.IsEmpty, shape + ": generated " + string.Join(", ", result.GeneratedSources.Select(s => s.HintName)));
+        string[] expected = diagnostic.Length == 0 ? [] : [diagnostic];
+        Assert.Equal(expected, result.Diagnostics.Select(d => d.Id));
     }
 
     [Theory]

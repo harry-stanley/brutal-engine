@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using BrutalEngine.Generators.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -28,21 +29,47 @@ internal sealed record ComponentModel(
     uint SchemaVersion,
     bool IsTag)
 {
+    private const string SchemaVersionName = "SchemaVersion";
+
     private static readonly SymbolDisplayFormat _namespaceFormat =
         SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
 
     /// <summary>
-    /// The model of a <c>[Component]</c> struct, or <see langword="null"/> for a shape the generator doesn't implement:
-    /// not partial, generic or nested in a generic type, or nested in a type that isn't partial.
+    /// Checks a <c>[Component]</c> declaration (docs/design/world.md section 9) and builds its model when it is valid.
+    /// Every rule that applies is reported: BE2001 for anything but a <c>partial struct</c> (records, record structs and
+    /// classes included), BE2002 for a struct that isn't unmanaged, BE2003 for a generic type or one nested in a generic
+    /// type, each at the identifier. A struct nested in a type that isn't partial reports nothing and gets no model.
     /// </summary>
-    public static ComponentModel? Create(GeneratorAttributeSyntaxContext context)
+    public static ComponentCheck Check(GeneratorAttributeSyntaxContext context)
     {
-        var declaration = (StructDeclarationSyntax)context.TargetNode;
-        if (context.TargetSymbol is not INamedTypeSymbol type || type.IsGenericType || !IsPartial(declaration))
+        var declaration = (TypeDeclarationSyntax)context.TargetNode;
+        var type = (INamedTypeSymbol)context.TargetSymbol;
+        AttributeData attribute = context.Attributes[0];
+        var location = LocationInfo.From(declaration.Identifier);
+        string name = type.ToDisplayString();
+        List<DiagnosticInfo> diagnostics = [];
+        if (declaration is not StructDeclarationSyntax || !IsPartial(declaration))
         {
-            return null;
+            diagnostics.Add(DiagnosticInfo.Create(ComponentDiagnostics.NotPartialStruct, location, name));
         }
 
+        if (type.TypeKind == TypeKind.Struct && !type.IsUnmanagedType)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(ComponentDiagnostics.NotUnmanaged, location, name));
+        }
+
+        if (type.IsGenericType)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(ComponentDiagnostics.Generic, location, name));
+        }
+
+        ComponentModel? model = diagnostics.Count == 0 ? Create(declaration, type, SchemaVersionOf(attribute)) : null;
+        return new ComponentCheck(model, location, new EquatableArray<DiagnosticInfo>([.. diagnostics]));
+    }
+
+    /// <summary>The model of a valid struct, or <see langword="null"/> when a containing type isn't partial.</summary>
+    private static ComponentModel? Create(TypeDeclarationSyntax declaration, INamedTypeSymbol type, uint schemaVersion)
+    {
         List<string> containers = [];
         for (SyntaxNode? node = declaration.Parent; node is TypeDeclarationSyntax container; node = container.Parent)
         {
@@ -75,7 +102,7 @@ internal sealed record ComponentModel(
             string.Join("\n", containers),
             declaration.Identifier.Text,
             fullName,
-            SchemaVersionOf(context.Attributes[0]),
+            schemaVersion,
             IsTagType(type));
     }
 
@@ -89,7 +116,7 @@ internal sealed record ComponentModel(
     {
         foreach (KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments)
         {
-            if (argument.Key == "SchemaVersion" && argument.Value.Value is uint version)
+            if (argument.Key == SchemaVersionName && argument.Value.Value is uint version)
             {
                 return version;
             }
