@@ -263,18 +263,91 @@ public sealed class HeadlessHostTests
     }
 
     [Fact]
-    public void Run_ForgottenWindow_DisposedPlatformKept()
+    public void Run_ForgottenWindows_DisposedPlatformKept()
     {
         using HeadlessHost host = new(new HeadlessHostOptions());
-        PlatformProbeGame game = new() { OnInitializeContext = context => _ = context.Platform.CreateWindow(new WindowOptions { Surface = WindowSurface.None }) };
+        PlatformProbeGame game = new()
+        {
+            OnInitializeContext = context =>
+            {
+                _ = context.Platform.CreateWindow(new WindowOptions { Surface = WindowSurface.None });
+                _ = context.Platform.CreateWindow(new WindowOptions { Surface = WindowSurface.None });
+            },
+        };
 
         HostRunResult result = host.Run(game, 1);
 
-        // The host's shutdown disposed the window the game left, as the real platform does, but the platform lives on.
+        // The host's shutdown disposed both windows the game left, as the real platform does, but the platform lives on.
         Assert.Equal(HostExitCode.Success, result.ExitCode);
-        Assert.True(Assert.Single(host.Platform.Windows).IsDisposed);
+        Assert.Equal(2, host.Platform.Windows.Count);
+        Assert.All(host.Platform.Windows, window => Assert.True(window.IsDisposed));
         Assert.True(Directory.Exists(host.Platform.BaseDirectory));
         Assert.Empty(host.Platform.MessageBoxes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Run_GamePlatformCalls_ForwardedToFake(bool graphics)
+    {
+        // Every IPlatform member a game reaches through context.Platform, with values a dropped or altered forward changes.
+        using HeadlessHost host = new(new HeadlessHostOptions { Graphics = graphics ? new FakeGraphicsBackend(new FakeBackendScript()) : null });
+        MessageBoxRequest box = new(MessageBoxKind.Warning, "Fuel", "Low.");
+        PlatformCalls? calls = null;
+        PlatformProbeGame game = new()
+        {
+            OnInitializeContext = context =>
+            {
+                IPlatform platform = context.Platform;
+
+                // The game pumps the event itself, so the host's own pumps never see the quit request.
+                host.Platform.Enqueue(PlatformEvent.Create(new PlatformEventHeader(PlatformEventKind.QuitRequested, default, 42)));
+                _ = platform.PumpEvents();
+                ReadOnlySpan<PlatformEvent> events = platform.Events.Events;
+                Result clipboardWrite = platform.SetClipboardText("rocket");
+                calls = new PlatformCalls(
+                    platform.BackendName,
+                    platform.VideoDriver,
+                    platform.Headless,
+                    platform.Clock,
+                    [.. platform.Displays],
+                    [.. platform.GetFullscreenModes(new DisplayId(1)).Value],
+                    platform.GetUserDataDirectory().Value,
+                    clipboardWrite.IsSuccess,
+                    platform.GetClipboardText().Value,
+                    platform.SetCursor(SystemCursor.Wait).IsSuccess,
+                    platform.SetCursorVisible(false).IsSuccess,
+                    platform.SetCursorVisible(true).IsSuccess,
+                    platform.ShowMessageBox(box),
+                    events.Length == 1 ? (events[0].Kind, events[0].Timestamp) : default);
+            },
+        };
+
+        HostRunResult result = host.Run(game, 1);
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.NotNull(calls);
+        PlatformCalls c = calls.Value;
+        Assert.Equal(("Fake", "fake"), (c.BackendName, c.VideoDriver));
+        Assert.Equal(graphics ? HeadlessMode.None : HeadlessMode.NoSurface, c.Headless);
+        Assert.Same(host.Time, c.Clock);
+        Assert.Equal([FakePlatformOptions.DefaultDisplay], c.Displays);
+        Assert.Equal([FakePlatformOptions.DefaultDisplay.CurrentMode], c.Modes);
+        Assert.Equal(host.Platform.GetUserDataDirectory().Value, c.UserData);
+        Assert.Equal((true, "rocket"), (c.ClipboardWritten, c.Clipboard));
+        Assert.Equal((true, true, true), (c.CursorSet, c.CursorHidden, c.CursorShown));
+        Assert.Equal((PlatformEventKind.QuitRequested, 42L), c.Event);
+
+        // The fake records every forwarded call; its box result depends only on the mode, never on the CI variable.
+        Assert.Equal(["rocket"], host.Platform.ClipboardWrites);
+        Assert.Equal([SystemCursor.Wait], host.Platform.CursorCalls);
+        Assert.Equal([false, true], host.Platform.CursorVisibleCalls);
+        Assert.Equal([box], host.Platform.MessageBoxes);
+        Assert.Equal(graphics, c.Box.IsSuccess);
+        if (!graphics)
+        {
+            Assert.Equal(ErrorKind.Unavailable, c.Box.Error.Kind);
+        }
     }
 
     [Fact]
@@ -288,7 +361,8 @@ public sealed class HeadlessHostTests
 
         Assert.False(Directory.Exists(baseDirectory));
         Assert.Throws<ObjectDisposedException>(() => host.Platform.MessageBoxes);
-        Assert.Throws<ObjectDisposedException>(() => host.Run(new PlatformProbeGame(), 1));
+        // The host's own guard, not the disposed platform part-way into start-up.
+        Assert.Equal(typeof(HeadlessHost).FullName, Assert.Throws<ObjectDisposedException>(() => host.Run(new PlatformProbeGame(), 1)).ObjectName);
         Assert.Equal(0, host.Time.GetTimestamp());
     }
 
@@ -334,6 +408,23 @@ public sealed class HeadlessHostTests
 
         Assert.Equal("game", Assert.Throws<ArgumentNullException>(() => host.Run(null!, 1)).ParamName);
     }
+
+    // What a game read and got back through context.Platform.
+    private readonly record struct PlatformCalls(
+        string BackendName,
+        string VideoDriver,
+        HeadlessMode Headless,
+        TimeProvider Clock,
+        DisplayInfo[] Displays,
+        DisplayMode[] Modes,
+        string UserData,
+        bool ClipboardWritten,
+        string Clipboard,
+        bool CursorSet,
+        bool CursorHidden,
+        bool CursorShown,
+        Result Box,
+        (PlatformEventKind Kind, long Timestamp) Event);
 
     // What one parallel host's run produced, read on its own thread.
     private readonly record struct HostOutcome(bool BothStarted, HostExitCode ExitCode, long FramesRun, long Ticks, int Windows, string BaseDirectory);

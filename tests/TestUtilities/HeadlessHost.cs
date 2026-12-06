@@ -206,7 +206,9 @@ public sealed class HeadlessHost : IDisposable
 
         public IReadOnlyList<DisplayInfo> Displays => inner.Displays;
 
-        // The fatal-error box with no live platform: recorded like any message box, never shown.
+        // The fatal-error box with no live platform: recorded like any message box, never shown. Unreachable through
+        // HeadlessHost today (with a live platform the box goes through ShowMessageBox, and the only step before the
+        // platform that can fail runs without a box), so no test reaches it; kept as the seam section 8 describes.
         public bool ShowFatalError(string title, string message) =>
             inner.ShowMessageBox(new MessageBoxRequest(MessageBoxKind.Error, title, message)).IsSuccess;
 
