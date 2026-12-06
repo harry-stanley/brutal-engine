@@ -358,7 +358,7 @@ internal sealed unsafe class ChunkTable : IDisposable
     private struct ChunkEntry(byte* data)
     {
         /// <summary>The chunk's block, rented from the pool.</summary>
-        public byte* Data = data;
+        public readonly byte* Data = data;
 
         /// <summary>The rows in use.</summary>
         public int Count;

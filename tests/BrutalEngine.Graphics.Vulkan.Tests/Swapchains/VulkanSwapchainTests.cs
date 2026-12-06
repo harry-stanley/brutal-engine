@@ -41,6 +41,21 @@ public sealed unsafe class VulkanSwapchainTests(VulkanSwapchainTests.SurfaceFixt
         { (int)VulkanCall.CreateSemaphore, [0, 1, 1], 1, [0, 1, 0], [-1, 1, 1], (int)VkResult.ErrorOutOfHostMemory },
     };
 
+    // Image setup throwing at a call instead of reaching the driver (out of memory there leaves the same objects alive):
+    // the call; which of its calls throws; then how many views, semaphores and present fences were created before it,
+    // in the same constant + per image (N) + per frame slot (F) terms. Creation order as above, then with swapchain
+    // maintenance1 a present fence per image; the fence rows run on the adapters whose device enables it.
+    public static TheoryData<int, int[], int[], int[], int[]> ThrowSteps => new()
+    {
+        { (int)VulkanCall.GetSwapchainImages, [2, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0] },
+        { (int)VulkanCall.CreateImageView, [1, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0] },
+        { (int)VulkanCall.CreateImageView, [2, 0, 0], [1, 0, 0], [1, 0, 0], [0, 0, 0] },
+        { (int)VulkanCall.CreateSemaphore, [2, 0, 0], [2, 0, 0], [1, 0, 0], [0, 0, 0] },
+        { (int)VulkanCall.CreateSemaphore, [2, 1, 0], [0, 1, 0], [1, 1, 0], [0, 0, 0] },
+        { (int)VulkanCall.CreateFence, [1, 0, 0], [0, 1, 0], [0, 1, 1], [0, 0, 0] },
+        { (int)VulkanCall.CreateFence, [0, 1, 0], [0, 1, 0], [0, 1, 1], [-1, 1, 0] },
+    };
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -232,6 +247,58 @@ public sealed unsafe class VulkanSwapchainTests(VulkanSwapchainTests.SurfaceFixt
 
             int Of(int[] terms) => terms[0] + (terms[1] * images) + (terms[2] * Frames);
         });
+    }
+
+    [Theory]
+    [MemberData(nameof(ThrowSteps))]
+    public void Create_ImageSetupThrows_DestroysEverything(int call, int[] occurrence, int[] views, int[] semaphores, int[] fences)
+    {
+        const int Frames = 3;
+        List<string> ran = [];
+        OnEveryPresentingAdapter(gpu =>
+        {
+            int images;
+            bool fenced;
+            using (VulkanSwapchain probe = gpu.Create(Frames))
+            {
+                (images, fenced) = (probe.ImageCount, probe.UsesPresentFences);
+            }
+
+            if ((VulkanCall)call == VulkanCall.CreateFence && !fenced)
+            {
+                return;
+            }
+
+            ran.Add(gpu.Adapter.Candidate.Name);
+            VulkanFaultInjector faults = new();
+            InsufficientMemoryException injected = new("injected at image setup");
+            faults.ThrowNth((VulkanCall)call, Of(occurrence), injected);
+            VulkanSwapchain.DestroyCounts destroys = new();
+            Result<VulkanSwapchain> returned = default;
+            try
+            {
+                InsufficientMemoryException thrown = Assert.Throws<InsufficientMemoryException>(() =>
+                    returned = VulkanSwapchain.Create(gpu.Core, gpu.Raw.Surface, gpu.Plan, null, Frames, new VulkanCallGate { Faults = faults }, _timeout, destroys));
+
+                Assert.Same(injected, thrown);
+            }
+            finally
+            {
+                // A regression that returns instead of throwing must not leave its swapchain on the shared surface.
+                if (returned.IsSuccess)
+                {
+                    returned.Value.Dispose();
+                }
+            }
+
+            Assert.False(faults.TryTake((VulkanCall)call, out _), "the fault didn't fire");
+            Assert.Equal((1, Of(views), Of(semaphores), Of(fences)), (destroys.Swapchains, destroys.Views, destroys.Semaphores, destroys.Fences));
+
+            int Of(int[] terms) => terms[0] + (terms[1] * images) + (terms[2] * Frames);
+        });
+
+        // OnEveryPresentingAdapter has checked that no device's destruction reported a leaked child.
+        Assert.NotEmpty(ran);
     }
 
     [Theory]

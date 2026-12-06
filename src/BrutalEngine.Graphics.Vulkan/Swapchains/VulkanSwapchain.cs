@@ -126,6 +126,11 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
     /// <exception cref="ArgumentException"><paramref name="surface"/> is the null handle.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="framesInFlight"/> is outside 1 to 3.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="core"/> or <paramref name="oldSwapchain"/> is disposed.</exception>
+    /// <remarks>
+    /// An exception thrown while the images' objects are set up after the swapchain exists (out of memory, say)
+    /// propagates after the swapchain and every view, semaphore and present fence created before it have been destroyed,
+    /// as for a failed result.
+    /// </remarks>
     public static Result<VulkanSwapchain> Create(
         VulkanDeviceCore core,
         VkSurfaceKHR surface,
@@ -185,14 +190,26 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
         }
 
         VulkanSwapchain swapchain = new(core, gate, plan, handle, framesInFlight, timeout, log, destroys);
-        Result filled = swapchain.CreateImageObjects(device);
-        if (filled.IsFailure)
+        bool keep = false;
+        try
         {
-            swapchain.Dispose();
-            return filled.Error;
-        }
+            Result filled = swapchain.CreateImageObjects(device);
+            if (filled.IsFailure)
+            {
+                return filled.Error;
+            }
 
-        return swapchain;
+            keep = true;
+            return swapchain;
+        }
+        finally
+        {
+            // A failed result or a throw (out of memory) part-way through: destroy exactly what was created so far.
+            if (!keep)
+            {
+                swapchain.Dispose();
+            }
+        }
     }
 
     /// <summary>Gets an image; owned by the swapchain.</summary>
@@ -395,14 +412,16 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
 
     // Reads the images with the two-call pattern (their number is fixed, so VK_INCOMPLETE is a failure), then creates a
     // view and a render-finished semaphore per image, an acquire semaphore per slot, and with maintenance1 a present
-    // fence per image. Each object is stored as soon as it exists, so Dispose destroys exactly what was created.
+    // fence per image. Each object is stored as soon as it exists, so Dispose destroys exactly what was created, after a
+    // failed result or a throw at any point.
     private Result CreateImageObjects(Device device)
     {
         int count = 0;
+        VkImage[] images = [];
         VkResult result = _gate.TryTakeFault(VulkanCall.GetSwapchainImages, out VkResult injected) ? injected : device.PInvoke.vkGetSwapchainImagesKHR.Invoke(device.Handle, _handle, &count, null);
         if (result == VkResult.Success)
         {
-            var images = new VkImage[count];
+            images = new VkImage[count];
 
             // Sound: count is a local and the array is pinned for the call; the driver writes at most count images.
             fixed (VkImage* pImages = images)
@@ -410,20 +429,21 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
                 result = _gate.TryTakeFault(VulkanCall.GetSwapchainImages, out injected) ? injected : device.PInvoke.vkGetSwapchainImagesKHR.Invoke(device.Handle, _handle, &count, pImages);
             }
 
-            _images = count < images.Length ? images[..count] : images;
+            images = count < images.Length ? images[..count] : images;
         }
 
         Result read = _gate.Check(result, VulkanCall.GetSwapchainImages);
         if (read.IsFailure)
         {
-            _images = [];
             return read;
         }
 
-        _presentFences = _fenced ? new PresentFences(_images.Length) : null;
-
-        _views = new VkImageView[_images.Length];
-        _renderFinished = new VkSemaphore[_images.Length];
+        // Dispose indexes the views and semaphores for every image, so their arrays exist before the images are stored:
+        // a throw while they are allocated leaves no images for Dispose to walk.
+        _presentFences = _fenced ? new PresentFences(images.Length) : null;
+        _views = new VkImageView[images.Length];
+        _renderFinished = new VkSemaphore[images.Length];
+        _images = images;
         for (int i = 0; i < _images.Length; i++)
         {
             // Sound: the description and view are stack locals that outlive the call.
