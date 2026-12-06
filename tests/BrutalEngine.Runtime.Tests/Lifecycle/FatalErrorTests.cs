@@ -73,6 +73,46 @@ public sealed class FatalErrorTests
         Assert.Equal([$"platform {title}|{Message}"], scenario.PlatformBoxes());
     }
 
+    [Theory]
+    [InlineData("platform", HostPhase.Starting)]
+    [InlineData("platform", HostPhase.Running)]
+    [InlineData("ShowFatalError", HostPhase.Starting)]
+    [InlineData("sdl", HostPhase.Running)]
+    public void Fatal_LogsCriticalBeforeTheBox(string box, HostPhase phase)
+    {
+        // Each kind of box records how many Critical lines the sink held when it was called: the boxes are modal, so the
+        // line must be written first, or it would stay out of the log until the box is dismissed.
+        RecordingLogSink sink = new();
+        using Logger logger = new(new LoggerOptions { MinimumLevel = LogLevel.Trace, Sinks = [sink] });
+        List<int> criticalAtBox = [];
+        void Record() => criticalAtBox.Add(sink.Entries.Count(entry => entry.Level == LogLevel.Critical));
+        using FakePlatform fake = new(new FakePlatformOptions { Headless = HeadlessMode.None });
+        EngineOptions options = Options() with
+        {
+            Backends = new HostBackends
+            {
+                CreatePlatform = box == "sdl" ? null : _ => throw new InvalidOperationException("Not called by the reporter."),
+                ShowFatalError = box == "ShowFatalError"
+                    ? (_, _) =>
+                    {
+                        Record();
+                        return true;
+                    }
+                    : null,
+            },
+        };
+        FatalErrorReporter reporter = new(options, _ => null, (_, _) =>
+        {
+            Record();
+            return true;
+        });
+        IPlatform? live = box == "platform" ? new BoxProbePlatform(fake, Record) : null;
+
+        _ = reporter.Report(_failure, phase, live, logger.CreateCategory("Runtime"));
+
+        Assert.Equal([1], criticalAtBox);
+    }
+
     [Fact]
     public void ShowFatalError_False_IsLoggedAndIgnored()
     {
@@ -320,6 +360,50 @@ public sealed class FatalErrorTests
         public void Shutdown(EngineContext context)
         {
         }
+    }
+
+    /// <summary>A <see cref="FakePlatform"/> that runs an action when a message box is shown, then shows it.</summary>
+    private sealed class BoxProbePlatform(FakePlatform inner, Action onBox) : IPlatform
+    {
+        public string BackendName => inner.BackendName;
+
+        public string VideoDriver => inner.VideoDriver;
+
+        public HeadlessMode Headless => inner.Headless;
+
+        public TimeProvider Clock => inner.Clock;
+
+        public string BaseDirectory => inner.BaseDirectory;
+
+        public PlatformEventBatch Events => inner.Events;
+
+        public IReadOnlyList<DisplayInfo> Displays => inner.Displays;
+
+        public Result ShowMessageBox(MessageBoxRequest request)
+        {
+            onBox();
+            return inner.ShowMessageBox(request);
+        }
+
+        public Result<string> GetUserDataDirectory() => inner.GetUserDataDirectory();
+
+        public PlatformEventBatch PumpEvents() => inner.PumpEvents();
+
+        public bool WaitForEvents(TimeSpan timeout) => inner.WaitForEvents(timeout);
+
+        public Result<IWindow> CreateWindow(WindowOptions options) => inner.CreateWindow(options);
+
+        public Result<IReadOnlyList<DisplayMode>> GetFullscreenModes(DisplayId display) => inner.GetFullscreenModes(display);
+
+        public Result<string> GetClipboardText() => inner.GetClipboardText();
+
+        public Result SetClipboardText(string text) => inner.SetClipboardText(text);
+
+        public Result SetCursor(SystemCursor cursor) => inner.SetCursor(cursor);
+
+        public Result SetCursorVisible(bool visible) => inner.SetCursorVisible(visible);
+
+        public void Dispose() => inner.Dispose();
     }
 
     /// <summary>A module that runs an action when it stops.</summary>
