@@ -37,6 +37,7 @@ public sealed partial class Overlay : IDisposable
     private readonly IImGuiNative _native;
     private readonly ThreadAffinity _owner;
     private readonly IWindow _window;
+    private readonly TextInputControl _textInput;
     private nint _context;
 
     private Overlay(IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log, IWindow window, nint context)
@@ -44,6 +45,7 @@ public sealed partial class Overlay : IDisposable
         _native = native;
         _owner = owner;
         _window = window;
+        _textInput = new TextInputControl(window, log);
         _context = context;
         Allocator = allocator;
         Log = log;
@@ -109,11 +111,16 @@ public sealed partial class Overlay : IDisposable
         return context.TryGetValue(out nint created) ? new Overlay(native, allocator, owner, log, window, created) : context.Error;
     }
 
-    /// <summary>Destroys the overlay's ImGui context. A second call does nothing.</summary>
+    /// <summary>
+    /// Destroys the overlay's ImGui context and stops the window's text input if the overlay started it. A second call
+    /// does nothing.
+    /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
     /// <remarks>
     /// Destroys the context under the process-wide lock and restores whichever context was current before (none, when that
-    /// was this overlay's context). Doesn't dispose anything in the options.
+    /// was this overlay's context). Then, outside the lock, calls <see cref="IWindow.StopTextInput"/> only if the overlay
+    /// started the window's text input; a failure is logged at <see cref="LogLevel.Warning"/> (unless an earlier failed
+    /// stop was), not thrown. Doesn't dispose anything in the options.
     /// </remarks>
     public void Dispose()
     {
@@ -125,13 +132,8 @@ public sealed partial class Overlay : IDisposable
 
         nint context = _context;
         _context = 0;
-        using Lock.Scope held = ImGuiSerialisation.Lock.EnterScope();
-        nint saved = _native.GetCurrentContext();
-        _native.SetCurrentContext(context);
-        _native.DestroyContext(context);
-
-        // Destroying the current context leaves none current; never make the destroyed one current again.
-        _native.SetCurrentContext(saved == context ? 0 : saved);
+        DestroyContext(_native, context);
+        _textInput.Release();
     }
 
     /// <summary>Starts one serialised use of the overlay's context; dispose the result to end it.</summary>
@@ -143,6 +145,18 @@ public sealed partial class Overlay : IDisposable
         _owner.ThrowIfNotCurrentThread(nameof(Overlay) + "." + nameof(EnterScope));
         ObjectDisposedException.ThrowIf(_context == 0, this);
         return new ImGuiScope(_native, _context);
+    }
+
+    /// <summary>Under the ImGui lock: destroys <paramref name="context"/>, restoring whichever context was current before.</summary>
+    private static void DestroyContext(IImGuiNative native, nint context)
+    {
+        using Lock.Scope held = ImGuiSerialisation.Lock.EnterScope();
+        nint saved = native.GetCurrentContext();
+        native.SetCurrentContext(context);
+        native.DestroyContext(context);
+
+        // Destroying the current context leaves none current; never make the destroyed one current again.
+        native.SetCurrentContext(saved == context ? 0 : saved);
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using System;
 using Brutal.ImGuiApi;
 using Brutal.Numerics;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.DebugOverlay.Internal;
 using BrutalEngine.Platform;
 
@@ -67,8 +68,14 @@ public sealed partial class Overlay
     /// pixel side (minimised) gets its events fed but no frame: they reach ImGui with the next frame that starts.
     /// </para>
     /// <para>
-    /// <b>Capture.</b> After <c>NewFrame</c>, <see cref="Capture"/> takes ImGui's <c>WantCaptureKeyboard</c>,
-    /// <c>WantCaptureMouse</c> and <c>WantTextInput</c>; a minimised frame sets it to <see cref="OverlayCapture.None"/>.
+    /// <b>Capture and text input.</b> After <c>NewFrame</c>, <see cref="Capture"/> takes ImGui's
+    /// <c>WantCaptureKeyboard</c>, <c>WantCaptureMouse</c> and <c>WantTextInput</c>; a minimised frame sets it to
+    /// <see cref="OverlayCapture.None"/>. Then, outside the lock: when <see cref="OverlayCapture.TextInput"/> is set and
+    /// <see cref="IWindow.IsTextInputActive"/> is <see langword="false"/>, the overlay calls
+    /// <see cref="IWindow.StartTextInput"/> and remembers that it did; when it is clear, the overlay calls
+    /// <see cref="IWindow.StopTextInput"/> only if it started text input, so text input the game started is never stopped.
+    /// A failed start or stop is retried at the next <see cref="BeginFrame(in OverlayInput)"/>; the first failure of each
+    /// logs one <see cref="LogLevel.Warning"/>.
     /// </para>
     /// </remarks>
     public void BeginFrame(in OverlayInput input)
@@ -81,6 +88,7 @@ public sealed partial class Overlay
         float scale = _window.DisplayScale;
 
         _capture = FeedAndStartFrame(input, window, pixels, density, scale);
+        _textInput.Update(_capture.TextInput);
     }
 
     /// <summary>
