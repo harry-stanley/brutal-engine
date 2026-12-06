@@ -18,6 +18,10 @@ internal interface IImGuiNative
     /// <param name="context">The context, or 0 for none.</param>
     public void SetCurrentContext(nint context);
 
+    /// <summary>Checks that the native library matches the binding's version and data layout.</summary>
+    /// <returns><see langword="true"/> when they match.</returns>
+    public bool CheckVersionAndDataLayout();
+
     /// <summary>Creates a context with its own font atlas.</summary>
     /// <returns>The new context. ImGui makes it current only when no context was current.</returns>
     public nint CreateContext();

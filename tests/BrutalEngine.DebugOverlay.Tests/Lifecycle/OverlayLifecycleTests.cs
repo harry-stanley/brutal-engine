@@ -29,7 +29,7 @@ public sealed class OverlayLifecycleTests
         using Overlay overlay = fixture.Create();
 
         Assert.Same(fixture.Allocator, overlay.Allocator);
-        Assert.Equal(["GetCurrentContext", "CreateContext", "SetCurrentContext", "SetCurrentContext"], fixture.Native.Calls);
+        Assert.Equal(["GetCurrentContext", "CheckVersionAndDataLayout", "CreateContext", "SetCurrentContext", "SetCurrentContext"], fixture.Native.Calls);
     }
 
     [Fact]

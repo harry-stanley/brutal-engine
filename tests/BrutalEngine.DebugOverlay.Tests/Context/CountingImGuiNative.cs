@@ -22,6 +22,9 @@ internal sealed class CountingImGuiNative : IImGuiNative
     /// </summary>
     public Exception? FailSetOwnContext { get; set; }
 
+    /// <summary>When false, <see cref="CheckVersionAndDataLayout"/> returns false without calling ImGui.</summary>
+    public bool LayoutMatches { get; set; } = true;
+
     /// <summary>Every native call made through this seam, in order, by member name.</summary>
     public List<string> Calls { get; } = [];
 
@@ -45,6 +48,12 @@ internal sealed class CountingImGuiNative : IImGuiNative
         }
 
         _real.SetCurrentContext(context);
+    }
+
+    public bool CheckVersionAndDataLayout()
+    {
+        Calls.Add(nameof(CheckVersionAndDataLayout));
+        return LayoutMatches && _real.CheckVersionAndDataLayout();
     }
 
     public nint CreateContext()
