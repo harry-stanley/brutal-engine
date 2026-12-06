@@ -142,6 +142,7 @@ public sealed partial class RecursiveDespawnTests
             buffer.Despawn(root);
             buffer.Playback();
 
+            Assert.Equal(4, buffer.DespawnRun.Capacity);
             Assert.Equal(1, world.EntityCount);
             Assert.Equal(RowTotal(world), world.EntityCount);
             Assert.Equal(60, world.Get<Health>(keep).Value);
