@@ -4,6 +4,7 @@ using System.Linq;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Adapters;
 using BrutalEngine.Graphics.Vulkan.Tests.Adapters;
 using BrutalEngine.Graphics.Vulkan.Tests.Recording;
 using Xunit;
@@ -178,8 +179,9 @@ public sealed class VulkanBackendTests
         rig.AssertNoWarnings();
     }
 
-    // No adapter on the test hosts has ASTC compression (neither desktop NVIDIA nor lavapipe), so requiring it rejects
-    // each of them; with SDL's offscreen surface NVIDIA also can't present, which adds a second reason there.
+    // A real adapter made to lack a required feature through the candidate hook, so every host rejects it: Unsupported
+    // naming the reason. With a compatible surface the hook also takes presentation from every family, which adds the
+    // presentation reason, first, as the rules order them. The instance (and surface) made before are destroyed.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -187,28 +189,57 @@ public sealed class VulkanBackendTests
     {
         using BackendRig rig = new();
         using SdlTestWindow? window = withSurface ? new SdlTestWindow() : null;
-        BackendDeviceRequest request = rig.Request(window is null ? null : BackendRig.Source(window)) with { RequiredFeatures = GraphicsFeatures.TextureCompressionAstc };
-        GraphicsAdapterInfo[] rejected = [.. rig.Enumerate(request).Where(a => a.RejectionReasons.Count > 0)];
-        foreach (GraphicsAdapterInfo adapter in rejected)
+        BackendDeviceRequest request = rig.Request(window is null ? null : BackendRig.Source(window)) with { RequiredFeatures = GraphicsFeatures.SamplerAnisotropy };
+        string expected = withSurface
+            ? "no queue family supports graphics and presents to the window; SamplerAnisotropy: samplerAnisotropy is missing"
+            : "SamplerAnisotropy: samplerAnisotropy is missing";
+        int[] suitable = rig.Suitable(request);
+        foreach (int index in suitable)
+        {
+            int instances = rig.Instances.Destroyed;
+            int surfaces = rig.Surfaces.Destroyed;
+            VulkanBackend.DeviceProbes probes = rig.Probes() with { Candidate = c => (withSurface ? WithoutPresent(c) : c) with { SamplerAnisotropy = false } };
+
+            Result<VulkanDevice> created = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), probes);
+
+            Assert.True(created.IsFailure, $"adapter {index} was created");
+            Assert.Equal(ErrorKind.Unsupported, created.Error.Kind);
+            Assert.Equal($"adapter {index} ({rig.Enumerate(request)[index].Name}) can't serve the request: {expected}", created.Error.Message);
+            Assert.Equal((instances + 1, surfaces + (withSurface ? 1 : 0)), (rig.Instances.Destroyed, rig.Surfaces.Destroyed));
+        }
+
+        Assert.NotEmpty(suitable);
+        Assert.Equal(0, rig.Devices.Destroyed);
+        rig.AssertNoWarnings();
+    }
+
+    // An adapter none of whose families presents to the compatible window (the candidate hook clears every family's
+    // present support, as NVIDIA reports SDL's offscreen surface): Unsupported with the presentation reason alone, and
+    // the instance and the surface destroyed. Runs on every presenting adapter, lavapipe included.
+    [Fact]
+    public void CreateDevice_NoFamilyPresents_FailsWithThePresentationReason()
+    {
+        using BackendRig rig = new();
+        using SdlTestWindow window = new();
+        BackendDeviceRequest request = rig.Request(BackendRig.Source(window));
+        IReadOnlyList<GraphicsAdapterInfo> adapters = rig.Enumerate(request);
+        int[] suitable = rig.Suitable(request);
+        foreach (int index in suitable)
         {
             int instances = rig.Instances.Destroyed;
             int surfaces = rig.Surfaces.Destroyed;
 
-            Result<VulkanDevice> created = rig.Backend.CreateDevice(request, adapter.Index, new BackendObjectTable(), rig.Probes());
+            Result<VulkanDevice> created = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), rig.Probes() with { Candidate = WithoutPresent });
 
-            Assert.True(created.IsFailure, $"{adapter.Name} was created");
+            Assert.True(created.IsFailure, $"adapter {index} was created");
             Assert.Equal(ErrorKind.Unsupported, created.Error.Kind);
-            Assert.Equal($"adapter {adapter.Index} ({adapter.Name}) can't serve the request: {string.Join("; ", adapter.RejectionReasons)}", created.Error.Message);
-            Assert.Equal((instances + 1, surfaces + (withSurface ? 1 : 0)), (rig.Instances.Destroyed, rig.Surfaces.Destroyed));
-            TestContext.Current.TestOutputHelper?.WriteLine(created.Error.Message);
+            Assert.Equal($"adapter {index} ({adapters[index].Name}) can't serve the request: no queue family supports graphics and presents to the window", created.Error.Message);
+            Assert.Equal((instances + 1, surfaces + 1), (rig.Instances.Destroyed, rig.Surfaces.Destroyed));
         }
 
+        Assert.NotEmpty(suitable);
         Assert.Equal(0, rig.Devices.Destroyed);
         rig.AssertNoWarnings();
-        if (rejected.Length == 0)
-        {
-            Assert.Skip("every adapter on this host has textureCompressionASTC_LDR, so none is rejected");
-        }
     }
 
     // A fault at each step: the step's error comes back, and everything made before it is destroyed (the instance, the
@@ -306,6 +337,9 @@ public sealed class VulkanBackendTests
         Assert.Equal("request", Assert.Throws<ArgumentNullException>(() => backend.CreateDevice(null!, index, new BackendObjectTable())).ParamName);
         Assert.Equal("objects", Assert.Throws<ArgumentNullException>(() => backend.CreateDevice(request, index, null!)).ParamName);
     }
+
+    private static AdapterCandidate WithoutPresent(AdapterCandidate candidate) =>
+        candidate with { QueueFamilies = Array.ConvertAll(candidate.QueueFamilies.ToArray(), f => f with { Present = false }) };
 
     private static T Created<T>(Result<T> result)
     {

@@ -291,6 +291,11 @@ public sealed class VulkanBackend : IGraphicsBackend
             return read.Error;
         }
 
+        if (probes.Candidate is { } edit)
+        {
+            candidate = edit(candidate);
+        }
+
         bool present = !made.Surface.IsNull();
         List<string> reasons = [];
         AdapterRules.AppendRejections(candidate, new AdapterRules.RulesRequest(request.RequiredFeatures, present), reasons);
@@ -375,6 +380,12 @@ public sealed class VulkanBackend : IGraphicsBackend
 
         /// <summary>Gets a test's counter of destroyed device cores, or <see langword="null"/>.</summary>
         public InstanceFactory.DestroyTracker? Devices { get; init; }
+
+        /// <summary>
+        /// Gets a test's edit of the adapter as read, applied before the rules judge it, so a row can make a real adapter
+        /// lack a feature or presentation on every host; <see langword="null"/> (production) keeps the adapter as read.
+        /// </summary>
+        public Func<AdapterCandidate, AdapterCandidate>? Candidate { get; init; }
     }
 
     // What a device creation has made so far, released newest first when it fails.

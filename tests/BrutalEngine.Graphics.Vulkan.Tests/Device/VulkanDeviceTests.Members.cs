@@ -9,7 +9,7 @@ using Xunit;
 namespace BrutalEngine.Graphics.Vulkan.Tests;
 
 // The member checklist mirrors IBackendDevice, member by member, with the rows that exercise each on a real device: a
-// row of this class by its name, a row of another class as "Class.Method".
+// row of this class by its name, a row of another class by its namespace-qualified class name and the method.
 public sealed partial class VulkanDeviceTests
 {
     private static readonly Dictionary<string, string[]> _memberRows = new()
@@ -29,7 +29,7 @@ public sealed partial class VulkanDeviceTests
         ["CreateComputePipeline"] = [nameof(Pipelines_RealDevice_ComputeInItsOwnTable)],
         ["SetDebugName"] = [nameof(Names_RealDevice_EveryKindNamesItsObject)],
         ["Destroy"] = [nameof(Dispose_LiveObjects_DestroysEveryObjectOnce), nameof(Destroy_StaleOrUndefined_DestroysNothing), nameof(BindGroups_DestroyPersistent_FreesItsSet)],
-        ["CreateSurface"] = [$"{nameof(VulkanDeviceSurfaceTests)}.{nameof(VulkanDeviceSurfaceTests.CreateSurface_FromSource_Succeeds)}", $"{nameof(VulkanDeviceSurfaceTests)}.{nameof(VulkanDeviceSurfaceTests.CreateSurface_SelectionSurface_IsReused)}"],
+        ["CreateSurface"] = [$"{typeof(VulkanDeviceSurfaceTests).FullName}.{nameof(VulkanDeviceSurfaceTests.CreateSurface_FromSource_Succeeds)}", $"{typeof(VulkanDeviceSurfaceTests).FullName}.{nameof(VulkanDeviceSurfaceTests.CreateSurface_SelectionSurface_IsReused)}"],
         ["DestroySurface"] = [nameof(Swapchains_DestroySurface_DestroysOwnedSurface)],
         ["CreateSwapchain"] = [nameof(Swapchains_RealDevice_RegisterImagesAndRecreate), nameof(Swapchains_PresentModeNotOffered_FallsBackAndWarns)],
         ["DestroySwapchain"] = [nameof(Swapchains_RealDevice_RegisterImagesAndRecreate)],
@@ -112,10 +112,12 @@ public sealed partial class VulkanDeviceTests
     private static IEnumerable<MemberInfo> InterfaceMembers() =>
         typeof(IBackendDevice).GetMembers().Concat(typeof(IDisposable).GetMembers()).Where(m => m is PropertyInfo || (m is MethodInfo method && !method.IsSpecialName));
 
+    // A row of another class names it namespace-qualified ("Namespace.Class.Method"), so classes that share a simple
+    // name (the two VulkanBackendTests) never make the lookup ambiguous.
     private static bool IsTestRow(string row)
     {
-        int dot = row.IndexOf('.', StringComparison.Ordinal);
-        Type? type = dot < 0 ? typeof(VulkanDeviceTests) : typeof(VulkanDeviceTests).Assembly.GetTypes().SingleOrDefault(t => t.Name == row[..dot] && t.IsPublic);
+        int dot = row.LastIndexOf('.');
+        Type? type = dot < 0 ? typeof(VulkanDeviceTests) : typeof(VulkanDeviceTests).Assembly.GetType(row[..dot]);
         return type?.GetMethod(row[(dot + 1)..]) is { } method && (method.IsDefined(typeof(FactAttribute)) || method.IsDefined(typeof(TheoryAttribute)));
     }
 }
