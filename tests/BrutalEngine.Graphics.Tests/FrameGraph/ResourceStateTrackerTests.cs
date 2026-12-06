@@ -191,9 +191,37 @@ public sealed class ResourceStateTrackerTests
     {
         _ = Pass(Buffer(ResourceState.CopyDestination));
         _tracker.Commit();
+        _tracker.EndFrame();
         _tracker.BeginFrame();
 
         Assert.Equal(["b1 CopyDestination>VertexBuffer"], Pass(Buffer(ResourceState.VertexBuffer)));
+    }
+
+    [Fact]
+    public void Discard_StartsTextureUndefinedThisFrame()
+    {
+        _ = Pass(Texture(ResourceState.ColorTarget, Whole));
+        _tracker.Commit();
+        _tracker.BeginFrame();
+
+        _tracker.Discard(5);
+
+        Assert.Equal(["t5[m0+3,l0+2] Undefined>ColorTarget"], Pass(Texture(ResourceState.ColorTarget, Whole)));
+    }
+
+    [Fact]
+    public void EndFrame_DropsUnregisteredBuffersOnly()
+    {
+        _ = Pass(Buffer(ResourceState.CopySource), ResourceUse.Buffer(9, ResourceState.CopySource));
+        _tracker.Commit();
+        Assert.NotNull(_tracker.Committed(false, 9));
+
+        _tracker.EndFrame();
+
+        Assert.Null(_tracker.Committed(false, 9));
+        Assert.Equal((1 << (int)ResourceState.CopySource, ShaderStages.None), Commit(false, 1));
+        _tracker.BeginFrame();
+        Assert.Equal(["b9 Undefined>CopySource"], Pass(ResourceUse.Buffer(9, ResourceState.CopySource)));
     }
 
     [Fact]
@@ -209,6 +237,7 @@ public sealed class ResourceStateTrackerTests
         Assert.NotNull(_tracker.Committed(true, 5));
         _tracker.Clear();
         Assert.Null(_tracker.Committed(true, 5));
+        Assert.Throws<InvalidOperationException>(() => _tracker.Discard(5));
     }
 
     [Fact]
@@ -219,6 +248,30 @@ public sealed class ResourceStateTrackerTests
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => _tracker.Need(ResourceUse.Texture(6, ResourceState.ColorTarget, Whole), out _, out _, out _));
 
         Assert.Contains("texture with backend id 6", error.Message, StringComparison.Ordinal);
+        Assert.Equal("five", _tracker.NameOf(5));
+        Assert.Null(_tracker.NameOf(6));
+    }
+
+    [Fact]
+    public void Rewrite_SecondWriteInBatch_TransitionsDestination()
+    {
+        _tracker.AddTexture(6, 1, 1, null);
+        _ = Pass(Buffer(ResourceState.CopyDestination), ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(0, 0)));
+
+        Assert.Empty(Texts(_tracker.Rewrite(Buffer(ResourceState.CopyDestination))));
+        Assert.Empty(Texts(_tracker.Rewrite(ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(0, 0)))));
+        Assert.Equal(["b1 CopyDestination>CopyDestination"], Texts(_tracker.Rewrite(Buffer(ResourceState.CopyDestination))));
+        Assert.Equal(["t6[m0+1,l0+1] CopyDestination>CopyDestination"], Texts(_tracker.Rewrite(ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(0, 0)))));
+    }
+
+    [Fact]
+    public void Rewrite_NextBatch_StartsUnwritten()
+    {
+        _ = Pass(Buffer(ResourceState.CopyDestination));
+        _ = _tracker.Rewrite(Buffer(ResourceState.CopyDestination));
+        _ = Pass(Buffer(ResourceState.CopyDestination));
+
+        Assert.Empty(Texts(_tracker.Rewrite(Buffer(ResourceState.CopyDestination))));
     }
 
     [Fact]

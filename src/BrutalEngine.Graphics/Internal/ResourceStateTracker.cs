@@ -37,8 +37,10 @@ namespace BrutalEngine.Graphics.Internal;
 /// </para>
 /// <para>
 /// <b>Frames.</b> Changes are working state until <see cref="Commit"/>: a plan that throws commits nothing, so the
-/// tracked states stay where the last submitted frame left them. A buffer is registered with <see cref="AddBuffer"/> or
-/// added when first used; textures must be registered with <see cref="AddTexture"/>.
+/// tracked states stay where the last submitted frame left them. Buffers registered with <see cref="AddBuffer"/> keep
+/// their state across frames; any other buffer id (staging blocks, the upload ring, transient allocations) is added
+/// when first used and dropped by <see cref="EndFrame"/>, so its state never outlives its frame. Textures must be
+/// registered with <see cref="AddTexture"/>.
 /// </para>
 /// <para>
 /// Not thread-safe: the device's owner thread only. Nothing allocates once the tables and lists have grown to the most a
@@ -61,13 +63,30 @@ internal sealed class ResourceStateTracker
     private int _passTouchedCount;
     private Touch[] _frameTouched = new Touch[16];
     private int _frameTouchedCount;
+    private ulong[] _transients = new ulong[16];
+    private int _transientCount;
     private long _pass;
     private long _frame;
 
-    /// <summary>Registers a buffer, starting <see cref="ResourceState.Undefined"/>; its state carries across frames.</summary>
+    /// <summary>Makes room for one more buffer or texture, so the next add can't fail for the table.</summary>
+    /// <param name="isTexture">Whether the room is for a texture.</param>
+    /// <exception cref="OutOfMemoryException">The table couldn't grow; it keeps its entries.</exception>
+    internal void Reserve(bool isTexture)
+    {
+        if (isTexture)
+        {
+            _textures.EnsureRoom(1);
+        }
+        else
+        {
+            _buffers.EnsureRoom(1);
+        }
+    }
+
+    /// <summary>Registers a buffer whose state carries across frames, starting <see cref="ResourceState.Undefined"/>.</summary>
     /// <param name="buffer">The buffer's backend id: non-zero.</param>
     /// <exception cref="OutOfMemoryException">The table couldn't grow (no room was reserved).</exception>
-    internal void AddBuffer(ulong buffer) => _buffers.GetOrAdd(buffer, out _) = default;
+    internal void AddBuffer(ulong buffer) => _buffers.GetOrAdd(buffer, out _) = new BufferEntry { Persistent = true };
 
     /// <summary>Registers a texture, every subresource starting <see cref="ResourceState.Undefined"/>.</summary>
     /// <param name="texture">The texture's backend id: non-zero.</param>
@@ -91,7 +110,7 @@ internal sealed class ResourceStateTracker
     {
         _buffers.Clear();
         _textures.Clear();
-        (_passTouchedCount, _frameTouchedCount, _transitionCount) = (0, 0, 0);
+        (_passTouchedCount, _frameTouchedCount, _transientCount, _transitionCount) = (0, 0, 0, 0);
     }
 
     /// <summary>Starts a frame's working state from the committed state.</summary>
@@ -99,6 +118,19 @@ internal sealed class ResourceStateTracker
     {
         _frame++;
         _frameTouchedCount = 0;
+    }
+
+    /// <summary>Puts every subresource of a registered texture in <see cref="ResourceState.Undefined"/> for this frame: an acquired swapchain image.</summary>
+    /// <param name="texture">The texture's backend id.</param>
+    /// <exception cref="InvalidOperationException">The texture isn't registered (a front-end bug).</exception>
+    internal void Discard(ulong texture)
+    {
+        ref TextureEntry entry = ref FindTexture(texture);
+        TouchFrame(ref entry.FrameTouched, texture, true);
+        foreach (ref Unit unit in entry.Units.AsSpan())
+        {
+            (unit.Working, unit.WorkingFrame) = (default, _frame);
+        }
     }
 
     /// <summary>Starts collecting a pass's uses.</summary>
@@ -124,7 +156,12 @@ internal sealed class ResourceStateTracker
         Access access = new(1 << (int)use.State, IsShader(use.State) ? use.Stages : ShaderStages.None);
         if (!use.IsTexture)
         {
-            ref BufferEntry buffer = ref _buffers.GetOrAdd(use.Resource, out _);
+            ref BufferEntry buffer = ref _buffers.GetOrAdd(use.Resource, out bool added);
+            if (added)
+            {
+                Append(ref _transients, ref _transientCount, use.Resource);
+            }
+
             if (buffer.Unit.NeedPass != _pass)
             {
                 Append(ref _passTouched, ref _passTouchedCount, new Touch(use.Resource, false));
@@ -169,7 +206,7 @@ internal sealed class ResourceStateTracker
     }
 
     /// <summary>Ends the open pass: computes its transitions and makes its needed states the working states.</summary>
-    /// <returns>The transitions, valid until the next <see cref="EndPass"/>; empty when none is needed.</returns>
+    /// <returns>The transitions, valid until the next <see cref="EndPass"/> or <see cref="Rewrite"/>; empty when none is needed.</returns>
     internal ReadOnlySpan<ResourceTransition> EndPass()
     {
         _transitionCount = 0;
@@ -209,6 +246,38 @@ internal sealed class ResourceStateTracker
         return _transitions.AsSpan(0, _transitionCount);
     }
 
+    /// <summary>
+    /// For the upload batch, after its <see cref="EndPass"/>: a copy destination that an earlier copy of the batch already
+    /// wrote gets a <see cref="ResourceState.CopyDestination"/>-to-<see cref="ResourceState.CopyDestination"/> transition;
+    /// otherwise it is marked written.
+    /// </summary>
+    /// <param name="destination">A copy's destination use, already needed in the batch.</param>
+    /// <returns>The transitions, valid until the next <see cref="EndPass"/> or <see cref="Rewrite"/>; empty for a first write.</returns>
+    internal ReadOnlySpan<ResourceTransition> Rewrite(in ResourceUse destination)
+    {
+        _transitionCount = 0;
+        if (!destination.IsTexture)
+        {
+            RewriteUnit(ref _buffers.Find(destination.Resource).Unit, destination.Resource, false, default);
+        }
+        else
+        {
+            ref TextureEntry texture = ref _textures.Find(destination.Resource);
+            SubresourceRange range = destination.Range;
+            for (int mip = range.BaseMipLevel; mip < range.BaseMipLevel + range.MipLevelCount; mip++)
+            {
+                for (int layer = range.BaseArrayLayer; layer < range.BaseArrayLayer + range.ArrayLayerCount; layer++)
+                {
+                    RewriteUnit(ref texture.Units[(mip * texture.Layers) + layer], destination.Resource, true, SubresourceRange.Single(mip, layer));
+                }
+
+                FoldMip();
+            }
+        }
+
+        return _transitions.AsSpan(0, _transitionCount);
+    }
+
     /// <summary>Makes the frame's working states the committed states: the plan succeeded.</summary>
     internal void Commit()
     {
@@ -228,6 +297,30 @@ internal sealed class ResourceStateTracker
         }
 
         _frameTouchedCount = 0;
+    }
+
+    /// <summary>Drops the buffers that weren't registered and were used since the last call: their state ends with the frame.</summary>
+    internal void EndFrame()
+    {
+        for (int i = 0; i < _transientCount; i++)
+        {
+            ref BufferEntry buffer = ref _buffers.Find(_transients[i]);
+            if (!Unsafe.IsNullRef(ref buffer) && !buffer.Persistent)
+            {
+                _ = _buffers.Remove(_transients[i]);
+            }
+        }
+
+        _transientCount = 0;
+    }
+
+    /// <summary>A registered texture's debug name, for error messages.</summary>
+    /// <param name="texture">The texture's backend id.</param>
+    /// <returns>The name; <see langword="null"/> when it has none or isn't registered.</returns>
+    internal string? NameOf(ulong texture)
+    {
+        ref TextureEntry entry = ref _textures.Find(texture);
+        return Unsafe.IsNullRef(ref entry) ? null : entry.Name;
     }
 
     /// <summary>The committed state of a buffer or a texture subresource, for tests.</summary>
@@ -340,6 +433,16 @@ internal sealed class ResourceStateTracker
         (unit.Working, unit.WorkingFrame) = (next, _frame);
     }
 
+    private void RewriteUnit(ref Unit unit, ulong id, bool isTexture, SubresourceRange range)
+    {
+        if (unit.WrittenPass == _pass)
+        {
+            Emit(id, isTexture, range, ResourceState.CopyDestination, ShaderStages.None, ResourceState.CopyDestination, ShaderStages.None);
+        }
+
+        unit.WrittenPass = _pass;
+    }
+
     // Appends a transition, extending the previous one when it is the same transition of the next layer of one mip level.
     private void Emit(ulong id, bool isTexture, SubresourceRange range, ResourceState before, ShaderStages beforeStages, ResourceState after, ShaderStages afterStages)
     {
@@ -407,11 +510,13 @@ internal sealed class ResourceStateTracker
         public Access Need;
         public long WorkingFrame;
         public long NeedPass;
+        public long WrittenPass;
     }
 
     private struct BufferEntry
     {
         public Unit Unit;
+        public bool Persistent;
     }
 
     private struct TextureEntry
