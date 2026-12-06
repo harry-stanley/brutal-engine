@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Platform;
 using BrutalEngine.Runtime;
 using Xunit;
@@ -56,6 +57,53 @@ public sealed class HeadlessHostTests
         Assert.Equal(graphics, hostBackend.LastDevice is not null);
         Assert.Equal(host.Platform.BaseDirectory, game.BaseDirectory);
         Assert.Equal(graphics ? 1 : 0, host.Platform.Windows.Count);
+    }
+
+    [Theory]
+    [InlineData("--frames")]
+    [InlineData("--headless")]
+    [InlineData("--no-graphics")]
+    public void Run_CommandLineOverridingHost_Throws(string option)
+    {
+        // The engine would apply these over the host's frame limit and mode. The option follows an allowed one, so a check
+        // of the first entry only would miss it.
+        string[] commandLine = option == "--frames" ? ["--log-level", "trace", option, "50"] : ["--log-level", "trace", option];
+        FakeGraphicsBackend backend = new(new FakeBackendScript());
+        EngineOptions engine = new HeadlessHostOptions().Engine with { CommandLine = commandLine };
+        using HeadlessHost host = new(new HeadlessHostOptions { Engine = engine, Graphics = backend });
+        PlatformProbeGame game = new();
+
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => host.Run(game, 3));
+
+        Assert.Equal("Engine", exception.ParamName);
+        Assert.Contains(option, exception.Message, StringComparison.Ordinal);
+        Assert.Contains("CommandLine", exception.Message, StringComparison.Ordinal);
+        Assert.False(game.Initialized);
+        Assert.Null(backend.LastDevice);
+        Assert.Empty(host.Platform.Windows);
+    }
+
+    [Fact]
+    public void Run_AllowedCommandLine_ReachesRun()
+    {
+        EngineOptions engine = new HeadlessHostOptions().Engine with { CommandLine = ["--log-level", "trace", "--size", "640x480"] };
+        using HeadlessHost host = new(new HeadlessHostOptions { Engine = engine, Graphics = new FakeGraphicsBackend(new FakeBackendScript()) });
+        bool traceEnabled = false;
+        WindowSize? windowSize = null;
+        PlatformProbeGame game = new()
+        {
+            OnInitializeContext = context =>
+            {
+                traceEnabled = context.Logger.IsEnabled(context.Logger.CreateCategory("Probe"), LogLevel.Trace);
+                windowSize = context.Window?.ContentSize;
+            },
+        };
+
+        HostRunResult result = host.Run(game, 3);
+
+        Assert.Equal((HostExitCode.Success, 3L), (result.ExitCode, result.FramesRun));
+        Assert.True(traceEnabled);
+        Assert.Equal(new WindowSize(640, 480), windowSize);
     }
 
     [Theory]

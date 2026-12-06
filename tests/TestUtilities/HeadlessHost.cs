@@ -20,9 +20,14 @@ namespace BrutalEngine.TestUtilities;
 /// <see cref="HeadlessHostOptions.Graphics"/>, and <see cref="HostBackends.ShowFatalError"/> records the box in
 /// <see cref="FakePlatform.MessageBoxes"/>. With <see cref="HeadlessHostOptions.Graphics"/> <see langword="null"/> the
 /// runs are <see cref="HeadlessMode.NoSurface"/>; with a backend they keep <see cref="EngineOptions.Headless"/>, which the
-/// fake platform only reports. The platform's mode is fixed when the host is created, so a <c>--headless</c> or
-/// <c>--no-graphics</c> in <see cref="EngineOptions.CommandLine"/> doesn't change what it reports: set
-/// <see cref="EngineOptions.Headless"/> instead.
+/// fake platform only reports.
+/// </para>
+/// <para>
+/// The engine applies <see cref="EngineOptions.CommandLine"/> over those options, so <see cref="Run(IGame, int)"/> rejects
+/// a command line that would override them: one with an entry equal to <c>--frames</c>, <c>--headless</c> or
+/// <c>--no-graphics</c>. The engine takes those names only as exact, separate entries (it has no <c>--name=value</c>
+/// form), so an entry equal to one of them is the rule. Every other option, and the command-line handling itself, reaches
+/// the run as given.
 /// </para>
 /// <para>
 /// <b>Time.</b> <see cref="Time"/> is the platform's clock. When the run has a surface, each event pump advances it by
@@ -97,7 +102,10 @@ public sealed class HeadlessHost : IDisposable
     /// <param name="frames">The run's frame limit, from 1.</param>
     /// <returns>The host's result.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="frames"/> is below 1, or as for <see cref="GameHost.Execute(IGame, EngineOptions)"/>.</exception>
-    /// <exception cref="ArgumentException">As for <see cref="GameHost.Execute(IGame, EngineOptions)"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// The engine options' command line holds <c>--frames</c>, <c>--headless</c> or <c>--no-graphics</c>, or as for
+    /// <see cref="GameHost.Execute(IGame, EngineOptions)"/>.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
     public HostRunResult Run<TGame>(int frames)
         where TGame : IGame, new() => Run(new TGame(), frames);
@@ -111,7 +119,12 @@ public sealed class HeadlessHost : IDisposable
     /// <returns>The host's result, unchanged.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="game"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="frames"/> is below 1, or as for <see cref="GameHost.Execute(IGame, EngineOptions)"/>.</exception>
-    /// <exception cref="ArgumentException">An engine option breaks its rule, as for <see cref="GameHost.Execute(IGame, EngineOptions)"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// The engine options' command line holds <c>--frames</c>, <c>--headless</c> or <c>--no-graphics</c>, which would
+    /// override the run's frame limit or mode (<see cref="ArgumentException.ParamName"/> is
+    /// <c>Engine</c>; checked before anything runs); or an engine option breaks its rule, as for
+    /// <see cref="GameHost.Execute(IGame, EngineOptions)"/>.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the one that created the host.</exception>
     /// <remarks>An exception from the game, a module or the engine propagates unchanged, as from the host itself.</remarks>
@@ -121,6 +134,7 @@ public sealed class HeadlessHost : IDisposable
         ArgumentNullException.ThrowIfNull(game);
         ArgumentOutOfRangeException.ThrowIfLessThan(frames, 1);
         EngineOptions engine = _options.Engine;
+        RejectOverridingCommandLine(engine.CommandLine, nameof(HeadlessHostOptions.Engine));
         return GameHost.Execute(game, engine with
         {
             FrameLimit = frames,
@@ -132,6 +146,27 @@ public sealed class HeadlessHost : IDisposable
                 ShowFatalError = _hostPlatform.ShowFatalError,
             },
         });
+    }
+
+    // The engine applies the command line after these options are built (GameHost.Execute), so these three names would
+    // override the run's frame limit and mode. A null list or entry is left to the engine's own option checks. The
+    // parameter names the options' Engine, which the constructor took: Run has no parameter of its own for it.
+    private static void RejectOverridingCommandLine(IReadOnlyList<string>? commandLine, string parameter)
+    {
+        if (commandLine is null)
+        {
+            return;
+        }
+
+        foreach (string argument in commandLine)
+        {
+            if (argument is "--frames" or "--headless" or "--no-graphics")
+            {
+                throw new ArgumentException(
+                    $"HeadlessHostOptions.Engine.CommandLine must not hold {argument}: it would override the frame limit and mode the host sets. Pass the frame count to Run, and choose the mode with HeadlessHostOptions.Graphics and EngineOptions.Headless.",
+                    parameter);
+            }
+        }
     }
 
     /// <summary>Disposes the platform, deleting its temporary directories; a second call does nothing.</summary>

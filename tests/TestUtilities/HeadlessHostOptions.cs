@@ -21,7 +21,10 @@ public sealed record HeadlessHostOptions
     /// Each run replaces <see cref="EngineOptions.FrameLimit"/> with its frame count and
     /// <see cref="EngineOptions.Backends"/> with the host's own, whatever they hold here; with <see cref="Graphics"/>
     /// <see langword="null"/> it also replaces <see cref="EngineOptions.Headless"/> with
-    /// <see cref="HeadlessMode.NoSurface"/>. Everything else, the command line included, reaches the host as given.
+    /// <see cref="HeadlessMode.NoSurface"/>. Its <see cref="EngineOptions.CommandLine"/> must not hold an entry equal to
+    /// <c>--frames</c>, <c>--headless</c> or <c>--no-graphics</c>, which would override those: each run throws
+    /// <see cref="ArgumentException"/> first. Everything else, the rest of the command line included, reaches the host as
+    /// given.
     /// </remarks>
     public EngineOptions Engine { get; init; } = new() { Organization = "Tests", Application = "Headless" };
 
