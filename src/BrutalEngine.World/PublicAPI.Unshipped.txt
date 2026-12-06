@@ -36,6 +36,10 @@ BrutalEngine.World.Commands.CommandBuffer.SpawnBatch<T1, T2, T3>(System.ReadOnly
 BrutalEngine.World.Commands.CommandBuffer.SpawnBatch<T1, T2>(System.ReadOnlySpan<T1> c1, System.ReadOnlySpan<T2> c2, System.Span<BrutalEngine.World.Entity> entities) -> void
 BrutalEngine.World.Commands.CommandBuffer.SpawnBatch<T1>(System.ReadOnlySpan<T1> c1, System.Span<BrutalEngine.World.Entity> entities) -> void
 BrutalEngine.World.Commands.CommandBuffer.World.get -> BrutalEngine.World.EcsWorld!
+BrutalEngine.World.ComponentAttribute
+BrutalEngine.World.ComponentAttribute.ComponentAttribute() -> void
+BrutalEngine.World.ComponentAttribute.SchemaVersion.get -> uint
+BrutalEngine.World.ComponentAttribute.SchemaVersion.set -> void
 BrutalEngine.World.ComponentId
 BrutalEngine.World.ComponentId.ComponentId() -> void
 BrutalEngine.World.ComponentId.Equals(BrutalEngine.World.ComponentId other) -> bool

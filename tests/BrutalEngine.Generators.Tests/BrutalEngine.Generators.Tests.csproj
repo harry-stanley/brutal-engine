@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/BrutalEngine.Generators/BrutalEngine.Generators.csproj" />
+    <!-- The real World types, so generated code is compiled and run against the exact metadata it names. -->
+    <ProjectReference Include="../../src/BrutalEngine.World/BrutalEngine.World.csproj" />
+  </ItemGroup>
+
+  <!--
+    Where restore put packages: GeneratorHarness loads the NativeAOT analyzers (ILLink.RoslynAnalyzer) from the
+    Microsoft.NET.ILLink.Tasks package that BrutalEngine.World's restore already pulls in for IsAotCompatible.
+  -->
+  <ItemGroup>
+    <AssemblyMetadata Include="NuGetPackageRoot" Value="$(NuGetPackageRoot)" />
+  </ItemGroup>
+</Project>
