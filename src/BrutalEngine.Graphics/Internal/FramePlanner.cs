@@ -295,24 +295,7 @@ internal sealed unsafe class FramePlanner(INativeAllocator allocator) : IDisposa
 
         if (required > _capacity)
         {
-            long capacity = Math.Max(CommandWriter.DefaultInitialCapacity, (long)_capacity);
-            while (capacity < required)
-            {
-                capacity *= 2;
-            }
-
-            int newCapacity = (int)Math.Min(capacity, CommandWriter.MaxCapacity);
-            byte* block = (byte*)allocator.Allocate((nuint)newCapacity, CommandRecordHeader.Alignment);
-
-            // Sound: the new block holds newCapacity >= _length bytes; the old one holds _length written bytes.
-            new ReadOnlySpan<byte>(_block, _length).CopyTo(new Span<byte>(block, _length));
-            if (_block != null)
-            {
-                allocator.Free(_block);
-            }
-
-            _block = block;
-            _capacity = newCapacity;
+            Grow(required);
         }
 
         // Sound: _length + padded <= _capacity after the growth above.
@@ -320,6 +303,29 @@ internal sealed unsafe class FramePlanner(INativeAllocator allocator) : IDisposa
         new Span<byte>(record, (int)padded).Clear();
         _length = (int)required;
         return record;
+    }
+
+    // Replaces the block with one of at least `required` bytes (at most the stream maximum), keeping the written bytes.
+    private void Grow(long required)
+    {
+        long capacity = Math.Max(CommandWriter.DefaultInitialCapacity, (long)_capacity);
+        while (capacity < required)
+        {
+            capacity *= 2;
+        }
+
+        int newCapacity = (int)Math.Min(capacity, CommandWriter.MaxCapacity);
+        byte* block = (byte*)allocator.Allocate((nuint)newCapacity, CommandRecordHeader.Alignment);
+
+        // Sound: the new block holds newCapacity >= _length bytes; the old one holds _length written bytes.
+        new ReadOnlySpan<byte>(_block, _length).CopyTo(new Span<byte>(block, _length));
+        if (_block != null)
+        {
+            allocator.Free(_block);
+        }
+
+        _block = block;
+        _capacity = newCapacity;
     }
 
     /// <summary>A removal <see cref="Forget"/> deferred to the next <see cref="EndFrame"/>.</summary>

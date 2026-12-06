@@ -159,6 +159,7 @@ public sealed partial class FramePlannerTests : IDisposable
         var reader = new CommandReader(plan.Commands);
         while (reader.MoveNext() && reader.Kind != CommandKind.ClearSwapchainImage)
         {
+            // Skips the records before the clear.
         }
 
         Assert.Equal(1, reader.Payload<ClearSwapchainImageCommand>().AcquiredIndex);
