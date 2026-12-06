@@ -287,32 +287,42 @@ public sealed class ComponentGeneratorTests
             TestContext.Current.CancellationToken);
         Assert.Equal(7, result.GeneratedSources.Length);
 
-        // Warnings as errors at every warning level, nullable on, plus the NativeAOT, trim and single-file analyzers.
+        // Warnings as errors at every warning level, nullable on, plus BrutalEngine.Analyzers and the NativeAOT, trim and
+        // single-file analyzers.
         ImmutableArray<Diagnostic> diagnostics = await GeneratorHarness.AnalyzeAsync(
-            output, GeneratorHarness.AotAnalyzers(), TestContext.Current.CancellationToken);
+            output, GeneratorHarness.BuildAnalyzers(), TestContext.Current.CancellationToken);
         Assert.Empty(GeneratorHarness.Problems(diagnostics));
     }
 
     [Fact]
-    public async Task AotAnalyzers_ReportRequiresDynamicCode()
+    public async Task BuildAnalyzers_ReportDynamicCodeAndDiscardedResult()
     {
-        // The control for the warning-free test: the loaded AOT and trim analyzers are live and report as errors.
+        // The control for the warning-free test: the loaded AOT, trim and BrutalEngine analyzers are live and report as
+        // errors.
         const string source = """
             using System.Diagnostics.CodeAnalysis;
+            using BrutalEngine.Core;
             public static class C
             {
                 [RequiresDynamicCode("dynamic")]
                 [RequiresUnreferencedCode("trim")]
                 private static void Dynamic() { }
 
+                private static Result Work() => Result.Success;
+
                 public static void Call() => Dynamic();
+
+                public static void Discard()
+                {
+                    Work();
+                }
             }
             """;
         ImmutableArray<Diagnostic> diagnostics = await GeneratorHarness.AnalyzeAsync(
-            GeneratorHarness.Compile(GeneratorHarness.References(), source), GeneratorHarness.AotAnalyzers(), TestContext.Current.CancellationToken);
+            GeneratorHarness.Compile(GeneratorHarness.References(), source), GeneratorHarness.BuildAnalyzers(), TestContext.Current.CancellationToken);
 
         Assert.Equal(
-            ["IL2026", "IL3050"],
+            ["BE1001", "IL2026", "IL3050"],
             diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id).Order(StringComparer.Ordinal));
     }
 

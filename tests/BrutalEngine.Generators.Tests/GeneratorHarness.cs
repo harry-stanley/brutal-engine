@@ -9,6 +9,7 @@ using System.Runtime.Loader;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using BrutalEngine.Analyzers;
 using BrutalEngine.Core;
 using BrutalEngine.World;
 using Microsoft.CodeAnalysis;
@@ -18,7 +19,10 @@ using Xunit;
 
 namespace BrutalEngine.Generators.Tests;
 
-/// <summary>Compiles snippets, runs a generator over them, and checks the result as the repository's build would.</summary>
+/// <summary>
+/// Compiles snippets, runs a generator over them, and checks the result under the repository's compile rules with
+/// BrutalEngine.Analyzers and the NativeAOT, trim and single-file analyzers; the SDK's CA and IDE analyzers don't run.
+/// </summary>
 internal static class GeneratorHarness
 {
     private static readonly ImmutableArray<MetadataReference> _framework = CreateFrameworkReferences();
@@ -73,10 +77,11 @@ internal static class GeneratorHarness
         [.. diagnostics.Where(d => d.Severity != DiagnosticSeverity.Hidden).Select(d => d.ToString())];
 
     /// <summary>
-    /// The NativeAOT, trim and single-file analyzers that an <c>IsAotCompatible</c> library builds with: ILLink.RoslynAnalyzer
-    /// from the Microsoft.NET.ILLink.Tasks version BrutalEngine.World's lock file pins.
+    /// The analyzers an engine library builds with: BrutalEngine.Analyzers, plus the NativeAOT, trim and single-file
+    /// analyzers of an <c>IsAotCompatible</c> library (ILLink.RoslynAnalyzer from the Microsoft.NET.ILLink.Tasks version
+    /// BrutalEngine.World's lock file pins).
     /// </summary>
-    public static ImmutableArray<DiagnosticAnalyzer> AotAnalyzers()
+    public static ImmutableArray<DiagnosticAnalyzer> BuildAnalyzers()
     {
         string packages = typeof(GeneratorHarness).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Single(a => a.Key == "NuGetPackageRoot").Value!;
@@ -86,7 +91,7 @@ internal static class GeneratorHarness
         string path = Path.Combine(packages, "microsoft.net.illink.tasks", version, "analyzers", "dotnet", "cs", "ILLink.RoslynAnalyzer.dll");
         ImmutableArray<DiagnosticAnalyzer> analyzers = new AnalyzerFileReference(path, new IsolatedAnalyzerLoader("ILLink")).GetAnalyzers(LanguageNames.CSharp);
         Assert.False(analyzers.IsEmpty, "No analyzers loaded from " + path);
-        return analyzers;
+        return [.. analyzers, new DiscardedStatusResultAnalyzer()];
     }
 
     /// <summary>Runs <paramref name="analyzers"/> with the switches <c>IsAotCompatible</c> sets turned on.</summary>

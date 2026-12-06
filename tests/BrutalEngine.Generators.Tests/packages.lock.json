@@ -182,6 +182,9 @@
           "xunit.v3.runner.common": "[4.0.3]"
         }
       },
+      "brutalengine.analyzers": {
+        "type": "Project"
+      },
       "brutalengine.core": {
         "type": "Project"
       },

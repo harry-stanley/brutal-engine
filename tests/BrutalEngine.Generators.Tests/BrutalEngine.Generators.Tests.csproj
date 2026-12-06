@@ -7,6 +7,8 @@
     <ProjectReference Include="../../src/BrutalEngine.Generators/BrutalEngine.Generators.csproj" />
     <!-- The real World types, so generated code is compiled and run against the exact metadata it names. -->
     <ProjectReference Include="../../src/BrutalEngine.World/BrutalEngine.World.csproj" />
+    <!-- The repository's own analyzers, run over generated code beside the NativeAOT analyzers. -->
+    <ProjectReference Include="../../src/BrutalEngine.Analyzers/BrutalEngine.Analyzers.csproj" />
   </ItemGroup>
 
   <!--
