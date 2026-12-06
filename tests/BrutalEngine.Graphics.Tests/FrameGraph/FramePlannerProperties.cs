@@ -105,9 +105,10 @@ public sealed class FramePlannerProperties
                 coveredReads += checker.CoveredReads;
                 widenedReads += checker.WidenedReadsBesideWrites;
             }
-            catch (Exception exception) when (exception is not XunitException)
+            catch (Exception exception)
             {
-                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}) failed: [{string.Join(", ", steps)}]", exception);
+                // Checker assertions too, so every failure names its stream and steps.
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}) failed: [{string.Join(", ", steps)}]: {exception.Message}", exception);
             }
         }
 
