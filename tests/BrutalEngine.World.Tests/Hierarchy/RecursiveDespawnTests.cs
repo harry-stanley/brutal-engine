@@ -127,6 +127,9 @@ public sealed partial class RecursiveDespawnTests
     [InlineData("descendant's removal", "record by record")]
     [InlineData("descendant moved before it is yielded", "direct")]
     [InlineData("descendant moved before it is yielded", "record by record")]
+    [InlineData("parent's move", "batched")]
+    [InlineData("descendant's removal", "batched")]
+    [InlineData("descendant moved before it is yielded", "batched")]
     public void Despawn_RemovesEachRowWhereItIsNow(string fixture, string route)
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
@@ -290,6 +293,9 @@ public sealed partial class RecursiveDespawnTests
     [InlineData("wide", "batched")]
     [InlineData("deep", "record by record")]
     [InlineData("wide", "record by record")]
+    [InlineData("only child", "direct")]
+    [InlineData("only child", "batched")]
+    [InlineData("only child", "record by record")]
     public void DeepAndWide_DoNotAllocate(string shape, string route)
     {
         // Warm every path on another world first (JIT, the sort helper), then measure on a fresh one, whose walk
@@ -298,12 +304,14 @@ public sealed partial class RecursiveDespawnTests
         long allocated = DespawnTree(shape, route, out long nativeAllocations, out int despawned);
 
         Assert.Equal(0, allocated);
-        Assert.Equal(shape == "deep" ? new WorldOptions().MaxHierarchyDepth : 10_001, despawned);
-        Assert.True(shape == "wide" || nativeAllocations > 0, $"the deep walk made {nativeAllocations} allocator calls");
+        Assert.Equal(shape switch { "deep" => new WorldOptions().MaxHierarchyDepth, "wide" => 10_001, _ => 4 }, despawned);
+        Assert.True(shape != "deep" || nativeAllocations > 0, $"the deep walk made {nativeAllocations} allocator calls");
     }
 
     // Builds a deep chain (its last entity at depth MaxHierarchyDepth) or a wide tree (10,000 children), with the root one
-    // of two children of a top entity, and returns the managed bytes its despawn allocated.
+    // of two children of a top entity, or three children under a root that is the top's only child, so the top moves and a
+    // batched run removes what it gathered first (a twin family warms that move's archetype and edge). Returns the
+    // managed bytes the root's despawn allocated.
     private static long DespawnTree(string shape, string route, out long nativeAllocations, out int despawned)
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
@@ -315,7 +323,16 @@ public sealed partial class RecursiveDespawnTests
             Entity root = world.Spawn(new Health(0));
             world.SetParent(other, top);
             world.SetParent(root, top);
-            int size = shape == "deep" ? new WorldOptions().MaxHierarchyDepth - 1 : 10_000;
+            if (shape == "only child")
+            {
+                world.Despawn(other);
+                Entity twinTop = world.Spawn(new Health(-3));
+                world.SetParent(world.Spawn(new Health(-4)), twinTop);
+                world.Despawn(world.GetChildren(twinTop)[0]);
+                world.Despawn(twinTop);
+            }
+
+            int size = shape switch { "deep" => new WorldOptions().MaxHierarchyDepth - 1, "wide" => 10_000, _ => 3 };
             Entity previous = root;
             for (int i = 1; i <= size; i++)
             {
@@ -332,7 +349,7 @@ public sealed partial class RecursiveDespawnTests
             allocated = GC.GetAllocatedBytesForCurrentThread() - start;
             nativeAllocations = tracking.TotalAllocationCount - allocations;
             despawned = before - world.EntityCount;
-            Assert.Equal([other], world.GetChildren(top).ToArray());
+            Assert.Equal(shape == "only child" ? [] : [other], world.GetChildren(top).ToArray());
         }
 
         tracking.ThrowIfLeaks();
