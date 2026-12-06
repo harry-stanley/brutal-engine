@@ -247,6 +247,71 @@ public sealed class ResourceStateTrackerTests
         Assert.Equal((1 << (int)ResourceState.VertexBuffer, ShaderStages.None), Commit(false, 100));
     }
 
+    [Fact]
+    public void TextureLayersWithGap_OneTransitionPerRun()
+    {
+        _tracker.AddTexture(6, 1, 3, "six");
+
+        Assert.Equal(
+            ["t6[m0+1,l0+1] Undefined>ColorTarget", "t6[m0+1,l2+1] Undefined>ColorTarget"],
+            Pass(ResourceUse.Texture(6, ResourceState.ColorTarget, new SubresourceRange(0, 1, 0, 1)), ResourceUse.Texture(6, ResourceState.ColorTarget, new SubresourceRange(0, 1, 2, 1))));
+    }
+
+    [Fact]
+    public void TextureMipsWithGap_NotFolded()
+    {
+        Assert.Equal(
+            ["t5[m0+1,l0+2] Undefined>ColorTarget", "t5[m2+1,l0+2] Undefined>ColorTarget"],
+            Pass(Texture(ResourceState.ColorTarget, new SubresourceRange(0, 1, 0, 2)), Texture(ResourceState.ColorTarget, new SubresourceRange(2, 1, 0, 2))));
+    }
+
+    [Fact]
+    public void NextMipOtherLayers_NotFolded()
+    {
+        Assert.Equal(
+            ["t5[m0+1,l0+1] Undefined>ColorTarget", "t5[m1+1,l1+1] Undefined>ColorTarget"],
+            Pass(Texture(ResourceState.ColorTarget, new SubresourceRange(0, 1, 0, 1)), Texture(ResourceState.ColorTarget, new SubresourceRange(1, 1, 1, 1))));
+    }
+
+    [Fact]
+    public void WriteWithReadToItself_NewStages_TransitionsBoth()
+    {
+        // The read is in the current state but from a stage that hasn't seen the last access, so it isn't covered.
+        _ = Pass(Buffer(ResourceState.UniformRead, V));
+
+        Assert.Equal(
+            ["b1 UniformRead@V>UniformRead@C", "b1 UniformRead@V>StorageReadWrite@C"],
+            Pass(Buffer(ResourceState.UniformRead, C), Buffer(ResourceState.StorageReadWrite, C)));
+    }
+
+    [Fact]
+    public void Need_ConflictPastRangeBase_ReportsIt()
+    {
+        _tracker.BeginPass();
+        Assert.True(_tracker.Need(Texture(ResourceState.SampledRead, new SubresourceRange(2, 1, 1, 1), F), out _, out _, out _));
+
+        bool ok = _tracker.Need(Texture(ResourceState.StorageRead, Whole, C), out ResourceState held, out int mip, out int layer);
+
+        Assert.False(ok);
+        Assert.Equal((ResourceState.SampledRead, 2, 1), (held, mip, layer));
+    }
+
+    [Fact]
+    public void SameTextureTwiceInPass_OneMergedTransition()
+    {
+        Assert.Equal(
+            ["t5[m0+2,l0+1] Undefined>ColorTarget"],
+            Pass(Texture(ResourceState.ColorTarget, new SubresourceRange(0, 1, 0, 1)), Texture(ResourceState.ColorTarget, new SubresourceRange(1, 1, 0, 1))));
+    }
+
+    [Fact]
+    public void NewReadState_TransitionsFromLowestCurrentState()
+    {
+        _ = Pass(Buffer(ResourceState.VertexBuffer), Buffer(ResourceState.UniformRead, V));
+
+        Assert.Equal(["b1 VertexBuffer>StorageRead@VF"], Pass(Buffer(ResourceState.StorageRead, F)));
+    }
+
     private static SubresourceRange Whole => new(0, 3, 0, 2);
 
     private static ResourceUse Buffer(ResourceState state, ShaderStages stages = ShaderStages.None) => ResourceUse.Buffer(1, state, stages);

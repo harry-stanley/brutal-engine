@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Graphics.Backend;
@@ -135,6 +136,8 @@ internal sealed class ResourceStateTracker
 
         ref TextureEntry texture = ref FindTexture(use.Resource);
         SubresourceRange range = use.Range;
+        Debug.Assert(range.BaseMipLevel >= 0 && range.MipLevelCount > 0 && (range.BaseMipLevel + range.MipLevelCount) * texture.Layers <= texture.Units.Length
+            && range.BaseArrayLayer >= 0 && range.ArrayLayerCount > 0 && range.BaseArrayLayer + range.ArrayLayerCount <= texture.Layers, "The range lies outside the texture.");
         for (int mip = range.BaseMipLevel; mip < range.BaseMipLevel + range.MipLevelCount; mip++)
         {
             for (int layer = range.BaseArrayLayer; layer < range.BaseArrayLayer + range.ArrayLayerCount; layer++)
