@@ -14,8 +14,8 @@ namespace BrutalEngine.Runtime.Tests.Rendering;
 
 /// <summary>
 /// The rendered frame of docs/design/runtime.md section 4, "One frame": the order of the device's frame calls and the
-/// frame modules' phases, each swapchain status, the fatal failed recreation after a lost surface, and the main window's
-/// close request.
+/// frame modules' phases, each swapchain status, the fatal failed recreation after a lost surface (unless the main window
+/// is minimised: MinimisedTests), and the main window's close request.
 /// </summary>
 public sealed class RenderPathTests
 {
@@ -167,12 +167,14 @@ public sealed class RenderPathTests
         }
     }
 
-    [Fact]
-    public void FailedRecreation_AfterSurfaceLost_Fatal()
+    [Theory]
+    [InlineData(ErrorKind.NotFound)]
+    [InlineData(ErrorKind.Cancelled)] // cancelled while the main window isn't minimised: only a minimised window waits
+    public void FailedRecreation_AfterSurfaceLost_Fatal(ErrorKind kind)
     {
         using GraphicsHarness harness = new();
         RenderProbe probe = new(harness, "a");
-        EngineError error = new(ErrorKind.NotFound, "The surface is gone for good.", 3);
+        EngineError error = new(kind, "The surface is gone for good.", 3);
         GraphicsGame game = new(harness, probe)
         {
             OnInitialize = _ =>
