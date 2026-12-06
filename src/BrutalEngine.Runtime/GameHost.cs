@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Sdl3;
 using BrutalEngine.Runtime.Internal;
@@ -16,8 +18,7 @@ namespace BrutalEngine.Runtime;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Misuse</b> throws before anything starts: <see langword="null"/> or invalid options, a headless mode the host
-/// doesn't support yet, and a second run with the default SDL 3 platform while one is live in the process (SDL allows
+/// <b>Misuse</b> throws before anything starts: <see langword="null"/> or invalid options, and a second run with the default SDL 3 platform while one is live in the process (SDL allows
 /// one platform per process). Every other way a run can end is reported in its <see cref="HostRunResult"/>: a fatal
 /// start-up step that fails ends it with <see cref="HostExitCode.StartupFailed"/> and <see cref="HostRunResult.Failure"/>
 /// naming the step, after the steps that completed were undone in reverse.
@@ -31,10 +32,16 @@ namespace BrutalEngine.Runtime;
 /// repeated or bad option, a missing value, or <c>--headless</c> with <c>--no-graphics</c> is a usage error: the host
 /// writes one line naming the argument and the usage text to standard error and returns
 /// <see cref="HostExitCode.Usage"/> with a <see cref="HostRunResult.Failure"/> at <see cref="HostStep.Configure"/>
-/// (<see cref="ErrorKind.InvalidData"/>) before anything starts. The headless-mode check runs on the result, so a valid
-/// <c>--headless</c> throws the same <see cref="ArgumentException"/> as <see cref="HeadlessMode.Offscreen"/> from code
-/// until the graphics steps land. <c>--log-level</c> sets the minimum level of the host's logger
+/// (<see cref="ErrorKind.InvalidData"/>) before anything starts. <c>--log-level</c> sets the minimum level of the host's logger
 /// (<see cref="Core.Logging.LogLevel.Information"/> without it).
+/// </para>
+/// <para>
+/// <b>Graphics.</b> Unless the run is <see cref="HeadlessMode.NoSurface"/>, the host creates the graphics backend (the
+/// Vulkan backend unless <see cref="HostBackends.Graphics"/> gives one) before the platform, which gets its Vulkan loader
+/// (the default platform only), then the main window from <see cref="EngineOptions.Window"/>, then the graphics device
+/// with that window and its swapchain. Shutdown destroys the swapchain, runs the device's leak check (with the leak check
+/// on), disposes the device, then the window, then the platform. Graphics validation that reported an error or a warning
+/// turns a run that otherwise succeeded into <see cref="HostExitCode.ValidationMessages"/>.
 /// </para>
 /// <para>
 /// <b>The frame loop</b> starts in <see cref="HostPhase.Running"/>, with the frame clock rebased so start-up time isn't
@@ -58,17 +65,18 @@ namespace BrutalEngine.Runtime;
 /// <para>
 /// <b>Fatal failures</b> are logged at <see cref="Core.Logging.LogLevel.Critical"/> and shown in a message box with the
 /// error before the completed steps are undone: through the live platform's <see cref="IPlatform.ShowMessageBox"/>,
-/// or, with no live platform, <see cref="HostBackends.ShowFatalError"/> or, for the default platform,
+/// or, with no live platform, <see cref="HostBackends.ShowFatalError"/> if set, otherwise, for the default platform,
 /// <see cref="SdlPlatform.TryShowFatalError"/> (docs/design/runtime.md section 2, "Which message box"). No box is shown
 /// when the platform is headless or the <c>CI</c> environment variable is set to a non-empty value. The run ends with
 /// <see cref="HostExitCode.StartupFailed"/> for a failure before the frame loop and
 /// <see cref="HostExitCode.RuntimeFailure"/> for one from it.
 /// </para>
 /// <para>
-/// <b>The leak check</b> (<see cref="EngineOptions.LeakCheck"/>) tracks the engine allocator. Native memory still
-/// allocated after the world is disposed is logged at <see cref="Core.Logging.LogLevel.Error"/> and turns a run that
-/// otherwise succeeded into <see cref="HostExitCode.RuntimeFailure"/>; a run that already failed keeps its code and
-/// failure. <see cref="HostExitCode"/> describes every code.
+/// <b>The leak check</b> (<see cref="EngineOptions.LeakCheck"/>) tracks the engine allocator, which the world and the
+/// graphics device use. Native memory still allocated after both are disposed, and GPU objects still alive when the
+/// device's check runs, are logged at <see cref="Core.Logging.LogLevel.Error"/> and turn a run that otherwise succeeded,
+/// or only had validation messages, into <see cref="HostExitCode.RuntimeFailure"/>; a run that already failed keeps its
+/// code and failure. <see cref="HostExitCode"/> describes every code.
 /// </para>
 /// <para>
 /// <b>Exceptions</b> from the game, a module, a system or the engine itself propagate out of <c>Run</c> and
@@ -123,23 +131,19 @@ public static class GameHost
     /// </param>
     /// <returns>How the run ended; <see cref="HostExitCode.Usage"/> for a bad command line.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="game"/> or <paramref name="options"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException">
-    /// An option breaks its rule (see <see cref="EngineOptions"/>); or <see cref="EngineOptions.Headless"/>, after the
-    /// command line is applied, isn't <see cref="HeadlessMode.NoSurface"/>: until the graphics steps land, the host runs
-    /// only without a surface.
-    /// </exception>
+    /// <exception cref="ArgumentException">An option breaks its rule (see <see cref="EngineOptions"/>).</exception>
     /// <exception cref="ArgumentOutOfRangeException">A numeric option is out of range (see <see cref="EngineOptions"/>).</exception>
     /// <exception cref="InvalidOperationException">
     /// <see cref="HostBackends.CreatePlatform"/> is <see langword="null"/> (the default SDL 3 platform) and another run
     /// with the default platform is live in this process.
     /// </exception>
     public static HostRunResult Execute(IGame game, EngineOptions options) =>
-        Execute(game, options, ref _liveSdlRuns, CreateSdlPlatform);
+        Execute(game, options, ref _liveSdlRuns, CreateSdlPlatform, HostRun.CreateVulkanBackend);
 
     /// <summary>
     /// <see cref="Execute(IGame, EngineOptions)"/> with the live-run count, the default platform's factory and standard
     /// error passed in, so tests can count runs of a stand-in for the default platform without starting SDL and capture
-    /// what a usage error prints.
+    /// what a usage error prints. The stand-in gets no SDL options, and the default graphics backend is the Vulkan backend.
     /// </summary>
     /// <param name="game">The game.</param>
     /// <param name="options">The run's options.</param>
@@ -154,6 +158,32 @@ public static class GameHost
         EngineOptions options,
         ref int liveSdlRuns,
         Func<PlatformOptions, Result<IPlatform>> createSdlPlatform,
+        TextWriter? standardError = null) =>
+        Execute(game, options, ref liveSdlRuns, (platformOptions, _) => createSdlPlatform(platformOptions), HostRun.CreateVulkanBackend, standardError);
+
+    /// <summary>
+    /// <see cref="Execute(IGame, EngineOptions)"/> with the live-run count, both default backends' factories and standard
+    /// error passed in, so tests can see the options the host builds for the default backends.
+    /// </summary>
+    /// <param name="game">The game.</param>
+    /// <param name="options">The run's options.</param>
+    /// <param name="liveSdlRuns">The count of live runs with the default platform, changed only with <see cref="Interlocked"/>.</param>
+    /// <param name="createSdlPlatform">
+    /// Creates the default platform when <see cref="HostBackends.CreatePlatform"/> is <see langword="null"/>, with the SDL
+    /// options that carry the graphics backend's Vulkan loader path.
+    /// </param>
+    /// <param name="createVulkanBackend">
+    /// Creates the default graphics backend when <see cref="HostBackends.Graphics"/> is <see langword="null"/>, returning it
+    /// with its loader path.
+    /// </param>
+    /// <param name="standardError">Where a usage error and the usage text go; <see langword="null"/> for <see cref="Console.Error"/>.</param>
+    /// <returns>How the run ended.</returns>
+    internal static HostRunResult Execute(
+        IGame game,
+        EngineOptions options,
+        ref int liveSdlRuns,
+        Func<PlatformOptions, SdlPlatformOptions, Result<IPlatform>> createSdlPlatform,
+        Func<VulkanBackendOptions, Result<(IGraphicsBackend Backend, string? LoaderPath)>> createVulkanBackend,
         TextWriter? standardError = null)
     {
         ArgumentNullException.ThrowIfNull(game);
@@ -175,18 +205,11 @@ public static class GameHost
 
         options = commandLine.Options;
 
-        // TODO(#366): accept None and Offscreen once the graphics steps run.
-        if (options.Headless != HeadlessMode.NoSurface)
-        {
-            throw new ArgumentException(
-                "EngineOptions.Headless must be HeadlessMode.NoSurface: the host doesn't run with a window or graphics yet.",
-                nameof(options));
-        }
-
+        // A custom platform gets no Vulkan loader path; the default one gets the graphics backend's in its SDL options.
         Func<PlatformOptions, Result<IPlatform>>? createPlatform = options.Backends.CreatePlatform;
         if (createPlatform is not null)
         {
-            return new HostRun(game, options, createPlatform, logLevel: commandLine.LogLevel).Run();
+            return new HostRun(game, options, (platformOptions, _) => createPlatform(platformOptions), createVulkanBackend, logLevel: commandLine.LogLevel).Run();
         }
 
         // Claimed only from 0 to 1, so a rejected run never changes the count and can't turn away a later run.
@@ -198,7 +221,12 @@ public static class GameHost
 
         try
         {
-            return new HostRun(game, options, createSdlPlatform, logLevel: commandLine.LogLevel).Run();
+            return new HostRun(
+                game,
+                options,
+                (platformOptions, loaderPath) => createSdlPlatform(platformOptions, new SdlPlatformOptions { VulkanLibraryPath = loaderPath }),
+                createVulkanBackend,
+                logLevel: commandLine.LogLevel).Run();
         }
         finally
         {
@@ -206,9 +234,9 @@ public static class GameHost
         }
     }
 
-    private static Result<IPlatform> CreateSdlPlatform(PlatformOptions options)
+    private static Result<IPlatform> CreateSdlPlatform(PlatformOptions options, SdlPlatformOptions sdlOptions)
     {
-        Result<SdlPlatform> created = SdlPlatform.Create(options);
+        Result<SdlPlatform> created = SdlPlatform.Create(options, sdlOptions);
         return created.TryGetValue(out SdlPlatform? platform) ? platform : created.Error;
     }
 }

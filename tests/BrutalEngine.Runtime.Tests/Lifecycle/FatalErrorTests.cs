@@ -193,7 +193,12 @@ public sealed class FatalErrorTests
         int boxesAtStop = -1;
         EngineOptions options = Options() with
         {
-            Backends = new HostBackends { CreatePlatform = _ => platform, ShowFatalError = (_, _) => throw new InvalidOperationException("Not for a live platform.") },
+            Backends = new HostBackends
+            {
+                CreatePlatform = _ => platform,
+                Graphics = FakeBackend(),
+                ShowFatalError = (_, _) => throw new InvalidOperationException("Not for a live platform."),
+            },
         };
         StopProbe module = new(() => boxesAtStop = platform.MessageBoxes.Count);
         InitFailGame game = new(module, new EngineError(ErrorKind.Unsupported, "The save is broken.", 0));
@@ -211,7 +216,7 @@ public sealed class FatalErrorTests
     {
         FakePlatform platform = new(new FakePlatformOptions { Headless = HeadlessMode.None });
         MessageBoxRequest? request = null;
-        EngineOptions options = Options() with { Backends = new HostBackends { CreatePlatform = _ => platform } };
+        EngineOptions options = Options() with { Backends = new HostBackends { CreatePlatform = _ => platform, Graphics = FakeBackend() } };
         InitFailGame game = new(new StopProbe(() => request = platform.MessageBoxes.Single()), new EngineError(ErrorKind.Unsupported, "The save is broken.", 0));
 
         _ = new HostRun(game, options, options.Backends.CreatePlatform!, Reporter(options, [], ci: null)).Run();
@@ -231,6 +236,7 @@ public sealed class FatalErrorTests
             Backends = new HostBackends
             {
                 CreatePlatform = defaultPlatform ? null : create,
+                Graphics = FakeBackend(),
                 ShowFatalError = (title, message) =>
                 {
                     calls.Add($"ShowFatalError {title}|{message}");
@@ -249,7 +255,7 @@ public sealed class FatalErrorTests
     public void Run_DefaultPlatformNeverStarted_SdlBoxCalled()
     {
         List<string> calls = [];
-        EngineOptions options = Options();
+        EngineOptions options = Options() with { Backends = new HostBackends { Graphics = FakeBackend() } };
 
         HostRunResult result = new HostRun(
             new InitFailGame(null, default),
@@ -261,8 +267,11 @@ public sealed class FatalErrorTests
         Assert.Equal(["sdl Rocket failed to start|No video driver."], calls);
     }
 
-    // Options for a run that isn't headless, which GameHost doesn't accept yet: these runs construct HostRun directly.
+    // Options for a run that isn't headless, so the platform's box rule applies. The runs that start the host give it a
+    // fake graphics backend through HostBackends.Graphics, so their graphics steps need no GPU or Vulkan loader.
     private static EngineOptions Options() => new() { Organization = "BrutalEngine", Application = "Rocket", Headless = HeadlessMode.None, FrameLimit = 1 };
+
+    private static FakeGraphicsBackend FakeBackend() => new(new FakeBackendScript());
 
     // A reporter whose environment has only CI (with the given value) and whose SDL box records into calls.
     private static FatalErrorReporter Reporter(EngineOptions options, List<string> calls, string? ci) => new(

@@ -6,6 +6,7 @@ using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
 using BrutalEngine.Runtime.Internal.CommandLine;
 using BrutalEngine.Runtime.Tests.Lifecycle;
+using BrutalEngine.TestUtilities;
 using Xunit;
 
 namespace BrutalEngine.Runtime.Tests.CommandLine;
@@ -73,8 +74,8 @@ public sealed class EngineCommandLineTests
         Assert.Equal(expected, parsed.Options);
         Assert.Equal(expectedLevel, parsed.LogLevel);
 
-        // Through the host: the run uses the applied options and gives its logger the level. --headless is a valid
-        // option, but the host refuses Offscreen until the graphics steps land (Headless_ReachesTheNoSurfaceCheck).
+        // Through the host: the run uses the applied options and gives its logger the level. --headless runs the graphics
+        // steps, which this harness's platform has no window for (Headless_ReachesThePlatformAsOffscreen).
         if (row != "--headless")
         {
             (HostRunResult result, EngineOptions? seen, LogLevel? minimum, string printed) = RunHost(harness, code);
@@ -305,19 +306,20 @@ public sealed class EngineCommandLineTests
     }
 
     [Fact]
-    public void Headless_ReachesTheNoSurfaceCheck()
+    public void Headless_ReachesThePlatformAsOffscreen()
     {
-        using HostHarness harness = new();
-        int liveSdlRuns = 0;
+        using HostHarness harness = new() { PlatformFailure = HostHarness.Error("platform") };
+        EngineOptions code = CodeOptions(harness, ["--headless"]);
+        code = code with { Backends = code.Backends with { Graphics = new FakeGraphicsBackend(new FakeBackendScript()) } };
         StringWriter error = new();
+        int liveSdlRuns = 0;
 
-        // A valid --headless is applied before the headless-mode check, which refuses Offscreen until graphics land.
-        Exception? exception = Record.Exception(() => GameHost.Execute(
-            new ProbeGame(harness), CodeOptions(harness, ["--headless"]), ref liveSdlRuns, _ => HostHarness.Error("SDL"), error));
+        // A valid --headless is applied before start-up, and the host accepts Offscreen: the platform is asked for it.
+        HostRunResult result = GameHost.Execute(new ProbeGame(harness), code, ref liveSdlRuns, _ => HostHarness.Error("SDL"), error);
 
-        ArgumentException argument = Assert.IsType<ArgumentException>(exception);
-        Assert.Contains("HeadlessMode.NoSurface", argument.Message, StringComparison.Ordinal);
-        Assert.Empty(harness.Journal);
+        Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
+        Assert.Equal(HostStep.Platform, result.Failure?.Step);
+        Assert.Equal(HeadlessMode.Offscreen, harness.PlatformOptions?.Headless);
         Assert.Empty(error.ToString());
     }
 
