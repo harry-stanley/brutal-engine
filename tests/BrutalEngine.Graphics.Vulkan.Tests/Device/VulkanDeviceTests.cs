@@ -10,6 +10,7 @@ using BrutalEngine.Graphics.Vulkan.Instances;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Resources;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
+using BrutalEngine.Graphics.Vulkan.Tests.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Tests.Shaders;
 using BrutalEngine.Graphics.Vulkan.Tests.Swapchains;
 using Xunit;
@@ -177,6 +178,38 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
         });
     }
 
+    // The groups' layouts reach vkCreatePipelineLayout in the description's order, seen through the pipeline layout seam
+    // of a device of the row's own: Vulkan can't report a layout's set order, and a pipeline made from a reordered layout
+    // crashes the driver rather than failing validation, so no pipeline is made from the recorded layout.
+    [Fact]
+    public void Layouts_PipelineLayout_PassesGroupsInOrder()
+    {
+        OnEveryAdapter(d =>
+        {
+            RecordingLayouts recording = new();
+            VulkanCallGate gate = new();
+            VulkanDeviceCore core = d.Created(GpuDevices.Create(fixture.Raw.Instance, Adapter(d), gate, null));
+            Result<VulkanDevice> created = VulkanDevice.Create(d.Parts(fixture.Raw.Instance) with { Core = core, Gate = gate, PipelineLayouts = recording }, d.Request, d.Handles.Table);
+            if (created.IsFailure)
+            {
+                core.Dispose();
+            }
+
+            using VulkanDevice device = d.Created(created);
+            ulong set0 = d.Created(device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = _bindingsSet0 }));
+            ulong set1 = d.Created(device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = _bindingsSet1 }));
+
+            ulong layout = d.Created(device.CreatePipelineLayout(new PipelineLayoutDescription { BindGroupLayouts = new[] { d.Handles.GroupLayout(set0), d.Handles.GroupLayout(set1) } }));
+
+            Assert.True(device.TryGetNative(BackendObjectKind.BindGroupLayout, set0, out _, out ulong first), d.Name);
+            Assert.True(device.TryGetNative(BackendObjectKind.BindGroupLayout, set1, out _, out ulong second), d.Name);
+            Assert.Equal([first, second], recording.LastSets.Select(set => (ulong)set.VkHandle));
+            device.Destroy(BackendObjectKind.PipelineLayout, layout);
+            device.Destroy(BackendObjectKind.BindGroupLayout, set1);
+            device.Destroy(BackendObjectKind.BindGroupLayout, set0);
+        });
+    }
+
     [Fact]
     public void Pipelines_RealDevice_GraphicsWithAndWithoutFragment()
     {
@@ -338,9 +371,10 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
     // The adapter a test device was made on, found again by name among the presenting ones.
     private GpuDevices.Adapter Adapter(TestDevice d) => fixture.Raw.Presenting().First(a => a.Candidate.Name == d.Name);
 
-    // Runs the body once per presenting adapter on a device of its own, then checks that validation reported no error or
-    // warning during it, the device's disposal included, and that the device's allocator holds nothing.
-    private void OnEveryAdapter(Action<TestDevice> body)
+    // Runs the body once per presenting adapter on a device of its own at the given frames in flight, then checks that
+    // validation reported no error or warning during it, the device's disposal included, and that the device's allocator
+    // holds nothing.
+    private void OnEveryAdapter(Action<TestDevice> body, int framesInFlight = TestDevice.FramesInFlight)
     {
         VulkanInstance instance = fixture.Raw.Instance;
         int start = fixture.Sink.Entries.Count;
@@ -348,7 +382,7 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
         List<string> ran = [];
         foreach (GpuDevices.Adapter adapter in fixture.Raw.Presenting())
         {
-            using (TestDevice device = new(instance, adapter))
+            using (TestDevice device = new(instance, adapter, framesInFlight))
             {
                 body(device);
             }
