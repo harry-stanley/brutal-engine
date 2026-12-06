@@ -44,6 +44,16 @@ public sealed partial class GraphicsDevice
         return new RenderPassEncoder(this, commands.FrameNumber, state.BeginRenderPass(description, stream));
     }
 
+    /// <summary>Begins a compute pass of the open frame: <see cref="CommandList.BeginComputePass"/>'s device side.</summary>
+    /// <param name="commands">The open frame's list.</param>
+    /// <param name="label">The pass's label.</param>
+    /// <returns>The pass's encoder.</returns>
+    internal ComputePassEncoder BeginComputePass(CommandList commands, DebugLabel label)
+    {
+        EncodingState state = PassState(commands.FrameNumber, nameof(CommandList) + "." + nameof(CommandList.BeginComputePass), out CommandWriter? stream);
+        return new ComputePassEncoder(this, commands.FrameNumber, state.BeginComputePass(label, stream));
+    }
+
     /// <summary>Throws unless a label is the null label or one this device interned.</summary>
     /// <param name="label">The label.</param>
     /// <exception cref="StaleHandleException"><paramref name="label"/> isn't null and isn't a label of this device.</exception>

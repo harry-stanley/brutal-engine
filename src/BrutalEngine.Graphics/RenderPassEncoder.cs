@@ -27,6 +27,8 @@ public readonly struct RenderPassEncoder
 {
     private const string SetPipelineApi = nameof(RenderPassEncoder) + "." + nameof(SetPipeline);
     private const string SetBindGroupApi = nameof(RenderPassEncoder) + "." + nameof(SetBindGroup);
+    private const string PushDebugGroupApi = nameof(RenderPassEncoder) + "." + nameof(PushDebugGroup);
+    private const string PopDebugGroupApi = nameof(RenderPassEncoder) + "." + nameof(PopDebugGroup);
     private const string EndApi = nameof(RenderPassEncoder) + "." + nameof(End);
     private const EncodingState.PassKind Kind = EncodingState.PassKind.Render;
 
@@ -182,9 +184,37 @@ public readonly struct RenderPassEncoder
     public void DrawIndexed(in DrawIndexedArguments arguments) =>
         State(nameof(RenderPassEncoder) + "." + nameof(DrawIndexed), out CommandWriter? stream).DrawIndexed(Pass, arguments, stream);
 
-    /// <summary>Ends the pass; the encoder and its copies are invalid from then on.</summary>
+    /// <summary>Opens a debug group inside the pass, which <see cref="PopDebugGroup"/> closes before <see cref="End"/>.</summary>
+    /// <param name="label">The group's name: a label of the encoder's device, not <c>default</c>.</param>
     /// <exception cref="InvalidOperationException">
     /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted.
+    /// </exception>
+    /// <exception cref="ArgumentException"><paramref name="label"/> is <c>default(DebugLabel)</c>.</exception>
+    /// <exception cref="StaleHandleException"><paramref name="label"/> isn't a label of the device.</exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// Groups nest without a limit. Allocates nothing, except the exceptions, the stream's growth and, past the deepest
+    /// nesting an earlier frame had, the state's label stack.
+    /// </remarks>
+    public void PushDebugGroup(DebugLabel label) =>
+        State(PushDebugGroupApi, out CommandWriter? stream).PushDebugGroup(Pass, label, stream, PushDebugGroupApi);
+
+    /// <summary>Closes the innermost debug group opened inside the pass.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or no debug group opened inside the pass is open; groups the command list opened before the pass can't be closed inside it.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>The record carries the closed group's label. Allocates nothing, except the exceptions and the stream's growth.</remarks>
+    public void PopDebugGroup() =>
+        State(PopDebugGroupApi, out CommandWriter? stream).PopDebugGroup(Pass, stream, PopDebugGroupApi);
+
+    /// <summary>Ends the pass; the encoder and its copies are invalid from then on.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The encoder's pass isn't open: <c>default</c>, ended, or of a frame already submitted. Or a debug group opened inside the pass is still open.
     /// </exception>
     /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; the pass stays open.</exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>

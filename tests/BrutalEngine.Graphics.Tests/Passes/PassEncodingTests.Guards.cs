@@ -6,7 +6,7 @@ using Xunit;
 namespace BrutalEngine.Graphics.Tests.Passes;
 
 /// <content>
-/// The guards every pass member checks before its arguments and rules: the owner thread, disposal, a
+/// The guards every pass and debug-group member checks before its arguments and rules: the owner thread, disposal, a
 /// <c>default</c> list or encoder, and a list or encoder of a submitted frame. Each row passes arguments the member would
 /// reject, so the guards are shown to come first.
 /// </content>
@@ -16,7 +16,11 @@ public sealed partial class PassEncodingTests
     [
         "RenderPassEncoder.SetPipeline", "RenderPassEncoder.SetBindGroup", "RenderPassEncoder.SetVertexBuffer",
         "RenderPassEncoder.SetIndexBuffer", "RenderPassEncoder.SetViewport", "RenderPassEncoder.SetScissor",
-        "RenderPassEncoder.Draw", "RenderPassEncoder.DrawIndexed", "RenderPassEncoder.End", "CommandList.BeginRenderPass",
+        "RenderPassEncoder.Draw", "RenderPassEncoder.DrawIndexed",
+        "RenderPassEncoder.PushDebugGroup", "RenderPassEncoder.PopDebugGroup", "RenderPassEncoder.End",
+        "ComputePassEncoder.SetPipeline", "ComputePassEncoder.SetBindGroup", "ComputePassEncoder.Dispatch",
+        "ComputePassEncoder.End",
+        "CommandList.BeginRenderPass", "CommandList.BeginComputePass", "CommandList.PushDebugGroup", "CommandList.PopDebugGroup",
     ];
 
     [Theory]
@@ -25,14 +29,14 @@ public sealed partial class PassEncodingTests
     {
         GraphicsDevice device = _fixture.Create();
         _ = device.BeginFrame(out CommandList commands);
-        RenderPassEncoder render = Open(commands, member);
+        (RenderPassEncoder render, ComputePassEncoder compute) = Open(commands, member);
 
-        Exception? thrown = GraphicsDeviceThreadTests.OnOtherThread(() => CallInvalid(member, commands, render));
+        Exception? thrown = GraphicsDeviceThreadTests.OnOtherThread(() => CallInvalid(member, commands, render, compute));
 
         WrongThreadException wrongThread = Assert.IsType<WrongThreadException>(thrown);
         Assert.Equal(member, wrongThread.ApiName);
         // The pass is still open and usable on the owner thread.
-        Close(render);
+        Close(render, compute);
         Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
     }
 
@@ -42,10 +46,10 @@ public sealed partial class PassEncodingTests
     {
         GraphicsDevice device = _fixture.Create();
         _ = device.BeginFrame(out CommandList commands);
-        RenderPassEncoder render = Open(commands, member);
+        (RenderPassEncoder render, ComputePassEncoder compute) = Open(commands, member);
         device.Dispose();
 
-        ObjectDisposedException disposed = Assert.Throws<ObjectDisposedException>(() => CallInvalid(member, commands, render));
+        ObjectDisposedException disposed = Assert.Throws<ObjectDisposedException>(() => CallInvalid(member, commands, render, compute));
 
         Assert.Equal(typeof(GraphicsDevice).FullName, disposed.ObjectName);
     }
@@ -57,7 +61,7 @@ public sealed partial class PassEncodingTests
         GraphicsDevice device = _fixture.Create();
         _ = device.BeginFrame(out CommandList commands);
 
-        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => CallInvalid(member, default, default));
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => CallInvalid(member, default, default, default));
 
         Assert.Contains(member, thrown.Message, StringComparison.Ordinal);
         Assert.Contains("default", thrown.Message, StringComparison.Ordinal);
@@ -70,41 +74,50 @@ public sealed partial class PassEncodingTests
     {
         GraphicsDevice device = _fixture.Create();
         _ = device.BeginFrame(out CommandList earlier);
-        RenderPassEncoder render = Open(earlier, member);
-        Close(render);
+        (RenderPassEncoder render, ComputePassEncoder compute) = Open(earlier, member);
+        Close(render, compute);
         _ = device.SubmitFrame(earlier);
         _ = device.BeginFrame(out CommandList commands);
         // The open frame has a pass of the same index open, so only the frame check can refuse the old encoder.
-        RenderPassEncoder open = Open(commands, member);
+        (RenderPassEncoder open, ComputePassEncoder openCompute) = Open(commands, member);
 
-        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => CallInvalid(member, earlier, render));
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => CallInvalid(member, earlier, render, compute));
 
         Assert.Contains("belongs to frame 0", thrown.Message, StringComparison.Ordinal);
-        Close(open);
+        Close(open, openCompute);
         Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
     }
 
-    // Opens a render pass for a render encoder member.
-    private static RenderPassEncoder Open(CommandList commands, string member)
+    // Opens the pass a member needs: a render pass for the render encoder, a compute pass for the compute encoder.
+    private static (RenderPassEncoder Render, ComputePassEncoder Compute) Open(CommandList commands, string member)
     {
         TextureHandle target = commands.Device!.CreateTexture(new TextureDescription { Format = TextureFormat.Rgba8Unorm, Width = 4, Height = 4, Usage = TextureUsage.ColorTarget }).Value;
-        return member.StartsWith(nameof(RenderPassEncoder), StringComparison.Ordinal)
-            ? commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = new ColorAttachment[] { new(commands.Device.GetDefaultView(target), LoadOp.Clear, StoreOp.Store) } })
-            : default;
+        return member.Split('.')[0] switch
+        {
+            nameof(RenderPassEncoder) => (commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = new ColorAttachment[] { new(commands.Device.GetDefaultView(target), LoadOp.Clear, StoreOp.Store) } }), default),
+            nameof(ComputePassEncoder) => (default, commands.BeginComputePass()),
+            _ => (default, default),
+        };
     }
 
-    private static void Close(RenderPassEncoder render)
+    private static void Close(RenderPassEncoder render, ComputePassEncoder compute)
     {
         if (render.Device is not null)
         {
             render.End();
         }
+
+        if (compute.Device is not null)
+        {
+            compute.End();
+        }
     }
 
-    // Calls a member with arguments it would reject: null handles, negative numbers, undefined enum values, an empty
-    // pass, and a draw without a pipeline.
-    private static void CallInvalid(string member, CommandList commands, RenderPassEncoder render)
+    // Calls a member with arguments it would reject: null or stale handles, negative numbers, undefined enum values, an
+    // empty pass, and unbalanced debug groups.
+    private static void CallInvalid(string member, CommandList commands, RenderPassEncoder render, ComputePassEncoder compute)
     {
+        var stale = new DebugLabel(new Handle(40, 1));
         Action call = member switch
         {
             "RenderPassEncoder.SetPipeline" => () => render.SetPipeline(default),
@@ -115,8 +128,17 @@ public sealed partial class PassEncodingTests
             "RenderPassEncoder.SetScissor" => () => render.SetScissor(new ScissorRect(-1, -1, -1, -1)),
             "RenderPassEncoder.Draw" => () => render.Draw(new DrawArguments(3)),
             "RenderPassEncoder.DrawIndexed" => () => render.DrawIndexed(new DrawIndexedArguments(3)),
+            "RenderPassEncoder.PushDebugGroup" => () => render.PushDebugGroup(default),
+            "RenderPassEncoder.PopDebugGroup" => () => render.PopDebugGroup(),
             "RenderPassEncoder.End" => () => render.End(),
-            _ => () => commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = [] }),
+            "ComputePassEncoder.SetPipeline" => () => compute.SetPipeline(default),
+            "ComputePassEncoder.SetBindGroup" => () => compute.SetBindGroup(-1, default),
+            "ComputePassEncoder.Dispatch" => () => compute.Dispatch(1),
+            "ComputePassEncoder.End" => () => compute.End(),
+            "CommandList.BeginRenderPass" => () => commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = [] }),
+            "CommandList.BeginComputePass" => () => commands.BeginComputePass(stale),
+            "CommandList.PushDebugGroup" => () => commands.PushDebugGroup(default),
+            _ => () => commands.PopDebugGroup(),
         };
         call();
     }
