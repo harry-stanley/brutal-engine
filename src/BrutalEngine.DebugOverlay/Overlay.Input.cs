@@ -16,8 +16,8 @@ public sealed partial class Overlay
     private bool _frameOpen;
 
     /// <summary>
-    /// Feeds this frame's mouse, wheel, focus and text events to the overlay's ImGui context and starts an ImGui frame.
-    /// Call it once per frame after the event pump.
+    /// Feeds this frame's mouse, wheel, focus, key and text events to the overlay's ImGui context and starts an ImGui
+    /// frame. Call it once per frame after the event pump.
     /// </summary>
     /// <param name="input">This frame's event batch and delta.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
@@ -34,7 +34,11 @@ public sealed partial class Overlay
     /// <see cref="IWindow.DisplayScale"/>); a button press or release sends its position, then the button by ImGui's
     /// number (left 0, right 1, middle 2, X1 3, X2 4; any other button is skipped); the wheel's X is negated and its Y
     /// passed unchanged; the mouse leaving the window sends ImGui's "no mouse" position; focus gained and lost are sent;
-    /// text is sent one Unicode scalar at a time. Every other kind is ignored.
+    /// text is sent one Unicode scalar at a time. A key press or release first sends ImGui's Ctrl, Shift, Alt and Super
+    /// modifiers from <see cref="KeyEventData.Modifiers"/> (either side counting), then the key: by
+    /// <see cref="KeyEventData.Keycode"/> when it is a letter, a digit or one of the eleven punctuation keys ImGui names,
+    /// otherwise by <see cref="KeyEventData.Scancode"/>; a key with neither mapping is skipped after the modifiers.
+    /// Repeats are passed on. Every other kind is ignored.
     /// </para>
     /// <para>
     /// <b>Frame.</b> ImGui's display size is the window's <see cref="IWindow.PixelSize"/> / <see cref="IWindow.DisplayScale"/>
