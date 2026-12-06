@@ -175,13 +175,14 @@ internal sealed class SplashTimeline
         }
     }
 
-    // ceil(duration * unitsPerSecond), exact in 128 bits.
+    // ceil(duration * unitsPerSecond), exact in 128 bits. Units are clock ticks or headless frames; only clock ticks can
+    // overflow, since TimeSpan.MaxValue at 60 frames a second fits in a long.
     private static long ToUnits(TimeSpan duration, long unitsPerSecond, string paramName)
     {
         Int128 units = (((Int128)duration.Ticks * unitsPerSecond) + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond;
         if (units > long.MaxValue)
         {
-            throw new ArgumentOutOfRangeException(paramName, duration, "The duration is too long to count in clock ticks.");
+            throw new ArgumentOutOfRangeException(paramName, duration, "The duration is too long to count at this frequency in a long.");
         }
 
         return (long)units;
