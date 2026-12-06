@@ -83,13 +83,15 @@ internal sealed partial class HostRun
     /// leaks; with the frames run and the degradations.
     /// </returns>
     /// <remarks>
+    /// <para>
     /// A fatal failure is reported (one <see cref="Core.Logging.LogLevel.Critical"/> line and the message box of
     /// <see cref="FatalErrorReporter"/>) before the completed steps are undone, so a platform that started is still live
     /// for the box.
-    /// </remarks>
-    /// <remarks>
+    /// </para>
+    /// <para>
     /// An exception from any step, the game, a module or a system propagates unchanged after the log sinks are flushed and
     /// disposed; nothing else is undone (docs/design/runtime.md section 6).
+    /// </para>
     /// </remarks>
     public HostRunResult Run()
     {
