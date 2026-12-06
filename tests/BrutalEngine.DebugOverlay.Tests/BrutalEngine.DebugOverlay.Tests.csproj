@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The overlay runs ImGui on the CPU, so these tests run against the real native library on every CI OS, with the fake
+    graphics backend and the fake platform: no display and no Vulkan (docs/design/debug-overlay.md section 8).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/BrutalEngine.DebugOverlay/BrutalEngine.DebugOverlay.csproj" />
+    <!-- The fake graphics backend, for a real device without a GPU, and the fake platform and windows. -->
+    <ProjectReference Include="../TestUtilities/TestUtilities.csproj" />
+  </ItemGroup>
+</Project>

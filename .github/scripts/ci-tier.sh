@@ -11,7 +11,7 @@ set -euo pipefail
 # run on every OS by the vulkan-smoke job, so any change under samples/ (README included) gets the full tier. The
 # native backends' test projects hold the Gpu-trait tests, which only the vulkan-smoke job runs. Core is here because
 # the smoke harness uses it (through Graphics.Vulkan), and it is compiled into the harness's NativeAOT executable.
-readonly FULL_TIER_PATHS='^(src/BrutalEngine\.(Core|Platform|Graphics|Audio|Runtime)[^/]*/|tests/BrutalEngine\.(Platform\.Sdl3|Graphics\.Vulkan)\.Tests/|tests/BrutalEngine\.Aot\.Smoke/|samples/|natives/|\.github/(actions|scripts)/|\.github/workflows/ci\.yml$|global\.json$|[Nn]u[Gg]et\.config$|(.*/)?Directory\.(Build|Packages)\.(props|targets)$)'
+readonly FULL_TIER_PATHS='^(src/BrutalEngine\.(Core|Platform|Graphics|Audio|Runtime|DebugOverlay)[^/]*/|tests/BrutalEngine\.(Platform\.Sdl3|Graphics\.Vulkan)\.Tests/|tests/BrutalEngine\.Aot\.Smoke/|samples/|natives/|\.github/(actions|scripts)/|\.github/workflows/ci\.yml$|global\.json$|[Nn]u[Gg]et\.config$|(.*/)?Directory\.(Build|Packages)\.(props|targets)$)'
 
 # Documentation only. README.md and NOTICE.txt are not here: every package includes them (src/Directory.Build.props).
 readonly DOCS_TIER_PATHS='^(docs/|(CHANGELOG|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY)\.md$|\.github/(ISSUE_TEMPLATE/|pull_request_template\.md$|CODEOWNERS$))'

@@ -1,0 +1,21 @@
+#nullable enable
+BrutalEngine.DebugOverlay.Overlay
+BrutalEngine.DebugOverlay.Overlay.Dispose() -> void
+BrutalEngine.DebugOverlay.OverlayOptions
+BrutalEngine.DebugOverlay.OverlayOptions.<Clone>$() -> BrutalEngine.DebugOverlay.OverlayOptions!
+BrutalEngine.DebugOverlay.OverlayOptions.Device.get -> BrutalEngine.Graphics.GraphicsDevice!
+BrutalEngine.DebugOverlay.OverlayOptions.Device.init -> void
+BrutalEngine.DebugOverlay.OverlayOptions.Equals(BrutalEngine.DebugOverlay.OverlayOptions? other) -> bool
+BrutalEngine.DebugOverlay.OverlayOptions.Logger.get -> BrutalEngine.Core.Logging.Logger!
+BrutalEngine.DebugOverlay.OverlayOptions.Logger.init -> void
+BrutalEngine.DebugOverlay.OverlayOptions.OverlayOptions() -> void
+BrutalEngine.DebugOverlay.OverlayOptions.Platform.get -> BrutalEngine.Platform.IPlatform!
+BrutalEngine.DebugOverlay.OverlayOptions.Platform.init -> void
+BrutalEngine.DebugOverlay.OverlayOptions.Window.get -> BrutalEngine.Platform.IWindow!
+BrutalEngine.DebugOverlay.OverlayOptions.Window.init -> void
+override BrutalEngine.DebugOverlay.OverlayOptions.Equals(object? obj) -> bool
+override BrutalEngine.DebugOverlay.OverlayOptions.GetHashCode() -> int
+override BrutalEngine.DebugOverlay.OverlayOptions.ToString() -> string!
+static BrutalEngine.DebugOverlay.Overlay.Create(BrutalEngine.DebugOverlay.OverlayOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.DebugOverlay.Overlay!>
+static BrutalEngine.DebugOverlay.OverlayOptions.operator !=(BrutalEngine.DebugOverlay.OverlayOptions? left, BrutalEngine.DebugOverlay.OverlayOptions? right) -> bool
+static BrutalEngine.DebugOverlay.OverlayOptions.operator ==(BrutalEngine.DebugOverlay.OverlayOptions? left, BrutalEngine.DebugOverlay.OverlayOptions? right) -> bool

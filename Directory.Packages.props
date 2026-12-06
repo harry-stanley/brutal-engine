@@ -23,6 +23,8 @@
 
   <!-- BRUTAL. All Ahwoo.Brutal.* packages move together in Dependabot's 'brutal' group. -->
   <ItemGroup>
+    <!-- The debug overlay's Dear ImGui bindings and natives (docs/design/debug-overlay.md section 7). -->
+    <PackageVersion Include="Ahwoo.Brutal.ImGui" Version="2026.10.3" />
     <PackageVersion Include="Ahwoo.Brutal.Sdl" Version="2026.10.3" />
     <!-- Offline shader compilation in tools/BrutalEngine.Cook only; never referenced by src/ (ADR-0012). -->
     <PackageVersion Include="Ahwoo.Brutal.Slang" Version="2026.10.3" />

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>BrutalEngine debug overlay: an in-game Dear ImGui overlay with frame timings and the log, drawn through the render interface.</Description>
+    <PackageTags>gamedev;game-engine;2d;brutal;imgui;debug</PackageTags>
+    <BrutalEngineMilestone>1</BrutalEngineMilestone>
+  </PropertyGroup>
+
+  <!--
+    An L4 host (docs/design/debug-overlay.md, "Layering"): input through Platform's abstraction, drawing through Graphics,
+    and no backend. Ahwoo.Brutal.ImGui brings the native imgui library (Ahwoo.BRUTAL.ImGui.Native) and, through
+    Ahwoo.Brutal.Strings, the ObjectPool closure ADR-0011 allows here. No GLFW or OpenGL package (ADR-0013).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+    <ProjectReference Include="../BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
+    <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
+    <PackageReference Include="Ahwoo.Brutal.ImGui" />
+  </ItemGroup>
+</Project>
