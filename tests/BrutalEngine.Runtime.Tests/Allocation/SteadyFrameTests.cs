@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Platform;
 using BrutalEngine.TestUtilities;
@@ -28,6 +29,24 @@ public sealed class SteadyFrameTests
 
     private static long Big { get; } = Garbage.BytesOf(Garbage.BigLength);
 
+    public enum Cause
+    {
+        FirstFrame,
+        DisplayAdded,
+        DisplayRemoved,
+        DisplayContentScaleChanged,
+        DisplayCurrentModeChanged,
+        SystemAddedToFixedUpdate,
+        SystemAddedToUpdate,
+        SystemAddedToPostUpdate,
+        MarkedBySystem,
+        SwapchainRecreated,
+        SwapchainRecreationSkipped,
+        SurfaceLost,
+        SwapchainCreatedOnRestore,
+        DeviceRecovered,
+    }
+
     public enum Counterpart
     {
         None,
@@ -42,6 +61,30 @@ public sealed class SteadyFrameTests
         Fatal,
         GpuTimeout,
         StartupFailed,
+    }
+
+    public static TheoryData<Cause, bool> Causes()
+    {
+        TheoryData<Cause, bool> data = [];
+        foreach (Cause cause in Enum.GetValues<Cause>())
+        {
+            bool graphicsOnly = cause is Cause.SwapchainRecreated or Cause.SwapchainRecreationSkipped or Cause.SurfaceLost
+                or Cause.SwapchainCreatedOnRestore or Cause.DeviceRecovered;
+
+            // FixedUpdate runs only when the clock advances, which the no-surface loop's wait does.
+            bool noSurfaceOnly = cause is Cause.SystemAddedToFixedUpdate or Cause.SystemAddedToUpdate or Cause.SystemAddedToPostUpdate;
+            if (!graphicsOnly)
+            {
+                data.Add(cause, false);
+            }
+
+            if (!noSurfaceOnly)
+            {
+                data.Add(cause, true);
+            }
+        }
+
+        return data;
     }
 
     [Theory]
@@ -62,6 +105,93 @@ public sealed class SteadyFrameTests
         Assert.Equal(1_001, probe.Ends);
         Assert.Equal(graphics ? 1_001 : 0, probe.Records);
         Assert.All(systems, system => Assert.Equal(1_001, system.Runs));
+    }
+
+    [Theory]
+    [MemberData(nameof(Causes))]
+    public void NonSteadyCause_Excluded(Cause cause, bool graphics)
+    {
+        WarmUp(graphics);
+        using SteadyHarness harness = new(graphics);
+        long[] excluded = cause switch
+        {
+            Cause.FirstFrame => [0],
+
+            // The cancelled recreation of the frame before the restore is a recreation too.
+            Cause.SwapchainCreatedOnRestore => [0, CauseFrame - 1, CauseFrame],
+
+            // A failed recreation makes the next acquire create the swapchain again; a recovered device's swapchain is
+            // recreated on its new surface at the next acquire.
+            Cause.SwapchainRecreationSkipped or Cause.DeviceRecovered => [0, CauseFrame, CauseFrame + 1],
+
+            // Adding a system is load-time work, so the frame that adds it is marked by the code that adds it.
+            Cause.SystemAddedToFixedUpdate or Cause.SystemAddedToUpdate or Cause.SystemAddedToPostUpdate => [0, CauseFrame - 1, CauseFrame],
+            _ => [0, CauseFrame],
+        };
+
+        // Made before the run: a hook that made them would allocate in a measured frame.
+        PlatformEvent displayEvent = DisplayEvent(cause);
+        FakePlatformWindow? window = null;
+        long current = -1;
+        bool markInSystem = false;
+        MotionSystem added = new(() => current);
+        int paused = 0;
+        SteadyProbe probe = new()
+        {
+            OnBegin = (in FrameContext frame) =>
+            {
+                current = frame.FrameNumber;
+                markInSystem = cause == Cause.MarkedBySystem && frame.FrameNumber == CauseFrame;
+                if (cause == Cause.SwapchainCreatedOnRestore && IsPaused(in frame) && ++paused == 2)
+                {
+                    window!.ChangeState(WindowState.Visible);
+                }
+            },
+            OnRecord = (in FrameContext frame) =>
+            {
+                if (cause == Cause.SwapchainCreatedOnRestore && frame.FrameNumber == CauseFrame - 1)
+                {
+                    window!.ChangeState(WindowState.Visible | WindowState.Minimized);
+                }
+            },
+            OnEnd = (in FrameContext frame) =>
+            {
+                AllocateFor(in frame, excluded);
+                if (!IsPaused(in frame) && frame.FrameNumber == CauseFrame - 1)
+                {
+                    Arrange(cause, harness, frame.Engine, added, in displayEvent);
+                }
+
+                if (cause == Cause.SwapchainCreatedOnRestore && !IsPaused(in frame) && frame.FrameNumber == CauseFrame - 2)
+                {
+                    harness.Backend.Script.SwapchainStatusNext(FakeBackendOperation.AcquireImage, SwapchainStatus.SurfaceLost, 3);
+                }
+            },
+        };
+        SteadyGame game = new(probe)
+        {
+            OnInitialize = context =>
+            {
+                window = graphics ? harness.Platform!.Windows[0] : null;
+                if (window is not null)
+                {
+                    WarmStateChanges(window);
+                }
+
+                context.World.Schedules[ScheduleLabel.Update].Add(
+                    new MotionSystem { OnRun = () => MarkIf(markInSystem, context) }, new SystemOptions { Name = "marker" });
+                return Result.Success;
+            },
+        };
+
+        HostRunResult result = harness.Run(game, Frames);
+
+        // Only the listed frames were left out, each with its Big allocation; every counted frame allocated Small.
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(Frames, result.FramesRun);
+        Assert.Equal(Frames - excluded.Length, result.SteadyStateFrames);
+        Assert.Equal(Small * (Frames - excluded.Length), result.SteadyStateAllocatedBytes);
+        AssertArranged(cause, probe, added);
     }
 
     [Theory]
@@ -250,6 +380,8 @@ public sealed class SteadyFrameTests
 
     [Theory]
     [InlineData(Ending.Normal)]
+    [InlineData(Ending.Fatal)] // a failed swapchain recreation: the fatal path
+    [InlineData(Ending.GpuTimeout)] // the abandon path
     [InlineData(Ending.StartupFailed)] // no frame loop: no line
     public void ExitLine_Logged(Ending ending)
     {
@@ -393,5 +525,86 @@ public sealed class SteadyFrameTests
     {
         window.ChangeState(WindowState.Visible | WindowState.Minimized);
         window.ChangeState(WindowState.Visible);
+    }
+
+    private static void MarkIf(bool mark, EngineContext context)
+    {
+        if (mark)
+        {
+            context.MarkFrameNonSteady();
+        }
+    }
+
+    // Sets the cause up at the end of the frame before CauseFrame.
+    private static void Arrange(Cause cause, SteadyHarness harness, EngineContext context, MotionSystem added, in PlatformEvent displayEvent)
+    {
+        FakeBackendScript script = harness.Backend.Script;
+        switch (cause)
+        {
+            case Cause.DisplayAdded or Cause.DisplayRemoved or Cause.DisplayContentScaleChanged or Cause.DisplayCurrentModeChanged:
+                harness.Platform!.Enqueue(in displayEvent);
+                break;
+            case Cause.SystemAddedToFixedUpdate or Cause.SystemAddedToUpdate or Cause.SystemAddedToPostUpdate:
+                ScheduleLabel label = cause == Cause.SystemAddedToFixedUpdate ? ScheduleLabel.FixedUpdate
+                    : cause == Cause.SystemAddedToUpdate ? ScheduleLabel.Update : ScheduleLabel.PostUpdate;
+                context.World.Schedules[label].Add(added, new SystemOptions { Name = "added" });
+                context.MarkFrameNonSteady();
+                break;
+            case Cause.SwapchainRecreated:
+                script.SwapchainStatusNext(FakeBackendOperation.AcquireImage, SwapchainStatus.OutOfDate, 2);
+                break;
+            case Cause.SwapchainRecreationSkipped:
+                script.SwapchainStatusNext(FakeBackendOperation.AcquireImage, SwapchainStatus.OutOfDate, 2);
+                script.FailNext(FakeBackendOperation.CreateSwapchain, new EngineError(ErrorKind.Native, "No swapchain this time.", 5));
+                break;
+            case Cause.SurfaceLost:
+                script.SwapchainStatusNext(FakeBackendOperation.AcquireImage, SwapchainStatus.SurfaceLost, 3);
+                break;
+            case Cause.DeviceRecovered:
+                script.FailNext(FakeBackendOperation.Execute, new EngineError(ErrorKind.Unavailable, "The device is gone.", -4));
+                break;
+            default:
+                // FirstFrame and MarkedBySystem need nothing here; SwapchainCreatedOnRestore is set up a frame earlier.
+                break;
+        }
+    }
+
+    // The display event of a display cause; a default event for the others.
+    private static PlatformEvent DisplayEvent(Cause cause) => cause switch
+    {
+        Cause.DisplayAdded => PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.DisplayAdded, default, 1), new DisplayId(1)),
+        Cause.DisplayRemoved => PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.DisplayRemoved, default, 1), new DisplayId(1)),
+        Cause.DisplayCurrentModeChanged => PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.DisplayCurrentModeChanged, default, 1), new DisplayId(1)),
+        Cause.DisplayContentScaleChanged => PlatformEvent.CreateDisplayScale(
+            new PlatformEventHeader(PlatformEventKind.DisplayContentScaleChanged, default, 1), new DisplayId(1), 2),
+        _ => default,
+    };
+
+    // Checks the cause really happened in the frame the row expects.
+    private static void AssertArranged(Cause cause, SteadyProbe probe, MotionSystem added)
+    {
+        switch (cause)
+        {
+            case Cause.SystemAddedToFixedUpdate or Cause.SystemAddedToUpdate or Cause.SystemAddedToPostUpdate:
+                Assert.Equal(CauseFrame, added.FirstRunFrame);
+                break;
+            case Cause.SwapchainRecreated:
+                Assert.Equal(AcquireStatus.Recreated, probe.Statuses[CauseFrame]);
+                break;
+            case Cause.SwapchainRecreationSkipped:
+                Assert.Equal([AcquireStatus.Skipped, AcquireStatus.Recreated], probe.Statuses[(int)CauseFrame..(int)(CauseFrame + 2)]);
+                break;
+            case Cause.SurfaceLost:
+                Assert.Equal([AcquireStatus.SurfaceLost, AcquireStatus.Acquired], probe.Statuses[(int)CauseFrame..(int)(CauseFrame + 2)]);
+                break;
+            case Cause.SwapchainCreatedOnRestore:
+                Assert.Equal([AcquireStatus.SurfaceLost, AcquireStatus.Acquired], probe.Statuses[(int)(CauseFrame - 1)..(int)(CauseFrame + 1)]);
+                break;
+            case Cause.DeviceRecovered:
+                Assert.Equal(AcquireStatus.Recreated, probe.Statuses[CauseFrame + 1]);
+                break;
+            default:
+                break;
+        }
     }
 }
