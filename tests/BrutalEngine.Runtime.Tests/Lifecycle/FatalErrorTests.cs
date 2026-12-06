@@ -86,26 +86,22 @@ public sealed class FatalErrorTests
         using Logger logger = new(new LoggerOptions { MinimumLevel = LogLevel.Trace, Sinks = [sink] });
         List<int> criticalAtBox = [];
         void Record() => criticalAtBox.Add(sink.Entries.Count(entry => entry.Level == LogLevel.Critical));
+        bool RecordBox(string title, string message)
+        {
+            Record();
+            return true;
+        }
+
         using FakePlatform fake = new(new FakePlatformOptions { Headless = HeadlessMode.None });
         EngineOptions options = Options() with
         {
             Backends = new HostBackends
             {
                 CreatePlatform = box == "sdl" ? null : _ => throw new InvalidOperationException("Not called by the reporter."),
-                ShowFatalError = box == "ShowFatalError"
-                    ? (_, _) =>
-                    {
-                        Record();
-                        return true;
-                    }
-                    : null,
+                ShowFatalError = box == "ShowFatalError" ? RecordBox : null,
             },
         };
-        FatalErrorReporter reporter = new(options, _ => null, (_, _) =>
-        {
-            Record();
-            return true;
-        });
+        FatalErrorReporter reporter = new(options, _ => null, RecordBox);
         IPlatform? live = box == "platform" ? new BoxProbePlatform(fake, Record) : null;
 
         _ = reporter.Report(_failure, phase, live, logger.CreateCategory("Runtime"));
