@@ -257,7 +257,8 @@ public sealed class EngineContext
 
     /// <summary>
     /// Marks the current frame as doing load-time work (creating GPU objects, loading), so the host leaves its managed
-    /// allocations out of the steady-state allocation measurement. The host clears the mark once per frame.
+    /// allocations out of the steady-state allocation measurement. The host clears the mark once per frame, and after each
+    /// iteration of a minimised wait (which isn't measured), so a mark made there doesn't carry over to the next frame.
     /// </summary>
     /// <exception cref="WrongThreadException">Called off the main thread.</exception>
     public void MarkFrameNonSteady()

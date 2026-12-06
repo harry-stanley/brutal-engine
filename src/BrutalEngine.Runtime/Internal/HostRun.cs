@@ -90,6 +90,9 @@ internal sealed partial class HostRun
     private bool _validationMessages;
     private long _framesRun;
 
+    // The steady-state allocation measurement, once the frame loop started.
+    private SteadyFrameMeter? _meter;
+
     /// <summary>
     /// Prepares a run whose platform factory takes no Vulkan loader path (a custom platform), with the real Vulkan backend
     /// as the default graphics backend; nothing starts until <see cref="Run"/>.
@@ -193,6 +196,15 @@ internal sealed partial class HostRun
                 exitCode = _fatalErrors.Report(fatal, _context?.Phase ?? HostPhase.Starting, _platform, _log);
             }
 
+            // The measurement's line once the frame loop started, on every path from there to the teardown (a normal end, a
+            // fatal failure, an abandoned GPU), while the logger is still live.
+            long steadyBytes = _meter?.AllocatedBytes ?? 0;
+            long steadyFrames = _meter?.Frames ?? 0;
+            if (_meter is not null)
+            {
+                _log.Information($"{steadyBytes} managed bytes allocated over {steadyFrames} steady-state frames.");
+            }
+
             TearDown();
 
             // Validation messages, then leaks, fail a run that otherwise succeeded, so a leak wins over validation messages;
@@ -213,6 +225,8 @@ internal sealed partial class HostRun
                 Failure = failure,
                 CrashReportPath = _crashReportPath,
                 FramesRun = _framesRun,
+                SteadyStateAllocatedBytes = steadyBytes,
+                SteadyStateFrames = steadyFrames,
                 Degradations = _degradations.ToArray(),
             };
         }
