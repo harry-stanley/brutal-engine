@@ -5,6 +5,7 @@ using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Internal;
 using CsCheck;
 using Xunit;
+using Xunit.Sdk;
 
 namespace BrutalEngine.Graphics.Tests.FrameGraph;
 
@@ -21,8 +22,23 @@ public sealed class FramePlannerProperties
     private const int Shader = (1 << (int)ResourceState.UniformRead) | (1 << (int)ResourceState.StorageRead)
         | (1 << (int)ResourceState.StorageReadWrite) | (1 << (int)ResourceState.SampledRead);
 
+    private const ulong Seed = 0x0332_5EED_F4A3_0001;
+
+    // Group 48 reads buffer 2, which group 41 writes in a compute pass.
+    private const ulong ReadOfWrittenBuffer = 48;
+
     // The checker's own resources: texture id -> (mips, layers); view id -> (texture, range); group id -> uses.
-    private static readonly Dictionary<ulong, (int Mips, int Layers)> _textures = new() { [5] = (1, 1), [6] = (2, 1), [7] = (2, 2), [8] = (1, 1) };
+    // Textures 8 and 11 are acquired images; 9 and 10 are used at layers or mips 0 and 2 only.
+    private static readonly Dictionary<ulong, (int Mips, int Layers)> _textures = new()
+    {
+        [5] = (1, 1),
+        [6] = (2, 1),
+        [7] = (2, 2),
+        [8] = (1, 1),
+        [9] = (1, 3),
+        [10] = (3, 1),
+        [11] = (1, 1),
+    };
 
     private static readonly Dictionary<ulong, (ulong Texture, SubresourceRange Range)> _views = new()
     {
@@ -32,6 +48,11 @@ public sealed class FramePlannerProperties
         [26] = (6, new(1, 1, 0, 1)),
         [27] = (7, new(0, 1, 1, 1)),
         [28] = (8, new(0, 1, 0, 1)),
+        [29] = (9, new(0, 1, 0, 1)),
+        [30] = (9, new(0, 1, 2, 1)),
+        [31] = (10, new(0, 1, 0, 1)),
+        [32] = (10, new(2, 1, 0, 1)),
+        [33] = (11, new(0, 1, 0, 1)),
     };
 
     private static readonly Dictionary<ulong, ResourceUse> _groups = new()
@@ -44,6 +65,7 @@ public sealed class FramePlannerProperties
         [45] = ResourceUse.Texture(5, ResourceState.SampledRead, new(0, 1, 0, 1), ShaderStages.Vertex | ShaderStages.Fragment | ShaderStages.Compute),
         [46] = ResourceUse.Buffer(3, ResourceState.UniformRead, ShaderStages.Fragment | ShaderStages.Compute),
         [47] = ResourceUse.Texture(7, ResourceState.SampledRead, new(0, 1, 1, 1), ShaderStages.Fragment | ShaderStages.Compute),
+        [ReadOfWrittenBuffer] = ResourceUse.Buffer(2, ResourceState.UniformRead, ShaderStages.Fragment | ShaderStages.Compute),
     };
 
     private static readonly ulong[] _colorViews = [15, 26, 27, 16];
@@ -54,9 +76,16 @@ public sealed class FramePlannerProperties
     {
         long checkedUses = 0;
         long checkedTransitions = 0;
+        long coveredReads = 0;
+        long widenedReads = 0;
         int refusals = 0;
-        Gen.Int[0, 9999].Array[1, 60].Sample(
-            steps =>
+        Gen<int[]> frames = Gen.Int[0, 9999].Array[1, 60];
+
+        // A pinned PCG stream per sample, so every run checks the same frames.
+        for (uint stream = 0; stream < 400; stream++)
+        {
+            int[] steps = frames.Generate(new PCG(stream, Seed), null, out _);
+            try
             {
                 using var kit = new PlannerKit();
                 Register(kit);
@@ -73,14 +102,22 @@ public sealed class FramePlannerProperties
                 refusals += PlanAndCheck(kit, checker, acquired);
                 checkedUses += checker.Uses;
                 checkedTransitions += checker.Transitions;
-            },
-            iter: 400,
-            threads: 1);
+                coveredReads += checker.CoveredReads;
+                widenedReads += checker.WidenedReadsBesideWrites;
+            }
+            catch (Exception exception) when (exception is not XunitException)
+            {
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}) failed: [{string.Join(", ", steps)}]", exception);
+            }
+        }
 
-        // Reach: the runs check thousands of uses and transitions, and some frames are refused.
+        // Reach: the runs check thousands of uses and transitions, some frames are refused, and next to a write some reads
+        // rely on the planner leaving out a read state to itself whose stages are covered, while others widen the stages.
         Assert.True(checkedUses > 5000, $"only {checkedUses} uses checked");
         Assert.True(checkedTransitions > 2000, $"only {checkedTransitions} transitions checked");
         Assert.True(refusals > 0, "no frame was refused");
+        Assert.True(coveredReads > 0, "no read relied on a covered state");
+        Assert.True(widenedReads > 0, "no read to itself beside a write widened the stages");
     }
 
     private static void Register(PlannerKit kit)
@@ -109,19 +146,19 @@ public sealed class FramePlannerProperties
     // Records one step; returns true when the step ends the frame.
     private static bool Record(PlannerKit kit, int step, List<AcquiredTexture> acquired)
     {
-        int op = step % 8;
-        int a = step / 8 % 4;
-        int b = step / 32 % 8;
-        int c = step / 256 % 4;
+        int op = step % 9;
+        int a = step / 9 % 4;
+        int b = step / 36 % 9;
+        int c = step / 324 % 4;
         ulong[] groupIds = [.. _groups.Keys];
         switch (op)
         {
             case 0:
-                ulong[] groups = c == 0 ? [] : c == 1 ? [groupIds[b]] : [groupIds[b], groupIds[(b + c) % 8]];
+                ulong[] groups = c == 0 ? [] : c == 1 ? [groupIds[b]] : [groupIds[b], groupIds[(b + c) % 9]];
                 CommandRecords.RenderPass(kit.Commands, [_colorViews[a]], groups: groups, vertex: _buffers[c], index: b % 2 == 0 ? _buffers[(c + 1) % 4] : 0);
                 break;
             case 1:
-                CommandRecords.ComputePass(kit.Commands, c % 2 == 0 ? [groupIds[b]] : [groupIds[b], groupIds[(b + 3) % 8]]);
+                CommandRecords.ComputePass(kit.Commands, c % 2 == 0 ? [groupIds[b]] : c == 1 ? [groupIds[b], groupIds[(b + 3) % 9]] : [41, ReadOfWrittenBuffer]);
                 break;
             case 2:
                 CommandRecords.CopyBuffer(kit.Commands, _buffers[a], _buffers[(a + 1 + (b % 3)) % 4]);
@@ -144,15 +181,19 @@ public sealed class FramePlannerProperties
 
                 break;
             case 6:
-                if (!acquired.Any(i => i.Texture == 8))
+                ulong image = b % 2 == 0 ? 8UL : 11UL;
+                if (!acquired.Any(i => i.Texture == image))
                 {
-                    acquired.Add(new AcquiredTexture(8, Clear: a % 2 == 0));
+                    acquired.Add(new AcquiredTexture(image, Clear: a % 2 == 0));
                     if (a % 2 == 1)
                     {
-                        CommandRecords.RenderPass(kit.Commands, [28]);
+                        CommandRecords.RenderPass(kit.Commands, [image == 8 ? 28UL : 33UL]);
                     }
                 }
 
+                break;
+            case 7:
+                CommandRecords.RenderPass(kit.Commands, a == 0 ? [29, 30] : a == 1 ? [31, 32] : a == 2 ? [30] : [32], groups: b % 3 == 0 ? [ReadOfWrittenBuffer] : null);
                 break;
             default:
                 return true;
@@ -195,6 +236,10 @@ public sealed class FramePlannerProperties
         public long Uses { get; private set; }
 
         public long Transitions { get; private set; }
+
+        public long CoveredReads { get; private set; }
+
+        public long WidenedReadsBesideWrites { get; private set; }
 
         public static bool HasConflict(ReadOnlySpan<byte> uploads, ReadOnlySpan<byte> commands)
         {
@@ -374,10 +419,12 @@ public sealed class FramePlannerProperties
         {
             foreach (IGrouping<(ulong, bool, int, int), ((ulong, bool, int, int) Key, ResourceTransition Transition)> group in transitions.ToArray().SelectMany(Expand).GroupBy(x => x.Key))
             {
+                Assert.False(_pending.Contains(group.Key), $"second transition of {group.Key} with no access since the first");
                 Unit unit = _units.GetValueOrDefault(group.Key) ?? new Unit();
                 var seen = new HashSet<(ResourceState, ResourceState)>();
                 bool merge = true;
                 int afters = 0;
+                int readsToThemselves = 0;
                 ShaderStages afterStages = ShaderStages.None;
                 foreach (ResourceTransition t in group.Select(x => x.Transition))
                 {
@@ -388,13 +435,18 @@ public sealed class FramePlannerProperties
                     bool readToRead = ((1 << (int)t.Before | 1 << (int)t.After) & Write) == 0 && t.Before != ResourceState.Undefined;
                     Assert.False(t.Before == t.After && readToRead && (t.AfterStages & ~unit.Stages) == 0, $"redundant {TransitionText.Text(t)}");
                     merge &= readToRead && (!t.IsTexture || t.Before == t.After);
+                    readsToThemselves += t.Before == t.After && readToRead ? 1 : 0;
                     afters |= 1 << (int)t.After;
                     afterStages |= t.AfterStages;
                 }
 
+                // Next to a write, the planner leaves out a read state to itself whose stages are already covered: when no
+                // transition widens the stages, the unit's current read states stay usable by the next access.
+                int covered = (afterStages & ~unit.Stages) == 0 ? unit.States & ~Write : 0;
+                WidenedReadsBesideWrites += merge ? 0 : readsToThemselves;
                 _units[group.Key] = merge
-                    ? unit with { States = unit.States | afters, Stages = unit.Stages | afterStages, TransitionedSinceAccess = true }
-                    : unit with { States = afters, Stages = afterStages, TransitionedSinceAccess = true };
+                    ? unit with { States = unit.States | afters, Stages = unit.Stages | afterStages, TransitionedSinceAccess = true, Covered = 0 }
+                    : unit with { States = afters, Stages = afterStages, TransitionedSinceAccess = true, Covered = covered };
                 _ = _pending.Add(group.Key);
             }
         }
@@ -405,16 +457,19 @@ public sealed class FramePlannerProperties
             {
                 Unit unit = _units.GetValueOrDefault(group.Key) ?? new Unit();
                 bool write = false;
+                int used = 0;
                 foreach (ResourceUse use in group.Select(x => x.Use))
                 {
                     Uses++;
-                    Assert.True((unit.States & (1 << (int)use.State)) != 0, $"{TransitionText.Text(use)} isn't covered by the unit's states {unit.States}");
+                    Assert.True(((unit.States | unit.Covered) & (1 << (int)use.State)) != 0, $"{TransitionText.Text(use)} isn't covered by the unit's states {unit.States}");
                     Assert.Equal(ShaderStages.None, use.Stages & ~unit.Stages);
+                    CoveredReads += (unit.States & (1 << (int)use.State)) == 0 ? 1 : 0;
                     write |= ((1 << (int)use.State) & Write) != 0;
+                    used |= 1 << (int)use.State;
                 }
 
                 Assert.False(unit.Accessed && (write || unit.LastWrite) && !unit.TransitionedSinceAccess, $"hazard on {group.Key} without a transition");
-                _units[group.Key] = unit with { Accessed = true, LastWrite = write, TransitionedSinceAccess = false };
+                _units[group.Key] = unit with { States = unit.States | used, Accessed = true, LastWrite = write, TransitionedSinceAccess = false, Covered = 0 };
                 _ = _pending.Remove(group.Key);
             }
         }
@@ -433,5 +488,8 @@ public sealed class FramePlannerProperties
         public bool LastWrite { get; init; }
 
         public bool TransitionedSinceAccess { get; init; }
+
+        // Read states a write's barrier left out because they were covered; usable by the next access only.
+        public int Covered { get; init; }
     }
 }
