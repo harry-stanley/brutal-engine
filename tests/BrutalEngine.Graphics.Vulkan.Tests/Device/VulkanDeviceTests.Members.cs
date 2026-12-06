@@ -45,7 +45,7 @@ public sealed partial class VulkanDeviceTests
         ["ValidationErrors"] = [nameof(Statistics_RealDevice_MirrorTheInstance)],
         ["ValidationWarnings"] = [nameof(Statistics_RealDevice_MirrorTheInstance)],
         ["InjectValidationError"] = [nameof(Canary_RealDevice_OneErrorAtTheNextExecute), nameof(Canary_NoValidation_Throws)],
-        ["Dispose"] = [nameof(Dispose_LiveObjects_DestroysEveryObjectOnce)],
+        ["Dispose"] = [nameof(Dispose_LiveObjects_DestroysEveryObjectOnce), $"{typeof(VulkanDeviceDisposeTests).FullName}.{nameof(VulkanDeviceDisposeTests.Dispose_LeakedObjects_DestroysInOrder)}"],
     };
 
     [Fact]

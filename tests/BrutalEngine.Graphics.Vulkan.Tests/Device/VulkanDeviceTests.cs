@@ -407,7 +407,7 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
     };
 
     // One live object of every kind the device creates, unnamed, oldest first; the bind group is persistent.
-    private static List<(BackendObjectKind Kind, ulong Id)> CreateOneOfEach(TestDevice d)
+    internal static List<(BackendObjectKind Kind, ulong Id)> CreateOneOfEach(TestDevice d)
     {
         ulong buffer = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Uniform }, BackendMemory.HostUpload)).Id;
         ulong texture = d.Created(d.Device.CreateTexture(Target));

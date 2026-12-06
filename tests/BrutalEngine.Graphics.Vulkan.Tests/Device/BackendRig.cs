@@ -43,6 +43,8 @@ internal sealed class BackendRig : IDisposable
 
     public InstanceFactory.DestroyTracker Devices { get; } = new();
 
+    public ValidationSink.HandleTracker SinkHandles { get; } = new();
+
     /// <summary>The source the front end would hand the backend for a window, made through Graphics' internal constructor.</summary>
     public static WindowSurfaceSource Source(IWindow window, IVulkanSurfaceSource? source = null) => NewSource(window, source ?? window.VulkanSurface ?? throw new ArgumentException("The window has no Vulkan surface source.", nameof(window)));
 
@@ -58,7 +60,7 @@ internal sealed class BackendRig : IDisposable
     };
 
     public VulkanBackend.DeviceProbes Probes(VulkanFaultInjector? faults = null) =>
-        new(new VulkanCallGate { Faults = faults }) { Instances = Instances, Surfaces = Surfaces, Devices = Devices };
+        new(new VulkanCallGate { Faults = faults }) { Instances = Instances, Surfaces = Surfaces, Devices = Devices, SinkHandles = SinkHandles };
 
     public IReadOnlyList<GraphicsAdapterInfo> Enumerate(BackendDeviceRequest request)
     {
