@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Logging.Sinks;
+using BrutalEngine.Core.Memory;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
 using BrutalEngine.World;
@@ -30,6 +31,7 @@ internal sealed partial class HostRun
     private readonly IGame _game;
     private readonly EngineOptions _options;
     private readonly Func<PlatformOptions, Result<IPlatform>> _createPlatform;
+    private readonly FatalErrorReporter _fatalErrors;
 
     // How to undo each step that completed, newest on top: shutdown undoes exactly these, in reverse, so a step that
     // never ran is never undone.
@@ -48,42 +50,75 @@ internal sealed partial class HostRun
     private EcsWorld? _world;
     private FixedStepClock? _frameClock;
     private EngineContext? _context;
+
+    // The tracking wrapper around the engine allocator when the leak check is on, null when it is off; and whether the
+    // check found memory still allocated after the world was disposed.
+    private TrackingAllocator? _leakTracker;
+    private bool _leaked;
     private long _framesRun;
 
     /// <summary>Prepares a run; nothing starts until <see cref="Run"/>.</summary>
     /// <param name="game">The game.</param>
     /// <param name="options">The run's options, already validated.</param>
     /// <param name="createPlatform">Creates the platform at the <see cref="HostStep.Platform"/> step.</param>
-    public HostRun(IGame game, EngineOptions options, Func<PlatformOptions, Result<IPlatform>> createPlatform)
+    /// <param name="fatalErrors">
+    /// Reports a fatal failure; <see langword="null"/> for one that reads the real environment and shows real boxes.
+    /// </param>
+    public HostRun(
+        IGame game,
+        EngineOptions options,
+        Func<PlatformOptions, Result<IPlatform>> createPlatform,
+        FatalErrorReporter? fatalErrors = null)
     {
         _game = game;
         _options = options;
         _createPlatform = createPlatform;
+        _fatalErrors = fatalErrors ?? new FatalErrorReporter(options);
     }
 
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
-    /// <see cref="HostExitCode.Success"/>, or <see cref="HostExitCode.StartupFailed"/> with the failed step; with the
-    /// frames run and the degradations.
+    /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step; or
+    /// <see cref="HostExitCode.RuntimeFailure"/> with no failure when an otherwise successful run's leak check found
+    /// leaks; with the frames run and the degradations.
     /// </returns>
     /// <remarks>
+    /// <para>
+    /// A fatal failure is reported (one <see cref="Core.Logging.LogLevel.Critical"/> line and the message box of
+    /// <see cref="FatalErrorReporter"/>) before the completed steps are undone, so a platform that started is still live
+    /// for the box.
+    /// </para>
+    /// <para>
     /// An exception from any step, the game, a module or a system propagates unchanged after the log sinks are flushed and
     /// disposed; nothing else is undone (docs/design/runtime.md section 6).
+    /// </para>
     /// </remarks>
     public HostRunResult Run()
     {
         try
         {
             HostFailure? failure = Start();
-            if (failure is null)
+            HostExitCode exitCode = HostExitCode.Success;
+            if (failure is { } fatal)
+            {
+                exitCode = _fatalErrors.Report(fatal, _context?.Phase ?? HostPhase.Starting, _platform, _log);
+            }
+            else
             {
                 RunFrames();
             }
 
             TearDown();
+
+            // Leaks fail a run that otherwise succeeded; a run that already failed keeps its code and failure.
+            if (_leaked && exitCode == HostExitCode.Success)
+            {
+                exitCode = HostExitCode.RuntimeFailure;
+            }
+
             return new HostRunResult
             {
-                ExitCode = failure is null ? HostExitCode.Success : HostExitCode.StartupFailed,
+                ExitCode = exitCode,
                 Failure = failure,
                 FramesRun = _framesRun,
                 Degradations = _degradations.ToArray(),
