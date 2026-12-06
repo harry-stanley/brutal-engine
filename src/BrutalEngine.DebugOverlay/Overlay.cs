@@ -126,14 +126,30 @@ public sealed class Overlay : IDisposable
         _native.SetCurrentContext(saved == context ? 0 : saved);
     }
 
-    /// <summary>Under the ImGui lock: a new context, restoring whichever context was current before.</summary>
+    /// <summary>Starts one serialised use of the overlay's context; dispose the result to end it.</summary>
+    /// <returns>The scope, with the overlay's context current.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
+    /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
+    internal ImGuiScope EnterScope()
+    {
+        _owner.ThrowIfNotCurrentThread(nameof(Overlay) + "." + nameof(EnterScope));
+        ObjectDisposedException.ThrowIf(_context == 0, this);
+        return new ImGuiScope(_native, _context);
+    }
+
+    /// <summary>
+    /// Under the ImGui lock: a new context set up as the design note says, restoring whichever context was current before.
+    /// </summary>
     private static nint CreateContext(IImGuiNative native)
     {
         using Lock.Scope held = ImGuiSerialisation.Lock.EnterScope();
         nint saved = native.GetCurrentContext();
         try
         {
-            return native.CreateContext();
+            nint context = native.CreateContext();
+            native.SetCurrentContext(context);
+            ContextSetup.Apply();
+            return context;
         }
         finally
         {
