@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
@@ -74,23 +75,30 @@ public sealed class UploadTests : IDisposable
         using (var recorded = new CommandWriter(allocator))
         using (var planner = new FramePlanner(allocator))
         {
+            // A record outside a pass with no resource use (a draw, here) needs no barrier: the plan is the recorded stream.
             recorded.Append(CommandKind.Draw, new DrawCommand { Arguments = new DrawArguments(3) });
-            Assert.True(planner.Plan(1, 5, uploads, recorded).Commands.SequenceEqual(recorded.Written));
+            Assert.True(planner.Plan(1, 5, uploads, recorded, []).Commands.SequenceEqual(recorded.Written));
             uploads.Append(CommandKind.CopyBufferToBuffer, new CopyBufferToBufferCommand { Source = 1, Destination = 2, Size = 4 });
 
-            FramePlan plan = planner.Plan(1, 5, uploads, recorded);
+            FramePlan plan = planner.Plan(1, 5, uploads, recorded, []);
 
+            // The upload copy first, behind its barrier (docs/design/graphics.md section 10), then the recorded draw.
             Assert.Equal((1, 5L), (plan.FrameSlot, plan.FrameNumber));
             var reader = new CommandReader(plan.Commands);
+            Assert.True(reader.MoveNext());
+            Assert.Equal((CommandKind.Barrier, 2), (reader.Kind, reader.Payload<BarrierCommand>().Count));
             Assert.True(reader.MoveNext());
             Assert.Equal(CommandKind.CopyBufferToBuffer, reader.Kind);
             Assert.True(reader.MoveNext());
             Assert.Equal((CommandKind.Draw, 3), (reader.Kind, reader.Payload<DrawCommand>().Arguments.VertexCount));
             Assert.False(reader.MoveNext());
+            planner.EndFrame();
 
-            // Only uploads: the plan is the upload stream itself.
+            // Only uploads: the barrier, then the upload stream.
             recorded.Reset();
-            Assert.True(planner.Plan(0, 6, uploads, recorded).Commands.SequenceEqual(uploads.Written));
+            ReadOnlySpan<byte> onlyUploads = planner.Plan(0, 6, uploads, recorded, []).Commands;
+            Assert.True(onlyUploads[^uploads.Written.Length..].SequenceEqual(uploads.Written));
+            Assert.Equal(CommandKind.Barrier, MemoryMarshal.Read<CommandRecordHeader>(onlyUploads).Kind);
         }
 
         allocator.ThrowIfLeaks();
@@ -682,6 +690,12 @@ public sealed class UploadTests : IDisposable
             var reader = new CommandReader(plan.Commands);
             while (reader.MoveNext())
             {
+                if (reader.Kind == CommandKind.Barrier)
+                {
+                    // The planner's barriers, which the frame-graph rows pin; the model reads the copies.
+                    continue;
+                }
+
                 if (reader.Kind == CommandKind.CopyBufferToBuffer)
                 {
                     CopyBufferToBufferCommand copy = reader.Payload<CopyBufferToBufferCommand>();

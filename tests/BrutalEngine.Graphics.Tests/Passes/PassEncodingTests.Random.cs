@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Tests.Device;
+using BrutalEngine.Graphics.Tests.FrameGraph;
 using CsCheck;
 using Xunit;
 using Xunit.Sdk;
@@ -48,7 +49,7 @@ public sealed partial class PassEncodingTests
                 model.Finish();
                 _ = device.SubmitFrame(commands);
 
-                var reader = new CommandReader(fixture.BackendDevice.Plans[^1].Commands);
+                var reader = new CommandReader(PlanStream.WithoutBarriers(fixture.BackendDevice.Plans[^1].Commands));
                 var actual = new List<(CommandKind, long)>();
                 while (reader.MoveNext())
                 {

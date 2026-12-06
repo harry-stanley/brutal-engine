@@ -366,6 +366,8 @@ public sealed partial class GraphicsDevice
 
         // Everything that can fail for lack of memory happens before the backend call, so no backend group is left over.
         BindGroupTracking.Reference[]? references = frame ? null : BindGroupTracking.CopyReferences(description, _handles);
+        ResourceUse[]? uses = frame ? null : BindGroupUses.Derive(description, _handles, _planner.Uses);
+        _planner.Uses.Groups.Reserve(frame, description.Entries.Length);
         if (frame)
         {
             _bindGroups.ReserveFrameGroup(description);
@@ -382,11 +384,13 @@ public sealed partial class GraphicsDevice
             // A failure here leaves the backend group to its slot's pool reset; frame groups never go to Destroy.
             Handle frameGroup = _handles.AddFrameGroup(id);
             _bindGroups.AddFrameGroup(frameGroup, description, _handles);
+            _planner.Uses.Groups.AddFrame(id, description, _handles, _planner.Uses);
             return new BindGroupHandle(frameGroup);
         }
 
         Handle group = Register(BackendObjectKind.BindGroup, id, description.DebugName, link: default);
         _handles.SetGroupReferences(group, references!);
+        _planner.Uses.Groups.AddPersistent(id, uses!);
         _handles.SetGroup(group, new HandleTables.GroupEntry(description.Layout.Value, 0, 0));
         return new BindGroupHandle(group);
     }

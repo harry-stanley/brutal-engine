@@ -5,6 +5,7 @@ using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Tests.Backend;
 using BrutalEngine.Graphics.Tests.Device;
+using BrutalEngine.Graphics.Tests.FrameGraph;
 using BrutalEngine.TestUtilities;
 using Xunit;
 
@@ -77,7 +78,7 @@ public sealed partial class PassEncodingTests : IDisposable
         ulong frameGroupId = ids.GetId(frameGroup);
         Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
 
-        var reader = new CommandReader(_fixture.BackendDevice.Plans[^1].Commands);
+        var reader = new CommandReader(PlanStream.WithoutBarriers(_fixture.BackendDevice.Plans[^1].Commands));
         CommandKind[] expected =
         [
             CommandKind.PushDebugGroup, CommandKind.BeginRenderPass, CommandKind.SetPipeline, CommandKind.SetBindGroup,
@@ -224,7 +225,7 @@ public sealed partial class PassEncodingTests : IDisposable
         commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = [], Depth = new DepthAttachment(kit.DepthView, LoadOp.Clear, StoreOp.Store) }).End();
         _ = device.SubmitFrame(commands);
 
-        var reader = new CommandReader(_fixture.BackendDevice.Plans[^1].Commands);
+        var reader = new CommandReader(PlanStream.WithoutBarriers(_fixture.BackendDevice.Plans[^1].Commands));
         Assert.True(reader.MoveNext());
         Assert.Equal((8, false), (reader.Payload<BeginRenderPassCommand>().ColorCount, reader.Payload<BeginRenderPassCommand>().HasDepth));
         Assert.Equal(colors.Select(color => (_fixture.BackendDevice.Objects.GetId(color.View), color.Load, color.Store)), reader.Trailing<AttachmentCommand>().ToArray().Select(a => (a.View, a.Load, a.Store)));
@@ -358,7 +359,7 @@ public sealed partial class PassEncodingTests : IDisposable
         where T : unmanaged
     {
         var records = new List<T>();
-        var reader = new CommandReader(_fixture.BackendDevice.Plans[^1].Commands);
+        var reader = new CommandReader(PlanStream.WithoutBarriers(_fixture.BackendDevice.Plans[^1].Commands));
         while (reader.MoveNext())
         {
             if (reader.Kind == kind)

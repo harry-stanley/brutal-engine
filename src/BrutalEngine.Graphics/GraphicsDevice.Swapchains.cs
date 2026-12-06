@@ -19,6 +19,7 @@ public sealed partial class GraphicsDevice
     private readonly WindowSurfaceSource? _compatibleSurface;
     private readonly List<SwapchainImageUse> _acquiredUses = [];
     private readonly List<AcquiredImage> _acquiredImages = [];
+    private readonly List<AcquiredTexture> _acquiredTextures = [];
     private SwapchainState?[] _swapchains = [];
 
     /// <summary>Creates the swapchain a window is presented through.</summary>
@@ -365,6 +366,10 @@ public sealed partial class GraphicsDevice
             for (; registered < images.Length; registered++)
             {
                 _backend.GetSwapchainImage(swapchain.Id, registered, out ulong textureId, out ulong viewId);
+                _planner.States.Reserve(isTexture: true);
+                _planner.Uses.ReserveView();
+                _planner.States.AddTexture(textureId, 1, 1, description.DebugName);
+                _planner.Uses.AddView(viewId, textureId, SubresourceRange.Single(0, 0));
                 (Handle texture, Handle view) = _handles.AddSwapchainImage(textureId, viewId, description);
                 images[registered] = new SwapchainImage(new TextureHandle(texture), new TextureViewHandle(view), info.Width, info.Height, info.Format);
             }
@@ -463,21 +468,19 @@ public sealed partial class GraphicsDevice
         return AcquireStatus.DeviceLost;
     }
 
-    // At submit, before planning: a clear record for each acquired image nothing in the frame wrote (a WriteTexture in the
-    // upload stream, a recorded copy, or a render pass with its view as an attachment), then the plan with the acquired
-    // list. Allocates nothing once the stream has grown.
+    // At submit: the plan, which clears each acquired image nothing in the frame wrote (a WriteTexture in the upload
+    // stream, a recorded copy, or a render pass with its view as an attachment), with the acquired list. Changes nothing
+    // when it throws. Allocates nothing once the planner and the list have grown.
     private FramePlan PlanFrame(int slotIndex, FrameSlot slot)
     {
-        for (int i = 0; i < _acquiredImages.Count; i++)
+        _acquiredTextures.Clear();
+        foreach (AcquiredImage image in _acquiredImages)
         {
-            (ulong texture, ulong view) = (_acquiredImages[i].Texture, _acquiredImages[i].View);
-            if (!Writes(slot.Uploads.Written, texture, view) && !Writes(slot.Commands.Written, texture, view))
-            {
-                slot.Commands.Append(CommandKind.ClearSwapchainImage, new ClearSwapchainImageCommand { AcquiredIndex = i });
-            }
+            bool written = Writes(slot.Uploads.Written, image.Texture, image.View) || Writes(slot.Commands.Written, image.Texture, image.View);
+            _acquiredTextures.Add(new AcquiredTexture(image.Texture, Clear: !written));
         }
 
-        FramePlan plan = _planner.Plan(slotIndex, _frameNumber, slot.Uploads, slot.Commands);
+        FramePlan plan = _planner.Plan(slotIndex, _frameNumber, slot.Uploads, slot.Commands, CollectionsMarshal.AsSpan(_acquiredTextures));
         return new FramePlan(plan.FrameSlot, plan.FrameNumber, plan.Commands, CollectionsMarshal.AsSpan(_acquiredUses));
     }
 
@@ -553,8 +556,8 @@ public sealed partial class GraphicsDevice
     // view: CreateTextureView rejects swapchain images.
     private void ReleaseImage(in SwapchainImage image)
     {
-        _ = _handles.Remove(BackendObjectKind.TextureView, image.View.Value, nameof(image));
-        _ = _handles.Remove(BackendObjectKind.Texture, image.Texture.Value, nameof(image));
+        ForgetObject(BackendObjectKind.TextureView, _handles.Remove(BackendObjectKind.TextureView, image.View.Value, nameof(image)));
+        ForgetObject(BackendObjectKind.Texture, _handles.Remove(BackendObjectKind.Texture, image.Texture.Value, nameof(image)));
     }
 
     // Before a window gets a new surface, its destroyed swapchain and surface must be gone: wait for the GPU when they
