@@ -15,8 +15,9 @@ namespace BrutalEngine.Generators.Tests;
 public sealed class ComponentGeneratorTests
 {
     // One component per shape the generator supports: a namespace, a type nested in a class and in a record struct, a
-    // keyword namespace segment, the global namespace; fields, an auto-property, a captured primary-constructor
-    // parameter, and static members only (a tag).
+    // type nested two deep in a class then a struct, a keyword namespace segment, the global namespace; fields, an
+    // auto-property, a captured primary-constructor parameter, an uncaptured one (not a tag: no part may have one),
+    // and static members only (a tag).
     private const string Components = """
         using BrutalEngine.World;
 
@@ -47,6 +48,26 @@ public sealed class ComponentGeneratorTests
                     public long Ticks { get; set; }
                 }
             }
+
+            public partial class Body
+            {
+                public partial struct Joint
+                {
+                    [Component]
+                    public partial struct Anchor
+                    {
+                        public int X;
+                    }
+                }
+            }
+
+            // The row needs a primary-constructor parameter that nothing captures, which the compiler reports as unread.
+            #pragma warning disable CS9113
+            [Component]
+            public partial struct Spawner(int unused)
+            {
+            }
+            #pragma warning restore CS9113
         }
 
         namespace MyGame.@fixed
@@ -65,7 +86,8 @@ public sealed class ComponentGeneratorTests
         """;
 
     // Registers every component in a real world, which validates its Info against the type (stable id, schema version,
-    // tag-ness against the size), and returns what the registry recorded.
+    // tag-ness against the size), checks the recorded full name against the runtime's own name for the type, and
+    // returns what the registry recorded.
     private const string Probe = """
         using BrutalEngine.World;
 
@@ -79,6 +101,8 @@ public sealed class ComponentGeneratorTests
                     Register<MyGame.Physics.Velocity>(world),
                     Register<MyGame.Physics.Outer.Frozen>(world),
                     Register<MyGame.Physics.Holder.Inner>(world),
+                    Register<MyGame.Physics.Body.Joint.Anchor>(world),
+                    Register<MyGame.Physics.Spawner>(world),
                     Register<MyGame.@fixed.Health>(world),
                     Register<GlobalMarker>(world),
                 ];
@@ -86,7 +110,12 @@ public sealed class ComponentGeneratorTests
 
             private static ComponentInfo Register<T>(EcsWorld world)
                 where T : unmanaged, IComponent
-                => world.Components.GetComponentType(world.Components.Register<T>()).Info;
+            {
+                ComponentInfo info = world.Components.GetComponentType(world.Components.Register<T>()).Info;
+                return info.FullName == typeof(T).FullName
+                    ? info
+                    : throw new System.InvalidOperationException(typeof(T).FullName + " recorded as " + info.FullName);
+            }
         }
         """;
 
@@ -143,7 +172,10 @@ public sealed class ComponentGeneratorTests
 
         // Snapshot: one file per component, named by its full metadata name.
         Assert.Equal(
-            ["GlobalMarker.g.cs", "MyGame.Physics.Holder+Inner.g.cs", "MyGame.Physics.Outer+Frozen.g.cs", "MyGame.Physics.Velocity.g.cs", "MyGame.fixed.Health.g.cs"],
+            [
+                "GlobalMarker.g.cs", "MyGame.Physics.Body+Joint+Anchor.g.cs", "MyGame.Physics.Holder+Inner.g.cs", "MyGame.Physics.Outer+Frozen.g.cs",
+                "MyGame.Physics.Spawner.g.cs", "MyGame.Physics.Velocity.g.cs", "MyGame.fixed.Health.g.cs",
+            ],
             result.GeneratedSources.Select(s => s.HintName).Order(StringComparer.Ordinal));
         Assert.Equal(VelocitySnapshot, Source(result, "MyGame.Physics.Velocity.g.cs"));
         Assert.Equal(InnerSnapshot, Source(result, "MyGame.Physics.Holder+Inner.g.cs"));
@@ -161,6 +193,8 @@ public sealed class ComponentGeneratorTests
             ("MyGame.Physics.Velocity", 0x6296A414526F29F7, 3, false),
             ("MyGame.Physics.Outer+Frozen", 0xDC1A73E1FB3DC72E, 1, true),
             ("MyGame.Physics.Holder+Inner", 0xEC2F22158E2E1DED, 2, false),
+            ("MyGame.Physics.Body+Joint+Anchor", 0x355064C11DD87FA1, 1, false),
+            ("MyGame.Physics.Spawner", 0xB9CDE0195D368670, 1, false),
             ("MyGame.fixed.Health", 0x28F7826F34A3B737, 1, false),
             ("GlobalMarker", 0x12D42B0311A6D7B4, 1, true),
         ];
@@ -251,7 +285,7 @@ public sealed class ComponentGeneratorTests
             new ComponentGenerator().AsSourceGenerator(),
             GeneratorHarness.Compile(GeneratorHarness.References(), Components),
             TestContext.Current.CancellationToken);
-        Assert.Equal(5, result.GeneratedSources.Length);
+        Assert.Equal(7, result.GeneratedSources.Length);
 
         // Warnings as errors at every warning level, nullable on, plus the NativeAOT, trim and single-file analyzers.
         ImmutableArray<Diagnostic> diagnostics = await GeneratorHarness.AnalyzeAsync(
