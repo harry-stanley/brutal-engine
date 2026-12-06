@@ -101,21 +101,30 @@ public sealed class BrutalLogBridgeTests
         {
             using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
             SdlPlatform platform = SdlPlatform.Create(Options(logger)).Value;
-            Assert.True(LogSystem.IsEnabled);
+            try
+            {
+                Assert.True(LogSystem.IsEnabled);
 
-            int code = 5;
+                int code = 5;
 
-            platform.Dispose();
-            BrutalLogCategory.Get("Sdl").Error($"after dispose {code}");
+                platform.Dispose();
+                BrutalLogCategory.Get("Sdl").Error($"after dispose {code}");
 
-            Assert.False(LogSystem.IsEnabled);
-            Assert.Empty(Records(logger, sink));
+                Assert.False(LogSystem.IsEnabled);
+                Assert.Empty(Records(logger, sink));
 
-            // The provider is unbound too, so the engine logger isn't held and nothing would forward if BRUTAL's
-            // logging were enabled again by someone else.
-            ILogger? brutalLogger = BrutalLogCategory.Get("Sdl").Logger;
-            Assert.NotNull(brutalLogger);
-            Assert.False(brutalLogger.IsEnabled(MelLogLevel.Critical));
+                // The provider is unbound too, so the engine logger isn't held and nothing would forward if BRUTAL's
+                // logging were enabled again by someone else.
+                ILogger? brutalLogger = BrutalLogCategory.Get("Sdl").Logger;
+                Assert.NotNull(brutalLogger);
+                Assert.False(brutalLogger.IsEnabled(MelLogLevel.Critical));
+            }
+            finally
+            {
+                // Dispose is idempotent: this ends the platform even when an assertion above fails before the Dispose
+                // under test, so later rows in the SDL collection fail on their own assertions, not on a live session.
+                platform.Dispose();
+            }
         }
     }
 
