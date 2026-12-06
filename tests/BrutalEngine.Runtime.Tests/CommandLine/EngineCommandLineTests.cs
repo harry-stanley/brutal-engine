@@ -138,7 +138,17 @@ public sealed class EngineCommandLineTests
             { ["--frames", "+5"], "Option '--frames' got '+5': ", Frames },
             { ["--frames", " 5"], "Option '--frames' got ' 5': ", Frames },
             { ["--frames", "abc"], "Option '--frames' got 'abc': ", Frames },
+
+            // Control characters are shown as '?', one per character, so the error stays one line and no escape
+            // sequence reaches the terminal: line feed, carriage return, CR LF, ESC and the C1 NEL (U+0085).
             { ["--frames", "1\n2"], "Option '--frames' got '1?2': ", Frames },
+            { ["--frames", "1\r2"], "Option '--frames' got '1?2': ", Frames },
+            { ["--frames", "1\r\n2"], "Option '--frames' got '1??2': ", Frames },
+            { ["--frames", "\u001b[2J"], "Option '--frames' got '?[2J': ", Frames },
+            { ["--frames", "1\u00852"], "Option '--frames' got '1?2': ", Frames },
+
+            // A value that looks like an option is still the value: a bad value, not a missing one.
+            { ["--frames", "--validation"], "Option '--frames' got '--validation': ", Frames },
 
             // Malformed sizes.
             { ["--size", "0x720"], "Option '--size' got '0x720': ", Size },
@@ -324,6 +334,44 @@ public sealed class EngineCommandLineTests
         Assert.Empty(harness.Journal);
     }
 
+    [Theory]
+    [InlineData("trace")]
+    [InlineData("debug")]
+    [InlineData("warning")]
+    [InlineData("error")]
+    [InlineData("critical")]
+    public void DefaultPlatform_AppliesTheCommandLine(string level)
+    {
+        // The default-platform branch (HostBackends.CreatePlatform null), with the harness's working platform standing
+        // in for SDL 3: the path a shipped game takes.
+        using HostHarness harness = new();
+        Func<PlatformOptions, Result<IPlatform>> stand = harness.Options().Backends.CreatePlatform!;
+        EngineOptions code = CodeOptions(harness, ["--log-level", level, "--frames", "3"]) with { Backends = new HostBackends() };
+        EngineOptions? seen = null;
+        LogLevel? minimum = null;
+        int liveSdlRuns = 0;
+        int liveDuringRun = -1;
+        ProbeGame game = new(harness)
+        {
+            OnInitialize = context =>
+            {
+                seen = context.Options;
+                minimum = MinimumLevel(context.Logger);
+                liveDuringRun = liveSdlRuns;
+            },
+        };
+        StringWriter error = new();
+
+        HostRunResult result = GameHost.Execute(game, code, ref liveSdlRuns, stand, error);
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(3, result.FramesRun);
+        Assert.Equal(code with { FrameLimit = 3 }, seen);
+        Assert.Equal(Enum.Parse<LogLevel>(level, ignoreCase: true), minimum);
+        Assert.Equal((1, 0), (liveDuringRun, liveSdlRuns));
+        Assert.Empty(error.ToString());
+    }
+
     // The harness's options with a value for every engine option that differs from what each row sets.
     private static EngineOptions CodeOptions(HostHarness harness, string[] commandLine) => harness.Options(o => o with
     {
@@ -344,15 +392,7 @@ public sealed class EngineCommandLineTests
             OnInitialize = context =>
             {
                 seen = context.Options;
-                LogCategory category = context.Logger.CreateCategory("CommandLineProbe");
-                // LogLevel is a byte, so count with an int: a decrement past Trace would wrap.
-                for (int level = (int)LogLevel.Critical; level >= (int)LogLevel.Trace; level--)
-                {
-                    if (context.Logger.IsEnabled(category, (LogLevel)level))
-                    {
-                        minimum = (LogLevel)level;
-                    }
-                }
+                minimum = MinimumLevel(context.Logger);
 
                 // One frame, whatever --frames asked for.
                 context.RequestExit();
@@ -364,6 +404,24 @@ public sealed class EngineCommandLineTests
         return (result, seen, minimum, error.ToString());
     }
 
+    // The lowest level the logger has enabled for a new category, or null when none is.
+    private static LogLevel? MinimumLevel(Logger logger)
+    {
+        LogCategory category = logger.CreateCategory("CommandLineProbe");
+        LogLevel? minimum = null;
+
+        // LogLevel is a byte, so count with an int: a decrement past Trace would wrap.
+        for (int level = (int)LogLevel.Critical; level >= (int)LogLevel.Trace; level--)
+        {
+            if (logger.IsEnabled(category, (LogLevel)level))
+            {
+                minimum = (LogLevel)level;
+            }
+        }
+
+        return minimum;
+    }
+
     // Exit 64 at Configure, nothing started, and exactly the error line and the usage text on standard error.
     private static void AssertUsageError(HostRunResult result, string printed, string line)
     {
@@ -373,7 +431,10 @@ public sealed class EngineCommandLineTests
         Assert.Equal(ErrorKind.InvalidData, failure.Error.Kind);
         Assert.Equal(line, failure.Error.Message);
         Assert.Equal(line + Environment.NewLine + UsageText.Text + Environment.NewLine, printed);
-        Assert.DoesNotContain('\n', line);
+        foreach (char c in line)
+        {
+            Assert.False(char.IsControl(c), $"The error line has the control character U+{(int)c:X4}.");
+        }
     }
 
     private static int Count(string text, string part)
