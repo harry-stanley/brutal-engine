@@ -43,4 +43,26 @@ internal static class ComponentDiagnostics
         isEnabledByDefault: true,
         description: "The stable id is a hash of a non-generic full type name, so generic components aren't supported.",
         helpLinkUri: HelpLink);
+
+    /// <summary>BE2004: two components in the compilation share a stable id.</summary>
+    public static readonly DiagnosticDescriptor DuplicateStableId = new(
+        id: "BE2004",
+        title: "Components share a stable id",
+        messageFormat: "Components '{0}' and '{1}' share stable id 0x{2}; rename one of them",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The stable id is a 64-bit hash of the full name; two different names that hash to the same value can't both be registered.",
+        helpLinkUri: HelpLink);
+
+    /// <summary>BE2005: the <c>[Component]</c> attribute sets <c>SchemaVersion</c> to 0.</summary>
+    public static readonly DiagnosticDescriptor ZeroSchemaVersion = new(
+        id: "BE2005",
+        title: "Component schema version is 0",
+        messageFormat: "Component '{0}' has SchemaVersion 0; schema versions start at 1",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The registry rejects schema version 0 when the type is registered.",
+        helpLinkUri: HelpLink);
 }
