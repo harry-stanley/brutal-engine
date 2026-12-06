@@ -30,6 +30,7 @@ internal sealed partial class HostRun
     private readonly IGame _game;
     private readonly EngineOptions _options;
     private readonly Func<PlatformOptions, Result<IPlatform>> _createPlatform;
+    private readonly FatalErrorReporter _fatalErrors;
 
     // How to undo each step that completed, newest on top: shutdown undoes exactly these, in reverse, so a step that
     // never ran is never undone.
@@ -54,11 +55,19 @@ internal sealed partial class HostRun
     /// <param name="game">The game.</param>
     /// <param name="options">The run's options, already validated.</param>
     /// <param name="createPlatform">Creates the platform at the <see cref="HostStep.Platform"/> step.</param>
-    public HostRun(IGame game, EngineOptions options, Func<PlatformOptions, Result<IPlatform>> createPlatform)
+    /// <param name="fatalErrors">
+    /// Reports a fatal failure; <see langword="null"/> for one that reads the real environment and shows real boxes.
+    /// </param>
+    public HostRun(
+        IGame game,
+        EngineOptions options,
+        Func<PlatformOptions, Result<IPlatform>> createPlatform,
+        FatalErrorReporter? fatalErrors = null)
     {
         _game = game;
         _options = options;
         _createPlatform = createPlatform;
+        _fatalErrors = fatalErrors ?? new FatalErrorReporter(options);
     }
 
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
@@ -66,6 +75,11 @@ internal sealed partial class HostRun
     /// <see cref="HostExitCode.Success"/>, or <see cref="HostExitCode.StartupFailed"/> with the failed step; with the
     /// frames run and the degradations.
     /// </returns>
+    /// <remarks>
+    /// A fatal failure is reported (one <see cref="Core.Logging.LogLevel.Critical"/> line and the message box of
+    /// <see cref="FatalErrorReporter"/>) before the completed steps are undone, so a platform that started is still live
+    /// for the box.
+    /// </remarks>
     /// <remarks>
     /// An exception from any step, the game, a module or a system propagates unchanged after the log sinks are flushed and
     /// disposed; nothing else is undone (docs/design/runtime.md section 6).
@@ -75,7 +89,12 @@ internal sealed partial class HostRun
         try
         {
             HostFailure? failure = Start();
-            if (failure is null)
+            HostExitCode exitCode = HostExitCode.Success;
+            if (failure is { } fatal)
+            {
+                exitCode = _fatalErrors.Report(fatal, _context?.Phase ?? HostPhase.Starting, _platform, _log);
+            }
+            else
             {
                 RunFrames();
             }
@@ -83,7 +102,7 @@ internal sealed partial class HostRun
             TearDown();
             return new HostRunResult
             {
-                ExitCode = failure is null ? HostExitCode.Success : HostExitCode.StartupFailed,
+                ExitCode = exitCode,
                 Failure = failure,
                 FramesRun = _framesRun,
                 Degradations = _degradations.ToArray(),

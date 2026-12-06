@@ -24,17 +24,9 @@ internal sealed partial class HostRun
             ?? Step(HostStep.World, CreateWorld) ?? Step(HostStep.Modules, StartModules)
             ?? Step(HostStep.GameInitialize, InitializeGame);
 
-    // Runs one step; on success the step has pushed its undo. A failure is logged at Critical and named after the step.
-    private HostFailure? Step(HostStep step, Func<Result> run)
-    {
-        if (!run().TryGetError(out EngineError error))
-        {
-            return null;
-        }
-
-        _log.Critical($"Start-up failed at the {step} step: {error}");
-        return new HostFailure(step, error);
-    }
+    // Runs one step; on success the step has pushed its undo. A failure is named after the step; Run reports it.
+    private static HostFailure? Step(HostStep step, Func<Result> run) =>
+        run().TryGetError(out EngineError error) ? new HostFailure(step, error) : null;
 
     // Logging: a logger with the console and memory sinks.
     private Result StartLogging()
