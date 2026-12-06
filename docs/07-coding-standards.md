@@ -46,6 +46,18 @@
 
 More are added as patterns appear. Each analyzer has its own tests (positive and negative cases).
 
+### Generator diagnostics (`BrutalEngine.Generators`, IDs `BE2xxx`)
+
+Errors the World source generators report at the offending declaration ([world design](design/world.md#9-generated-code)). They are tracked in the generator project's `AnalyzerReleases.*.md`.
+
+| ID | Rule |
+|----|------|
+| BE2001 | A `[Component]` type is not a `partial struct` (classes, records and record structs included). **Implemented** |
+| BE2002 | A `[Component]` struct is not unmanaged. **Implemented** |
+| BE2003 | A `[Component]` type is generic or nested in a generic type. **Implemented** |
+| BE2004 | Two `[Component]` types in the compilation share a stable id; reported at each, naming both. **Implemented** |
+| BE2005 | A `[Component]` attribute sets `SchemaVersion = 0`. **Implemented** |
+
 ## Comments and documentation
 
 - Comments explain *why* and invariants, not *what*.
