@@ -88,18 +88,18 @@ public sealed record HostBackends                              // backends are c
 
 **Backends.** M1 has one backend of each kind, so a game never names one; `HostBackends` exists for the headless host and for servers. With the defaults, the host first calls `VulkanBackend.Create(new VulkanBackendOptions { AppDirectory = AppContext.BaseDirectory, Logger = logger, LoaderPath = Graphics.VulkanLoaderPath })`, the factory of the Vulkan backend note, `docs/design/graphics-vulkan.md` (#79, section "The backend's public surface"). `AppContext.BaseDirectory` is used because `IPlatform.BaseDirectory` doesn't exist yet at that step. The host passes the result's `LoaderPath` (the preloaded loader's absolute path, or null for the system loader) unchanged to `SdlPlatform.Create` as `SdlPlatformOptions.VulkanLibraryPath`, so SDL and BRUTAL load one library (`docs/design/platform.md:577`). A custom `CreatePlatform` gets no loader path. Under `HeadlessMode.NoSurface` no graphics backend is created at all, as #79 allows for a host without graphics.
 
-**Command line.** `CommandLine` holds the arguments the game wants the engine to read; a game that has its own options removes them first. Each engine option may appear once. An unknown option, a repeated one, or a bad value is a usage error: the host prints the error and the usage text to standard error and returns exit code 64 before anything starts. Names match exactly (ordinal), and enum-like values match one listed token, never `Enum.TryParse`.
+**Command line.** `CommandLine` holds the arguments the game wants the engine to read; a game that has its own options removes them first. Each engine option may appear once. An option that takes a value takes the next argument as that value, whatever it is: `--frames --validation` gives `--frames` the bad value `--validation`. Numbers are ASCII digits with no sign or whitespace. Names match exactly (ordinal), and enum-like values match one listed token, never `Enum.TryParse`. The usage errors are an unknown option, a repeated one, an option with no value (it is the last argument), a bad value, and `--headless` with `--no-graphics` (they choose different modes). The first argument that breaks a rule is the error: the host writes one line naming that argument, then the usage text, to standard error and returns exit code 64 before anything starts.
 
 | Option | Sets | Notes |
 |--------|------|-------|
-| `--headless` | `Headless = Offscreen` | HelloWindow's flag (`samples/HelloWindow/HelloWindowOptions.cs:13-25`) |
+| `--headless` | `Headless = Offscreen` | HelloWindow's flag (`samples/HelloWindow/HelloWindowOptions.cs:13-25`). Until the graphics steps land (#366), the host refuses it with the same `ArgumentException` as `HeadlessMode.Offscreen` from code |
 | `--no-graphics` | `Headless = NoSurface` | servers and simulation tests: no window, no device, no splash |
 | `--frames <n>` | `FrameLimit` | `n` from 1 to `int.MaxValue` |
 | `--size <w>x<h>` | `Window.ContentSize` | content units, each side 1 to 16384 |
 | `--gpu <selection>` | `Graphics.Adapter` | `AdapterSelection.TryParse` (`docs/design/graphics.md:140`) |
 | `--validation` | `Graphics.Validation = true` | |
 | `--vulkan-loader <path>` | `Graphics.VulkanLoaderPath` | fully qualified |
-| `--log-level <level>` | `Logging.MinimumLevel` | `trace`, `debug`, `information`, `warning`, `error`, `critical` |
+| `--log-level <level>` | `Logging.MinimumLevel` | `trace`, `debug`, `information`, `warning`, `error`, `critical`. Until the host reads logging options (#372), it sets the host logger's minimum level directly (`Information` without it) |
 | `--user-data <dir>` | `UserDataDirectory` | fully qualified; CI and portable installs |
 
 HelloWindow's test-only flags (`--exercise-resize`, `--require-cpu`, `--require-driver`, `--inject-validation-error`) stay in the sample, which maps what it can onto these when it is rewritten (S1).
@@ -322,7 +322,8 @@ while not exit requested and FrameLimit not reached:
         if phase == Running: overlay.Record (development builds; never over the splash)
         graphics.SubmitFrame(commands)
     else:
-        platform.WaitForEvents(time until the next fixed step)   # NoSurface pacing
+        platform.WaitForEvents(rest of the fixed step at the frame's timestamp, rounded up,
+                               less the frame's own elapsed time, at least 0)   # NoSurface pacing
     modules.EndFrame
     phase transitions (below)
 ```
