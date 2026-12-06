@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan.Adapters;
+using BrutalEngine.Graphics.Vulkan.Devices;
+using BrutalEngine.Graphics.Vulkan.Instances;
 using BrutalEngine.Graphics.Vulkan.Loader;
 
 namespace BrutalEngine.Graphics.Vulkan;
@@ -23,10 +27,11 @@ namespace BrutalEngine.Graphics.Vulkan;
 /// Immutable, and holds no native object: the loader it chose belongs to the process and stays loaded until the
 /// process exits, so there is nothing to dispose. <see cref="Name"/> and <see cref="LoaderPath"/> may be read from any
 /// thread and allocate nothing; <see cref="EnumerateAdapters"/> creates and destroys its own native objects within the
-/// call.
+/// call, and every native object <see cref="CreateDevice(BackendDeviceRequest, int, BackendObjectTable)"/> makes belongs
+/// to the device it returns.
 /// </para>
 /// </remarks>
-public sealed class VulkanBackend
+public sealed class VulkanBackend : IGraphicsBackend
 {
     /// <summary>The log category the backend writes its loader decision to.</summary>
     internal const string LogCategoryName = "Graphics.Vulkan";
@@ -167,6 +172,166 @@ public sealed class VulkanBackend
         return AdapterEnumeration.Enumerate(AdapterEnumeration.Request.From(request, _validationAllowList), new VulkanCallGate());
     }
 
+    /// <summary>
+    /// Creates a backend device on one adapter, as <c>IGraphicsBackend.CreateDevice</c> describes
+    /// (docs/design/graphics-vulkan.md section 3): a new instance with the request's validation and the compatible
+    /// surface's instance extensions, the compatible surface when there is one, then the device on the adapter, with
+    /// the required features plus the optional ones the adapter has.
+    /// </summary>
+    /// <param name="request">
+    /// The device request, as given to <see cref="EnumerateAdapters"/>. Its features, validation, frames in flight,
+    /// timeout, allocator and logger shape the device; its compatible surface's window gets a surface now.
+    /// </param>
+    /// <param name="adapterIndex">The adapter's <see cref="GraphicsAdapterInfo.Index"/> from an enumeration with the same request.</param>
+    /// <param name="objects">The front end's handle table for the device, which the device reads and never writes.</param>
+    /// <returns>
+    /// The device, owned by the caller, which owns its instance and, with a compatible surface, holds that surface for
+    /// the first <c>CreateSurface</c> for the same source. Or a failure, after which everything the call made is
+    /// destroyed: <see cref="ErrorKind.Unavailable"/> when <paramref name="adapterIndex"/> isn't an adapter of the new
+    /// instance; <see cref="ErrorKind.Unsupported"/> when the adapter rules reject it, naming every reason; or the failure
+    /// of instance creation (for example <see cref="ErrorKind.Unavailable"/> when the validation layer isn't installed),
+    /// of the surface source (unchanged), of reading the adapter, or of creating the device and its parts. The adapter is
+    /// read again rather than taken from the enumeration, so one that changed since is judged as it is now.
+    /// </returns>
+    /// <remarks>
+    /// The owner thread, never re-entrantly; with a compatible surface the main thread, where the window creates
+    /// surfaces. Allocates.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> or <paramref name="objects"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The request's logger, or the compatible surface's window, is disposed; anything the call had made is destroyed
+    /// before the exception leaves it.
+    /// </exception>
+    public Result<IBackendDevice> CreateDevice(BackendDeviceRequest request, int adapterIndex, BackendObjectTable objects)
+    {
+        Result<VulkanDevice> created = CreateDevice(request, adapterIndex, objects, new DeviceProbes(new VulkanCallGate()));
+        return created.TryGetValue(out VulkanDevice? device) ? new Result<IBackendDevice>(device) : created.Error;
+    }
+
+    /// <summary>
+    /// Creates a device on one adapter through a given gate and test counters (docs/design/graphics-vulkan.md section 3):
+    /// a new instance with the request's validation and the compatible surface's instance extensions, the compatible
+    /// surface when there is one, the adapter read again and judged by the same rules as an enumeration, then the device
+    /// core and the device over it.
+    /// </summary>
+    /// <param name="request">The device request, as given to <see cref="EnumerateAdapters"/>.</param>
+    /// <param name="adapterIndex">The adapter's <see cref="GraphicsAdapterInfo.Index"/> from an enumeration with the same request.</param>
+    /// <param name="objects">The front end's handle table for the device.</param>
+    /// <param name="probes">The gate every native status goes through, and a test's destroy counters.</param>
+    /// <returns>
+    /// The device, which owns its instance and, with a compatible surface, holds that surface for the first
+    /// <c>CreateSurface</c> for the same source. Or a failure, after which everything the call made is destroyed:
+    /// <see cref="ErrorKind.Unavailable"/> when <paramref name="adapterIndex"/> isn't an adapter of the new instance
+    /// ("adapter 5 doesn't exist: the instance has 2 adapters"); <see cref="ErrorKind.Unsupported"/> when the rules reject
+    /// the adapter, naming every reason in the rules' order ("adapter 1 (llvmpipe ...) can't serve the request: " and the
+    /// reasons joined by "; "); or the failure of instance creation, of the surface source's <c>CreateVulkanSurface</c>
+    /// (unchanged), of reading the adapter, of device creation, or of the device's allocator, pipeline cache or frame slots.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/>, <paramref name="objects"/> or <paramref name="probes"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The request's logger, or the compatible surface's window, is disposed; anything the call had made is destroyed
+    /// before the exception leaves it.
+    /// </exception>
+    /// <remarks>Owner thread; the main thread with a compatible surface. Allocates.</remarks>
+    internal Result<VulkanDevice> CreateDevice(BackendDeviceRequest request, int adapterIndex, BackendObjectTable objects, DeviceProbes probes)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(objects);
+        ArgumentNullException.ThrowIfNull(probes);
+        var plan = AdapterEnumeration.Request.From(request, _validationAllowList);
+        Result<VulkanInstance> created = InstanceFactory.Create(plan.Instance with { InstanceDestroys = probes.Instances }, probes.Gate);
+        if (!created.TryGetValue(out VulkanInstance? instance))
+        {
+            return created.Error;
+        }
+
+        PartialDevice made = new(instance, probes.Surfaces);
+        Result<VulkanDevice> device;
+        try
+        {
+            device = Build(made, plan, request, adapterIndex, objects, probes);
+        }
+        catch
+        {
+            made.Release();
+            throw;
+        }
+
+        if (device.IsFailure)
+        {
+            made.Release();
+        }
+
+        return device;
+    }
+
+    // Everything after the instance, in creation order; the caller releases what made holds when this fails or throws.
+    private static Result<VulkanDevice> Build(PartialDevice made, AdapterEnumeration.Request plan, BackendDeviceRequest request, int adapterIndex, BackendObjectTable objects, DeviceProbes probes)
+    {
+        if (plan.CreateSurface is { } createSurface)
+        {
+            Result<nint> surface = createSurface(made.Instance.Handle.VkHandle);
+            if (!surface.TryGetValue(out nint handle))
+            {
+                return surface.Error;
+            }
+
+            made.Surface = new VkSurfaceKHR(handle);
+        }
+
+        PhysicalDevice[] adapters = made.Instance.Brutal.PhysicalDevices;
+        if ((uint)adapterIndex >= (uint)adapters.Length)
+        {
+            return new EngineError(ErrorKind.Unavailable, string.Create(CultureInfo.InvariantCulture, $"adapter {adapterIndex} doesn't exist: the instance has {adapters.Length} adapters"));
+        }
+
+        Result<AdapterCandidate> read = CandidateReader.Read(adapters[adapterIndex], made.Surface, probes.Gate);
+        if (!read.TryGetValue(out AdapterCandidate candidate))
+        {
+            return read.Error;
+        }
+
+        if (probes.Candidate is { } edit)
+        {
+            candidate = edit(candidate);
+        }
+
+        bool present = !made.Surface.IsNull();
+        List<string> reasons = [];
+        AdapterRules.AppendRejections(candidate, new AdapterRules.RulesRequest(request.RequiredFeatures, present), reasons);
+        if (reasons.Count > 0)
+        {
+            return new EngineError(ErrorKind.Unsupported, string.Create(CultureInfo.InvariantCulture, $"adapter {adapterIndex} ({candidate.Name}) can't serve the request: {string.Join("; ", reasons)}"));
+        }
+
+        int family = QueueFamilyChoice.Choose(candidate.QueueFamilies.Span, present);
+        FeatureChain.NegotiatedFeatures features = FeatureChain.Negotiate(candidate, family, request.RequiredFeatures, request.OptionalFeatures);
+        DeviceExtensionSet.Selection extensions = DeviceExtensionSet.Choose(new HashSet<string>(candidate.DeviceExtensions.ToArray(), StringComparer.Ordinal), made.Instance.EnabledExtensions);
+        Result<VulkanDeviceCore> core = VulkanDeviceCore.Create(made.Instance, adapters[adapterIndex], family, features, extensions, probes.Gate, probes.Devices, plan.Log);
+        if (!core.TryGetValue(out VulkanDeviceCore? deviceCore))
+        {
+            return core.Error;
+        }
+
+        made.Core = deviceCore;
+        GraphicsAdapterInfo info = new()
+        {
+            Index = adapterIndex,
+            Name = candidate.Name,
+            Type = candidate.Type,
+            Driver = DriverNames.Get(candidate.Driver),
+            ApiVersion = string.Create(CultureInfo.InvariantCulture, $"Vulkan {candidate.ApiVersionMajor}.{candidate.ApiVersionMinor}.{candidate.ApiVersionPatch}"),
+            RejectionReasons = reasons,
+        };
+        Result<VulkanDevice> device = VulkanDevice.Create(new VulkanDevice.Parts(made.Instance, OwnsInstance: true, deviceCore, probes.Gate, info, plan.Log), request, objects);
+        if (device.TryGetValue(out VulkanDevice? created) && present)
+        {
+            created.KeepSelectionSurface(request.CompatibleSurface!, made.Surface);
+        }
+
+        return device;
+    }
+
     // The decision's own words, from a table rather than Enum.ToString (no reflection in the backend).
     private static string OriginName(LoaderOrigin origin) => origin switch
     {
@@ -200,6 +365,50 @@ public sealed class VulkanBackend
                 throw new ArgumentException(
                     $"VulkanBackendOptions.ValidationAllowList[{i}] (message id {allowList[i].MessageIdNumber}) has no Reason: say why the message is tolerated.", nameof(options));
             }
+        }
+    }
+
+    /// <summary>The gate a device creation uses, and a test's destroy counters; production passes a fresh gate and no counters.</summary>
+    /// <param name="Gate">The gate every native status of the creation and the device goes through.</param>
+    internal sealed record DeviceProbes(VulkanCallGate Gate)
+    {
+        /// <summary>Gets a test's counter of destroyed instances, or <see langword="null"/>.</summary>
+        public InstanceFactory.DestroyTracker? Instances { get; init; }
+
+        /// <summary>Gets a test's counter of the compatible surfaces a failed creation destroyed, or <see langword="null"/>.</summary>
+        public InstanceFactory.DestroyTracker? Surfaces { get; init; }
+
+        /// <summary>Gets a test's counter of destroyed device cores, or <see langword="null"/>.</summary>
+        public InstanceFactory.DestroyTracker? Devices { get; init; }
+
+        /// <summary>
+        /// Gets a test's edit of the adapter as read, applied before the rules judge it, so a row can make a real adapter
+        /// lack a feature or presentation on every host; <see langword="null"/> (production) keeps the adapter as read.
+        /// </summary>
+        public Func<AdapterCandidate, AdapterCandidate>? Candidate { get; init; }
+    }
+
+    // What a device creation has made so far, released newest first when it fails.
+    private sealed class PartialDevice(VulkanInstance instance, InstanceFactory.DestroyTracker? surfaceDestroys)
+    {
+        public VulkanInstance Instance { get; } = instance;
+
+        public VkSurfaceKHR Surface { get; set; }
+
+        public VulkanDeviceCore? Core { get; set; }
+
+        public unsafe void Release()
+        {
+            Core?.Dispose();
+            if (!Surface.IsNull())
+            {
+                // Sound: the surface was created from this live instance, whose table was loaded with VK_KHR_surface
+                // enabled (the surface's own extensions); no allocator was used.
+                Instance.Brutal.PInvoke.vkDestroySurfaceKHR.Invoke(Instance.Handle, Surface, null);
+                surfaceDestroys?.OnDestroyed();
+            }
+
+            Instance.Dispose();
         }
     }
 }

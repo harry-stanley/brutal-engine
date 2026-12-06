@@ -20,15 +20,15 @@ namespace BrutalEngine.Graphics.Vulkan;
 /// <summary>
 /// The Vulkan backend's device (docs/design/graphics-vulkan.md section 17, G9e): the contract's members over the
 /// components built for it (the object factories, the pipeline cache, the descriptor pools, the frame slots, the frame
-/// recorder, the swapchains and the validation canary), each a thin delegation. Every member of
-/// <see cref="IBackendDevice"/> but <c>CreateSurface</c>, which arrives with the backend's public device creation.
+/// recorder, the swapchains and the validation canary), each a thin delegation, and the window surfaces.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Ownership.</b> Made by <see cref="Create"/> from a device core the caller made on a chosen adapter; on success the
-/// device owns the core, every object it creates, and its instance when told to. Object ids are the factories' table ids,
-/// so they are non-zero and opaque. Handles in a description resolve through the front end's
-/// <see cref="BackendObjectTable"/>, which the front end keeps for the device's lifetime.
+/// <b>Ownership.</b> Made by <see cref="Create"/> from a device core that <c>VulkanBackend.CreateDevice</c> (or a test)
+/// made on a chosen adapter; on success the device owns the core, every object it creates, and its instance when told
+/// to (the backend's devices always are). Object ids are the factories' table ids, so they are non-zero and opaque.
+/// Handles in a description resolve through the front end's <see cref="BackendObjectTable"/>, which the front end keeps
+/// for the device's lifetime.
 /// </para>
 /// <para>
 /// <b>Errors and device loss</b> (section 12). The front end validates every argument first, so the device passes
@@ -46,7 +46,7 @@ namespace BrutalEngine.Graphics.Vulkan;
 /// allocate no managed memory.
 /// </para>
 /// </remarks>
-internal sealed partial class VulkanDevice : IDisposable
+internal sealed partial class VulkanDevice : IBackendDevice
 {
     private readonly VulkanInstance _instance;
     private readonly bool _ownsInstance;
@@ -124,6 +124,9 @@ internal sealed partial class VulkanDevice : IDisposable
     /// <summary>Gets the device's gate, for the fault seam of the backend's tests.</summary>
     internal VulkanCallGate Gate => _gate;
 
+    /// <summary>Gets the device core, for tests that query the device's adapter and queue family.</summary>
+    internal VulkanDeviceCore Core => _core;
+
     /// <summary>Gets the frame slots' descriptor pools; exists for tests, which observe which chain a frame group comes from.</summary>
     internal FramePools FramePools => _framePools;
 
@@ -145,7 +148,7 @@ internal sealed partial class VulkanDevice : IDisposable
     /// <exception cref="ArgumentNullException">A reference in <paramref name="parts"/>, <paramref name="request"/> or <paramref name="objects"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The request's frames in flight are outside 1 to 3 (a front-end bug).</exception>
     /// <exception cref="ObjectDisposedException">The core is disposed.</exception>
-    /// <remarks>Allocates. Not used by <c>VulkanBackend</c> yet; its tests make devices through it.</remarks>
+    /// <remarks>Allocates. <c>VulkanBackend.CreateDevice</c> makes its devices through it, and so do the device tests.</remarks>
     internal static Result<VulkanDevice> Create(in Parts parts, BackendDeviceRequest request, BackendObjectTable objects)
     {
         ArgumentNullException.ThrowIfNull(parts.Instance, "parts.Instance");
