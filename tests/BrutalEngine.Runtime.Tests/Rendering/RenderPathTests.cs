@@ -239,6 +239,28 @@ public sealed class RenderPathTests
         Assert.Equal(before, context.Swapchain);
     }
 
+    [Fact]
+    public void WindowCloseRequested_NoMainWindow_DoesNotEndTheRun()
+    {
+        using GraphicsHarness harness = new();
+        GraphicsGame game = new(harness)
+        {
+            // A run without a surface has no main window; the game's own window asks to close before the first pump.
+            OnInitialize = context =>
+            {
+                Result<IWindow> created = context.Platform.CreateWindow(new WindowOptions { Title = "Tools", Surface = WindowSurface.None });
+                harness.Platform!.Windows[0].RequestClose();
+                return created.ToResult();
+            },
+        };
+
+        (HostRunResult result, _) = harness.Execute(game, harness.Options(o => o with { Headless = HeadlessMode.NoSurface, FrameLimit = 3 }));
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(3, result.FramesRun);
+        Assert.Null(harness.Context!.Window);
+    }
+
     // Scripts the next acquire to report a status: an out-of-date acquire is recreated and retried (Recreated); with a
     // recreation that fails as cancelled (a zero extent) it is Minimised, and with any other failure Skipped.
     private static void Script(FakeBackendScript script, AcquireStatus status)
