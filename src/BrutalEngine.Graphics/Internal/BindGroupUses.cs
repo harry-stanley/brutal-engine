@@ -51,15 +51,16 @@ internal sealed class BindGroupUses
     }
 
     /// <summary>
-    /// Makes room for one more group and, for a frame group, its uses, so <see cref="AddPersistent"/> or
-    /// <see cref="AddFrame"/> can't fail after the backend created the group.
+    /// Makes room for one more group and, for a frame group, its place in the frame list and its uses, so
+    /// <see cref="AddPersistent"/> or <see cref="AddFrame"/> can't fail after the backend created the group.
     /// </summary>
-    /// <param name="entryCount">The group's entry count, for a frame group; 0 for a persistent one.</param>
+    /// <param name="frame">Whether the group is a frame group; a frame group with no entries still takes a place.</param>
+    /// <param name="entryCount">The group's entry count; used only for a frame group.</param>
     /// <exception cref="OutOfMemoryException">A list couldn't grow; nothing changed.</exception>
-    internal void Reserve(int entryCount)
+    internal void Reserve(bool frame, int entryCount)
     {
         _groups.EnsureRoom(1);
-        if (entryCount > 0)
+        if (frame)
         {
             Grow(ref _frameUses, _frameUseCount + entryCount);
             Grow(ref _frameGroups, _frameGroupCount + 1);

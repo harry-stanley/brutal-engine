@@ -66,10 +66,30 @@ public sealed class BindGroupUsesTests
     }
 
     [Fact]
+    public void Derive_BindingNumbersNotPositions_UsesEachBindingsTypeAndVisibility()
+    {
+        // Binding numbers differ from layout positions, and the entries come in another order than the layout.
+        Handle layout = Layout(
+            new BindGroupLayoutEntry(5, ShaderStages.Vertex, BindingType.UniformBuffer),
+            new BindGroupLayoutEntry(2, ShaderStages.Fragment, BindingType.SampledTexture),
+            new BindGroupLayoutEntry(0, ShaderStages.Compute, BindingType.StorageBuffer));
+        BindGroupEntry[] entries =
+        [
+            BindGroupEntry.FromTexture(2, new TextureViewHandle(_view)),
+            BindGroupEntry.FromBuffer(0, new BufferBinding(new BufferHandle(_buffer), 0, 16)),
+            BindGroupEntry.FromBuffer(5, new BufferBinding(new BufferHandle(_buffer), 0, 16)),
+        ];
+
+        ResourceUse[] uses = BindGroupUses.Derive(Description(layout, entries), _handles, _views);
+
+        Assert.Equal(["t21[m1+2,l3+1] SampledRead@F", "b11 StorageReadWrite@C", "b11 UniformRead@V"], Texts(uses));
+    }
+
+    [Fact]
     public void Get_PersistentGroup_ReturnsItsUses()
     {
         var groups = new BindGroupUses();
-        groups.Reserve(0);
+        groups.Reserve(false, 0);
         groups.AddPersistent(51, [ResourceUse.Buffer(BufferId, ResourceState.UniformRead, ShaderStages.Vertex)]);
 
         Assert.Equal(["b11 UniformRead@V"], Texts(groups.Get(51)));
@@ -79,7 +99,7 @@ public sealed class BindGroupUsesTests
     public void Get_Unregistered_Throws()
     {
         var groups = new BindGroupUses();
-        groups.Reserve(0);
+        groups.Reserve(false, 0);
         groups.AddPersistent(51, []);
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => groups.Get(52).Length);
@@ -91,7 +111,7 @@ public sealed class BindGroupUsesTests
     public void FrameGroups_PastInitialRoom_EachKeepsItsUsesUntilReleased()
     {
         var groups = new BindGroupUses();
-        groups.Reserve(0);
+        groups.Reserve(false, 0);
         groups.AddPersistent(1000, [ResourceUse.Buffer(5, ResourceState.VertexBuffer)]);
         Handle layout = Layout(new BindGroupLayoutEntry(0, ShaderStages.Fragment, BindingType.SampledTexture), new BindGroupLayoutEntry(1, ShaderStages.Compute, BindingType.StorageBuffer));
         BindGroupEntry[] entries = [BindGroupEntry.FromTexture(0, new TextureViewHandle(_view)), BindGroupEntry.FromBuffer(1, new BufferBinding(new BufferHandle(_buffer), 0, 16))];
@@ -99,7 +119,7 @@ public sealed class BindGroupUsesTests
         // 30 groups of two uses each: past the frame list's 16 uses and 16 groups.
         for (ulong id = 1; id <= 30; id++)
         {
-            groups.Reserve(entries.Length);
+            groups.Reserve(true, entries.Length);
             groups.AddFrame(id, Description(layout, entries, BindGroupLifetime.Frame), _handles, _views);
         }
 
@@ -117,16 +137,55 @@ public sealed class BindGroupUsesTests
     }
 
     [Fact]
-    public void ReleaseFrame_ThenNewFrameGroups_ReuseTheList()
+    public void FrameGroups_EmptyPastInitialRoom_AddAfterReserve()
+    {
+        var groups = new BindGroupUses();
+        Handle layout = Layout();
+
+        // 20 frame groups with no entries: past the frame list's 16 groups, with no uses to make room for.
+        for (ulong id = 1; id <= 20; id++)
+        {
+            groups.Reserve(true, 0);
+            groups.AddFrame(id, Description(layout, [], BindGroupLifetime.Frame), _handles, _views);
+        }
+
+        for (ulong id = 1; id <= 20; id++)
+        {
+            Assert.True(groups.Get(id).IsEmpty);
+        }
+
+        groups.ReleaseFrame();
+
+        Assert.Equal(0, groups.Count);
+    }
+
+    [Fact]
+    public void FrameGroups_DifferentUses_EachGetsItsOwnRange()
+    {
+        var groups = new BindGroupUses();
+        Handle uniform = Layout(new BindGroupLayoutEntry(0, ShaderStages.Vertex, BindingType.UniformBuffer));
+        Handle storage = Layout(new BindGroupLayoutEntry(0, ShaderStages.Compute, BindingType.StorageBuffer));
+        BindGroupEntry[] entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(new BufferHandle(_buffer), 0, 16))];
+        groups.Reserve(true, 1);
+        groups.AddFrame(1, Description(uniform, entries, BindGroupLifetime.Frame), _handles, _views);
+        groups.Reserve(true, 1);
+        groups.AddFrame(2, Description(storage, entries, BindGroupLifetime.Frame), _handles, _views);
+
+        Assert.Equal(["b11 UniformRead@V"], Texts(groups.Get(1)));
+        Assert.Equal(["b11 StorageReadWrite@C"], Texts(groups.Get(2)));
+    }
+
+    [Fact]
+    public void ReleaseFrame_ThenSameIdAsFrameGroup_RegistersAgain()
     {
         var groups = new BindGroupUses();
         Handle layout = Layout(new BindGroupLayoutEntry(0, ShaderStages.Vertex, BindingType.UniformBuffer));
         BindGroupEntry[] entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(new BufferHandle(_buffer), 0, 16))];
-        groups.Reserve(1);
+        groups.Reserve(true, 1);
         groups.AddFrame(1, Description(layout, entries, BindGroupLifetime.Frame), _handles, _views);
         groups.ReleaseFrame();
 
-        groups.Reserve(1);
+        groups.Reserve(true, 1);
         groups.AddFrame(1, Description(layout, entries, BindGroupLifetime.Frame), _handles, _views);
 
         Assert.Equal(1, groups.Count);
@@ -137,9 +196,9 @@ public sealed class BindGroupUsesTests
     public void RemoveAndClear_DropEntries()
     {
         var groups = new BindGroupUses();
-        groups.Reserve(0);
+        groups.Reserve(false, 0);
         groups.AddPersistent(1, []);
-        groups.Reserve(0);
+        groups.Reserve(false, 0);
         groups.AddPersistent(2, []);
 
         groups.Remove(1);
