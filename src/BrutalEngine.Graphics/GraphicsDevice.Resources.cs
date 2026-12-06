@@ -57,6 +57,7 @@ public sealed partial class GraphicsDevice
             return refused;
         }
 
+        _planner.States.Reserve(isTexture: false);
         Result<BackendBuffer> created = _backend.CreateBuffer(description, memory);
         if (!created.TryGetValue(out BackendBuffer buffer))
         {
@@ -65,6 +66,7 @@ public sealed partial class GraphicsDevice
 
         Handle handle = Register(BackendObjectKind.Buffer, buffer.Id, description.DebugName, link: default);
         _handles.SetBuffer(handle, description, buffer.MappedPointer);
+        _planner.States.AddBuffer(buffer.Id);
         return new BufferHandle(handle);
     }
 
@@ -133,10 +135,22 @@ public sealed partial class GraphicsDevice
                 $"CreateTexture '{description.DebugName}': {description.SampleCount} samples aren't supported for color format {description.Format} on this device (supported counts: {colorCounts})."));
         }
 
+        _planner.States.Reserve(isTexture: true);
+        _planner.Uses.ReserveView();
         Result<ulong> created = _backend.CreateTexture(description);
         if (!created.TryGetValue(out ulong textureId))
         {
             return CreationFailed(CreateTextureApi, created.Error);
+        }
+
+        try
+        {
+            _planner.States.AddTexture(textureId, description.MipLevels, description.ArrayLayers, description.DebugName);
+        }
+        catch
+        {
+            _backend.Destroy(BackendObjectKind.Texture, textureId);
+            throw;
         }
 
         Handle texture = Register(BackendObjectKind.Texture, textureId, description.DebugName, link: default);
@@ -155,12 +169,14 @@ public sealed partial class GraphicsDevice
             if (view.TryGetValue(out ulong viewId))
             {
                 defaultView = Register(BackendObjectKind.TextureView, viewId, description.DebugName, texture);
+                _planner.Uses.AddView(viewId, textureId, new SubresourceRange(0, description.MipLevels, 0, description.ArrayLayers));
             }
         }
         finally
         {
             if (defaultView.IsNull)
             {
+                _planner.States.Remove(isTexture: true, textureId);
                 _backend.Destroy(BackendObjectKind.Texture, _handles.Remove(BackendObjectKind.Texture, texture, nameof(description)));
             }
         }
@@ -236,10 +252,17 @@ public sealed partial class GraphicsDevice
             return refused;
         }
 
+        _planner.Uses.ReserveView();
         Result<ulong> created = _backend.CreateTextureView(description);
-        return created.TryGetValue(out ulong id)
-            ? new TextureViewHandle(Register(BackendObjectKind.TextureView, id, description.DebugName, texture))
-            : CreationFailed(CreateTextureViewApi, created.Error);
+        if (!created.TryGetValue(out ulong id))
+        {
+            return CreationFailed(CreateTextureViewApi, created.Error);
+        }
+
+        Handle view = Register(BackendObjectKind.TextureView, id, description.DebugName, texture);
+        ulong textureId = _handles.GetId(BackendObjectKind.Texture, texture, nameof(description));
+        _planner.Uses.AddView(id, textureId, new SubresourceRange(description.BaseMipLevel, description.MipLevelCount, description.BaseArrayLayer, description.ArrayLayerCount));
+        return new TextureViewHandle(view);
     }
 
     /// <summary>Creates a sampler.</summary>
@@ -299,7 +322,8 @@ public sealed partial class GraphicsDevice
     /// <remarks>
     /// The backend buffer is destroyed once the frame that may still use it has completed: the open frame, else the last
     /// submitted one. Before the first frame begins, it is destroyed at once. Owner thread. Allocates no managed memory,
-    /// except the exception.
+    /// except the exception and, while a frame is open or writes are pending, the growth of the frame planner's list of
+    /// destroyed objects past the most a frame has had.
     /// </remarks>
     public void Destroy(BufferHandle buffer)
     {
@@ -335,7 +359,8 @@ public sealed partial class GraphicsDevice
     /// The default view and every view <see cref="CreateTextureView"/> made of the texture are destroyed first, then the
     /// texture. The backend objects are destroyed once the frame that may still use them has completed: the open frame,
     /// else the last submitted one. Before the first frame begins, they are destroyed at once. Owner thread. Allocates no
-    /// managed memory, except the exception.
+    /// managed memory, except the exception and, while a frame is open or writes are pending, the growth of the frame planner's list of
+    /// destroyed objects past the most a frame has had.
     /// </remarks>
     public void Destroy(TextureHandle texture)
     {
@@ -375,7 +400,8 @@ public sealed partial class GraphicsDevice
     /// <remarks>
     /// The backend view is destroyed once the frame that may still use it has completed: the open frame, else the last
     /// submitted one. Before the first frame begins, it is destroyed at once. Owner thread. Allocates no managed memory,
-    /// except the exception.
+    /// except the exception and, while a frame is open or writes are pending, the growth of the frame planner's list of
+    /// destroyed objects past the most a frame has had.
     /// </remarks>
     public void Destroy(TextureViewHandle view)
     {
@@ -466,7 +492,10 @@ public sealed partial class GraphicsDevice
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
-    /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
+    /// <remarks>
+    /// Owner thread. Allocates nothing, except the exception and, while a frame is open or writes are pending, the growth of the frame planner's list of
+    /// destroyed objects past the most a frame has had.
+    /// </remarks>
     public void Destroy(BindGroupHandle bindGroup)
     {
         ThrowIfUnusable(DestroyApi);
@@ -576,5 +605,12 @@ public sealed partial class GraphicsDevice
         {
             queue.Add(kind, id);
         }
+
+        ForgetObject(kind, id);
     }
+
+    // Drops a destroyed object's planner entry: after the next plan while the open frame or the next frame's pending
+    // copies may still use it, else at once (the backend may reuse its id once the deletion queue retires it).
+    private void ForgetObject(BackendObjectKind kind, ulong id) =>
+        _planner.Forget(kind, id, afterNextPlan: _frameOpen || !CurrentUploads.Written.IsEmpty);
 }

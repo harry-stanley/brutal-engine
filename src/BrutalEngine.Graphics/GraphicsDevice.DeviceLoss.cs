@@ -337,6 +337,7 @@ public sealed partial class GraphicsDevice
         }
 
         _ = _handles.TakeAll();
+        _planner.Clear();
         if (!_backendGone)
         {
             _backendGone = true;

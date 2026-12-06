@@ -5,6 +5,7 @@ using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Tests.Backend;
 using BrutalEngine.Graphics.Tests.Device;
+using BrutalEngine.Graphics.Tests.FrameGraph;
 using BrutalEngine.TestUtilities;
 using Xunit;
 using static BrutalEngine.Graphics.Tests.Swapchains.SwapchainTestKit;
@@ -96,6 +97,14 @@ public sealed class SwapchainSubmitTests : IDisposable
             // One clear, last, for the image no copy wrote; then Execute, then a present per image in acquire order.
             Assert.Equal([frame == 0 ? 0 : 1], Clears(plan));
             Assert.Equal(CommandKind.ClearSwapchainImage, Kinds(plan)[^1]);
+
+            // The plan ends with one barrier taking both images to Present, in acquire order: the written one from its
+            // copy, the cleared one from the clear's ColorTarget.
+            string a0 = frame == 0 ? "ColorTarget" : "CopyDestination";
+            string b0 = frame == 0 ? "CopyDestination" : "ColorTarget";
+            Assert.Equal(
+                $"Barrier: t{backend.Objects.GetId(imageA.Texture)}[m0+1,l0+1] {a0}>Present; t{backend.Objects.GetId(imageB.Texture)}[m0+1,l0+1] {b0}>Present",
+                TransitionText.Lines(plan.Commands)[^1]);
             Assert.Equal(
                 [(FakeBackendOperation.Execute, 0UL), (FakeBackendOperation.Present, aId), (FakeBackendOperation.Present, bId)],
                 backend.Calls.Skip(calls).Select(call => (call.Operation, call.Operation == FakeBackendOperation.Present ? call.Id : 0UL)));
@@ -185,10 +194,11 @@ public sealed class SwapchainSubmitTests : IDisposable
         Assert.DoesNotContain(_fixture.BackendDevice.Calls, call => call.Operation == FakeBackendOperation.Present);
     }
 
+    // The plan's record kinds without the planner's barriers, which the frame-graph rows pin.
     private static List<CommandKind> Kinds(RecordedPlan plan)
     {
         var kinds = new List<CommandKind>();
-        var reader = new CommandReader(plan.Commands);
+        var reader = new CommandReader(PlanStream.WithoutBarriers(plan.Commands));
         while (reader.MoveNext())
         {
             kinds.Add(reader.Kind);
@@ -200,7 +210,7 @@ public sealed class SwapchainSubmitTests : IDisposable
     private static List<int> Clears(RecordedPlan plan)
     {
         var clears = new List<int>();
-        var reader = new CommandReader(plan.Commands);
+        var reader = new CommandReader(PlanStream.WithoutBarriers(plan.Commands));
         while (reader.MoveNext())
         {
             if (reader.Kind == CommandKind.ClearSwapchainImage)

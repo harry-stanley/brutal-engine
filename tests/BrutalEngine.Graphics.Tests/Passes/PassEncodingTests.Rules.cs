@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics.Tests.FrameGraph;
 using Xunit;
 
 namespace BrutalEngine.Graphics.Tests.Passes;
@@ -227,7 +228,7 @@ public sealed partial class PassEncodingTests
 
         row.After(frame);
         Assert.Equal(FrameStatus.Ready, frame.Device.SubmitFrame(commands));
-        return _fixture.BackendDevice.Plans[^1].Commands.ToArray();
+        return PlanStream.WithoutBarriers(_fixture.BackendDevice.Plans[^1].Commands);
     }
 
     private sealed record Row(Type Expected, string? ParamName, string Fragment, Action<Frame> Before, Action<Frame> Offend, Action<Frame> After, int[]? Groups)

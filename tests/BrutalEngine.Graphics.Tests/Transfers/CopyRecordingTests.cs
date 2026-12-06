@@ -5,6 +5,7 @@ using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Tests.Device;
+using BrutalEngine.Graphics.Tests.FrameGraph;
 using Xunit;
 
 namespace BrutalEngine.Graphics.Tests.Transfers;
@@ -45,7 +46,7 @@ public sealed class CopyRecordingTests : IDisposable
 
         _ = device.SubmitFrame(commands);
 
-        var reader = new CommandReader(_fixture.BackendDevice.Plans[^1].Commands);
+        var reader = new CommandReader(PlanStream.WithoutBarriers(_fixture.BackendDevice.Plans[^1].Commands));
         Assert.True(reader.MoveNext());
         Assert.Equal(CommandKind.CopyBufferToBuffer, reader.Kind);
         Assert.Equal((Id(resources.Destination), 0L, 4L), (reader.Payload<CopyBufferToBufferCommand>().Destination, reader.Payload<CopyBufferToBufferCommand>().DestinationOffset, reader.Payload<CopyBufferToBufferCommand>().Size));
@@ -134,7 +135,7 @@ public sealed class CopyRecordingTests : IDisposable
             commands.CopyBufferToBuffer(resources.BufferToBuffer with { DestinationOffset = 4 * frame });
             _ = device.SubmitFrame(commands);
 
-            var reader = new CommandReader(_fixture.BackendDevice.Plans[^1].Commands);
+            var reader = new CommandReader(PlanStream.WithoutBarriers(_fixture.BackendDevice.Plans[^1].Commands));
             Assert.True(reader.MoveNext());
             Assert.Equal((CommandKind.CopyBufferToBuffer, 4L * frame), (reader.Kind, reader.Payload<CopyBufferToBufferCommand>().DestinationOffset));
             Assert.False(reader.MoveNext());
