@@ -200,6 +200,7 @@ public sealed class HierarchyCommandTests
                 : member.StartsWith("Spawn", StringComparison.Ordinal) ? "Spawn"
                 : member;
             Assert.Contains($"CommandBuffer.{api}<BrutalEngine.World.Hierarchy.{type}>: ", error.Message, StringComparison.Ordinal);
+            Assert.EndsWith("change them with CommandBuffer.SetParent and CommandBuffer.ClearParent.", error.Message, StringComparison.Ordinal);
             Assert.Equal(0, buffer.CommandCount);
             Assert.Equal(0, buffer.ByteCount);
             Assert.Equal(0, CommandTestSupport.PendingCount(world));

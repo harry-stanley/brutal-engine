@@ -337,7 +337,10 @@ public sealed partial class EcsWorld
     /// so the comparison is a constant the JIT folds away.
     /// </summary>
     /// <typeparam name="T">The component type.</typeparam>
-    /// <param name="apiName">The member, for the message.</param>
+    /// <param name="apiName">
+    /// The member, for the message, which points a <c>CommandBuffer.</c> member's caller at the buffer's
+    /// <c>SetParent</c> and <c>ClearParent</c>, and any other caller at the world's.
+    /// </param>
     /// <exception cref="InvalidOperationException"><typeparamref name="T"/> is a hierarchy component.</exception>
     internal static void ThrowIfHierarchy<T>(string apiName)
         where T : unmanaged, IComponent
@@ -345,9 +348,13 @@ public sealed partial class EcsWorld
         if (typeof(T) == typeof(Parent) || typeof(T) == typeof(Children))
         {
             throw new InvalidOperationException(
-                $"{apiName}<{T.Info.FullName}>: the hierarchy components are engine-managed; change them with EcsWorld.SetParent and EcsWorld.ClearParent.");
+                $"{apiName}<{T.Info.FullName}>: the hierarchy components are engine-managed; change them with {Advised(apiName)}.SetParent and {Advised(apiName)}.ClearParent.");
         }
     }
+
+    // The type whose SetParent and ClearParent a refused caller should use instead: the command buffer's for its own members.
+    private static string Advised(string apiName) =>
+        apiName.StartsWith("CommandBuffer.", StringComparison.Ordinal) ? "CommandBuffer" : "EcsWorld";
 
     // Validate, with the argument's own name in the exception for Entity.Null.
     private EntityRecord ValidateArgument(Entity entity, string paramName)
