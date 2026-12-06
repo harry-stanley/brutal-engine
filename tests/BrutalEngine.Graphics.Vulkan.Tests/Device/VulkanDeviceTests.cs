@@ -371,9 +371,10 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
     // The adapter a test device was made on, found again by name among the presenting ones.
     private GpuDevices.Adapter Adapter(TestDevice d) => fixture.Raw.Presenting().First(a => a.Candidate.Name == d.Name);
 
-    // Runs the body once per presenting adapter on a device of its own, then checks that validation reported no error or
-    // warning during it, the device's disposal included, and that the device's allocator holds nothing.
-    private void OnEveryAdapter(Action<TestDevice> body)
+    // Runs the body once per presenting adapter on a device of its own at the given frames in flight, then checks that
+    // validation reported no error or warning during it, the device's disposal included, and that the device's allocator
+    // holds nothing.
+    private void OnEveryAdapter(Action<TestDevice> body, int framesInFlight = TestDevice.FramesInFlight)
     {
         VulkanInstance instance = fixture.Raw.Instance;
         int start = fixture.Sink.Entries.Count;
@@ -381,7 +382,7 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
         List<string> ran = [];
         foreach (GpuDevices.Adapter adapter in fixture.Raw.Presenting())
         {
-            using (TestDevice device = new(instance, adapter))
+            using (TestDevice device = new(instance, adapter, framesInFlight))
             {
                 body(device);
             }

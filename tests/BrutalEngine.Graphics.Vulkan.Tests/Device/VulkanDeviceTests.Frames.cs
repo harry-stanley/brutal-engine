@@ -131,7 +131,8 @@ public sealed partial class VulkanDeviceTests
 
     // 40 entries need two slices of the writer's 32: a stale sampler as the last entry, in the second slice, fails the
     // group, so the second slice was written (and resolved) too. Then 40-entry frame groups, made each frame, allocate no
-    // managed memory, nor do the frame calls around them.
+    // managed memory, nor do the frame calls around them; only every 10th frame waits for the device to go idle, so the
+    // window's frames wait on frames still in flight.
     [Fact]
     public void BindGroups_FortyEntries_SlicedAndFrameGroupsAllocateNothing()
     {
@@ -175,26 +176,36 @@ public sealed partial class VulkanDeviceTests
         });
     }
 
-    // Frame groups come from the open slot's chain only: 300 of them, past one pool's 256 sets, after BeginFrame(1) grow
-    // slot 1's chain, while slot 0's chain and the persistent chain stay as they were.
-    [Fact]
-    public void BindGroups_FrameGroups_ComeFromTheOpenSlotsChainOnly()
+    // Frame groups come from the open slot's chain only, for every slot at 3 frames in flight: 300 of them, past one pool's
+    // 256 sets, after BeginFrame(slot) grow that slot's chain, while every other slot's chain and the persistent chain
+    // stay as they were.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void BindGroups_FrameGroups_ComeFromTheOpenSlotsChainOnly(int slot)
     {
-        OnEveryAdapter(d =>
-        {
-            using DispatchScene scene = new(d);
-            Assert.True(d.Device.BeginFrame(1).IsSuccess, d.Name);
-            (int Slot0, int Slot1, int Persistent) before = (d.Device.FramePools.PoolCount(0), d.Device.FramePools.PoolCount(1), d.Device.PersistentPools.PoolCount);
-
-            for (int i = 0; i < 300; i++)
+        const int Slots = 3;
+        OnEveryAdapter(
+            d =>
             {
-                _ = scene.Group(scene.B, BindGroupLifetime.Frame);
-            }
+                using DispatchScene scene = new(d);
+                Assert.True(d.Device.BeginFrame(slot).IsSuccess, d.Name);
+                int[] before = [.. Enumerable.Range(0, Slots).Select(d.Device.FramePools.PoolCount)];
+                int persistent = d.Device.PersistentPools.PoolCount;
 
-            Assert.True(d.Device.FramePools.PoolCount(1) > before.Slot1, $"{d.Name}: slot 1's chain didn't grow");
-            Assert.Equal((before.Slot0, before.Persistent), (d.Device.FramePools.PoolCount(0), d.Device.PersistentPools.PoolCount));
-            Assert.True(d.Device.Execute(Empty(1)).IsSuccess && d.Device.WaitIdle().IsSuccess, d.Name);
-        });
+                for (int i = 0; i < 300; i++)
+                {
+                    _ = scene.Group(scene.B, BindGroupLifetime.Frame);
+                }
+
+                int[] after = [.. Enumerable.Range(0, Slots).Select(d.Device.FramePools.PoolCount)];
+                Assert.True(after[slot] > before[slot], $"{d.Name}: slot {slot}'s chain didn't grow");
+                Assert.Equal(before.Where((_, s) => s != slot), after.Where((_, s) => s != slot));
+                Assert.Equal(persistent, d.Device.PersistentPools.PoolCount);
+                Assert.True(d.Device.Execute(Empty(slot)).IsSuccess && d.Device.WaitIdle().IsSuccess, d.Name);
+            },
+            Slots);
     }
 
     // A layout id that isn't live is the internal error StaleLayout, with no driver call and no group.
@@ -269,7 +280,13 @@ public sealed partial class VulkanDeviceTests
         ok &= d.Device.CreateBindGroup(new BindGroupDescription { Layout = layout, Entries = entries, Lifetime = BindGroupLifetime.Frame }).IsSuccess;
         ok &= d.Device.Execute(GraphicsInternals.NewFramePlan(slot, frame, [], [])).IsSuccess;
         ok &= d.Device.IsFrameComplete(slot).IsSuccess;
-        ok &= d.Device.WaitIdle().IsSuccess;
+
+        // Only every 10th frame drains the device, so the others wait on a frame still in flight.
+        if (frame % 10 == 9)
+        {
+            ok &= d.Device.WaitIdle().IsSuccess;
+        }
+
         if (!ok)
         {
             Assert.Fail($"{d.Name}: frame {frame} failed");
