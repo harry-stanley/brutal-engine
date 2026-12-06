@@ -14,10 +14,30 @@ public sealed partial class Overlay
 
     // True between a NewFrame and the EndFrame that closes it.
     private bool _frameOpen;
+    private OverlayCapture _capture;
+
+    /// <summary>Gets which of the last <see cref="BeginFrame(in OverlayInput)"/> batch's input ImGui wants for itself.</summary>
+    /// <value>
+    /// ImGui's three capture flags read after the frame's <c>NewFrame</c>, valid until the next
+    /// <see cref="BeginFrame(in OverlayInput)"/>; <see cref="OverlayCapture.None"/> before the first one and after a
+    /// frame for a minimised window.
+    /// </value>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
+    /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
+    /// <remarks>The thread check runs first, then the disposal check.</remarks>
+    public OverlayCapture Capture
+    {
+        get
+        {
+            _owner.ThrowIfNotCurrentThread(nameof(Overlay) + "." + nameof(Capture));
+            ObjectDisposedException.ThrowIf(_context == 0, this);
+            return _capture;
+        }
+    }
 
     /// <summary>
-    /// Feeds this frame's mouse, wheel, focus, key and text events to the overlay's ImGui context and starts an ImGui
-    /// frame. Call it once per frame after the event pump.
+    /// Feeds this frame's mouse, wheel, focus, key and text events to the overlay's ImGui context, starts an ImGui frame
+    /// and updates <see cref="Capture"/>. Call it once per frame after the event pump.
     /// </summary>
     /// <param name="input">This frame's event batch and delta.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
@@ -46,6 +66,10 @@ public sealed partial class Overlay
     /// <see cref="OverlayInput.Delta"/> in seconds, at least 0.0001. Then an ImGui frame starts. A window with a zero
     /// pixel side (minimised) gets its events fed but no frame: they reach ImGui with the next frame that starts.
     /// </para>
+    /// <para>
+    /// <b>Capture.</b> After <c>NewFrame</c>, <see cref="Capture"/> takes ImGui's <c>WantCaptureKeyboard</c>,
+    /// <c>WantCaptureMouse</c> and <c>WantTextInput</c>; a minimised frame sets it to <see cref="OverlayCapture.None"/>.
+    /// </para>
     /// </remarks>
     public void BeginFrame(in OverlayInput input)
     {
@@ -56,6 +80,15 @@ public sealed partial class Overlay
         float density = _window.PixelDensity;
         float scale = _window.DisplayScale;
 
+        _capture = FeedAndStartFrame(input, window, pixels, density, scale);
+    }
+
+    /// <summary>
+    /// Under the ImGui lock: ends a frame left open, feeds the batch and, unless the window is minimised, starts a frame.
+    /// </summary>
+    /// <returns>ImGui's capture flags after <c>NewFrame</c>; <see cref="OverlayCapture.None"/> when minimised.</returns>
+    private OverlayCapture FeedAndStartFrame(in OverlayInput input, WindowId window, WindowSize pixels, float density, float scale)
+    {
         using ImGuiScope scope = new(_native, _context);
         if (_frameOpen)
         {
@@ -67,7 +100,7 @@ public sealed partial class Overlay
         InputFeeder.Feed(io, input.Events, window, density, scale);
         if (pixels.Width == 0 || pixels.Height == 0)
         {
-            return;
+            return OverlayCapture.None;
         }
 
         io.DisplaySize = new float2(pixels.Width / scale, pixels.Height / scale);
@@ -75,5 +108,6 @@ public sealed partial class Overlay
         io.DeltaTime = MathF.Max((float)input.Delta.TotalSeconds, MinDeltaTime);
         ImGui.NewFrame();
         _frameOpen = true;
+        return new OverlayCapture(io.WantCaptureKeyboard, io.WantCaptureMouse, io.WantTextInput);
     }
 }

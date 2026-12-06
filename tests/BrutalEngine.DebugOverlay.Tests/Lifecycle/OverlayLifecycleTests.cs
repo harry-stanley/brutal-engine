@@ -75,6 +75,18 @@ public sealed class OverlayLifecycleTests
     }
 
     [Fact]
+    public void Capture_AfterDispose_ThrowsObjectDisposed()
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => overlay.Capture);
+
+        Assert.Equal(typeof(Overlay).FullName, e.ObjectName);
+    }
+
+    [Fact]
     public void Create_DisposedDevice_ThrowsObjectDisposed()
     {
         using var fixture = new OverlayFixture();

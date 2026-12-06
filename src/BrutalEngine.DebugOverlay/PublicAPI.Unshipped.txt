@@ -1,7 +1,19 @@
 #nullable enable
 BrutalEngine.DebugOverlay.Overlay
 BrutalEngine.DebugOverlay.Overlay.BeginFrame(in BrutalEngine.DebugOverlay.OverlayInput input) -> void
+BrutalEngine.DebugOverlay.Overlay.Capture.get -> BrutalEngine.DebugOverlay.OverlayCapture
 BrutalEngine.DebugOverlay.Overlay.Dispose() -> void
+BrutalEngine.DebugOverlay.OverlayCapture
+BrutalEngine.DebugOverlay.OverlayCapture.Deconstruct(out bool Keyboard, out bool Mouse, out bool TextInput) -> void
+BrutalEngine.DebugOverlay.OverlayCapture.Equals(BrutalEngine.DebugOverlay.OverlayCapture other) -> bool
+BrutalEngine.DebugOverlay.OverlayCapture.Keyboard.get -> bool
+BrutalEngine.DebugOverlay.OverlayCapture.Keyboard.init -> void
+BrutalEngine.DebugOverlay.OverlayCapture.Mouse.get -> bool
+BrutalEngine.DebugOverlay.OverlayCapture.Mouse.init -> void
+BrutalEngine.DebugOverlay.OverlayCapture.OverlayCapture() -> void
+BrutalEngine.DebugOverlay.OverlayCapture.OverlayCapture(bool Keyboard, bool Mouse, bool TextInput) -> void
+BrutalEngine.DebugOverlay.OverlayCapture.TextInput.get -> bool
+BrutalEngine.DebugOverlay.OverlayCapture.TextInput.init -> void
 BrutalEngine.DebugOverlay.OverlayInput
 BrutalEngine.DebugOverlay.OverlayInput.Delta.get -> System.TimeSpan
 BrutalEngine.DebugOverlay.OverlayInput.Delta.init -> void
@@ -20,9 +32,15 @@ BrutalEngine.DebugOverlay.OverlayOptions.Platform.get -> BrutalEngine.Platform.I
 BrutalEngine.DebugOverlay.OverlayOptions.Platform.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.Window.get -> BrutalEngine.Platform.IWindow!
 BrutalEngine.DebugOverlay.OverlayOptions.Window.init -> void
+override BrutalEngine.DebugOverlay.OverlayCapture.GetHashCode() -> int
 override BrutalEngine.DebugOverlay.OverlayOptions.Equals(object? obj) -> bool
 override BrutalEngine.DebugOverlay.OverlayOptions.GetHashCode() -> int
 override BrutalEngine.DebugOverlay.OverlayOptions.ToString() -> string!
 static BrutalEngine.DebugOverlay.Overlay.Create(BrutalEngine.DebugOverlay.OverlayOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.DebugOverlay.Overlay!>
+static BrutalEngine.DebugOverlay.OverlayCapture.None.get -> BrutalEngine.DebugOverlay.OverlayCapture
+static BrutalEngine.DebugOverlay.OverlayCapture.operator !=(BrutalEngine.DebugOverlay.OverlayCapture left, BrutalEngine.DebugOverlay.OverlayCapture right) -> bool
+static BrutalEngine.DebugOverlay.OverlayCapture.operator ==(BrutalEngine.DebugOverlay.OverlayCapture left, BrutalEngine.DebugOverlay.OverlayCapture right) -> bool
 static BrutalEngine.DebugOverlay.OverlayOptions.operator !=(BrutalEngine.DebugOverlay.OverlayOptions? left, BrutalEngine.DebugOverlay.OverlayOptions? right) -> bool
 static BrutalEngine.DebugOverlay.OverlayOptions.operator ==(BrutalEngine.DebugOverlay.OverlayOptions? left, BrutalEngine.DebugOverlay.OverlayOptions? right) -> bool
+~override BrutalEngine.DebugOverlay.OverlayCapture.Equals(object obj) -> bool
+~override BrutalEngine.DebugOverlay.OverlayCapture.ToString() -> string

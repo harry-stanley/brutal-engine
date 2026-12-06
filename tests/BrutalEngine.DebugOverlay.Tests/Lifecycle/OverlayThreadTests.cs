@@ -127,6 +127,33 @@ public sealed class OverlayThreadTests
     }
 
     [Fact]
+    public void Capture_OffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        using Overlay overlay = fixture.Create();
+        int calls = fixture.Native.Calls.Count;
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(() => overlay.Capture));
+
+        Assert.Equal("Overlay.Capture", e.ApiName);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+    }
+
+    [Fact]
+    public void Capture_DisposedOffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(() => overlay.Capture));
+
+        Assert.Equal("Overlay.Capture", e.ApiName);
+    }
+
+    [Fact]
     public void BeginFrame_OffOwnerThread_ThrowsWrongThread()
     {
         using var fixture = new OverlayFixture();
