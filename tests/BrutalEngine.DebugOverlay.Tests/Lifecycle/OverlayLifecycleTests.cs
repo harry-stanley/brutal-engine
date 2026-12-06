@@ -92,8 +92,9 @@ public sealed class OverlayLifecycleTests
         using var fixture = new OverlayFixture();
         fixture.Window.Dispose();
 
-        Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
 
+        Assert.Contains("FakePlatformWindow", e.ObjectName, StringComparison.Ordinal);
         Assert.Empty(fixture.Native.Calls);
     }
 
@@ -103,8 +104,9 @@ public sealed class OverlayLifecycleTests
         using var fixture = new OverlayFixture();
         fixture.Logger.Dispose();
 
-        Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
 
+        Assert.Contains("Logging.Logger", e.ObjectName, StringComparison.Ordinal);
         Assert.Empty(fixture.Native.Calls);
     }
 }

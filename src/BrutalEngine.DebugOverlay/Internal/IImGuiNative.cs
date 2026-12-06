@@ -5,8 +5,9 @@ namespace BrutalEngine.DebugOverlay.Internal;
 /// </summary>
 /// <remarks>
 /// <see cref="ImGuiNative"/> is the production implementation, over BRUTAL's binding. Tests pass their own through the
-/// internal <c>Overlay.Create</c> overload to count the calls and to make them fail as a broken native library would. It is instance state handed to each overlay, never a static. Contexts are raw <c>ImGuiContext*</c> values;
-/// 0 is no context. Callers hold <see cref="ImGuiSerialisation.Lock"/> around every call.
+/// internal <c>Overlay.Create</c> overload to count the calls and to make them fail as a broken native library would.
+/// It is instance state handed to each overlay, never a static. Contexts are raw <c>ImGuiContext*</c> values; 0 is no
+/// context. Callers hold <see cref="ImGuiSerialisation.Lock"/> around every call.
 /// </remarks>
 internal interface IImGuiNative
 {
