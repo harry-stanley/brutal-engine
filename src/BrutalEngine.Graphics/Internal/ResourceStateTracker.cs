@@ -251,7 +251,7 @@ internal sealed class ResourceStateTracker
     /// wrote gets a <see cref="ResourceState.CopyDestination"/>-to-<see cref="ResourceState.CopyDestination"/> transition;
     /// otherwise it is marked written.
     /// </summary>
-    /// <param name="destination">A copy's destination use, already needed in the batch.</param>
+    /// <param name="destination">A copy's destination use, already needed in the batch: a buffer or one texture subresource.</param>
     /// <returns>The transitions, valid until the next <see cref="EndPass"/> or <see cref="Rewrite"/>; empty for a first write.</returns>
     internal ReadOnlySpan<ResourceTransition> Rewrite(in ResourceUse destination)
     {
@@ -262,17 +262,11 @@ internal sealed class ResourceStateTracker
         }
         else
         {
+            // Every upload copy writes exactly one subresource.
             ref TextureEntry texture = ref _textures.Find(destination.Resource);
             SubresourceRange range = destination.Range;
-            for (int mip = range.BaseMipLevel; mip < range.BaseMipLevel + range.MipLevelCount; mip++)
-            {
-                for (int layer = range.BaseArrayLayer; layer < range.BaseArrayLayer + range.ArrayLayerCount; layer++)
-                {
-                    RewriteUnit(ref texture.Units[(mip * texture.Layers) + layer], destination.Resource, true, SubresourceRange.Single(mip, layer));
-                }
-
-                FoldMip();
-            }
+            Debug.Assert(range.MipLevelCount == 1 && range.ArrayLayerCount == 1, "An upload copy writes one subresource.");
+            RewriteUnit(ref texture.Units[(range.BaseMipLevel * texture.Layers) + range.BaseArrayLayer], destination.Resource, true, range);
         }
 
         return _transitions.AsSpan(0, _transitionCount);

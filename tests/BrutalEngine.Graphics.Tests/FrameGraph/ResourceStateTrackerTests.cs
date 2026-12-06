@@ -210,6 +210,18 @@ public sealed class ResourceStateTrackerTests
     }
 
     [Fact]
+    public void Discard_UnusedThisFrame_CommitsUndefined()
+    {
+        _ = Pass(Texture(ResourceState.ColorTarget, Whole));
+        _tracker.Commit();
+        _tracker.BeginFrame();
+
+        _tracker.Discard(5);
+
+        Assert.Equal((0, ShaderStages.None), Commit(true, 5, mip: 2, layer: 1));
+    }
+
+    [Fact]
     public void EndFrame_DropsUnregisteredBuffersOnly()
     {
         _ = Pass(Buffer(ResourceState.CopySource), ResourceUse.Buffer(9, ResourceState.CopySource));
@@ -262,6 +274,17 @@ public sealed class ResourceStateTrackerTests
         Assert.Empty(Texts(_tracker.Rewrite(ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(0, 0)))));
         Assert.Equal(["b1 CopyDestination>CopyDestination"], Texts(_tracker.Rewrite(Buffer(ResourceState.CopyDestination))));
         Assert.Equal(["t6[m0+1,l0+1] CopyDestination>CopyDestination"], Texts(_tracker.Rewrite(ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(0, 0)))));
+    }
+
+    [Fact]
+    public void Rewrite_DistinctSubresources_TrackedSeparately()
+    {
+        _tracker.AddTexture(6, 2, 2, null);
+        _ = Pass(ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(0, 1)), ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(1, 0)));
+
+        Assert.Empty(Texts(_tracker.Rewrite(ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(0, 1)))));
+        Assert.Empty(Texts(_tracker.Rewrite(ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(1, 0)))));
+        Assert.Equal(["t6[m1+1,l0+1] CopyDestination>CopyDestination"], Texts(_tracker.Rewrite(ResourceUse.Texture(6, ResourceState.CopyDestination, SubresourceRange.Single(1, 0)))));
     }
 
     [Fact]
