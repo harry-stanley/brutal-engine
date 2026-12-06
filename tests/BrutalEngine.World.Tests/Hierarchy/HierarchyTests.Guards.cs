@@ -68,6 +68,9 @@ public sealed partial class HierarchyTests
 
             string fullName = component == nameof(Parent) ? typeof(Parent).FullName! : typeof(Children).FullName!;
             Assert.StartsWith($"{apiName}<{fullName}>: the hierarchy components are engine-managed", exception.Message, StringComparison.Ordinal);
+
+            // Every row is a world member, so the message points at the world's members, not the command buffer's.
+            Assert.EndsWith("change them with EcsWorld.SetParent and EcsWorld.ClearParent.", exception.Message, StringComparison.Ordinal);
             Assert.Equal(before, Snapshot(world, e));
             Assert.Equal(entities, world.EntityCount);
         }
