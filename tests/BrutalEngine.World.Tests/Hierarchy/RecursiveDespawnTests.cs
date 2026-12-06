@@ -16,7 +16,10 @@ namespace BrutalEngine.World.Tests.Hierarchy;
 /// </summary>
 public sealed partial class RecursiveDespawnTests
 {
-    /// <summary>The ways a despawn is made: directly, or through a buffer played back batched or record by record.</summary>
+    /// <summary>
+    /// The ways a despawn is made here: directly, or through a buffer played back record by record. A batched playback
+    /// doesn't reach the hierarchy yet.
+    /// </summary>
     public static TheoryData<string> Routes => new() { "direct", "record by record" };
 
     [Theory]
@@ -115,6 +118,67 @@ public sealed partial class RecursiveDespawnTests
             Assert.Equal([grandchild], world.GetChildren(kept).ToArray());
             Assert.Equal(kept, world.Get<Parent>(grandchild).Value);
             Assert.Equal((int)grandchild.Index, world.Get<Health>(grandchild).Value);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData("parent's move", "direct")]
+    [InlineData("parent's move", "record by record")]
+    [InlineData("descendant's removal", "direct")]
+    [InlineData("descendant's removal", "record by record")]
+    [InlineData("descendant moved before it is yielded", "direct")]
+    [InlineData("descendant moved before it is yielded", "record by record")]
+    public void Despawn_RemovesEachRowWhereItIsNow(string fixture, string route)
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        using (EcsWorld world = NewWorld(tracking))
+        {
+            Entity[] e = SpawnMany(world, 6);
+            Entity[] survivors;
+            if (fixture == "parent's move")
+            {
+                // g <- r <- k <- l: r and k share the archetype with Parent and Children, r in the earlier row. k is
+                // r's only child, so r moves out first and k fills r's row before its own removal.
+                (Entity g, Entity r, Entity k, Entity l) = (e[0], e[1], e[2], e[3]);
+                world.SetParent(r, g);
+                world.SetParent(k, r);
+                world.SetParent(l, k);
+                Despawn(world, k, route);
+                Assert.False(world.Has<Children>(r));
+                Assert.Equal([r], world.GetChildren(g).ToArray());
+                survivors = [g, r, e[4], e[5]];
+            }
+            else if (fixture == "descendant's removal")
+            {
+                // k enters the archetype with Parent and Children before r, so removing k moves r into k's row.
+                (Entity g, Entity r, Entity k, Entity l) = (e[0], e[1], e[2], e[3]);
+                world.SetParent(l, k);
+                world.SetParent(k, r);
+                world.SetParent(r, g);
+                Despawn(world, r, route);
+                Assert.False(world.Has<Children>(g));
+                survivors = [g, e[4], e[5]];
+            }
+            else
+            {
+                // r's children x and y sit in rows 0 and 2 of their archetype with q's child s between them: removing
+                // x moves y into row 0 before the walk yields it, and removing y then moves s there.
+                (Entity r, Entity x, Entity s, Entity y, Entity q) = (e[0], e[1], e[2], e[3], e[4]);
+                world.SetParent(x, r);
+                world.SetParent(s, q);
+                world.SetParent(y, r);
+                Despawn(world, r, route);
+                Assert.Equal([s], world.GetChildren(q).ToArray());
+                Assert.Equal(q, world.Get<Parent>(s).Value);
+                Assert.Equal(0, world.Entities.Validate(s).Row);
+                survivors = [s, q, e[5]];
+            }
+
+            Assert.Equal(survivors.Length, world.EntityCount);
+            Assert.Equal(RowTotal(world), world.EntityCount);
+            Assert.All(survivors, entity => Assert.Equal(Array.IndexOf(e, entity), world.Get<Health>(entity).Value));
         }
 
         tracking.ThrowIfLeaks();
