@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.Runtime.Internal;
 using Xunit;
 
@@ -144,6 +146,37 @@ public sealed class OptionsValidatorTests
         yield return new("Loop null", Base with { Loop = null! }, argument, "EngineOptions.Loop");
         yield return new("World null", Base with { World = null! }, argument, "EngineOptions.World");
         yield return new("Backends null", Base with { Backends = null! }, argument, "EngineOptions.Backends");
+        yield return new("Logging null", Base with { Logging = null! }, argument, "EngineOptions.Logging");
+
+        // LoggingOptions: a defined level (LogLevel is a byte: 7 is past None), a memory tail of at least 1 entry and
+        // 64 bytes, and a sink list with no null entry.
+        foreach (int level in (int[])[7, 255])
+        {
+            yield return new(
+                $"Logging level {level}", Base with { Logging = new LoggingOptions { MinimumLevel = (LogLevel)level } }, range, "EngineOptions.Logging.MinimumLevel");
+        }
+
+        foreach (int entries in (int[])[0, -1, int.MinValue])
+        {
+            yield return new(
+                $"Logging tail entries {entries}",
+                Base with { Logging = new LoggingOptions { MemoryTailEntries = entries } },
+                range,
+                "EngineOptions.Logging.MemoryTailEntries");
+        }
+
+        foreach (int bytes in (int[])[63, 0, -1, int.MinValue])
+        {
+            yield return new(
+                $"Logging tail bytes {bytes}", Base with { Logging = new LoggingOptions { MemoryTailBytes = bytes } }, range, "EngineOptions.Logging.MemoryTailBytes");
+        }
+
+        ILogSink sink = new MemoryLogSink(1, 64);
+        yield return new("Logging sinks null", Base with { Logging = new LoggingOptions { AdditionalSinks = null! } }, argument, "EngineOptions.Logging.AdditionalSinks");
+        yield return new(
+            "Logging sinks null first entry", Base with { Logging = new LoggingOptions { AdditionalSinks = [null!, sink] } }, argument, "EngineOptions.Logging.AdditionalSinks[0]");
+        yield return new(
+            "Logging sinks null last entry", Base with { Logging = new LoggingOptions { AdditionalSinks = [sink, null!] } }, argument, "EngineOptions.Logging.AdditionalSinks[1]");
 
         // The clock's rules (FixedStepClock's constructor), whose messages name the FrameLoopOptions property.
         yield return new("Loop rate 0", Base with { Loop = new FrameLoopOptions { FixedUpdateRate = 0 } }, range, "FrameLoopOptions.FixedUpdateRate");
@@ -193,6 +226,16 @@ public sealed class OptionsValidatorTests
         {
             yield return new($"FramesInFlight {frames}", Base with { Graphics = new GraphicsSettings { FramesInFlight = frames } });
         }
+
+        foreach (LogLevel level in Enum.GetValues<LogLevel>())
+        {
+            yield return new($"Logging level {level}", Base with { Logging = new LoggingOptions { MinimumLevel = level } });
+        }
+
+        yield return new("Logging smallest tail", Base with { Logging = new LoggingOptions { MemoryTailEntries = 1, MemoryTailBytes = 64 } });
+        yield return new(
+            "Logging everything off with a sink",
+            Base with { Logging = new LoggingOptions { Console = false, File = false, AdditionalSinks = [new MemoryLogSink(1, 64)] } });
 
         yield return new("Loop rate 1 with a 1 s max delta", Base with { Loop = new FrameLoopOptions { FixedUpdateRate = 1, MaxFrameDelta = TimeSpan.FromSeconds(1) } });
         yield return new(
