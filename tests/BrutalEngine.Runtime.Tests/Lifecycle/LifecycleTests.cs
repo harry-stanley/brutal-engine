@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.CompilerServices;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
-using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Platform.Vfs;
 using BrutalEngine.Runtime.Internal;
@@ -138,7 +136,7 @@ public sealed class LifecycleTests
 
         // No context exists after a platform failure, so the memory tail is read from the run itself.
         Assert.Contains(
-            harness.LogTail(LogTailOf(run)),
+            harness.LogTail(run.LogTail),
             entry => entry is (LogLevel.Critical, "Runtime", string message) && message.Contains("Platform step", StringComparison.Ordinal));
     }
 
@@ -315,11 +313,6 @@ public sealed class LifecycleTests
         Assert.Equal(("alive", "disposed"), (harness.WorldState(), harness.LoggerState()));
         harness.Context!.World.Dispose();
     }
-
-    // The run's memory log sink. Bound by name when the test runs: renaming the field fails this with
-    // MissingFieldException, not the build.
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_logTail")]
-    private static extern ref MemoryLogSink? LogTailOf(HostRun run);
 
     private sealed class DefaultGame : Game
     {

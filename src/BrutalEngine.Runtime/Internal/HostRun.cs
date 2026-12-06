@@ -85,6 +85,13 @@ internal sealed partial class HostRun
         _logLevel = logLevel;
     }
 
+    /// <summary>
+    /// The run's memory log sink, the tail of recent entries: <see langword="null"/> until the
+    /// <see cref="HostStep.Logging"/> step completed. Shutdown never disposes it, so it stays readable after
+    /// <see cref="Run"/> returns, also when start-up failed before the run's <see cref="EngineContext"/> existed.
+    /// </summary>
+    internal MemoryLogSink? LogTail => _logTail;
+
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
     /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step; or
