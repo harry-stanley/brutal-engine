@@ -1,6 +1,5 @@
 using System;
 using System.Buffers;
-using System.Globalization;
 using System.Text;
 
 namespace BrutalEngine.Platform.Vfs;
@@ -22,9 +21,6 @@ internal static class VfsPathParser
 
     /// <summary>The scheme separator.</summary>
     public const string SchemeSeparator = "://";
-
-    // The longest piece of an invalid input quoted in an exception message.
-    private const int MaxQuotedChars = 256;
 
     private static readonly SearchValues<char> _reservedCharacters = SearchValues.Create(":*?\"<>|");
 
@@ -142,7 +138,7 @@ internal static class VfsPathParser
             VfsPathError.SchemeQualifiedRelativePath => "a relative path must not have a scheme",
             _ => throw new ArgumentOutOfRangeException(nameof(error), error, "Not a path rule."),
         };
-        return $"'{Quote(input)}' is not a valid VFS path: {rule}.";
+        return $"'{VfsMessageText.Quote(input)}' is not a valid VFS path: {rule}.";
     }
 
     // lower *( lower / digit / "-" ), 1 to 32 characters.
@@ -307,34 +303,5 @@ internal static class VfsPathParser
         int lastSlash = relativePath.LastIndexOf('/');
         string name = lastSlash < 0 ? relativePath : relativePath[(lastSlash + 1)..];
         return new VfsPath(text, text[..schemeLength], relativePath, name);
-    }
-
-    // The input as a message quotes it: at most MaxQuotedChars characters, with control characters and lone
-    // surrogates written as \uXXXX so that a message can't forge log lines or carry invalid UTF-16.
-    private static string Quote(string input)
-    {
-        ReadOnlySpan<char> shown = input.AsSpan(0, Math.Min(input.Length, MaxQuotedChars));
-        StringBuilder quoted = new(shown.Length + 8);
-        for (int i = 0; i < shown.Length; i++)
-        {
-            char c = shown[i];
-            bool pairStart = char.IsHighSurrogate(c) && i + 1 < shown.Length && char.IsLowSurrogate(shown[i + 1]);
-            bool pairEnd = char.IsLowSurrogate(c) && i > 0 && char.IsHighSurrogate(shown[i - 1]);
-            if (char.IsControl(c) || (char.IsSurrogate(c) && !pairStart && !pairEnd))
-            {
-                quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}");
-            }
-            else
-            {
-                quoted.Append(c);
-            }
-        }
-
-        if (shown.Length < input.Length)
-        {
-            quoted.Append("...");
-        }
-
-        return quoted.ToString();
     }
 }
