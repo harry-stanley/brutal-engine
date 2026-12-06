@@ -8,3 +8,5 @@ Rule ID | Category | Severity | Notes
 BE2001 | Usage | Error | ComponentDiagnostics
 BE2002 | Usage | Error | ComponentDiagnostics
 BE2003 | Usage | Error | ComponentDiagnostics
+BE2004 | Usage | Error | ComponentDiagnostics
+BE2005 | Usage | Error | ComponentDiagnostics

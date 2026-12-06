@@ -76,7 +76,8 @@ public sealed class PackLayoutTests
                 GeneratorHarness.Compile(GeneratorHarness.References(worldPath), consumer),
                 TestContext.Current.CancellationToken);
 
-            Assert.Equal("Consumer.Velocity.g.cs", Assert.Single(result.GeneratedSources).HintName);
+            // The full name, then its FNV-1a 64 (computed outside this code base).
+            Assert.Equal("Consumer.Velocity.6B41915A0FA4FEF2.g.cs", Assert.Single(result.GeneratedSources).HintName);
             Assert.Empty(GeneratorHarness.Problems(compiled.GetDiagnostics(TestContext.Current.CancellationToken)));
         }
         finally

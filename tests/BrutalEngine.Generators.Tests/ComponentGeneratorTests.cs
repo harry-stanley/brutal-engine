@@ -162,6 +162,9 @@ public sealed class ComponentGeneratorTests
 
         """;
 
+    // MyGame.Velocity's file: its full name, then FNV-1a 64 of that name (computed outside this code base, as below).
+    private const string VelocityHintName = "MyGame.Velocity.20E35CE39F30210A.g.cs";
+
     [Fact]
     public void Emits_StableIdAndSchema()
     {
@@ -170,15 +173,17 @@ public sealed class ComponentGeneratorTests
             GeneratorHarness.Compile(GeneratorHarness.References(), Components, Probe),
             TestContext.Current.CancellationToken);
 
-        // Snapshot: one file per component, named by its full metadata name.
+        // Snapshot: one file per component, named by its full metadata name and its stable id.
         Assert.Equal(
             [
-                "GlobalMarker.g.cs", "MyGame.Physics.Body+Joint+Anchor.g.cs", "MyGame.Physics.Holder+Inner.g.cs", "MyGame.Physics.Outer+Frozen.g.cs",
-                "MyGame.Physics.Spawner.g.cs", "MyGame.Physics.Velocity.g.cs", "MyGame.fixed.Health.g.cs",
+                "GlobalMarker.12D42B0311A6D7B4.g.cs", "MyGame.Physics.Body+Joint+Anchor.355064C11DD87FA1.g.cs",
+                "MyGame.Physics.Holder+Inner.EC2F22158E2E1DED.g.cs", "MyGame.Physics.Outer+Frozen.DC1A73E1FB3DC72E.g.cs",
+                "MyGame.Physics.Spawner.B9CDE0195D368670.g.cs", "MyGame.Physics.Velocity.6296A414526F29F7.g.cs",
+                "MyGame.fixed.Health.28F7826F34A3B737.g.cs",
             ],
             result.GeneratedSources.Select(s => s.HintName).Order(StringComparer.Ordinal));
-        Assert.Equal(VelocitySnapshot, Source(result, "MyGame.Physics.Velocity.g.cs"));
-        Assert.Equal(InnerSnapshot, Source(result, "MyGame.Physics.Holder+Inner.g.cs"));
+        Assert.Equal(VelocitySnapshot, Source(result, "MyGame.Physics.Velocity.6296A414526F29F7.g.cs"));
+        Assert.Equal(InnerSnapshot, Source(result, "MyGame.Physics.Holder+Inner.EC2F22158E2E1DED.g.cs"));
 
         // Compile and run: the registry accepts each Info and records it unchanged.
         using MemoryStream image = new();
@@ -248,7 +253,7 @@ public sealed class ComponentGeneratorTests
         CSharpCompilation first = GeneratorHarness.Compile(GeneratorHarness.References(), componentFile, otherFile);
         GeneratorDriver driver = GeneratorHarness.CreateDriver(new ComponentGenerator().AsSourceGenerator())
             .RunGenerators(first, TestContext.Current.CancellationToken);
-        Assert.Equal("MyGame.Velocity.g.cs", Assert.Single(Assert.Single(driver.GetRunResult().Results).GeneratedSources).HintName);
+        Assert.Equal(VelocityHintName, Assert.Single(Assert.Single(driver.GetRunResult().Results).GeneratedSources).HintName);
 
         string edited = sameFile
             ? componentFile.Replace("Helpers { }", "Helpers { public static int Count() => 1; }", StringComparison.Ordinal)
@@ -262,7 +267,7 @@ public sealed class ComponentGeneratorTests
         IncrementalStepRunReason[] emission = Reasons(result.TrackedOutputSteps, "SourceOutput");
         Assert.NotEmpty(emission);
         Assert.All(emission, reason => Assert.Equal(IncrementalStepRunReason.Cached, reason));
-        Assert.Equal("MyGame.Velocity.g.cs", Assert.Single(result.GeneratedSources).HintName);
+        Assert.Equal(VelocityHintName, Assert.Single(result.GeneratedSources).HintName);
     }
 
     [Fact]
