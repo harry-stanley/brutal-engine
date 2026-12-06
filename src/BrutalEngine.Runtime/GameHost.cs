@@ -53,8 +53,9 @@ namespace BrutalEngine.Runtime;
 /// step is due: the rest of the step that remained at the frame's timestamp, less the time the frame took since. A frame
 /// that took longer waits zero, which only checks for events; the loop never sleeps on the wall clock. A pumped
 /// <see cref="PlatformEventKind.QuitRequested"/>, a pumped <see cref="PlatformEventKind.WindowCloseRequested"/> for the
-/// main window (not for another window), or <see cref="EngineContext.RequestExit"/> ends the run after the current frame, and so does reaching <see cref="EngineOptions.FrameLimit"/> frames, counted in
-/// <see cref="HostRunResult.FramesRun"/>.
+/// main window (not for another window, nor for any window when the run has no main window), or
+/// <see cref="EngineContext.RequestExit"/> ends the run after the current frame, and so does reaching
+/// <see cref="EngineOptions.FrameLimit"/> frames, counted in <see cref="HostRunResult.FramesRun"/>.
 /// </para>
 /// <para>
 /// <b>Frame modules.</b> Each started module that also implements <see cref="IFrameModule"/> gets its frame hooks, in
