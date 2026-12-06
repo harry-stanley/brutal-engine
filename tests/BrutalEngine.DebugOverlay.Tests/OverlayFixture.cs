@@ -5,6 +5,7 @@ using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.DebugOverlay.Internal;
 using BrutalEngine.DebugOverlay.Tests.Context;
+using BrutalEngine.DebugOverlay.Tests.Input;
 using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
 using BrutalEngine.TestUtilities;
@@ -27,7 +28,11 @@ internal sealed class OverlayFixture : IDisposable
 
     /// <param name="deviceThread">The device's owner thread; null: the constructing thread.</param>
     /// <param name="windowThread">The platform's main thread; null: the constructing thread.</param>
-    public OverlayFixture(OwnerThread? deviceThread = null, OwnerThread? windowThread = null)
+    /// <param name="pixelDensity">
+    /// The <see cref="IWindow.PixelDensity"/> the overlay sees. The fake window always reports 1, so any other value wraps
+    /// it in a <see cref="DensityWindow"/>.
+    /// </param>
+    public OverlayFixture(OwnerThread? deviceThread = null, OwnerThread? windowThread = null, float pixelDensity = 1f)
     {
         _deviceThread = deviceThread;
         _windowThread = windowThread;
@@ -39,7 +44,7 @@ internal sealed class OverlayFixture : IDisposable
             var window = (FakePlatformWindow)platform.CreateWindow(new WindowOptions { Surface = WindowSurface.None }).Value;
             return (platform, window);
         });
-        Window = FakeWindow;
+        Window = pixelDensity == 1f ? FakeWindow : new DensityWindow(FakeWindow, pixelDensity);
         Device = OnThread(deviceThread, () => GraphicsDevice.Create(Backend, new GraphicsDeviceOptions { Logger = Logger }).Value);
     }
 
