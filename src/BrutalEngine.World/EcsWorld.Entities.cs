@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Core;
+using BrutalEngine.World.Hierarchy;
 using BrutalEngine.World.Storage;
 
 namespace BrutalEngine.World;
@@ -67,8 +68,8 @@ public sealed partial class EcsWorld
     }
 
     /// <summary>
-    /// Despawns <paramref name="entity"/>: removes its row and makes it stale, so every copy of it fails the misuse
-    /// checks from now on and <see cref="IsAlive"/> returns <see langword="false"/> for it.
+    /// Despawns <paramref name="entity"/> and its descendants: removes their rows and makes them stale, so every copy
+    /// of them fails the misuse checks from now on and <see cref="IsAlive"/> returns <see langword="false"/> for them.
     /// </summary>
     /// <param name="entity">An alive entity of this world.</param>
     /// <exception cref="ArgumentException"><paramref name="entity"/> is <see cref="Entity.Null"/>.</exception>
@@ -80,23 +81,34 @@ public sealed partial class EcsWorld
     /// <paramref name="entity"/> is pending: reserved by a command buffer and not placed yet; or a chunk enumeration of
     /// the world is live, which is checked first.
     /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The allocator can't provide a grown walk stack for the descendants, or what the parent's move needs (a chunk,
+    /// chunk arrays or an edge table). Nothing changes, but for the walk stack grown, an archetype created and the
+    /// chunks pooled on the way, which stay for reuse.
+    /// </exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <remarks>
     /// <para>
-    /// Every exception is thrown before anything changes. The archetype's last row moves into the despawned row's
-    /// place, so the moved entity's location changes (references into chunks are invalidated by any structural
-    /// change), and the chunk that received it has the <c>Changed</c> tick of every column stamped with the world's
-    /// current change tick. A chunk that empties goes back to the world's chunk pool. The slot is reused by a later
-    /// spawn with an advanced generation, or retired once its generation reaches <see cref="uint.MaxValue"/>.
+    /// Every exception is thrown before anything changes. Each removed row is filled by its archetype's last row, so
+    /// the moved entity's location changes (references into chunks are invalidated by any structural change), and the
+    /// chunk that received it has the <c>Changed</c> tick of every column stamped with the world's current change tick.
+    /// A chunk that empties goes back to the world's chunk pool. A freed slot is reused by a later spawn with an
+    /// advanced generation, or retired once its generation reaches <see cref="uint.MaxValue"/>.
     /// </para>
     /// <para>
-    /// Despawning doesn't change the hierarchy (docs/design/world.md, section 8): a despawned parent's children keep a
-    /// <see cref="Hierarchy.Parent"/> naming it, which <see cref="ClearParent"/> removes, and its children list stays
-    /// reserved until the world is disposed; a despawned child stays in its parent's <see cref="GetChildren"/> list.
-    /// <see cref="ClearParent"/> the entity and its children first to leave neither behind.
+    /// <b>The hierarchy</b> (docs/design/world.md, section 8). The entity first leaves its parent's children list, which
+    /// keeps the order of the rest, as <see cref="ClearParent"/> does: a parent left with no children loses
+    /// <see cref="Hierarchy.Children"/> (a move), otherwise its <see cref="Hierarchy.Children"/> has its <c>Changed</c>
+    /// tick stamped where it is. Then its descendants are despawned depth first, each after its own descendants and
+    /// siblings in children order, and the entity last; the slots are freed in that order, and every children list
+    /// goes back to the world's children slab. <see cref="ClearParent"/> the children first to keep them.
     /// </para>
-    /// <para>Allocates no managed memory and makes no allocator call.</para>
+    /// <para>
+    /// Allocates no managed memory. Makes an allocator call only when the walk stack grows past the deepest subtree
+    /// despawned or reparented so far, or for the parent's move, as <see cref="ClearParent"/> does; an entity with no
+    /// parent or children makes none.
+    /// </para>
     /// </remarks>
     public void Despawn(Entity entity)
     {
@@ -105,13 +117,41 @@ public sealed partial class EcsWorld
     }
 
     /// <summary>
-    /// Despawns an alive entity whose record the caller has just read: <see cref="Despawn"/> after its checks, and a
-    /// command buffer's despawn after its liveness check.
+    /// Despawns an alive entity and its descendants, the entity's record just read: <see cref="Despawn"/> after its
+    /// checks, and a command buffer's record-by-record despawn after its liveness check.
     /// </summary>
     /// <param name="entity">The entity, alive.</param>
     /// <param name="record">Its record.</param>
+    /// <exception cref="OutOfMemoryException">As for <see cref="Despawn"/>; nothing changes.</exception>
     internal void DespawnAt(Entity entity, EntityRecord record)
     {
+        // The steps that can fail come first: the walk stack grows to the subtree's depth, and the parent's move is
+        // reserved before the unlink makes it.
+        bool hasChildren = TryGetChildren(record, out Children list);
+        if (hasChildren)
+        {
+            _ = DescendantWalk.Measure(this, list);
+        }
+
+        UnlinkFromParent(entity, record);
+        if (hasChildren)
+        {
+            DescendantWalk walk = new(this, list);
+            while (walk.MoveNext(out Entity descendant))
+            {
+                RemoveRow(descendant);
+            }
+        }
+
+        RemoveRow(entity);
+    }
+
+    // Removes an alive entity's row, returning its children list to the slab, and frees its slot. Its record is read
+    // here: an earlier removal or move may have moved its row.
+    private void RemoveRow(Entity entity)
+    {
+        EntityRecord record = _entities.GetRecord((int)entity.Index);
+        ReturnChildren(record);
         Archetype archetype = _archetypes[record.Archetype];
         Entity moved = archetype.SwapRemove(record.Chunk, record.Row);
         if (!moved.IsNull)

@@ -239,6 +239,44 @@ public sealed partial class EcsWorld
         || (_components.TryGetId<Children>(out ComponentId children) && children.Index == component);
 
     /// <summary>
+    /// Takes an alive entity that is about to be despawned out of its parent's children list, keeping the order of the
+    /// rest. A parent left with no children loses <see cref="Children"/> (a move); otherwise its <see cref="Children"/>
+    /// has its <c>Changed</c> tick stamped where it is. Does nothing for an entity without a parent.
+    /// </summary>
+    /// <param name="entity">The entity, alive.</param>
+    /// <param name="record">Its record, just read.</param>
+    /// <exception cref="OutOfMemoryException">
+    /// The parent's move can't be reserved (a chunk, chunk arrays or an edge table). Nothing changes, but for an
+    /// archetype created and the chunks pooled on the way, which stay.
+    /// </exception>
+    internal void UnlinkFromParent(Entity entity, EntityRecord record)
+    {
+        Entity parent = ParentOf(record);
+        if (!TryGetLocationWithChildren(parent, out EntityRecord parentRecord, out Children list))
+        {
+            return;
+        }
+
+        _ = _components.TryGetId<Children>(out ComponentId childrenId);
+        if (list.Count == 1)
+        {
+            ReserveRows(_archetypes[parentRecord.Archetype].WithRemoved(childrenId), null, null);
+        }
+
+        RemoveChild(parent, entity, childrenId);
+    }
+
+    /// <summary>Returns an entity's children list to the slab, if it has one: part of removing the entity's row.</summary>
+    /// <param name="record">The record of an alive entity whose row is about to be removed.</param>
+    internal void ReturnChildren(EntityRecord record)
+    {
+        if (TryGetChildren(record, out Children list))
+        {
+            _childrenSlab.Return(list.Start, list.SizeClass);
+        }
+    }
+
+    /// <summary>
     /// Throws for <see cref="Parent"/> and <see cref="Children"/>, which only the hierarchy members change: the check of
     /// every direct add, set, remove, write and typed spawn, and of <see cref="SystemBuilder.Writes{T}"/>. Value types,
     /// so the comparison is a constant the JIT folds away.
@@ -276,7 +314,8 @@ public sealed partial class EcsWorld
             : Entity.Null;
     }
 
-    private bool TryGetChildren(EntityRecord record, out Children list)
+    // The entity's children list, when its archetype holds Children.
+    internal bool TryGetChildren(EntityRecord record, out Children list)
     {
         Archetype archetype = _archetypes[record.Archetype];
         if (_components.TryGetId<Children>(out ComponentId id) && archetype.Signature.Contains(id.Index))
@@ -290,7 +329,7 @@ public sealed partial class EcsWorld
     }
 
     // Whether the entity is alive and has children; a dead parent or child is a leaf to the walks.
-    private bool TryGetLocationWithChildren(Entity entity, out EntityRecord record, out Children list)
+    internal bool TryGetLocationWithChildren(Entity entity, out EntityRecord record, out Children list)
     {
         if (_entities.TryGetLocation(entity, out record))
         {

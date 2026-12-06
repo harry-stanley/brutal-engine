@@ -444,19 +444,29 @@ public sealed partial class HierarchyTests
                 world.SetParent(child, previous);
             }
 
-            // Twins make the same changes first, creating every archetype and edge; despawning the twin in the move's
-            // target empties it, and trimming empties the pool, so that target's chunk is the one allocation.
+            // Twins make the same changes first, creating every archetype and edge; emptying the move's target and
+            // trimming empties the pool, so that target's chunk is the one allocation. A despawn takes the entity's
+            // descendants and leaves its parent's list, so the twin parent's target is emptied by taking its child
+            // away, and the twin child's by a despawn while a second child keeps the twin parent where it is.
             Entity twinParent = world.Spawn(new Health(3));
             Entity twinChild = world.Spawn(new Health(4), new Position(4, 4));
             Entity twinPrevious = world.Spawn(new Health(5), new Marker());
             world.SetParent(twinChild, twinPrevious);
             world.SetParent(twinChild, twinParent);
-            world.Despawn(move switch
+            if (move == "parent's move")
             {
-                "parent's move" => twinParent,
-                "child's move" => twinChild,
-                _ => twinPrevious,
-            });
+                world.SetParent(twinChild, twinPrevious);
+            }
+            else if (move == "child's move")
+            {
+                world.SetParent(world.Spawn(new Health(6), new Payload(6)), twinParent);
+                world.Despawn(twinChild);
+            }
+            else
+            {
+                world.Despawn(twinPrevious);
+            }
+
             world.TrimMemory();
             string before = Snapshot(world, e);
             failing.FailNext = true;
@@ -539,6 +549,12 @@ public sealed partial class HierarchyTests
             world.SetParent(twinChild, twinParent);
             Archetype parentTarget = world.Archetypes[world.Entities.Validate(twinParent).Archetype];
             Archetype childTarget = world.Archetypes[world.Entities.Validate(twinChild).Archetype];
+
+            // A second child keeps the twin parent in its target when the twin child goes; a keeper holds the second
+            // child's archetype open, so the twin parent's despawn, which takes the second child, frees one chunk.
+            Entity keeperParent = world.Spawn(new Health(7), new Marker());
+            world.SetParent(world.Spawn(new Health(8), new Payload(8)), keeperParent);
+            world.SetParent(world.Spawn(new Health(9), new Payload(9)), twinParent);
             world.Despawn(twinChild);
             world.TrimMemory();
             world.Despawn(twinParent);
@@ -556,38 +572,6 @@ public sealed partial class HierarchyTests
             Assert.Equal([child], world.GetChildren(parent).ToArray());
             Assert.Equal(1, parentTarget.Chunks.ChunkCount);
             Assert.Equal(1, childTarget.Chunks.ChunkCount);
-        }
-
-        tracking.ThrowIfLeaks();
-    }
-
-    [Fact]
-    public void Despawn_LeavesTheHierarchy_WhichTheMembersTolerate()
-    {
-        TrackingAllocator tracking = EntityTestSupport.NewTracking();
-        using (EcsWorld world = NewWorld(tracking, maxHierarchyDepth: 2))
-        {
-            Entity[] e = SpawnMany(world, 6);
-            (Entity root, Entity mid, Entity leaf, Entity gone, Entity other, Entity spare) = (e[0], e[1], e[2], e[3], e[4], e[5]);
-            world.SetParent(mid, root);
-            world.SetParent(leaf, mid);
-            world.SetParent(gone, mid);
-
-            // A despawned child stays listed; a despawned ancestor ends the walk up, as a root would.
-            world.Despawn(gone);
-            Assert.Equal([leaf, gone], world.GetChildren(mid).ToArray());
-            world.Despawn(root);
-            Assert.Equal(root, world.Get<Parent>(mid).Value);
-            world.SetParent(spare, leaf);
-            Assert.Equal(leaf, world.Get<Parent>(spare).Value);
-
-            // Leaving a despawned parent only replaces the Parent; leaving a list with a despawned entry keeps it.
-            world.SetParent(spare, other);
-            world.SetParent(mid, other);
-            Assert.Equal([spare, mid], world.GetChildren(other).ToArray());
-            world.SetParent(leaf, spare);
-            Assert.Equal([gone], world.GetChildren(mid).ToArray());
-            Assert.Equal(spare, world.Get<Parent>(leaf).Value);
         }
 
         tracking.ThrowIfLeaks();
