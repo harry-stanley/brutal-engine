@@ -298,6 +298,9 @@ public sealed partial class FramePlannerTests : IDisposable
         Assert.Null(_kit.Planner.States.Committed(false, 1));
         Assert.Equal(0, _kit.Planner.Uses.Groups.Count);
         Assert.Throws<InvalidOperationException>(() => _kit.Planner.Uses.GetView(15, out _, out _));
+        _kit.Planner.States.AddBuffer(2);
+        _kit.Planner.EndFrame();
+        Assert.NotNull(_kit.Planner.States.Committed(false, 2));
     }
 
     [Fact]

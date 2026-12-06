@@ -69,7 +69,7 @@ public sealed class FrameGraphDeviceTests : IDisposable
         Assert.Equal(0, _device.FrameNumber);
         Assert.Equal(executed, _fixture.BackendDevice.Plans.Count);
         Assert.False(_device.IsLost);
-        Assert.Throws<InvalidOperationException>(() => _device.BeginFrame(out _));
+        Assert.Contains("is already open", Assert.Throws<InvalidOperationException>(() => _device.BeginFrame(out _)).Message, StringComparison.Ordinal);
         Assert.Throws<InvalidOperationException>(() => _device.SubmitFrame(commands));
     }
 
