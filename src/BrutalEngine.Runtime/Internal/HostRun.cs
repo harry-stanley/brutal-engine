@@ -146,6 +146,7 @@ internal sealed partial class HostRun
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
     /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step;
+    /// <see cref="HostExitCode.RuntimeFailure"/> with a <see cref="HostStep.Running"/> failure from the frame loop;
     /// <see cref="HostExitCode.ValidationMessages"/> with no failure when an otherwise successful run's graphics validation
     /// reported messages; or <see cref="HostExitCode.RuntimeFailure"/> with no failure when an otherwise successful run's
     /// leak check found leaks, which wins over validation messages; with the frames run and the degradations.
@@ -165,15 +166,12 @@ internal sealed partial class HostRun
     {
         try
         {
-            HostFailure? failure = Start();
+            // A fatal failure from start-up, or from the frame loop (reported in the Running phase).
+            HostFailure? failure = Start() ?? RunFrames();
             HostExitCode exitCode = HostExitCode.Success;
             if (failure is { } fatal)
             {
                 exitCode = _fatalErrors.Report(fatal, _context?.Phase ?? HostPhase.Starting, _platform, _log);
-            }
-            else
-            {
-                RunFrames();
             }
 
             TearDown();

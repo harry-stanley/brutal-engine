@@ -48,20 +48,24 @@ namespace BrutalEngine.Runtime;
 /// <b>The frame loop</b> starts in <see cref="HostPhase.Running"/>, with the frame clock rebased so start-up time isn't
 /// simulated. Each frame pumps the platform's events, advances <see cref="EngineContext.FrameClock"/> to the platform
 /// clock's time, runs the world's <c>FixedUpdate</c> schedule once per fixed step with the fixed delta, then
-/// <c>Update</c> and <c>PostUpdate</c> once with the frame's delta, and then waits for events
-/// (<see cref="IPlatform.WaitForEvents"/>) until the next fixed step is due: the rest of the step that remained at the
-/// frame's timestamp, less the time the frame took since. A frame that took longer waits zero, which only checks for
-/// events; the loop never sleeps on the wall clock. A pumped
-/// <see cref="PlatformEventKind.QuitRequested"/> or <see cref="EngineContext.RequestExit"/> ends the run after the
-/// current frame, and so does reaching <see cref="EngineOptions.FrameLimit"/> frames, counted in
-/// <see cref="HostRunResult.FramesRun"/>.
+/// <c>Update</c> and <c>PostUpdate</c> once with the frame's delta. With a window it then renders (below), and the present
+/// paces the loop; without a surface it waits for events (<see cref="IPlatform.WaitForEvents"/>) until the next fixed
+/// step is due: the rest of the step that remained at the frame's timestamp, less the time the frame took since. A frame
+/// that took longer waits zero, which only checks for events; the loop never sleeps on the wall clock. A pumped
+/// <see cref="PlatformEventKind.QuitRequested"/>, a pumped <see cref="PlatformEventKind.WindowCloseRequested"/> for the
+/// main window (not for another window, nor for any window when the run has no main window), or
+/// <see cref="EngineContext.RequestExit"/> ends the run after the current frame, and so does reaching
+/// <see cref="EngineOptions.FrameLimit"/> frames, counted in <see cref="HostRunResult.FramesRun"/>.
 /// </para>
 /// <para>
 /// <b>Frame modules.</b> Each started module that also implements <see cref="IFrameModule"/> gets its frame hooks, in
 /// start order: <see cref="IFrameModule.BeginFrame"/> after the frame's event pump, before the schedules run, and
-/// <see cref="IFrameModule.EndFrame"/> after the frame's wait for events. <see cref="IFrameModule.Extract"/>,
-/// <see cref="IFrameModule.Prepare"/> and <see cref="IFrameModule.Record"/> belong to frames that render, so the host
-/// doesn't call them until the graphics steps land.
+/// <see cref="IFrameModule.EndFrame"/> at the end of the frame. With a window, each frame renders after the schedules:
+/// the device's <c>BeginFrame</c>, every frame module's <see cref="IFrameModule.Extract"/>, then every
+/// <see cref="IFrameModule.Prepare"/>, the swapchain image's acquire, every <see cref="IFrameModule.Record"/> with its
+/// <see cref="RenderTarget"/> (also without an image, for a minimised or skipped frame), and <c>SubmitFrame</c>. After an
+/// acquire reports a lost surface, the host destroys and recreates the swapchain; a failed recreation ends the run with
+/// <see cref="HostExitCode.RuntimeFailure"/> and a <see cref="HostRunResult.Failure"/> at <see cref="HostStep.Running"/>.
 /// </para>
 /// <para>
 /// <b>Fatal failures</b> are logged at <see cref="Core.Logging.LogLevel.Critical"/> and shown in a message box with the

@@ -20,6 +20,8 @@ namespace BrutalEngine.Runtime.Tests.Rendering;
 /// </summary>
 internal sealed class GraphicsHarness : IDisposable
 {
+    private int _synced;
+
     public List<string> Journal { get; } = [];
 
     public FakeGraphicsBackend Backend { get; } = new(new FakeBackendScript());
@@ -101,6 +103,21 @@ internal sealed class GraphicsHarness : IDisposable
         }
 
         return lines;
+    }
+
+    // Journals the frame calls the fake backend received since the last sync ("backend BeginFrame"), so they interleave
+    // with the frame hooks that call this before journalling themselves.
+    public void SyncBackend()
+    {
+        IReadOnlyList<FakeBackendCall> calls = Backend.LastDevice?.Calls ?? [];
+        for (; _synced < calls.Count; _synced++)
+        {
+            if (calls[_synced].Operation is FakeBackendOperation.BeginFrame or FakeBackendOperation.AcquireImage or FakeBackendOperation.Execute
+                or FakeBackendOperation.Present or FakeBackendOperation.DestroySwapchain or FakeBackendOperation.CreateSwapchain)
+            {
+                Journal.Add("backend " + calls[_synced].Operation);
+            }
+        }
     }
 
     public void Dispose() => Platform?.Dispose();
@@ -223,11 +240,18 @@ internal sealed class JournalWindow(IWindow inner, GraphicsHarness harness) : IW
 }
 
 /// <summary>A game that journals its callbacks, records the context, and runs an action at initialisation.</summary>
-internal sealed class GraphicsGame(GraphicsHarness harness) : IGame
+internal sealed class GraphicsGame(GraphicsHarness harness, params IEngineModule[] modules) : IGame
 {
     public Func<EngineContext, Result>? OnInitialize { get; init; }
 
-    public void ConfigureModules(ModuleRegistry registry) => harness.Journal.Add("configure modules");
+    public void ConfigureModules(ModuleRegistry registry)
+    {
+        harness.Journal.Add("configure modules");
+        foreach (IEngineModule module in modules)
+        {
+            registry.Add(module);
+        }
+    }
 
     public Result Initialize(EngineContext context)
     {

@@ -38,7 +38,7 @@ public sealed class EngineContext
     private readonly IPlatform _platform;
     private readonly IWindow? _window;
     private readonly GraphicsDevice? _graphics;
-    private readonly SwapchainHandle _swapchain;
+    private SwapchainHandle _swapchain;
     private readonly EcsWorld _world;
     private readonly VirtualFileSystem _files;
     private readonly ModuleRegistry _modules;
@@ -151,7 +151,11 @@ public sealed class EngineContext
         }
     }
 
-    /// <summary>The main window's swapchain; the null handle when the platform runs without a surface.</summary>
+    /// <summary>
+    /// The main window's swapchain; the null handle when the platform runs without a surface. The host destroys and
+    /// recreates it after an acquire reports <see cref="AcquireStatus.SurfaceLost"/>, so read it each frame.
+    /// </summary>
+    /// <remarks>The host's internal setter checks the main thread too.</remarks>
     /// <exception cref="WrongThreadException">Called off the main thread.</exception>
     public SwapchainHandle Swapchain
     {
@@ -159,6 +163,13 @@ public sealed class EngineContext
         {
             _mainThread.ThrowIfNotCurrentThread("EngineContext.Swapchain");
             return _swapchain;
+        }
+
+        // The host sets it when it recreates the swapchain, stored as given; the null handle while there is none.
+        internal set
+        {
+            _mainThread.ThrowIfNotCurrentThread("EngineContext.Swapchain");
+            _swapchain = value;
         }
     }
 
