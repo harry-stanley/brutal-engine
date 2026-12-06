@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.World.Commands;
 using BrutalEngine.World.Hierarchy;
+using BrutalEngine.World.Storage;
 using BrutalEngine.World.Tests.Commands;
 using BrutalEngine.World.Tests.Entities;
 using CsCheck;
@@ -28,9 +32,12 @@ public sealed class HierarchyModelTests
     /// <summary>
     /// Forty sequences of 200 steps from a pinned PCG stream and seed, each run with batched and with record-by-record
     /// playback. After every step the world's slots, generations, live and pending entities, values, parents and
-    /// children lists (in order), playback skip counts and failures match the model, and together the sequences reach
-    /// every guarded path: a direct and a buffered despawn of a family, a descendant despawned again later in the same
-    /// playback, buffered parent changes applied, a parent change refused at playback, and a pending entity.
+    /// children lists (in order), playback skip counts and failures match the model, and the two runs agree on every
+    /// entity's archetype and on each archetype's rows and chunks. Together the sequences reach each of these paths: a
+    /// direct and a buffered despawn of a family, a despawn record whose target an earlier despawn in the same playback
+    /// took as a descendant, buffered parent changes applied, a parent change refused at playback, a pending entity, an
+    /// archetype in its second chunk (every entity carries a wide ballast component, so chunks hold few rows), and a
+    /// batched playback that frees a chunk.
     /// </summary>
     [Fact]
     public void WithBuffers_MatchModel()
@@ -41,15 +48,21 @@ public sealed class HierarchyModelTests
         for (int sample = 0; sample < Samples; sample++)
         {
             (int Op, int Pick)[] steps = gen.Generate(pcg, null, out _);
-            Run(steps, batching: true, reached);
-            Run(steps, batching: false, reached);
+            List<string> batched = Run(steps, batching: true, reached);
+            List<string> recordByRecord = Run(steps, batching: false, reached);
+            for (int s = 0; s < steps.Length; s++)
+            {
+                Assert.True(batched[s] == recordByRecord[s], $"sample {sample}, step {s + 1}: batched {batched[s]}, record by record {recordByRecord[s]}");
+            }
         }
 
         Assert.True(reached.All, reached.ToString());
     }
 
-    private static void Run((int Op, int Pick)[] steps, bool batching, Coverage reached)
+    // Runs the steps against the model and returns, per step, where each alive entity is stored.
+    private static List<string> Run((int Op, int Pick)[] steps, bool batching, Coverage reached)
     {
+        List<string> locations = [];
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
         using (EcsWorld world = HierarchyTestSupport.NewWorld(tracking, MaxDepth))
         {
@@ -61,11 +74,26 @@ public sealed class HierarchyModelTests
                     buffers[b] = new CommandBuffer(world) { BatchingEnabled = batching };
                 }
 
+                // Forty-eight entities, then parent changes between them, so a child archetype starts past its first chunk.
                 Model model = new(BufferCount);
+                for (int i = 0; i < 16; i++)
+                {
+                    RunStep(world, buffers, model, (0, 2), 0, reached);
+                }
+
+                for (int i = 0; i < 32; i++)
+                {
+                    RunStep(world, buffers, model, (20, (i * 7919) + 13), 0, reached);
+                }
+
+                AssertMatches(world, model, buffers, $"warm-up, batching {batching}");
                 for (int s = 0; s < steps.Length; s++)
                 {
+                    int chunks = ChunkTotal(world);
                     RunStep(world, buffers, model, steps[s], s + 1, reached);
+                    reached.ChunkFreed |= batching && steps[s].Op is >= 84 and < 96 && ChunkTotal(world) < chunks;
                     AssertMatches(world, model, buffers, $"step {s + 1} {steps[s]}, batching {batching}");
+                    locations.Add(Locations(world, model, reached));
                 }
             }
             finally
@@ -78,9 +106,42 @@ public sealed class HierarchyModelTests
         }
 
         tracking.ThrowIfLeaks();
+        return locations;
     }
 
-    private static void RunStep(EcsWorld world, CommandBuffer[] buffers, Model model, (int Op, int Pick) step, int seed, Coverage reached)
+    // Each alive entity's archetype, in slot order, then each archetype's row and chunk counts. Rows themselves aren't
+    // compared: a batched run removes its rows sorted by row, descending, so the rows left behind can sit in a different
+    // order than record-by-record removal leaves them.
+    private static string Locations(EcsWorld world, Model model, Coverage reached)
+    {
+        StringBuilder text = new();
+        foreach (Entity entity in model.Alive.Keys.OrderBy(entity => entity.Index))
+        {
+            text.Append(CultureInfo.InvariantCulture, $"{entity.Index}:{world.Entities.Validate(entity).Archetype} ");
+        }
+
+        for (int i = 0; i < world.ArchetypeCount; i++)
+        {
+            Archetype archetype = world.Archetypes[i];
+            text.Append(CultureInfo.InvariantCulture, $"| {i}: {archetype.RowCount} rows in {archetype.Chunks.ChunkCount} ");
+            reached.SecondChunk |= archetype.Chunks.ChunkCount > 1;
+        }
+
+        return text.ToString();
+    }
+
+    private static int ChunkTotal(EcsWorld world)
+    {
+        int chunks = 0;
+        for (int i = 0; i < world.ArchetypeCount; i++)
+        {
+            chunks += world.Archetypes[i].Chunks.ChunkCount;
+        }
+
+        return chunks;
+    }
+
+    private static void RunStep(EcsWorld world, CommandBuffer[] buffers, Model model, (int Op, int Pick) step, int health, Coverage reached)
     {
         int pick = step.Pick;
         int b = pick % BufferCount;
@@ -95,7 +156,12 @@ public sealed class HierarchyModelTests
         switch (step.Op)
         {
             case < 14:
-                Assert.Equal(model.Spawn(seed), world.Spawn(new Health(seed)));
+                // One to three entities, so archetypes outgrow their first chunk.
+                for (int i = 0; i <= pick % 3; i++)
+                {
+                    Assert.Equal(model.Spawn(health), world.Spawn(new Health(health), default(Ballast)));
+                }
+
                 break;
             case < 20:
                 world.Despawn(alive);
@@ -119,10 +185,18 @@ public sealed class HierarchyModelTests
                 model.Detach(alive);
                 break;
             case < 50:
-                Assert.Equal(model.RecordSpawn(b, seed), buffers[b].Spawn(new Health(seed)));
+                Assert.Equal(model.RecordSpawn(b, health), buffers[b].Spawn(new Health(health), default(Ballast)));
                 break;
             case < 62:
-                Record(buffers[b], model, b, Op.Despawn, PickAny(model, pick), Entity.Null);
+                // One to three despawns in a row, so batched playback often gathers several families into one run. The
+                // last of two or three is often the child parented last, usually its archetype's last row, which then fills a row
+                // gathered before it.
+                for (int i = 0, p = pick; i <= pick % 3; i++, p /= 17)
+                {
+                    Entity target = i > 0 && i == pick % 3 && pick / 5 % 2 == 0 ? model.LastChild : PickAny(model, p);
+                    Record(buffers[b], model, b, Op.Despawn, target.IsNull ? PickAny(model, p) : target, Entity.Null);
+                }
+
                 break;
             case < 78:
                 Record(buffers[b], model, b, Op.SetParent, PickAny(model, pick), PickAny(model, pick / 11));
@@ -268,6 +342,7 @@ public sealed class HierarchyModelTests
         private readonly Queue<int> _free = new();
         private readonly List<Command>[] _buffers = [.. Enumerable.Range(0, bufferCount).Select(_ => new List<Command>())];
         private readonly HashSet<Entity> _despawnedAsDescendant = [];
+        private Entity _lastParented;
 
         public Dictionary<Entity, int> Alive { get; } = [];
 
@@ -280,6 +355,9 @@ public sealed class HierarchyModelTests
         public Dictionary<Entity, List<Entity>> ChildrenOf { get; } = [];
 
         public int SlotCount => _generations.Count;
+
+        // The child given a parent last, if it still has one; Entity.Null otherwise.
+        public Entity LastChild => ParentOf.ContainsKey(_lastParented) ? _lastParented : Entity.Null;
 
         public uint Generation(int index) => _generations[index];
 
@@ -331,6 +409,7 @@ public sealed class HierarchyModelTests
 
             Detach(child);
             ParentOf[child] = parent;
+            _lastParented = child;
             if (!ChildrenOf.TryGetValue(parent, out List<Entity>? list))
             {
                 list = [];
@@ -383,7 +462,7 @@ public sealed class HierarchyModelTests
                 if (result.Failure is null && !Alive.ContainsKey(command.Target))
                 {
                     result.Skipped++;
-                    result.Deduped |= _despawnedAsDescendant.Contains(command.Target);
+                    result.Deduped |= command.Op == Op.Despawn && _despawnedAsDescendant.Contains(command.Target);
                     continue;
                 }
 
@@ -414,7 +493,7 @@ public sealed class HierarchyModelTests
             {
                 case Op.Despawn:
                     Detach(command.Target);
-                    result.Family |= Kill(command.Target, root: true) > 1;
+                    result.Family |= Kill(command.Target) > 1;
                     break;
                 case Op.ClearParent:
                     result.ParentChanged |= ParentOf.ContainsKey(command.Target);
@@ -503,6 +582,15 @@ public sealed class HierarchyModelTests
         private readonly record struct Command(Op Op, Entity Target, Entity Other);
     }
 
+    /// <summary>A wide tag-free component every entity carries, so an archetype's chunk holds sixteen or seventeen rows.</summary>
+    [InlineArray(118)]
+    private struct Ballast : IComponent
+    {
+        private long _element;
+
+        public static ComponentInfo Info { get; } = EntityComponents.InfoFor(typeof(Ballast).FullName!);
+    }
+
     /// <summary>Which guarded paths the sequences reached.</summary>
     private sealed class Coverage
     {
@@ -518,9 +606,13 @@ public sealed class HierarchyModelTests
 
         public bool Pending { get; set; }
 
-        public bool All => DirectFamily && BufferedFamily && Deduped && ParentChanged && Refused && Pending;
+        public bool SecondChunk { get; set; }
+
+        public bool ChunkFreed { get; set; }
+
+        public bool All => DirectFamily && BufferedFamily && Deduped && ParentChanged && Refused && Pending && SecondChunk && ChunkFreed;
 
         public override string ToString() =>
-            $"direct family {DirectFamily}, buffered family {BufferedFamily}, deduped {Deduped}, parent changed {ParentChanged}, refused {Refused}, pending {Pending}";
+            $"direct family {DirectFamily}, buffered family {BufferedFamily}, deduped {Deduped}, parent changed {ParentChanged}, refused {Refused}, pending {Pending}, second chunk {SecondChunk}, chunk freed {ChunkFreed}";
     }
 }
