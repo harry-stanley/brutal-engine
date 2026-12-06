@@ -1,7 +1,9 @@
 using System;
+using Brutal.ImGuiApi;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.Core.Memory;
+using BrutalEngine.DebugOverlay.Internal;
 using BrutalEngine.DebugOverlay.Tests.Context;
 using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
@@ -17,21 +19,27 @@ namespace BrutalEngine.DebugOverlay.Tests;
 /// </summary>
 internal sealed class OverlayFixture : IDisposable
 {
+    /// <summary>The delta the frame helpers pass unless told otherwise: 1/60 s.</summary>
+    public static readonly TimeSpan FrameDelta = TimeSpan.FromSeconds(1.0 / 60);
+
     private readonly OwnerThread? _deviceThread;
     private readonly OwnerThread? _windowThread;
 
+    /// <param name="deviceThread">The device's owner thread; null: the constructing thread.</param>
+    /// <param name="windowThread">The platform's main thread; null: the constructing thread.</param>
     public OverlayFixture(OwnerThread? deviceThread = null, OwnerThread? windowThread = null)
     {
         _deviceThread = deviceThread;
         _windowThread = windowThread;
         Logger = new Logger(new LoggerOptions { Sinks = [Sink] });
         Backend = new FakeGraphicsBackend(new FakeBackendScript());
-        (Platform, Window) = OnThread(windowThread, () =>
+        (Platform, FakeWindow) = OnThread(windowThread, () =>
         {
             var platform = new FakePlatform(new FakePlatformOptions());
-            IWindow window = platform.CreateWindow(new WindowOptions { Surface = WindowSurface.None }).Value;
+            var window = (FakePlatformWindow)platform.CreateWindow(new WindowOptions { Surface = WindowSurface.None }).Value;
             return (platform, window);
         });
+        Window = FakeWindow;
         Device = OnThread(deviceThread, () => GraphicsDevice.Create(Backend, new GraphicsDeviceOptions { Logger = Logger }).Value);
     }
 
@@ -43,6 +51,10 @@ internal sealed class OverlayFixture : IDisposable
 
     public FakePlatform Platform { get; }
 
+    /// <summary>The fake window itself, for changing its snapshots; <see cref="Window"/> may wrap it.</summary>
+    public FakePlatformWindow FakeWindow { get; }
+
+    /// <summary>The window the overlay is given.</summary>
     public IWindow Window { get; }
 
     public GraphicsDevice Device { get; }
@@ -56,6 +68,26 @@ internal sealed class OverlayFixture : IDisposable
 
     /// <summary>Creates an overlay through the seam with this fixture's native calls and allocator, asserting success.</summary>
     public Overlay Create() => Overlay.Create(Options(), Native, Allocator).Value;
+
+    /// <summary>Pumps the platform and passes the new batch to <paramref name="overlay"/>'s <c>BeginFrame</c>.</summary>
+    /// <param name="overlay">The overlay.</param>
+    /// <param name="delta">The frame's delta; null: <see cref="FrameDelta"/>.</param>
+    public void Frame(Overlay overlay, TimeSpan? delta = null) =>
+        overlay.BeginFrame(new OverlayInput { Events = Platform.PumpEvents(), Delta = delta ?? FrameDelta });
+
+    /// <summary>Reads the overlay's ImGui IO inside its scope.</summary>
+    public static T ReadIO<T>(Overlay overlay, Func<ImGuiIOPtr, T> read)
+    {
+        using ImGuiScope scope = overlay.EnterScope();
+        return read(ImGui.GetIO());
+    }
+
+    /// <summary>Reads the overlay's ImGui context inside its scope.</summary>
+    public static T ReadContext<T>(Overlay overlay, Func<ImGuiContextPtr, T> read)
+    {
+        using ImGuiScope scope = overlay.EnterScope();
+        return read(ImGui.GetCurrentContext());
+    }
 
     public void Dispose()
     {

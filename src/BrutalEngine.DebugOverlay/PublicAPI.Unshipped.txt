@@ -1,6 +1,13 @@
 #nullable enable
 BrutalEngine.DebugOverlay.Overlay
+BrutalEngine.DebugOverlay.Overlay.BeginFrame(in BrutalEngine.DebugOverlay.OverlayInput input) -> void
 BrutalEngine.DebugOverlay.Overlay.Dispose() -> void
+BrutalEngine.DebugOverlay.OverlayInput
+BrutalEngine.DebugOverlay.OverlayInput.Delta.get -> System.TimeSpan
+BrutalEngine.DebugOverlay.OverlayInput.Delta.init -> void
+BrutalEngine.DebugOverlay.OverlayInput.Events.get -> BrutalEngine.Platform.PlatformEventBatch
+BrutalEngine.DebugOverlay.OverlayInput.Events.init -> void
+BrutalEngine.DebugOverlay.OverlayInput.OverlayInput() -> void
 BrutalEngine.DebugOverlay.OverlayOptions
 BrutalEngine.DebugOverlay.OverlayOptions.<Clone>$() -> BrutalEngine.DebugOverlay.OverlayOptions!
 BrutalEngine.DebugOverlay.OverlayOptions.Device.get -> BrutalEngine.Graphics.GraphicsDevice!

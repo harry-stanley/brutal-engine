@@ -30,18 +30,20 @@ namespace BrutalEngine.DebugOverlay;
 /// <b>Allocation.</b> <see cref="Create(OverlayOptions)"/> and <see cref="Dispose"/> allocate.
 /// </para>
 /// </remarks>
-public sealed class Overlay : IDisposable
+public sealed partial class Overlay : IDisposable
 {
     internal const string LogCategoryName = "DebugOverlay";
 
     private readonly IImGuiNative _native;
     private readonly ThreadAffinity _owner;
+    private readonly IWindow _window;
     private nint _context;
 
-    private Overlay(IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log, nint context)
+    private Overlay(IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log, IWindow window, nint context)
     {
         _native = native;
         _owner = owner;
+        _window = window;
         _context = context;
         Allocator = allocator;
         Log = log;
@@ -104,7 +106,7 @@ public sealed class Overlay : IDisposable
         LogCategory log = logger.CreateCategory(LogCategoryName);
 
         Result<nint> context = CreateContext(native);
-        return context.TryGetValue(out nint created) ? new Overlay(native, allocator, owner, log, created) : context.Error;
+        return context.TryGetValue(out nint created) ? new Overlay(native, allocator, owner, log, window, created) : context.Error;
     }
 
     /// <summary>Destroys the overlay's ImGui context. A second call does nothing.</summary>

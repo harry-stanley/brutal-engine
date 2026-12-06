@@ -109,4 +109,49 @@ public sealed class OverlayLifecycleTests
         Assert.Contains("Logging.Logger", e.ObjectName, StringComparison.Ordinal);
         Assert.Empty(fixture.Native.Calls);
     }
+
+    [Fact]
+    public void BeginFrame_AfterDispose_ThrowsObjectDisposed()
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+        int calls = fixture.Native.Calls.Count;
+
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(
+            () => overlay.BeginFrame(new OverlayInput { Events = default, Delta = TimeSpan.Zero }));
+
+        Assert.Contains(nameof(Overlay), e.ObjectName, StringComparison.Ordinal);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+    }
+
+    [Fact]
+    public void BeginFrame_AfterDisposeWithDisposedWindow_ThrowsForTheOverlay()
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+        fixture.Window.Dispose();
+
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(
+            () => overlay.BeginFrame(new OverlayInput { Events = default, Delta = TimeSpan.Zero }));
+
+        Assert.Equal(typeof(Overlay).FullName, e.ObjectName);
+    }
+
+    [Fact]
+    public void BeginFrame_DisposedWindow_ThrowsBeforeAnyImGuiCall()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        int calls = fixture.Native.Calls.Count;
+        fixture.Window.Dispose();
+
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(
+            () => overlay.BeginFrame(new OverlayInput { Events = default, Delta = TimeSpan.Zero }));
+
+        Assert.Contains("FakePlatformWindow", e.ObjectName, StringComparison.Ordinal);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+        Assert.Equal(0, OverlayFixture.ReadContext(overlay, context => context.FrameCount));
+    }
 }

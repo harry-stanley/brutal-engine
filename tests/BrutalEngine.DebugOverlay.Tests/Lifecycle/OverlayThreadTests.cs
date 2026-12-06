@@ -125,4 +125,34 @@ public sealed class OverlayThreadTests
 
         Assert.Equal("Overlay.EnterScope", e.ApiName);
     }
+
+    [Fact]
+    public void BeginFrame_OffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        using Overlay overlay = fixture.Create();
+        int calls = fixture.Native.Calls.Count;
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(
+            () => other.Run(() => overlay.BeginFrame(new OverlayInput { Events = default, Delta = TimeSpan.Zero })));
+
+        Assert.Equal("Overlay.BeginFrame", e.ApiName);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+        Assert.Equal(0, OverlayFixture.ReadContext(overlay, context => context.FrameCount));
+    }
+
+    [Fact]
+    public void BeginFrame_DisposedOffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(
+            () => other.Run(() => overlay.BeginFrame(new OverlayInput { Events = default, Delta = TimeSpan.Zero })));
+
+        Assert.Equal("Overlay.BeginFrame", e.ApiName);
+    }
 }
