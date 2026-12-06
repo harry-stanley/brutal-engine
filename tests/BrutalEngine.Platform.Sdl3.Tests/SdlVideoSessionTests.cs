@@ -294,6 +294,11 @@ public sealed class SdlVideoSessionTests
 
         Assert.Equal(HeadlessMode.NoSurface, second.Headless);
         Assert.Equal(SdlInitFlags.Video, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+
+        // A Dispose that threw is still done: calling it again stops nothing, so the second session keeps its video
+        // reference.
+        first.Dispose();
+        Assert.Equal(SdlInitFlags.Video, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
     }
 
     [Fact]
@@ -305,6 +310,10 @@ public sealed class SdlVideoSessionTests
         // The environment forces 'dummy', so SDL refuses the 'offscreen' hint (logged at start, timestamp 1) and the
         // offscreen request is refused after SDL_Init; the stop's Debug line for the hint SDL has no need to reset throws.
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, "dummy");
+
+        // A hint the session never touches: only SDL_Quit clears it, so its absence afterwards shows SDL fully stopped
+        // even though the driver hint's Debug line threw.
+        Assert.NotEqual(0, Sdl.PInvoke.SetHint(UnrelatedHint, "1"));
         Result<SdlVideoSession> started = default;
         try
         {
@@ -320,6 +329,7 @@ public sealed class SdlVideoSessionTests
         }
 
         Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+        Assert.Null(Sdl.PInvoke.GetHint(UnrelatedHint));
 
         using SdlVideoSession session = SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value;
 
