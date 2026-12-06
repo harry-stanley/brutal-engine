@@ -230,7 +230,8 @@ internal sealed class SdlVideoSession : IDisposable
         log = options.Logger?.CreateCategory("Platform") ?? default;
         if (requestedDriver is not null)
         {
-            // Recorded before the call, which is the safe order.
+            // Recorded before the call: a hint set but not recorded would never be reset, while resetting one SDL refused
+            // only logs.
             steps |= StartSteps.VideoDriverHint;
             SetHint(VideoDriverVariable, requestedDriver, log);
         }
