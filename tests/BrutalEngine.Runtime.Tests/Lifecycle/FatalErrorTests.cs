@@ -269,7 +269,7 @@ public sealed class FatalErrorTests
 
     // Options for a run that isn't headless, so the platform's box rule applies. The runs that start the host give it a
     // fake graphics backend through HostBackends.Graphics, so their graphics steps need no GPU or Vulkan loader.
-    private static EngineOptions Options() => new() { Organization = "BrutalEngine", Application = "Rocket", Headless = HeadlessMode.None, FrameLimit = 1 };
+    private static EngineOptions Options() => new() { Organization = "BrutalEngine", Application = "Rocket", Headless = HeadlessMode.None, FrameLimit = 1, Logging = new LoggingOptions { File = false } };
 
     private static FakeGraphicsBackend FakeBackend() => new(new FakeBackendScript());
 

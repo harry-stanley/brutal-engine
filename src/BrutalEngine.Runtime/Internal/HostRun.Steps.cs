@@ -1,11 +1,10 @@
 using System;
 using System.IO;
 using BrutalEngine.Core;
-using BrutalEngine.Core.Logging;
-using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
+using BrutalEngine.Runtime.Internal.Logging;
 using BrutalEngine.World;
 
 namespace BrutalEngine.Runtime.Internal;
@@ -14,10 +13,6 @@ namespace BrutalEngine.Runtime.Internal;
 // line) ran in GameHost; the graphics steps (HostRun.Graphics.cs) are skipped under HeadlessMode.NoSurface.
 internal sealed partial class HostRun
 {
-    // The memory log sink's capacity: the log tail the crash report and the debug overlay show (section 7).
-    private const int MemoryTailEntries = 1000;
-    private const int MemoryTailBytes = 256 * 1024;
-
     // Runs the start-up steps in order until one fails. GraphicsBackend is skipped when HostBackends.Graphics gives the
     // backend; the three graphics steps are skipped without a surface.
     private HostFailure? Start()
@@ -36,24 +31,39 @@ internal sealed partial class HostRun
     private static HostFailure? Step(HostStep step, Func<Result> run) =>
         run().TryGetError(out EngineError error) ? new HostFailure(step, error) : null;
 
-    // Logging: a logger with the console and memory sinks, at the command line's minimum level (Information without one).
-    // TODO(#372): take the level from LoggingOptions.MinimumLevel, with the command line still over it.
+    // Logging: the logger and its sinks from LoggingOptions, at the command line's minimum level, else the options'. The
+    // log file drops entries until UserData attaches it (section 7).
     private Result StartLogging()
     {
-        _console = new ConsoleLogSink(new ConsoleLogSinkOptions());
-        _logTail = new MemoryLogSink(MemoryTailEntries, MemoryTailBytes);
-        _logger = new Logger(new LoggerOptions { MinimumLevel = _logLevel ?? LogLevel.Information, Sinks = [_console, _logTail] });
+        _logging = new HostLogging(_options.Logging, _logLevel);
+        _logTail = _logging.Tail;
+        _logger = _logging.Logger;
         _log = _logger.CreateCategory(LogCategoryName);
         _undo.Push(StopLogging);
         return Result.Success;
     }
 
-    // Flushes and disposes the logger, then the sink it created that holds OS streams; does nothing before Logging, and
-    // nothing more the second time.
+    // Reports a faulted log file once more, as the run's last line, then flushes and disposes the logger and the sinks the
+    // host created; does nothing before Logging, and nothing more the second time (a disposed logger drops the line).
     private void StopLogging()
     {
-        _logger?.Dispose();
-        _console?.Dispose();
+        if (_logging?.FileFault is { } fault)
+        {
+            _log.Error($"The log file stopped at a fault, so it is missing the run's lines from then on: {fault}");
+        }
+
+        _logging?.Dispose();
+    }
+
+    // Attaches the log file under the directory, which replays the boot lines into it; a file that can't be written is
+    // reported now, once (the run continues without it).
+    private void AttachLogFile(string directory)
+    {
+        _logging!.AttachFile(directory);
+        if (_logging.FileFault is { } fault)
+        {
+            _log.Warning($"The log file can't be written, so the run continues without it: {fault}");
+        }
     }
 
     // Platform: the backend's factory, with the logger for its BRUTAL log bridge and the graphics backend's loader path.
@@ -88,7 +98,8 @@ internal sealed partial class HostRun
     }
 
     // UserData: res:// (read-only) at the content directory, and user:// at the user data directory, created if it is
-    // missing (an override from the options may not exist yet). A user data directory that can't be had degrades the run.
+    // missing (an override from the options may not exist yet), whose logs folder gets the log file. A user data
+    // directory that can't be had degrades the run, and the log file goes to <temp>/<Organization>/<Application>/logs.
     private Result MountFiles()
     {
         IPlatform platform = _platform!;
@@ -114,6 +125,7 @@ internal sealed partial class HostRun
 
         _files.Mount("user", new DirectoryFileSystem(new DirectoryFileSystemOptions { RootDirectory = userData.Value }));
         _userDataDirectory = userData.Value;
+        AttachLogFile(userData.Value);
         return Result.Success;
     }
 
@@ -121,6 +133,7 @@ internal sealed partial class HostRun
     {
         Degrade(new HostFailure(HostStep.UserData, error));
         _log.Warning($"There is no user data directory, so the run continues without user://: {error}");
+        AttachLogFile(Path.Join(Path.GetTempPath(), _options.Organization, _options.Application));
     }
 
     // World: the run's world, on the engine allocator and the platform's clock, and the context over the services. With

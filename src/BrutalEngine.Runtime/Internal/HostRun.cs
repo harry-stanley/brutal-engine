@@ -13,6 +13,7 @@ using BrutalEngine.Graphics.Vulkan;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
 using BrutalEngine.Runtime.Crash;
+using BrutalEngine.Runtime.Internal.Logging;
 using BrutalEngine.World;
 
 namespace BrutalEngine.Runtime.Internal;
@@ -40,7 +41,7 @@ internal sealed partial class HostRun
     private readonly Func<VulkanBackendOptions, Result<(IGraphicsBackend Backend, string? LoaderPath)>> _createVulkanBackend;
     private readonly FatalErrorReporter _fatalErrors;
 
-    // The logger's minimum level from the command line's --log-level; null for the default.
+    // The logger's minimum level from the command line's --log-level; null for LoggingOptions.MinimumLevel.
     private readonly LogLevel? _logLevel;
 
     // How to undo each step that completed, newest on top: shutdown undoes exactly these, in reverse, so a step that
@@ -58,7 +59,7 @@ internal sealed partial class HostRun
     private StartupFacts _facts = StartupFacts.CaptureProcess();
 
     // Set by the steps, in step order; each is non-null once its step completed.
-    private ConsoleLogSink? _console;
+    private HostLogging? _logging;
     private MemoryLogSink? _logTail;
     private Logger? _logger;
     private LogCategory _log;
@@ -102,7 +103,7 @@ internal sealed partial class HostRun
     /// </param>
     /// <param name="logLevel">
     /// The minimum level of the host's logger, from the command line's <c>--log-level</c>; <see langword="null"/> for
-    /// <see cref="LogLevel.Information"/>.
+    /// <see cref="LoggingOptions.MinimumLevel"/>.
     /// </param>
     public HostRun(
         IGame game,
@@ -130,7 +131,7 @@ internal sealed partial class HostRun
     /// </param>
     /// <param name="logLevel">
     /// The minimum level of the host's logger, from the command line's <c>--log-level</c>; <see langword="null"/> for
-    /// <see cref="LogLevel.Information"/>.
+    /// <see cref="LoggingOptions.MinimumLevel"/>.
     /// </param>
     public HostRun(
         IGame game,
@@ -154,6 +155,9 @@ internal sealed partial class HostRun
     /// <see cref="Run"/> returns, also when start-up failed before the run's <see cref="EngineContext"/> existed.
     /// </summary>
     internal MemoryLogSink? LogTail => _logTail;
+
+    /// <summary>The run's logger and the sinks it created: <see langword="null"/> until the Logging step completed.</summary>
+    internal HostLogging? Logging => _logging;
 
     /// <summary>
     /// The tracking wrapper around the engine allocator that the leak check uses: <see langword="null"/> when the leak
