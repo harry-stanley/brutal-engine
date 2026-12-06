@@ -104,7 +104,9 @@ internal sealed partial class VulkanDevice : IBackendDevice
         _samplers = new SamplerFactory(_core, _gate);
         _modules = new ShaderModuleFactory(_core, _gate);
         _setLayouts = new SetLayoutFactory(_core, _gate);
-        _pipelineLayouts = new PipelineLayoutFactory(_core, _setLayouts.Table, _gate);
+        _pipelineLayouts = parts.PipelineLayouts is { } layouts
+            ? new PipelineLayoutFactory(layouts, _core.Naming, _gate, _setLayouts.Table, new ObjectTable<PipelineLayoutFactory.Entry>())
+            : new PipelineLayoutFactory(_core, _setLayouts.Table, _gate);
         _graphicsPipelines = new GraphicsPipelineFactory(cache, _modules.Table, _pipelineLayouts.Table, _core.Portability);
         _computePipelines = new ComputePipelineFactory(cache, _modules.Table, _pipelineLayouts.Table);
     }
@@ -230,7 +232,8 @@ internal sealed partial class VulkanDevice : IBackendDevice
     /// <param name="Adapter">The adapter as enumeration reported it.</param>
     /// <param name="Log">The backend's <c>Graphics.Vulkan</c> category; <c>default</c> for nowhere.</param>
     /// <param name="Commands">The frame recorder's and the canary's native seam, for tests that observe the recorded calls; <see langword="null"/> for the device's own.</param>
-    internal readonly record struct Parts(VulkanInstance Instance, bool OwnsInstance, VulkanDeviceCore Core, VulkanCallGate Gate, GraphicsAdapterInfo Adapter, LogCategory Log, FrameRecorder.INative? Commands = null);
+    /// <param name="PipelineLayouts">The pipeline layout factory's native seam, for tests that observe the pipeline layout calls; <see langword="null"/> for the device's own.</param>
+    internal readonly record struct Parts(VulkanInstance Instance, bool OwnsInstance, VulkanDeviceCore Core, VulkanCallGate Gate, GraphicsAdapterInfo Adapter, LogCategory Log, FrameRecorder.INative? Commands = null, PipelineLayoutFactory.INative? PipelineLayouts = null);
 
     /// <summary>A surface the device holds: its handle and whether the device destroys it.</summary>
     /// <param name="Handle">The surface.</param>

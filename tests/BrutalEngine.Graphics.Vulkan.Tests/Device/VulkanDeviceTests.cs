@@ -10,6 +10,7 @@ using BrutalEngine.Graphics.Vulkan.Instances;
 using BrutalEngine.Graphics.Vulkan.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Resources;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
+using BrutalEngine.Graphics.Vulkan.Tests.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Tests.Shaders;
 using BrutalEngine.Graphics.Vulkan.Tests.Swapchains;
 using Xunit;
@@ -174,6 +175,38 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
 
             Assert.NotEqual(0UL, layout);
             d.Device.Destroy(BackendObjectKind.PipelineLayout, layout);
+        });
+    }
+
+    // The groups' layouts reach vkCreatePipelineLayout in the description's order, seen through the pipeline layout seam
+    // of a device of the row's own: Vulkan can't report a layout's set order, and a pipeline made from a reordered layout
+    // crashes the driver rather than failing validation, so no pipeline is made from the recorded layout.
+    [Fact]
+    public void Layouts_PipelineLayout_PassesGroupsInOrder()
+    {
+        OnEveryAdapter(d =>
+        {
+            RecordingLayouts recording = new();
+            VulkanCallGate gate = new();
+            VulkanDeviceCore core = d.Created(GpuDevices.Create(fixture.Raw.Instance, Adapter(d), gate, null));
+            Result<VulkanDevice> created = VulkanDevice.Create(d.Parts(fixture.Raw.Instance) with { Core = core, Gate = gate, PipelineLayouts = recording }, d.Request, d.Handles.Table);
+            if (created.IsFailure)
+            {
+                core.Dispose();
+            }
+
+            using VulkanDevice device = d.Created(created);
+            ulong set0 = d.Created(device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = _bindingsSet0 }));
+            ulong set1 = d.Created(device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = _bindingsSet1 }));
+
+            ulong layout = d.Created(device.CreatePipelineLayout(new PipelineLayoutDescription { BindGroupLayouts = new[] { d.Handles.GroupLayout(set0), d.Handles.GroupLayout(set1) } }));
+
+            Assert.True(device.TryGetNative(BackendObjectKind.BindGroupLayout, set0, out _, out ulong first), d.Name);
+            Assert.True(device.TryGetNative(BackendObjectKind.BindGroupLayout, set1, out _, out ulong second), d.Name);
+            Assert.Equal([first, second], recording.LastSets.Select(set => (ulong)set.VkHandle));
+            device.Destroy(BackendObjectKind.PipelineLayout, layout);
+            device.Destroy(BackendObjectKind.BindGroupLayout, set1);
+            device.Destroy(BackendObjectKind.BindGroupLayout, set0);
         });
     }
 
