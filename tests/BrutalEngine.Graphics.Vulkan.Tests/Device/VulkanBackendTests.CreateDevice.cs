@@ -267,6 +267,15 @@ public sealed class VulkanBackendTests
         rig.AssertNoWarnings();
     }
 
+    // The public entry point, through the interface the front end holds: the device, a failure unchanged, and misuse.
+    [Fact]
+    public void CreateDevice_ThroughTheInterface_ReturnsTheDeviceOrTheFailure()
+    {
+        using BackendRig rig = new();
+        ThroughTheInterface(rig, rig.Backend);
+        rig.AssertNoWarnings();
+    }
+
     [Fact]
     public void CreateDevice_NullArguments_Throw()
     {
@@ -276,6 +285,26 @@ public sealed class VulkanBackendTests
         Assert.Equal("objects", Assert.Throws<ArgumentNullException>(() => rig.Backend.CreateDevice(rig.Request(), 0, null!, rig.Probes())).ParamName);
         Assert.Equal("probes", Assert.Throws<ArgumentNullException>(() => rig.Backend.CreateDevice(rig.Request(), 0, new BackendObjectTable(), null!)).ParamName);
         Assert.Equal(0, rig.Instances.Destroyed);
+    }
+
+    // Generic over the backend, so every call goes through IGraphicsBackend's members.
+    private static void ThroughTheInterface<TBackend>(BackendRig rig, TBackend backend)
+        where TBackend : IGraphicsBackend
+    {
+        BackendDeviceRequest request = rig.Request();
+        int count = rig.Enumerate(request).Count;
+        int index = rig.Suitable(request).First();
+        using (IBackendDevice device = Created(backend.CreateDevice(request, index, new BackendObjectTable())))
+        {
+            Assert.IsType<VulkanDevice>(device);
+            Assert.Equal(index, device.Adapter.Index);
+        }
+
+        Result<IBackendDevice> missing = backend.CreateDevice(request, count, new BackendObjectTable());
+
+        Assert.Equal((ErrorKind.Unavailable, $"adapter {count} doesn't exist: the instance has {count} adapters"), (missing.Error.Kind, missing.Error.Message));
+        Assert.Equal("request", Assert.Throws<ArgumentNullException>(() => backend.CreateDevice(null!, index, new BackendObjectTable())).ParamName);
+        Assert.Equal("objects", Assert.Throws<ArgumentNullException>(() => backend.CreateDevice(request, index, null!)).ParamName);
     }
 
     private static T Created<T>(Result<T> result)

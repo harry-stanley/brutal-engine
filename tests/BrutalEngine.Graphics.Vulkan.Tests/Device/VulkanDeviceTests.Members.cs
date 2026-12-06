@@ -3,14 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Tests.DeviceCreation;
 using Xunit;
 
 namespace BrutalEngine.Graphics.Vulkan.Tests;
 
-// AC1: the member checklist mirrors IBackendDevice, member by member, with the rows that exercise each on a real device.
-// CreateSurface (a window surface from a WindowSurfaceSource) arrives with the backend's public device creation, and with
-// it the interface declaration; until then the reflection row checks that the device has every other member, with the
-// interface's signature.
+// The member checklist mirrors IBackendDevice, member by member, with the rows that exercise each on a real device: a
+// row of this class by its name, a row of another class as "Class.Method".
 public sealed partial class VulkanDeviceTests
 {
     private static readonly Dictionary<string, string[]> _memberRows = new()
@@ -30,6 +29,7 @@ public sealed partial class VulkanDeviceTests
         ["CreateComputePipeline"] = [nameof(Pipelines_RealDevice_ComputeInItsOwnTable)],
         ["SetDebugName"] = [nameof(Names_RealDevice_EveryKindNamesItsObject)],
         ["Destroy"] = [nameof(Dispose_LiveObjects_DestroysEveryObjectOnce), nameof(Destroy_StaleOrUndefined_DestroysNothing), nameof(BindGroups_DestroyPersistent_FreesItsSet)],
+        ["CreateSurface"] = [$"{nameof(VulkanDeviceSurfaceTests)}.{nameof(VulkanDeviceSurfaceTests.CreateSurface_FromSource_Succeeds)}", $"{nameof(VulkanDeviceSurfaceTests)}.{nameof(VulkanDeviceSurfaceTests.CreateSurface_SelectionSurface_IsReused)}"],
         ["DestroySurface"] = [nameof(Swapchains_DestroySurface_DestroysOwnedSurface)],
         ["CreateSwapchain"] = [nameof(Swapchains_RealDevice_RegisterImagesAndRecreate), nameof(Swapchains_PresentModeNotOffered_FallsBackAndWarns)],
         ["DestroySwapchain"] = [nameof(Swapchains_RealDevice_RegisterImagesAndRecreate)],
@@ -48,8 +48,6 @@ public sealed partial class VulkanDeviceTests
         ["Dispose"] = [nameof(Dispose_LiveObjects_DestroysEveryObjectOnce)],
     };
 
-    private static readonly string[] _withTheInterfaceDeclaration = ["CreateSurface"];
-
     [Fact]
     public void EveryMember_HasTestRow()
     {
@@ -57,11 +55,6 @@ public sealed partial class VulkanDeviceTests
         List<string> problems = [];
         foreach (string member in members)
         {
-            if (_withTheInterfaceDeclaration.Contains(member))
-            {
-                continue;
-            }
-
             if (!_memberRows.TryGetValue(member, out string[]? rows))
             {
                 problems.Add($"{member}: no row in the checklist");
@@ -79,7 +72,7 @@ public sealed partial class VulkanDeviceTests
     public void EveryMember_HasTheInterfaceSignature()
     {
         List<string> missing = [];
-        foreach (MemberInfo member in InterfaceMembers().Where(m => !_withTheInterfaceDeclaration.Contains(m.Name)))
+        foreach (MemberInfo member in InterfaceMembers())
         {
             bool found = member switch
             {
@@ -96,6 +89,9 @@ public sealed partial class VulkanDeviceTests
 
         Assert.True(missing.Count == 0, "VulkanDevice lacks: " + string.Join("; ", missing));
     }
+
+    [Fact]
+    public void VulkanDevice_DeclaresTheInterface() => Assert.True(typeof(IBackendDevice).IsAssignableFrom(typeof(VulkanDevice)));
 
     [Fact]
     public void Timestamps_RealDevice_NoFrameHasResults()
@@ -116,6 +112,10 @@ public sealed partial class VulkanDeviceTests
     private static IEnumerable<MemberInfo> InterfaceMembers() =>
         typeof(IBackendDevice).GetMembers().Concat(typeof(IDisposable).GetMembers()).Where(m => m is PropertyInfo || (m is MethodInfo method && !method.IsSpecialName));
 
-    private static bool IsTestRow(string name) =>
-        typeof(VulkanDeviceTests).GetMethod(name) is { } method && (method.IsDefined(typeof(FactAttribute)) || method.IsDefined(typeof(TheoryAttribute)));
+    private static bool IsTestRow(string row)
+    {
+        int dot = row.IndexOf('.', StringComparison.Ordinal);
+        Type? type = dot < 0 ? typeof(VulkanDeviceTests) : typeof(VulkanDeviceTests).Assembly.GetTypes().SingleOrDefault(t => t.Name == row[..dot] && t.IsPublic);
+        return type?.GetMethod(row[(dot + 1)..]) is { } method && (method.IsDefined(typeof(FactAttribute)) || method.IsDefined(typeof(TheoryAttribute)));
+    }
 }

@@ -27,10 +27,11 @@ namespace BrutalEngine.Graphics.Vulkan;
 /// Immutable, and holds no native object: the loader it chose belongs to the process and stays loaded until the
 /// process exits, so there is nothing to dispose. <see cref="Name"/> and <see cref="LoaderPath"/> may be read from any
 /// thread and allocate nothing; <see cref="EnumerateAdapters"/> creates and destroys its own native objects within the
-/// call.
+/// call, and every native object <see cref="CreateDevice(BackendDeviceRequest, int, BackendObjectTable)"/> makes belongs
+/// to the device it returns.
 /// </para>
 /// </remarks>
-public sealed class VulkanBackend
+public sealed class VulkanBackend : IGraphicsBackend
 {
     /// <summary>The log category the backend writes its loader decision to.</summary>
     internal const string LogCategoryName = "Graphics.Vulkan";
@@ -172,6 +173,42 @@ public sealed class VulkanBackend
     }
 
     /// <summary>
+    /// Creates a backend device on one adapter, as <c>IGraphicsBackend.CreateDevice</c> describes
+    /// (docs/design/graphics-vulkan.md section 3): a new instance with the request's validation and the compatible
+    /// surface's instance extensions, the compatible surface when there is one, then the device on the adapter, with
+    /// the required features plus the optional ones the adapter has.
+    /// </summary>
+    /// <param name="request">
+    /// The device request, as given to <see cref="EnumerateAdapters"/>. Its features, validation, frames in flight,
+    /// timeout, allocator and logger shape the device; its compatible surface's window gets a surface now.
+    /// </param>
+    /// <param name="adapterIndex">The adapter's <see cref="GraphicsAdapterInfo.Index"/> from an enumeration with the same request.</param>
+    /// <param name="objects">The front end's handle table for the device, which the device reads and never writes.</param>
+    /// <returns>
+    /// The device, owned by the caller, which owns its instance and, with a compatible surface, holds that surface for
+    /// the first <c>CreateSurface</c> for the same source. Or a failure, after which everything the call made is
+    /// destroyed: <see cref="ErrorKind.Unavailable"/> when <paramref name="adapterIndex"/> isn't an adapter of the new
+    /// instance; <see cref="ErrorKind.Unsupported"/> when the adapter rules reject it, naming every reason; or the failure
+    /// of instance creation (for example <see cref="ErrorKind.Unavailable"/> when the validation layer isn't installed),
+    /// of the surface source (unchanged), of reading the adapter, or of creating the device and its parts. The adapter is
+    /// read again rather than taken from the enumeration, so one that changed since is judged as it is now.
+    /// </returns>
+    /// <remarks>
+    /// The owner thread, never re-entrantly; with a compatible surface the main thread, where the window creates
+    /// surfaces. Allocates.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> or <paramref name="objects"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The request's logger, or the compatible surface's window, is disposed; anything the call had made is destroyed
+    /// before the exception leaves it.
+    /// </exception>
+    public Result<IBackendDevice> CreateDevice(BackendDeviceRequest request, int adapterIndex, BackendObjectTable objects)
+    {
+        Result<VulkanDevice> created = CreateDevice(request, adapterIndex, objects, new DeviceProbes(new VulkanCallGate()));
+        return created.TryGetValue(out VulkanDevice? device) ? new Result<IBackendDevice>(device) : created.Error;
+    }
+
+    /// <summary>
     /// Creates a device on one adapter through a given gate and test counters (docs/design/graphics-vulkan.md section 3):
     /// a new instance with the request's validation and the compatible surface's instance extensions, the compatible
     /// surface when there is one, the adapter read again and judged by the same rules as an enumeration, then the device
@@ -284,7 +321,7 @@ public sealed class VulkanBackend
         Result<VulkanDevice> device = VulkanDevice.Create(new VulkanDevice.Parts(made.Instance, OwnsInstance: true, deviceCore, probes.Gate, info, plan.Log), request, objects);
         if (device.TryGetValue(out VulkanDevice? created) && present)
         {
-            created.KeepSelectionSurface(made.Surface);
+            created.KeepSelectionSurface(request.CompatibleSurface!, made.Surface);
         }
 
         return device;
