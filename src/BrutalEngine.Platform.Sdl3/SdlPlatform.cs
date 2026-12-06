@@ -23,6 +23,11 @@ namespace BrutalEngine.Platform.Sdl3;
 /// <see cref="Dispose"/> destroys each window the host forgot, with a warning that names its title logged to
 /// <see cref="PlatformOptions.Logger"/> (category <c>Platform</c>).
 /// </para>
+/// <para>
+/// <b>BRUTAL's own log messages:</b> while a platform created with <see cref="PlatformOptions.Logger"/> is live, what
+/// BRUTAL's modules log at <c>Debug</c> and above reaches that logger under categories <c>Brutal.Sdl</c>,
+/// <c>Brutal.Vulkan</c> and so on; BRUTAL's per-call traces stay off (docs/design/platform.md section 10).
+/// </para>
 /// </remarks>
 public sealed class SdlPlatform : IPlatform
 {
@@ -39,6 +44,7 @@ public sealed class SdlPlatform : IPlatform
     private readonly SdlEventPump _pump;
     private readonly Func<Result<IReadOnlyList<DisplayInfo>>> _displaySource;
     private readonly Func<DisplayId, Result<IReadOnlyList<DisplayMode>>> _modeSource;
+    private readonly bool _bridgesBrutalLog;
     private IReadOnlyList<DisplayInfo> _displays;
 
     // 1 once disposed. Written on the main thread; the immutable members read it from any thread.
@@ -56,6 +62,7 @@ public sealed class SdlPlatform : IPlatform
         _clock = options.Clock;
         _baseDirectory = baseDirectory;
         _log = options.Logger?.CreateCategory("Platform") ?? default;
+        _bridgesBrutalLog = options.Logger is not null;
         _paths = new SdlPaths(options);
         _pump = new SdlEventPump(options.EventCapacity, options.TextCapacityBytes, options.Clock, _windows);
         _displays = displays;
@@ -119,8 +126,9 @@ public sealed class SdlPlatform : IPlatform
     /// </returns>
     /// <remarks>
     /// In order: validates the options, checks the macOS main-thread rule, sets the hints, starts SDL video, reads the
-    /// base directory, lists the displays, then allocates the event buffer and the pump. The user data directory is
-    /// resolved later, on first use. Allocates.
+    /// base directory, lists the displays, allocates the event buffer and the pump, then, when
+    /// <see cref="PlatformOptions.Logger"/> is set, forwards BRUTAL's log categories to it. A failed creation forwards
+    /// nothing. The user data directory is resolved later, on first use. Allocates.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
@@ -252,7 +260,9 @@ public sealed class SdlPlatform : IPlatform
 
     /// <summary>
     /// Destroys every window the host didn't dispose, logging a warning naming each one's title, then frees the cursors
-    /// and stops SDL (<c>SDL_Quit</c>), in that order, and marks the platform disposed. Later calls do nothing.
+    /// and stops SDL (<c>SDL_Quit</c>), in that order, and marks the platform disposed. Later calls do nothing. A
+    /// platform created with <see cref="PlatformOptions.Logger"/> also stops forwarding BRUTAL's log messages to it and
+    /// disables BRUTAL's logging; one created without leaves BRUTAL's logging as it is.
     /// </summary>
     /// <remarks>
     /// Main thread only, checked even when already disposed. Another platform can be created once this returns; every
@@ -270,6 +280,11 @@ public sealed class SdlPlatform : IPlatform
         _windows.DestroyForgotten(_log);
         _cursors.Dispose();
         _session.Dispose();
+        if (_bridgesBrutalLog)
+        {
+            BrutalLogBridge.Detach();
+        }
+
         Volatile.Write(ref _disposed, 1);
     }
 
@@ -307,6 +322,10 @@ public sealed class SdlPlatform : IPlatform
             if (platform.IsFailure)
             {
                 session.Dispose();
+            }
+            else if (options.Logger is not null)
+            {
+                BrutalLogBridge.Attach(options.Logger);
             }
 
             return platform;
