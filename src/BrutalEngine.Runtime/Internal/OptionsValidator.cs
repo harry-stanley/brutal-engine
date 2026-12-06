@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using BrutalEngine.Core.Logging;
 
 namespace BrutalEngine.Runtime.Internal;
 
@@ -17,6 +18,8 @@ internal static class OptionsValidator
     private const int MaxNameLength = 64;
     private const int MinFramesInFlight = 1;
     private const int MaxFramesInFlight = 3;
+    private const int MinTailEntries = 1;
+    private const int MinTailBytes = 64;
 
     /// <summary>Throws if an option breaks its rule; returns normally otherwise.</summary>
     /// <param name="options">The options to check.</param>
@@ -27,12 +30,15 @@ internal static class OptionsValidator
     /// <see langword="null"/>; <see cref="EngineOptions.UserDataDirectory"/>, <see cref="EngineOptions.ContentDirectory"/>
     /// or <see cref="GraphicsSettings.VulkanLoaderPath"/> is set and isn't fully qualified
     /// (<see cref="Path.IsPathFullyQualified(string)"/>); or <see cref="EngineOptions.Window"/>,
-    /// <see cref="EngineOptions.Graphics"/>, <see cref="EngineOptions.Loop"/>, <see cref="EngineOptions.World"/> or
-    /// <see cref="EngineOptions.Backends"/> is <see langword="null"/>. The message names the property.
+    /// <see cref="EngineOptions.Graphics"/>, <see cref="EngineOptions.Loop"/>, <see cref="EngineOptions.World"/>,
+    /// <see cref="EngineOptions.Backends"/>, <see cref="EngineOptions.Logging"/>, <see cref="LoggingOptions.AdditionalSinks"/>
+    /// or one of its entries is <see langword="null"/>. The message names the property.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="EngineOptions.FrameLimit"/> is set and below 1; <see cref="GraphicsSettings.FramesInFlight"/> is
-    /// outside 1 to 3; or <see cref="EngineOptions.Loop"/> breaks a rule of the <see cref="FixedStepClock"/>
+    /// outside 1 to 3; <see cref="LoggingOptions.MinimumLevel"/> isn't a defined <see cref="LogLevel"/>,
+    /// <see cref="LoggingOptions.MemoryTailEntries"/> is below 1 or <see cref="LoggingOptions.MemoryTailBytes"/> below 64;
+    /// or <see cref="EngineOptions.Loop"/> breaks a rule of the <see cref="FixedStepClock"/>
     /// constructor, checked at a timestamp frequency of <see cref="TimeSpan.TicksPerSecond"/> (the clock's exception,
     /// whose message names the <see cref="FrameLoopOptions"/> property).
     /// </exception>
@@ -66,6 +72,7 @@ internal static class OptionsValidator
         _ = new FixedStepClock(NotNull(options.Loop, "EngineOptions.Loop", parameter), TimeSpan.TicksPerSecond, 0);
         _ = NotNull(options.World, "EngineOptions.World", parameter);
         _ = NotNull(options.Backends, "EngineOptions.Backends", parameter);
+        ValidateLogging(NotNull(options.Logging, "EngineOptions.Logging", parameter), parameter);
     }
 
     private static void ValidateName(string? name, string property, string parameter)
@@ -98,6 +105,34 @@ internal static class OptionsValidator
             if (arguments[i] is null)
             {
                 throw new ArgumentException($"EngineOptions.CommandLine[{i}] must not be null.", parameter);
+            }
+        }
+    }
+
+    // The memory tail's floors are MemoryLogSink's, so the host's sinks can always be created.
+    private static void ValidateLogging(LoggingOptions logging, string parameter)
+    {
+        if (!Enum.IsDefined(logging.MinimumLevel))
+        {
+            throw new ArgumentOutOfRangeException(parameter, logging.MinimumLevel, "EngineOptions.Logging.MinimumLevel must be a defined LogLevel.");
+        }
+
+        if (logging.MemoryTailEntries < MinTailEntries)
+        {
+            throw new ArgumentOutOfRangeException(parameter, logging.MemoryTailEntries, "EngineOptions.Logging.MemoryTailEntries must be at least 1.");
+        }
+
+        if (logging.MemoryTailBytes < MinTailBytes)
+        {
+            throw new ArgumentOutOfRangeException(parameter, logging.MemoryTailBytes, "EngineOptions.Logging.MemoryTailBytes must be at least 64.");
+        }
+
+        IReadOnlyList<ILogSink> sinks = NotNull(logging.AdditionalSinks, "EngineOptions.Logging.AdditionalSinks", parameter);
+        for (int i = 0; i < sinks.Count; i++)
+        {
+            if (sinks[i] is null)
+            {
+                throw new ArgumentException($"EngineOptions.Logging.AdditionalSinks[{i}] must not be null.", parameter);
             }
         }
     }

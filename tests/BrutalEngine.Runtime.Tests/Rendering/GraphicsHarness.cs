@@ -48,6 +48,7 @@ internal sealed class GraphicsHarness : IDisposable
             Headless = HeadlessMode.None,
             FrameLimit = 1,
             LeakCheck = true,
+            Logging = new LoggingOptions { File = false }, // the fake platform deletes its folder at dispose, while a log file is open
             Graphics = new GraphicsSettings { Validation = true },
             Backends = new HostBackends { CreatePlatform = CreatePlatform, Graphics = new JournalBackend(this) },
         };
