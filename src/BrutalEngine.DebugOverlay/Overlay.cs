@@ -40,13 +40,16 @@ public sealed partial class Overlay : IDisposable
     private readonly TextInputControl _textInput;
     private nint _context;
 
-    private Overlay(IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log, IWindow window, nint context)
+    private Overlay(OverlayOptions options, IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log, nint context)
     {
         _native = native;
         _owner = owner;
-        _window = window;
-        _textInput = new TextInputControl(window, log);
+        _window = options.Window;
+        _textInput = new TextInputControl(options.Window, log);
         _context = context;
+        _visible = options.StartVisible;
+        _requestedVisible = options.StartVisible;
+        ToggleKey = options.ToggleKey;
         Allocator = allocator;
         Log = log;
     }
@@ -108,7 +111,7 @@ public sealed partial class Overlay : IDisposable
         LogCategory log = logger.CreateCategory(LogCategoryName);
 
         Result<nint> context = CreateContext(native);
-        return context.TryGetValue(out nint created) ? new Overlay(native, allocator, owner, log, window, created) : context.Error;
+        return context.TryGetValue(out nint created) ? new Overlay(options, native, allocator, owner, log, created) : context.Error;
     }
 
     /// <summary>

@@ -17,11 +17,14 @@ public sealed partial class Overlay
     private bool _frameOpen;
     private OverlayCapture _capture;
 
+    // The focus the overlay last told ImGui: a new context assumes the app is focused.
+    private bool _focus = true;
+
     /// <summary>Gets which of the last <see cref="BeginFrame(in OverlayInput)"/> batch's input ImGui wants for itself.</summary>
     /// <value>
     /// ImGui's three capture flags read after the frame's <c>NewFrame</c>, valid until the next
-    /// <see cref="BeginFrame(in OverlayInput)"/>; <see cref="OverlayCapture.None"/> before the first one and after a
-    /// frame for a minimised window.
+    /// <see cref="BeginFrame(in OverlayInput)"/>; <see cref="OverlayCapture.None"/> before the first one, after a
+    /// frame for a minimised window and while the overlay is hidden.
     /// </value>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
     /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
@@ -50,6 +53,22 @@ public sealed partial class Overlay
     /// <c>Layout</c> since), it is ended and discarded first, so ImGui's frame calls stay balanced.
     /// </para>
     /// <para>
+    /// <b>Visibility.</b> The frame starts from the last <see cref="SetVisible(bool)"/>'s value, or else the visibility the
+    /// previous frame left. Each <see cref="PlatformEventKind.KeyDown"/> of <see cref="ToggleKey"/> on the overlay's window
+    /// that isn't a repeat toggles it at its place in the batch: only the events while it is shown are fed. Events of the
+    /// toggle key are never fed. Becoming visible first drops ImGui's held keys, mouse buttons, mouse position (leaving
+    /// ImGui's "no mouse" position) and queued events, then sends the window's focus (<see cref="WindowState.InputFocus"/>),
+    /// before the rest of the batch. A frame that ends
+    /// hidden starts no ImGui frame and leaves <see cref="Capture"/> <see cref="OverlayCapture.None"/>; one that is hidden
+    /// throughout, with no toggle key press, makes no ImGui or native call at all.
+    /// </para>
+    /// <para>
+    /// <b>Focus.</b> The overlay keeps the focus it last told ImGui. While shown, when the window's
+    /// <see cref="WindowState.InputFocus"/> differs from it, the overlay sends the window's focus before the batch, and on
+    /// gaining focus first drops ImGui's held keys and mouse buttons: so a release in a batch the host didn't pass (focus
+    /// lost and regained meanwhile) never leaves a key held.
+    /// </para>
+    /// <para>
     /// <b>Events</b> are fed in batch order; events for another window are skipped, events with the default window id are
     /// fed. Mouse motion becomes a position in content units (window coordinates × <see cref="IWindow.PixelDensity"/> /
     /// <see cref="IWindow.DisplayScale"/>); a button press or release sends its position, then the button by ImGui's
@@ -69,8 +88,8 @@ public sealed partial class Overlay
     /// </para>
     /// <para>
     /// <b>Capture and text input.</b> After <c>NewFrame</c>, <see cref="Capture"/> takes ImGui's
-    /// <c>WantCaptureKeyboard</c>, <c>WantCaptureMouse</c> and <c>WantTextInput</c>; a minimised frame sets it to
-    /// <see cref="OverlayCapture.None"/>. Then: when <see cref="OverlayCapture.TextInput"/> is set and
+    /// <c>WantCaptureKeyboard</c>, <c>WantCaptureMouse</c> and <c>WantTextInput</c>; a minimised or hidden frame sets it
+    /// to <see cref="OverlayCapture.None"/>. Then: when <see cref="OverlayCapture.TextInput"/> is set and
     /// <see cref="IWindow.IsTextInputActive"/> is <see langword="false"/>, the overlay calls
     /// <see cref="IWindow.StartTextInput"/> and remembers that it did; when it is clear, the overlay calls
     /// <see cref="IWindow.StopTextInput"/> only if it started text input, so text input the game started is never stopped.
@@ -86,17 +105,27 @@ public sealed partial class Overlay
         WindowSize pixels = _window.PixelSize;
         float density = _window.PixelDensity;
         float scale = _window.DisplayScale;
+        bool focused = (_window.State & WindowState.InputFocus) != 0;
 
-        _capture = FeedAndStartFrame(input, window, pixels, density, scale);
+        _capture = FeedAndStartFrame(input, window, pixels, density, scale, focused);
         _textInput.Update(_capture.TextInput);
     }
 
     /// <summary>
-    /// Under the ImGui lock: ends a frame left open, feeds the batch and, unless the window is minimised, starts a frame.
+    /// Unless hidden throughout: under the ImGui lock, ends a frame left open, applies the visibility changes, feeds the
+    /// batch's events while shown and, when shown and not minimised, starts a frame.
     /// </summary>
-    /// <returns>ImGui's capture flags after <c>NewFrame</c>; <see cref="OverlayCapture.None"/> when minimised.</returns>
-    private OverlayCapture FeedAndStartFrame(in OverlayInput input, WindowId window, WindowSize pixels, float density, float scale)
+    /// <returns>ImGui's capture flags after <c>NewFrame</c>; <see cref="OverlayCapture.None"/> when hidden or minimised.</returns>
+    private OverlayCapture FeedAndStartFrame(in OverlayInput input, WindowId window, WindowSize pixels, float density, float scale, bool focused)
     {
+        ReadOnlySpan<PlatformEvent> events = input.Events.Events;
+        bool visible = _requestedVisible;
+        int toggle = NextToggle(events, 0, window);
+        if (!_visible && !visible && toggle == events.Length)
+        {
+            return OverlayCapture.None;
+        }
+
         using ImGuiScope scope = new(_native, _context);
         if (_frameOpen)
         {
@@ -105,8 +134,37 @@ public sealed partial class Overlay
         }
 
         ImGuiIOPtr io = ImGui.GetIO();
-        InputFeeder.Feed(io, input.Events, window, density, scale);
-        if (pixels.Width == 0 || pixels.Height == 0)
+        if (visible && !_visible)
+        {
+            Show(io, focused);
+        }
+        else if (visible)
+        {
+            ResyncFocus(io, focused);
+        }
+
+        for (int start = 0; ; start = toggle + 1, toggle = NextToggle(events, start, window))
+        {
+            if (visible)
+            {
+                InputFeeder.Feed(io, input.Events, events[start..toggle], new FeedTarget(window, density, scale, ToggleKey));
+            }
+
+            if (toggle == events.Length)
+            {
+                break;
+            }
+
+            visible = !visible;
+            if (visible)
+            {
+                Show(io, focused);
+            }
+        }
+
+        _visible = visible;
+        _requestedVisible = visible;
+        if (!visible || pixels.Width == 0 || pixels.Height == 0)
         {
             return OverlayCapture.None;
         }
@@ -117,5 +175,26 @@ public sealed partial class Overlay
         ImGui.NewFrame();
         _frameOpen = true;
         return new OverlayCapture(io.WantCaptureKeyboard, io.WantCaptureMouse, io.WantTextInput);
+    }
+
+    /// <summary>
+    /// Inside the scope, while shown: when the window's focus differs from what ImGui was last told, sends it, after
+    /// dropping ImGui's held keys and mouse buttons when it is a gain.
+    /// </summary>
+    private void ResyncFocus(ImGuiIOPtr io, bool focused)
+    {
+        if (focused == _focus)
+        {
+            return;
+        }
+
+        if (focused)
+        {
+            io.ClearInputKeys();
+            io.ClearInputMouse();
+        }
+
+        io.AddFocusEvent(focused);
+        _focus = focused;
     }
 }

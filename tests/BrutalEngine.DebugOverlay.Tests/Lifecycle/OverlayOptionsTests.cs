@@ -1,4 +1,5 @@
 using System;
+using BrutalEngine.Platform;
 using Xunit;
 
 namespace BrutalEngine.DebugOverlay.Tests.Lifecycle;
@@ -6,6 +7,19 @@ namespace BrutalEngine.DebugOverlay.Tests.Lifecycle;
 public sealed class OverlayOptionsTests
 {
     public static TheoryData<string> Members => ["Device", "Platform", "Window", "Logger"];
+
+    [Fact]
+    public void Defaults_HiddenWithGraveToggle()
+    {
+        using var fixture = new OverlayFixture();
+        var options = new OverlayOptions { Device = fixture.Device, Platform = fixture.Platform, Window = fixture.Window, Logger = fixture.Logger };
+
+        Assert.Equal(Scancode.Grave, options.ToggleKey);
+        Assert.False(options.StartVisible);
+        using Overlay overlay = fixture.Create(options);
+        Assert.False(overlay.IsVisible);
+        Assert.Equal(Scancode.Grave, overlay.ToggleKey);
+    }
 
     [Fact]
     public void Create_NullOptions_ThrowsArgumentNull()
