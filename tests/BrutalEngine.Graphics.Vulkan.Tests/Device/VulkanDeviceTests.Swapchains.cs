@@ -9,7 +9,6 @@ using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan.Instances;
 using BrutalEngine.Graphics.Vulkan.Resources;
-using BrutalEngine.Graphics.Vulkan.Swapchains;
 using BrutalEngine.Graphics.Vulkan.Tests.Adapters;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
 using BrutalEngine.Graphics.Vulkan.Tests.Recording;
@@ -195,19 +194,80 @@ public sealed partial class VulkanDeviceTests
         });
     }
 
-    // DestroySurface forgets an unowned surface without destroying it: the collection's surface still answers a query.
+    // DestroySurface forgets an unowned surface without destroying it: the row's own destroy of it afterwards is valid,
+    // where a surface the device had destroyed would be a second destroy, which the layer reports and refuses before the
+    // driver sees it. A second window's surface, so the collection's stays alive whatever the device does.
     [Fact]
-    public void Swapchains_DestroySurface_KeepsUnownedSurface()
+    public unsafe void Swapchains_DestroySurface_KeepsUnownedSurface()
     {
         OnEveryAdapter(d =>
         {
-            ulong surface = d.Device.AdoptSurface(fixture.Raw.Surface, owned: false);
+            using SdlTestWindow window = new();
+            VulkanInstance instance = fixture.Raw.Instance;
+            Result<nint> made;
+            using (Lock.Scope scope = GlobalCommands.Gate.EnterScope())
+            {
+                made = window.CreateVulkanSurface(instance.Handle.VkHandle);
+            }
+
+            VkSurfaceKHR handle = new(d.Created(made));
+            ulong surface = d.Device.AdoptSurface(handle, owned: false);
 
             d.Device.DestroySurface(surface);
 
-            Result<SurfaceFacts> facts = SurfaceQueries.Read(d.Core, fixture.Raw.Surface, d.Gate);
-            Assert.True(facts.IsSuccess, $"{d.Name}: {facts}");
+            long errors = instance.ValidationErrors;
+            int start = fixture.Sink.Entries.Count;
+
+            // Sound: the instance is alive and the surface the row's own, which the device was told it doesn't own.
+            instance.Brutal.PInvoke.vkDestroySurfaceKHR.Invoke(instance.Handle, handle, null);
+            Assert.True(instance.ValidationErrors == errors, $"{d.Name}: the device destroyed a surface it doesn't own");
+            Assert.DoesNotContain(fixture.Sink.Entries.Skip(start), e => e.Message.Contains("VkSurfaceKHR", StringComparison.Ordinal));
         });
+    }
+
+    // A frame waits on its own slot's acquire semaphore. After a whole frame in slot 0, slot 0's next frame is opened and
+    // acquires (so slot 0's semaphore has a signal pending), then slot 1's frame acquires and executes: waiting on slot 0's
+    // semaphore instead of its own leaves the image it transitions without its acquire wait, which the layer reports at
+    // the submit, so the count is read right after Execute, before any present or wait. A semaphore with no signal pending
+    // would instead block lavapipe inside vkQueueSubmit2, hence the open slot 0; and once the count has risen, slot 0's
+    // frame isn't executed, since its semaphore's signal is then spent. A short GpuTimeout bounds the waits; a window and
+    // an owned surface of the row's own keep the collection's surface out of it.
+    [Fact]
+    public unsafe void Swapchains_FrameInSlotOne_WaitsOnItsOwnAcquireSemaphore()
+    {
+        VulkanInstance instance = fixture.Raw.Instance;
+        (long Errors, long Warnings) counts = Counts(instance);
+        List<string> problems = [];
+        foreach (GpuDevices.Adapter adapter in fixture.Raw.Presenting())
+        {
+            using TestDevice d = new(instance, adapter, framesInFlight: 2, timeout: TimeSpan.FromSeconds(1));
+            using SdlTestWindow window = new();
+            Result<nint> made;
+            using (Lock.Scope scope = GlobalCommands.Gate.EnterScope())
+            {
+                made = window.CreateVulkanSurface(instance.Handle.VkHandle);
+            }
+
+            ulong surface = d.Device.AdoptSurface(new VkSurfaceKHR(d.Created(made)), owned: true);
+            ulong swapchain = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), _mailbox, 0))).Id;
+            Assert.True(OpenFrame(d, swapchain, 0, out int first) && ExecuteClear(d, swapchain, 0, first) && Presented(d, swapchain, first), d.Name);
+            Assert.True(OpenFrame(d, swapchain, 0, out int second), d.Name);
+            Assert.True(OpenFrame(d, swapchain, 1, out int third), d.Name);
+            long errors = instance.ValidationErrors;
+
+            bool executed = ExecuteClear(d, swapchain, 1, third);
+
+            long after = instance.ValidationErrors;
+            problems.AddRange(after == errors ? [] : [$"{d.Name}: slot 1's frame didn't wait on its own acquire semaphore ({after - errors} errors)"]);
+            problems.AddRange(executed && Presented(d, swapchain, third) ? [] : [$"{d.Name}: slot 1's frame failed"]);
+            problems.AddRange(after != errors || (ExecuteClear(d, swapchain, 0, second) && Presented(d, swapchain, second)) ? [] : [$"{d.Name}: slot 0's frame failed"]);
+            problems.AddRange(d.Device.WaitIdle().IsSuccess ? [] : [$"{d.Name}: the frames didn't complete"]);
+            d.Device.DestroySwapchain(swapchain);
+            d.Device.DestroySurface(surface);
+        }
+
+        Assert.True(problems.Count == 0, string.Join("; ", problems));
+        Assert.Equal(counts, Counts(instance));
     }
 
     // After a timed-out loss DestroySurface forgets an owned surface but keeps it, so the row's own destroy of it is
@@ -327,6 +387,36 @@ public sealed partial class VulkanDeviceTests
             d.Device.DestroySurface(surface);
         });
     }
+
+    // Waits for a slot, opens it and acquires an image with it; false, with the index -1, when any step failed.
+    private static bool OpenFrame(TestDevice d, ulong swapchain, int slot, out int image)
+    {
+        image = -1;
+        if (d.Device.WaitForFrame(slot).IsFailure || d.Device.BeginFrame(slot).IsFailure)
+        {
+            return false;
+        }
+
+        BackendAcquire acquired = d.Device.AcquireImage(swapchain, slot);
+        image = acquired.Status is SwapchainStatus.Success or SwapchainStatus.Suboptimal ? acquired.ImageIndex : -1;
+        return image >= 0;
+    }
+
+    // Executes a slot's frame that clears its acquired image and moves it to Present; whether Execute succeeded.
+    private static bool ExecuteClear(TestDevice d, ulong swapchain, int slot, int image)
+    {
+        d.Device.GetSwapchainImage(swapchain, image, out ulong texture, out _);
+        ResourceTransition toClear = new() { Resource = texture, IsTexture = true, Before = ResourceState.Undefined, After = ResourceState.ColorTarget, MipLevelCount = 1, ArrayLayerCount = 1 };
+        ResourceTransition toPresent = toClear with { Before = ResourceState.ColorTarget, After = ResourceState.Present };
+        using PlanBuilder plan = new();
+        plan.Add(CommandKind.Barrier, new BarrierCommand { Count = 1 }, (ReadOnlySpan<ResourceTransition>)[toClear])
+            .Add(CommandKind.ClearSwapchainImage, new ClearSwapchainImageCommand { AcquiredIndex = 0 })
+            .Add(CommandKind.Barrier, new BarrierCommand { Count = 1 }, (ReadOnlySpan<ResourceTransition>)[toPresent]);
+        return d.Device.Execute(GraphicsInternals.NewFramePlan(slot, slot, plan.Commands, [new SwapchainImageUse(swapchain, image)])).IsSuccess;
+    }
+
+    private static bool Presented(TestDevice d, ulong swapchain, int image) =>
+        d.Device.Present(swapchain, image).Status is SwapchainStatus.Success or SwapchainStatus.Suboptimal;
 
     private static (ulong[] Textures, ulong[] Views) Images(TestDevice d, in BackendSwapchain swapchain)
     {
