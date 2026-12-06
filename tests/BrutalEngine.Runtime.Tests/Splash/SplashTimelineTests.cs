@@ -280,6 +280,36 @@ public sealed class SplashTimelineTests
         Assert.Equal(credited, timeline.Credited);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Complete_BySkipBelowDuration_Stays(bool headless, bool isBrutalLogo)
+    {
+        // Completed by Skip() while the credit is below the duration: a game logo after one present, a 5 s BRUTAL logo
+        // just after its floor. Later presents, chained or after a gap, must neither reopen it nor add credit.
+        SplashTimeline timeline = Create(headless, TimeSpan.FromSeconds(isBrutalLogo ? 5 : 2), isBrutalLogo);
+        int presents = isBrutalLogo ? (headless ? SplashTimeline.HeadlessFrames : 2) : 1;
+        for (int frame = 0; frame < presents; frame++)
+        {
+            timeline.Presented(Start + (frame * 2_000L), previousFramePresentedThisLogo: frame > 0);
+        }
+
+        timeline.Skip();
+        Assert.True(timeline.IsComplete);
+        long credited = timeline.Credited;
+        Assert.Equal(isBrutalLogo ? (headless ? SplashTimeline.HeadlessFrames : 2_000) : (headless ? 1 : 0), credited);
+
+        timeline.Presented(Start + 300_000, previousFramePresentedThisLogo: true);
+        timeline.Presented(Start + 300_017, previousFramePresentedThisLogo: true);
+        timeline.Presented(Start + 400_000, previousFramePresentedThisLogo: false);
+        timeline.Presented(Start + 400_017, previousFramePresentedThisLogo: true);
+
+        Assert.True(timeline.IsComplete);
+        Assert.Equal(credited, timeline.Credited);
+    }
+
     [Fact]
     public void Complete_StillChecksTimestampOrder()
     {
