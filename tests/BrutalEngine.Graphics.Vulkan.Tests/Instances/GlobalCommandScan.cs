@@ -245,6 +245,7 @@ internal static partial class GlobalCommandScan
     {
         while (--i >= 0 && s[i] is ' ' or '\t')
         {
+            // Empty on purpose: the condition does the work, stepping i back over the spaces and tabs.
         }
 
         return i < 0 || s[i] == '\n';

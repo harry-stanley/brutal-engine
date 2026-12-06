@@ -148,9 +148,9 @@ public readonly record struct BindGroupEntry
     {
         string resource = Kind switch
         {
-            BindGroupEntryKind.Buffer => "Buffer = " + _buffer.ToString(),
-            BindGroupEntryKind.Texture => "View = " + _view.ToString(),
-            _ => "Sampler = " + _sampler.ToString(),
+            BindGroupEntryKind.Buffer => "Buffer = " + _buffer,
+            BindGroupEntryKind.Texture => "View = " + _view,
+            _ => "Sampler = " + _sampler,
         };
         return string.Create(CultureInfo.InvariantCulture, $"BindGroupEntry {{ Kind = {Kind}, Binding = {Binding}, ArrayElement = {ArrayElement}, {resource} }}");
     }
