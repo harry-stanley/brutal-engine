@@ -144,6 +144,7 @@ Changes for the milestone after the next release go in the *Next* section below 
 - `BrutalEngine.Graphics`: `RenderPassEncoder` records `SetPipeline`, `SetBindGroup`, `SetVertexBuffer`, `SetIndexBuffer`, `SetViewport`, `SetScissor`, `Draw` and `DrawIndexed`. A draw needs a pipeline, an indexed draw an index buffer, and `SetBindGroup` a pipeline set before it in the pass.
 - `BrutalEngine.Graphics`: compute passes and debug groups. `CommandList.BeginComputePass` returns a `ComputePassEncoder` (`SetPipeline`, `SetBindGroup`, `Dispatch`, `End`). `PushDebugGroup` and `PopDebugGroup` on the command list and on `RenderPassEncoder` need a label and balance within a pass and within the frame.
 - `BrutalEngine.Graphics`: push constants and the remaining pass encoding rules. `PushConstants` on both encoders must lie inside the pipeline layout's range. A render pipeline must target exactly the pass's attachments, a bind group must match the layout's group at its index and can't sample an attachment, a pipeline with another layout forgets every bound group, and a draw or dispatch needs every group its layout declares and (draws) every vertex buffer its pipeline declares.
+- `BrutalEngine.Graphics`: per-pass GPU timings. With `GraphicsFeatures.TimestampQueries` enabled, each labelled pass gets two timestamp queries, and `GraphicsDevice.TryGetPassTimings` reads a completed frame's `PassTiming`s without waiting.
 
 ### Breaking
 

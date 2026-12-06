@@ -804,6 +804,7 @@ BrutalEngine.Graphics.GraphicsDevice.RegisterOwner(BrutalEngine.Graphics.IGpuRes
 BrutalEngine.Graphics.GraphicsDevice.Statistics.get -> BrutalEngine.Graphics.GraphicsStatistics
 BrutalEngine.Graphics.GraphicsDevice.SubmitFrame(BrutalEngine.Graphics.CommandList commands) -> BrutalEngine.Graphics.FrameStatus
 BrutalEngine.Graphics.GraphicsDevice.ThrowIfLeaks() -> void
+BrutalEngine.Graphics.GraphicsDevice.TryGetPassTimings(long frameNumber, System.Span<BrutalEngine.Graphics.PassTiming> destination, out int written) -> bool
 BrutalEngine.Graphics.GraphicsDevice.TryReadBuffer(BrutalEngine.Graphics.BufferHandle buffer, long offset, System.Span<byte> destination) -> bool
 BrutalEngine.Graphics.GraphicsDevice.WaitIdle() -> BrutalEngine.Core.Result
 BrutalEngine.Graphics.GraphicsDevice.WriteBuffer(BrutalEngine.Graphics.BufferHandle buffer, long offset, System.ReadOnlySpan<byte> data) -> BrutalEngine.Core.Result
@@ -922,6 +923,17 @@ BrutalEngine.Graphics.MemoryIntent
 BrutalEngine.Graphics.MemoryIntent.GpuOnly = 0 -> BrutalEngine.Graphics.MemoryIntent
 BrutalEngine.Graphics.MemoryIntent.Readback = 2 -> BrutalEngine.Graphics.MemoryIntent
 BrutalEngine.Graphics.MemoryIntent.Upload = 1 -> BrutalEngine.Graphics.MemoryIntent
+BrutalEngine.Graphics.PassTiming
+BrutalEngine.Graphics.PassTiming.Deconstruct(out int PassIndex, out BrutalEngine.Graphics.DebugLabel Label, out double Milliseconds) -> void
+BrutalEngine.Graphics.PassTiming.Equals(BrutalEngine.Graphics.PassTiming other) -> bool
+BrutalEngine.Graphics.PassTiming.Label.get -> BrutalEngine.Graphics.DebugLabel
+BrutalEngine.Graphics.PassTiming.Label.init -> void
+BrutalEngine.Graphics.PassTiming.Milliseconds.get -> double
+BrutalEngine.Graphics.PassTiming.Milliseconds.init -> void
+BrutalEngine.Graphics.PassTiming.PassIndex.get -> int
+BrutalEngine.Graphics.PassTiming.PassIndex.init -> void
+BrutalEngine.Graphics.PassTiming.PassTiming() -> void
+BrutalEngine.Graphics.PassTiming.PassTiming(int PassIndex, BrutalEngine.Graphics.DebugLabel Label, double Milliseconds) -> void
 BrutalEngine.Graphics.PipelineLayoutDescription
 BrutalEngine.Graphics.PipelineLayoutDescription.BindGroupLayouts.get -> System.ReadOnlyMemory<BrutalEngine.Graphics.BindGroupLayoutHandle>
 BrutalEngine.Graphics.PipelineLayoutDescription.BindGroupLayouts.init -> void
@@ -1399,6 +1411,8 @@ override BrutalEngine.Graphics.GraphicsPipelineHandle.GetHashCode() -> int
 override BrutalEngine.Graphics.GraphicsPipelineHandle.ToString() -> string!
 override BrutalEngine.Graphics.GraphicsStatistics.GetHashCode() -> int
 override BrutalEngine.Graphics.GraphicsStatistics.ToString() -> string!
+override BrutalEngine.Graphics.PassTiming.GetHashCode() -> int
+override BrutalEngine.Graphics.PassTiming.ToString() -> string!
 override BrutalEngine.Graphics.PipelineLayoutDescription.GetHashCode() -> int
 override BrutalEngine.Graphics.PipelineLayoutHandle.Equals(object? obj) -> bool
 override BrutalEngine.Graphics.PipelineLayoutHandle.GetHashCode() -> int
@@ -1541,6 +1555,8 @@ static BrutalEngine.Graphics.GraphicsPipelineHandle.operator !=(BrutalEngine.Gra
 static BrutalEngine.Graphics.GraphicsPipelineHandle.operator ==(BrutalEngine.Graphics.GraphicsPipelineHandle left, BrutalEngine.Graphics.GraphicsPipelineHandle right) -> bool
 static BrutalEngine.Graphics.GraphicsStatistics.operator !=(BrutalEngine.Graphics.GraphicsStatistics left, BrutalEngine.Graphics.GraphicsStatistics right) -> bool
 static BrutalEngine.Graphics.GraphicsStatistics.operator ==(BrutalEngine.Graphics.GraphicsStatistics left, BrutalEngine.Graphics.GraphicsStatistics right) -> bool
+static BrutalEngine.Graphics.PassTiming.operator !=(BrutalEngine.Graphics.PassTiming left, BrutalEngine.Graphics.PassTiming right) -> bool
+static BrutalEngine.Graphics.PassTiming.operator ==(BrutalEngine.Graphics.PassTiming left, BrutalEngine.Graphics.PassTiming right) -> bool
 static BrutalEngine.Graphics.PipelineLayoutDescription.operator !=(BrutalEngine.Graphics.PipelineLayoutDescription left, BrutalEngine.Graphics.PipelineLayoutDescription right) -> bool
 static BrutalEngine.Graphics.PipelineLayoutDescription.operator ==(BrutalEngine.Graphics.PipelineLayoutDescription left, BrutalEngine.Graphics.PipelineLayoutDescription right) -> bool
 static BrutalEngine.Graphics.PipelineLayoutHandle.operator !=(BrutalEngine.Graphics.PipelineLayoutHandle left, BrutalEngine.Graphics.PipelineLayoutHandle right) -> bool
@@ -1625,6 +1641,7 @@ static BrutalEngine.Graphics.Viewport.operator ==(BrutalEngine.Graphics.Viewport
 ~override BrutalEngine.Graphics.DrawIndexedArguments.Equals(object obj) -> bool
 ~override BrutalEngine.Graphics.GraphicsLimits.Equals(object obj) -> bool
 ~override BrutalEngine.Graphics.GraphicsStatistics.Equals(object obj) -> bool
+~override BrutalEngine.Graphics.PassTiming.Equals(object obj) -> bool
 ~override BrutalEngine.Graphics.PipelineLayoutDescription.Equals(object obj) -> bool
 ~override BrutalEngine.Graphics.PipelineLayoutDescription.ToString() -> string
 ~override BrutalEngine.Graphics.PushConstantRange.Equals(object obj) -> bool

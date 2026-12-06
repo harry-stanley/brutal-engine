@@ -4,7 +4,7 @@ using Xunit;
 
 namespace BrutalEngine.Graphics.Tests.Passes;
 
-/// <summary>The pass description value types: their documented defaults and their culture-proof text forms.</summary>
+/// <summary>The pass description and timing value types: their documented defaults and their culture-proof text forms.</summary>
 public sealed class PassDescriptionTests
 {
     private static readonly TextureViewHandle _view = new(new Handle(3, 2));
@@ -39,9 +39,11 @@ public sealed class PassDescriptionTests
     {
         string depth = CultureProbe.Format(() => new DepthAttachment(_view, LoadOp.Clear, (StoreOp)(-3), -0.5f).ToString());
         string color = CultureProbe.Format(() => new ColorAttachment(_view, LoadOp.DontCare, StoreOp.Store, new ColorValue(-0.5f, 1, 0, 1)).ToString());
+        string timing = CultureProbe.Format(() => new PassTiming(-1, default, -1.25).ToString());
 
         // An undefined enum value prints its number as Enum.ToString does, with the current culture's sign.
         Assert.Equal("DepthAttachment { View = TextureView(3:2), Load = Clear, Store = ~3, Clear = -0.5 }", depth);
         Assert.Equal("ColorAttachment { View = TextureView(3:2), Load = DontCare, Store = Store, Clear = ColorValue { R = -0.5, G = 1, B = 0, A = 1 } }", color);
+        Assert.Equal("PassTiming { PassIndex = -1, Label = DebugLabel(null), Milliseconds = -1.25 }", timing);
     }
 }

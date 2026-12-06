@@ -251,7 +251,10 @@ public readonly struct RenderPassEncoder
     /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; the pass stays open.</exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
-    /// <remarks>Allocates nothing, except the exceptions and the stream's growth.</remarks>
+    /// <remarks>
+    /// A labelled pass's end record carries its end timestamp's query index when timestamps are enabled. Allocates
+    /// nothing, except the exceptions and the stream's growth.
+    /// </remarks>
     public void End() => State(EndApi, out CommandWriter? stream).End(Pass, Kind, stream, EndApi);
 
     private EncodingState State(string api, out CommandWriter? stream) =>

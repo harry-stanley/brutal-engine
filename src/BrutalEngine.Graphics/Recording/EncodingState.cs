@@ -8,7 +8,8 @@ namespace BrutalEngine.Graphics.Recording;
 
 /// <summary>
 /// The open frame's pass and debug-group state, which checks every encoding rule of docs/design/graphics.md section 9
-/// when a command is encoded and appends the command with resolved ids.
+/// when a command is encoded and appends the command with resolved ids, and the labelled passes of each frame slot,
+/// which section 11's timings read.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,18 +20,23 @@ namespace BrutalEngine.Graphics.Recording;
 /// </para>
 /// <para>
 /// Not thread-safe: the device's owner thread only. Allocates no managed memory, except the exceptions and the growth of
-/// its lists past the most an earlier frame needed: attachments, vertex slots, bind group indices and nested debug
-/// groups.
+/// its lists past the most an earlier frame needed: attachments, vertex slots, bind group indices, nested debug groups,
+/// and a slot's labelled passes.
 /// </para>
 /// </remarks>
 internal sealed class EncodingState
 {
+    private const int NoQuery = -1;
+
+    private readonly SlotPasses[] _slots = [new(), new(), new()];
     private GraphicsDevice? _device;
     private HandleTables? _handles;
 
     private PassKind _kind;
     private int _pass = -1;
     private int _passCount;
+    private int _slot;
+    private int _endQuery = NoQuery;
     private TextureFormat[] _colorFormats = [];
     private int _colorCount;
     private TextureFormat _depthFormat;
@@ -46,6 +52,7 @@ internal sealed class EncodingState
     private bool _indexBound;
 
     private DebugLabel[] _labels = new DebugLabel[8];
+    private ulong[] _ticks = new ulong[16];
     private int _frameDepth;
     private int _passDepth;
 
@@ -77,11 +84,14 @@ internal sealed class EncodingState
         return this;
     }
 
-    /// <summary>Starts a frame: no pass and no debug group.</summary>
-    public void BeginFrame()
+    /// <summary>Starts a frame: no pass, no debug group, and an empty list of labelled passes in its slot.</summary>
+    /// <param name="slot">The frame's slot, from 0 to 2.</param>
+    /// <param name="frameNumber">The frame's number.</param>
+    public void BeginFrame(int slot, long frameNumber)
     {
         ClosePass();
-        (_pass, _passCount, _frameDepth) = (-1, 0, 0);
+        (_pass, _passCount, _slot, _frameDepth) = (-1, 0, slot, 0);
+        _slots[slot].Begin(frameNumber);
     }
 
     /// <summary>Throws when the open frame can't be submitted: a pass is open, or a frame debug group is.</summary>
@@ -110,8 +120,9 @@ internal sealed class EncodingState
     /// <summary>The checks and recording of <see cref="CommandList.BeginRenderPass"/>, whose documentation is the contract.</summary>
     /// <param name="description">The pass.</param>
     /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    /// <param name="timestamps">Whether the device has <see cref="GraphicsFeatures.TimestampQueries"/> enabled.</param>
     /// <returns>The pass's index in the frame.</returns>
-    public int BeginRenderPass(in RenderPassDescription description, CommandWriter? stream)
+    public int BeginRenderPass(in RenderPassDescription description, CommandWriter? stream, bool timestamps)
     {
         const string Api = nameof(CommandList) + "." + nameof(CommandList.BeginRenderPass);
         const string Param = nameof(description);
@@ -149,14 +160,15 @@ internal sealed class EncodingState
         }
 
         int count = colors.Length + (description.Depth is null ? 0 : 1);
+        int query = Query(description.Label, timestamps);
         stream?.Append(CommandKind.BeginRenderPass, new BeginRenderPassCommand
         {
             ColorCount = colors.Length,
             HasDepth = description.Depth is not null,
             Label = description.Label,
-            TimestampQueryIndex = -1,
+            TimestampQueryIndex = query,
         }, (ReadOnlySpan<AttachmentCommand>)_attachmentCommands.AsSpan(0, count));
-        OpenPass(PassKind.Render);
+        OpenPass(PassKind.Render, description.Label, query);
         (_colorCount, _depthFormat, _sampleCount, _attachmentCount) = (colors.Length, depthFormat, samples, count);
         return _pass;
     }
@@ -164,14 +176,16 @@ internal sealed class EncodingState
     /// <summary>The checks and recording of <see cref="CommandList.BeginComputePass"/>, whose documentation is the contract.</summary>
     /// <param name="label">The pass's label.</param>
     /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    /// <param name="timestamps">Whether the device has <see cref="GraphicsFeatures.TimestampQueries"/> enabled.</param>
     /// <returns>The pass's index in the frame.</returns>
-    public int BeginComputePass(DebugLabel label, CommandWriter? stream)
+    public int BeginComputePass(DebugLabel label, CommandWriter? stream, bool timestamps)
     {
         const string Api = nameof(CommandList) + "." + nameof(CommandList.BeginComputePass);
         ThrowIfPassOpen(Api);
         Device.ThrowIfLabelInvalid(label);
-        stream?.Append(CommandKind.BeginComputePass, new BeginComputePassCommand { Label = label, TimestampQueryIndex = -1 });
-        OpenPass(PassKind.Compute);
+        int query = Query(label, timestamps);
+        stream?.Append(CommandKind.BeginComputePass, new BeginComputePassCommand { Label = label, TimestampQueryIndex = query });
+        OpenPass(PassKind.Compute, label, query);
         return _pass;
     }
 
@@ -446,8 +460,36 @@ internal sealed class EncodingState
             throw Rule(api, $"{_passDepth} debug group(s) pushed in the pass aren't popped; call PopDebugGroup first");
         }
 
-        stream?.Append(kind == PassKind.Render ? CommandKind.EndRenderPass : CommandKind.EndComputePass, new EndPassCommand { TimestampQueryIndex = -1 });
+        stream?.Append(kind == PassKind.Render ? CommandKind.EndRenderPass : CommandKind.EndComputePass, new EndPassCommand { TimestampQueryIndex = _endQuery });
         ClosePass();
+    }
+
+    /// <summary>Returns the labelled passes a frame recorded in its slot, while no later frame has begun there.</summary>
+    /// <param name="frameNumber">The frame's number.</param>
+    /// <param name="slot">The frame's slot.</param>
+    /// <param name="passes">Each labelled pass's index in the frame, in order; pass <c>i</c>'s queries are <c>2i</c> and <c>2i + 1</c>.</param>
+    /// <param name="labels">Each labelled pass's label, in the same order.</param>
+    /// <returns><see langword="false"/> when the slot's last frame isn't <paramref name="frameNumber"/>.</returns>
+    public bool TryGetPasses(long frameNumber, int slot, out ReadOnlySpan<int> passes, out ReadOnlySpan<DebugLabel> labels)
+    {
+        SlotPasses entry = _slots[slot];
+        bool found = entry.Frame == frameNumber;
+        passes = found ? entry.Passes.AsSpan(0, entry.Count) : default;
+        labels = found ? entry.Labels.AsSpan(0, entry.Count) : default;
+        return found;
+    }
+
+    /// <summary>Returns the device's tick buffer, grown to hold a count of ticks.</summary>
+    /// <param name="count">The ticks needed.</param>
+    /// <returns>The first <paramref name="count"/> ticks of the buffer. Allocates only when the buffer grows.</returns>
+    public Span<ulong> Ticks(int count)
+    {
+        if (_ticks.Length < count)
+        {
+            _ticks = new ulong[count];
+        }
+
+        return _ticks.AsSpan(0, count);
     }
 
     private static InvalidOperationException Rule(string api, string problem) => new($"{api}: {problem}.");
@@ -455,9 +497,28 @@ internal sealed class EncodingState
     private static string Formats(ReadOnlySpan<TextureFormat> colors, TextureFormat depth, int samples) =>
         string.Create(CultureInfo.InvariantCulture, $"color [{string.Join(", ", colors.ToArray())}], depth {depth}, {samples} sample(s)");
 
-    private void OpenPass(PassKind kind)
+    // The query index of a pass's start, or none; its end is the next index. Makes room for the pass in the slot's list
+    // first, so nothing can fail once the pass is recorded.
+    private int Query(DebugLabel label, bool timestamps)
     {
-        (_kind, _pass, _pipeline, _vertexSlotCount, _indexBound, _passDepth) = (kind, _passCount++, null, 0, false, 0);
+        if (!timestamps || label.IsNull)
+        {
+            return NoQuery;
+        }
+
+        SlotPasses slot = _slots[_slot];
+        slot.Reserve();
+        return slot.Count * 2;
+    }
+
+    private void OpenPass(PassKind kind, DebugLabel label, int query)
+    {
+        if (query != NoQuery)
+        {
+            _slots[_slot].Add(_passCount, label);
+        }
+
+        (_kind, _pass, _endQuery, _pipeline, _vertexSlotCount, _indexBound, _passDepth) = (kind, _passCount++, query == NoQuery ? NoQuery : query + 1, null, 0, false, 0);
         Array.Clear(_groups);
     }
 
@@ -571,5 +632,41 @@ internal sealed class EncodingState
         }
 
         return id;
+    }
+
+    /// <summary>One frame slot's labelled passes, from its last <see cref="BeginFrame"/>.</summary>
+    private sealed class SlotPasses
+    {
+        private int[] _passes = new int[8];
+        private DebugLabel[] _labels = new DebugLabel[8];
+
+        public long Frame { get; private set; } = -1;
+
+        public int Count { get; private set; }
+
+        public int[] Passes => _passes;
+
+        public DebugLabel[] Labels => _labels;
+
+        public void Begin(long frameNumber) => (Frame, Count) = (frameNumber, 0);
+
+        public void Reserve()
+        {
+            if (Count == _labels.Length)
+            {
+                // Both arrays are made before either is replaced, so a failure leaves the list as it was.
+                int[] passes = new int[Count * 2];
+                var labels = new DebugLabel[Count * 2];
+                _passes.CopyTo(passes, 0);
+                _labels.CopyTo(labels, 0);
+                (_passes, _labels) = (passes, labels);
+            }
+        }
+
+        public void Add(int pass, DebugLabel label)
+        {
+            _passes[Count] = pass;
+            _labels[Count++] = label;
+        }
     }
 }
