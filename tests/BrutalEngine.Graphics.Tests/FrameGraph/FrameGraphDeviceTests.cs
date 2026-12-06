@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Internal;
 using BrutalEngine.Graphics.Tests.Backend;
 using BrutalEngine.Graphics.Tests.Device;
 using BrutalEngine.Graphics.Tests.Passes;
 using BrutalEngine.Graphics.Tests.Swapchains;
+using BrutalEngine.TestUtilities;
 using Xunit;
 using Op = BrutalEngine.TestUtilities.FakeBackendOperation;
 
@@ -109,6 +111,34 @@ public sealed class FrameGraphDeviceTests : IDisposable
     }
 
     [Fact]
+    public void CreateSwapchain_TablesCannotGrow_NoImageKeepsAPlannerEntry()
+    {
+        using var fixture = new DeviceFixture();
+        FakeWindow window = SwapchainTestKit.Window();
+        GraphicsDevice device = SwapchainTestKit.NewDevice(fixture, window);
+        // More images than the texture table holds, and the table can't grow: registering a later image throws.
+        const int images = BackendObjectTable.InitialCapacity + 4;
+        fixture.Script.SwapchainInfo = request => FakeBackendScript.DefaultSwapchainInfo(request) with { ImageCount = images };
+        fixture.BackendDevice.Objects.BeforeGrowth = kind =>
+        {
+            if (kind == BackendObjectKind.Texture)
+            {
+                throw new InsufficientMemoryException("Simulated: the texture table can't grow.");
+            }
+        };
+
+        _ = Assert.Throws<InsufficientMemoryException>(() => device.CreateSwapchain(window, new SwapchainOptions()));
+
+        // The fake numbers image i's texture after the swapchain's id: id + 1 + 2i.
+        ulong swapchain = SwapchainTestKit.LastId(fixture.BackendDevice, Op.CreateSwapchain);
+        for (int i = 0; i < images; i++)
+        {
+            ulong texture = swapchain + 1 + (2 * (ulong)i);
+            Assert.True(device.Planner.States.Committed(true, texture) is null, $"image {i} (texture {texture}) kept a planner entry");
+        }
+    }
+
+    [Fact]
     public void Destroy_InOpenFrame_PlannedThenForgotten()
     {
         TextureHandle target = _device.CreateTexture(new TextureDescription { Format = TextureFormat.Rgba8Unorm, Width = 8, Height = 8, Usage = TextureUsage.ColorTarget }).Value;
@@ -180,6 +210,36 @@ public sealed class FrameGraphDeviceTests : IDisposable
         Assert.Equal($"t{Id(_kit.Sampled)}[m0+1,l0+1] SampledRead@FC", TransitionText.Text(_device.Planner.Uses.Groups.Get(id)[0]));
         Assert.Equal(persistent + 1, _device.Planner.Uses.Groups.Count);
         _ = _device.SubmitFrame(commands);
+        Assert.Equal(persistent, _device.Planner.Uses.Groups.Count);
+    }
+
+    [Fact]
+    public void CreateBindGroup_TwentyEmptyFrameGroupsInOneFrame_EachBindsAndFrameEnds()
+    {
+        BindGroupLayoutHandle empty = _device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = Array.Empty<BindGroupLayoutEntry>() }).Value;
+        PipelineLayoutHandle layout = _device.CreatePipelineLayout(new PipelineLayoutDescription { BindGroupLayouts = new[] { empty } }).Value;
+        ComputePipelineHandle pipeline = _device.CreateComputePipeline(new ComputePipelineDescription { Layout = layout, Compute = new(_kit.Module, "main") }).Value;
+        int persistent = _device.Planner.Uses.Groups.Count;
+        _ = _device.BeginFrame(out CommandList commands);
+
+        // Past the frame-group list's initial room of 16: every frame group reserves its place, with no entries too.
+        var groups = new List<BindGroupHandle>();
+        for (int i = 0; i < 20; i++)
+        {
+            groups.Add(_device.CreateBindGroup(new BindGroupDescription { Layout = empty, Entries = [], Lifetime = BindGroupLifetime.Frame }).Value);
+        }
+
+        Assert.Equal(persistent + 20, _device.Planner.Uses.Groups.Count);
+        ComputePassEncoder pass = commands.BeginComputePass();
+        pass.SetPipeline(pipeline);
+        foreach (BindGroupHandle group in groups)
+        {
+            pass.SetBindGroup(0, group);
+            pass.Dispatch(1);
+        }
+
+        pass.End();
+        Assert.Equal(FrameStatus.Ready, _device.SubmitFrame(commands));
         Assert.Equal(persistent, _device.Planner.Uses.Groups.Count);
     }
 
