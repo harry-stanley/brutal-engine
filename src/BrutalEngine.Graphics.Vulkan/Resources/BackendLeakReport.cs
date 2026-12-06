@@ -24,24 +24,6 @@ namespace BrutalEngine.Graphics.Vulkan.Resources;
 /// </remarks>
 internal static class BackendLeakReport
 {
-    /// <summary>Destroys and logs every texture, then every buffer, still in their tables.</summary>
-    /// <param name="textures">The device's textures.</param>
-    /// <param name="buffers">The device's buffers.</param>
-    /// <param name="log">Where each leak is logged (the device's <c>Graphics.Vulkan</c> category).</param>
-    /// <returns>
-    /// How many objects were destroyed (each factory's <c>Destroy</c> returned <see langword="true"/>). Both tables are
-    /// empty afterwards unless a <c>Destroy</c> left its entry behind, as the remarks of
-    /// <see cref="DestroyAll{TEntry}(ObjectTable{TEntry}, string, Func{TEntry, string?}, Func{ulong, bool}, LogCategory)"/> describe.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="textures"/> or <paramref name="buffers"/> is <see langword="null"/>.</exception>
-    public static int DestroyAll(TextureFactory textures, BufferFactory buffers, LogCategory log)
-    {
-        ArgumentNullException.ThrowIfNull(textures);
-        ArgumentNullException.ThrowIfNull(buffers);
-        int destroyed = DestroyAll(textures.Table, "texture", texture => texture.Description.DebugName, textures.Destroy, log);
-        return destroyed + DestroyAll(buffers.Table, "buffer", buffer => buffer.Name, buffers.Destroy, log);
-    }
-
     /// <summary>Destroys and logs, newest first, every object of one kind still in its table.</summary>
     /// <typeparam name="TEntry">The table's entry.</typeparam>
     /// <param name="table">The kind's table.</param>
