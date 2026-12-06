@@ -561,6 +561,19 @@ BrutalEngine.Graphics.BufferUsage.None = 0 -> BrutalEngine.Graphics.BufferUsage
 BrutalEngine.Graphics.BufferUsage.Storage = 8 -> BrutalEngine.Graphics.BufferUsage
 BrutalEngine.Graphics.BufferUsage.Uniform = 4 -> BrutalEngine.Graphics.BufferUsage
 BrutalEngine.Graphics.BufferUsage.Vertex = 1 -> BrutalEngine.Graphics.BufferUsage
+BrutalEngine.Graphics.ColorAttachment
+BrutalEngine.Graphics.ColorAttachment.Clear.get -> BrutalEngine.Graphics.ColorValue
+BrutalEngine.Graphics.ColorAttachment.Clear.init -> void
+BrutalEngine.Graphics.ColorAttachment.ColorAttachment() -> void
+BrutalEngine.Graphics.ColorAttachment.ColorAttachment(BrutalEngine.Graphics.TextureViewHandle View, BrutalEngine.Graphics.LoadOp Load, BrutalEngine.Graphics.StoreOp Store, BrutalEngine.Graphics.ColorValue Clear = default(BrutalEngine.Graphics.ColorValue)) -> void
+BrutalEngine.Graphics.ColorAttachment.Deconstruct(out BrutalEngine.Graphics.TextureViewHandle View, out BrutalEngine.Graphics.LoadOp Load, out BrutalEngine.Graphics.StoreOp Store, out BrutalEngine.Graphics.ColorValue Clear) -> void
+BrutalEngine.Graphics.ColorAttachment.Equals(BrutalEngine.Graphics.ColorAttachment other) -> bool
+BrutalEngine.Graphics.ColorAttachment.Load.get -> BrutalEngine.Graphics.LoadOp
+BrutalEngine.Graphics.ColorAttachment.Load.init -> void
+BrutalEngine.Graphics.ColorAttachment.Store.get -> BrutalEngine.Graphics.StoreOp
+BrutalEngine.Graphics.ColorAttachment.Store.init -> void
+BrutalEngine.Graphics.ColorAttachment.View.get -> BrutalEngine.Graphics.TextureViewHandle
+BrutalEngine.Graphics.ColorAttachment.View.init -> void
 BrutalEngine.Graphics.ColorTargetState
 BrutalEngine.Graphics.ColorTargetState.Blend.get -> BrutalEngine.Graphics.BlendState?
 BrutalEngine.Graphics.ColorTargetState.Blend.init -> void
@@ -595,6 +608,7 @@ BrutalEngine.Graphics.ColorWriteMask.Red = 1 -> BrutalEngine.Graphics.ColorWrite
 BrutalEngine.Graphics.CommandList
 BrutalEngine.Graphics.CommandList.AcquireSwapchainImage(BrutalEngine.Graphics.SwapchainHandle swapchain, out BrutalEngine.Graphics.SwapchainImage image) -> BrutalEngine.Graphics.AcquireStatus
 BrutalEngine.Graphics.CommandList.AllocateTransient(long byteCount, BrutalEngine.Graphics.TransientUsage usage, out BrutalEngine.Graphics.TransientAllocation allocation) -> BrutalEngine.Core.Result
+BrutalEngine.Graphics.CommandList.BeginRenderPass(in BrutalEngine.Graphics.RenderPassDescription description) -> BrutalEngine.Graphics.RenderPassEncoder
 BrutalEngine.Graphics.CommandList.CommandList() -> void
 BrutalEngine.Graphics.CommandList.CopyBufferToBuffer(in BrutalEngine.Graphics.BufferCopy copy) -> void
 BrutalEngine.Graphics.CommandList.CopyBufferToTexture(in BrutalEngine.Graphics.TextureBufferCopy copy) -> void
@@ -631,6 +645,19 @@ BrutalEngine.Graphics.DebugLabel
 BrutalEngine.Graphics.DebugLabel.DebugLabel() -> void
 BrutalEngine.Graphics.DebugLabel.Equals(BrutalEngine.Graphics.DebugLabel other) -> bool
 BrutalEngine.Graphics.DebugLabel.IsNull.get -> bool
+BrutalEngine.Graphics.DepthAttachment
+BrutalEngine.Graphics.DepthAttachment.Clear.get -> float
+BrutalEngine.Graphics.DepthAttachment.Clear.init -> void
+BrutalEngine.Graphics.DepthAttachment.Deconstruct(out BrutalEngine.Graphics.TextureViewHandle View, out BrutalEngine.Graphics.LoadOp Load, out BrutalEngine.Graphics.StoreOp Store, out float Clear) -> void
+BrutalEngine.Graphics.DepthAttachment.DepthAttachment() -> void
+BrutalEngine.Graphics.DepthAttachment.DepthAttachment(BrutalEngine.Graphics.TextureViewHandle View, BrutalEngine.Graphics.LoadOp Load, BrutalEngine.Graphics.StoreOp Store, float Clear = 1) -> void
+BrutalEngine.Graphics.DepthAttachment.Equals(BrutalEngine.Graphics.DepthAttachment other) -> bool
+BrutalEngine.Graphics.DepthAttachment.Load.get -> BrutalEngine.Graphics.LoadOp
+BrutalEngine.Graphics.DepthAttachment.Load.init -> void
+BrutalEngine.Graphics.DepthAttachment.Store.get -> BrutalEngine.Graphics.StoreOp
+BrutalEngine.Graphics.DepthAttachment.Store.init -> void
+BrutalEngine.Graphics.DepthAttachment.View.get -> BrutalEngine.Graphics.TextureViewHandle
+BrutalEngine.Graphics.DepthAttachment.View.init -> void
 BrutalEngine.Graphics.DepthState
 BrutalEngine.Graphics.DepthState.Compare.get -> BrutalEngine.Graphics.CompareFunction
 BrutalEngine.Graphics.DepthState.Compare.init -> void
@@ -926,6 +953,17 @@ BrutalEngine.Graphics.RasterState.FrontFace.get -> BrutalEngine.Graphics.FrontFa
 BrutalEngine.Graphics.RasterState.FrontFace.init -> void
 BrutalEngine.Graphics.RasterState.RasterState() -> void
 BrutalEngine.Graphics.RasterState.RasterState(BrutalEngine.Graphics.CullMode CullMode = BrutalEngine.Graphics.CullMode.None, BrutalEngine.Graphics.FrontFace FrontFace = BrutalEngine.Graphics.FrontFace.CounterClockwise) -> void
+BrutalEngine.Graphics.RenderPassDescription
+BrutalEngine.Graphics.RenderPassDescription.ColorAttachments.get -> System.ReadOnlySpan<BrutalEngine.Graphics.ColorAttachment>
+BrutalEngine.Graphics.RenderPassDescription.ColorAttachments.init -> void
+BrutalEngine.Graphics.RenderPassDescription.Depth.get -> BrutalEngine.Graphics.DepthAttachment?
+BrutalEngine.Graphics.RenderPassDescription.Depth.init -> void
+BrutalEngine.Graphics.RenderPassDescription.Label.get -> BrutalEngine.Graphics.DebugLabel
+BrutalEngine.Graphics.RenderPassDescription.Label.init -> void
+BrutalEngine.Graphics.RenderPassDescription.RenderPassDescription() -> void
+BrutalEngine.Graphics.RenderPassEncoder
+BrutalEngine.Graphics.RenderPassEncoder.End() -> void
+BrutalEngine.Graphics.RenderPassEncoder.RenderPassEncoder() -> void
 BrutalEngine.Graphics.SampleCounts
 BrutalEngine.Graphics.SampleCounts.None = 0 -> BrutalEngine.Graphics.SampleCounts
 BrutalEngine.Graphics.SampleCounts.X1 = 1 -> BrutalEngine.Graphics.SampleCounts
@@ -1301,6 +1339,7 @@ override BrutalEngine.Graphics.BufferDescription.ToString() -> string!
 override BrutalEngine.Graphics.BufferHandle.Equals(object? obj) -> bool
 override BrutalEngine.Graphics.BufferHandle.GetHashCode() -> int
 override BrutalEngine.Graphics.BufferHandle.ToString() -> string!
+override BrutalEngine.Graphics.ColorAttachment.GetHashCode() -> int
 override BrutalEngine.Graphics.ColorTargetState.GetHashCode() -> int
 override BrutalEngine.Graphics.ColorValue.GetHashCode() -> int
 override BrutalEngine.Graphics.ColorValue.ToString() -> string!
@@ -1313,6 +1352,8 @@ override BrutalEngine.Graphics.ComputePipelineHandle.ToString() -> string!
 override BrutalEngine.Graphics.DebugLabel.Equals(object? obj) -> bool
 override BrutalEngine.Graphics.DebugLabel.GetHashCode() -> int
 override BrutalEngine.Graphics.DebugLabel.ToString() -> string!
+override BrutalEngine.Graphics.DepthAttachment.GetHashCode() -> int
+override BrutalEngine.Graphics.DepthAttachment.ToString() -> string!
 override BrutalEngine.Graphics.DepthState.GetHashCode() -> int
 override BrutalEngine.Graphics.DrawArguments.GetHashCode() -> int
 override BrutalEngine.Graphics.DrawArguments.ToString() -> string!
@@ -1443,6 +1484,8 @@ static BrutalEngine.Graphics.BufferDescription.operator !=(BrutalEngine.Graphics
 static BrutalEngine.Graphics.BufferDescription.operator ==(BrutalEngine.Graphics.BufferDescription left, BrutalEngine.Graphics.BufferDescription right) -> bool
 static BrutalEngine.Graphics.BufferHandle.operator !=(BrutalEngine.Graphics.BufferHandle left, BrutalEngine.Graphics.BufferHandle right) -> bool
 static BrutalEngine.Graphics.BufferHandle.operator ==(BrutalEngine.Graphics.BufferHandle left, BrutalEngine.Graphics.BufferHandle right) -> bool
+static BrutalEngine.Graphics.ColorAttachment.operator !=(BrutalEngine.Graphics.ColorAttachment left, BrutalEngine.Graphics.ColorAttachment right) -> bool
+static BrutalEngine.Graphics.ColorAttachment.operator ==(BrutalEngine.Graphics.ColorAttachment left, BrutalEngine.Graphics.ColorAttachment right) -> bool
 static BrutalEngine.Graphics.ColorTargetState.operator !=(BrutalEngine.Graphics.ColorTargetState left, BrutalEngine.Graphics.ColorTargetState right) -> bool
 static BrutalEngine.Graphics.ColorTargetState.operator ==(BrutalEngine.Graphics.ColorTargetState left, BrutalEngine.Graphics.ColorTargetState right) -> bool
 static BrutalEngine.Graphics.ColorValue.operator !=(BrutalEngine.Graphics.ColorValue left, BrutalEngine.Graphics.ColorValue right) -> bool
@@ -1453,6 +1496,8 @@ static BrutalEngine.Graphics.ComputePipelineHandle.operator !=(BrutalEngine.Grap
 static BrutalEngine.Graphics.ComputePipelineHandle.operator ==(BrutalEngine.Graphics.ComputePipelineHandle left, BrutalEngine.Graphics.ComputePipelineHandle right) -> bool
 static BrutalEngine.Graphics.DebugLabel.operator !=(BrutalEngine.Graphics.DebugLabel left, BrutalEngine.Graphics.DebugLabel right) -> bool
 static BrutalEngine.Graphics.DebugLabel.operator ==(BrutalEngine.Graphics.DebugLabel left, BrutalEngine.Graphics.DebugLabel right) -> bool
+static BrutalEngine.Graphics.DepthAttachment.operator !=(BrutalEngine.Graphics.DepthAttachment left, BrutalEngine.Graphics.DepthAttachment right) -> bool
+static BrutalEngine.Graphics.DepthAttachment.operator ==(BrutalEngine.Graphics.DepthAttachment left, BrutalEngine.Graphics.DepthAttachment right) -> bool
 static BrutalEngine.Graphics.DepthState.operator !=(BrutalEngine.Graphics.DepthState left, BrutalEngine.Graphics.DepthState right) -> bool
 static BrutalEngine.Graphics.DepthState.operator ==(BrutalEngine.Graphics.DepthState left, BrutalEngine.Graphics.DepthState right) -> bool
 static BrutalEngine.Graphics.DrawArguments.operator !=(BrutalEngine.Graphics.DrawArguments left, BrutalEngine.Graphics.DrawArguments right) -> bool
@@ -1547,9 +1592,12 @@ static BrutalEngine.Graphics.Viewport.operator ==(BrutalEngine.Graphics.Viewport
 ~override BrutalEngine.Graphics.BufferBinding.Equals(object obj) -> bool
 ~override BrutalEngine.Graphics.BufferCopy.Equals(object obj) -> bool
 ~override BrutalEngine.Graphics.BufferDescription.Equals(object obj) -> bool
+~override BrutalEngine.Graphics.ColorAttachment.Equals(object obj) -> bool
+~override BrutalEngine.Graphics.ColorAttachment.ToString() -> string
 ~override BrutalEngine.Graphics.ColorTargetState.Equals(object obj) -> bool
 ~override BrutalEngine.Graphics.ColorTargetState.ToString() -> string
 ~override BrutalEngine.Graphics.ColorValue.Equals(object obj) -> bool
+~override BrutalEngine.Graphics.DepthAttachment.Equals(object obj) -> bool
 ~override BrutalEngine.Graphics.DepthState.Equals(object obj) -> bool
 ~override BrutalEngine.Graphics.DepthState.ToString() -> string
 ~override BrutalEngine.Graphics.DrawArguments.Equals(object obj) -> bool

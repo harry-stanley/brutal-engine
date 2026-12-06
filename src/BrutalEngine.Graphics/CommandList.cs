@@ -72,7 +72,8 @@ public readonly struct CommandList
     /// <summary>Records a copy of a byte range from one buffer to another, or within one.</summary>
     /// <param name="copy">The buffers, the offsets and the size; checked by the copy rules of docs/design/graphics.md section 6.</param>
     /// <exception cref="InvalidOperationException">
-    /// The list isn't its device's open frame: <c>default</c>, or a copy from a submitted frame.
+    /// The list isn't its device's open frame: <c>default</c>, or a copy from a submitted frame. Or a pass is open (its
+    /// encoder's <c>End</c> comes first), on a lost device too.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// A buffer is the null handle, or the copy breaks a copy rule (<see cref="ArgumentOutOfRangeException"/> for a range);
@@ -172,6 +173,42 @@ public readonly struct CommandList
     /// </remarks>
     public AcquireStatus AcquireSwapchainImage(SwapchainHandle swapchain, out SwapchainImage image) =>
         DeviceFor(nameof(AcquireSwapchainImage)).AcquireSwapchainImage(this, swapchain, out image);
+
+    /// <summary>Begins a render pass of this frame, which renders to the description's attachments.</summary>
+    /// <param name="description">The attachments and the label; checked, then copied into the command stream.</param>
+    /// <returns>The pass's encoder, valid until its <see cref="RenderPassEncoder.End"/>.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The list isn't its device's open frame (<c>default</c>, or a copy from a submitted frame), or a pass is open.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// There are more color attachments than <see cref="GraphicsLimits.MaxColorTargets"/>; an attachment's load or store
+    /// operation isn't a <see cref="LoadOp"/> or <see cref="StoreOp"/> member; or the depth clear value isn't from 0 to 1.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// There is no attachment at all; an attachment's view is the null handle; a color attachment's texture lacks
+    /// <see cref="TextureUsage.ColorTarget"/> usage, or the depth attachment's lacks
+    /// <see cref="TextureUsage.DepthStencilTarget"/>; or the attachments' textures differ in sample count.
+    /// </exception>
+    /// <exception cref="StaleHandleException">An attachment's view or the label isn't live on the device.</exception>
+    /// <exception cref="OutOfMemoryException">The frame's command stream couldn't grow; nothing is recorded.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// <para>
+    /// The pass maps to dynamic rendering: the backend begins rendering with the attachments in order, then the depth
+    /// one, and with the viewport and scissor covering the whole attachments. One pass is open at a time, and its
+    /// <c>End</c> comes before the next pass, a copy or <see cref="GraphicsDevice.SubmitFrame"/>. A labelled pass is a
+    /// debug group in the backend's capture.
+    /// </para>
+    /// <para>
+    /// The owner-thread and disposal guards come first, then the frame and pass checks, then the description; on a lost
+    /// device every check still runs and the pass still opens, but nothing is recorded. Owner thread. Allocates nothing,
+    /// except the exceptions, the stream's growth, and the device's attachment lists the first time a render pass is
+    /// begun.
+    /// </para>
+    /// </remarks>
+    public RenderPassEncoder BeginRenderPass(in RenderPassDescription description) =>
+        DeviceFor(nameof(BeginRenderPass)).BeginRenderPass(this, description);
 
     // The list's device, for a member that needs its open frame; the device checks that the frame is open.
     private GraphicsDevice DeviceFor(string member) => Device ?? throw new InvalidOperationException(

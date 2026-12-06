@@ -1,0 +1,64 @@
+using System;
+using BrutalEngine.Core;
+using BrutalEngine.Graphics.Tests.Device;
+using BrutalEngine.TestUtilities;
+using Xunit;
+
+namespace BrutalEngine.Graphics.Tests.Passes;
+
+/// <summary>
+/// Steady frames of a representative pass sequence allocate no managed memory (docs/design/graphics.md sections 9 and
+/// 14), on a lost device too. The project turns background garbage collection off, which AllocationMeasurementTests
+/// guards, so the count is exact.
+/// </summary>
+public sealed class PassAllocationTests : IDisposable
+{
+    private const int Frames = 1000;
+    private const int WarmUpFrames = 8;
+
+    private readonly DeviceFixture _fixture = new();
+
+    public void Dispose() => _fixture.Dispose();
+
+    [Fact]
+    public void SteadyFrames_DoNotAllocate()
+    {
+        _fixture.Script.RecordCalls = false;
+        GraphicsDevice device = _fixture.Create();
+        var kit = new PassKit(device);
+
+        Run(device, kit, Frames + WarmUpFrames, out long allocated);
+
+        Assert.Equal(0, allocated);
+
+        // A lost device: every call is still checked and nothing is recorded, still without allocating.
+        _fixture.Script.FailNext(FakeBackendOperation.Execute, new EngineError(ErrorKind.Unavailable, "lost"));
+        _ = device.BeginFrame(out CommandList lost);
+        _ = device.SubmitFrame(lost);
+        Assert.True(device.IsLost);
+        Run(device, kit, Frames + WarmUpFrames, out allocated);
+
+        Assert.Equal(0, allocated);
+    }
+
+    // Runs frames of the sequence, measuring the frames after the warm-up: a labelled render pass with a color and a
+    // depth attachment, and an unlabelled color-only one.
+    private static void Run(GraphicsDevice device, PassKit kit, int frames, out long allocated)
+    {
+        long before = 0;
+        for (int i = 0; i < frames; i++)
+        {
+            if (i == WarmUpFrames)
+            {
+                before = GC.GetAllocatedBytesForCurrentThread();
+            }
+
+            _ = device.BeginFrame(out CommandList commands);
+            commands.BeginRenderPass(kit.Pass()).End();
+            commands.BeginRenderPass(kit.Pass() with { Depth = null, Label = default }).End();
+            _ = device.SubmitFrame(commands);
+        }
+
+        allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+}

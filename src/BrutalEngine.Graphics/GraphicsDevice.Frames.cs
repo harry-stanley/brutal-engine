@@ -103,6 +103,7 @@ public sealed partial class GraphicsDevice
         int slotIndex = CurrentSlot();
         FrameSlot slot = _slots[slotIndex];
         _frameOpen = true;
+        _passes.BeginFrame();
         commands = new CommandList(this, _frameNumber);
         if (IsLostCore || !CheckFrameCall(Faults.TryTake(FaultSeam.Operation.WaitForFrame, out EngineError fault) ? fault : _backend.WaitForFrame(slotIndex), nameof(BeginFrame)))
         {
@@ -125,7 +126,8 @@ public sealed partial class GraphicsDevice
     /// </returns>
     /// <exception cref="InvalidOperationException">
     /// No frame is open, or <paramref name="commands"/> isn't the open frame's: a copy from a submitted frame, another
-    /// device's, or <c>default</c>.
+    /// device's, or <c>default</c>. Or a pass is open (its encoder's <c>End</c> comes first); the frame stays open, on a
+    /// lost device too.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The plan's memory couldn't grow; the frame stays open and nothing was submitted.
@@ -148,6 +150,7 @@ public sealed partial class GraphicsDevice
     {
         ThrowIfUnusable(SubmitFrameApi);
         ThrowIfNotOpenFrame(commands, nameof(SubmitFrame));
+        _passes.ThrowIfPassOpen(SubmitFrameApi);
         int slotIndex = CurrentSlot();
         FrameSlot slot = _slots[slotIndex];
         FramePlan plan = IsLostCore ? default : PlanFrame(slotIndex, slot);
