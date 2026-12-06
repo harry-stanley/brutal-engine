@@ -1,0 +1,324 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using BrutalEngine.Core;
+using BrutalEngine.Platform;
+using BrutalEngine.Runtime;
+using Xunit;
+
+namespace BrutalEngine.TestUtilities.Tests;
+
+/// <summary>The headless host: which settings win, its clock, fatal-error boxes, parallel hosts, and its platform's lifetime.</summary>
+public sealed class HeadlessHostTests
+{
+    // The host reads the real environment: with CI set to a non-empty value it shows no box at all.
+    private static bool OnCi => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Run_ReplacesFrameLimitAndBackends(bool graphics)
+    {
+        // The caller's options hold another frame limit and backends that would fail the run or record their use.
+        List<string> callerCalls = [];
+        FakeGraphicsBackend callerBackend = new(new FakeBackendScript());
+        FakeGraphicsBackend hostBackend = new(new FakeBackendScript());
+        EngineOptions engine = new HeadlessHostOptions().Engine with
+        {
+            FrameLimit = 50,
+            Backends = new HostBackends
+            {
+                CreatePlatform = _ =>
+                {
+                    callerCalls.Add("CreatePlatform");
+                    return new EngineError(ErrorKind.Native, "The caller's platform.", 0);
+                },
+                Graphics = callerBackend,
+                ShowFatalError = (_, _) =>
+                {
+                    callerCalls.Add("ShowFatalError");
+                    return true;
+                },
+            },
+        };
+        using HeadlessHost host = new(new HeadlessHostOptions { Engine = engine, Graphics = graphics ? hostBackend : null });
+        PlatformProbeGame game = new();
+
+        HostRunResult result = host.Run(game, 3);
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Null(result.Failure);
+        Assert.Equal(3, result.FramesRun);
+        Assert.Empty(callerCalls);
+        Assert.Null(callerBackend.LastDevice);
+        Assert.Equal(graphics, hostBackend.LastDevice is not null);
+        Assert.Equal(host.Platform.BaseDirectory, game.BaseDirectory);
+        Assert.Equal(graphics ? 1 : 0, host.Platform.Windows.Count);
+    }
+
+    [Theory]
+    [InlineData(HeadlessMode.None)]
+    [InlineData(HeadlessMode.Offscreen)]
+    public void NoGraphics_ForcesNoSurface(HeadlessMode requested)
+    {
+        // 100 fixed steps a second: each frame without a surface waits 10 ms for events. An hour per pump would show.
+        EngineOptions engine = new HeadlessHostOptions().Engine with { Headless = requested, Loop = new FrameLoopOptions { FixedUpdateRate = 100 } };
+        using HeadlessHost host = new(new HeadlessHostOptions { Engine = engine, FrameTime = TimeSpan.FromHours(1) });
+
+        HostRunResult result = host.Run(new PlatformProbeGame(), 3);
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(3, result.FramesRun);
+        Assert.Equal(HeadlessMode.NoSurface, host.Platform.Headless);
+        Assert.Empty(host.Platform.Windows);
+        Assert.Equal(TimeSpan.Zero, host.Platform.PumpAdvance);
+        Assert.Equal(TimeSpan.FromMilliseconds(30).Ticks, host.Time.GetTimestamp());
+    }
+
+    [Theory]
+    [InlineData(HeadlessMode.None)]
+    [InlineData(HeadlessMode.Offscreen)]
+    public void WithGraphics_PumpAdvancesFrameTime(HeadlessMode requested)
+    {
+        EngineOptions engine = new HeadlessHostOptions().Engine with { Headless = requested };
+        using HeadlessHost host = new(new HeadlessHostOptions
+        {
+            Engine = engine,
+            Graphics = new FakeGraphicsBackend(new FakeBackendScript()),
+            FrameTime = TimeSpan.FromMilliseconds(7),
+        });
+
+        HostRunResult result = host.Run(new PlatformProbeGame(), 3);
+
+        // A run with a surface never waits for events: the three pumps are the only time that passes.
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(3, result.FramesRun);
+        Assert.Equal(requested, host.Platform.Headless);
+        Assert.Single(host.Platform.Windows);
+        Assert.Equal(TimeSpan.FromMilliseconds(21).Ticks, host.Time.GetTimestamp());
+    }
+
+    [Fact]
+    public void WithGraphics_ZeroFrameTime_ClockStays()
+    {
+        using HeadlessHost host = new(new HeadlessHostOptions { Graphics = new FakeGraphicsBackend(new FakeBackendScript()), FrameTime = TimeSpan.Zero });
+
+        HostRunResult result = host.Run(new PlatformProbeGame(), 2);
+
+        Assert.Equal(2, result.FramesRun);
+        Assert.Equal(0, host.Time.GetTimestamp());
+    }
+
+    [Theory]
+    [InlineData(true, HeadlessMode.None)] // a desktop run: the box is recorded, unless CI is set
+    [InlineData(true, HeadlessMode.Offscreen)] // headless: no box
+    [InlineData(false, HeadlessMode.None)] // no graphics forces NoSurface: no box
+    public void FatalError_RecordedNotShown(bool graphics, HeadlessMode requested)
+    {
+        EngineOptions engine = new HeadlessHostOptions().Engine with { Application = "Rocket", Headless = requested };
+        using HeadlessHost host = new(new HeadlessHostOptions { Engine = engine, Graphics = graphics ? new FakeGraphicsBackend(new FakeBackendScript()) : null });
+        PlatformProbeGame game = new() { InitializeResult = new EngineError(ErrorKind.Unsupported, "The save is broken.", 0) };
+
+        HostRunResult result = host.Run(game, 1);
+
+        Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
+        Assert.Equal(HostStep.GameInitialize, result.Failure?.Step);
+        MessageBoxRequest[] expected = graphics && requested == HeadlessMode.None && !OnCi
+            ? [new MessageBoxRequest(MessageBoxKind.Error, "Rocket failed to start", "The save is broken.")]
+            : [];
+        Assert.Equal(expected, host.Platform.MessageBoxes);
+    }
+
+    [Fact]
+    public void TwoHosts_Parallel_Independent()
+    {
+        // Both runs are live at once: each game waits in Initialize until the other's has started. A host that took a
+        // process-wide slot (the default SDL platform's one-run count) would fail the second run.
+        using Barrier bothStarted = new(2);
+        ConcurrentQueue<Exception> failures = new();
+        var outcomes = new HostOutcome[2];
+        Thread[] threads =
+        [
+            new(() => RunHost(0, TimeSpan.FromMilliseconds(2), 4)),
+            new(() => RunHost(1, TimeSpan.FromMilliseconds(5), 6)),
+        ];
+
+        foreach (Thread thread in threads)
+        {
+            thread.Start();
+        }
+
+        foreach (Thread thread in threads)
+        {
+            Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "A headless run didn't finish.");
+        }
+
+        Assert.Empty(failures);
+        Assert.Equal(new HostOutcome(true, HostExitCode.Success, 4, TimeSpan.FromMilliseconds(8).Ticks, 1, outcomes[0].BaseDirectory), outcomes[0]);
+        Assert.Equal(new HostOutcome(true, HostExitCode.Success, 6, TimeSpan.FromMilliseconds(30).Ticks, 1, outcomes[1].BaseDirectory), outcomes[1]);
+        Assert.NotEqual(outcomes[0].BaseDirectory, outcomes[1].BaseDirectory);
+
+        void RunHost(int index, TimeSpan frameTime, int frames)
+        {
+            try
+            {
+                using HeadlessHost host = new(new HeadlessHostOptions { Graphics = new FakeGraphicsBackend(new FakeBackendScript()), FrameTime = frameTime });
+                PlatformProbeGame game = new()
+                {
+                    OnInitialize = () => bothStarted.SignalAndWait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken),
+                };
+                HostRunResult result = host.Run(game, frames);
+                outcomes[index] = new HostOutcome(
+                    game.Initialized,
+                    result.ExitCode,
+                    result.FramesRun,
+                    host.Time.GetTimestamp(),
+                    host.Platform.Windows.Count,
+                    host.Platform.BaseDirectory);
+            }
+#pragma warning disable CA1031 // Every failure, a failed assertion included, is queued and asserted on the test's thread.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                failures.Enqueue(exception);
+            }
+        }
+    }
+
+    [Fact]
+    public void RunGeneric_RunsANewGame()
+    {
+        using HeadlessHost host = new(new HeadlessHostOptions());
+
+        // The game asks to exit at initialisation, so no frame runs: the limit of 5 would show a game that never ran.
+        HostRunResult result = host.Run<ExitingGame>(5);
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(0, result.FramesRun);
+    }
+
+    [Fact]
+    public void Run_Twice_ReusesPlatformAndClock()
+    {
+        using HeadlessHost host = new(new HeadlessHostOptions { Graphics = new FakeGraphicsBackend(new FakeBackendScript()), FrameTime = TimeSpan.FromMilliseconds(7) });
+
+        HostRunResult first = host.Run(new PlatformProbeGame(), 3);
+        HostRunResult second = host.Run(new PlatformProbeGame(), 2);
+
+        Assert.Equal((HostExitCode.Success, 3L), (first.ExitCode, first.FramesRun));
+        Assert.Equal((HostExitCode.Success, 2L), (second.ExitCode, second.FramesRun));
+        Assert.Equal(TimeSpan.FromMilliseconds(35).Ticks, host.Time.GetTimestamp());
+        Assert.Equal(2, host.Platform.Windows.Count);
+        Assert.All(host.Platform.Windows, window => Assert.True(window.IsDisposed));
+    }
+
+    [Fact]
+    public void Run_ForgottenWindow_DisposedPlatformKept()
+    {
+        using HeadlessHost host = new(new HeadlessHostOptions());
+        PlatformProbeGame game = new() { OnInitializeContext = context => _ = context.Platform.CreateWindow(new WindowOptions { Surface = WindowSurface.None }) };
+
+        HostRunResult result = host.Run(game, 1);
+
+        // The host's shutdown disposed the window the game left, as the real platform does, but the platform lives on.
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.True(Assert.Single(host.Platform.Windows).IsDisposed);
+        Assert.True(Directory.Exists(host.Platform.BaseDirectory));
+        Assert.Empty(host.Platform.MessageBoxes);
+    }
+
+    [Fact]
+    public void Dispose_DeletesPlatformDirectoriesAndEndsRuns()
+    {
+        HeadlessHost host = new(new HeadlessHostOptions());
+        string baseDirectory = host.Platform.BaseDirectory;
+
+        host.Dispose();
+        host.Dispose();
+
+        Assert.False(Directory.Exists(baseDirectory));
+        Assert.Throws<ObjectDisposedException>(() => host.Platform.MessageBoxes);
+        Assert.Throws<ObjectDisposedException>(() => host.Run(new PlatformProbeGame(), 1));
+        Assert.Equal(0, host.Time.GetTimestamp());
+    }
+
+    [Fact]
+    public void Constructor_NullOptions_Throws() =>
+        Assert.Equal("options", Assert.Throws<ArgumentNullException>(() => new HeadlessHost(null!)).ParamName);
+
+    [Fact]
+    public void Constructor_NullEngine_Throws()
+    {
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => new HeadlessHost(new HeadlessHostOptions { Engine = null! }));
+
+        Assert.Equal("options", exception.ParamName);
+        Assert.Contains("Engine", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Constructor_NegativeFrameTime_Throws()
+    {
+        ArgumentOutOfRangeException exception = Assert.Throws<ArgumentOutOfRangeException>(
+            () => new HeadlessHost(new HeadlessHostOptions { FrameTime = TimeSpan.FromTicks(-1) }));
+
+        Assert.Equal("options", exception.ParamName);
+        Assert.Contains("FrameTime", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Run_FramesBelowOne_Throws(int frames)
+    {
+        using HeadlessHost host = new(new HeadlessHostOptions());
+        PlatformProbeGame game = new();
+
+        Assert.Equal("frames", Assert.Throws<ArgumentOutOfRangeException>(() => host.Run(game, frames)).ParamName);
+        Assert.False(game.Initialized);
+    }
+
+    [Fact]
+    public void Run_NullGame_Throws()
+    {
+        using HeadlessHost host = new(new HeadlessHostOptions());
+
+        Assert.Equal("game", Assert.Throws<ArgumentNullException>(() => host.Run(null!, 1)).ParamName);
+    }
+
+    // What one parallel host's run produced, read on its own thread.
+    private readonly record struct HostOutcome(bool BothStarted, HostExitCode ExitCode, long FramesRun, long Ticks, int Windows, string BaseDirectory);
+
+    /// <summary>A game that records the platform it was given and runs the test's hooks at initialisation.</summary>
+    private sealed class PlatformProbeGame : Game
+    {
+        public Result InitializeResult { get; init; } = Result.Success;
+
+        public Func<bool>? OnInitialize { get; init; }
+
+        public Action<EngineContext>? OnInitializeContext { get; init; }
+
+        public bool Initialized { get; private set; }
+
+        public string? BaseDirectory { get; private set; }
+
+        public override Result Initialize(EngineContext context)
+        {
+            BaseDirectory = context.Platform.BaseDirectory;
+            OnInitializeContext?.Invoke(context);
+            Initialized = OnInitialize?.Invoke() ?? true;
+            return InitializeResult;
+        }
+    }
+
+    /// <summary>A game that asks to exit as soon as it is initialised.</summary>
+    private sealed class ExitingGame : Game
+    {
+        public override Result Initialize(EngineContext context)
+        {
+            context.RequestExit();
+            return Result.Success;
+        }
+    }
+}
