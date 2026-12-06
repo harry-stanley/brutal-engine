@@ -92,7 +92,7 @@ public sealed record HostBackends                              // backends are c
 
 | Option | Sets | Notes |
 |--------|------|-------|
-| `--headless` | `Headless = Offscreen` | HelloWindow's flag (`samples/HelloWindow/HelloWindowOptions.cs:13-25`). Until the graphics steps land (#366), the host refuses it with the same `ArgumentException` as `HeadlessMode.Offscreen` from code |
+| `--headless` | `Headless = Offscreen` | HelloWindow's flag (`samples/HelloWindow/HelloWindowOptions.cs:13-25`) |
 | `--no-graphics` | `Headless = NoSurface` | servers and simulation tests: no window, no device, no splash |
 | `--frames <n>` | `FrameLimit` | `n` from 1 to `int.MaxValue` |
 | `--size <w>x<h>` | `Window.ContentSize` | content units, each side 1 to 16384 |
@@ -134,7 +134,7 @@ public sealed record HostRunResult
 public readonly record struct HostFailure(HostStep Step, EngineError Error);
 ```
 
-`ValidationMessages` replaces a `Success` only: a run that already failed keeps its code.
+`ValidationMessages` replaces a `Success` only: a run that already failed keeps its code. The leak check is applied after it, so a run with validation messages and leaks exits 4: a leak wins.
 
 ## 2. Lifecycle
 
@@ -169,7 +169,7 @@ public enum HostStep
 | `Running` | The frame loop | device lost and `Recover()` failed (`docs/design/graphics.md:748`), or a `TimedOut` loss (section 4) | fatal: exit 4 |
 | `GameShutdown`, `ModulesStop` | `IGame.Shutdown`, then each started module's `Stop` in reverse start order | a module's `Stop` exception is logged at `Error` and the next module still stops (section 3); an `IGame.Shutdown` exception propagates out of `Run` as a crash (section 6) | |
 | `Teardown` | Splash resources, the world (`EcsWorld.Dispose`), the swapchain, the device, the window, the platform, in that order | none | |
-| `LeakCheck` | `GraphicsDevice.ThrowIfLeaks()` after the swapchain is destroyed and before the device's `Dispose`; `TrackingAllocator.ThrowIfLeaks()` once everything given the wrapper is disposed: today right after the world, because the wrapper is created at `World` (the "Leak check" bullet below) | leaks: logged at `Error`, exit 4 | when `LeakCheck` |
+| `LeakCheck` | `GraphicsDevice.ThrowIfLeaks()` after the swapchain is destroyed and before the device's `Dispose`; `TrackingAllocator.ThrowIfLeaks()` once everything given the wrapper is disposed: after the device, or right after the world without a surface (the "Leak check" bullet below) | leaks: logged at `Error`, exit 4 | when `LeakCheck` |
 
 - **Fatal vs degradable** follows docs/03: "Audio is degradable. Graphics is fatal." (`docs/03-architecture.md:53`). A fatal failure is logged at `Critical`, shown in a message box with its user-facing message (the rule below), and ends the run with exit 3 before `Running`, or 4 from it. A degradable failure is logged at `Warning`, recorded in `EngineContext.Degradations`, and the run continues without that service.
 - **Which message box.** No box when the platform is headless, when the `CI` environment variable is set, or (for crashes) when `CrashReportOptions.ShowMessageBox` is false. Otherwise a live platform, default or custom, always gets `IPlatform.ShowMessageBox` with `MessageBoxKind.Error`. When there is no live platform (it never started, or it is already disposed), the host calls `HostBackends.ShowFatalError` if set; if it is null and the default SDL platform was requested, `SdlPlatform.TryShowFatalError` (`docs/design/platform.md:469`); with a custom platform and no `ShowFatalError`, nothing. The headless host sets `ShowFatalError` to its recorder, so tests never open a real dialog. `ShowFatalError` returns false when it showed no box, as `TryShowFatalError` does, and shouldn't throw; the host treats a throw like false. A box that fails is logged and ignored.
@@ -177,7 +177,7 @@ public enum HostStep
 - **Reserved steps.** The audio device and the asset database are absent in M1. Their steps are numbered 80 and 90, between `GraphicsDevice` and `Modules`, so they will start in the docs/03 order without renumbering `HostStep` (its values are spaced for that) and their services will be ready before any module starts. Audio will be degradable ("continuing without audio"), the asset database fatal.
 - **`NoSurface` runs** skip `GraphicsBackend`, `Window`, `GraphicsDevice` and the splash; the loop simulates without rendering.
 - **The world is the host's.** It is created at `World`, before any module starts, so modules and the game can register systems into it, and disposed in `Teardown` after every module has stopped and before the leak check. Its allocator is the engine allocator (tracked when the leak check is on); its clock is the platform's.
-- **Leak check** is on in development builds (section 9's switch) unless `LeakCheck` says otherwise. The host then wraps the engine allocator in a `TrackingAllocator`. Today it creates the wrapper at `World` and gives it to the world, pushing the check's undo just before the world's, so the check runs right after the world is disposed. The graphics steps run before `World`; when they land (#366) they must create the wrapper and push its check before the device's undo, so the device's memory is tracked too and is checked after the device is disposed. The graphics device's own leak report covers GPU objects (`docs/design/graphics.md`, [section 13](graphics.md#13-errors-and-diagnostics)).
+- **Leak check** is on in development builds (section 9's switch) unless `LeakCheck` says otherwise. The host then wraps the engine allocator in a `TrackingAllocator`, created by the first step that needs it: `GraphicsDevice`, or `World` under `NoSurface`. That step pushes the check's undo before its own, so the device's memory is tracked too and the check runs after the device (and the world) are disposed. The graphics device's own leak report covers GPU objects (`docs/design/graphics.md`, [section 13](graphics.md#13-errors-and-diagnostics)).
 
 ```csharp
 public sealed class EngineContext       // given to the game and to every module; main thread only (section 10)
