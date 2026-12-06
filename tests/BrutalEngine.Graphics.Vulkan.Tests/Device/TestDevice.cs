@@ -7,6 +7,7 @@ using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Instances;
 using BrutalEngine.Graphics.Vulkan.Recording;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
+using BrutalEngine.Graphics.Vulkan.Tests.Recording;
 using BrutalEngine.Graphics.Vulkan.Tests.Validation;
 using Xunit;
 
@@ -22,10 +23,9 @@ internal sealed class TestDevice : IDisposable
     public const int FramesInFlight = 2;
 
     private readonly Logger _logger;
-    private readonly FrameRecorder.INative? _commands;
     private bool _disposed;
 
-    public TestDevice(VulkanInstance instance, GpuDevices.Adapter adapter, int framesInFlight = FramesInFlight, TimeSpan? timeout = null, FrameRecorder.INative? commands = null)
+    public TestDevice(VulkanInstance instance, GpuDevices.Adapter adapter, int framesInFlight = FramesInFlight, TimeSpan? timeout = null, bool validation = true, bool record = false)
     {
         Name = adapter.Candidate.Name;
         Log = new ValidationLog();
@@ -35,14 +35,14 @@ internal sealed class TestDevice : IDisposable
         {
             Logger = _logger,
             Allocator = Allocator,
-            Validation = true,
+            Validation = validation,
             FramesInFlight = framesInFlight,
             GpuTimeout = timeout ?? TimeSpan.FromSeconds(5),
             ApplicationName = nameof(TestDevice),
         };
         Handles = new FrontEndHandles(new BackendObjectTable());
         Core = Created(GpuDevices.Create(instance, adapter, Gate, null));
-        _commands = commands;
+        Commands = record ? new RecordingCommands { Inner = new FrameRecorder.NativeCommands(Core.Device) } : null;
         Info = new GraphicsAdapterInfo { Index = 0, Name = Name, Type = adapter.Candidate.Type, Driver = "test", ApiVersion = "test", RejectionReasons = [] };
         Result<VulkanDevice> device = VulkanDevice.Create(Parts(instance), Request, Handles.Table);
         if (!device.IsSuccess)
@@ -69,12 +69,15 @@ internal sealed class TestDevice : IDisposable
 
     public GraphicsAdapterInfo Info { get; }
 
+    /// <summary>Gets the seam that records every command the device records and forwards it; <see langword="null"/> unless asked for.</summary>
+    public RecordingCommands? Commands { get; }
+
     public TrackingAllocator Allocator { get; }
 
     /// <summary>Gets what the device logged under its own category (not the validation layer's messages).</summary>
     public ValidationLog Log { get; }
 
-    public VulkanDevice.Parts Parts(VulkanInstance instance) => new(instance, false, Core, Gate, Info, _logger.CreateCategory("Graphics.Vulkan"), _commands);
+    public VulkanDevice.Parts Parts(VulkanInstance instance) => new(instance, false, Core, Gate, Info, _logger.CreateCategory("Graphics.Vulkan"), Commands);
 
     public void Dispose()
     {

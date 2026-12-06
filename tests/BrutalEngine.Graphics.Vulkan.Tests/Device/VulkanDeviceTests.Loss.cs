@@ -37,7 +37,13 @@ public sealed partial class VulkanDeviceTests
         nameof(VulkanDevice.IsFrameComplete),
         nameof(VulkanDevice.BeginFrame),
         nameof(VulkanDevice.Execute),
-        nameof(VulkanDevice.WaitIdle));
+        nameof(VulkanDevice.WaitIdle),
+        nameof(VulkanDevice.CreateSwapchain),
+        nameof(VulkanDevice.InjectValidationError),
+        nameof(VulkanDevice.AcquireImage),
+        nameof(VulkanDevice.Present),
+        nameof(VulkanDevice.DestroySwapchain),
+        nameof(VulkanDevice.DestroySurface));
 
     [Theory]
     [MemberData(nameof(LostMembers))]
@@ -45,7 +51,7 @@ public sealed partial class VulkanDeviceTests
     {
         OnEveryAdapter(d =>
         {
-            Prepared prepared = Prepare(d);
+            Prepared prepared = Prepare(d, fixture.Raw.Surface);
             LoseDevice(d);
             VulkanFaultInjector faults = ArmEveryCall(d);
 
@@ -254,7 +260,7 @@ public sealed partial class VulkanDeviceTests
     }
 
     // The objects every member's call needs, made before the loss and destroyed after it.
-    private static Prepared Prepare(TestDevice d)
+    private static Prepared Prepare(TestDevice d, VkSurfaceKHR rawSurface)
     {
         ulong texture = d.Created(d.Device.CreateTexture(Target));
         Layouts layouts = CreateBindingsLayout(d);
@@ -263,11 +269,17 @@ public sealed partial class VulkanDeviceTests
 
         // A completed frame in slot 0, so its fence has had a submit: a wait or poll there would reach the driver.
         Assert.True(d.Device.BeginFrame(0).IsSuccess && d.Device.Execute(Empty(0)).IsSuccess && d.Device.WaitForFrame(0).IsSuccess, d.Name);
-        return new Prepared(texture, d.Handles.Texture(texture), layouts, triangle, buffer);
+
+        // A swapchain on the collection's surface (not owned), for the presentation members.
+        ulong surface = d.Device.AdoptSurface(rawSurface, owned: false);
+        ulong swapchain = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), new SwapchainOptions(), 0))).Id;
+        return new Prepared(texture, d.Handles.Texture(texture), layouts, triangle, buffer, surface, swapchain);
     }
 
     private static void Release(TestDevice d, in Prepared prepared)
     {
+        d.Device.DestroySwapchain(prepared.Swapchain);
+        d.Device.DestroySurface(prepared.Surface);
         d.Device.Destroy(BackendObjectKind.Buffer, prepared.Buffer);
         Destroy(d, prepared.Triangle);
         Destroy(d, prepared.Layouts);
@@ -347,6 +359,23 @@ public sealed partial class VulkanDeviceTests
                 return d.Device.Execute(Empty(0)).Error;
             case nameof(VulkanDevice.WaitIdle):
                 return d.Device.WaitIdle().Error;
+            case nameof(VulkanDevice.CreateSwapchain):
+                return d.Device.CreateSwapchain(new BackendSwapchainRequest(0, PixelSizeWindow.Source(), new SwapchainOptions(), 0)).Error;
+            case nameof(VulkanDevice.InjectValidationError):
+                d.Device.InjectValidationError();
+                return null;
+            case nameof(VulkanDevice.AcquireImage):
+                Assert.Equal(SwapchainStatus.DeviceLost, d.Device.AcquireImage(p.Swapchain, 0).Status);
+                return null;
+            case nameof(VulkanDevice.Present):
+                Assert.Equal(SwapchainStatus.DeviceLost, d.Device.Present(p.Swapchain, 0).Status);
+                return null;
+            case nameof(VulkanDevice.DestroySwapchain):
+                d.Device.DestroySwapchain(p.Swapchain);
+                return null;
+            case nameof(VulkanDevice.DestroySurface):
+                d.Device.DestroySurface(p.Surface);
+                return null;
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, "No call for this member.");
         }
@@ -354,5 +383,5 @@ public sealed partial class VulkanDeviceTests
         return result.Error;
     }
 
-    private readonly record struct Prepared(ulong TextureId, TextureHandle Texture, Layouts Layouts, Triangle Triangle, ulong Buffer);
+    private readonly record struct Prepared(ulong TextureId, TextureHandle Texture, Layouts Layouts, Triangle Triangle, ulong Buffer, ulong Surface, ulong Swapchain);
 }

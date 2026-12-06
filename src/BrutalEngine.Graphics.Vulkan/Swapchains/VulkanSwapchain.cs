@@ -96,6 +96,9 @@ internal sealed unsafe class VulkanSwapchain : IDisposable
     /// <summary>Gets whether <see cref="Dispose"/> has run.</summary>
     public bool IsDisposed => _disposed;
 
+    /// <summary>Gets the present fences, for the device's bounded idle wait; <see langword="null"/> without present fences.</summary>
+    internal PresentFences? PresentFences => _presentFences;
+
     /// <summary>Creates a swapchain on a surface, or recreates one.</summary>
     /// <param name="core">The device; it outlives the swapchain.</param>
     /// <param name="surface">The surface, created from the device's instance; not the null handle.</param>
