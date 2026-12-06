@@ -15,7 +15,7 @@ namespace BrutalEngine.Graphics.Vulkan.Resources;
 /// The front end destroys everything it created before it disposes the device (its own leak report, graphics note
 /// section 13), so an entry left here is a backend leak: each is logged at <c>Error</c> as
 /// <c>Backend leak: texture 'atlas' was still alive at disposal and is destroyed now</c>, with <c>(unnamed)</c> in place
-/// of a missing name. Kinds go in section 5's order (textures, then buffers), each kind newest first.
+/// of a missing name. The device sweeps the kinds in section 5's order, each kind newest first.
 /// </para>
 /// <para>
 /// Stateless; called on the device's owner thread at disposal, after the device is idle and before the allocator is
@@ -24,34 +24,55 @@ namespace BrutalEngine.Graphics.Vulkan.Resources;
 /// </remarks>
 internal static class BackendLeakReport
 {
-    /// <summary>Destroys and logs every texture and buffer still in their tables.</summary>
+    /// <summary>Destroys and logs every texture, then every buffer, still in their tables.</summary>
     /// <param name="textures">The device's textures.</param>
     /// <param name="buffers">The device's buffers.</param>
     /// <param name="log">Where each leak is logged (the device's <c>Graphics.Vulkan</c> category).</param>
-    /// <returns>How many objects were destroyed (each factory's <c>Destroy</c> returned <see langword="true"/>); both tables are empty afterwards.</returns>
+    /// <returns>
+    /// How many objects were destroyed (each factory's <c>Destroy</c> returned <see langword="true"/>). Both tables are
+    /// empty afterwards unless a <c>Destroy</c> left its entry behind, as the remarks of
+    /// <see cref="DestroyAll{TEntry}(ObjectTable{TEntry}, string, Func{TEntry, string?}, Func{ulong, bool}, LogCategory)"/> describe.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="textures"/> or <paramref name="buffers"/> is <see langword="null"/>.</exception>
-    /// <remarks>
-    /// Each kind's loop takes the newest entry and destroys it, at most as many times as the table held entries when the
-    /// loop started. So if a factory's <c>Destroy</c> ever failed to remove a live entry, disposal would still end
-    /// (that entry is logged again on each remaining step and left in its table) instead of looping forever.
-    /// </remarks>
     public static int DestroyAll(TextureFactory textures, BufferFactory buffers, LogCategory log)
     {
         ArgumentNullException.ThrowIfNull(textures);
         ArgumentNullException.ThrowIfNull(buffers);
-        int destroyed = 0;
-        int left = textures.Table.Count;
-        for (int step = 0; step < left && TryGetNewest(textures.Table, out ulong id, out TextureFactory.Entry texture); step++)
-        {
-            log.Error($"Backend leak: texture {Quoted(texture.Description.DebugName)} was still alive at disposal and is destroyed now");
-            destroyed += textures.Destroy(id) ? 1 : 0;
-        }
+        int destroyed = DestroyAll(textures.Table, "texture", texture => texture.Description.DebugName, textures.Destroy, log);
+        return destroyed + DestroyAll(buffers.Table, "buffer", buffer => buffer.Name, buffers.Destroy, log);
+    }
 
-        left = buffers.Table.Count;
-        for (int step = 0; step < left && TryGetNewest(buffers.Table, out ulong id, out BufferFactory.Entry buffer); step++)
+    /// <summary>Destroys and logs, newest first, every object of one kind still in its table.</summary>
+    /// <typeparam name="TEntry">The table's entry.</typeparam>
+    /// <param name="table">The kind's table.</param>
+    /// <param name="kind">The kind's name in the log line, such as <c>texture view</c>.</param>
+    /// <param name="name">Reads an entry's debug name; <see langword="null"/> or empty logs <c>(unnamed)</c>.</param>
+    /// <param name="destroy">Destroys one object by id and removes it from <paramref name="table"/>; <see langword="true"/> when it did.</param>
+    /// <param name="log">Where each leak is logged (the device's <c>Graphics.Vulkan</c> category), before its destroy.</param>
+    /// <returns>
+    /// How many calls of <paramref name="destroy"/> returned <see langword="true"/>. The table is empty afterwards unless a
+    /// call left its entry behind (see remarks).
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="table"/>, <paramref name="kind"/>, <paramref name="name"/> or <paramref name="destroy"/> is <see langword="null"/>.</exception>
+    /// <remarks>
+    /// The loop takes the newest entry and destroys it, at most as many times as the table held entries when it started.
+    /// So if a <c>Destroy</c> ever failed to remove a live entry, disposal would still end instead of looping forever:
+    /// that entry is logged again on each remaining step and stays in the table, and so does every older entry of the
+    /// kind, which the loop never reaches. The factories' <c>Destroy</c> returns <see langword="false"/> only for an id
+    /// that isn't in the table, so the path is unreachable from the device.
+    /// </remarks>
+    public static int DestroyAll<TEntry>(ObjectTable<TEntry> table, string kind, Func<TEntry, string?> name, Func<ulong, bool> destroy, LogCategory log)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(kind);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(destroy);
+        int destroyed = 0;
+        int left = table.Count;
+        for (int step = 0; step < left && TryGetNewest(table, out ulong id, out TEntry entry); step++)
         {
-            log.Error($"Backend leak: buffer {Quoted(buffer.Name)} was still alive at disposal and is destroyed now");
-            destroyed += buffers.Destroy(id) ? 1 : 0;
+            log.Error($"Backend leak: {kind} {Quoted(name(entry))} was still alive at disposal and is destroyed now");
+            destroyed += destroy(id) ? 1 : 0;
         }
 
         return destroyed;

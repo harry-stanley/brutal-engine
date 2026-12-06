@@ -239,7 +239,7 @@ public sealed class VulkanBackend : IGraphicsBackend
         ArgumentNullException.ThrowIfNull(objects);
         ArgumentNullException.ThrowIfNull(probes);
         var plan = AdapterEnumeration.Request.From(request, _validationAllowList);
-        Result<VulkanInstance> created = InstanceFactory.Create(plan.Instance with { InstanceDestroys = probes.Instances }, probes.Gate);
+        Result<VulkanInstance> created = InstanceFactory.Create(plan.Instance with { InstanceDestroys = probes.Instances, ValidationHandles = probes.SinkHandles }, probes.Gate);
         if (!created.TryGetValue(out VulkanInstance? instance))
         {
             return created.Error;
@@ -386,6 +386,9 @@ public sealed class VulkanBackend : IGraphicsBackend
         /// lack a feature or presentation on every host; <see langword="null"/> (production) keeps the adapter as read.
         /// </summary>
         public Func<AdapterCandidate, AdapterCandidate>? Candidate { get; init; }
+
+        /// <summary>Gets a test's counter of the validation sink's live handle, or <see langword="null"/>.</summary>
+        public ValidationSink.HandleTracker? SinkHandles { get; init; }
     }
 
     // What a device creation has made so far, released newest first when it fails.

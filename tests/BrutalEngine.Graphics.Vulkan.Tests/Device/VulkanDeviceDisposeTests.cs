@@ -1,0 +1,260 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Brutal.VulkanApi;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Instances;
+using BrutalEngine.Graphics.Vulkan.Tests.DeviceCreation;
+using BrutalEngine.Graphics.Vulkan.Tests.Devices;
+using BrutalEngine.Graphics.Vulkan.Tests.Recording;
+using BrutalEngine.Graphics.Vulkan.Tests.Swapchains;
+using Xunit;
+
+namespace BrutalEngine.Graphics.Vulkan.Tests;
+
+/// <summary>
+/// The backend device's disposal (docs/design/graphics-vulkan.md section 5, "Shutdown" and the abandon rule): the order
+/// it destroys in, through its destroy-order trace and its leak log, the wait before it, and the abandon after a timeout
+/// loss. The rows on test devices run on every adapter that presents to the collection's raw surface; the rows on devices
+/// made through the public backend own their instance and run on every adapter the backend accepts.
+/// </summary>
+[Trait("Category", "Gpu")]
+[Collection(nameof(SharedRawSurface))]
+public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture fixture)
+{
+    private const string Abandoned = "device abandoned after a GPU timeout: native objects leaked";
+
+    // Section 5's order of the persistent kinds, then the device's own objects.
+    private static readonly string[] _kinds =
+    [
+        "graphics pipeline", "compute pipeline", "bind group", "descriptor pools", "pipeline layout", "bind group layout",
+        "shader module", "sampler", "texture view", "texture", "buffer",
+    ];
+
+    private static readonly Dictionary<BackendObjectKind, string> _kindNames = new()
+    {
+        [BackendObjectKind.GraphicsPipeline] = "graphics pipeline",
+        [BackendObjectKind.ComputePipeline] = "compute pipeline",
+        [BackendObjectKind.BindGroup] = "bind group",
+        [BackendObjectKind.PipelineLayout] = "pipeline layout",
+        [BackendObjectKind.BindGroupLayout] = "bind group layout",
+        [BackendObjectKind.ShaderModule] = "shader module",
+        [BackendObjectKind.Sampler] = "sampler",
+        [BackendObjectKind.TextureView] = "texture view",
+        [BackendObjectKind.Texture] = "texture",
+        [BackendObjectKind.Buffer] = "buffer",
+    };
+
+    // Every kind left alive, with a swapchain, an adopted surface and an open frame's bind group: the leaks go kind by
+    // kind in section 5's order, each logged once, then the swapchain and surface, then the device's own objects. The
+    // swapchain's images and the frame group aren't leaks. Two named buffers show a kind's newest-first order.
+    [Fact]
+    public void Dispose_LeakedObjects_DestroysInOrder()
+    {
+        OnEveryAdapter(d =>
+        {
+            List<(BackendObjectKind Kind, ulong Id)> objects = VulkanDeviceTests.CreateOneOfEach(d);
+            ulong first = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "first" }, BackendMemory.DeviceLocal)).Id;
+            ulong second = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "second" }, BackendMemory.DeviceLocal)).Id;
+            objects.AddRange([(BackendObjectKind.Buffer, first), (BackendObjectKind.Buffer, second)]);
+            ulong surface = d.Device.AdoptSurface(fixture.Raw.Surface, owned: false);
+            _ = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), new SwapchainOptions(), 0)));
+            ulong uniform = objects.First(o => o.Kind == BackendObjectKind.Buffer).Id;
+            ulong set1 = objects.Where(o => o.Kind == BackendObjectKind.BindGroupLayout).ElementAt(1).Id;
+            Assert.True(d.Device.BeginFrame(0).IsSuccess);
+            _ = d.Created(d.Device.CreateBindGroup(new BindGroupDescription
+            {
+                Layout = d.Handles.GroupLayout(set1),
+                Entries = (BindGroupEntry[])[BindGroupEntry.FromBuffer(0, new BufferBinding(d.Handles.Buffer(uniform)))],
+                Lifetime = BindGroupLifetime.Frame,
+            }));
+            List<string> trace = [];
+            d.Device.DisposeTrace = trace;
+            int logged = d.Log.Entries.Count;
+
+            d.Device.Dispose();
+
+            List<string> expected = [];
+            foreach (string kind in _kinds)
+            {
+                expected.AddRange(kind == "descriptor pools" ? [kind] : objects.Where(o => _kindNames[o.Kind] == kind).Select(_ => kind));
+            }
+
+            expected.AddRange(["swapchain", "surface", "canary", "frame slots", "frame pools", "pipeline cache", "allocator", "device"]);
+            Assert.Equal(expected, trace);
+            string[] leaks = [.. d.Log.Entries.Skip(logged).Where(e => e.Message.StartsWith("Backend leak: ", StringComparison.Ordinal)).Select(e => e.Message)];
+            Assert.Equal(expected.Count(e => _kindNames.ContainsValue(e)), leaks.Length);
+            Assert.All(d.Log.Entries.Skip(logged).Where(e => e.Message.StartsWith("Backend leak: ", StringComparison.Ordinal)), e => Assert.Equal(LogLevel.Error, e.Level));
+            Assert.Equal(
+                [.. expected.Where(e => _kindNames.ContainsValue(e))],
+                leaks.Select(l => _kindNames.Values.Where(k => l.StartsWith($"Backend leak: {k} ", StringComparison.Ordinal)).MaxBy(k => k.Length)).ToArray());
+            string[] buffers = [.. leaks.Where(l => l.Contains("'first'", StringComparison.Ordinal) || l.Contains("'second'", StringComparison.Ordinal))];
+            Assert.Equal(
+                ["Backend leak: buffer 'second' was still alive at disposal and is destroyed now", "Backend leak: buffer 'first' was still alive at disposal and is destroyed now"],
+                buffers);
+            Assert.True(d.Core.IsDisposed);
+        });
+    }
+
+    // Twice is once: the second call destroys and logs nothing. A device the backend made owns its instance, which goes
+    // last, and with it the validation sink's handle.
+    [Fact]
+    public void Dispose_Twice_Once()
+    {
+        using BackendRig rig = new();
+        BackendDeviceRequest request = rig.Request();
+        int[] suitable = rig.Suitable(request);
+        foreach (int index in suitable)
+        {
+            (int devices, int instances, int start) = (rig.Devices.Destroyed, rig.Instances.Destroyed, rig.Sink.Entries.Count);
+            VulkanDevice device = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), rig.Probes()).Value;
+            _ = device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "kept" }, BackendMemory.DeviceLocal);
+            List<string> trace = [];
+            device.DisposeTrace = trace;
+            Assert.Equal(1, rig.SinkHandles.Live);
+
+            device.Dispose();
+            int logged = rig.Sink.Entries.Count;
+            string[] once = [.. trace];
+            device.Dispose();
+
+            Assert.Equal(once, trace);
+            Assert.Equal(["device", "instance"], once[^2..]);
+            Assert.Equal(logged, rig.Sink.Entries.Count);
+            Assert.Equal(1, rig.Sink.Entries.Skip(start).Count(e => e.Message == "Backend leak: buffer 'kept' was still alive at disposal and is destroyed now"));
+            Assert.Equal((devices + 1, instances + 1, 0), (rig.Devices.Destroyed, rig.Instances.Destroyed, rig.SinkHandles.Live));
+        }
+
+        Assert.NotEmpty(suitable);
+        Assert.DoesNotContain(rig.Sink.Entries, e => e.Level >= LogLevel.Warning && !e.Message.StartsWith("Backend leak: ", StringComparison.Ordinal));
+    }
+
+    // A test device doesn't own its instance: disposal ends with the device and leaves the instance alive.
+    [Fact]
+    public void Dispose_SharedInstance_IsLeftAlive()
+    {
+        OnEveryAdapter(d =>
+        {
+            List<string> trace = [];
+            d.Device.DisposeTrace = trace;
+
+            d.Device.Dispose();
+
+            Assert.Equal("device", trace[^1]);
+            Assert.DoesNotContain("instance", trace);
+            Assert.False(fixture.Raw.Instance.IsDisposed);
+        });
+    }
+
+    // After a timeout loss (a real frame whose fence wait times out), Dispose waits for nothing and destroys nothing:
+    // every Vulkan call stays armed, no leak is logged, the core, the instance and the sink's handle stay, and one Error
+    // line says so. Once checked, the row releases the abandoned device and its instance itself, because NVIDIA's Linux
+    // driver crashes the run's last instance destroy while a device of its lives.
+    [Fact]
+    public void Dispose_AfterTimeoutLoss_Abandons()
+    {
+        using BackendRig rig = new();
+        BackendDeviceRequest request = rig.Request();
+        int[] suitable = rig.Suitable(request);
+        foreach (int index in suitable)
+        {
+            int start = rig.Sink.Entries.Count;
+            VulkanDevice device = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), rig.Probes()).Value;
+            (int devices, int instances) = (rig.Devices.Destroyed, rig.Instances.Destroyed);
+            _ = device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "kept" }, BackendMemory.DeviceLocal);
+            Assert.True(device.BeginFrame(0).IsSuccess && device.Execute(GraphicsInternals.NewFramePlan(0, 0, [], [])).IsSuccess);
+            VulkanFaultInjector timeout = new();
+            timeout.FailNth(VulkanCall.WaitForFences, 1, VkResult.Timeout);
+            device.Gate.Faults = timeout;
+            Assert.False(device.WaitForFrame(0).IsSuccess);
+            Assert.True(device.Gate.LostTimedOut);
+            VulkanFaultInjector calls = new();
+            foreach (VulkanCall call in Enum.GetValues<VulkanCall>())
+            {
+                calls.FailNth(call, 1, VkResult.ErrorUnknown);
+            }
+
+            device.Gate.Faults = calls;
+            List<string> trace = [];
+            device.DisposeTrace = trace;
+            int logged = rig.Sink.Entries.Count;
+
+            device.Dispose();
+            device.Dispose();
+
+            VulkanCall[] made = [.. Enum.GetValues<VulkanCall>().Where(call => !VulkanDeviceTests.StillArmed(calls, call))];
+            device.Gate.Faults = null;
+            (LogLevel Level, string Message)[] lines = [.. rig.Sink.Entries.Skip(logged)];
+            Assert.Empty(made);
+            Assert.Empty(trace);
+            Assert.Equal([(LogLevel.Error, Abandoned)], lines);
+            Assert.Equal((devices, instances, 1), (rig.Devices.Destroyed, rig.Instances.Destroyed, rig.SinkHandles.Live));
+            Assert.False(device.Core.IsDisposed || device.Instance.IsDisposed);
+            Assert.Equal(0, rig.Allocator.LiveAllocationCount);
+            Assert.DoesNotContain(rig.Sink.Entries.Skip(start), e => e.Level >= LogLevel.Warning && e.Message != Abandoned);
+            Release(device);
+        }
+
+        Assert.NotEmpty(suitable);
+    }
+
+    // After a reported loss Dispose still waits, with vkDeviceWaitIdle alone (no fence wait), then destroys everything.
+    [Fact]
+    public void Dispose_AfterReportedLoss_WaitsThenDestroys()
+    {
+        OnEveryAdapter(d =>
+        {
+            _ = VulkanDeviceTests.CreateOneOfEach(d);
+            d.Gate.MarkLost(timedOut: false);
+            VulkanFaultInjector faults = new();
+            faults.FailNth(VulkanCall.DeviceWaitIdle, 1, VkResult.ErrorDeviceLost);
+            faults.FailNth(VulkanCall.WaitForFences, 1, VkResult.ErrorDeviceLost);
+            d.Gate.Faults = faults;
+
+            d.Device.Dispose();
+
+            bool waited = !VulkanDeviceTests.StillArmed(faults, VulkanCall.DeviceWaitIdle);
+            bool fenced = !VulkanDeviceTests.StillArmed(faults, VulkanCall.WaitForFences);
+            d.Gate.Faults = null;
+            Assert.True(waited, "Dispose didn't wait for the device after a reported loss");
+            Assert.False(fenced, "Dispose waited for a fence after a reported loss");
+            Assert.True(d.Core.IsDisposed);
+            Assert.DoesNotContain(d.Log.Entries, e => e.Message == Abandoned);
+        });
+    }
+
+    // Destroys an abandoned device's core and instance (its children with them, which the layer then reports).
+    private static unsafe void Release(VulkanDevice device)
+    {
+        Device native = device.Core.Device;
+
+        // Sound: the device is alive (abandoned, never destroyed); the real frame is waited for before anything goes.
+        _ = native.PInvoke.vkDeviceWaitIdle.Invoke(native.Handle);
+        device.Core.Dispose();
+        device.Instance.Dispose();
+    }
+
+    // Runs the body once per presenting adapter on a test device of its own, then checks that validation reported no error
+    // or warning during it, the device's disposal included.
+    private void OnEveryAdapter(Action<TestDevice> body)
+    {
+        VulkanInstance instance = fixture.Raw.Instance;
+        int start = fixture.Sink.Entries.Count;
+        (long, long) before = (instance.ValidationErrors, instance.ValidationWarnings);
+        List<string> ran = [];
+        foreach (GpuDevices.Adapter adapter in fixture.Raw.Presenting())
+        {
+            using (TestDevice device = new(instance, adapter))
+            {
+                body(device);
+            }
+
+            ran.Add(adapter.Candidate.Name);
+        }
+
+        Assert.NotEmpty(ran);
+        string[] messages = [.. fixture.Sink.Entries.Skip(start).Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message)];
+        Assert.True((instance.ValidationErrors, instance.ValidationWarnings) == before && messages.Length == 0, string.Join('\n', messages));
+    }
+}
