@@ -46,9 +46,10 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
         [BackendObjectKind.Buffer] = "buffer",
     };
 
-    // Every kind left alive, with a swapchain, an adopted surface and an open frame's bind group: the leaks go kind by
-    // kind in section 5's order, each logged once, then the swapchain and surface, then the device's own objects. The
-    // swapchain's images and the frame group aren't leaks. Two named buffers show a kind's newest-first order.
+    // Every kind left alive, with two swapchains (a recreation leaves the retired one in the table), two adopted surfaces
+    // and a frame bind group of a slot not reset since: the leaks go kind by kind in section 5's order, each logged once,
+    // then every swapchain and every surface, then the device's own objects. The swapchains' images and the frame group
+    // aren't leaks. Two named buffers show a kind's newest-first order.
     [Fact]
     public void Dispose_LeakedObjects_DestroysInOrder()
     {
@@ -59,7 +60,9 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
             ulong second = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "second" }, BackendMemory.DeviceLocal)).Id;
             objects.AddRange([(BackendObjectKind.Buffer, first), (BackendObjectKind.Buffer, second)]);
             ulong surface = d.Device.AdoptSurface(fixture.Raw.Surface, owned: false);
-            _ = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), new SwapchainOptions(), 0)));
+            _ = d.Device.AdoptSurface(fixture.Raw.Surface, owned: false);
+            BackendSwapchain retired = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), new SwapchainOptions(), 0)));
+            _ = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), new SwapchainOptions(), retired.Id)));
             ulong uniform = objects.First(o => o.Kind == BackendObjectKind.Buffer).Id;
             ulong set1 = objects.Where(o => o.Kind == BackendObjectKind.BindGroupLayout).ElementAt(1).Id;
             Assert.True(d.Device.BeginFrame(0).IsSuccess);
@@ -81,7 +84,7 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
                 expected.AddRange(kind == "descriptor pools" ? [kind] : objects.Where(o => _kindNames[o.Kind] == kind).Select(_ => kind));
             }
 
-            expected.AddRange(["swapchain", "surface", "canary", "frame slots", "frame pools", "pipeline cache", "allocator", "device"]);
+            expected.AddRange(["swapchain", "swapchain", "surface", "surface", "canary", "frame slots", "frame pools", "pipeline cache", "allocator", "device"]);
             Assert.Equal(expected, trace);
             string[] leaks = [.. d.Log.Entries.Skip(logged).Where(e => e.Message.StartsWith("Backend leak: ", StringComparison.Ordinal)).Select(e => e.Message)];
             Assert.Equal(expected.Count(e => _kindNames.ContainsValue(e)), leaks.Length);
@@ -219,6 +222,33 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
             d.Gate.Faults = null;
             Assert.True(waited, "Dispose didn't wait for the device after a reported loss");
             Assert.False(fenced, "Dispose waited for a fence after a reported loss");
+            Assert.True(d.Core.IsDisposed);
+            Assert.DoesNotContain(d.Log.Entries, e => e.Message == Abandoned);
+        });
+    }
+
+    // A reported loss that Dispose's own wait meets (DEVICE_LOST from its fence wait, after the real frame finished):
+    // Dispose still waits for the device with vkDeviceWaitIdle, then destroys everything.
+    [Fact]
+    public void Dispose_LossDuringItsWait_StillWaitsForTheDevice()
+    {
+        OnEveryAdapter(d =>
+        {
+            _ = VulkanDeviceTests.CreateOneOfEach(d);
+            Assert.True(d.Device.BeginFrame(0).IsSuccess && d.Device.Execute(GraphicsInternals.NewFramePlan(0, 0, [], [])).IsSuccess && d.Device.WaitForFrame(0).IsSuccess, d.Name);
+            VulkanFaultInjector faults = new();
+            faults.FailNth(VulkanCall.WaitForFences, 1, VkResult.ErrorDeviceLost);
+            faults.FailNth(VulkanCall.DeviceWaitIdle, 1, VkResult.ErrorDeviceLost);
+            d.Gate.Faults = faults;
+
+            d.Device.Dispose();
+
+            bool fenced = !VulkanDeviceTests.StillArmed(faults, VulkanCall.WaitForFences);
+            bool waited = !VulkanDeviceTests.StillArmed(faults, VulkanCall.DeviceWaitIdle);
+            d.Gate.Faults = null;
+            Assert.True(fenced, "Dispose didn't wait for the submitted frame");
+            Assert.True(d.Gate.IsLost && !d.Gate.LostTimedOut, d.Name);
+            Assert.True(waited, "Dispose didn't wait for the device after its own wait reported the loss");
             Assert.True(d.Core.IsDisposed);
             Assert.DoesNotContain(d.Log.Entries, e => e.Message == Abandoned);
         });

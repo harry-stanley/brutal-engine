@@ -28,15 +28,17 @@ internal sealed partial class VulkanDevice
     /// <remarks>
     /// <para>
     /// The wait: on a live device the bounded <see cref="WaitIdle"/> (fence and present-fence waits of at most
-    /// <c>GpuTimeout</c>, then <c>vkDeviceWaitIdle</c>); after a reported loss <c>vkDeviceWaitIdle</c> alone, through the
-    /// gate, its <c>VK_ERROR_DEVICE_LOST</c> ignored, because destroying objects stays valid after a reported loss.
+    /// <c>GpuTimeout</c>, then <c>vkDeviceWaitIdle</c>). Then, whenever the device is lost by a reported loss, whether
+    /// before the call or reported by that wait (which stops at the failed fence wait), <c>vkDeviceWaitIdle</c> again,
+    /// through the gate, its <c>VK_ERROR_DEVICE_LOST</c> ignored, because destroying objects stays valid after a reported
+    /// loss.
     /// </para>
     /// <para>
     /// Then every persistent object still in the device's tables, each logged at <see cref="LogLevel.Error"/> as
     /// <c>Backend leak: texture view 'shadow' was still alive at disposal and is destroyed now</c> (<c>(unnamed)</c>
     /// without a name), each kind newest first: graphics pipelines, compute pipelines, bind groups and then their pools,
     /// pipeline layouts, bind group layouts, shader modules, samplers, texture views, textures and buffers. Swapchain
-    /// images and views and the open frames' bind groups aren't leaks: their ids are forgotten first. Then the swapchains,
+    /// images and views and the frame bind groups of every slot not reset since aren't leaks: their ids are forgotten first. Then the swapchains,
     /// the surfaces (destroying those the device owns, the unused selection surface included), the validation canary,
     /// the frame slots, the frame descriptor pools, the pipeline cache, the allocator, the device core and, when the device
     /// owns it, the instance (its messenger, then the instance, then the sink's handle).
@@ -44,8 +46,9 @@ internal sealed partial class VulkanDevice
     /// <para>
     /// After a timeout loss (<see cref="VulkanCallGate.LostTimedOut"/>), including one the wait meets, a hung GPU may
     /// still use every object, so nothing native is waited for or destroyed: one <see cref="LogLevel.Error"/> line,
-    /// <c>device abandoned after a GPU timeout: native objects leaked</c>, is logged, the frame slots' and pools' unmanaged arrays are freed, and the instance and its sink's handle stay alive,
-    /// because the layer may still call back. A second call does nothing. May allocate (log text, the order's lambdas).
+    /// <c>device abandoned after a GPU timeout: native objects leaked</c>, is logged, the frame slots' and pools'
+    /// unmanaged arrays are freed, and the instance and its sink's handle stay alive, because the layer may still call
+    /// back. A second call does nothing. May allocate (log text, the order's lambdas).
     /// </para>
     /// </remarks>
     public void Dispose()
@@ -61,7 +64,9 @@ internal sealed partial class VulkanDevice
             // A failure needs no handling here: a timeout marks the gate, checked next; a reported loss allows destroying.
             _ = WaitIdle();
         }
-        else if (!_gate.LostTimedOut)
+
+        // A separate check: WaitIdle stops at a fence wait that reports the loss, before its own vkDeviceWaitIdle.
+        if (_gate.IsLost && !_gate.LostTimedOut)
         {
             WaitIdleAfterLoss();
         }
@@ -130,7 +135,8 @@ internal sealed partial class VulkanDevice
         _ = _gate.Check(result, VulkanCall.DeviceWaitIdle);
     }
 
-    // Swapchain images and views belong to their swapchains, and the open frames' bind groups to their slots' pools:
+    // Swapchain images and views belong to their swapchains, and the frame bind groups of every slot not reset since
+    // (the open frame's and completed frames') to their slots' pools, which take them back at the reset or disposal:
     // forgotten here so the leak sweep sees only objects the front end created.
     private void ForgetNonLeaks()
     {
