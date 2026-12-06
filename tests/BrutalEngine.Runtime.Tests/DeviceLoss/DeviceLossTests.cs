@@ -6,6 +6,7 @@ using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
 using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Platform;
 using BrutalEngine.Runtime.Internal;
 using BrutalEngine.Runtime.Tests.Minimised;
 using BrutalEngine.Runtime.Tests.Rendering;
@@ -85,12 +86,19 @@ public sealed class DeviceLossTests
         using GraphicsHarness harness = new();
         EngineError error = new(ErrorKind.Native, "The probe's atlas can't be made again.", 9);
         CrashReportFiles report = new(harness);
+        GraphicsAdapterInfo? adapter = null;
+        WindowSize pixels = default;
         LoopProbe probe = new(harness, "p")
         {
             OwnsGpuResources = true,
             Recreated = error,
             OnEnd = frame => ScriptLossAfterFrame0(harness, frame, "SubmitFrame"),
-            OnStop = _ => report.Capture(),
+            OnStop = context =>
+            {
+                report.Capture();
+                adapter = context.Graphics!.Adapter;
+                pixels = harness.Platform!.Windows[0].PixelSize;
+            },
         };
 
         (HostRunResult result, HostRun run) = harness.Execute(new GraphicsGame(harness, probe) { OnInitialize = _ => report.Locate() }, harness.Options(o => o with { FrameLimit = 3 }));
@@ -116,6 +124,8 @@ public sealed class DeviceLossTests
         Assert.Contains(error.Message, text, StringComparison.Ordinal);
         Assert.DoesNotContain("== Exception ==", text, StringComparison.Ordinal);
         Assert.Contains("Video driver: fake\n", text, StringComparison.Ordinal);
+        Assert.Contains($"\nWindow pixel size: {pixels.Width}x{pixels.Height}\n", text, StringComparison.Ordinal);
+        Assert.Contains($"\nGraphics adapter: {adapter!.Name}, driver {adapter.Driver}, API {adapter.ApiVersion}\n", text, StringComparison.Ordinal);
         Assert.Contains("Last 2 frame deltas", text, StringComparison.Ordinal);
     }
 
@@ -178,6 +188,10 @@ public sealed class DeviceLossTests
             int end = Nth(harness.Journal, "end p", 2);
             Assert.Equal(["end p", "shutdown", "stop p, device lost True"], harness.Journal[end..]);
             Assert.True(graphics.IsLost);
+
+            // The main swapchain was abandoned with the device, not destroyed: it is still live on it (a destroyed one
+            // throws StaleHandleException).
+            _ = graphics.GetSwapchainInfo(harness.Context.Swapchain);
             Assert.False(harness.Platform!.Windows[0].IsDisposed);
             Assert.DoesNotContain(harness.Backend.LastDevice!.Calls, call => call.Operation is FakeBackendOperation.WaitIdle or FakeBackendOperation.Dispose
                 or FakeBackendOperation.DestroySwapchain or FakeBackendOperation.DestroySurface or FakeBackendOperation.Destroy);
@@ -231,6 +245,56 @@ public sealed class DeviceLossTests
         harness.Context!.Graphics!.Dispose();
         Assert.Equal(0, tracker.LiveAllocationCount);
     }
+
+    [Fact]
+    public void Recovered_LeakCheckCoversEngineAllocator()
+    {
+        using GraphicsHarness harness = new();
+        INativeAllocator? deviceAllocator = null;
+        nint leaked = 0;
+        LoopProbe probe = new(harness, "p")
+        {
+            OnEnd = frame =>
+            {
+                ScriptLossAfterFrame0(harness, frame, "SubmitFrame");
+                if (frame.FrameNumber == 0)
+                {
+                    // A block allocated through the device's allocator and never freed by the run: an engine allocation
+                    // the world never saw.
+                    deviceAllocator = harness.Backend.LastDevice!.Request.Allocator;
+                    leaked = Allocate(deviceAllocator);
+                }
+            },
+        };
+        try
+        {
+            (HostRunResult result, HostRun run) = harness.Execute(new GraphicsGame(harness, probe), harness.Options(o => o with { FrameLimit = 3 }));
+
+            // The reported loss was recovered and the run reached its limit; with no timeout the check covers the whole
+            // engine allocator, the device's allocations included, so it found the block.
+            Assert.Equal(HostExitCode.RuntimeFailure, result.ExitCode);
+            Assert.Equal(3, result.FramesRun);
+            Assert.Equal(2, harness.Journal.Count(entry => entry == "device"));
+            Assert.Same(run.LeakTracker, deviceAllocator);
+            string line = Assert.Single(GraphicsHarness.LogLines(run.LogTail!), line => line.Contains("leak check", StringComparison.Ordinal));
+            Assert.StartsWith("Error Runtime The leak check found", line, StringComparison.Ordinal);
+            Assert.Contains("Allocator 'engine'", line, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (leaked != 0)
+            {
+                Free(deviceAllocator!, leaked);
+            }
+        }
+    }
+
+    // Allocates 64 bytes from the allocator, returned as an address.
+    // Sound: the block is never dereferenced, only freed once through the same allocator by Free.
+    private static unsafe nint Allocate(INativeAllocator allocator) => (nint)allocator.Allocate(64, 16);
+
+    // Frees a block Allocate returned. Sound: the address came from this allocator's Allocate and is freed once.
+    private static unsafe void Free(INativeAllocator allocator, nint block) => allocator.Free((void*)block);
 
     // At frame 0's end, scripts frame 1 to lose the device at the call, as a reported loss or, with Timeout, a hung GPU.
     private static void ScriptLossAfterFrame0(GraphicsHarness harness, FrameContext frame, string call, ErrorKind kind = ErrorKind.Unavailable)
