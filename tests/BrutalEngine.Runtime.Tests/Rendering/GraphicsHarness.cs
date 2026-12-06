@@ -28,6 +28,9 @@ internal sealed class GraphicsHarness : IDisposable
 
     public PlatformOptions? PlatformOptions { get; private set; }
 
+    // The options the platform's CreateWindow received.
+    public WindowOptions? WindowOptions { get; set; }
+
     public EngineContext? Context { get; set; }
 
     // Set on the platform once it is created, before the host uses it.
@@ -143,6 +146,7 @@ internal sealed class JournalPlatform(FakePlatform inner, GraphicsHarness harnes
     public Result<IWindow> CreateWindow(WindowOptions options)
     {
         harness.Journal.Add($"window '{options.Title}'");
+        harness.WindowOptions = options;
         Result<IWindow> created = inner.CreateWindow(options);
         return created.TryGetValue(out IWindow? window) ? new JournalWindow(window, harness) : created;
     }

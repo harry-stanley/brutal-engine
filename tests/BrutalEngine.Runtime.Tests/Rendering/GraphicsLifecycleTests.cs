@@ -35,6 +35,39 @@ public sealed class GraphicsLifecycleTests
     }
 
     [Fact]
+    public void GraphicsSteps_ForwardTheOptions()
+    {
+        using GraphicsHarness harness = new();
+        harness.Backend.Script.Adapters.Add(FakeBackendScript.CreateAdapter(1));
+        WindowOptions window = new() { Title = "Custom title", ContentSize = new WindowSize(800, 450), Mode = WindowMode.BorderlessFullscreen, Resizable = false };
+        PresentMode? presentMode = null;
+        GraphicsGame game = new(harness)
+        {
+            OnInitialize = context =>
+            {
+                presentMode = context.Graphics!.GetSwapchainInfo(context.Swapchain).PresentMode;
+                return Result.Success;
+            },
+        };
+        EngineOptions options = harness.Options(o => o with
+        {
+            Window = window,
+            Graphics = new GraphicsSettings { Validation = null, Adapter = AdapterSelection.ByIndex(1), FramesInFlight = 3, PresentMode = PresentMode.Mailbox },
+        });
+
+        (HostRunResult result, _) = harness.Execute(game, options);
+
+        // Every setting other than the defaults arrives: the window's options as given (a custom title is kept), the
+        // device's validation default (development builds), adapter, frames in flight and name, and the present mode.
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(window, harness.WindowOptions);
+        FakeBackendDevice device = harness.Backend.LastDevice!;
+        Assert.Equal((RuntimeFeatures.IsDevelopmentBuild, 3, "GraphicsTests"), (device.Request.Validation, device.Request.FramesInFlight, device.Request.ApplicationName));
+        Assert.Equal(1, device.Adapter.Index);
+        Assert.Equal(PresentMode.Mailbox, presentMode);
+    }
+
+    [Fact]
     public void StepOrder_NoSurface_SkipsTheGraphicsSteps()
     {
         using GraphicsHarness harness = new();
