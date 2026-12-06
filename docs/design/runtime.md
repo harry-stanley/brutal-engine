@@ -510,13 +510,14 @@ TestUtilities' "headless host stub" (`docs/04-repo-layout.md:64`) lands with R1a
 ```csharp
 namespace BrutalEngine.TestUtilities;
 
-public sealed class HeadlessHost
+public sealed class HeadlessHost : IDisposable
 {
     public HeadlessHost(HeadlessHostOptions options);
     public FakePlatform Platform { get; }
     public ManualTimeProvider Time { get; }
     public HostRunResult Run<TGame>(int frames) where TGame : IGame, new();
     public HostRunResult Run(IGame game, int frames);
+    public void Dispose();                               // ends the platform and deletes its temporary folders
 }
 
 public sealed record HeadlessHostOptions
@@ -541,7 +542,8 @@ public sealed class ManualTimeProvider : TimeProvider
 ```
 
 - **What it fakes:** the operating system and, optionally, the GPU. `FakePlatform` has no SDL: its windows have the sizes and states the test sets, a fake `IVulkanSurfaceSource` that only a fake backend accepts, events the test enqueues, a base directory and a user data directory in fresh temporary folders, and message boxes recorded instead of shown. Graphics is the in-memory fake backend from the render interface's split (G2b). The real Vulkan backend can't use a fake surface, so real-GPU coverage comes from the conformance project's offscreen devices (the splash test, section 11) and from samples on the real `SdlPlatform` in `vulkan-smoke`.
-- **Which setting wins.** `Run(game, frames)` sets `Engine.FrameLimit` to `frames`, replacing any value in `Engine`. The headless host always replaces `Engine.Backends` with its own (`CreatePlatform` returning its `FakePlatform`, `Graphics` from `HeadlessHostOptions.Graphics`, `ShowFatalError` recording into `FakePlatform.MessageBoxes`). With `Graphics` null it forces `Headless = NoSurface`; with a backend it keeps `Engine.Headless` (`None` or `Offscreen`, which the fake platform only reports). **Time:** `ManualTimeProvider` is the platform's clock. With graphics, each `PumpEvents` advances it by `FrameTime` (standing in for present pacing). Under `NoSurface` the pump doesn't advance it, and `WaitForEvents(timeout)` advances it by the timeout and returns at once, so pacing costs no real time. Tests can also call `Advance` themselves, for example inside a module, to script a long frame.
+- **Which setting wins.** `Run(game, frames)` sets `Engine.FrameLimit` to `frames`, replacing any value in `Engine`. The headless host always replaces `Engine.Backends` with its own (`CreatePlatform` returning its `FakePlatform`, `Graphics` from `HeadlessHostOptions.Graphics`, `ShowFatalError` recording into `FakePlatform.MessageBoxes`). With `Graphics` null it forces `Headless = NoSurface`; with a backend it keeps `Engine.Headless` (`None` or `Offscreen`, which the fake platform only reports). The host applies `Engine.CommandLine` over those options, so `Run` throws `ArgumentException` (before anything runs) when the command line has an entry equal to `--frames`, `--headless` or `--no-graphics`, which would override the frame limit and the mode; the engine takes those names only as exact, separate entries. Every other option reaches the run as given. **Time:** `ManualTimeProvider` is the platform's clock. With graphics, each `PumpEvents` advances it by `FrameTime` (standing in for present pacing). Under `NoSurface` the pump doesn't advance it, and `WaitForEvents(timeout)` advances it by the timeout and returns at once, so pacing costs no real time. Tests can also call `Advance` themselves, for example inside a module, to script a long frame.
+- **Lifetime and threads.** The platform outlives each run, so a test reads what it recorded after `Run` returns: the run's shutdown disposes only the windows the run left, and `Dispose` ends the platform and its temporary folders. A second `Run` reuses the platform and the clock, and the recorded calls accumulate. The thread that creates the host is its platform's main thread: `Run` and `Dispose` go there.
 - **What really runs:** everything in `BrutalEngine.Runtime`: option and command-line handling, the lifecycle and its failure paths, the module registry, the frame loop and `FixedStepClock`, world schedules on a real `EcsWorld`, the splash timeline (and its drawing, with a graphics backend), crash reports into the temporary user data directory, logging, the leak check and the allocation measurement.
 - Tests are deterministic and parallel: no SDL, no wall clock, no process-wide state (the one-host-per-process count covers only the default SDL platform).
 
