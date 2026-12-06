@@ -314,7 +314,10 @@ public sealed partial class EcsWorld
             : Entity.Null;
     }
 
-    // The entity's children list, when its archetype holds Children.
+    /// <summary>Reads an alive entity's children list, when its archetype holds <see cref="Children"/>.</summary>
+    /// <param name="record">The entity's record.</param>
+    /// <param name="list">The list, or <c>default</c> when the entity has no children.</param>
+    /// <returns><see langword="true"/> if the entity has children.</returns>
     internal bool TryGetChildren(EntityRecord record, out Children list)
     {
         Archetype archetype = _archetypes[record.Archetype];
@@ -328,7 +331,13 @@ public sealed partial class EcsWorld
         return false;
     }
 
-    // Whether the entity is alive and has children; a dead parent or child is a leaf to the walks.
+    /// <summary>
+    /// Whether <paramref name="entity"/> is alive and has children; a dead parent or child is a leaf to the walks.
+    /// </summary>
+    /// <param name="entity">Any entity value.</param>
+    /// <param name="record">The entity's record if it is alive, otherwise <c>default</c>.</param>
+    /// <param name="list">Its children list, or <c>default</c>.</param>
+    /// <returns><see langword="true"/> if the entity is alive and has children.</returns>
     internal bool TryGetLocationWithChildren(Entity entity, out EntityRecord record, out Children list)
     {
         if (_entities.TryGetLocation(entity, out record))

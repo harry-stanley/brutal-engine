@@ -49,7 +49,10 @@ internal ref struct DescendantWalk
     /// </summary>
     /// <param name="world">The world.</param>
     /// <param name="list">The children of an alive entity.</param>
-    /// <returns>The number of descendants, at least <paramref name="list"/>'s count.</returns>
+    /// <returns>
+    /// The number of entries visited under <paramref name="list"/>, dead ones included: at least the number of
+    /// descendants the walk yields, and at least <paramref name="list"/>'s count.
+    /// </returns>
     /// <exception cref="OutOfMemoryException">The allocator can't provide the grown stack. Nothing changes.</exception>
     public static int Measure(EcsWorld world, Children list)
     {
