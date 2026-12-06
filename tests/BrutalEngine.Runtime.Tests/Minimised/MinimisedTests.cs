@@ -107,6 +107,54 @@ public sealed class MinimisedTests
     }
 
     [Fact]
+    public void Restore_DuringWait_RebasesAfterWait()
+    {
+        using GraphicsHarness harness = new() { Setup = platform => platform.PumpAdvance = Pump };
+        long pausedEnd = 0;
+        long restoredBegin = 0;
+        LoopProbe probe = new(harness, "p")
+        {
+            OnBegin = frame =>
+            {
+                if (frame.FrameNumber == 1 && frame.Timing != default)
+                {
+                    restoredBegin = frame.Engine.Platform.Clock.GetTimestamp();
+                }
+            },
+            OnEnd = frame =>
+            {
+                FakePlatform platform = harness.Platform!;
+                if (frame.Timing != default)
+                {
+                    if (frame.FrameNumber == 0)
+                    {
+                        platform.Windows[0].ChangeState(WindowState.Visible | WindowState.Minimized);
+                    }
+
+                    return;
+                }
+
+                // The restore arrives during the host's wait, as SDL wakes for it partway through: the window is restored
+                // now and its events are pumped away, so the wait finds nothing queued and runs its full second.
+                platform.Windows[0].ChangeState(WindowState.Visible);
+                _ = platform.PumpEvents();
+                pausedEnd = platform.Clock.GetTimestamp();
+            },
+        };
+
+        (HostRunResult result, _) = harness.Execute(new GraphicsGame(harness, probe), harness.Options(o => o with { FrameLimit = 2 }));
+
+        // The wait that ended the pause took its second (the host's pump after it adds one more), and none of that time
+        // reached the first restored frame: it measured only its own pump, unclamped, and the spiral counter didn't move.
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(TimeSpan.FromSeconds(1) + Pump, TimeSpan.FromTicks(restoredBegin - pausedEnd));
+        FrameTiming restored = probe.Frames.Last(entry => entry.Hook == "begin").Frame.Timing;
+        Assert.Equal((Pump, false), (restored.Delta, restored.Clamped));
+        FixedStepClock clock = harness.Context!.FrameClock;
+        Assert.Equal((0L, 2L), (clock.SpiralCount, clock.FrameCount));
+    }
+
+    [Fact]
     public void Waits_NotCountedAsFrames()
     {
         // A clock that moves, so a frame's timing is never the default one that marks a paused iteration.
@@ -133,11 +181,12 @@ public sealed class MinimisedTests
         (HostRunResult result, _) = harness.Execute(new GraphicsGame(harness, probe), harness.Options(o => o with { FrameLimit = 3 }));
 
         // Three frames ran, as the limit says, besides the four paused iterations; those carried the number of the next
-        // frame and the default timing.
+        // frame, the default timing and the Running phase.
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.Equal(3, result.FramesRun);
         Assert.Equal(4, paused);
         Assert.Equal([0L, 1, 2, 2, 2, 2, 2], probe.Frames.Where(entry => entry.Hook == "begin").Select(entry => entry.Frame.FrameNumber));
+        Assert.Equal(Enumerable.Repeat(HostPhase.Running, 8), probe.Frames.Where(entry => entry.Frame.Timing == default).Select(entry => entry.Frame.Phase));
         Assert.Equal(3, harness.Backend.LastDevice!.Calls.Count(call => call.Operation == FakeBackendOperation.BeginFrame));
         Assert.Equal(3L, harness.Context!.FrameClock.FrameCount);
     }
