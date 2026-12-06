@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace BrutalEngine.Graphics.Tests.Passes;
 
@@ -6,7 +7,9 @@ namespace BrutalEngine.Graphics.Tests.Passes;
 /// The objects the pass tests record with, made on one device: attachments, resources, layouts, pipelines, bind groups
 /// and labels. The main pass renders to <see cref="ColorView"/> and <see cref="DepthView"/>; <see cref="Pipeline"/>
 /// targets exactly those and declares one vertex buffer, with <see cref="Layout"/>'s two groups (a sampled texture and a
-/// sampler at index 0, a uniform buffer at index 1) and 16 push-constant bytes.
+/// sampler at index 0, a uniform buffer at index 1) and 16 push-constant bytes. Past that fixed shape: a pipeline with
+/// two vertex buffers, a three-group layout, a layout whose one group holds two textures, and a group that samples the
+/// color attachment.
 /// </summary>
 internal sealed class PassKit
 {
@@ -22,6 +25,7 @@ internal sealed class PassKit
         Device = device;
         Color = Texture(TextureFormat.Rgba8Unorm, TextureUsage.ColorTarget | TextureUsage.Sampled, "color");
         ColorView = device.GetDefaultView(Color);
+        SecondColorView = device.GetDefaultView(Texture(TextureFormat.Rgba8Unorm, TextureUsage.ColorTarget, "second color"));
         Depth = Texture(TextureFormat.Depth32Float, TextureUsage.DepthStencilTarget | TextureUsage.Sampled, "depth");
         DepthView = device.GetDefaultView(Depth);
         Sampled = Texture(TextureFormat.Rgba8Unorm, TextureUsage.Sampled, "sampled");
@@ -49,9 +53,19 @@ internal sealed class PassKit
         Pipeline = Graphics(Layout, [TextureFormat.Rgba8Unorm], TextureFormat.Depth32Float, "pipeline");
         Sibling = Graphics(Layout, [TextureFormat.Rgba8Unorm], TextureFormat.Depth32Float, "sibling");
         Stranger = Graphics(OtherLayout, [TextureFormat.Rgba8Unorm], TextureFormat.Depth32Float, "stranger");
+        TwoVertexPipeline = Graphics(Layout, [TextureFormat.Rgba8Unorm], TextureFormat.Depth32Float, "two vertex buffers", vertexBuffers: 2);
+        WideLayout = PipelineLayout("wide layout", TextureLayout, UniformLayout, UniformLayout);
+        WidePipeline = Graphics(WideLayout, [TextureFormat.Rgba8Unorm], TextureFormat.Depth32Float, "wide");
+        DualTextureLayout = device.CreateBindGroupLayout(new BindGroupLayoutDescription
+        {
+            Entries = new BindGroupLayoutEntry[] { new(0, ShaderStages.Fragment, BindingType.SampledTexture), new(1, ShaderStages.Fragment, BindingType.SampledTexture) },
+        }).Value;
+        DualLayout = PipelineLayout("dual layout", DualTextureLayout);
+        DualPipeline = Graphics(DualLayout, [TextureFormat.Rgba8Unorm], TextureFormat.Depth32Float, "dual");
         Compute = device.CreateComputePipeline(new ComputePipelineDescription { Layout = Layout, Compute = new(Module, "main"), DebugName = "compute" }).Value;
         OtherCompute = device.CreateComputePipeline(new ComputePipelineDescription { Layout = OtherLayout, Compute = new(Module, "main"), DebugName = "other compute" }).Value;
         Textures = TextureGroup(SampledView, "textures");
+        AttachmentGroup = TextureGroup(ColorView, "attachment group");
         UniformGroup = device.CreateBindGroup(new BindGroupDescription
         {
             Layout = UniformLayout,
@@ -72,6 +86,9 @@ internal sealed class PassKit
     public TextureHandle Color { get; }
 
     public TextureViewHandle ColorView { get; }
+
+    /// <summary>A second color target of <see cref="ColorView"/>'s format and size.</summary>
+    public TextureViewHandle SecondColorView { get; }
 
     public TextureHandle Depth { get; }
 
@@ -107,6 +124,20 @@ internal sealed class PassKit
 
     public GraphicsPipelineHandle Stranger { get; }
 
+    public GraphicsPipelineHandle TwoVertexPipeline { get; }
+
+    /// <summary>A pipeline layout of three groups: <see cref="TextureLayout"/>, then <see cref="UniformLayout"/> twice.</summary>
+    public PipelineLayoutHandle WideLayout { get; }
+
+    public GraphicsPipelineHandle WidePipeline { get; }
+
+    /// <summary>A bind group layout of two sampled textures.</summary>
+    public BindGroupLayoutHandle DualTextureLayout { get; }
+
+    public PipelineLayoutHandle DualLayout { get; }
+
+    public GraphicsPipelineHandle DualPipeline { get; }
+
     public ComputePipelineHandle Compute { get; }
 
     public ComputePipelineHandle OtherCompute { get; }
@@ -114,6 +145,9 @@ internal sealed class PassKit
     public BindGroupHandle Textures { get; }
 
     public BindGroupHandle UniformGroup { get; }
+
+    /// <summary>A persistent <see cref="TextureLayout"/> group sampling <see cref="ColorView"/>, the main pass's attachment.</summary>
+    public BindGroupHandle AttachmentGroup { get; }
 
     public DebugLabel Label { get; }
 
@@ -127,6 +161,27 @@ internal sealed class PassKit
         Label = Label,
     };
 
+    /// <summary>Begins the main pass and makes it drawable: the pipeline, both groups and the vertex buffer.</summary>
+    public RenderPassEncoder BeginDrawable(CommandList commands)
+    {
+        RenderPassEncoder pass = commands.BeginRenderPass(Pass());
+        pass.SetPipeline(Pipeline);
+        pass.SetBindGroup(0, Textures);
+        pass.SetBindGroup(1, UniformGroup);
+        pass.SetVertexBuffer(0, Vertices);
+        return pass;
+    }
+
+    /// <summary>Begins a compute pass and makes it dispatchable: the pipeline and both groups.</summary>
+    public ComputePassEncoder BeginDispatchable(CommandList commands, DebugLabel label = default)
+    {
+        ComputePassEncoder pass = commands.BeginComputePass(label);
+        pass.SetPipeline(Compute);
+        pass.SetBindGroup(0, Textures);
+        pass.SetBindGroup(1, UniformGroup);
+        return pass;
+    }
+
     /// <summary>A persistent group of <see cref="TextureLayout"/> sampling <paramref name="view"/>.</summary>
     public BindGroupHandle TextureGroup(TextureViewHandle view, string name, BindGroupLifetime lifetime = BindGroupLifetime.Persistent) =>
         Device.CreateBindGroup(new BindGroupDescription
@@ -137,14 +192,14 @@ internal sealed class PassKit
             DebugName = lifetime == BindGroupLifetime.Persistent ? name : null,
         }).Value;
 
-    /// <summary>A graphics pipeline with one vertex buffer and the given layout and target formats.</summary>
-    public GraphicsPipelineHandle Graphics(PipelineLayoutHandle layout, TextureFormat[] colors, TextureFormat depth, string name, int samples = 1) =>
+    /// <summary>A graphics pipeline with the given layout, target formats and number of vertex buffers (one by default).</summary>
+    public GraphicsPipelineHandle Graphics(PipelineLayoutHandle layout, TextureFormat[] colors, TextureFormat depth, string name, int samples = 1, int vertexBuffers = 1) =>
         Device.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
             Layout = layout,
             Vertex = new(Module, "vertexMain"),
             Fragment = new ShaderStage(Module, "fragmentMain"),
-            VertexBuffers = new[] { new VertexBufferLayout(16, VertexStepMode.Vertex, new[] { new VertexAttribute(0, VertexFormat.Float32x4, 0) }) },
+            VertexBuffers = Enumerable.Range(0, vertexBuffers).Select(i => new VertexBufferLayout(16, VertexStepMode.Vertex, new[] { new VertexAttribute(i, VertexFormat.Float32x4, 0) })).ToArray(),
             ColorTargets = Array.ConvertAll(colors, format => new ColorTargetState(format, null)),
             Depth = depth == TextureFormat.Undefined ? null : new DepthState(depth, true),
             SampleCount = samples,
@@ -158,9 +213,11 @@ internal sealed class PassKit
     private BufferHandle Buffer(BufferUsage usage, string name) =>
         Device.CreateBuffer(new BufferDescription { Size = 256, Usage = usage, DebugName = name }).Value;
 
-    private PipelineLayoutHandle PipelineLayout(string name) => Device.CreatePipelineLayout(new PipelineLayoutDescription
+    private PipelineLayoutHandle PipelineLayout(string name) => PipelineLayout(name, TextureLayout, UniformLayout);
+
+    private PipelineLayoutHandle PipelineLayout(string name, params BindGroupLayoutHandle[] groups) => Device.CreatePipelineLayout(new PipelineLayoutDescription
     {
-        BindGroupLayouts = new[] { TextureLayout, UniformLayout },
+        BindGroupLayouts = groups,
         PushConstants = new PushConstantRange(ShaderStages.Vertex | ShaderStages.Fragment, PushBytes),
         DebugName = name,
     }).Value;

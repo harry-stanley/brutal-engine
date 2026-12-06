@@ -7,8 +7,8 @@ using BrutalEngine.Graphics.Internal;
 namespace BrutalEngine.Graphics.Recording;
 
 /// <summary>
-/// The open frame's pass and debug-group state, which checks the pass-order, pipeline and debug-group encoding rules of
-/// docs/design/graphics.md section 9 when a command is encoded and appends the command with resolved ids.
+/// The open frame's pass and debug-group state, which checks every encoding rule of docs/design/graphics.md section 9
+/// when a command is encoded and appends the command with resolved ids.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,7 +19,8 @@ namespace BrutalEngine.Graphics.Recording;
 /// </para>
 /// <para>
 /// Not thread-safe: the device's owner thread only. Allocates no managed memory, except the exceptions and the growth of
-/// its lists past the most an earlier frame needed: attachments and nested debug groups.
+/// its lists past the most an earlier frame needed: attachments, vertex slots, bind group indices and nested debug
+/// groups.
 /// </para>
 /// </remarks>
 internal sealed class EncodingState
@@ -30,9 +31,18 @@ internal sealed class EncodingState
     private PassKind _kind;
     private int _pass = -1;
     private int _passCount;
+    private TextureFormat[] _colorFormats = [];
+    private int _colorCount;
+    private TextureFormat _depthFormat;
+    private int _sampleCount;
+    private Handle[] _attachments = [];
+    private int _attachmentCount;
     private AttachmentCommand[] _attachmentCommands = [];
 
-    private bool _hasPipeline;
+    private PipelineTracking? _pipeline;
+    private Handle[] _groups = [];
+    private int[] _vertexSlots = new int[8];
+    private int _vertexSlotCount;
     private bool _indexBound;
 
     private DebugLabel[] _labels = new DebugLabel[8];
@@ -124,9 +134,10 @@ internal sealed class EncodingState
         for (int i = 0; i < colors.Length; i++)
         {
             ColorAttachment color = colors[i];
-            _attachmentCommands[i] = Attachment(i, depth: false, color.View, color.Load, color.Store, ref samples, Param) with { ClearColor = color.Clear };
+            _attachmentCommands[i] = Attachment(i, depth: false, color.View, color.Load, color.Store, ref samples, out _colorFormats[i], Param) with { ClearColor = color.Clear };
         }
 
+        TextureFormat depthFormat = TextureFormat.Undefined;
         if (description.Depth is { } depth)
         {
             if (!(depth.Clear >= 0 && depth.Clear <= 1))
@@ -134,7 +145,7 @@ internal sealed class EncodingState
                 throw new ArgumentOutOfRangeException(Param, string.Create(CultureInfo.InvariantCulture, $"{Api}: the depth attachment's clear depth {depth.Clear} isn't from 0 to 1."));
             }
 
-            _attachmentCommands[colors.Length] = Attachment(colors.Length, depth: true, depth.View, depth.Load, depth.Store, ref samples, Param) with { ClearDepth = depth.Clear };
+            _attachmentCommands[colors.Length] = Attachment(colors.Length, depth: true, depth.View, depth.Load, depth.Store, ref samples, out depthFormat, Param) with { ClearDepth = depth.Clear };
         }
 
         int count = colors.Length + (description.Depth is null ? 0 : 1);
@@ -146,6 +157,7 @@ internal sealed class EncodingState
             TimestampQueryIndex = -1,
         }, (ReadOnlySpan<AttachmentCommand>)_attachmentCommands.AsSpan(0, count));
         OpenPass(PassKind.Render);
+        (_colorCount, _depthFormat, _sampleCount, _attachmentCount) = (colors.Length, depthFormat, samples, count);
         return _pass;
     }
 
@@ -174,8 +186,23 @@ internal sealed class EncodingState
         ThrowIfNotOpen(pass, kind, api);
         BackendObjectKind objectKind = kind == PassKind.Render ? BackendObjectKind.GraphicsPipeline : BackendObjectKind.ComputePipeline;
         ulong id = Handles.GetId(objectKind, pipeline, nameof(pipeline));
+        PipelineTracking tracking = Handles.GetPipeline(objectKind, pipeline);
+        if (kind == PassKind.Render && !MatchesAttachments(tracking))
+        {
+            throw Rule(api, string.Create(
+                CultureInfo.InvariantCulture,
+                $"pipeline '{Handles.GetDebugName(objectKind, pipeline)}' targets {Formats(tracking.ColorFormats, tracking.DepthFormat, tracking.SampleCount)}, but the pass's attachments are {Formats(_colorFormats.AsSpan(0, _colorCount), _depthFormat, _sampleCount)}"));
+        }
+
         stream?.Append(CommandKind.SetPipeline, new SetPipelineCommand { Pipeline = id, IsCompute = kind == PassKind.Compute });
-        _hasPipeline = true;
+        if (_pipeline is null || _pipeline.Layout != tracking.Layout)
+        {
+            // A different pipeline layout disturbs every bound group, as Vulkan does.
+            Array.Clear(_groups);
+            EnsureGroupRoom(tracking.Groups.Length);
+        }
+
+        _pipeline = tracking;
     }
 
     /// <summary>The checks and recording of a pass encoder's <c>SetBindGroup</c>.</summary>
@@ -191,12 +218,23 @@ internal sealed class EncodingState
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ulong id = Handles.GetId(BackendObjectKind.BindGroup, group.Value, nameof(group));
         Device.ThrowIfBindGroupUnusable(group);
-        if (!_hasPipeline)
+        PipelineTracking pipeline = _pipeline ?? throw Rule(api, "no pipeline is set in the pass; call SetPipeline first");
+        ReadOnlySpan<BindGroupLayoutHandle> layouts = pipeline.Groups;
+        if (index >= layouts.Length || layouts[index].Value != Handles.GetGroup(group.Value).Layout)
         {
-            throw Rule(api, "no pipeline is set in the pass; call SetPipeline first");
+            throw Rule(api, string.Create(
+                CultureInfo.InvariantCulture,
+                $"bind group '{Handles.GetDebugName(BackendObjectKind.BindGroup, group.Value)}' wasn't created from the bind group layout the pipeline layout has at index {index} (it has {layouts.Length} group(s))"));
+        }
+
+        Handle sampled = Device.FindGroupTexture(group.Value, _attachments.AsSpan(0, _attachmentCount));
+        if (!sampled.IsNull)
+        {
+            throw Rule(api, $"bind group '{Handles.GetDebugName(BackendObjectKind.BindGroup, group.Value)}' binds texture '{Handles.GetDebugName(BackendObjectKind.Texture, sampled)}', an attachment of the pass; a texture can't be both in one pass");
         }
 
         stream?.Append(CommandKind.SetBindGroup, new SetBindGroupCommand { Index = index, BindGroup = id });
+        _groups[index] = group.Value;
     }
 
     /// <summary>The checks and recording of <see cref="RenderPassEncoder.SetVertexBuffer"/>.</summary>
@@ -212,7 +250,17 @@ internal sealed class EncodingState
         ArgumentOutOfRangeException.ThrowIfNegative(slot);
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         ulong id = BufferId(buffer, BufferUsage.Vertex, Api);
+        bool known = _vertexSlots.AsSpan(0, _vertexSlotCount).Contains(slot);
+        if (!known && _vertexSlotCount == _vertexSlots.Length)
+        {
+            Array.Resize(ref _vertexSlots, _vertexSlots.Length * 2);
+        }
+
         stream?.Append(CommandKind.SetVertexBuffer, new SetVertexBufferCommand { Slot = slot, Buffer = id, Offset = offset });
+        if (!known)
+        {
+            _vertexSlots[_vertexSlotCount++] = slot;
+        }
     }
 
     /// <summary>The checks and recording of <see cref="RenderPassEncoder.SetIndexBuffer"/>.</summary>
@@ -253,6 +301,27 @@ internal sealed class EncodingState
     {
         ThrowIfNotOpen(pass, PassKind.Render, nameof(RenderPassEncoder) + "." + nameof(RenderPassEncoder.SetScissor));
         stream?.Append(CommandKind.SetScissor, new SetScissorCommand { Scissor = scissor });
+    }
+
+    /// <summary>The checks and recording of a pass encoder's <c>PushConstants</c>.</summary>
+    /// <param name="pass">The encoder's pass.</param>
+    /// <param name="kind">The encoder's kind.</param>
+    /// <param name="data">The value's bytes.</param>
+    /// <param name="offset">The byte offset in the push-constant range.</param>
+    /// <param name="stream">The frame's stream; <see langword="null"/> on a lost device.</param>
+    /// <param name="api">The calling member, for the messages.</param>
+    public void PushConstants(int pass, PassKind kind, ReadOnlySpan<byte> data, int offset, CommandWriter? stream, string api)
+    {
+        ThrowIfNotOpen(pass, kind, api);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        PipelineTracking pipeline = _pipeline ?? throw Rule(api, "no pipeline is set in the pass; call SetPipeline first");
+        PushConstantRange range = pipeline.PushConstants;
+        if ((long)offset + data.Length > range.Size)
+        {
+            throw Rule(api, string.Create(CultureInfo.InvariantCulture, $"{data.Length} byte(s) at offset {offset} don't lie inside the pipeline layout's {range.Size}-byte push-constant range"));
+        }
+
+        stream?.Append(CommandKind.PushConstants, new PushConstantsCommand { Stages = range.Stages, Offset = offset, Size = data.Length }, data);
     }
 
     /// <summary>The checks and recording of <see cref="RenderPassEncoder.Draw"/>.</summary>
@@ -383,14 +452,19 @@ internal sealed class EncodingState
 
     private static InvalidOperationException Rule(string api, string problem) => new($"{api}: {problem}.");
 
+    private static string Formats(ReadOnlySpan<TextureFormat> colors, TextureFormat depth, int samples) =>
+        string.Create(CultureInfo.InvariantCulture, $"color [{string.Join(", ", colors.ToArray())}], depth {depth}, {samples} sample(s)");
+
     private void OpenPass(PassKind kind)
     {
-        (_kind, _pass, _hasPipeline, _indexBound, _passDepth) = (kind, _passCount++, false, false, 0);
+        (_kind, _pass, _pipeline, _vertexSlotCount, _indexBound, _passDepth) = (kind, _passCount++, null, 0, false, 0);
+        Array.Clear(_groups);
     }
 
     private void ClosePass()
     {
-        (_kind, _hasPipeline, _passDepth) = (PassKind.None, false, 0);
+        (_kind, _pipeline, _attachmentCount, _colorCount, _passDepth) = (PassKind.None, null, 0, 0, 0);
+        Array.Clear(_groups);
     }
 
     // The encoder's pass must be the open one: an ended pass's encoder, or one of another kind, is refused.
@@ -402,19 +476,44 @@ internal sealed class EncodingState
         }
     }
 
-    // A draw or dispatch needs the pass's pipeline.
+    // A draw or dispatch needs the pass's pipeline and a group at every index its layout declares; a draw also needs a
+    // vertex buffer at every slot the pipeline declares.
     private void ThrowIfNotDrawable(int pass, PassKind kind, string api)
     {
         ThrowIfNotOpen(pass, kind, api);
-        if (!_hasPipeline)
+        PipelineTracking pipeline = _pipeline ?? throw Rule(api, "no pipeline is set in the pass; call SetPipeline first");
+        for (int i = 0; i < pipeline.Groups.Length; i++)
         {
-            throw Rule(api, "no pipeline is set in the pass; call SetPipeline first");
+            if (_groups[i].IsNull)
+            {
+                throw Rule(api, string.Create(CultureInfo.InvariantCulture, $"no bind group is set at index {i}, which the pipeline layout declares; call SetBindGroup after SetPipeline"));
+            }
+        }
+
+        for (int slot = 0; slot < pipeline.VertexBufferCount; slot++)
+        {
+            if (!_vertexSlots.AsSpan(0, _vertexSlotCount).Contains(slot))
+            {
+                throw Rule(api, string.Create(CultureInfo.InvariantCulture, $"no vertex buffer is set at slot {slot}, which the pipeline declares; call SetVertexBuffer first"));
+            }
         }
     }
 
+    private bool MatchesAttachments(PipelineTracking pipeline)
+    {
+        ReadOnlySpan<TextureFormat> colors = pipeline.ColorFormats;
+        bool matches = colors.Length == _colorCount && pipeline.DepthFormat == _depthFormat && pipeline.SampleCount == _sampleCount;
+        for (int i = 0; matches && i < colors.Length; i++)
+        {
+            matches = colors[i] == _colorFormats[i];
+        }
+
+        return matches;
+    }
+
     // One attachment's checks and command: a live view of a texture with the usage, defined operations, and the same
-    // sample count as the attachments before it.
-    private AttachmentCommand Attachment(int index, bool depth, TextureViewHandle view, LoadOp load, StoreOp store, ref int samples, string paramName)
+    // sample count as the attachments before it. Records the texture for the sampling rule.
+    private AttachmentCommand Attachment(int index, bool depth, TextureViewHandle view, LoadOp load, StoreOp store, ref int samples, out TextureFormat format, string paramName)
     {
         TextureUsage usage = depth ? TextureUsage.DepthStencilTarget : TextureUsage.ColorTarget;
         ulong id = Handles.GetId(BackendObjectKind.TextureView, view.Value, paramName);
@@ -436,6 +535,8 @@ internal sealed class EncodingState
         }
 
         samples = target.SampleCount;
+        format = target.Format;
+        _attachments[index] = texture;
         return new AttachmentCommand { View = id, Load = load, Store = store };
     }
 
@@ -443,12 +544,20 @@ internal sealed class EncodingState
     private static string Name(int index, bool depth) =>
         depth ? "the depth attachment" : string.Create(CultureInfo.InvariantCulture, $"color attachment {index}");
 
-    // The attachment array holds the most attachments a pass can have: the color targets, then the depth one.
+    // The attachment arrays hold the most attachments a pass can have: the color targets, then the depth one at the end.
     private void EnsureAttachmentRoom(int count)
     {
         if (_attachmentCommands.Length < count)
         {
-            _attachmentCommands = new AttachmentCommand[count];
+            (_attachmentCommands, _attachments, _colorFormats) = (new AttachmentCommand[count], new Handle[count], new TextureFormat[count - 1]);
+        }
+    }
+
+    private void EnsureGroupRoom(int count)
+    {
+        if (_groups.Length < count)
+        {
+            _groups = new Handle[count];
         }
     }
 

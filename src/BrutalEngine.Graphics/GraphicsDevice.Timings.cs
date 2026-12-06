@@ -64,4 +64,10 @@ public sealed partial class GraphicsDevice
             throw new StaleHandleException(label.Value);
         }
     }
+
+    /// <summary>Finds the first of some textures that a live, usable bind group binds a view of.</summary>
+    /// <param name="group">A live bind group whose references are live.</param>
+    /// <param name="textures">The textures to look for.</param>
+    /// <returns>The texture found, or the null handle.</returns>
+    internal Handle FindGroupTexture(Handle group, ReadOnlySpan<Handle> textures) => _bindGroups.FindTexture(_handles, group, textures);
 }

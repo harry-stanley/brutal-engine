@@ -10,9 +10,10 @@ namespace BrutalEngine.Graphics.Internal;
 /// A graphics device's handle tables: one Core <see cref="HandleAllocator"/> per <see cref="BackendObjectKind"/>, the
 /// handle-to-id entries of the device's <see cref="BackendObjectTable"/>, each live object's debug name and creation
 /// order, each texture's description and default view, each view's texture, each buffer's description, mapped pointer
-/// and last-written frame, each bind group layout's entries, each persistent bind group's resources, and which handles
+/// and last-written frame, each bind group layout's entries, each persistent bind group's resources, each bind group's
+/// layout and frame-group textures, each pipeline layout's and pipeline's encoding metadata, and which handles
 /// the device owns itself: transient aliases, swapchain images and frame bind groups (docs/design/graphics.md sections
-/// 1, 3, 6 and 8).
+/// 1, 3, 6, 8 and 9).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -47,6 +48,8 @@ internal sealed class HandleTables
     private BufferMemory[] _memory = [];
     private BindGroupLayoutEntry[]?[] _layoutEntries = [];
     private BindGroupTracking.Reference[]?[] _groupReferences = [];
+    private GroupEntry[] _groups = [];
+    private readonly PipelineTracking?[][] _pipelines = new PipelineTracking?[KindCount][];
     private long _nextSequence;
     private int _ownedCount;
 
@@ -59,6 +62,7 @@ internal sealed class HandleTables
         {
             _allocators[kind] = new HandleAllocator();
             _entries[kind] = [];
+            _pipelines[kind] = [];
         }
     }
 
@@ -120,6 +124,12 @@ internal sealed class HandleTables
             if (kind == BackendObjectKind.BindGroup && handle.Index >= (uint)_groupReferences.Length)
             {
                 Array.Resize(ref _groupReferences, entries.Length);
+                Array.Resize(ref _groups, entries.Length);
+            }
+
+            if (kind is (BackendObjectKind.PipelineLayout or BackendObjectKind.GraphicsPipeline or BackendObjectKind.ComputePipeline) && handle.Index >= (uint)_pipelines[(int)kind].Length)
+            {
+                Array.Resize(ref _pipelines[(int)kind], entries.Length);
             }
 
             _objects.Set(kind, handle, id);
@@ -283,6 +293,28 @@ internal sealed class HandleTables
     /// <returns>What <see cref="SetGroupReferences"/> recorded; empty for a frame group. Allocates nothing.</returns>
     public ReadOnlySpan<BindGroupTracking.Reference> GetGroupReferences(Handle group) => _groupReferences[group.Index];
 
+    /// <summary>Records a live bind group's layout and, for a frame group, where its textures are in the frame's list.</summary>
+    /// <param name="group">A live bind group.</param>
+    /// <param name="entry">The group's layout, and its range in <see cref="BindGroupTracking"/>'s frame textures.</param>
+    public void SetGroup(Handle group, GroupEntry entry) => _groups[group.Index] = entry;
+
+    /// <summary>Returns what <see cref="SetGroup"/> recorded for a live bind group. Allocates nothing.</summary>
+    /// <param name="group">A live bind group.</param>
+    /// <returns>The group's layout and frame-texture range.</returns>
+    public GroupEntry GetGroup(Handle group) => _groups[group.Index];
+
+    /// <summary>Records a live pipeline layout's or pipeline's encoding metadata.</summary>
+    /// <param name="kind">A pipeline layout, graphics pipeline or compute pipeline.</param>
+    /// <param name="handle">A live handle of that kind.</param>
+    /// <param name="tracking">The metadata, owned by the tables from now on.</param>
+    public void SetPipeline(BackendObjectKind kind, Handle handle, PipelineTracking tracking) => _pipelines[(int)kind][handle.Index] = tracking;
+
+    /// <summary>Returns what <see cref="SetPipeline"/> recorded for a live pipeline layout or pipeline. Allocates nothing.</summary>
+    /// <param name="kind">A pipeline layout, graphics pipeline or compute pipeline.</param>
+    /// <param name="handle">A live handle of that kind, whose metadata was recorded.</param>
+    /// <returns>The metadata.</returns>
+    public PipelineTracking GetPipeline(BackendObjectKind kind, Handle handle) => _pipelines[(int)kind][handle.Index]!;
+
     /// <summary>Whether a handle is a live object of a kind; the null handle isn't.</summary>
     /// <param name="kind">The kind the handle must be.</param>
     /// <param name="handle">The handle to check.</param>
@@ -363,6 +395,11 @@ internal sealed class HandleTables
         else if (kind == BackendObjectKind.BindGroup)
         {
             _groupReferences[handle.Index] = null;
+            _groups[handle.Index] = default;
+        }
+        else if (kind is BackendObjectKind.PipelineLayout or BackendObjectKind.GraphicsPipeline or BackendObjectKind.ComputePipeline)
+        {
+            _pipelines[(int)kind][handle.Index] = null;
         }
 
         return id;
@@ -401,12 +438,14 @@ internal sealed class HandleTables
         {
             _allocators[kind].Clear();
             Array.Clear(_entries[kind]);
+            Array.Clear(_pipelines[kind]);
         }
 
         Array.Clear(_textures);
         Array.Clear(_buffers);
         Array.Clear(_layoutEntries);
         Array.Clear(_groupReferences);
+        Array.Clear(_groups);
         _ownedCount = 0;
         _objects.Clear();
         return live;
@@ -451,6 +490,12 @@ internal sealed class HandleTables
     /// <param name="Mapped">The backend's mapped pointer; 0 when the buffer isn't host memory.</param>
     /// <param name="LastWritten">The number of the last frame that writes the buffer; -1 when none has.</param>
     internal readonly record struct BufferMemory(nint Mapped, long LastWritten);
+
+    /// <summary>A bind group's layout, and for a frame group the range of its textures in the frame's texture list.</summary>
+    /// <param name="Layout">The bind group layout the group was created from.</param>
+    /// <param name="FirstTexture">A frame group's first texture in <see cref="BindGroupTracking"/>'s frame list; 0 otherwise.</param>
+    /// <param name="TextureCount">A frame group's number of textures; 0 for a persistent group, whose references list them.</param>
+    internal readonly record struct GroupEntry(Handle Layout, int FirstTexture, int TextureCount);
 
     /// <summary>A live object as <see cref="TakeAll"/> returns it.</summary>
     /// <param name="Kind">The object's kind.</param>

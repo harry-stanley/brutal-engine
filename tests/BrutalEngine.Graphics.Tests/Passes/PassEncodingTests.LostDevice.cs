@@ -76,6 +76,35 @@ public sealed partial class PassEncodingTests
         Assert.Equal(plans, _fixture.BackendDevice.Plans.Count);
     }
 
+    [Fact]
+    public void LostDevice_ChecksPipelineAndGroupRules()
+    {
+        GraphicsDevice device = _fixture.Create();
+        var kit = new PassKit(device);
+        GraphicsPipelineHandle mismatched = kit.Graphics(kit.Layout, [TextureFormat.Bgra8Unorm], TextureFormat.Depth32Float, "mismatched");
+        Lose(device);
+        int calls = _fixture.BackendDevice.Calls.Count;
+        int plans = _fixture.BackendDevice.Plans.Count;
+        Assert.Equal(FrameStatus.DeviceLost, device.BeginFrame(out CommandList commands));
+
+        // The attachment match, the group's layout, the sampling rule, the push-constant range and the declared groups.
+        RenderPassEncoder render = commands.BeginRenderPass(kit.Pass());
+        Assert.Throws<InvalidOperationException>(() => render.SetPipeline(mismatched));
+        render.SetPipeline(kit.Pipeline);
+        Assert.Throws<InvalidOperationException>(() => render.SetBindGroup(0, kit.UniformGroup));
+        Assert.Throws<InvalidOperationException>(() => render.SetBindGroup(0, kit.AttachmentGroup));
+        Assert.Throws<InvalidOperationException>(() => render.PushConstants(1, 13));
+        render.SetBindGroup(0, kit.Textures);
+        render.SetVertexBuffer(0, kit.Vertices);
+        InvalidOperationException draw = Assert.Throws<InvalidOperationException>(() => render.Draw(new DrawArguments(3)));
+        Assert.Contains("index 1", draw.Message, StringComparison.Ordinal);
+        render.End();
+        Assert.Equal(FrameStatus.DeviceLost, device.SubmitFrame(commands));
+
+        Assert.Equal(calls, _fixture.BackendDevice.Calls.Count);
+        Assert.Equal(plans, _fixture.BackendDevice.Plans.Count);
+    }
+
     // Loses the device through a failed Execute.
     private void Lose(GraphicsDevice device)
     {

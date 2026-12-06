@@ -70,6 +70,7 @@ public sealed class PassAllocationTests : IDisposable
             render.SetIndexBuffer(kit.Indices, IndexFormat.Uint16);
             render.SetViewport(new Viewport(0, 0, 64, 32));
             render.SetScissor(new ScissorRect(0, 0, 64, 32));
+            render.PushConstants(i);
             render.PushDebugGroup(kit.Inner);
             render.Draw(new DrawArguments(3));
             render.DrawIndexed(new DrawIndexedArguments(6));
@@ -80,6 +81,7 @@ public sealed class PassAllocationTests : IDisposable
             compute.SetPipeline(kit.Compute);
             compute.SetBindGroup(0, kit.Textures);
             compute.SetBindGroup(1, kit.UniformGroup);
+            compute.PushConstants((long)i, 8);
             compute.Dispatch(4, 2);
             compute.End();
             commands.PopDebugGroup();

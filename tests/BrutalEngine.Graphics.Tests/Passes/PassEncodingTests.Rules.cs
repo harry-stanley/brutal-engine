@@ -25,15 +25,40 @@ public sealed partial class PassEncodingTests
         ["EndedEncoder_EndedAgain"] = Rule("pass 0 has ended", f => { f.Compute = f.Commands.BeginComputePass(); f.Compute.End(); }, f => f.Compute.End(), f => { }),
         ["EndedComputeEncoder_UsedInLaterPass"] = Rule("pass 0 has ended", f => { f.Compute = f.Commands.BeginComputePass(); f.Compute.End(); f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Compute.Dispatch(1), f => f.Render.End()),
 
-        // Draws and dispatches need a pipeline.
+        // Draws and dispatches need a pipeline, every group its layout declares, and (draws) its vertex buffers.
         ["Draw_NoPipeline"] = Rule("no pipeline is set", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.Draw(new DrawArguments(3)), f => f.Render.End()),
         ["DrawIndexed_NoPipeline"] = Rule("no pipeline is set", f => { f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); f.Render.SetIndexBuffer(f.Kit.Indices, IndexFormat.Uint16); }, f => f.Render.DrawIndexed(new DrawIndexedArguments(3)), f => f.Render.End()),
         ["Dispatch_NoPipeline"] = Rule("no pipeline is set", f => f.Compute = f.Commands.BeginComputePass(), f => f.Compute.Dispatch(1), f => f.Compute.End()),
+        ["Draw_SecondGroupMissing"] = Rule("index 1", f => f.Render = Drawable(f), f => f.Render.Draw(new DrawArguments(3)), f => f.Render.End(), groups: [0]),
+        ["Draw_FirstGroupMissing"] = Rule("index 0", f => f.Render = Drawable(f), f => f.Render.Draw(new DrawArguments(3)), f => f.Render.End(), groups: [1]),
+        ["Dispatch_SecondGroupMissing"] = Rule("index 1", f => f.Compute = Dispatchable(f), f => f.Compute.Dispatch(1), f => f.Compute.End(), groups: [0]),
+        ["Draw_VertexBufferMissing"] = Rule("slot 0", f => f.Render = Drawable(f, vertexSlot: 1), f => f.Render.Draw(new DrawArguments(3)), f => f.Render.End()),
         ["DrawIndexed_NoIndexBuffer"] = Rule("no index buffer", f => f.Render = Drawable(f), f => f.Render.DrawIndexed(new DrawIndexedArguments(3)), f => f.Render.End()),
+        ["Draw_AfterLayoutChange"] = Rule("index 0", f => { f.Render = Drawable(f); f.Render.SetPipeline(f.Kit.Stranger); }, f => f.Render.Draw(new DrawArguments(3)), f => f.Render.End()),
+        ["Dispatch_AfterLayoutChange"] = Rule("index 0", f => { f.Compute = Dispatchable(f); f.Compute.SetPipeline(f.Kit.OtherCompute); }, f => f.Compute.Dispatch(1), f => f.Compute.End()),
 
-        // Bind groups need a pipeline.
+        // Bind groups need a pipeline and must match its layout's group at that index; no attachment may be sampled.
         ["SetBindGroup_BeforePipeline"] = Rule("no pipeline is set", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.SetBindGroup(0, f.Kit.Textures), f => f.Render.End()),
         ["ComputeSetBindGroup_BeforePipeline"] = Rule("no pipeline is set", f => f.Compute = f.Commands.BeginComputePass(), f => f.Compute.SetBindGroup(0, f.Kit.Textures), f => f.Compute.End()),
+        ["SetBindGroup_IndexPastLayout"] = Rule("at index 2 (it has 2 group(s))", f => f.Render = Drawable(f), f => f.Render.SetBindGroup(2, f.Kit.UniformGroup), f => f.Render.End()),
+        ["SetBindGroup_OtherLayoutsGroup"] = Rule("'uniform group' wasn't created", f => f.Render = Drawable(f), f => f.Render.SetBindGroup(0, f.Kit.UniformGroup), f => f.Render.End()),
+        ["ComputeSetBindGroup_OtherLayoutsGroup"] = Rule("'textures' wasn't created", f => f.Compute = Dispatchable(f), f => f.Compute.SetBindGroup(1, f.Kit.Textures), f => f.Compute.End()),
+        ["SetBindGroup_SamplesColorAttachment"] = Rule("binds texture 'color'", f => { f.Group = f.Kit.TextureGroup(f.Kit.ColorView, "samples color"); f.Render = Drawable(f); }, f => f.Render.SetBindGroup(0, f.Group), f => f.Render.End()),
+        ["SetBindGroup_SamplesDepthAttachment"] = Rule("binds texture 'depth'", f => { f.Group = f.Kit.TextureGroup(f.Kit.DepthView, "samples depth"); f.Render = Drawable(f); }, f => f.Render.SetBindGroup(0, f.Group), f => f.Render.End()),
+        ["SetBindGroup_FrameGroupSamplesAttachment"] = Rule("binds texture 'depth'", f => { _ = f.Kit.TextureGroup(f.Kit.SampledView, "first", BindGroupLifetime.Frame); f.Group = f.Kit.TextureGroup(f.Kit.DepthView, "second", BindGroupLifetime.Frame); f.Render = Drawable(f); }, f => f.Render.SetBindGroup(0, f.Group), f => f.Render.End()),
+
+        // A pipeline must target exactly the pass's attachments.
+        ["SetPipeline_ColorFormatDiffers"] = Rule("color [Bgra8Unorm]", f => { f.Graphics = f.Kit.Graphics(f.Kit.Layout, [TextureFormat.Bgra8Unorm], TextureFormat.Depth32Float, "bgra"); f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Render.SetPipeline(f.Graphics), f => f.Render.End()),
+        ["SetPipeline_ColorCountDiffers"] = Rule("color [Rgba8Unorm, Rgba8Unorm]", f => { f.Graphics = f.Kit.Graphics(f.Kit.Layout, [TextureFormat.Rgba8Unorm, TextureFormat.Rgba8Unorm], TextureFormat.Depth32Float, "two"); f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Render.SetPipeline(f.Graphics), f => f.Render.End()),
+        ["SetPipeline_DepthDiffers"] = Rule("depth Undefined", f => { f.Graphics = f.Kit.Graphics(f.Kit.Layout, [TextureFormat.Rgba8Unorm], TextureFormat.Undefined, "no depth"); f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Render.SetPipeline(f.Graphics), f => f.Render.End()),
+        ["SetPipeline_SampleCountDiffers"] = Rule("4 sample(s)", f => { f.Graphics = f.Kit.Graphics(f.Kit.Layout, [TextureFormat.Rgba8Unorm], TextureFormat.Depth32Float, "msaa", samples: 4); f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()); }, f => f.Render.SetPipeline(f.Graphics), f => f.Render.End()),
+
+        // Push constants need a pipeline and must lie inside its layout's range.
+        ["PushConstants_NoPipeline"] = Rule("no pipeline is set", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.PushConstants(1), f => f.Render.End()),
+        ["PushConstants_PastRange"] = Rule("4 byte(s) at offset 13", f => f.Render = Drawable(f), f => f.Render.PushConstants(1, 13), f => f.Render.End()),
+        ["PushConstants_LargerThanRange"] = Rule("24 byte(s) at offset 0", f => f.Render = Drawable(f), f => f.Render.PushConstants((1L, 2L, 3L)), f => f.Render.End()),
+        ["ComputePushConstants_NoPipeline"] = Rule("no pipeline is set", f => f.Compute = f.Commands.BeginComputePass(), f => f.Compute.PushConstants(1), f => f.Compute.End()),
+        ["ComputePushConstants_PastRange"] = Rule("8 byte(s) at offset 12", f => f.Compute = Dispatchable(f), f => f.Compute.PushConstants(1L, 12), f => f.Compute.End()),
 
         // Debug groups balance within a pass and within the frame.
         ["PopDebugGroup_NoneInFrame"] = Rule("no debug group pushed in the frame", f => { }, f => f.Commands.PopDebugGroup(), f => { }),
@@ -78,6 +103,8 @@ public sealed partial class PassEncodingTests
         ["SetIndexBuffer_FormatAbove"] = Misuse<ArgumentOutOfRangeException>("format", "IndexFormat member", f => f.Render = Drawable(f), f => f.Render.SetIndexBuffer(f.Kit.Indices, (IndexFormat)2), f => f.Render.End()),
         ["SetIndexBuffer_LacksUsage"] = Misuse<ArgumentException>("buffer", "'vertices' lacks Index usage", f => f.Render = Drawable(f), f => f.Render.SetIndexBuffer(f.Kit.Vertices, IndexFormat.Uint16), f => f.Render.End()),
         ["SetIndexBuffer_Stale"] = Misuse<StaleHandleException>(null, "", f => { f.Buffer = f.Device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Index }).Value; f.Device.Destroy(f.Buffer); f.Render = Drawable(f); }, f => f.Render.SetIndexBuffer(f.Buffer, IndexFormat.Uint16), f => f.Render.End()),
+        ["PushConstants_NegativeOffset"] = Misuse<ArgumentOutOfRangeException>("offset", "", f => f.Render = Drawable(f), f => f.Render.PushConstants(1, -1), f => f.Render.End()),
+        ["ComputePushConstants_NegativeOffset"] = Misuse<ArgumentOutOfRangeException>("offset", "", f => f.Compute = Dispatchable(f), f => f.Compute.PushConstants(1, -1), f => f.Compute.End()),
         ["PushDebugGroup_NullLabel"] = Misuse<ArgumentException>("label", "needs a label", f => { }, f => f.Commands.PushDebugGroup(default), f => { }),
         ["PushDebugGroup_StaleLabel"] = Misuse<StaleHandleException>(null, "", f => { }, f => f.Commands.PushDebugGroup(new DebugLabel(new Handle(40, 1))), f => { }),
         ["EncoderPushDebugGroup_NullLabel"] = Misuse<ArgumentException>("label", "needs a label", f => f.Render = f.Commands.BeginRenderPass(f.Kit.Pass()), f => f.Render.PushDebugGroup(default), f => f.Render.End()),

@@ -34,7 +34,7 @@ public sealed partial class PassEncodingTests : IDisposable
     [
         CommandKind.BeginRenderPass, CommandKind.EndRenderPass, CommandKind.BeginComputePass, CommandKind.EndComputePass,
         CommandKind.SetPipeline, CommandKind.SetBindGroup, CommandKind.SetVertexBuffer, CommandKind.SetIndexBuffer,
-        CommandKind.SetViewport, CommandKind.SetScissor, CommandKind.Draw, CommandKind.DrawIndexed,
+        CommandKind.SetViewport, CommandKind.SetScissor, CommandKind.PushConstants, CommandKind.Draw, CommandKind.DrawIndexed,
         CommandKind.Dispatch, CommandKind.PushDebugGroup, CommandKind.PopDebugGroup,
     ];
 
@@ -60,6 +60,7 @@ public sealed partial class PassEncodingTests : IDisposable
         render.SetIndexBuffer(kit.Indices, IndexFormat.Uint32, 12);
         render.SetViewport(new Viewport(1, 2, 30, 20, 0.25f, 0.75f));
         render.SetScissor(new ScissorRect(3, 4, 10, 8));
+        render.PushConstants(0x0102030405060708L, 8);
         render.PushDebugGroup(kit.Inner);
         render.Draw(new DrawArguments(3, 2, 1, 5));
         render.DrawIndexed(new DrawIndexedArguments(6, 1, 2, -3, 4));
@@ -69,6 +70,7 @@ public sealed partial class PassEncodingTests : IDisposable
         compute.SetPipeline(kit.Compute);
         compute.SetBindGroup(0, kit.Textures);
         compute.SetBindGroup(1, kit.UniformGroup);
+        compute.PushConstants(7, 4);
         compute.Dispatch(8, 4, 2);
         compute.End();
         commands.PopDebugGroup();
@@ -80,10 +82,10 @@ public sealed partial class PassEncodingTests : IDisposable
         [
             CommandKind.PushDebugGroup, CommandKind.BeginRenderPass, CommandKind.SetPipeline, CommandKind.SetBindGroup,
             CommandKind.SetBindGroup, CommandKind.SetVertexBuffer, CommandKind.SetIndexBuffer, CommandKind.SetViewport,
-            CommandKind.SetScissor, CommandKind.PushDebugGroup, CommandKind.Draw, CommandKind.DrawIndexed,
-            CommandKind.PopDebugGroup, CommandKind.EndRenderPass, CommandKind.BeginComputePass, CommandKind.SetPipeline,
-            CommandKind.SetBindGroup, CommandKind.SetBindGroup, CommandKind.Dispatch, CommandKind.EndComputePass,
-            CommandKind.PopDebugGroup,
+            CommandKind.SetScissor, CommandKind.PushConstants, CommandKind.PushDebugGroup, CommandKind.Draw,
+            CommandKind.DrawIndexed, CommandKind.PopDebugGroup, CommandKind.EndRenderPass, CommandKind.BeginComputePass,
+            CommandKind.SetPipeline, CommandKind.SetBindGroup, CommandKind.SetBindGroup, CommandKind.PushConstants,
+            CommandKind.Dispatch, CommandKind.EndComputePass, CommandKind.PopDebugGroup,
         ];
         int checkedRecords = 0;
         for (int i = 0; i < expected.Length; i++)
@@ -96,7 +98,7 @@ public sealed partial class PassEncodingTests : IDisposable
             }
 
             checkedRecords++;
-            bool inRender = i < 14;
+            bool inRender = i < 15;
             switch (kind)
             {
                 case CommandKind.BeginRenderPass:
@@ -137,6 +139,12 @@ public sealed partial class PassEncodingTests : IDisposable
                 case CommandKind.SetScissor:
                     Assert.Equal(new ScissorRect(3, 4, 10, 8), reader.Payload<SetScissorCommand>().Scissor);
                     break;
+                case CommandKind.PushConstants:
+                    PushConstantsCommand push = reader.Payload<PushConstantsCommand>();
+                    Assert.Equal((ShaderStages.Vertex | ShaderStages.Fragment, inRender ? 8 : 4, inRender ? 8 : 4), (push.Stages, push.Offset, push.Size));
+                    byte[] bytes = inRender ? BitConverter.GetBytes(0x0102030405060708L) : BitConverter.GetBytes(7);
+                    Assert.Equal(bytes, reader.Trailing<byte>().ToArray());
+                    break;
                 case CommandKind.Draw:
                     Assert.Equal(new DrawArguments(3, 2, 1, 5), reader.Payload<DrawCommand>().Arguments);
                     break;
@@ -149,7 +157,7 @@ public sealed partial class PassEncodingTests : IDisposable
                     break;
                 default:
                     // A push names the group it opens; a pop the innermost open one: the inner group first, then the frame's.
-                    DebugLabel expectedLabel = kind == CommandKind.PushDebugGroup ? (i == 0 ? kit.Label : kit.Inner) : (i == 12 ? kit.Inner : kit.Label);
+                    DebugLabel expectedLabel = kind == CommandKind.PushDebugGroup ? (i == 0 ? kit.Label : kit.Inner) : (i == 13 ? kit.Inner : kit.Label);
                     Assert.Equal(expectedLabel, reader.Payload<DebugGroupCommand>().Label);
                     break;
             }
@@ -157,6 +165,45 @@ public sealed partial class PassEncodingTests : IDisposable
 
         Assert.False(reader.MoveNext());
         Assert.True(checkedRecords > 0);
+    }
+
+    [Fact]
+    public void PushConstants_ExactFit_Recorded()
+    {
+        GraphicsDevice device = _fixture.Create();
+        var kit = new PassKit(device);
+        _ = device.BeginFrame(out CommandList commands);
+        RenderPassEncoder pass = kit.BeginDrawable(commands);
+
+        // The range's last bytes and the whole range: inclusive at the end.
+        pass.PushConstants(1L, PassKit.PushBytes - 8);
+        pass.PushConstants((1L, 2L));
+        pass.End();
+        _ = device.SubmitFrame(commands);
+
+        Assert.Equal([(8, 8), (0, 16)], Records<PushConstantsCommand>(CommandKind.PushConstants).Select(push => (push.Offset, push.Size)));
+    }
+
+    [Fact]
+    public void SetPipeline_SameLayout_KeepsGroups()
+    {
+        GraphicsDevice device = _fixture.Create();
+        var kit = new PassKit(device);
+        _ = device.BeginFrame(out CommandList commands);
+        RenderPassEncoder render = kit.BeginDrawable(commands);
+
+        // A pipeline with the same layout handle keeps the bound groups, so it draws without binding them again.
+        render.SetPipeline(kit.Sibling);
+        render.Draw(new DrawArguments(3));
+        render.End();
+        ComputePassEncoder compute = kit.BeginDispatchable(commands);
+        compute.SetPipeline(kit.Compute);
+        compute.Dispatch(1);
+        compute.End();
+        _ = device.SubmitFrame(commands);
+
+        Assert.Single(Records<DrawCommand>(CommandKind.Draw));
+        Assert.Single(Records<DispatchCommand>(CommandKind.Dispatch));
     }
 
     [Fact]
