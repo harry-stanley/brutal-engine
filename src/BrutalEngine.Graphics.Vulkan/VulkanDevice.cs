@@ -145,7 +145,7 @@ internal sealed partial class VulkanDevice : IDisposable
     /// <exception cref="ArgumentNullException">A reference in <paramref name="parts"/>, <paramref name="request"/> or <paramref name="objects"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The request's frames in flight are outside 1 to 3 (a front-end bug).</exception>
     /// <exception cref="ObjectDisposedException">The core is disposed.</exception>
-    /// <remarks>Allocates. Not used by <c>VulkanBackend</c> yet; its tests make devices through it.</remarks>
+    /// <remarks>Allocates. <c>VulkanBackend.CreateDevice</c> makes its devices through it, and so do the device tests.</remarks>
     internal static Result<VulkanDevice> Create(in Parts parts, BackendDeviceRequest request, BackendObjectTable objects)
     {
         ArgumentNullException.ThrowIfNull(parts.Instance, "parts.Instance");
