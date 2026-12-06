@@ -118,9 +118,10 @@ public sealed partial class Overlay : IDisposable
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
     /// <remarks>
     /// Destroys the context under the process-wide lock and restores whichever context was current before (none, when that
-    /// was this overlay's context). Then, outside the lock, calls <see cref="IWindow.StopTextInput"/> only if the overlay
+    /// was this overlay's context). Then calls <see cref="IWindow.StopTextInput"/> only if the overlay
     /// started the window's text input; a failure is logged at <see cref="LogLevel.Warning"/> (unless an earlier failed
-    /// stop was), not thrown. Doesn't dispose anything in the options.
+    /// stop was), not thrown. Doesn't dispose anything in the options. The window must outlive the overlay: otherwise its
+    /// <see cref="ObjectDisposedException"/> from that call propagates, after the context is destroyed.
     /// </remarks>
     public void Dispose()
     {

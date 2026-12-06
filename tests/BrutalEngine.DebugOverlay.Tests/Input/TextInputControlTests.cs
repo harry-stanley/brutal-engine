@@ -141,6 +141,43 @@ public sealed class TextInputControlTests
         Assert.False(fixture.FakeWindow.IsTextInputActive);
     }
 
+    [Fact]
+    public void StartFailureThenStopFailure_EachLogsOneWarning()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        fixture.Frame(overlay);
+        var buffer = new ImInputString(32);
+        fixture.FakeWindow.FailNext(nameof(IWindow.StartTextInput), _refused);
+        Widgets.ActivateTextField(fixture, overlay, buffer);
+
+        // The retried start succeeds; then the field isn't drawn, and the stop fails: the start's warning doesn't hide it.
+        Widgets.TextField(overlay, buffer);
+        fixture.Frame(overlay);
+        fixture.FakeWindow.FailNext(nameof(IWindow.StopTextInput), _refused);
+        fixture.Frame(overlay);
+
+        Assert.Collection(
+            fixture.Warnings(),
+            w => Assert.Contains("IWindow.StartTextInput", w, StringComparison.Ordinal),
+            w => Assert.Contains("IWindow.StopTextInput", w, StringComparison.Ordinal));
+        Assert.Equal([true, true, false], fixture.FakeWindow.TextInputCalls);
+    }
+
+    [Fact]
+    public void Dispose_WindowDisposedFirst_DestroysContextBeforeStopThrows()
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = Started(fixture, out _);
+        nint context = overlay.Context;
+        fixture.FakeWindow.Dispose();
+
+        // Misuse (the window must outlive the overlay): the context is destroyed first, so the window's throw leaks nothing.
+        Assert.Throws<ObjectDisposedException>(overlay.Dispose);
+        Assert.Equal([context], fixture.Native.Destroyed);
+        Assert.Equal(0, overlay.Context);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

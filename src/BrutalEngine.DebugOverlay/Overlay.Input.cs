@@ -70,7 +70,7 @@ public sealed partial class Overlay
     /// <para>
     /// <b>Capture and text input.</b> After <c>NewFrame</c>, <see cref="Capture"/> takes ImGui's
     /// <c>WantCaptureKeyboard</c>, <c>WantCaptureMouse</c> and <c>WantTextInput</c>; a minimised frame sets it to
-    /// <see cref="OverlayCapture.None"/>. Then, outside the lock: when <see cref="OverlayCapture.TextInput"/> is set and
+    /// <see cref="OverlayCapture.None"/>. Then: when <see cref="OverlayCapture.TextInput"/> is set and
     /// <see cref="IWindow.IsTextInputActive"/> is <see langword="false"/>, the overlay calls
     /// <see cref="IWindow.StartTextInput"/> and remembers that it did; when it is clear, the overlay calls
     /// <see cref="IWindow.StopTextInput"/> only if it started text input, so text input the game started is never stopped.
