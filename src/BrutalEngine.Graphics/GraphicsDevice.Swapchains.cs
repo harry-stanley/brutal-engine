@@ -368,15 +368,16 @@ public sealed partial class GraphicsDevice
                 _backend.GetSwapchainImage(swapchain.Id, registered, out ulong textureId, out ulong viewId);
                 _planner.States.Reserve(isTexture: true);
                 _planner.Uses.ReserveView();
-                _planner.States.AddTexture(textureId, 1, 1, description.DebugName);
-                _planner.Uses.AddView(viewId, textureId, SubresourceRange.Single(0, 0));
                 (Handle texture, Handle view) = _handles.AddSwapchainImage(textureId, viewId, description);
                 images[registered] = new SwapchainImage(new TextureHandle(texture), new TextureViewHandle(view), info.Width, info.Height, info.Format);
+                _planner.States.AddTexture(textureId, 1, 1, description.DebugName);
+                _planner.Uses.AddView(viewId, textureId, SubresourceRange.Single(0, 0));
             }
         }
         catch
         {
-            for (int i = 0; i < registered; i++)
+            // Every image with handles, the one whose planner entries failed included: forgetting an entry it lacks does nothing.
+            for (int i = 0; i < images.Length && !images[i].Texture.Value.IsNull; i++)
             {
                 ReleaseImage(images[i]);
             }

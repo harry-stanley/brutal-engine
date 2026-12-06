@@ -610,7 +610,8 @@ public sealed partial class GraphicsDevice
     }
 
     // Drops a destroyed object's planner entry: after the next plan while the open frame or the next frame's pending
-    // copies may still use it, else at once (the backend may reuse its id once the deletion queue retires it).
+    // copies may still use it, else at once, so no entry outlives its object (backend ids aren't reused, so a kept entry
+    // would only leak).
     private void ForgetObject(BackendObjectKind kind, ulong id) =>
         _planner.Forget(kind, id, afterNextPlan: _frameOpen || !CurrentUploads.Written.IsEmpty);
 }

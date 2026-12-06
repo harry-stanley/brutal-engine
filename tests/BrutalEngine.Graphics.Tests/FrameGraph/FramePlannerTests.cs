@@ -239,6 +239,19 @@ public sealed partial class FramePlannerTests : IDisposable
         Assert.Contains("a CopyTextureToTexture record uses texture 'tex7' (mip 1, layer 0) as both CopySource and CopyDestination", error.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void Plan_RefusedTextureWithoutName_NamesItsBackendId(string? name)
+    {
+        _kit.Planner.States.AddTexture(9, 1, 1, name);
+        CommandRecords.CopyTexture(Commands, 9, 9);
+
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => _kit.Planner.Plan(0, 0, _kit.Uploads, Commands, []));
+
+        Assert.Contains("a CopyTextureToTexture record uses texture with backend id 9 (mip 0, layer 0) as both CopySource and CopyDestination", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Forget_AfterNextPlan_KeepsStateUntilEndFrame()
     {
@@ -253,6 +266,29 @@ public sealed partial class FramePlannerTests : IDisposable
         CommandRecords.RenderPass(Commands, [15], vertex: 1);
         Assert.Equal("Barrier: t5[m0+1,l0+1] Undefined>ColorTarget; b1 CopyDestination>VertexBuffer", _kit.Frame()[0]);
         Assert.Null(_kit.Planner.States.Committed(false, 1));
+    }
+
+    [Fact]
+    public void Forget_TwentyAfterNextPlan_EachDroppedAtEndFrame()
+    {
+        // 20 deferred removals: past the deferred list's initial room of 8.
+        for (ulong id = 100; id < 120; id++)
+        {
+            _kit.Planner.States.AddBuffer(id);
+            _kit.Planner.Forget(BackendObjectKind.Buffer, id, afterNextPlan: true);
+        }
+
+        for (ulong id = 100; id < 120; id++)
+        {
+            Assert.NotNull(_kit.Planner.States.Committed(false, id));
+        }
+
+        _kit.Planner.EndFrame();
+
+        for (ulong id = 100; id < 120; id++)
+        {
+            Assert.Null(_kit.Planner.States.Committed(false, id));
+        }
     }
 
     [Fact]

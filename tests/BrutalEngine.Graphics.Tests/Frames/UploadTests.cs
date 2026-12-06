@@ -10,6 +10,7 @@ using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Internal;
 using BrutalEngine.Graphics.Recording;
 using BrutalEngine.Graphics.Tests.Device;
+using BrutalEngine.Graphics.Tests.FrameGraph;
 using BrutalEngine.TestUtilities;
 using CsCheck;
 using Xunit;
@@ -94,11 +95,12 @@ public sealed class UploadTests : IDisposable
             Assert.False(reader.MoveNext());
             planner.EndFrame();
 
-            // Only uploads: the barrier, then the upload stream.
+            // Only uploads: one barrier record, then the upload stream and nothing else.
             recorded.Reset();
             ReadOnlySpan<byte> onlyUploads = planner.Plan(0, 6, uploads, recorded, []).Commands;
-            Assert.True(onlyUploads[^uploads.Written.Length..].SequenceEqual(uploads.Written));
+            Assert.True(PlanStream.WithoutBarriers(onlyUploads).AsSpan().SequenceEqual(uploads.Written));
             Assert.Equal(CommandKind.Barrier, MemoryMarshal.Read<CommandRecordHeader>(onlyUploads).Kind);
+            Assert.Equal(UsageDerivation.RecordSize(onlyUploads, 0) + uploads.Written.Length, onlyUploads.Length);
         }
 
         allocator.ThrowIfLeaks();
