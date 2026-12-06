@@ -371,6 +371,7 @@
         "dependencies": {
           "BrutalEngine.Core": "[1.0.0, )",
           "BrutalEngine.Graphics": "[1.0.0, )",
+          "BrutalEngine.Graphics.Vulkan": "[1.0.0, )",
           "BrutalEngine.Platform": "[1.0.0, )",
           "BrutalEngine.Platform.Sdl3": "[1.0.0, )",
           "BrutalEngine.World": "[1.0.0, )"

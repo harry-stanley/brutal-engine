@@ -10,20 +10,27 @@ using BrutalEngine.World;
 
 namespace BrutalEngine.Runtime.Internal;
 
-// The start-up steps of docs/design/runtime.md section 2 that a run without a surface takes; each pushes its undo. Configure
-// (validation and the command line) ran in GameHost; the graphics steps and the splash are skipped under
-// HeadlessMode.NoSurface.
+// The start-up steps of docs/design/runtime.md section 2; each pushes its undo. Configure (validation and the command
+// line) ran in GameHost; the graphics steps (HostRun.Graphics.cs) are skipped under HeadlessMode.NoSurface.
 internal sealed partial class HostRun
 {
     // The memory log sink's capacity: the log tail the crash report and the debug overlay show (section 7).
     private const int MemoryTailEntries = 1000;
     private const int MemoryTailBytes = 256 * 1024;
 
-    // Runs the start-up steps in order until one fails.
-    private HostFailure? Start() =>
-        Step(HostStep.Logging, StartLogging) ?? Step(HostStep.Platform, StartPlatform) ?? Step(HostStep.UserData, MountFiles)
+    // Runs the start-up steps in order until one fails. GraphicsBackend is skipped when HostBackends.Graphics gives the
+    // backend; the three graphics steps are skipped without a surface.
+    private HostFailure? Start()
+    {
+        bool graphics = _options.Headless != HeadlessMode.NoSurface;
+        _backend = _options.Backends.Graphics;
+        return Step(HostStep.Logging, StartLogging)
+            ?? (graphics && _backend is null ? Step(HostStep.GraphicsBackend, CreateBackend) : null)
+            ?? Step(HostStep.Platform, StartPlatform) ?? Step(HostStep.UserData, MountFiles)
+            ?? (graphics ? Step(HostStep.Window, CreateMainWindow) ?? Step(HostStep.GraphicsDevice, CreateDevice) : null)
             ?? Step(HostStep.World, CreateWorld) ?? Step(HostStep.Modules, StartModules)
             ?? Step(HostStep.GameInitialize, InitializeGame);
+    }
 
     // Runs one step; on success the step has pushed its undo. A failure is named after the step; Run reports it.
     private static HostFailure? Step(HostStep step, Func<Result> run) =>
@@ -49,7 +56,7 @@ internal sealed partial class HostRun
         _console?.Dispose();
     }
 
-    // Platform: the backend's factory, with the logger for its BRUTAL log bridge.
+    // Platform: the backend's factory, with the logger for its BRUTAL log bridge and the graphics backend's loader path.
     private Result StartPlatform()
     {
         Result<IPlatform> created = _createPlatform(new PlatformOptions
@@ -59,7 +66,7 @@ internal sealed partial class HostRun
             Headless = _options.Headless,
             UserDataDirectory = _options.UserDataDirectory,
             Logger = _logger,
-        });
+        }, _loaderPath);
         if (!created.TryGetValue(out IPlatform? platform))
         {
             return created.ToResult();
@@ -105,24 +112,14 @@ internal sealed partial class HostRun
         _log.Warning($"There is no user data directory, so the run continues without user://: {error}");
     }
 
-    // World: the run's world, on the engine allocator and the platform's clock, and the context over the services. With
-    // the leak check on (by default in development builds), the engine allocator is wrapped in a tracking allocator, which
-    // is checked right after the world is disposed: the check's undo is pushed first, so it runs after the world's.
+    // World: the run's world, on the engine allocator and the platform's clock, and the context over the services.
     private Result CreateWorld()
     {
         TimeProvider clock = _platform!.Clock;
-        INativeAllocator allocator = _options.Allocator ?? new HeapAllocator();
-        if (_options.LeakCheck ?? RuntimeFeatures.IsDevelopmentBuild)
-        {
-            _leakTracker = new TrackingAllocator(allocator, "engine");
-            allocator = _leakTracker;
-            _undo.Push(CheckLeaks);
-        }
-
-        _world = new EcsWorld(_options.World with { Allocator = allocator, Clock = clock });
+        _world = new EcsWorld(_options.World with { Allocator = EngineAllocator(), Clock = clock });
         _undo.Push(_world.Dispose);
         _frameClock = new FixedStepClock(_options.Loop, clock.TimestampFrequency, clock.GetTimestamp());
-        _context = new EngineContext(_options, _logger!, _platform, null, null, default, _world, _files, _frameClock, _logTail!);
+        _context = new EngineContext(_options, _logger!, _platform, _window, _graphics, _swapchain, _world, _files, _frameClock, _logTail!);
         foreach (HostFailure degradation in _degradations)
         {
             _context.AddDegradation(degradation);
@@ -131,8 +128,29 @@ internal sealed partial class HostRun
         return Result.Success;
     }
 
-    // LeakCheck: memory still allocated through the engine allocator once the world is disposed is a leak, logged at
-    // Error; the run then ends with exit code 4 unless it already failed.
+    // The engine allocator, made by the first step that needs it (GraphicsDevice, else World). With the leak check on (by
+    // default in development builds), it is wrapped in a tracking allocator whose check is pushed now, below the undo of
+    // everything given the wrapper, so it runs once the world and the graphics device are disposed.
+    private INativeAllocator EngineAllocator()
+    {
+        if (_engineAllocator is null)
+        {
+            _engineAllocator = _options.Allocator ?? new HeapAllocator();
+            if (LeakCheckOn)
+            {
+                _leakTracker = new TrackingAllocator(_engineAllocator, "engine");
+                _engineAllocator = _leakTracker;
+                _undo.Push(CheckLeaks);
+            }
+        }
+
+        return _engineAllocator;
+    }
+
+    private bool LeakCheckOn => _options.LeakCheck ?? RuntimeFeatures.IsDevelopmentBuild;
+
+    // LeakCheck: memory still allocated through the engine allocator once everything given it is disposed is a leak,
+    // logged at Error; the run then ends with exit code 4 unless it already failed.
     private void CheckLeaks()
     {
         try
@@ -142,7 +160,7 @@ internal sealed partial class HostRun
         catch (NativeMemoryLeakException leak)
         {
             _leaked = true;
-            _log.Error($"The leak check found native memory still allocated after the world was disposed: {leak.Message}");
+            _log.Error($"The leak check found native memory still allocated after the world and any graphics device were disposed: {leak.Message}");
         }
     }
 

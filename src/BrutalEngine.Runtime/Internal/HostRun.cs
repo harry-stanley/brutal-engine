@@ -5,6 +5,9 @@ using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.Core.Memory;
+using BrutalEngine.Graphics;
+using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
 using BrutalEngine.World;
@@ -22,7 +25,7 @@ namespace BrutalEngine.Runtime.Internal;
 [SuppressMessage(
     "Reliability",
     "CA1001:Types that own disposable fields should be disposable",
-    Justification = "Run disposes them as it undoes the completed steps. After an exception it disposes only the log sinks: the world and the platform are abandoned on purpose (docs/design/runtime.md section 6).")]
+    Justification = "Run disposes them as it undoes the completed steps. After an exception it disposes only the log sinks: the world, the GPU objects, the window and the platform are abandoned on purpose (docs/design/runtime.md section 6).")]
 internal sealed partial class HostRun
 {
     // The host's log category (docs/design/runtime.md section 7).
@@ -30,7 +33,8 @@ internal sealed partial class HostRun
 
     private readonly IGame _game;
     private readonly EngineOptions _options;
-    private readonly Func<PlatformOptions, Result<IPlatform>> _createPlatform;
+    private readonly Func<PlatformOptions, string?, Result<IPlatform>> _createPlatform;
+    private readonly Func<VulkanBackendOptions, Result<(IGraphicsBackend Backend, string? LoaderPath)>> _createVulkanBackend;
     private readonly FatalErrorReporter _fatalErrors;
 
     // The logger's minimum level from the command line's --log-level; null for the default.
@@ -49,18 +53,28 @@ internal sealed partial class HostRun
     private MemoryLogSink? _logTail;
     private Logger? _logger;
     private LogCategory _log;
+    private IGraphicsBackend? _backend;
+    private string? _loaderPath;
     private IPlatform? _platform;
+    private IWindow? _window;
+    private GraphicsDevice? _graphics;
+    private SwapchainHandle _swapchain;
+    private INativeAllocator? _engineAllocator;
     private EcsWorld? _world;
     private FixedStepClock? _frameClock;
     private EngineContext? _context;
 
-    // The tracking wrapper around the engine allocator when the leak check is on, null when it is off; and whether the
-    // check found memory still allocated after the world was disposed.
+    // The tracking wrapper around the engine allocator when the leak check is on, null when it is off; whether a leak
+    // check (the tracker's or the device's) found leaks; and whether the device's validation reported messages.
     private TrackingAllocator? _leakTracker;
     private bool _leaked;
+    private bool _validationMessages;
     private long _framesRun;
 
-    /// <summary>Prepares a run; nothing starts until <see cref="Run"/>.</summary>
+    /// <summary>
+    /// Prepares a run whose platform factory takes no Vulkan loader path (a custom platform), with the real Vulkan backend
+    /// as the default graphics backend; nothing starts until <see cref="Run"/>.
+    /// </summary>
     /// <param name="game">The game.</param>
     /// <param name="options">The run's options, already validated.</param>
     /// <param name="createPlatform">Creates the platform at the <see cref="HostStep.Platform"/> step.</param>
@@ -77,10 +91,40 @@ internal sealed partial class HostRun
         Func<PlatformOptions, Result<IPlatform>> createPlatform,
         FatalErrorReporter? fatalErrors = null,
         LogLevel? logLevel = null)
+        : this(game, options, (platformOptions, _) => createPlatform(platformOptions), CreateVulkanBackend, fatalErrors, logLevel)
+    {
+    }
+
+    /// <summary>Prepares a run; nothing starts until <see cref="Run"/>.</summary>
+    /// <param name="game">The game.</param>
+    /// <param name="options">The run's options, already validated.</param>
+    /// <param name="createPlatform">
+    /// Creates the platform at the <see cref="HostStep.Platform"/> step, with the graphics backend's Vulkan loader path
+    /// (<see langword="null"/> for the system loader, a backend from <see cref="HostBackends.Graphics"/>, or no graphics).
+    /// </param>
+    /// <param name="createVulkanBackend">
+    /// Creates the default graphics backend at the <see cref="HostStep.GraphicsBackend"/> step, with its loader path; not
+    /// called when <see cref="HostBackends.Graphics"/> is set or the run has no surface.
+    /// </param>
+    /// <param name="fatalErrors">
+    /// Reports a fatal failure; <see langword="null"/> for one that reads the real environment and shows real boxes.
+    /// </param>
+    /// <param name="logLevel">
+    /// The minimum level of the host's logger, from the command line's <c>--log-level</c>; <see langword="null"/> for
+    /// <see cref="LogLevel.Information"/>.
+    /// </param>
+    public HostRun(
+        IGame game,
+        EngineOptions options,
+        Func<PlatformOptions, string?, Result<IPlatform>> createPlatform,
+        Func<VulkanBackendOptions, Result<(IGraphicsBackend Backend, string? LoaderPath)>> createVulkanBackend,
+        FatalErrorReporter? fatalErrors = null,
+        LogLevel? logLevel = null)
     {
         _game = game;
         _options = options;
         _createPlatform = createPlatform;
+        _createVulkanBackend = createVulkanBackend;
         _fatalErrors = fatalErrors ?? new FatalErrorReporter(options);
         _logLevel = logLevel;
     }
@@ -94,16 +138,17 @@ internal sealed partial class HostRun
 
     /// <summary>
     /// The tracking wrapper around the engine allocator that the leak check uses: <see langword="null"/> when the leak
-    /// check is off, or until the <see cref="HostStep.World"/> step created it. It stays set after <see cref="Run"/>
-    /// returns.
+    /// check is off, or until the first of the <see cref="HostStep.GraphicsDevice"/> and <see cref="HostStep.World"/> steps
+    /// created it. It stays set after <see cref="Run"/> returns.
     /// </summary>
     internal TrackingAllocator? LeakTracker => _leakTracker;
 
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
-    /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step; or
-    /// <see cref="HostExitCode.RuntimeFailure"/> with no failure when an otherwise successful run's leak check found
-    /// leaks; with the frames run and the degradations.
+    /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step;
+    /// <see cref="HostExitCode.ValidationMessages"/> with no failure when an otherwise successful run's graphics validation
+    /// reported messages; or <see cref="HostExitCode.RuntimeFailure"/> with no failure when an otherwise successful run's
+    /// leak check found leaks, which wins over validation messages; with the frames run and the degradations.
     /// </returns>
     /// <remarks>
     /// <para>
@@ -133,8 +178,14 @@ internal sealed partial class HostRun
 
             TearDown();
 
-            // Leaks fail a run that otherwise succeeded; a run that already failed keeps its code and failure.
-            if (_leaked && exitCode == HostExitCode.Success)
+            // Validation messages, then leaks, fail a run that otherwise succeeded, so a leak wins over validation messages;
+            // a run that already failed keeps its code and failure.
+            if (_validationMessages && exitCode == HostExitCode.Success)
+            {
+                exitCode = HostExitCode.ValidationMessages;
+            }
+
+            if (_leaked && exitCode is HostExitCode.Success or HostExitCode.ValidationMessages)
             {
                 exitCode = HostExitCode.RuntimeFailure;
             }

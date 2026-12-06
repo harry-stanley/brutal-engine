@@ -1,5 +1,4 @@
 using System;
-using BrutalEngine.Platform;
 using BrutalEngine.TestUtilities;
 using Xunit;
 
@@ -10,7 +9,7 @@ public sealed class GameHostTests
     public static TheoryData<string, bool> MisuseRows()
     {
         TheoryData<string, bool> rows = [];
-        foreach (string row in (string[])["null options", "null game", "bad organization", "frame limit 0", "headless None", "headless Offscreen"])
+        foreach (string row in (string[])["null options", "null game", "bad organization", "frame limit 0"])
         {
             rows.Add(row, false);
             rows.Add(row, true);
@@ -30,8 +29,6 @@ public sealed class GameHostTests
             "null options" => null,
             "bad organization" => options with { Organization = "Acme/Rocket" },
             "frame limit 0" => options with { FrameLimit = 0 },
-            "headless None" => options with { Headless = HeadlessMode.None },
-            "headless Offscreen" => options with { Headless = HeadlessMode.Offscreen },
             _ => options,
         };
         IGame? game = row == "null game" ? null : new ProbeGame(harness);
@@ -45,8 +42,7 @@ public sealed class GameHostTests
             "null options" => (typeof(ArgumentNullException), "options", "options"),
             "null game" => (typeof(ArgumentNullException), "game", "game"),
             "bad organization" => (typeof(ArgumentException), "options", "EngineOptions.Organization"),
-            "frame limit 0" => (typeof(ArgumentOutOfRangeException), "options", "EngineOptions.FrameLimit"),
-            _ => (typeof(ArgumentException), "options", "HeadlessMode.NoSurface"),
+            _ => (typeof(ArgumentOutOfRangeException), "options", "EngineOptions.FrameLimit"),
         };
         Assert.IsType(type, exception);
         Assert.Equal(parameter, ((ArgumentException)exception!).ParamName);

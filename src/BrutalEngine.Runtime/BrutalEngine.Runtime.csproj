@@ -11,6 +11,8 @@
     <!-- The default platform backend (docs/design/runtime.md section 1, "Backends"): the host creates it unless HostBackends.CreatePlatform is set. -->
     <ProjectReference Include="../BrutalEngine.Platform.Sdl3/BrutalEngine.Platform.Sdl3.csproj" />
     <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
+    <!-- The default graphics backend (docs/design/runtime.md section 1, "Backends"): the host creates it unless HostBackends.Graphics is set. -->
+    <ProjectReference Include="../BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
     <ProjectReference Include="../BrutalEngine.World/BrutalEngine.World.csproj" />
   </ItemGroup>
 
