@@ -37,7 +37,7 @@ public sealed class HierarchyModelTests
     /// direct and a buffered despawn of a family, a despawn record whose target an earlier despawn in the same playback
     /// took as a descendant, buffered parent changes applied, a parent change refused at playback, a pending entity, an
     /// archetype in its second chunk (every entity carries a wide ballast component, so chunks hold few rows), and a
-    /// batched playback that frees a chunk.
+    /// playback whose batched despawn run ran and that freed a chunk.
     /// </summary>
     [Fact]
     public void WithBuffers_MatchModel()
@@ -90,8 +90,11 @@ public sealed class HierarchyModelTests
                 for (int s = 0; s < steps.Length; s++)
                 {
                     int chunks = ChunkTotal(world);
+                    int runs = DespawnRuns(buffers);
                     RunStep(world, buffers, model, steps[s], s + 1, reached);
-                    reached.ChunkFreed |= batching && steps[s].Op is >= 84 and < 96 && ChunkTotal(world) < chunks;
+
+                    // Only a playback whose batched despawn run ran counts, not one that freed a chunk by a parent change.
+                    reached.ChunkFreed |= DespawnRuns(buffers) > runs && ChunkTotal(world) < chunks;
                     AssertMatches(world, model, buffers, $"step {s + 1} {steps[s]}, batching {batching}");
                     locations.Add(Locations(world, model, reached));
                 }
@@ -139,6 +142,18 @@ public sealed class HierarchyModelTests
         }
 
         return chunks;
+    }
+
+    // The batched despawn runs the buffers have played back: only batched playback makes them.
+    private static int DespawnRuns(CommandBuffer[] buffers)
+    {
+        int runs = 0;
+        foreach (CommandBuffer buffer in buffers)
+        {
+            runs += buffer.DespawnRun.RunCount;
+        }
+
+        return runs;
     }
 
     private static void RunStep(EcsWorld world, CommandBuffer[] buffers, Model model, (int Op, int Pick) step, int health, Coverage reached)

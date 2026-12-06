@@ -356,6 +356,75 @@ public sealed partial class RecursiveDespawnTests
         return allocated;
     }
 
+    [Fact]
+    public void OnlyChild_FlushTriggeredByParentMoveAlone_DoesNotAllocate()
+    {
+        // Warm every path on another world first, then measure on a fresh one.
+        _ = DespawnOnlyChildWithRoom(out _);
+        long allocated = DespawnOnlyChildWithRoom(out int despawned);
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(5, despawned);
+    }
+
+    // Builds a root with three children that is its top's only child, and a batched buffer whose despawn scratch already
+    // holds eight entries (a longer run played back first). The measured run despawns an unrelated entity, then the root:
+    // the root's family and the entry gathered before it fit the scratch, so the rows gathered so far are removed before
+    // the top's move only because the top moves. Returns the managed bytes the run allocated.
+    private static long DespawnOnlyChildWithRoom(out int despawned)
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        long allocated;
+        using (EcsWorld world = new(new WorldOptions { Allocator = tracking }))
+        {
+            // A twin family warms the top's move to the archetype without Children, and its edge.
+            Entity twinTop = world.Spawn(new Health(-3));
+            world.SetParent(world.Spawn(new Health(-4)), twinTop);
+            world.Despawn(world.GetChildren(twinTop)[0]);
+            world.Despawn(twinTop);
+
+            Entity top = world.Spawn(new Health(-1));
+            Entity root = world.Spawn(new Health(0));
+            world.SetParent(root, top);
+            for (int i = 1; i <= 3; i++)
+            {
+                world.SetParent(world.Spawn(new Health(i)), root);
+            }
+
+            Entity unrelated = world.Spawn(new Health(-2));
+            using CommandBuffer buffer = new(world) { BatchingEnabled = true };
+            for (int i = 0; i < 8; i++)
+            {
+                buffer.Despawn(world.Spawn(new Health(100 + i)));
+            }
+
+            buffer.Playback();
+            DespawnRun run = buffer.DespawnRun;
+            int capacity = run.Capacity;
+            int runs = run.RunCount;
+            Assert.True(capacity >= 1 + 4, $"the scratch holds {capacity} entries, fewer than the unrelated entry and the root's family");
+
+            int before = world.EntityCount;
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            buffer.Despawn(unrelated);
+            buffer.Despawn(root);
+            buffer.Playback();
+            allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+            despawned = before - world.EntityCount;
+
+            // One run that never grew the scratch: the capacity term was false, so the parent's move alone flushed.
+            Assert.Equal(capacity, run.Capacity);
+            Assert.Equal(runs + 1, run.RunCount);
+            Assert.False(world.IsAlive(unrelated));
+            Assert.False(world.Has<Children>(top));
+            Assert.Equal(-1, world.Get<Health>(top).Value);
+            Assert.Equal(RowTotal(world), world.EntityCount);
+        }
+
+        tracking.ThrowIfLeaks();
+        return allocated;
+    }
+
     // Despawns the entity by the route: directly, or recorded in a buffer and played back.
     private static void Despawn(EcsWorld world, Entity entity, string route, CommandBuffer? reuse = null)
     {
