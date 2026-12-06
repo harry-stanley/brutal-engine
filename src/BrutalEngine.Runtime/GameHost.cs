@@ -18,8 +18,9 @@ namespace BrutalEngine.Runtime;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Misuse</b> throws before anything starts: <see langword="null"/> or invalid options, and a second run with the default SDL 3 platform while one is live in the process (SDL allows
-/// one platform per process). Every other way a run can end is reported in its <see cref="HostRunResult"/>: a fatal
+/// <b>Misuse</b> throws before anything starts: <see langword="null"/> or invalid options, and a second run with the
+/// default SDL 3 platform while one is live in the process (SDL allows one platform per process). Every other way a run
+/// can end is reported in its <see cref="HostRunResult"/>: a fatal
 /// start-up step that fails ends it with <see cref="HostExitCode.StartupFailed"/> and <see cref="HostRunResult.Failure"/>
 /// naming the step, after the steps that completed were undone in reverse.
 /// </para>
