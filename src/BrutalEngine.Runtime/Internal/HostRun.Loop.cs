@@ -10,7 +10,9 @@ namespace BrutalEngine.Runtime.Internal;
 // the Running phase. With a window, each frame renders through the frame modules' Extract, Prepare and Record phases and
 // the present paces the loop; without a surface, the loop paces itself by waiting for events. Every pump is followed by
 // the frame modules' BeginFrame, so they see each batch while it is valid (until the next pump), also while the main
-// window is minimised and the loop waits instead of running frames.
+// window is minimised and the loop waits instead of running frames. Each frame's managed allocations are measured from
+// before its pump to after its device-loss check, and added to the steady-state total unless the frame is non-steady
+// (section 4, "Zero allocation"); a minimised wait isn't a frame and isn't measured.
 internal sealed partial class HostRun
 {
     // How long one wait for events lasts while the main window is minimised: 1 s.
@@ -31,12 +33,16 @@ internal sealed partial class HostRun
         WindowId? mainWindow = _window?.Id;
         HostFailure? fatal = null;
 
+        SteadyFrameMeter meter = _meter = new();
+
         // Start-up and initialisation time isn't simulated: the first frame measures from here.
         context.SetPhase(HostPhase.Running);
         frameClock.Rebase(clock.GetTimestamp());
         while (fatal is null && !context.ExitRequested && (frameLimit is null || _framesRun < frameLimit))
         {
-            if (EndsRun(platform.PumpEvents(), mainWindow))
+            meter.BeginFrame();
+            PlatformEventBatch batch = platform.PumpEvents();
+            if (EndsRun(batch, mainWindow))
             {
                 context.RequestExit();
             }
@@ -53,6 +59,8 @@ internal sealed partial class HostRun
                     _ = platform.WaitForEvents(TimeSpan.FromTicks(MinimisedWaitTicks));
                 }
 
+                // A mark made while paused belongs to this iteration, which isn't measured, not to the next frame.
+                _ = context.ConsumeFrameNonSteady();
                 frameClock.Rebase(clock.GetTimestamp());
                 continue;
             }
@@ -100,6 +108,8 @@ internal sealed partial class HostRun
                 _abandonGpu = _deviceLoss.TimedOut;
                 WriteCrashReport(lost, frame.FrameNumber);
             }
+
+            meter.EndFrame(frame.Phase, context.ConsumeFrameNonSteady());
         }
 
         return fatal;
