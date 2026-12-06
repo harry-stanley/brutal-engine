@@ -9,9 +9,13 @@ namespace BrutalEngine.Runtime.Internal;
 // The frame loop of docs/design/runtime.md section 4, "One frame". There is no splash yet, so the run goes straight to
 // the Running phase. With a window, each frame renders through the frame modules' Extract, Prepare and Record phases and
 // the present paces the loop; without a surface, the loop paces itself by waiting for events. Every pump is followed by
-// the frame modules' BeginFrame, so they see each batch while it is valid (until the next pump).
+// the frame modules' BeginFrame, so they see each batch while it is valid (until the next pump), also while the main
+// window is minimised and the loop waits instead of running frames.
 internal sealed partial class HostRun
 {
+    // How long one wait for events lasts while the main window is minimised: 1 s.
+    private const long MinimisedWaitTicks = TimeSpan.TicksPerSecond;
+
     // Runs frames until an exit is requested (RequestExit; QuitRequested, or WindowCloseRequested for the main window,
     // pumped) or FrameLimit frames ran. A frame always completes: an exit requested during it, or a fatal failure from
     // it, ends the loop after it. Returns that failure, or null.
@@ -37,8 +41,31 @@ internal sealed partial class HostRun
                 context.RequestExit();
             }
 
+            if (IsMinimised(_window))
+            {
+                // No frame: the modules see the batch, then the loop waits for the restore. The paused time is dropped,
+                // not simulated or clamped into a spiral, and the iteration isn't counted as a frame.
+                FrameContext paused = new(_framesRun, default, context.Phase, context);
+                modules.BeginFrame(in paused);
+                modules.EndFrame(in paused);
+                if (!context.ExitRequested)
+                {
+                    _ = platform.WaitForEvents(TimeSpan.FromTicks(MinimisedWaitTicks));
+                }
+
+                frameClock.Rebase(clock.GetTimestamp());
+                continue;
+            }
+
+            // A swapchain whose recreation a minimised window cancelled is created once the window is restored.
+            if (_graphics is { } restored && _swapchain.IsNull && (fatal = CreateSwapchainAgain(restored)) is not null)
+            {
+                break;
+            }
+
             long frameTimestamp = clock.GetTimestamp();
             FrameTiming timing = frameClock.Advance(frameTimestamp);
+            _frameTimes.Add(timing.Delta);
             FrameContext frame = new(_framesRun, timing, context.Phase, context);
             modules.BeginFrame(in frame);
             for (int step = 0; step < timing.Steps; step++)
@@ -65,6 +92,14 @@ internal sealed partial class HostRun
 
             modules.EndFrame(in frame);
             _framesRun++;
+
+            // A loss is handled once its frame has completed, before the next one: recovered, or the end of the run.
+            if (fatal is null && _deviceLoss?.AfterFrame() is { } lost)
+            {
+                fatal = lost;
+                _abandonGpu = _deviceLoss.TimedOut;
+                WriteCrashReport(lost, frame.FrameNumber);
+            }
         }
 
         return fatal;
@@ -72,11 +107,12 @@ internal sealed partial class HostRun
 
     // One rendered frame: the device's frame begins, the modules extract and prepare, the swapchain image is acquired
     // (after Prepare: only Record needs it), the modules record into it in start order, and the frame is submitted, also
-    // without an image. A lost surface makes the host destroy and recreate the swapchain after the submit; a failed
-    // recreation is fatal (a Running failure). Allocates nothing unless it recreates the swapchain.
+    // without an image; on a lost device too, whose frame calls are no-ops. A lost surface makes the host destroy and
+    // recreate the swapchain after the submit, unless the device is lost (recovery gives it a new surface); a failed
+    // recreation is fatal (a Running failure) unless a minimised main window cancelled it. Allocates nothing unless it
+    // recreates the swapchain.
     private HostFailure? Render(GraphicsDevice graphics, ModuleRegistry modules, in FrameContext frame)
     {
-        // TODO(#368): handle DeviceLost from BeginFrame, the acquire and SubmitFrame.
         _ = graphics.BeginFrame(out CommandList commands);
         modules.Extract(in frame);
         modules.Prepare(in frame);
@@ -84,26 +120,36 @@ internal sealed partial class HostRun
         RenderTarget target = new(status, image);
         modules.Record(in frame, commands, in target);
         _ = graphics.SubmitFrame(commands);
-        return status == AcquireStatus.SurfaceLost ? RecreateSwapchain(graphics) : null;
+        return status == AcquireStatus.SurfaceLost && !graphics.IsLost ? RecreateSwapchain(graphics) : null;
     }
 
     // Destroys the main window's lost swapchain and creates it again; on failure the run has no swapchain left to destroy.
     private HostFailure? RecreateSwapchain(GraphicsDevice graphics)
     {
-        EngineContext context = _context!;
         graphics.Destroy(_swapchain);
         _swapchain = default;
-        context.Swapchain = default;
+        _context!.Swapchain = default;
+        return CreateSwapchainAgain(graphics);
+    }
+
+    // Creates the main window's swapchain in place of a destroyed one. A creation that is Cancelled while the main window
+    // is minimised leaves the run without a swapchain until the restore; any other failure is fatal.
+    private HostFailure? CreateSwapchainAgain(GraphicsDevice graphics)
+    {
         Result<SwapchainHandle> created = CreateMainSwapchain(graphics);
         if (!created.TryGetValue(out SwapchainHandle swapchain))
         {
-            return new HostFailure(HostStep.Running, created.Error);
+            return created.Error.Kind == ErrorKind.Cancelled && IsMinimised(_window) ? null : new HostFailure(HostStep.Running, created.Error);
         }
 
         _swapchain = swapchain;
-        context.Swapchain = swapchain;
+        _context!.Swapchain = swapchain;
         return null;
     }
+
+    // Whether the main window is minimised: its state says so, or a side of its pixel size is zero. False without one.
+    private static bool IsMinimised(IWindow? window) =>
+        window is not null && ((window.State & WindowState.Minimized) != 0 || window.PixelSize.Width == 0 || window.PixelSize.Height == 0);
 
     // Whether the batch asks to end the run: a quit request, or a close request for the main window (another window's
     // close request is the game's to handle).

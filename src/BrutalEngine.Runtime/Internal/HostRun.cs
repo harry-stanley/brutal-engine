@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.IO;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Logging.Sinks;
@@ -10,6 +12,7 @@ using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
+using BrutalEngine.Runtime.Crash;
 using BrutalEngine.World;
 
 namespace BrutalEngine.Runtime.Internal;
@@ -48,6 +51,12 @@ internal sealed partial class HostRun
     private readonly List<HostFailure> _degradations = [];
     private readonly VirtualFileSystem _files = new();
 
+    // What a crash report needs besides the failure: the run's id, the system facts (each source's added by the step that
+    // creates it) and the last frame deltas.
+    private readonly string _runId = Guid.NewGuid().ToString("N");
+    private readonly FrameTimingRing _frameTimes = new();
+    private StartupFacts _facts = StartupFacts.CaptureProcess();
+
     // Set by the steps, in step order; each is non-null once its step completed.
     private ConsoleLogSink? _console;
     private MemoryLogSink? _logTail;
@@ -63,10 +72,20 @@ internal sealed partial class HostRun
     private EcsWorld? _world;
     private FixedStepClock? _frameClock;
     private EngineContext? _context;
+    private DeviceLossHandler? _deviceLoss;
 
-    // The tracking wrapper around the engine allocator when the leak check is on, null when it is off; whether a leak
-    // check (the tracker's or the device's) found leaks; and whether the device's validation reported messages.
+    // The user data directory, once the UserData step had it; and the crash report the run wrote, if any.
+    private string? _userDataDirectory;
+    private string? _crashReportPath;
+
+    // Set when a loss to a GPU timeout ends the run: teardown then abandons the GPU objects, the window and the platform.
+    private bool _abandonGpu;
+
+    // The tracking wrapper around the engine allocator when the leak check is on, null when it is off, and the world's own
+    // wrapper around that one; whether a leak check (a tracker's or the device's) found leaks; and whether the device's
+    // validation reported messages.
     private TrackingAllocator? _leakTracker;
+    private TrackingAllocator? _worldLeakTracker;
     private bool _leaked;
     private bool _validationMessages;
     private long _framesRun;
@@ -192,6 +211,7 @@ internal sealed partial class HostRun
             {
                 ExitCode = exitCode,
                 Failure = failure,
+                CrashReportPath = _crashReportPath,
                 FramesRun = _framesRun,
                 Degradations = _degradations.ToArray(),
             };
@@ -203,14 +223,64 @@ internal sealed partial class HostRun
         }
     }
 
-    // Undoes the completed steps, newest first; logging is always the oldest, so the logger goes last.
+    // Undoes the completed steps, newest first; logging is always the oldest, so the logger goes last. After a GPU
+    // timeout the undo entries of the swapchain, the device, the window and the platform do nothing (they skip
+    // themselves), said once here.
     private void TearDown()
     {
         _context?.SetPhase(HostPhase.ShuttingDown);
+        if (_abandonGpu)
+        {
+            _log.Error($"The GPU stopped responding, so the swapchain, the graphics device, the window and the platform are abandoned, not disposed: waiting on the device could block forever. Process exit reclaims them.");
+        }
+
         while (_undo.TryPop(out Action? undo))
         {
             undo();
         }
+    }
+
+    // Writes the crash report of a failure that ends the frame loop (docs/design/runtime.md section 6) into the user data
+    // directory's crashes folder with System.IO, and keeps its path for the result. Without a user data directory, or when
+    // the write fails, there is no report: the reason is logged at Error. Reads only what the run holds; allocates.
+    private void WriteCrashReport(HostFailure failure, long frameNumber)
+    {
+        DateTimeOffset time = _platform!.Clock.GetUtcNow();
+        string text = CrashReportWriter.Write(new CrashReportInput
+        {
+            Options = _options,
+            Time = time,
+            RunId = _runId,
+            Step = failure.Step,
+            Phase = _context!.Phase,
+            FrameNumber = frameNumber,
+            Error = failure,
+            Facts = _facts,
+            FrameTimes = _frameTimes,
+            Clock = _frameClock,
+            LogTail = _logTail,
+        });
+        if (_userDataDirectory is null)
+        {
+            _log.Error($"The crash report couldn't be written: the run has no user data directory.");
+            return;
+        }
+
+        string directory = Path.Join(_userDataDirectory, "crashes");
+        string path = Path.Join(directory, $"crash-{time.UtcDateTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}-{_runId}.txt");
+        try
+        {
+            _ = Directory.CreateDirectory(directory);
+            File.WriteAllText(path, text);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _log.Error($"The crash report couldn't be written to '{path}': {exception.Message}");
+            return;
+        }
+
+        _crashReportPath = path;
+        _log.Information($"Crash report written to '{path}'.");
     }
 
     // Records a failure the run continues without, in the context too once it exists.
