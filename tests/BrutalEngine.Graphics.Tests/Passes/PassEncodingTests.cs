@@ -11,8 +11,9 @@ using Xunit;
 namespace BrutalEngine.Graphics.Tests.Passes;
 
 /// <summary>
-/// Render passes recorded through a <see cref="CommandList"/> (docs/design/graphics.md section 9): their commands with
-/// resolved ids, in order, and every encoding rule refused at the offending call with nothing recorded.
+/// Render passes recorded through a <see cref="CommandList"/> (docs/design/graphics.md section 9): every command with
+/// resolved ids, in order; every encoding rule refused at the offending call with nothing recorded; and bind groups that
+/// can't be bound any more.
 /// </summary>
 public sealed partial class PassEncodingTests : IDisposable
 {
@@ -29,30 +30,104 @@ public sealed partial class PassEncodingTests : IDisposable
 
     public void Dispose() => _fixture.Dispose();
 
-    [Fact]
-    public void BeginRenderPassAndEnd_Recorded()
+    public static TheoryData<CommandKind> PassKinds() =>
+    [
+        CommandKind.BeginRenderPass, CommandKind.EndRenderPass, CommandKind.SetPipeline, CommandKind.SetBindGroup,
+        CommandKind.SetVertexBuffer, CommandKind.SetIndexBuffer, CommandKind.SetViewport, CommandKind.SetScissor,
+        CommandKind.Draw, CommandKind.DrawIndexed,
+    ];
+
+    [Theory]
+    [MemberData(nameof(PassKinds))]
+    public void EachCommand_Recorded(CommandKind kind)
     {
         GraphicsDevice device = _fixture.Create();
         var kit = new PassKit(device);
         BackendObjectTable ids = _fixture.BackendDevice.Objects;
+        BindGroupHandle frameGroup = default;
 
+        // One frame with every render pass command, then the plan read back record by record.
         _ = device.BeginFrame(out CommandList commands);
-        commands.BeginRenderPass(kit.Pass()).End();
+        RenderPassEncoder render = commands.BeginRenderPass(kit.Pass());
+        render.SetPipeline(kit.Pipeline);
+        frameGroup = kit.TextureGroup(kit.SampledView, "frame", BindGroupLifetime.Frame);
+        render.SetBindGroup(0, frameGroup);
+        render.SetBindGroup(1, kit.UniformGroup);
+        render.SetVertexBuffer(0, kit.Vertices, 48);
+        render.SetIndexBuffer(kit.Indices, IndexFormat.Uint32, 12);
+        render.SetViewport(new Viewport(1, 2, 30, 20, 0.25f, 0.75f));
+        render.SetScissor(new ScissorRect(3, 4, 10, 8));
+        render.Draw(new DrawArguments(3, 2, 1, 5));
+        render.DrawIndexed(new DrawIndexedArguments(6, 1, 2, -3, 4));
+        render.End();
+        ulong frameGroupId = ids.GetId(frameGroup);
         Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
 
         var reader = new CommandReader(_fixture.BackendDevice.Plans[^1].Commands);
-        Assert.True(reader.MoveNext());
-        Assert.Equal(CommandKind.BeginRenderPass, reader.Kind);
-        BeginRenderPassCommand begin = reader.Payload<BeginRenderPassCommand>();
-        Assert.Equal((1, true, kit.Label, -1), (begin.ColorCount, begin.HasDepth, begin.Label, begin.TimestampQueryIndex));
-        AttachmentCommand[] attachments = reader.Trailing<AttachmentCommand>().ToArray();
-        Assert.Equal(2, attachments.Length);
-        Assert.Equal((ids.GetId(kit.ColorView), LoadOp.Clear, StoreOp.Store, new ColorValue(0.25f, 0.5f, 0.75f, 1)), (attachments[0].View, attachments[0].Load, attachments[0].Store, attachments[0].ClearColor));
-        Assert.Equal((ids.GetId(kit.DepthView), LoadOp.Clear, StoreOp.DontCare, 0.5f), (attachments[1].View, attachments[1].Load, attachments[1].Store, attachments[1].ClearDepth));
-        Assert.True(reader.MoveNext());
-        Assert.Equal(CommandKind.EndRenderPass, reader.Kind);
-        Assert.Equal(-1, reader.Payload<EndPassCommand>().TimestampQueryIndex);
+        CommandKind[] expected =
+        [
+            CommandKind.BeginRenderPass, CommandKind.SetPipeline, CommandKind.SetBindGroup, CommandKind.SetBindGroup,
+            CommandKind.SetVertexBuffer, CommandKind.SetIndexBuffer, CommandKind.SetViewport, CommandKind.SetScissor,
+            CommandKind.Draw, CommandKind.DrawIndexed, CommandKind.EndRenderPass,
+        ];
+        int checkedRecords = 0;
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(reader.MoveNext());
+            Assert.Equal(expected[i], reader.Kind);
+            if (reader.Kind != kind)
+            {
+                continue;
+            }
+
+            checkedRecords++;
+            switch (kind)
+            {
+                case CommandKind.BeginRenderPass:
+                    BeginRenderPassCommand begin = reader.Payload<BeginRenderPassCommand>();
+                    Assert.Equal((1, true, kit.Label, -1), (begin.ColorCount, begin.HasDepth, begin.Label, begin.TimestampQueryIndex));
+                    AttachmentCommand[] attachments = reader.Trailing<AttachmentCommand>().ToArray();
+                    Assert.Equal(2, attachments.Length);
+                    Assert.Equal((ids.GetId(kit.ColorView), LoadOp.Clear, StoreOp.Store, new ColorValue(0.25f, 0.5f, 0.75f, 1)), (attachments[0].View, attachments[0].Load, attachments[0].Store, attachments[0].ClearColor));
+                    Assert.Equal((ids.GetId(kit.DepthView), LoadOp.Clear, StoreOp.DontCare, 0.5f), (attachments[1].View, attachments[1].Load, attachments[1].Store, attachments[1].ClearDepth));
+                    break;
+                case CommandKind.EndRenderPass:
+                    Assert.Equal(-1, reader.Payload<EndPassCommand>().TimestampQueryIndex);
+                    break;
+                case CommandKind.SetPipeline:
+                    SetPipelineCommand pipeline = reader.Payload<SetPipelineCommand>();
+                    Assert.Equal((ids.GetId(kit.Pipeline), false), (pipeline.Pipeline, pipeline.IsCompute));
+                    break;
+                case CommandKind.SetBindGroup:
+                    SetBindGroupCommand group = reader.Payload<SetBindGroupCommand>();
+                    Assert.Equal(group.Index == 0 ? frameGroupId : ids.GetId(kit.UniformGroup), group.BindGroup);
+                    Assert.Equal(expected[i - 1] == CommandKind.SetBindGroup ? 1 : 0, group.Index);
+                    break;
+                case CommandKind.SetVertexBuffer:
+                    SetVertexBufferCommand vertices = reader.Payload<SetVertexBufferCommand>();
+                    Assert.Equal((0, ids.GetId(kit.Vertices), 48L), (vertices.Slot, vertices.Buffer, vertices.Offset));
+                    break;
+                case CommandKind.SetIndexBuffer:
+                    SetIndexBufferCommand indices = reader.Payload<SetIndexBufferCommand>();
+                    Assert.Equal((IndexFormat.Uint32, ids.GetId(kit.Indices), 12L), (indices.Format, indices.Buffer, indices.Offset));
+                    break;
+                case CommandKind.SetViewport:
+                    Assert.Equal(new Viewport(1, 2, 30, 20, 0.25f, 0.75f), reader.Payload<SetViewportCommand>().Viewport);
+                    break;
+                case CommandKind.SetScissor:
+                    Assert.Equal(new ScissorRect(3, 4, 10, 8), reader.Payload<SetScissorCommand>().Scissor);
+                    break;
+                case CommandKind.Draw:
+                    Assert.Equal(new DrawArguments(3, 2, 1, 5), reader.Payload<DrawCommand>().Arguments);
+                    break;
+                default:
+                    Assert.Equal(new DrawIndexedArguments(6, 1, 2, -3, 4), reader.Payload<DrawIndexedCommand>().Arguments);
+                    break;
+            }
+        }
+
         Assert.False(reader.MoveNext());
+        Assert.True(checkedRecords > 0);
     }
 
     [Fact]
@@ -82,6 +157,53 @@ public sealed partial class PassEncodingTests : IDisposable
         Assert.Equal(0f, reader.Trailing<AttachmentCommand>()[0].ClearDepth);
         Assert.True(reader.MoveNext() && reader.MoveNext());
         Assert.Equal(1f, reader.Trailing<AttachmentCommand>()[0].ClearDepth);
+    }
+
+    [Fact]
+    public void DestroyedResourceInGroup_ThrowsStale()
+    {
+        GraphicsDevice device = _fixture.Create();
+        var kit = new PassKit(device);
+        SamplerHandle sampler = device.CreateSampler(new SamplerDescription { DebugName = "doomed sampler" }).Value;
+        // The destroyed resource is the group's second entry, after a live view.
+        BindGroupHandle group = device.CreateBindGroup(new BindGroupDescription
+        {
+            Layout = kit.TextureLayout,
+            Entries = new[] { BindGroupEntry.FromTexture(0, kit.SampledView), BindGroupEntry.FromSampler(1, sampler) },
+            DebugName = "doomed group",
+        }).Value;
+        device.Destroy(sampler);
+        _ = device.BeginFrame(out CommandList commands);
+        RenderPassEncoder render = commands.BeginRenderPass(kit.Pass());
+        render.SetPipeline(kit.Pipeline);
+
+        StaleHandleException stale = Assert.Throws<StaleHandleException>(() => render.SetBindGroup(0, group));
+        render.End();
+        _ = device.SubmitFrame(commands);
+
+        Assert.Contains("doomed group", stale.Message, StringComparison.Ordinal);
+        Assert.Contains("doomed sampler", stale.Message, StringComparison.Ordinal);
+        Assert.Empty(Records<SetBindGroupCommand>(CommandKind.SetBindGroup));
+    }
+
+    [Fact]
+    public void FrameGroupOfSubmittedFrame_ThrowsStale()
+    {
+        GraphicsDevice device = _fixture.Create();
+        var kit = new PassKit(device);
+        _ = device.BeginFrame(out CommandList first);
+        BindGroupHandle group = kit.TextureGroup(kit.SampledView, "frame", BindGroupLifetime.Frame);
+        _ = device.SubmitFrame(first);
+        _ = device.BeginFrame(out CommandList commands);
+        RenderPassEncoder render = commands.BeginRenderPass(kit.Pass());
+        render.SetPipeline(kit.Pipeline);
+
+        StaleHandleException stale = Assert.Throws<StaleHandleException>(() => render.SetBindGroup(0, group));
+
+        Assert.Equal(group.Value, stale.Handle);
+        render.End();
+        _ = device.SubmitFrame(commands);
+        Assert.Empty(Records<SetBindGroupCommand>(CommandKind.SetBindGroup));
     }
 
     [Fact]
@@ -127,7 +249,11 @@ public sealed partial class PassEncodingTests : IDisposable
         // Misuse throws before the lost refusal; valid calls move the state on (a pass opens and ends) without recording.
         Assert.Equal(FrameStatus.DeviceLost, device.BeginFrame(out CommandList commands));
         RenderPassEncoder render = commands.BeginRenderPass(kit.Pass());
+        Assert.Throws<InvalidOperationException>(() => render.Draw(new DrawArguments(3)));
         Assert.Throws<InvalidOperationException>(() => commands.BeginRenderPass(kit.Pass()));
+        Assert.Throws<InvalidOperationException>(() => render.SetBindGroup(0, kit.Textures));
+        Assert.Throws<StaleHandleException>(() => render.SetPipeline(new GraphicsPipelineHandle(new Handle(40, 1))));
+        render.SetPipeline(kit.Pipeline);
         Assert.Throws<InvalidOperationException>(() => device.SubmitFrame(commands));
         render.End();
         Assert.Throws<InvalidOperationException>(render.End);
