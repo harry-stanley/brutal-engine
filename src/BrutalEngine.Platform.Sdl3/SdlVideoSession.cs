@@ -16,6 +16,11 @@ namespace BrutalEngine.Platform.Sdl3;
 /// is a primitive static updated with <see cref="Interlocked"/>, so concurrent starts can't both win.
 /// </para>
 /// <para>
+/// Stopping (<see cref="Dispose"/>, or a failed start) undoes only what the session did: it releases the video
+/// subsystem reference its <c>SDL_Init</c> took and resets the hints it set, and stops SDL (<c>SDL_Quit</c>) only when
+/// no other SDL subsystem is running, so a subsystem another module started (an audio backend's) keeps running.
+/// </para>
+/// <para>
 /// Not thread-safe otherwise. The owner starts and disposes it on its main thread (on macOS with <c>cocoa</c>, the
 /// process's main thread) and makes every other SDL video call there. Starting allocates (the driver name, the
 /// session, error and log text); <see cref="VideoDriver"/> and <see cref="Headless"/> don't.
@@ -28,12 +33,26 @@ internal sealed class SdlVideoSession : IDisposable
     // 1 while a session is live, otherwise 0. A primitive, as the architecture tests require of static state.
     private static int _liveSessions;
 
+    private readonly StartSteps _steps;
+    private readonly LogCategory _log;
     private int _disposed;
 
-    private SdlVideoSession(string videoDriver, HeadlessMode headless)
+    private SdlVideoSession(string videoDriver, HeadlessMode headless, StartSteps steps, LogCategory log)
     {
         VideoDriver = videoDriver;
         Headless = headless;
+        _steps = steps;
+        _log = log;
+    }
+
+    // What a start has done so far, so that stopping undoes exactly that and nothing another module started.
+    [Flags]
+    private enum StartSteps
+    {
+        None = 0,
+        VideoDriverHint = 1,
+        VulkanLibraryHint = 2,
+        Video = 4,
     }
 
     /// <summary>The name of the video driver SDL is using, from <c>SDL_GetCurrentVideoDriver</c>.</summary>
@@ -48,8 +67,9 @@ internal sealed class SdlVideoSession : IDisposable
     /// <returns>
     /// The session, or a failure: <see cref="ErrorKind.Unsupported"/> when the requested headless mode isn't the one
     /// the driver in use gives, or (on macOS) when the <c>cocoa</c> driver would start off the process's main thread;
-    /// <see cref="ErrorKind.Native"/> with SDL's message when an SDL call fails. A failed start leaves SDL stopped and
-    /// no session live.
+    /// <see cref="ErrorKind.Native"/> with SDL's message when an SDL call fails. A failed start, or one that throws,
+    /// leaves SDL's video subsystem stopped, the hints it set reset and no session live; any other SDL subsystem keeps
+    /// running, and SDL itself is stopped only when none is.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">An option breaks its rule (see <see cref="OptionsValidator"/>).</exception>
@@ -67,16 +87,18 @@ internal sealed class SdlVideoSession : IDisposable
                 "SDL video is already started: one platform per process. Dispose the live platform before creating another.");
         }
 
+        StartSteps steps = StartSteps.None;
+        LogCategory log = default;
         Result<SdlVideoSession> result;
         try
         {
-            result = StartVideo(options, sdlOptions);
+            result = StartVideo(options, sdlOptions, ref steps, ref log);
         }
         catch
         {
-            // Stops SDL whatever step threw, so a failed start leaves SDL stopped by construction. SDL_Quit is safe
-            // when SDL isn't initialised, and it also clears any hints already set.
-            Sdl.PInvoke.Quit();
+            // Undoes the steps done before whichever one threw, so a failed start leaves SDL video stopped by
+            // construction.
+            Stop(steps, log);
             _ = Interlocked.Exchange(ref _liveSessions, 0);
             throw;
         }
@@ -110,7 +132,12 @@ internal sealed class SdlVideoSession : IDisposable
         return SdlPlatformWindow.Create(options, VideoDriver, Headless);
     }
 
-    /// <summary>Stops SDL (<c>SDL_Quit</c>) and ends the session, once; later calls do nothing.</summary>
+    /// <summary>
+    /// Stops SDL's video subsystem (<c>SDL_QuitSubSystem</c>), resets the hints the session set (<c>SDL_ResetHint</c>),
+    /// then stops SDL (<c>SDL_Quit</c>) only when no other SDL subsystem is running, and ends the session; once, later
+    /// calls do nothing. A hint SDL doesn't have to reset (the environment variable of the same name refused it) is
+    /// logged at <see cref="LogLevel.Debug"/>.
+    /// </summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -118,11 +145,50 @@ internal sealed class SdlVideoSession : IDisposable
             return;
         }
 
-        Sdl.PInvoke.Quit();
+        Stop(_steps, _log);
         _ = Interlocked.Exchange(ref _liveSessions, 0);
     }
 
-    private static Result<SdlVideoSession> StartVideo(PlatformOptions options, SdlPlatformOptions? sdlOptions)
+    // Releases the video subsystem reference SDL_Init took and resets the hints the start set, then stops SDL only when
+    // no subsystem is left: SDL_Quit stops every subsystem, another module's included. Teardown returns nothing to
+    // check (section 10).
+    private static void Stop(StartSteps steps, LogCategory log)
+    {
+        if ((steps & StartSteps.Video) != 0)
+        {
+            Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Video);
+        }
+
+        if ((steps & StartSteps.VideoDriverHint) != 0)
+        {
+            ResetHint(VideoDriverVariable, log);
+        }
+
+        if ((steps & StartSteps.VulkanLibraryHint) != 0)
+        {
+            ResetHint(Sdl.Constants.HintVulkanLibrary, log);
+        }
+
+        if (Sdl.PInvoke.WasInit(0) == 0)
+        {
+            Sdl.PInvoke.Quit();
+        }
+    }
+
+    // False when SDL has no such hint: the environment variable of the same name refused it when it was set.
+    private static void ResetHint(string name, LogCategory log)
+    {
+        if (Sdl.PInvoke.ResetHint(name) == 0)
+        {
+            log.Debug($"SDL had no hint {name} to reset: the {name} environment variable overrides it.");
+        }
+    }
+
+    private static Result<SdlVideoSession> StartVideo(
+        PlatformOptions options,
+        SdlPlatformOptions? sdlOptions,
+        ref StartSteps steps,
+        ref LogCategory log)
     {
         string? requestedDriver = VideoDriverRules.HintFor(options.Headless);
 
@@ -143,43 +209,47 @@ internal sealed class SdlVideoSession : IDisposable
             }
         }
 
-        LogCategory log = options.Logger?.CreateCategory("Platform") ?? default;
+        log = options.Logger?.CreateCategory("Platform") ?? default;
         if (requestedDriver is not null)
         {
+            // Recorded before the call, so a stop resets it even when the log call after a refusal throws.
+            steps |= StartSteps.VideoDriverHint;
             SetHint(VideoDriverVariable, requestedDriver, log);
         }
 
         if (sdlOptions?.VulkanLibraryPath is { } vulkanLibrary)
         {
+            steps |= StartSteps.VulkanLibraryHint;
             SetHint(Sdl.Constants.HintVulkanLibrary, vulkanLibrary, log);
         }
 
         Result init = SdlCheck.Check(Sdl.PInvoke.Init(SdlInitFlags.Video), "SDL_Init");
         if (init.IsFailure)
         {
-            // SDL_Quit after a failed SDL_Init clears the hints set above; SDL documents it as safe.
-            Sdl.PInvoke.Quit();
+            // A failed SDL_Init took no video reference, so the stop only resets the hints set above.
+            Stop(steps, log);
             return init.Error;
         }
 
+        steps |= StartSteps.Video;
         string? videoDriver = Sdl.PInvoke.GetCurrentVideoDriver();
         if (videoDriver is null)
         {
             EngineError error = SdlCheck.Error("SDL_GetCurrentVideoDriver");
-            Sdl.PInvoke.Quit();
+            Stop(steps, log);
             return error;
         }
 
         HeadlessMode headless = VideoDriverRules.HeadlessFrom(videoDriver);
         if (options.Headless != HeadlessMode.None && headless != options.Headless)
         {
-            Sdl.PInvoke.Quit();
+            Stop(steps, log);
             return new EngineError(
                 ErrorKind.Unsupported,
                 $"The requested headless mode needs SDL's '{requestedDriver}' video driver, but SDL is using '{videoDriver}': the {VideoDriverVariable} environment variable overrides the request. Unset it, or request HeadlessMode.None.");
         }
 
-        return new SdlVideoSession(videoDriver, headless);
+        return new SdlVideoSession(videoDriver, headless, steps, log);
     }
 
     // A refused hint is not an error: the environment variable of the same name overrides it (section 3).
