@@ -20,11 +20,16 @@ namespace BrutalEngine.Runtime.Splash;
 /// <b>Headless</b> timelines have no viewer and an unpredictable frame rate, so they count presented frames instead:
 /// <c>ceil(seconds x 60)</c> of them (<see cref="HeadlessFrames"/> at the 2.0 s default).
 /// </para>
+/// <para>
+/// <see cref="Skip"/> ends a BRUTAL logo only once <see cref="MinimumSeconds"/> of credit (or the headless frames of
+/// that floor) have been reached, and a game logo at any time.
+/// </para>
 /// <para>Not thread-safe: the frame loop owns it. Allocates nothing after construction.</para>
 /// </remarks>
 internal sealed class SplashTimeline
 {
-    /// <summary>The shortest time the BRUTAL logo is shown, in seconds (long enough to be legible, BRUTAL LICENSE 2.2).</summary>
+    /// <summary>The shortest time the BRUTAL logo is shown, in seconds (long enough to be legible, BRUTAL LICENSE 2.2).
+    /// It is also the BRUTAL logo's skip floor.</summary>
     public const double MinimumSeconds = 2.0;
 
     /// <summary>The frame rate that headless timelines assume when converting a duration to frames.</summary>
@@ -39,13 +44,15 @@ internal sealed class SplashTimeline
     // Units are clock ticks (windowed) or presented frames (headless).
     private readonly bool _headless;
     private readonly long _duration;
+    private readonly long _skipFloor;
     private bool _presented;
     private long _lastTimestamp;
 
-    private SplashTimeline(bool headless, long duration)
+    private SplashTimeline(bool headless, long duration, long skipFloor)
     {
         _headless = headless;
         _duration = duration;
+        _skipFloor = skipFloor;
     }
 
     /// <summary>Gets a value indicating whether the logo is complete. Once <see langword="true"/>, it stays
@@ -60,8 +67,8 @@ internal sealed class SplashTimeline
     /// <param name="duration">How long the logo is shown: at least <see cref="MinimumSeconds"/> for the BRUTAL logo,
     /// more than zero for a game logo. Converted to clock ticks rounded up, so the logo is never shorter.</param>
     /// <param name="ticksPerSecond">The clock's frequency, e.g. <see cref="System.Diagnostics.Stopwatch.Frequency"/>.</param>
-    /// <param name="isBrutalLogo"><see langword="true"/> for the BRUTAL logo, <see langword="false"/> for a game
-    /// logo.</param>
+    /// <param name="isBrutalLogo"><see langword="true"/> for the BRUTAL logo (skippable only after its floor),
+    /// <see langword="false"/> for a game logo (skippable at any time).</param>
     /// <returns>The timeline.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ticksPerSecond"/> isn't positive;
     /// <paramref name="duration"/> is out of range, or too long to count in <see cref="long"/> clock ticks.</exception>
@@ -69,19 +76,26 @@ internal sealed class SplashTimeline
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ticksPerSecond);
         ThrowIfInvalid(duration, isBrutalLogo);
-        return new SplashTimeline(headless: false, ToUnits(duration, ticksPerSecond, nameof(duration)));
+        long ticks = ToUnits(duration, ticksPerSecond, nameof(duration));
+
+        // The floor is at most the BRUTAL logo's duration, so it fits whenever the duration does.
+        return new SplashTimeline(headless: false, ticks, isBrutalLogo ? ToUnits(MinimumDuration, ticksPerSecond, nameof(duration)) : 0);
     }
 
     /// <summary>Creates the timeline of a logo in a headless run, counted in presented frames.</summary>
     /// <param name="duration">How long the logo would be shown at <see cref="HeadlessFramesPerSecond"/>, with the same
     /// limits as <see cref="Windowed"/>.</param>
-    /// <param name="isBrutalLogo">As for <see cref="Windowed"/>.</param>
+    /// <param name="isBrutalLogo">As for <see cref="Windowed"/>; the BRUTAL logo's floor is <see cref="HeadlessFrames"/>
+    /// frames.</param>
     /// <returns>A timeline that completes after ceil(seconds x <see cref="HeadlessFramesPerSecond"/>) presented frames.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="duration"/> is out of range.</exception>
     public static SplashTimeline Headless(TimeSpan duration, bool isBrutalLogo)
     {
         ThrowIfInvalid(duration, isBrutalLogo);
-        return new SplashTimeline(headless: true, ToUnits(duration, HeadlessFramesPerSecond, nameof(duration)));
+        return new SplashTimeline(
+            headless: true,
+            ToUnits(duration, HeadlessFramesPerSecond, nameof(duration)),
+            isBrutalLogo ? HeadlessFrames : 0);
     }
 
     /// <summary>Records a frame that presented this logo. Call it after the present, once per presented frame.</summary>
@@ -119,6 +133,18 @@ internal sealed class SplashTimeline
         else if (chained)
         {
             Credit(elapsed);
+        }
+    }
+
+    /// <summary>Asks to end the logo (a key press, mouse button or gamepad button). A BRUTAL logo ends only once its
+    /// credit has reached the floor (<see cref="MinimumSeconds"/>, or <see cref="HeadlessFrames"/> when headless);
+    /// before that, nothing changes. A game logo ends at any time, even before its first present.</summary>
+    /// <remarks>Allocates nothing.</remarks>
+    public void Skip()
+    {
+        if (Credited >= _skipFloor)
+        {
+            IsComplete = true;
         }
     }
 

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace BrutalEngine.Runtime.Tests.Splash;
 
-/// <summary>Tests of <see cref="SplashTimeline"/>: the credit rules, headless frame counts, and validation
+/// <summary>Tests of <see cref="SplashTimeline"/>: the credit rules, headless frame counts, skipping and validation
 /// (docs/design/runtime.md section 5). M0's timeline tests, rewritten for the per-logo, present-credited timeline.</summary>
 public sealed class SplashTimelineTests
 {
@@ -178,6 +178,121 @@ public sealed class SplashTimelineTests
         Assert.True(timeline.IsComplete);
     }
 
+    [Fact]
+    public void Skip_BeforeFloor_Ignored()
+    {
+        var timeline = SplashTimeline.Windowed(TimeSpan.FromSeconds(5), TicksPerSecond, isBrutalLogo: true);
+        timeline.Skip(); // before the first present
+        Assert.False(timeline.IsComplete);
+
+        timeline.Presented(Start, previousFramePresentedThisLogo: false);
+        timeline.Presented(Start + 1_999, previousFramePresentedThisLogo: true);
+        timeline.Skip();
+
+        Assert.False(timeline.IsComplete);
+        Assert.Equal(1_999, timeline.Credited);
+    }
+
+    [Fact]
+    public void Skip_BeforeFloorOfCredit_IgnoredAfterMoreWallTime()
+    {
+        // Three seconds of wall time since the first present, but a gap leaves only 1.5 s of credit: the floor counts
+        // credit, not wall time.
+        var timeline = SplashTimeline.Windowed(TimeSpan.FromSeconds(5), TicksPerSecond, isBrutalLogo: true);
+        timeline.Presented(Start, previousFramePresentedThisLogo: false);
+        timeline.Presented(Start + 1_000, previousFramePresentedThisLogo: true);
+        timeline.Presented(Start + 2_500, previousFramePresentedThisLogo: false);
+        timeline.Presented(Start + 3_000, previousFramePresentedThisLogo: true);
+        timeline.Skip();
+
+        Assert.False(timeline.IsComplete);
+        Assert.Equal(1_500, timeline.Credited);
+    }
+
+    [Fact]
+    public void Skip_AfterFloor_Completes()
+    {
+        var timeline = SplashTimeline.Windowed(TimeSpan.FromSeconds(5), TicksPerSecond, isBrutalLogo: true);
+        timeline.Presented(Start, previousFramePresentedThisLogo: false);
+        timeline.Presented(Start + 2_000, previousFramePresentedThisLogo: true); // exactly the floor
+        Assert.False(timeline.IsComplete);
+
+        timeline.Skip();
+
+        Assert.True(timeline.IsComplete);
+        Assert.Equal(2_000, timeline.Credited); // skipping doesn't add credit
+    }
+
+    [Fact]
+    public void Skip_Headless_FloorIsHeadlessFrames()
+    {
+        var timeline = SplashTimeline.Headless(TimeSpan.FromSeconds(5), isBrutalLogo: true);
+        for (int frame = 0; frame < SplashTimeline.HeadlessFrames - 1; frame++)
+        {
+            timeline.Presented(Start, previousFramePresentedThisLogo: true);
+        }
+
+        timeline.Skip();
+        Assert.False(timeline.IsComplete);
+
+        timeline.Presented(Start, previousFramePresentedThisLogo: true);
+        timeline.Skip();
+        Assert.True(timeline.IsComplete);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GameLogo_SkipAnyTime(bool headless)
+    {
+        SplashTimeline beforeFirst = Create(headless, TwoSeconds, isBrutalLogo: false);
+        beforeFirst.Skip();
+        Assert.True(beforeFirst.IsComplete);
+
+        SplashTimeline afterOne = Create(headless, TwoSeconds, isBrutalLogo: false);
+        afterOne.Presented(Start, previousFramePresentedThisLogo: false);
+        afterOne.Skip();
+        Assert.True(afterOne.IsComplete);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Complete_Stays(bool headless)
+    {
+        SplashTimeline timeline = Create(headless, TwoSeconds, isBrutalLogo: true);
+        timeline.Presented(Start, previousFramePresentedThisLogo: false);
+        for (int frame = 1; frame <= SplashTimeline.HeadlessFrames; frame++)
+        {
+            timeline.Presented(Start + (frame * 17L), previousFramePresentedThisLogo: true);
+        }
+
+        Assert.True(timeline.IsComplete);
+        long credited = timeline.Credited;
+
+        // More presents, gaps, an equal timestamp and skips change nothing.
+        timeline.Presented(Start + 10_000, previousFramePresentedThisLogo: false);
+        timeline.Presented(Start + 10_000, previousFramePresentedThisLogo: true);
+        timeline.Presented(Start + 90_000, previousFramePresentedThisLogo: true);
+        timeline.Skip();
+
+        Assert.True(timeline.IsComplete);
+        Assert.Equal(credited, timeline.Credited);
+    }
+
+    [Fact]
+    public void Complete_StillChecksTimestampOrder()
+    {
+        var timeline = SplashTimeline.Windowed(TwoSeconds, TicksPerSecond, isBrutalLogo: false);
+        timeline.Skip();
+        timeline.Presented(Start, previousFramePresentedThisLogo: false);
+
+        ArgumentOutOfRangeException exception = Assert.Throws<ArgumentOutOfRangeException>(() => timeline.Presented(Start - 1, previousFramePresentedThisLogo: true));
+
+        Assert.Equal("presentTimestamp", exception.ParamName);
+        Assert.True(timeline.IsComplete);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -297,7 +412,7 @@ public sealed class SplashTimelineTests
     }
 
     [Fact]
-    public void Presented_DoesNotAllocate()
+    public void Presented_Skip_DoNotAllocate()
     {
         Exercise(SplashTimeline.Windowed(TwoSeconds, TicksPerSecond, isBrutalLogo: true), SplashTimeline.Headless(TwoSeconds, isBrutalLogo: false));
         var windowed = SplashTimeline.Windowed(TwoSeconds, TicksPerSecond, isBrutalLogo: true);
@@ -311,14 +426,18 @@ public sealed class SplashTimelineTests
         Assert.True(windowed.IsComplete);
         Assert.True(headless.IsComplete);
 
-        // First presents, chained and gap presents, completion, then calls on a complete timeline.
+        // First presents, chained and gap presents, a refused and an accepted skip, completion, then calls on a
+        // complete timeline.
         static void Exercise(SplashTimeline windowed, SplashTimeline headless)
         {
             for (int i = 0; i < 300; i++)
             {
                 windowed.Presented(Start + (i * 17L), previousFramePresentedThisLogo: i % 50 != 0);
+                windowed.Skip();
                 headless.Presented(Start + i, previousFramePresentedThisLogo: false);
             }
+
+            headless.Skip();
         }
     }
 
