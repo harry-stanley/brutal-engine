@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.World.Commands;
@@ -144,6 +145,78 @@ public sealed partial class RecursiveDespawnTests
             Assert.Equal(1, world.EntityCount);
             Assert.Equal(RowTotal(world), world.EntityCount);
             Assert.Equal(60, world.Get<Health>(keep).Value);
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Theory]
+    [InlineData("emptied chunk", true)]
+    [InlineData("emptied chunk", false)]
+    [InlineData("kept chunk", true)]
+    [InlineData("kept chunk", false)]
+    public void Buffered_RemovingGatheredRowsMovesTheTarget_UnlinksItWhereItIsNow(string chunk, bool batching)
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        using (EcsWorld world = NewWorld(tracking))
+        {
+            // p1's children fill their archetype until one lands in its second chunk (and one more for a kept chunk);
+            // the last, t, becomes p2's only child where it is. Despawning p1's first child, then t: t's parent moves, so
+            // the run removes the first child's row first, and t, the archetype's last row, fills it.
+            Entity p1 = world.Spawn(new Health(-1));
+            Entity p2 = world.Spawn(new Health(-2), new Marker());
+            List<Entity> kids = [];
+            do
+            {
+                kids.Add(world.Spawn(new Health(kids.Count)));
+                world.SetParent(kids[^1], p1);
+            }
+            while (world.Entities.Validate(kids[^1]).Chunk == 0 || (chunk == "kept chunk" && world.Entities.Validate(kids[^1]).Row == 0));
+
+            Entity t = kids[^1];
+            kids.RemoveAt(kids.Count - 1);
+            world.SetParent(t, p2);
+            Assert.Equal(1, world.Entities.Validate(t).Chunk);
+            Assert.Equal(chunk == "kept chunk" ? 1 : 0, world.Entities.Validate(t).Row);
+            using CommandBuffer buffer = new(world) { BatchingEnabled = batching };
+            buffer.Despawn(kids[0]);
+            buffer.Despawn(t);
+            buffer.Playback();
+
+            Assert.False(world.IsAlive(t));
+            Assert.False(world.Has<Children>(p2));
+            Assert.Equal(kids.Skip(1), world.GetChildren(p1).ToArray());
+            Assert.Equal(kids.Count + 1, world.EntityCount);
+            Assert.Equal(RowTotal(world), world.EntityCount);
+            Assert.All(kids.Skip(1), kid => Assert.Equal(kids.IndexOf(kid), world.Get<Health>(kid).Value));
+        }
+
+        tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Buffered_FamilyFitsButLaterRecordsDont_GrowsTheScratchFirst()
+    {
+        TrackingAllocator tracking = EntityTestSupport.NewTracking();
+        using (EcsWorld world = NewWorld(tracking))
+        {
+            // A fresh buffer's run of three records gets three entries. The root's family takes two, which fit, but
+            // the two records after it need one each, so the scratch grows (to the larger of 4 and twice 3) first.
+            Entity root = world.Spawn(new Health(0));
+            world.SetParent(world.Spawn(new Health(1)), root);
+            Entity a = world.Spawn(new Health(2));
+            Entity b = world.Spawn(new Health(3));
+            Entity keep = world.Spawn(new Health(4));
+            using CommandBuffer buffer = new(world);
+            buffer.Despawn(root);
+            buffer.Despawn(a);
+            buffer.Despawn(b);
+            buffer.Playback();
+
+            Assert.Equal(6, buffer.DespawnRun.Capacity);
+            Assert.Equal(1, world.EntityCount);
+            Assert.Equal(RowTotal(world), world.EntityCount);
+            Assert.Equal(4, world.Get<Health>(keep).Value);
         }
 
         tracking.ThrowIfLeaks();

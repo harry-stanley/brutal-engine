@@ -50,6 +50,9 @@ internal sealed unsafe class DespawnRun : IDisposable
     /// <summary>Test seam: the removals that moved a surviving row into the hole they left.</summary>
     internal int MovedRowCount { get; private set; }
 
+    /// <summary>Test seam: the entries the scratch holds before it grows. The engine never reads it.</summary>
+    internal int Capacity => _capacity;
+
     /// <summary>
     /// Plays back the run of despawn records that starts at <paramref name="offset"/> and returns the offset after it.
     /// </summary>
@@ -142,8 +145,10 @@ internal sealed unsafe class DespawnRun : IDisposable
         int family = 1 + (hasChildren ? DescendantWalk.Measure(world, list) : 0);
         if (_count + family + later > _capacity || world.UnlinkMovesParent(location))
         {
+            // Removing the gathered rows can move the target's row, or empty its chunk: read where it is now.
             Remove(world);
             Reserve(family + later);
+            location = world.Entities.GetRecord((int)target.Index);
         }
 
         world.UnlinkFromParent(target, location);
