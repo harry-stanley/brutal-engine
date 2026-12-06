@@ -72,6 +72,17 @@ internal static class GeneratorHarness
         return (output, result);
     }
 
+    /// <summary>
+    /// Runs <paramref name="generator"/> once and returns what it emitted and the diagnostics it reported; a generator
+    /// that throws fails the test here.
+    /// </summary>
+    public static GeneratorRunResult RunReporting(ISourceGenerator generator, Compilation input, CancellationToken cancellationToken)
+    {
+        GeneratorRunResult result = Assert.Single(CreateDriver(generator).RunGenerators(input, cancellationToken).GetRunResult().Results);
+        Assert.Null(result.Exception);
+        return result;
+    }
+
     /// <summary>Every diagnostic that isn't hidden: under <see cref="StrictOptions"/> any warning shows as an error.</summary>
     public static string[] Problems(IEnumerable<Diagnostic> diagnostics) =>
         [.. diagnostics.Where(d => d.Severity != DiagnosticSeverity.Hidden).Select(d => d.ToString())];
