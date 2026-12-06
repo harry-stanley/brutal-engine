@@ -22,8 +22,8 @@ namespace BrutalEngine.World.Transforms;
 /// </para>
 /// <para>
 /// <b>Access.</b> It reads <see cref="LocalTransform2D"/> and <see cref="Children"/>, writes
-/// <see cref="WorldTransform2D"/>, and filters on <see cref="Parent"/>. Games may add more instances to other schedules (one object per entry); those
-/// follow the ordinary ordering rules.
+/// <see cref="WorldTransform2D"/>, and filters on <see cref="Parent"/>. Games may add more instances to other schedules
+/// (one object per entry); those follow the ordinary ordering rules.
 /// </para>
 /// <para>
 /// <b>Allocation and threading.</b> <see cref="Configure"/> allocates (setup work). <see cref="Run"/> allocates no
