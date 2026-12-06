@@ -33,7 +33,12 @@ internal sealed partial class HostRun
         WindowId? mainWindow = _window?.Id;
         HostFailure? fatal = null;
 
-        SteadyFrameMeter meter = _meter = new();
+        // The loop schedules, built at initialisation, and the meter that starts from their system counts.
+        ScheduleCollection schedules = world.Schedules;
+        Schedule fixedUpdate = schedules[ScheduleLabel.FixedUpdate];
+        Schedule update = schedules[ScheduleLabel.Update];
+        Schedule postUpdate = schedules[ScheduleLabel.PostUpdate];
+        SteadyFrameMeter meter = _meter = new([fixedUpdate.SystemCount, update.SystemCount, postUpdate.SystemCount]);
 
         // Start-up and initialisation time isn't simulated: the first frame measures from here.
         context.SetPhase(HostPhase.Running);
@@ -45,6 +50,12 @@ internal sealed partial class HostRun
             if (EndsRun(batch, mainWindow))
             {
                 context.RequestExit();
+            }
+
+            // A display event rebuilds the platform's display list, which allocates.
+            if (HasDisplayEvent(batch))
+            {
+                meter.MarkNonSteady();
             }
 
             if (IsMinimised(_window))
@@ -78,11 +89,11 @@ internal sealed partial class HostRun
             modules.BeginFrame(in frame);
             for (int step = 0; step < timing.Steps; step++)
             {
-                world.RunSchedule(ScheduleLabel.FixedUpdate, frameClock.FixedDelta);
+                RunSchedule(meter, fixedUpdate, 0, frameClock.FixedDelta);
             }
 
-            world.RunSchedule(ScheduleLabel.Update, timing.Delta);
-            world.RunSchedule(ScheduleLabel.PostUpdate, timing.Delta);
+            RunSchedule(meter, update, 1, timing.Delta);
+            RunSchedule(meter, postUpdate, 2, timing.Delta);
             if (_graphics is { } graphics)
             {
                 fatal = Render(graphics, modules, in frame);
@@ -101,7 +112,13 @@ internal sealed partial class HostRun
             modules.EndFrame(in frame);
             _framesRun++;
 
-            // A loss is handled once its frame has completed, before the next one: recovered, or the end of the run.
+            // A loss is handled once its frame has completed, before the next one: recovered, or the end of the run. Either
+            // allocates, so the frame is non-steady.
+            if (_graphics?.IsLost == true)
+            {
+                meter.MarkNonSteady();
+            }
+
             if (fatal is null && _deviceLoss?.AfterFrame() is { } lost)
             {
                 fatal = lost;
@@ -120,13 +137,19 @@ internal sealed partial class HostRun
     // without an image; on a lost device too, whose frame calls are no-ops. A lost surface makes the host destroy and
     // recreate the swapchain after the submit, unless the device is lost (recovery gives it a new surface); a failed
     // recreation is fatal (a Running failure) unless a minimised main window cancelled it. Allocates nothing unless it
-    // recreates the swapchain.
+    // recreates the swapchain: the device's recreation (Recreated, or Skipped after a recreation) or the host's (a lost
+    // surface) makes the frame non-steady.
     private HostFailure? Render(GraphicsDevice graphics, ModuleRegistry modules, in FrameContext frame)
     {
         _ = graphics.BeginFrame(out CommandList commands);
         modules.Extract(in frame);
         modules.Prepare(in frame);
         AcquireStatus status = commands.AcquireSwapchainImage(_swapchain, out SwapchainImage image);
+        if (status is AcquireStatus.Recreated or AcquireStatus.Skipped)
+        {
+            _meter!.MarkNonSteady();
+        }
+
         RenderTarget target = new(status, image);
         modules.Record(in frame, commands, in target);
         _ = graphics.SubmitFrame(commands);
@@ -143,9 +166,11 @@ internal sealed partial class HostRun
     }
 
     // Creates the main window's swapchain in place of a destroyed one. A creation that is Cancelled while the main window
-    // is minimised leaves the run without a swapchain until the restore; any other failure is fatal.
+    // is minimised leaves the run without a swapchain until the restore; any other failure is fatal. Allocates, so the
+    // frame is non-steady whatever the result.
     private HostFailure? CreateSwapchainAgain(GraphicsDevice graphics)
     {
+        _meter!.MarkNonSteady();
         Result<SwapchainHandle> created = CreateMainSwapchain(graphics);
         if (!created.TryGetValue(out SwapchainHandle swapchain))
         {
@@ -155,6 +180,13 @@ internal sealed partial class HostRun
         _swapchain = swapchain;
         _context!.Swapchain = swapchain;
         return null;
+    }
+
+    // Runs a loop schedule once the meter has compared its system count with its count before its previous run.
+    private static void RunSchedule(SteadyFrameMeter meter, Schedule schedule, int slot, TimeSpan delta)
+    {
+        meter.BeforeScheduleRun(slot, schedule.SystemCount);
+        schedule.Run(delta);
     }
 
     // Whether the main window is minimised: its state says so, or a side of its pixel size is zero. False without one.
@@ -169,6 +201,22 @@ internal sealed partial class HostRun
         {
             if (platformEvent.Kind == PlatformEventKind.QuitRequested
                 || (platformEvent.Kind == PlatformEventKind.WindowCloseRequested && platformEvent.Window == mainWindow))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Whether the batch has a display event (DisplayAdded, DisplayRemoved, DisplayContentScaleChanged or
+    // DisplayCurrentModeChanged): the platform rebuilt its display list for it.
+    private static bool HasDisplayEvent(PlatformEventBatch batch)
+    {
+        foreach (ref readonly PlatformEvent platformEvent in batch.Events)
+        {
+            if (platformEvent.Kind is PlatformEventKind.DisplayAdded or PlatformEventKind.DisplayRemoved
+                or PlatformEventKind.DisplayContentScaleChanged or PlatformEventKind.DisplayCurrentModeChanged)
             {
                 return true;
             }
