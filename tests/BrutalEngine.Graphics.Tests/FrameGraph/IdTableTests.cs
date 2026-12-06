@@ -113,6 +113,48 @@ public sealed class IdTableTests
                     }
                 }
             },
-            iter: 300);
+            iter: 300,
+            seed: "0014z5ijkOgb");
+    }
+
+    [Fact]
+    public void Remove_MiddleOfWrappedRun_ShiftsLaterEntriesBack()
+    {
+        // In a 16-slot table, 13 and 36 have home 14, 18 has home 15, 5 has home 0 and 20 has home 2: the run fills
+        // slots 14, 15, 0 and 1 and wraps; 20 sits at its home, slot 2. Removing 36 must move 18 and 5 back one slot and
+        // leave 20, whose home lies after the hole.
+        var table = new IdTable<int>();
+        ulong[] ids = [13, 36, 18, 5, 20];
+        foreach (ulong id in ids)
+        {
+            table.GetOrAdd(id, out _) = (int)id;
+        }
+
+        Assert.True(table.Remove(36));
+
+        Assert.Equal(4, table.Count);
+        Assert.True(Unsafe.IsNullRef(ref table.Find(36)));
+        foreach (ulong id in (ulong[])[13, 18, 5, 20])
+        {
+            Assert.Equal((int)id, table.Find(id));
+        }
+    }
+
+    [Fact]
+    public void Grow_WithLastSlotOccupied_KeepsThatEntry()
+    {
+        // 18 has home 15, the last slot of the 16-slot table; the ninth add doubles the table.
+        var table = new IdTable<int>();
+        ulong[] ids = [18, 5, 10, 20, 28, 15, 43, 33, 56];
+        foreach (ulong id in ids)
+        {
+            table.GetOrAdd(id, out _) = (int)id;
+        }
+
+        Assert.Equal(9, table.Count);
+        foreach (ulong id in ids)
+        {
+            Assert.Equal((int)id, table.Find(id));
+        }
     }
 }

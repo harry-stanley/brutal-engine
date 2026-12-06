@@ -51,7 +51,7 @@ public sealed class UsageDerivationTests : IDisposable
         { "buffer to buffer copy", ["b10 CopySource", "b11 CopyDestination"] },
         { "buffer to texture copy", ["b10 CopySource", "t20[m3+1,l1+1] CopyDestination"] },
         { "texture to buffer copy", ["b11 CopyDestination", "t20[m2+1,l0+1] CopySource"] },
-        { "texture to texture copy", ["t20[m1+1,l1+1] CopySource", "t22[m0+1,l0+1] CopyDestination"] },
+        { "texture to texture copy", ["t20[m1+1,l1+1] CopySource", "t22[m2+1,l3+1] CopyDestination"] },
         { "debug group outside a pass", [] },
     };
 
@@ -94,6 +94,27 @@ public sealed class UsageDerivationTests : IDisposable
 
         Assert.Equal(["t20[m1+2,l1+1] ColorTarget", "b10 UniformRead@V", "b12 CopySource", "b13 CopyDestination"], Texts(uses.Items));
         Assert.Equal(_stream.Written.Length, next);
+    }
+
+    [Fact]
+    public void ForPass_ManyUses_GrowsListAndKeepsOrder()
+    {
+        // 30 uses, past the list's initial 16, in one group's entry order.
+        var groupUses = new ResourceUse[30];
+        string[] expected = new string[30];
+        for (int i = 0; i < groupUses.Length; i++)
+        {
+            groupUses[i] = ResourceUse.Buffer(100UL + (ulong)i, ResourceState.StorageReadWrite, ShaderStages.Compute);
+            expected[i] = $"b{100 + i} StorageReadWrite@C";
+        }
+
+        _derivation.Groups.AddPersistent(60, groupUses);
+        ComputePass(60);
+        var uses = new UseList();
+
+        _ = _derivation.ForPass(_stream.Written, 0, uses);
+
+        Assert.Equal(expected, Texts(uses.Items));
     }
 
     [Fact]
@@ -155,7 +176,7 @@ public sealed class UsageDerivationTests : IDisposable
             "buffer to buffer copy" => () => CommandRecords.CopyBuffer(_stream, 10, 11),
             "buffer to texture copy" => () => CommandRecords.CopyToTexture(_stream, 10, 20, mip: 3, layer: 1),
             "texture to buffer copy" => () => CommandRecords.CopyToBuffer(_stream, 20, 11, mip: 2),
-            "texture to texture copy" => () => CommandRecords.CopyTexture(_stream, 20, 22, sourceMip: 1, sourceLayer: 1),
+            "texture to texture copy" => () => CommandRecords.CopyTexture(_stream, 20, 22, sourceMip: 1, destinationMip: 2, sourceLayer: 1, destinationLayer: 3),
             _ => () => _stream.Append(CommandKind.PushDebugGroup, new DebugGroupCommand()),
         };
         record();

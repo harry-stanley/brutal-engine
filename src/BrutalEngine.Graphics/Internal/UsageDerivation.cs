@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using BrutalEngine.Graphics.Backend;
@@ -279,8 +280,11 @@ internal sealed class IdTable<T>
     /// <returns>A reference to the entry's value, or a null reference (<see cref="Unsafe.IsNullRef{T}(ref readonly T)"/>) when there is none.</returns>
     internal ref T Find(ulong id)
     {
+        Debug.Assert(id != 0, "Id 0 marks a free slot.");
         int mask = _keys.Length - 1;
-        for (int i = Home(id, mask); ; i = (i + 1) & mask)
+
+        // The table is at most half full, so a probe meets a free slot well before it has seen every slot.
+        for (int i = Home(id, mask), probed = 0; probed < _keys.Length; i = (i + 1) & mask, probed++)
         {
             ulong key = _keys[i];
             if (key == id)
@@ -290,9 +294,11 @@ internal sealed class IdTable<T>
 
             if (key == 0)
             {
-                return ref Unsafe.NullRef<T>();
+                break;
             }
         }
+
+        return ref Unsafe.NullRef<T>();
     }
 
     /// <summary>Finds an entry, adding one with the default value when there is none.</summary>
@@ -302,6 +308,7 @@ internal sealed class IdTable<T>
     /// <exception cref="OutOfMemoryException">The table couldn't grow; it keeps its entries.</exception>
     internal ref T GetOrAdd(ulong id, out bool added)
     {
+        Debug.Assert(id != 0, "Id 0 marks a free slot.");
         EnsureRoom(1);
         int mask = _keys.Length - 1;
         int i = Home(id, mask);
@@ -362,6 +369,7 @@ internal sealed class IdTable<T>
     /// <returns>Whether there was an entry.</returns>
     internal bool Remove(ulong id)
     {
+        Debug.Assert(id != 0, "Id 0 marks a free slot.");
         int mask = _keys.Length - 1;
         int hole = Home(id, mask);
         while (_keys[hole] != id)
