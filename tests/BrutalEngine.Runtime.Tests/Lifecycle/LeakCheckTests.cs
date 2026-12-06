@@ -85,7 +85,7 @@ public sealed class LeakCheckTests
         HostRunResult result = run.Run();
 
         // No wrapper: the world used the engine allocator itself, so the leak is still live there and the run succeeded.
-        Assert.Null(LeakTrackerOf(run));
+        Assert.Null(run.LeakTracker);
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.DoesNotContain(harness.LogTail(), entry => entry.Level >= LogLevel.Error);
         Assert.True(engine.LiveAllocationCount > 0);
@@ -106,15 +106,12 @@ public sealed class LeakCheckTests
 
         Assert.Equal(HostExitCode.Success, run.Run().ExitCode);
 
-        TrackingAllocator? tracker = LeakTrackerOf(run);
+        TrackingAllocator? tracker = run.LeakTracker;
         Assert.NotNull(tracker);
         Assert.NotSame(engine, tracker);
         Assert.Equal(engine.TotalAllocationCount, tracker.TotalAllocationCount);
         Assert.True(tracker.TotalAllocationCount > 0, "The world never allocated through the wrapper.");
     }
-
-    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = "_leakTracker")]
-    private static extern ref TrackingAllocator? LeakTrackerOf(HostRun run);
 
     /// <summary>
     /// A module that creates a command buffer from the world at start, and disposes it at stop only when told to.

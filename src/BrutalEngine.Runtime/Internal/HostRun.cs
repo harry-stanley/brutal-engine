@@ -85,6 +85,20 @@ internal sealed partial class HostRun
         _logLevel = logLevel;
     }
 
+    /// <summary>
+    /// The run's memory log sink, the tail of recent entries: <see langword="null"/> until the
+    /// <see cref="HostStep.Logging"/> step completed. Shutdown never disposes it, so it stays readable after
+    /// <see cref="Run"/> returns, also when start-up failed before the run's <see cref="EngineContext"/> existed.
+    /// </summary>
+    internal MemoryLogSink? LogTail => _logTail;
+
+    /// <summary>
+    /// The tracking wrapper around the engine allocator that the leak check uses: <see langword="null"/> when the leak
+    /// check is off, or until the <see cref="HostStep.World"/> step created it. It stays set after <see cref="Run"/>
+    /// returns.
+    /// </summary>
+    internal TrackingAllocator? LeakTracker => _leakTracker;
+
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
     /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step; or

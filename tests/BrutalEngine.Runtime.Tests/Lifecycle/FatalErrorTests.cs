@@ -180,7 +180,7 @@ public sealed class FatalErrorTests
         HostRunResult result = run.Run();
 
         Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
-        List<(LogLevel Level, string Category, string Message)> tail = harness.LogTail(LogTailOf(run));
+        List<(LogLevel Level, string Category, string Message)> tail = harness.LogTail(run.LogTail);
         (LogLevel _, string category, string message) = Assert.Single(tail, entry => entry.Level == LogLevel.Critical);
         Assert.Equal("Runtime", category);
         Assert.StartsWith($"Start-up failed at the {failing} step: ", message, StringComparison.Ordinal);
@@ -273,9 +273,6 @@ public sealed class FatalErrorTests
             calls.Add($"sdl {title}|{message}");
             return true;
         });
-
-    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = "_logTail")]
-    private static extern ref Core.Logging.Sinks.MemoryLogSink? LogTailOf(HostRun run);
 
     /// <summary>One fatal failure reported over a fake platform (or none), with recorded fatal-error functions.</summary>
     private sealed class Scenario : IDisposable

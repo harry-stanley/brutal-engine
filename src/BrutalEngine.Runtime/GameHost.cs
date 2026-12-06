@@ -49,6 +49,28 @@ namespace BrutalEngine.Runtime;
 /// <see cref="HostRunResult.FramesRun"/>.
 /// </para>
 /// <para>
+/// <b>Frame modules.</b> Each started module that also implements <see cref="IFrameModule"/> gets its frame hooks, in
+/// start order: <see cref="IFrameModule.BeginFrame"/> after the frame's event pump, before the schedules run, and
+/// <see cref="IFrameModule.EndFrame"/> after the frame's wait for events. <see cref="IFrameModule.Extract"/>,
+/// <see cref="IFrameModule.Prepare"/> and <see cref="IFrameModule.Record"/> belong to frames that render, so the host
+/// doesn't call them until the graphics steps land.
+/// </para>
+/// <para>
+/// <b>Fatal failures</b> are logged at <see cref="Core.Logging.LogLevel.Critical"/> and shown in a message box with the
+/// error before the completed steps are undone: through the live platform's <see cref="IPlatform.ShowMessageBox"/>,
+/// or, with no live platform, <see cref="HostBackends.ShowFatalError"/> or, for the default platform,
+/// <see cref="SdlPlatform.TryShowFatalError"/> (docs/design/runtime.md section 2, "Which message box"). No box is shown
+/// when the platform is headless or the <c>CI</c> environment variable is set to a non-empty value. The run ends with
+/// <see cref="HostExitCode.StartupFailed"/> for a failure before the frame loop and
+/// <see cref="HostExitCode.RuntimeFailure"/> for one from it.
+/// </para>
+/// <para>
+/// <b>The leak check</b> (<see cref="EngineOptions.LeakCheck"/>) tracks the engine allocator. Native memory still
+/// allocated after the world is disposed is logged at <see cref="Core.Logging.LogLevel.Error"/> and turns a run that
+/// otherwise succeeded into <see cref="HostExitCode.RuntimeFailure"/>; a run that already failed keeps its code and
+/// failure. <see cref="HostExitCode"/> describes every code.
+/// </para>
+/// <para>
 /// <b>Exceptions</b> from the game, a module, a system or the engine itself propagate out of <c>Run</c> and
 /// <c>Execute</c> unchanged. Nothing that could touch game state or the platform runs after one: no
 /// <see cref="IGame.Shutdown"/>, no module stop, no disposal of the world or the platform; the host only flushes and
