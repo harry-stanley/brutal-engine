@@ -11,7 +11,8 @@ using BrutalEngine.World;
 namespace BrutalEngine.Runtime.Internal;
 
 // The start-up steps of docs/design/runtime.md section 2 that a run without a surface takes; each pushes its undo. Configure
-// (validation) ran in GameHost; the graphics steps and the splash are skipped under HeadlessMode.NoSurface.
+// (validation and the command line) ran in GameHost; the graphics steps and the splash are skipped under
+// HeadlessMode.NoSurface.
 internal sealed partial class HostRun
 {
     // The memory log sink's capacity: the log tail the crash report and the debug overlay show (section 7).
@@ -28,12 +29,13 @@ internal sealed partial class HostRun
     private static HostFailure? Step(HostStep step, Func<Result> run) =>
         run().TryGetError(out EngineError error) ? new HostFailure(step, error) : null;
 
-    // Logging: a logger with the console and memory sinks.
+    // Logging: a logger with the console and memory sinks, at the command line's minimum level (Information without one).
+    // TODO(#372): take the level from LoggingOptions.MinimumLevel, with the command line still over it.
     private Result StartLogging()
     {
         _console = new ConsoleLogSink(new ConsoleLogSinkOptions());
         _logTail = new MemoryLogSink(MemoryTailEntries, MemoryTailBytes);
-        _logger = new Logger(new LoggerOptions { Sinks = [_console, _logTail] });
+        _logger = new Logger(new LoggerOptions { MinimumLevel = _logLevel ?? LogLevel.Information, Sinks = [_console, _logTail] });
         _log = _logger.CreateCategory(LogCategoryName);
         _undo.Push(StopLogging);
         return Result.Success;

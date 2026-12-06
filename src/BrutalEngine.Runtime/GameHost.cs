@@ -1,9 +1,11 @@
 using System;
+using System.IO;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Sdl3;
 using BrutalEngine.Runtime.Internal;
+using BrutalEngine.Runtime.Internal.CommandLine;
 
 namespace BrutalEngine.Runtime;
 
@@ -19,6 +21,20 @@ namespace BrutalEngine.Runtime;
 /// one platform per process). Every other way a run can end is reported in its <see cref="HostRunResult"/>: a fatal
 /// start-up step that fails ends it with <see cref="HostExitCode.StartupFailed"/> and <see cref="HostRunResult.Failure"/>
 /// naming the step, after the steps that completed were undone in reverse.
+/// </para>
+/// <para>
+/// <b>The command line.</b> After the options are checked, the host parses <see cref="EngineOptions.CommandLine"/>
+/// against the engine's options (<c>--headless</c>, <c>--no-graphics</c>, <c>--frames &lt;n&gt;</c>,
+/// <c>--size &lt;w&gt;x&lt;h&gt;</c>, <c>--gpu &lt;selection&gt;</c>, <c>--validation</c>,
+/// <c>--vulkan-loader &lt;path&gt;</c>, <c>--log-level &lt;level&gt;</c> and <c>--user-data &lt;dir&gt;</c>) and applies
+/// them over the options from code; the run, and <see cref="EngineContext.Options"/>, use the result. An unknown,
+/// repeated or bad option, a missing value, or <c>--headless</c> with <c>--no-graphics</c> is a usage error: the host
+/// writes one line naming the argument and the usage text to standard error and returns
+/// <see cref="HostExitCode.Usage"/> with a <see cref="HostRunResult.Failure"/> at <see cref="HostStep.Configure"/>
+/// (<see cref="ErrorKind.InvalidData"/>) before anything starts. The headless-mode check runs on the result, so a valid
+/// <c>--headless</c> throws the same <see cref="ArgumentException"/> as <see cref="HeadlessMode.Offscreen"/> from code
+/// until the graphics steps land. <c>--log-level</c> sets the minimum level of the host's logger
+/// (<see cref="Core.Logging.LogLevel.Information"/> without it).
 /// </para>
 /// <para>
 /// <b>The frame loop</b> starts in <see cref="HostPhase.Running"/>, with the frame clock rebased so start-up time isn't
@@ -80,12 +96,15 @@ public static class GameHost
     /// reverse.
     /// </summary>
     /// <param name="game">The game. Not owned: the host never disposes it.</param>
-    /// <param name="options">The run's options, checked before anything starts.</param>
-    /// <returns>How the run ended.</returns>
+    /// <param name="options">
+    /// The run's options, checked before anything starts; its command line is applied over them (see the class remarks).
+    /// </param>
+    /// <returns>How the run ended; <see cref="HostExitCode.Usage"/> for a bad command line.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="game"/> or <paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
-    /// An option breaks its rule (see <see cref="EngineOptions"/>); or <see cref="EngineOptions.Headless"/> isn't
-    /// <see cref="HeadlessMode.NoSurface"/>: until the graphics steps land, the host runs only without a surface.
+    /// An option breaks its rule (see <see cref="EngineOptions"/>); or <see cref="EngineOptions.Headless"/>, after the
+    /// command line is applied, isn't <see cref="HeadlessMode.NoSurface"/>: until the graphics steps land, the host runs
+    /// only without a surface.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">A numeric option is out of range (see <see cref="EngineOptions"/>).</exception>
     /// <exception cref="InvalidOperationException">
@@ -96,22 +115,43 @@ public static class GameHost
         Execute(game, options, ref _liveSdlRuns, CreateSdlPlatform);
 
     /// <summary>
-    /// <see cref="Execute(IGame, EngineOptions)"/> with the live-run count and the default platform's factory passed in,
-    /// so tests can count runs of a stand-in for the default platform without starting SDL.
+    /// <see cref="Execute(IGame, EngineOptions)"/> with the live-run count, the default platform's factory and standard
+    /// error passed in, so tests can count runs of a stand-in for the default platform without starting SDL and capture
+    /// what a usage error prints.
     /// </summary>
     /// <param name="game">The game.</param>
     /// <param name="options">The run's options.</param>
     /// <param name="liveSdlRuns">The count of live runs with the default platform, changed only with <see cref="Interlocked"/>.</param>
     /// <param name="createSdlPlatform">Creates the default platform when <see cref="HostBackends.CreatePlatform"/> is <see langword="null"/>.</param>
+    /// <param name="standardError">
+    /// Where a usage error and the usage text go; <see langword="null"/> for <see cref="Console.Error"/>.
+    /// </param>
     /// <returns>How the run ended.</returns>
     internal static HostRunResult Execute(
         IGame game,
         EngineOptions options,
         ref int liveSdlRuns,
-        Func<PlatformOptions, Result<IPlatform>> createSdlPlatform)
+        Func<PlatformOptions, Result<IPlatform>> createSdlPlatform,
+        TextWriter? standardError = null)
     {
         ArgumentNullException.ThrowIfNull(game);
         OptionsValidator.Validate(options);
+
+        // Configure: the command line over the code's options, before the headless check sees them and before any
+        // platform is created or the live-run count claimed.
+        if (!EngineCommandLine.TryParse(options, out EngineCommandLine? commandLine, out CommandLineError? usageError))
+        {
+            TextWriter error = standardError ?? Console.Error;
+            error.WriteLine(usageError.Message);
+            error.WriteLine(UsageText.Text);
+            return new HostRunResult
+            {
+                ExitCode = HostExitCode.Usage,
+                Failure = new HostFailure(HostStep.Configure, usageError.ToEngineError()),
+            };
+        }
+
+        options = commandLine.Options;
 
         // TODO(#366): accept None and Offscreen once the graphics steps run.
         if (options.Headless != HeadlessMode.NoSurface)
@@ -124,7 +164,7 @@ public static class GameHost
         Func<PlatformOptions, Result<IPlatform>>? createPlatform = options.Backends.CreatePlatform;
         if (createPlatform is not null)
         {
-            return new HostRun(game, options, createPlatform).Run();
+            return new HostRun(game, options, createPlatform, logLevel: commandLine.LogLevel).Run();
         }
 
         // Claimed only from 0 to 1, so a rejected run never changes the count and can't turn away a later run.
@@ -136,7 +176,7 @@ public static class GameHost
 
         try
         {
-            return new HostRun(game, options, createSdlPlatform).Run();
+            return new HostRun(game, options, createSdlPlatform, logLevel: commandLine.LogLevel).Run();
         }
         finally
         {

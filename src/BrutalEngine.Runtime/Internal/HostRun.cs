@@ -33,6 +33,9 @@ internal sealed partial class HostRun
     private readonly Func<PlatformOptions, Result<IPlatform>> _createPlatform;
     private readonly FatalErrorReporter _fatalErrors;
 
+    // The logger's minimum level from the command line's --log-level; null for the default.
+    private readonly LogLevel? _logLevel;
+
     // How to undo each step that completed, newest on top: shutdown undoes exactly these, in reverse, so a step that
     // never ran is never undone.
     private readonly Stack<Action> _undo = new();
@@ -64,16 +67,22 @@ internal sealed partial class HostRun
     /// <param name="fatalErrors">
     /// Reports a fatal failure; <see langword="null"/> for one that reads the real environment and shows real boxes.
     /// </param>
+    /// <param name="logLevel">
+    /// The minimum level of the host's logger, from the command line's <c>--log-level</c>; <see langword="null"/> for
+    /// <see cref="LogLevel.Information"/>.
+    /// </param>
     public HostRun(
         IGame game,
         EngineOptions options,
         Func<PlatformOptions, Result<IPlatform>> createPlatform,
-        FatalErrorReporter? fatalErrors = null)
+        FatalErrorReporter? fatalErrors = null,
+        LogLevel? logLevel = null)
     {
         _game = game;
         _options = options;
         _createPlatform = createPlatform;
         _fatalErrors = fatalErrors ?? new FatalErrorReporter(options);
+        _logLevel = logLevel;
     }
 
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
