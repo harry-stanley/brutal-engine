@@ -38,7 +38,8 @@ namespace BrutalEngine.Graphics.Vulkan;
 /// </list>
 /// <para>
 /// Not thread-safe: the device's owner thread calls it, never re-entrantly. <see cref="Check"/> and
-/// <see cref="TryTakeFault"/> and <see cref="MarkLost"/> allocate nothing.
+/// <see cref="MarkLost"/> allocate nothing; <see cref="TryTakeFault"/> allocates nothing, except the stack trace of an
+/// armed exception it throws.
 /// </para>
 /// </remarks>
 internal sealed class VulkanCallGate
@@ -85,6 +86,9 @@ internal sealed class VulkanCallGate
     /// <param name="result">The injected result when this returns <see langword="true"/>; <c>SUCCESS</c> otherwise.</param>
     /// <returns><see langword="true"/> if the caller must skip the native call and check <paramref name="result"/> instead.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="call"/> isn't a <see cref="VulkanCall"/> member.</exception>
+    /// <exception cref="Exception">
+    /// This is the armed occurrence of a <see cref="VulkanFaultInjector.ThrowNth"/> fault: its exception.
+    /// </exception>
     public bool TryTakeFault(VulkanCall call, out VkResult result)
     {
         VulkanFaultInjector? faults = Faults;

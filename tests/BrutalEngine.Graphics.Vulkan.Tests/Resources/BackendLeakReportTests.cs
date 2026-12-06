@@ -47,7 +47,7 @@ public sealed class BackendLeakReportTests(GpuResourceFixture fixture) : IClassF
                 Fill(textures, buffers);
                 Assert.Equal(5u, BackendLeakReport.VmaAllocationCount(gpu.Vma, default));
 
-                int destroyed = BackendLeakReport.DestroyAll(textures, buffers, log);
+                int destroyed = DestroyTexturesThenBuffers(textures, buffers, log);
 
                 Assert.Equal(5, destroyed);
                 Assert.Equal(_expectedLines, lines.Entries.Select(e => e.Message));
@@ -109,7 +109,7 @@ public sealed class BackendLeakReportTests(GpuResourceFixture fixture) : IClassF
         {
             Fill(textures, buffers, () => images.Add(textureCalls.LastCreated), () => created.Add(bufferCalls.LastCreated));
 
-            Assert.Equal(5, BackendLeakReport.DestroyAll(textures, buffers, log));
+            Assert.Equal(5, DestroyTexturesThenBuffers(textures, buffers, log));
 
             // Fill destroyed texture 2 and buffer 2 first; the report then destroys the rest newest first.
             Assert.Equal([images[2], images[3], images[1], images[0]], textureCalls.Destroyed);
@@ -117,7 +117,7 @@ public sealed class BackendLeakReportTests(GpuResourceFixture fixture) : IClassF
             Assert.Equal(_expectedLines, lines.Entries.Select(e => e.Message));
 
             // Nothing is left, so a second report destroys and logs nothing.
-            Assert.Equal(0, BackendLeakReport.DestroyAll(textures, buffers, log));
+            Assert.Equal(0, DestroyTexturesThenBuffers(textures, buffers, log));
             Assert.Equal(5, lines.Entries.Count);
         }
     }
@@ -125,13 +125,22 @@ public sealed class BackendLeakReportTests(GpuResourceFixture fixture) : IClassF
     [Fact]
     public void Arguments_NullOrNullHandle_Throw()
     {
-        TextureFactory textures = TextureFactoryScriptedTests.Factory(new RecordingTextures());
-        VulkanCallGate gate = new();
-        BufferFactory buffers = new(new RecordingBuffers(), new DebugNames.Naming(false, gate, default), gate, new ObjectTable<BufferFactory.Entry>(), default);
+        ObjectTable<BufferFactory.Entry> table = new();
+        Func<BufferFactory.Entry, string?> name = entry => entry.Name;
+        Func<ulong, bool> destroy = _ => true;
 
-        Assert.Throws<ArgumentNullException>("textures", () => BackendLeakReport.DestroyAll(null!, buffers, default));
-        Assert.Throws<ArgumentNullException>("buffers", () => BackendLeakReport.DestroyAll(textures, null!, default));
+        Assert.Throws<ArgumentNullException>("table", () => BackendLeakReport.DestroyAll(null!, "buffer", name, destroy, default));
+        Assert.Throws<ArgumentNullException>("kind", () => BackendLeakReport.DestroyAll(table, null!, name, destroy, default));
+        Assert.Throws<ArgumentNullException>("name", () => BackendLeakReport.DestroyAll(table, "buffer", null!, destroy, default));
+        Assert.Throws<ArgumentNullException>("destroy", () => BackendLeakReport.DestroyAll(table, "buffer", name, null!, default));
         Assert.Throws<ArgumentException>("vma", () => BackendLeakReport.VmaAllocationCount(default, default));
+    }
+
+    // The device's sweep of these two kinds, in section 5's order: textures newest first, then buffers newest first.
+    private static int DestroyTexturesThenBuffers(TextureFactory textures, BufferFactory buffers, LogCategory log)
+    {
+        int destroyed = BackendLeakReport.DestroyAll(textures.Table, "texture", texture => texture.Description.DebugName, textures.Destroy, log);
+        return destroyed + BackendLeakReport.DestroyAll(buffers.Table, "buffer", buffer => buffer.Name, buffers.Destroy, log);
     }
 
     private static (ValidationLog Lines, Logger Logger, LogCategory Log) NewLog()

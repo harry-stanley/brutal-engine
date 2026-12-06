@@ -9,6 +9,7 @@ using BrutalEngine.Graphics.Vulkan.Tests.DeviceCreation;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
 using BrutalEngine.Graphics.Vulkan.Tests.Recording;
 using BrutalEngine.Graphics.Vulkan.Tests.Swapchains;
+using BrutalEngine.Graphics.Vulkan.Tests.Validation;
 using Xunit;
 
 namespace BrutalEngine.Graphics.Vulkan.Tests;
@@ -252,6 +253,49 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
             Assert.True(d.Core.IsDisposed);
             Assert.DoesNotContain(d.Log.Entries, e => e.Message == Abandoned);
         });
+    }
+
+    // A timeout that Dispose's own fence wait meets (a real submitted frame): Dispose abandons the device without
+    // vkDeviceWaitIdle, which has no timeout, so on a hung GPU it would never return. The row owns its instance and
+    // collects its findings, so it always releases the abandoned device afterwards (a device left alive crashes NVIDIA's
+    // Linux driver at the run's last instance destroy).
+    [Fact]
+    public unsafe void Dispose_WaitMeetsTimeout_MakesNoDeviceWideWait()
+    {
+        ValidationLog sink = new();
+        (Logger logger, LogCategory category) = ValidationLog.Create(sink);
+        VulkanInstance instance = GpuDevices.CreateInstance(category, []);
+        List<string> problems = [];
+        List<string> ran = [];
+        foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(instance))
+        {
+            using TestDevice d = new(instance, adapter);
+            Assert.True(d.Device.BeginFrame(0).IsSuccess && d.Device.Execute(GraphicsInternals.NewFramePlan(0, 0, [], [])).IsSuccess, d.Name);
+            VulkanFaultInjector faults = new();
+            faults.FailNth(VulkanCall.WaitForFences, 1, VkResult.Timeout);
+            faults.FailNth(VulkanCall.DeviceWaitIdle, 1, VkResult.ErrorUnknown);
+            d.Gate.Faults = faults;
+
+            d.Device.Dispose();
+
+            bool fenced = !VulkanDeviceTests.StillArmed(faults, VulkanCall.WaitForFences);
+            bool waitedIdle = !VulkanDeviceTests.StillArmed(faults, VulkanCall.DeviceWaitIdle);
+            d.Gate.Faults = null;
+            ran.Add(d.Name);
+            problems.AddRange(fenced ? [] : [$"{d.Name}: Dispose didn't wait for the frame"]);
+            problems.AddRange(d.Gate.IsLost && d.Gate.LostTimedOut ? [] : [$"{d.Name}: no timeout loss"]);
+            problems.AddRange(waitedIdle ? [$"{d.Name}: Dispose called vkDeviceWaitIdle after its wait timed out"] : []);
+            Device device = d.Core.Device;
+
+            // Sound: the device is alive (abandoned, never destroyed); the real frame is waited for before it goes.
+            _ = device.PInvoke.vkDeviceWaitIdle.Invoke(device.Handle);
+            d.Core.Dispose();
+        }
+
+        instance.Dispose();
+        GC.KeepAlive(logger);
+        Assert.NotEmpty(ran);
+        Assert.True(problems.Count == 0, string.Join("; ", problems));
     }
 
     // Destroys an abandoned device's core and instance (its children with them, which the layer then reports).
