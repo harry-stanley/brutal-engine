@@ -9,8 +9,9 @@ namespace BrutalEngine.World.Transforms;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A plain unmanaged component of 20 bytes on the BCL's <see cref="System.Numerics"/> types. Games write it; the
-/// transform system reads it to compute the entity's <see cref="WorldTransform2D"/>.
+/// A plain unmanaged component of 20 bytes on the BCL's <see cref="System.Numerics"/> types. Games write it; the world's
+/// <see cref="TransformSystem"/>, pinned last in <see cref="ScheduleLabel.PostUpdate"/>, reads it to compute the
+/// <see cref="WorldTransform2D"/> of an entity that has both components.
 /// </para>
 /// <para>
 /// <c>default(LocalTransform2D)</c> has a zero <see cref="Scale"/>, which collapses every point onto

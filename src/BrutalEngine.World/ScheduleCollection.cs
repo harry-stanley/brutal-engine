@@ -2,13 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using BrutalEngine.Core;
+using BrutalEngine.World.Transforms;
 
 namespace BrutalEngine.World;
 
 /// <summary>
 /// A world's schedules by label, reached through <see cref="EcsWorld.Schedules"/> (docs/design/world.md, section 7). A
-/// new world has the empty schedules <see cref="ScheduleLabel.FixedUpdate"/>, <see cref="ScheduleLabel.Update"/> and
-/// <see cref="ScheduleLabel.PostUpdate"/>; <see cref="Create"/> adds more. Schedules are never removed.
+/// new world has the schedules <see cref="ScheduleLabel.FixedUpdate"/> and <see cref="ScheduleLabel.Update"/>, empty,
+/// and <see cref="ScheduleLabel.PostUpdate"/>, holding only the world's <see cref="TransformSystem"/> and the sync point
+/// before it (<see cref="Schedule"/>, "Ordering"); <see cref="Create"/> adds more, empty. Schedules are never removed.
 /// </summary>
 /// <remarks>
 /// The world owns the collection and its schedules. Every member is for the world's owner thread and throws
@@ -31,7 +33,7 @@ public sealed class ScheduleCollection
         _world = world;
         Add(ScheduleLabel.FixedUpdate);
         Add(ScheduleLabel.Update);
-        Add(ScheduleLabel.PostUpdate);
+        Add(ScheduleLabel.PostUpdate).InstallTransformSystem(new TransformSystem());
     }
 
     /// <summary>Gets the schedule with <paramref name="label"/>.</summary>

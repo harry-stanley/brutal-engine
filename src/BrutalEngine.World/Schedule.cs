@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using BrutalEngine.Core;
 using BrutalEngine.World.Commands;
 using BrutalEngine.World.Internal;
+using BrutalEngine.World.Transforms;
 
 namespace BrutalEngine.World;
 
@@ -15,6 +16,11 @@ namespace BrutalEngine.World;
 /// <b>Ordering.</b> <see cref="Build"/> sorts the systems and sync points topologically by
 /// <see cref="SystemOptions.After"/> and <see cref="SystemOptions.Before"/>; ties go to insertion order. Names are
 /// unique within the schedule and compare ordinally. <see cref="TransformSyncPointName"/> is reserved in every schedule.
+/// The world's <see cref="ScheduleLabel.PostUpdate"/> holds its <see cref="TransformSystem"/> from the start, under
+/// <see cref="TransformSystem.SystemName"/>, pinned last: <see cref="Build"/> orders every other entry before a sync
+/// point named <see cref="TransformSyncPointName"/> that runs immediately before the system (docs/design/world.md,
+/// section 8, "Ordering: pinned last in <c>PostUpdate</c>"), so the buffers of every earlier system are played back
+/// before it runs. Both count in <see cref="SystemCount"/> and appear in the report and the timings.
 /// </para>
 /// <para>
 /// <b>Conflicts.</b> A system's access set is its queries' terms plus its declared reads and writes
@@ -55,6 +61,9 @@ public sealed class Schedule
     private readonly List<Entry> _entries = [];
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
     private bool _building;
+
+    // Set by InstallTransformSystem: Build pins the transform system and its sync point last.
+    private bool _pinsTransformSystem;
 
     // The entries in run order, from the last build; null until the first build and after an addition.
     private Entry[]? _runOrder;
@@ -138,9 +147,10 @@ public sealed class Schedule
     /// constraint came from an earlier <see cref="Add"/> or <see cref="AddSyncPoint"/>.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The constraints form a cycle (the message lists it), or this is called from a system's
-    /// <see cref="ISystem.Configure"/> during a build or while a schedule of the world runs. All are checked before any
-    /// system is configured.
+    /// The constraints form a cycle (the message lists it); or, in the world's <see cref="ScheduleLabel.PostUpdate"/>,
+    /// an entry is ordered <see cref="SystemOptions.After"/> <see cref="TransformSystem.SystemName"/> or
+    /// <see cref="TransformSyncPointName"/>; or this is called from a system's <see cref="ISystem.Configure"/> during a
+    /// build or while a schedule of the world runs. All are checked before any system is configured.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The world's allocator can't provide a system's command buffer or tick slot. That system stays unconfigured.
@@ -161,7 +171,7 @@ public sealed class Schedule
             options[i] = _entries[i].Options;
         }
 
-        var ordering = SystemOrdering.Create(options);
+        var ordering = SystemOrdering.Create(options, pinTransformSystem: _pinsTransformSystem);
         ConfigureNewSystems();
         string[] order = new string[options.Length];
         var runOrder = new Entry[options.Length];
@@ -278,6 +288,23 @@ public sealed class Schedule
 
         _timings.AsSpan(0, _timingCount).CopyTo(destination);
         return _timingCount;
+    }
+
+    /// <summary>
+    /// Adds <paramref name="system"/> under <see cref="TransformSystem.SystemName"/> behind a sync point named
+    /// <see cref="TransformSyncPointName"/>, and pins both last: the world's <see cref="ScheduleLabel.PostUpdate"/>
+    /// calls it once, while the schedule is empty.
+    /// </summary>
+    /// <param name="system">The system to pin.</param>
+    /// <remarks>The sync point goes in past <see cref="AddEntry"/>'s reserved-name check, the only way to add it.</remarks>
+    internal void InstallTransformSystem(TransformSystem system)
+    {
+        _ = _names.Add(TransformSyncPointName);
+        _ = _names.Add(TransformSystem.SystemName);
+        _entries.Add(new Entry(null, new SystemOptions { Name = TransformSyncPointName }));
+        _entries.Add(new Entry(system, new SystemOptions { Name = TransformSystem.SystemName, After = [TransformSyncPointName] }));
+        _pinsTransformSystem = true;
+        _runOrder = null;
     }
 
     /// <summary>Disposes the systems' command buffers: the world calls it once, when it is disposed.</summary>

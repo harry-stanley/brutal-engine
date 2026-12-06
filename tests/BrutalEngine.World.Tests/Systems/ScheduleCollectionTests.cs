@@ -29,14 +29,17 @@ public sealed class ScheduleCollectionTests
             ScheduleCollection schedules = world.Schedules;
             ScheduleLabel custom = new("Custom");
 
-            // The three built-in schedules, empty, each under its own label.
+            // The three built-in schedules, each under its own label: FixedUpdate and Update empty, PostUpdate holding
+            // only the transform system behind its sync point.
             foreach (ScheduleLabel label in new[] { ScheduleLabel.FixedUpdate, ScheduleLabel.Update, ScheduleLabel.PostUpdate })
             {
                 Assert.Equal(label, schedules[label].Label);
-                Assert.Equal(0, schedules[label].SystemCount);
+                Assert.Equal(label == ScheduleLabel.PostUpdate ? 2 : 0, schedules[label].SystemCount);
                 Assert.True(schedules.TryGet(label, out Schedule? found));
                 Assert.Same(schedules[label], found);
             }
+
+            Assert.Equal(["TransformSystem.SyncPoint", "TransformSystem"], schedules[ScheduleLabel.PostUpdate].Build().Order);
 
             Assert.False(schedules.TryGet(custom, out Schedule? missing));
             Assert.Null(missing);
