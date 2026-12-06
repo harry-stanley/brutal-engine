@@ -1,0 +1,101 @@
+using System;
+using BrutalEngine.Core;
+using Xunit;
+
+namespace BrutalEngine.DebugOverlay.Tests.Lifecycle;
+
+public sealed class OverlayThreadTests
+{
+    [Fact]
+    public void Create_OffDeviceThread_ThrowsWrongThread()
+    {
+        using var deviceThread = new OwnerThread();
+        using var fixture = new OverlayFixture(deviceThread: deviceThread);
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+
+        Assert.Equal("GraphicsDevice.Statistics", e.ApiName);
+        Assert.Empty(fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void Create_OffWindowThread_ThrowsWrongThread()
+    {
+        using var windowThread = new OwnerThread();
+        using var fixture = new OverlayFixture(windowThread: windowThread);
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+
+        Assert.EndsWith("State", e.ApiName, StringComparison.Ordinal);
+        Assert.Empty(fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void Create_OffDeviceAndWindowThreads_NamesTheDeviceFirst()
+    {
+        using var deviceThread = new OwnerThread();
+        using var windowThread = new OwnerThread();
+        using var fixture = new OverlayFixture(deviceThread, windowThread);
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+
+        Assert.Equal("GraphicsDevice.Statistics", e.ApiName);
+        Assert.Empty(fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void Create_OffWindowThreadWithDisposedLogger_ThrowsWrongThreadFirst()
+    {
+        using var windowThread = new OwnerThread();
+        using var fixture = new OverlayFixture(windowThread: windowThread);
+        fixture.Logger.Dispose();
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+
+        Assert.EndsWith("State", e.ApiName, StringComparison.Ordinal);
+        Assert.Empty(fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void Create_DeviceAndWindowOnDifferentThreads_CreatesNothing()
+    {
+        using var windowThread = new OwnerThread();
+        using var fixture = new OverlayFixture(windowThread: windowThread);
+
+        WrongThreadException onDeviceThread = Assert.Throws<WrongThreadException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+        WrongThreadException onWindowThread = Assert.Throws<WrongThreadException>(
+            () => windowThread.Run(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator)));
+
+        Assert.EndsWith("State", onDeviceThread.ApiName, StringComparison.Ordinal);
+        Assert.Equal("GraphicsDevice.Statistics", onWindowThread.ApiName);
+        Assert.Empty(fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void Dispose_OffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        Overlay overlay = fixture.Create();
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(overlay.Dispose));
+
+        Assert.Equal("Overlay.Dispose", e.ApiName);
+        Assert.Empty(fixture.Native.Destroyed);
+        overlay.Dispose();
+        Assert.Single(fixture.Native.Destroyed);
+    }
+
+    [Fact]
+    public void Dispose_DisposedOffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(overlay.Dispose));
+
+        Assert.Equal("Overlay.Dispose", e.ApiName);
+    }
+}

@@ -1,0 +1,143 @@
+using System;
+using System.Threading;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Memory;
+using BrutalEngine.DebugOverlay.Internal;
+using BrutalEngine.Graphics;
+using BrutalEngine.Platform;
+
+namespace BrutalEngine.DebugOverlay;
+
+/// <summary>
+/// The in-game debug overlay: a Dear ImGui context of its own, configured for the engine, that later draws frame timings
+/// and the log over the game (docs/design/debug-overlay.md).
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Ownership.</b> The overlay owns its ImGui context and releases it in <see cref="Dispose"/>. It owns none of the
+/// objects in its <see cref="OverlayOptions"/>, which must outlive it.
+/// </para>
+/// <para>
+/// <b>Threading.</b> The thread that calls <see cref="Create(OverlayOptions)"/> is the owner thread; it must be the device's owner thread
+/// and the platform's main thread. Every member checks it and throws <see cref="WrongThreadException"/> on any other
+/// thread. Any number of overlays may live in one process, on any threads: ImGui's current context is a process global,
+/// so every ImGui call an overlay makes runs under one process-wide lock, with the overlay's context made current and the
+/// previous current context restored afterwards.
+/// </para>
+/// <para>
+/// <b>Allocation.</b> <see cref="Create(OverlayOptions)"/> and <see cref="Dispose"/> allocate.
+/// </para>
+/// </remarks>
+public sealed class Overlay : IDisposable
+{
+    internal const string LogCategoryName = "DebugOverlay";
+
+    private readonly IImGuiNative _native;
+    private readonly ThreadAffinity _owner;
+    private nint _context;
+
+    private Overlay(IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log, nint context)
+    {
+        _native = native;
+        _owner = owner;
+        _context = context;
+        Allocator = allocator;
+        Log = log;
+    }
+
+    /// <summary>The allocator for the overlay's native buffers: Core's heap allocator, or the one a test passed.</summary>
+    internal INativeAllocator Allocator { get; }
+
+    /// <summary>The overlay's log category, <c>DebugOverlay</c>.</summary>
+    internal LogCategory Log { get; }
+
+    /// <summary>The overlay's ImGui context (an <c>ImGuiContext*</c>); 0 once disposed.</summary>
+    internal nint Context => _context;
+
+    /// <summary>Creates an overlay with its own ImGui context.</summary>
+    /// <param name="options">The device, platform, window and logger to use, none of which the overlay owns.</param>
+    /// <returns>The overlay.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="options"/> or one of its members is <see langword="null"/>; the message names the member.
+    /// </exception>
+    /// <exception cref="WrongThreadException">
+    /// The calling thread isn't the device's owner thread (named <c>GraphicsDevice.Statistics</c>) or the window's thread,
+    /// the platform's main thread (named after the window's <c>State</c>). So a device and a window owned by different
+    /// threads always fail.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The device, the window or the logger has been disposed.</exception>
+    /// <remarks>
+    /// The checks run in this order before anything is created: <paramref name="options"/> and each of its members for
+    /// <see langword="null"/>, the device's thread and disposal, the window's thread and disposal, then the logger, which
+    /// creates the <c>DebugOverlay</c> category.
+    /// Only then does the overlay call ImGui, under the process-wide lock, restoring whichever context was current
+    /// before. Allocates.
+    /// </remarks>
+    public static Result<Overlay> Create(OverlayOptions options) => Create(options, new ImGuiNative(), new HeapAllocator());
+
+    /// <summary>
+    /// <see cref="Create(OverlayOptions)"/> with the native calls and the native-buffer allocator given: the test seam.
+    /// </summary>
+    /// <param name="options">As for <see cref="Create(OverlayOptions)"/>.</param>
+    /// <param name="native">The native ImGui calls; the overlay keeps them for its lifetime.</param>
+    /// <param name="allocator">The allocator for the overlay's native buffers, kept for its lifetime. Not owned.</param>
+    /// <returns>As for <see cref="Create(OverlayOptions)"/>.</returns>
+    internal static Result<Overlay> Create(OverlayOptions options, IImGuiNative native, INativeAllocator allocator)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        GraphicsDevice device = options.Device ?? throw new ArgumentNullException(nameof(options), "OverlayOptions.Device is null.");
+        _ = options.Platform ?? throw new ArgumentNullException(nameof(options), "OverlayOptions.Platform is null.");
+        IWindow window = options.Window ?? throw new ArgumentNullException(nameof(options), "OverlayOptions.Window is null.");
+        Logger logger = options.Logger ?? throw new ArgumentNullException(nameof(options), "OverlayOptions.Logger is null.");
+
+        // Each read throws WrongThreadException off its owner's thread (naming itself) and ObjectDisposedException once
+        // disposed, so a device and a window owned by different threads always fail here, before anything is created.
+        _ = device.Statistics;
+        _ = window.State;
+        var owner = ThreadAffinity.CurrentThread();
+        LogCategory log = logger.CreateCategory(LogCategoryName);
+
+        return new Overlay(native, allocator, owner, log, CreateContext(native));
+    }
+
+    /// <summary>Destroys the overlay's ImGui context. A second call does nothing.</summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
+    /// <remarks>
+    /// Destroys the context under the process-wide lock and restores whichever context was current before (none, when that
+    /// was this overlay's context). Doesn't dispose anything in the options.
+    /// </remarks>
+    public void Dispose()
+    {
+        _owner.ThrowIfNotCurrentThread(nameof(Overlay) + "." + nameof(Dispose));
+        if (_context == 0)
+        {
+            return;
+        }
+
+        nint context = _context;
+        _context = 0;
+        using Lock.Scope held = ImGuiSerialisation.Lock.EnterScope();
+        nint saved = _native.GetCurrentContext();
+        _native.SetCurrentContext(context);
+        _native.DestroyContext(context);
+
+        // Destroying the current context leaves none current; never make the destroyed one current again.
+        _native.SetCurrentContext(saved == context ? 0 : saved);
+    }
+
+    /// <summary>Under the ImGui lock: a new context, restoring whichever context was current before.</summary>
+    private static nint CreateContext(IImGuiNative native)
+    {
+        using Lock.Scope held = ImGuiSerialisation.Lock.EnterScope();
+        nint saved = native.GetCurrentContext();
+        try
+        {
+            return native.CreateContext();
+        }
+        finally
+        {
+            native.SetCurrentContext(saved);
+        }
+    }
+}

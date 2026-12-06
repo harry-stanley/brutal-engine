@@ -1,0 +1,96 @@
+using System;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
+using Xunit;
+
+namespace BrutalEngine.DebugOverlay.Tests.Lifecycle;
+
+public sealed class OverlayLifecycleTests
+{
+    [Fact]
+    public void Create_OnFakeDevice_Succeeds()
+    {
+        using var fixture = new OverlayFixture();
+
+        Result<Overlay> result = Overlay.Create(fixture.Options());
+
+        Assert.True(result.IsSuccess, result.ToString());
+        using Overlay overlay = result.Value;
+        Assert.NotEqual(0, overlay.Context);
+        Assert.IsType<HeapAllocator>(overlay.Allocator);
+        Assert.Equal("DebugOverlay", overlay.Log.Name);
+    }
+
+    [Fact]
+    public void Create_ThroughSeam_KeepsTheGivenAllocator()
+    {
+        using var fixture = new OverlayFixture();
+
+        using Overlay overlay = fixture.Create();
+
+        Assert.Same(fixture.Allocator, overlay.Allocator);
+        Assert.Equal(["GetCurrentContext", "CreateContext", "SetCurrentContext"], fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void Dispose_DestroysContext()
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = fixture.Create();
+        nint context = overlay.Context;
+
+        overlay.Dispose();
+
+        Assert.Equal([context], fixture.Native.Created);
+        Assert.Equal([context], fixture.Native.Destroyed);
+        Assert.Equal(0, overlay.Context);
+    }
+
+    [Fact]
+    public void Dispose_Twice_DoesNothing()
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+        int calls = fixture.Native.Calls.Count;
+
+        overlay.Dispose();
+
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+        Assert.Single(fixture.Native.Destroyed);
+    }
+
+    [Fact]
+    public void Create_DisposedDevice_ThrowsObjectDisposed()
+    {
+        using var fixture = new OverlayFixture();
+        fixture.Device.Dispose();
+
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+
+        Assert.Contains("GraphicsDevice", e.ObjectName, StringComparison.Ordinal);
+        Assert.Empty(fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void Create_DisposedWindow_ThrowsObjectDisposed()
+    {
+        using var fixture = new OverlayFixture();
+        fixture.Window.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+
+        Assert.Empty(fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void Create_DisposedLogger_ThrowsObjectDisposedBeforeAnyNativeCall()
+    {
+        using var fixture = new OverlayFixture();
+        fixture.Logger.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+
+        Assert.Empty(fixture.Native.Calls);
+    }
+}

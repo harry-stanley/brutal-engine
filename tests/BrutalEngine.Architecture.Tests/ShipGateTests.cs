@@ -41,12 +41,13 @@ public sealed class ShipGateTests
     }
 
     [Fact]
-    public void Expected_ReleaseMilestone1_IsTheSevenM0AndM1Libraries()
+    public void Expected_ReleaseMilestone1_IsTheEightM0AndM1Libraries()
     {
-        // Libraries of milestone 0 or 1 created later (DebugOverlay) join this list in the PR that adds them.
+        // Libraries of milestone 0 or 1 created later join this list in the PR that adds them.
         Assert.Equal(
             [
                 "BrutalEngine.Core",
+                "BrutalEngine.DebugOverlay",
                 "BrutalEngine.Graphics",
                 "BrutalEngine.Graphics.Vulkan",
                 "BrutalEngine.Platform",

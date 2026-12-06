@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/BrutalEngine.Analyzers/BrutalEngine.Analyzers.csproj" />
     <Project Path="src/BrutalEngine.Core/BrutalEngine.Core.csproj" />
+    <Project Path="src/BrutalEngine.DebugOverlay/BrutalEngine.DebugOverlay.csproj" />
     <Project Path="src/BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
     <Project Path="src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
     <Project Path="src/BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
@@ -17,6 +18,7 @@
     <Project Path="tests/BrutalEngine.Aot.Smoke/BrutalEngine.Aot.Smoke.csproj" />
     <Project Path="tests/BrutalEngine.Architecture.Tests/BrutalEngine.Architecture.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Core.Tests/BrutalEngine.Core.Tests.csproj" />
+    <Project Path="tests/BrutalEngine.DebugOverlay.Tests/BrutalEngine.DebugOverlay.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Graphics.Tests/BrutalEngine.Graphics.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Graphics.Vulkan.Tests/BrutalEngine.Graphics.Vulkan.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Platform.Tests/BrutalEngine.Platform.Tests.csproj" />
