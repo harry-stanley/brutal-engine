@@ -29,7 +29,7 @@ public sealed class OverlayLifecycleTests
         using Overlay overlay = fixture.Create();
 
         Assert.Same(fixture.Allocator, overlay.Allocator);
-        Assert.Equal(["GetCurrentContext", "CreateContext", "SetCurrentContext"], fixture.Native.Calls);
+        Assert.Equal(["GetCurrentContext", "CheckVersionAndDataLayout", "CreateContext", "SetCurrentContext", "SetCurrentContext"], fixture.Native.Calls);
     }
 
     [Fact]
@@ -61,6 +61,20 @@ public sealed class OverlayLifecycleTests
     }
 
     [Fact]
+    public void EnterScope_AfterDispose_ThrowsObjectDisposed()
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+        int calls = fixture.Native.Calls.Count;
+
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => overlay.EnterScope().Dispose());
+
+        Assert.Contains(nameof(Overlay), e.ObjectName, StringComparison.Ordinal);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+    }
+
+    [Fact]
     public void Create_DisposedDevice_ThrowsObjectDisposed()
     {
         using var fixture = new OverlayFixture();
@@ -78,8 +92,9 @@ public sealed class OverlayLifecycleTests
         using var fixture = new OverlayFixture();
         fixture.Window.Dispose();
 
-        Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
 
+        Assert.Contains("FakePlatformWindow", e.ObjectName, StringComparison.Ordinal);
         Assert.Empty(fixture.Native.Calls);
     }
 
@@ -89,8 +104,9 @@ public sealed class OverlayLifecycleTests
         using var fixture = new OverlayFixture();
         fixture.Logger.Dispose();
 
-        Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => Overlay.Create(fixture.Options(), fixture.Native, fixture.Allocator));
 
+        Assert.Contains("Logging.Logger", e.ObjectName, StringComparison.Ordinal);
         Assert.Empty(fixture.Native.Calls);
     }
 }

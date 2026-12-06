@@ -98,4 +98,31 @@ public sealed class OverlayThreadTests
 
         Assert.Equal("Overlay.Dispose", e.ApiName);
     }
+
+    [Fact]
+    public void EnterScope_OffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        using Overlay overlay = fixture.Create();
+        int calls = fixture.Native.Calls.Count;
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(() => overlay.EnterScope().Dispose()));
+
+        Assert.Equal("Overlay.EnterScope", e.ApiName);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+    }
+
+    [Fact]
+    public void EnterScope_DisposedOffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(() => overlay.EnterScope().Dispose()));
+
+        Assert.Equal("Overlay.EnterScope", e.ApiName);
+    }
 }

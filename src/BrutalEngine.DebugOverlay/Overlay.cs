@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -57,7 +58,11 @@ public sealed class Overlay : IDisposable
 
     /// <summary>Creates an overlay with its own ImGui context.</summary>
     /// <param name="options">The device, platform, window and logger to use, none of which the overlay owns.</param>
-    /// <returns>The overlay.</returns>
+    /// <returns>
+    /// The overlay; or a failure, with nothing left behind: <see cref="ErrorKind.Unavailable"/> when the native ImGui
+    /// library is missing or can't be loaded, <see cref="ErrorKind.Unsupported"/> when it doesn't match the binding's
+    /// version and data layout.
+    /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or one of its members is <see langword="null"/>; the message names the member.
     /// </exception>
@@ -72,7 +77,7 @@ public sealed class Overlay : IDisposable
     /// <see langword="null"/>, the device's thread and disposal, the window's thread and disposal, then the logger, which
     /// creates the <c>DebugOverlay</c> category.
     /// Only then does the overlay call ImGui, under the process-wide lock, restoring whichever context was current
-    /// before. Allocates.
+    /// before. A failure after the context exists destroys it before returning or throwing. Allocates.
     /// </remarks>
     public static Result<Overlay> Create(OverlayOptions options) => Create(options, new ImGuiNative(), new HeapAllocator());
 
@@ -98,7 +103,8 @@ public sealed class Overlay : IDisposable
         var owner = ThreadAffinity.CurrentThread();
         LogCategory log = logger.CreateCategory(LogCategoryName);
 
-        return new Overlay(native, allocator, owner, log, CreateContext(native));
+        Result<nint> context = CreateContext(native);
+        return context.TryGetValue(out nint created) ? new Overlay(native, allocator, owner, log, created) : context.Error;
     }
 
     /// <summary>Destroys the overlay's ImGui context. A second call does nothing.</summary>
@@ -126,18 +132,63 @@ public sealed class Overlay : IDisposable
         _native.SetCurrentContext(saved == context ? 0 : saved);
     }
 
-    /// <summary>Under the ImGui lock: a new context, restoring whichever context was current before.</summary>
-    private static nint CreateContext(IImGuiNative native)
+    /// <summary>Starts one serialised use of the overlay's context; dispose the result to end it.</summary>
+    /// <returns>The scope, with the overlay's context current.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
+    /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
+    internal ImGuiScope EnterScope()
+    {
+        _owner.ThrowIfNotCurrentThread(nameof(Overlay) + "." + nameof(EnterScope));
+        ObjectDisposedException.ThrowIf(_context == 0, this);
+        return new ImGuiScope(_native, _context);
+    }
+
+    /// <summary>
+    /// Under the ImGui lock: the first native call, the version and layout check, then a new context set up as the design
+    /// note says. Restores whichever context was current before, and destroys the new context on any failure.
+    /// </summary>
+    private static Result<nint> CreateContext(IImGuiNative native)
     {
         using Lock.Scope held = ImGuiSerialisation.Lock.EnterScope();
-        nint saved = native.GetCurrentContext();
+        nint saved = 0;
+        bool restore = false;
+        nint context = 0;
         try
         {
-            return native.CreateContext();
+            saved = native.GetCurrentContext();
+            restore = true;
+            if (!native.CheckVersionAndDataLayout())
+            {
+                return new EngineError(
+                    ErrorKind.Unsupported,
+                    "Overlay.Create: the ImGui native library doesn't match the binding's version and data layout "
+                    + $"(ImGui {Encoding.UTF8.GetString(ImGuiNative.Version)}).");
+            }
+
+            context = native.CreateContext();
+            native.SetCurrentContext(context);
+            ContextSetup.Apply();
+            nint created = context;
+            context = 0;
+            return created;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            return new EngineError(
+                ErrorKind.Unavailable,
+                $"Overlay.Create: the ImGui native library couldn't be loaded ({e.GetType().Name}: {e.Message}).");
         }
         finally
         {
-            native.SetCurrentContext(saved);
+            if (context != 0)
+            {
+                native.DestroyContext(context);
+            }
+
+            if (restore)
+            {
+                native.SetCurrentContext(saved);
+            }
         }
     }
 }

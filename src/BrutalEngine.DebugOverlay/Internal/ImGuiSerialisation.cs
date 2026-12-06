@@ -6,7 +6,7 @@ namespace BrutalEngine.DebugOverlay.Internal;
 /// <remarks>
 /// ImGui keeps its current context in a native process global (<c>GImGui</c>), not a thread-local, so one thread switching
 /// context switches it for every thread (docs/design/debug-overlay.md section 3). Overlays on different threads therefore
-/// take this lock, switch to their own context, and switch back before leaving it. The lock is
+/// take this lock, switch to their own context, and switch back before leaving it (<see cref="ImGuiScope"/>). The lock is
 /// re-entrant on its own thread. A <see langword="static"/> <see langword="readonly"/> field holding no game type, so
 /// hot reload isn't affected: it guards a native global, not managed state.
 /// </remarks>

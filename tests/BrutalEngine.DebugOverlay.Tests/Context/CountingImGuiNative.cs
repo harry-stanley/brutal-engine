@@ -22,8 +22,20 @@ internal sealed class CountingImGuiNative : IImGuiNative
     /// </summary>
     public Exception? FailSetOwnContext { get; set; }
 
+    /// <summary>
+    /// Thrown by the next <see cref="SetCurrentContext"/> whose argument is a context this seam created, after ImGui made
+    /// it current, then cleared: a failure while the overlay's context is current (as from a call during the set-up).
+    /// </summary>
+    public Exception? FailAfterSetOwnContext { get; set; }
+
+    /// <summary>When false, <see cref="CheckVersionAndDataLayout"/> returns false without calling ImGui.</summary>
+    public bool LayoutMatches { get; set; } = true;
+
     /// <summary>Every native call made through this seam, in order, by member name.</summary>
     public List<string> Calls { get; } = [];
+
+    /// <summary>Whether the calling thread held the overlays' lock, per entry of <see cref="Calls"/>.</summary>
+    public List<bool> LockHeld { get; } = [];
 
     public List<nint> Created { get; } = [];
 
@@ -31,25 +43,35 @@ internal sealed class CountingImGuiNative : IImGuiNative
 
     public nint GetCurrentContext()
     {
-        Calls.Add(nameof(GetCurrentContext));
+        Record(nameof(GetCurrentContext));
         Throw(FailGetCurrentContext, () => FailGetCurrentContext = null);
         return _real.GetCurrentContext();
     }
 
     public void SetCurrentContext(nint context)
     {
-        Calls.Add(nameof(SetCurrentContext));
+        Record(nameof(SetCurrentContext));
         if (Created.Contains(context))
         {
             Throw(FailSetOwnContext, () => FailSetOwnContext = null);
         }
 
         _real.SetCurrentContext(context);
+        if (Created.Contains(context))
+        {
+            Throw(FailAfterSetOwnContext, () => FailAfterSetOwnContext = null);
+        }
+    }
+
+    public bool CheckVersionAndDataLayout()
+    {
+        Record(nameof(CheckVersionAndDataLayout));
+        return LayoutMatches && _real.CheckVersionAndDataLayout();
     }
 
     public nint CreateContext()
     {
-        Calls.Add(nameof(CreateContext));
+        Record(nameof(CreateContext));
         nint context = _real.CreateContext();
         Created.Add(context);
         return context;
@@ -57,9 +79,15 @@ internal sealed class CountingImGuiNative : IImGuiNative
 
     public void DestroyContext(nint context)
     {
-        Calls.Add(nameof(DestroyContext));
+        Record(nameof(DestroyContext));
         Destroyed.Add(context);
         _real.DestroyContext(context);
+    }
+
+    private void Record(string call)
+    {
+        Calls.Add(call);
+        LockHeld.Add(ImGuiSerialisation.Lock.IsHeldByCurrentThread);
     }
 
     private static void Throw(Exception? failure, Action clear)
