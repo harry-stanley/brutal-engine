@@ -73,6 +73,7 @@ internal sealed partial class HostRun
         }
 
         _platform = platform;
+        _facts = _facts.WithPlatform(platform);
         _undo.Push(platform.Dispose);
         return Result.Success;
     }
@@ -103,6 +104,7 @@ internal sealed partial class HostRun
         }
 
         _files.Mount("user", new DirectoryFileSystem(new DirectoryFileSystemOptions { RootDirectory = userData.Value }));
+        _userDataDirectory = userData.Value;
         return Result.Success;
     }
 

@@ -65,6 +65,7 @@ internal sealed partial class HostRun
 
             long frameTimestamp = clock.GetTimestamp();
             FrameTiming timing = frameClock.Advance(frameTimestamp);
+            _frameTimes.Add(timing.Delta);
             FrameContext frame = new(_framesRun, timing, context.Phase, context);
             modules.BeginFrame(in frame);
             for (int step = 0; step < timing.Steps; step++)
@@ -91,6 +92,13 @@ internal sealed partial class HostRun
 
             modules.EndFrame(in frame);
             _framesRun++;
+
+            // A loss is handled once its frame has completed, before the next one: recovered, or the end of the run.
+            if (fatal is null && _deviceLoss?.AfterFrame() is { } lost)
+            {
+                fatal = lost;
+                WriteCrashReport(lost, frame.FrameNumber);
+            }
         }
 
         return fatal;
@@ -98,12 +106,12 @@ internal sealed partial class HostRun
 
     // One rendered frame: the device's frame begins, the modules extract and prepare, the swapchain image is acquired
     // (after Prepare: only Record needs it), the modules record into it in start order, and the frame is submitted, also
-    // without an image. A lost surface makes the host destroy and recreate the swapchain after the submit; a failed
+    // without an image; on a lost device too, whose frame calls are no-ops. A lost surface makes the host destroy and
+    // recreate the swapchain after the submit, unless the device is lost (recovery gives it a new surface); a failed
     // recreation is fatal (a Running failure) unless a minimised main window cancelled it. Allocates nothing unless it
     // recreates the swapchain.
     private HostFailure? Render(GraphicsDevice graphics, ModuleRegistry modules, in FrameContext frame)
     {
-        // TODO(#368): handle DeviceLost from BeginFrame, the acquire and SubmitFrame.
         _ = graphics.BeginFrame(out CommandList commands);
         modules.Extract(in frame);
         modules.Prepare(in frame);
@@ -111,7 +119,7 @@ internal sealed partial class HostRun
         RenderTarget target = new(status, image);
         modules.Record(in frame, commands, in target);
         _ = graphics.SubmitFrame(commands);
-        return status == AcquireStatus.SurfaceLost ? RecreateSwapchain(graphics) : null;
+        return status == AcquireStatus.SurfaceLost && !graphics.IsLost ? RecreateSwapchain(graphics) : null;
     }
 
     // Destroys the main window's lost swapchain and creates it again; on failure the run has no swapchain left to destroy.
