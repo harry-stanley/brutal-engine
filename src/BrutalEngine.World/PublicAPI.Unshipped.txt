@@ -235,6 +235,10 @@ BrutalEngine.World.Transforms.LocalTransform2D.Position -> System.Numerics.Vecto
 BrutalEngine.World.Transforms.LocalTransform2D.Rotation -> float
 BrutalEngine.World.Transforms.LocalTransform2D.Scale -> System.Numerics.Vector2
 BrutalEngine.World.Transforms.LocalTransform2D.ToMatrix() -> System.Numerics.Matrix3x2
+BrutalEngine.World.Transforms.TransformSystem
+BrutalEngine.World.Transforms.TransformSystem.Configure(BrutalEngine.World.SystemBuilder! builder) -> void
+BrutalEngine.World.Transforms.TransformSystem.Run(in BrutalEngine.World.SystemContext context) -> void
+BrutalEngine.World.Transforms.TransformSystem.TransformSystem() -> void
 BrutalEngine.World.Transforms.WorldTransform2D
 BrutalEngine.World.Transforms.WorldTransform2D.Matrix -> System.Numerics.Matrix3x2
 BrutalEngine.World.Transforms.WorldTransform2D.WorldTransform2D() -> void
@@ -260,6 +264,7 @@ BrutalEngine.World.WorldOptions.Name.init -> void
 BrutalEngine.World.WorldOptions.WorldOptions() -> void
 const BrutalEngine.World.Schedule.TransformSyncPointName = "TransformSystem.SyncPoint" -> string!
 const BrutalEngine.World.SystemConflict.ExclusiveAccess = "(exclusive)" -> string!
+const BrutalEngine.World.Transforms.TransformSystem.SystemName = "TransformSystem" -> string!
 override BrutalEngine.World.ComponentId.GetHashCode() -> int
 override BrutalEngine.World.ComponentInfo.GetHashCode() -> int
 override BrutalEngine.World.ComponentType.GetHashCode() -> int
