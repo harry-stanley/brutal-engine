@@ -72,9 +72,25 @@ public sealed partial class EcsWorld
         ThrowIfStructuralUnusable("EcsWorld.SetParent");
         EntityRecord childRecord = ValidateArgument(child, nameof(child));
         EntityRecord parentRecord = ValidateArgument(parent, nameof(parent));
+        SetParentAt(child, childRecord, parent, parentRecord, "EcsWorld.SetParent");
+    }
+
+    /// <summary>
+    /// <see cref="SetParent"/> after its argument checks: the cycle and depth checks, then the change. A command
+    /// buffer's playback calls it after checking that both entities are alive.
+    /// </summary>
+    /// <param name="child">The child, alive.</param>
+    /// <param name="childRecord">Its record, just read.</param>
+    /// <param name="parent">The parent, alive.</param>
+    /// <param name="parentRecord">Its record, just read.</param>
+    /// <param name="apiName">The member, for the messages.</param>
+    /// <exception cref="InvalidOperationException">A cycle or too deep, as for <see cref="SetParent"/>; nothing changes.</exception>
+    /// <exception cref="OutOfMemoryException">As for <see cref="SetParent"/>; nothing changes.</exception>
+    internal void SetParentAt(Entity child, EntityRecord childRecord, Entity parent, EntityRecord parentRecord, string apiName)
+    {
         if (child == parent)
         {
-            throw new InvalidOperationException($"EcsWorld.SetParent: {child} can't be its own parent.");
+            throw new InvalidOperationException($"{apiName}: {child} can't be its own parent.");
         }
 
         Entity previous = ParentOf(childRecord);
@@ -83,8 +99,8 @@ public sealed partial class EcsWorld
             return;
         }
 
-        int parentDepth = ParentDepth(child, parent);
-        ThrowIfSubtreeTooDeep(child, parent, _maxHierarchyDepth - parentDepth - 1);
+        int parentDepth = ParentDepth(child, parent, apiName);
+        ThrowIfSubtreeTooDeep(child, parent, _maxHierarchyDepth - parentDepth - 1, apiName);
 
         // From here on, only allocations can fail, and each comes before the first visible change.
         ComponentId parentId = _components.Register<Parent>();
@@ -176,7 +192,18 @@ public sealed partial class EcsWorld
     public void ClearParent(Entity child)
     {
         ThrowIfStructuralUnusable("EcsWorld.ClearParent");
-        EntityRecord childRecord = ValidateArgument(child, nameof(child));
+        ClearParentAt(child, ValidateArgument(child, nameof(child)));
+    }
+
+    /// <summary>
+    /// <see cref="ClearParent"/> after its argument check. A command buffer's playback calls it after checking that the
+    /// child is alive.
+    /// </summary>
+    /// <param name="child">The child, alive.</param>
+    /// <param name="childRecord">Its record, just read.</param>
+    /// <exception cref="OutOfMemoryException">As for <see cref="ClearParent"/>; nothing changes.</exception>
+    internal void ClearParentAt(Entity child, EntityRecord childRecord)
+    {
         Entity previous = ParentOf(childRecord);
         if (previous.IsNull)
         {
@@ -235,8 +262,30 @@ public sealed partial class EcsWorld
     /// <param name="component">A component id index of this world.</param>
     /// <returns><see langword="true"/> for either hierarchy component.</returns>
     internal bool IsHierarchyComponent(int component) =>
-        (_components.TryGetId<Parent>(out ComponentId parent) && parent.Index == component)
+        IsParentComponent(component)
         || (_components.TryGetId<Children>(out ComponentId children) && children.Index == component);
+
+    /// <summary>
+    /// Whether <paramref name="component"/> is the world's <see cref="Parent"/>: how playback tells a buffered
+    /// <c>SetParent</c> or <c>ClearParent</c> from a set or a remove.
+    /// </summary>
+    /// <param name="component">A component id index of this world.</param>
+    /// <returns><see langword="true"/> for <see cref="Parent"/>.</returns>
+    internal bool IsParentComponent(int component) =>
+        _components.TryGetId<Parent>(out ComponentId parent) && parent.Index == component;
+
+    /// <summary>
+    /// Whether an alive entity has a <see cref="Parent"/> or <see cref="Children"/>, so its despawn unlinks it or walks
+    /// its descendants.
+    /// </summary>
+    /// <param name="record">The entity's record.</param>
+    /// <returns><see langword="true"/> if its archetype holds either hierarchy component.</returns>
+    internal bool InHierarchy(EntityRecord record)
+    {
+        Archetype archetype = _archetypes[record.Archetype];
+        return (_components.TryGetId<Parent>(out ComponentId parent) && archetype.Signature.Contains(parent.Index))
+            || (_components.TryGetId<Children>(out ComponentId children) && archetype.Signature.Contains(children.Index));
+    }
 
     /// <summary>
     /// Takes an alive entity that is about to be despawned out of its parent's children list, keeping the order of the
@@ -265,6 +314,12 @@ public sealed partial class EcsWorld
 
         RemoveChild(parent, entity, childrenId);
     }
+
+    /// <summary>Whether <see cref="UnlinkFromParent"/> would move the entity's parent: the entity is its only child.</summary>
+    /// <param name="record">The entity's record.</param>
+    /// <returns><see langword="true"/> if the parent would lose <see cref="Children"/>.</returns>
+    internal bool UnlinkMovesParent(EntityRecord record) =>
+        TryGetLocationWithChildren(ParentOf(record), out _, out Children list) && list.Count == 1;
 
     /// <summary>Returns an entity's children list to the slab, if it has one: part of removing the entity's row.</summary>
     /// <param name="record">The record of an alive entity whose row is about to be removed.</param>
@@ -352,7 +407,7 @@ public sealed partial class EcsWorld
     // Walks up from parent and returns its depth (its number of alive ancestors), after checking that child isn't one
     // of them and that the child would be no deeper than MaxHierarchyDepth. Ancestors are within MaxHierarchyDepth
     // steps, and the walk stops one step past the limit at the latest.
-    private int ParentDepth(Entity child, Entity parent)
+    private int ParentDepth(Entity child, Entity parent, string apiName)
     {
         Entity node = parent;
         for (int depth = 0; ; depth++)
@@ -367,13 +422,13 @@ public sealed partial class EcsWorld
             if (up == child)
             {
                 throw new InvalidOperationException(
-                    $"EcsWorld.SetParent: {parent} is a descendant of {child}, so parenting {child} to it would make a cycle.");
+                    $"{apiName}: {parent} is a descendant of {child}, so parenting {child} to it would make a cycle.");
             }
 
             // up exists, so parent is at depth + 1 at least, and the child would be at depth + 2.
             if (depth + 2 > _maxHierarchyDepth)
             {
-                throw TooDeep(child, parent);
+                throw TooDeep(child, parent, apiName);
             }
 
             node = up;
@@ -381,7 +436,7 @@ public sealed partial class EcsWorld
     }
 
     // Walks child's descendants depth first and throws when one lies more than levels below it.
-    private void ThrowIfSubtreeTooDeep(Entity child, Entity parent, int levels)
+    private void ThrowIfSubtreeTooDeep(Entity child, Entity parent, int levels, string apiName)
     {
         if (!TryGetLocationWithChildren(child, out _, out Children list))
         {
@@ -390,7 +445,7 @@ public sealed partial class EcsWorld
 
         if (levels < 1)
         {
-            throw TooDeep(child, parent);
+            throw TooDeep(child, parent, apiName);
         }
 
         // Frame k holds a list at level k + 1 below the child.
@@ -417,7 +472,7 @@ public sealed partial class EcsWorld
             // below's entries are at level top + 2.
             if (top + 2 > levels)
             {
-                throw TooDeep(child, parent);
+                throw TooDeep(child, parent, apiName);
             }
 
             top++;
@@ -429,8 +484,8 @@ public sealed partial class EcsWorld
         }
     }
 
-    private InvalidOperationException TooDeep(Entity child, Entity parent) => new(
-        $"EcsWorld.SetParent: parenting {child} to {parent} would put {child} or one of its descendants deeper than WorldOptions.MaxHierarchyDepth ({_maxHierarchyDepth}).");
+    private InvalidOperationException TooDeep(Entity child, Entity parent, string apiName) => new(
+        $"{apiName}: parenting {child} to {parent} would put {child} or one of its descendants deeper than WorldOptions.MaxHierarchyDepth ({_maxHierarchyDepth}).");
 
     // Removes child from an alive owner's list, keeping the order of the rest; the owner loses Children with its last
     // child. Its move can't fail: ReserveRows ran for it.

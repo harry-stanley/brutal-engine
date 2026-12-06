@@ -16,11 +16,8 @@ namespace BrutalEngine.World.Tests.Hierarchy;
 /// </summary>
 public sealed partial class RecursiveDespawnTests
 {
-    /// <summary>
-    /// The ways a despawn is made here: directly, or through a buffer played back record by record. A batched playback
-    /// doesn't reach the hierarchy yet.
-    /// </summary>
-    public static TheoryData<string> Routes => new() { "direct", "record by record" };
+    /// <summary>The ways a despawn is made: directly, or through a buffer played back batched or record by record.</summary>
+    public static TheoryData<string> Routes => new() { "direct", "batched", "record by record" };
 
     [Theory]
     [MemberData(nameof(Routes))]
@@ -216,34 +213,6 @@ public sealed partial class RecursiveDespawnTests
     }
 
     [Fact]
-    public void Despawn_SkipsAnEntryABatchedPlaybackLeft()
-    {
-        TrackingAllocator tracking = EntityTestSupport.NewTracking();
-        using (EcsWorld world = NewWorld(tracking))
-        {
-            // A batched buffer despawn removes only its target for now, leaving it in its parent's list; the parent's
-            // despawn later skips that dead entry and frees each slot once.
-            Entity[] e = SpawnMany(world, 4);
-            (Entity parent, Entity a, Entity b, Entity c) = (e[0], e[1], e[2], e[3]);
-            world.SetParent(a, parent);
-            world.SetParent(b, parent);
-            world.SetParent(c, parent);
-            using (CommandBuffer buffer = new(world))
-            {
-                buffer.Despawn(b);
-                buffer.Playback();
-            }
-
-            world.Despawn(parent);
-            Assert.Equal(0, world.EntityCount);
-            Assert.Equal(0, RowTotal(world));
-            Assert.Equal(new[] { b, a, c, parent }.Select(x => x.Index).Append(4u), ReuseOrder(world, 5));
-        }
-
-        tracking.ThrowIfLeaks();
-    }
-
-    [Fact]
     public void Despawn_OutOfMemoryGrowingTheWalk_ChangesNothing()
     {
         TrackingAllocator tracking = EntityTestSupport.NewTracking();
@@ -317,6 +286,8 @@ public sealed partial class RecursiveDespawnTests
     [Theory]
     [InlineData("deep", "direct")]
     [InlineData("wide", "direct")]
+    [InlineData("deep", "batched")]
+    [InlineData("wide", "batched")]
     [InlineData("deep", "record by record")]
     [InlineData("wide", "record by record")]
     public void DeepAndWide_DoNotAllocate(string shape, string route)

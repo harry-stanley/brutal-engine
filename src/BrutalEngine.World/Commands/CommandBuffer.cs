@@ -2,13 +2,14 @@ using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using BrutalEngine.Core;
+using BrutalEngine.World.Hierarchy;
 using BrutalEngine.World.Storage;
 
 namespace BrutalEngine.World.Commands;
 
 /// <summary>
-/// Records structural changes to a world (spawns, despawns, sets and removes) into an unmanaged stream, and applies
-/// them in recording order when it is played back (docs/design/world.md, section 6).
+/// Records structural changes to a world (spawns, despawns, sets, removes and hierarchy changes) into an unmanaged
+/// stream, and applies them in recording order when it is played back (docs/design/world.md, section 6).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,7 +17,8 @@ namespace BrutalEngine.World.Commands;
 /// copied when the call is made, so later changes to the caller's values don't reach the buffer. The world's storage
 /// isn't touched: archetypes are resolved by <see cref="Playback"/>, never while recording. A component type is
 /// registered with the world on its first use, as by the world's own members, because a record names it by its
-/// <see cref="ComponentId"/>.
+/// <see cref="ComponentId"/>. The hierarchy components change only through <see cref="SetParent"/> and
+/// <see cref="ClearParent"/>: a spawn, set or remove of either throws when it is recorded.
 /// </para>
 /// <para>
 /// <b>Reservation.</b> <see cref="Spawn()"/> and its overloads reserve the entity at once and return it: it is pending
@@ -193,9 +195,11 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// <see cref="ComponentRegistry.Register{T}"/>). Nothing is recorded or reserved.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T1"/> is new and can't be registered (a stable-id conflict, or the registry is full); or
-    /// no entity slot is left, or the stream is full, as for <see cref="Spawn()"/>. Nothing is recorded or reserved; a
-    /// type registered before the failure stays registered.
+    /// <typeparamref name="T1"/> is <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, which only the
+    /// hierarchy members change (in the overloads with more components, any of the types is), checked after the thread
+    /// and disposal checks and before anything else; or <typeparamref name="T1"/> is new and can't be registered (a
+    /// stable-id conflict, or the registry is full); or no entity slot is left, or the stream is full, as for
+    /// <see cref="Spawn()"/>. Nothing is recorded or reserved; a type registered before the failure stays registered.
     /// </exception>
     /// <exception cref="OutOfMemoryException">As for <see cref="Spawn()"/>.</exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
@@ -208,6 +212,7 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T1 : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T1>("CommandBuffer.Spawn");
         ComponentRegistry components = _world.Components;
         ComponentId id1 = components.Register<T1>();
         int payload = EntryBytes<T1>();
@@ -224,9 +229,9 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// <param name="c2">The second component's value, copied into the record now. Ignored for a tag.</param>
     /// <returns>The reserved entity, pending until the buffer places it.</returns>
     /// <exception cref="ArgumentException">
-    /// The same type is given twice, which is checked before anything else but the thread and disposal checks; or a
-    /// type is new and breaks a registration rule, as for <see cref="Spawn{T1}(in T1)"/>. Nothing is recorded or
-    /// reserved.
+    /// The same type is given twice, which is checked before anything else but the thread, disposal and hierarchy
+    /// checks; or a type is new and breaks a registration rule, as for <see cref="Spawn{T1}(in T1)"/>. Nothing is
+    /// recorded or reserved.
     /// </exception>
     /// <exception cref="InvalidOperationException">As for <see cref="Spawn{T1}(in T1)"/>.</exception>
     /// <exception cref="OutOfMemoryException">As for <see cref="Spawn()"/>.</exception>
@@ -238,6 +243,8 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T2 : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T1>("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T2>("CommandBuffer.Spawn");
         EcsWorld.ThrowIfSameType<T1, T2>("CommandBuffer.Spawn", nameof(c2));
         ComponentRegistry components = _world.Components;
         ComponentId id1 = components.Register<T1>();
@@ -274,6 +281,9 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T3 : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T1>("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T2>("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T3>("CommandBuffer.Spawn");
         EcsWorld.ThrowIfSameType<T1, T2>("CommandBuffer.Spawn", nameof(c2));
         EcsWorld.ThrowIfSameType<T1, T3>("CommandBuffer.Spawn", nameof(c3));
         EcsWorld.ThrowIfSameType<T2, T3>("CommandBuffer.Spawn", nameof(c3));
@@ -317,6 +327,10 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T4 : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T1>("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T2>("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T3>("CommandBuffer.Spawn");
+        EcsWorld.ThrowIfHierarchy<T4>("CommandBuffer.Spawn");
         EcsWorld.ThrowIfSameType<T1, T2>("CommandBuffer.Spawn", nameof(c2));
         EcsWorld.ThrowIfSameType<T1, T3>("CommandBuffer.Spawn", nameof(c3));
         EcsWorld.ThrowIfSameType<T2, T3>("CommandBuffer.Spawn", nameof(c3));
@@ -350,12 +364,14 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// </param>
     /// <exception cref="ArgumentException">
     /// <paramref name="c1"/>'s length isn't <paramref name="entities"/>'s, which is checked before anything else but the
-    /// thread and disposal checks; or <typeparamref name="T1"/> is new to the world and breaks a registration rule (see
+    /// thread, disposal and hierarchy checks; or <typeparamref name="T1"/> is new to the world and breaks a registration rule (see
     /// <see cref="ComponentRegistry.Register{T}"/>). Nothing is recorded or reserved.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T1"/> is new and can't be registered (a stable-id conflict, or the registry is full); or
-    /// fewer entity slots are left than the batch needs (see <see cref="WorldOptions.MaxEntities"/>); or the record
+    /// <typeparamref name="T1"/> is <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/> (in the overloads
+    /// with more columns, any of the types is), checked after the thread and disposal checks and before anything else,
+    /// even for an empty batch; or <typeparamref name="T1"/> is new and can't be registered (a stable-id conflict, or
+    /// the registry is full); or fewer entity slots are left than the batch needs (see <see cref="WorldOptions.MaxEntities"/>); or the record
     /// doesn't fit in the stream (2,147,483,640 bytes). The message names the cause. Nothing is recorded; when slots
     /// run out part way, the entities reserved before that are released at once, with advanced generations.
     /// </exception>
@@ -382,6 +398,7 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T1 : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T1>("CommandBuffer.SpawnBatch");
         ThrowIfLengthDiffers(c1.Length, entities, nameof(c1));
         if (entities.IsEmpty)
         {
@@ -405,7 +422,7 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// <param name="c2">The second component's values, one per entity, copied now.</param>
     /// <param name="entities">Receives the reserved entities, as for <see cref="SpawnBatch{T1}"/>.</param>
     /// <exception cref="ArgumentException">
-    /// The same type is given twice, which is checked first after the thread and disposal checks; or a span's length
+    /// The same type is given twice, which is checked first after the thread, disposal and hierarchy checks; or a span's length
     /// isn't <paramref name="entities"/>'s, checked next, in parameter order; or a type is new and breaks a registration
     /// rule. Nothing is recorded or reserved.
     /// </exception>
@@ -419,6 +436,8 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T2 : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T1>("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T2>("CommandBuffer.SpawnBatch");
         EcsWorld.ThrowIfSameType<T1, T2>("CommandBuffer.SpawnBatch", nameof(c2));
         ThrowIfLengthDiffers(c1.Length, entities, nameof(c1));
         ThrowIfLengthDiffers(c2.Length, entities, nameof(c2));
@@ -461,6 +480,9 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T3 : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T1>("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T2>("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T3>("CommandBuffer.SpawnBatch");
         EcsWorld.ThrowIfSameType<T1, T2>("CommandBuffer.SpawnBatch", nameof(c2));
         EcsWorld.ThrowIfSameType<T1, T3>("CommandBuffer.SpawnBatch", nameof(c3));
         EcsWorld.ThrowIfSameType<T2, T3>("CommandBuffer.SpawnBatch", nameof(c3));
@@ -514,6 +536,10 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T4 : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T1>("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T2>("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T3>("CommandBuffer.SpawnBatch");
+        EcsWorld.ThrowIfHierarchy<T4>("CommandBuffer.SpawnBatch");
         EcsWorld.ThrowIfSameType<T1, T2>("CommandBuffer.SpawnBatch", nameof(c2));
         EcsWorld.ThrowIfSameType<T1, T3>("CommandBuffer.SpawnBatch", nameof(c3));
         EcsWorld.ThrowIfSameType<T2, T3>("CommandBuffer.SpawnBatch", nameof(c3));
@@ -558,7 +584,7 @@ public sealed unsafe class CommandBuffer : IDisposable
     public void Despawn(Entity entity)
     {
         ThrowIfUnusable("CommandBuffer.Despawn");
-        ThrowIfNull(entity);
+        ThrowIfNull(entity, nameof(entity));
         _ = BeginRecord(CommandOp.Despawn, 0, 0, entity);
         EndRecord(0);
     }
@@ -575,8 +601,10 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// a registration rule (see <see cref="ComponentRegistry.Register{T}"/>). Nothing is recorded.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> is new and can't be registered (a stable-id conflict, or the registry is full); or the
-    /// stream is full. Nothing is recorded.
+    /// <typeparamref name="T"/> is <see cref="Hierarchy.Parent"/> or <see cref="Hierarchy.Children"/>, which only
+    /// <see cref="SetParent"/> and <see cref="ClearParent"/> change, checked after the thread and disposal checks and
+    /// before <paramref name="entity"/>; or <typeparamref name="T"/> is new and can't be registered (a stable-id
+    /// conflict, or the registry is full); or the stream is full. Nothing is recorded.
     /// </exception>
     /// <exception cref="OutOfMemoryException">The allocator can't provide a grown stream. Nothing is recorded.</exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
@@ -589,12 +617,9 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.Set");
-        ThrowIfNull(entity);
-        ComponentId id = _world.Components.Register<T>();
-        int payload = EntryBytes<T>();
-        byte* entry = BeginRecord(CommandOp.Set, 1, payload, entity);
-        _ = WriteEntry(entry, id, in value);
-        EndRecord(payload);
+        EcsWorld.ThrowIfHierarchy<T>("CommandBuffer.Set");
+        ThrowIfNull(entity, nameof(entity));
+        RecordSet(entity, in value);
     }
 
     /// <summary>
@@ -620,14 +645,68 @@ public sealed unsafe class CommandBuffer : IDisposable
         where T : unmanaged, IComponent
     {
         ThrowIfUnusable("CommandBuffer.Remove");
-        ThrowIfNull(entity);
-        ComponentId id = _world.Components.Register<T>();
-        byte* entry = BeginRecord(CommandOp.Remove, 1, CommandComponent.Size, entity);
+        EcsWorld.ThrowIfHierarchy<T>("CommandBuffer.Remove");
+        ThrowIfNull(entity, nameof(entity));
+        RecordRemove<T>(entity);
+    }
 
-        // Sound: BeginRecord reserved CommandComponent.Size payload bytes at this address, 8-byte aligned after the
-        // record's fixed part.
-        *(CommandComponent*)entry = new CommandComponent { Id = id.Index, ValueBytes = 0 };
-        EndRecord(CommandComponent.Size);
+    /// <summary>
+    /// Records making <paramref name="parent"/> the parent of <paramref name="child"/>, as <see cref="EcsWorld.SetParent"/>
+    /// does when the record is applied.
+    /// </summary>
+    /// <param name="child">Any entity but <see cref="Entity.Null"/>, checked when the record is applied, as for <see cref="Despawn"/>.</param>
+    /// <param name="parent">Any entity but <see cref="Entity.Null"/>, checked when the record is applied, as <paramref name="child"/> is.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="child"/> or <paramref name="parent"/> is <see cref="Entity.Null"/>, checked in that order; the
+    /// parameter name says which. Nothing is recorded.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="Hierarchy.Parent"/> is new and can't be registered (the registry is full); or the stream is full.
+    /// Nothing is recorded.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The allocator can't provide a grown stream. Nothing is recorded.</exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
+    /// <remarks>
+    /// <para>
+    /// The record is 32 bytes: it is a set of <see cref="Hierarchy.Parent"/>, which registers that type now, and which
+    /// only this member records. When it is applied, a dead child or parent skips it (counted in
+    /// <see cref="LastPlaybackSkippedCount"/>) and a pending one throws, as for any target; otherwise it changes the
+    /// hierarchy as <see cref="EcsWorld.SetParent"/> does. A cycle (<paramref name="parent"/> is
+    /// <paramref name="child"/> or one of its descendants by then) or a result deeper than
+    /// <see cref="WorldOptions.MaxHierarchyDepth"/> makes <see cref="Playback"/> throw
+    /// <see cref="InvalidOperationException"/>, keeping the commands before it, as for a pending target.
+    /// </para>
+    /// <para>Allocates as <see cref="Set{T}"/> does.</para>
+    /// </remarks>
+    public void SetParent(Entity child, Entity parent)
+    {
+        ThrowIfUnusable("CommandBuffer.SetParent");
+        ThrowIfNull(child, nameof(child));
+        ThrowIfNull(parent, nameof(parent));
+        RecordSet(child, new Parent(parent));
+    }
+
+    /// <summary>
+    /// Records removing <paramref name="child"/> from its parent's children list, as <see cref="EcsWorld.ClearParent"/>
+    /// does when the record is applied; a child without a parent by then is left as it is.
+    /// </summary>
+    /// <param name="child">Any entity but <see cref="Entity.Null"/>, checked when the record is applied, as for <see cref="Despawn"/>.</param>
+    /// <exception cref="ArgumentException"><paramref name="child"/> is <see cref="Entity.Null"/>. Nothing is recorded.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="SetParent"/>.</exception>
+    /// <exception cref="OutOfMemoryException">The allocator can't provide a grown stream. Nothing is recorded.</exception>
+    /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
+    /// <remarks>
+    /// The record is 24 bytes: it is a removal of <see cref="Hierarchy.Parent"/>, which registers that type now, and
+    /// which only this member records. Despawning the child's parent later despawns the child too, unless this record
+    /// has been applied first. Allocates as <see cref="Set{T}"/> does.
+    /// </remarks>
+    public void ClearParent(Entity child)
+    {
+        ThrowIfUnusable("CommandBuffer.ClearParent");
+        ThrowIfNull(child, nameof(child));
+        RecordRemove<Parent>(child);
     }
 
     /// <summary>
@@ -636,16 +715,18 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// A chunk enumeration of the world is live (see <see cref="Query.GetEnumerator"/>), which is checked first, so
-    /// nothing changes and the buffer keeps its commands. Or a command's target is still pending because another buffer
-    /// reserved it and hasn't been played back (play buffers back in the order their reservations are used); or the
-    /// world refused a change (an archetype row too wide for a chunk). The message names the cause. The commands before
+    /// nothing changes and the buffer keeps its commands. Or a command's target, or a parent it names, is still pending
+    /// because another buffer reserved it and hasn't been played back (play buffers back in the order their
+    /// reservations are used); or a recorded <see cref="SetParent"/> would make a cycle or a hierarchy deeper than
+    /// <see cref="WorldOptions.MaxHierarchyDepth"/>; or the world refused a change (an archetype row too wide for a
+    /// chunk). The message names the cause. The commands before
     /// the failing one stay applied, and it and the rest are discarded with their reservations released, as by
     /// <see cref="Clear"/>; the buffer is empty afterwards.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The world's allocator can't provide a chunk, chunk arrays or an edge table that a command needs, or the scratch
-    /// a run of despawns needs (then none of that run is applied). The commands before it stay applied and the rest are
-    /// discarded, as for a pending target.
+    /// or walk stack a despawn in a run needs. The commands before it stay applied, the despawns of the run before it
+    /// included, and it and the rest are discarded, as for a pending target.
     /// </exception>
     /// <exception cref="WrongThreadException">Called on a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The buffer or its world is disposed.</exception>
@@ -655,8 +736,8 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// with a tick no system or query has run at: change filters see what playback did, as for direct changes made
     /// after them. Spawns are placed in the archetypes of their components, created here if they don't exist yet, and
     /// stamp as <see cref="EcsWorld.Spawn{T1}(in T1)"/> does; a batch spawn places its entities in order, as that many
-    /// spawns would. Despawns, sets and removes act and stamp as the world's own members do, with each target's
-    /// liveness checked once.
+    /// spawns would. Despawns (descendants included), sets, removes and hierarchy changes act and stamp as the world's
+    /// own members do, with each target's liveness checked once.
     /// </para>
     /// <para>
     /// A run of consecutive spawn and batch records with the same components, in any order, is placed as one batch:
@@ -666,15 +747,18 @@ public sealed unsafe class CommandBuffer : IDisposable
     /// </para>
     /// <para>
     /// A run of consecutive despawns is resolved once into scratch from the world's allocator, which keeps its capacity
-    /// across playbacks: dead and duplicate targets are dropped (and counted as skipped), and the rows are removed
-    /// sorted by archetype, then chunk and row descending, so a removal never moves a row that is about to go. This
-    /// changes only the rows the surviving entities end up in, the same way every time for a given buffer and world;
-    /// the slots are freed in recording order. A pending target in a run throws after the despawns before it.
+    /// across playbacks: dead and duplicate targets are dropped (and counted as skipped), each target's descendants join
+    /// the run after it leaves its parent's list, and the rows are removed sorted by archetype, then chunk and row
+    /// descending, so a removal never moves a row that is about to go. A target that is its parent's only child, whose
+    /// parent therefore moves, or whose descendants outgrow the scratch, first removes the rows gathered before it.
+    /// This changes only the rows the surviving entities end up in, the same way every time for a given buffer and
+    /// world; the slots are freed in the order record-by-record playback frees them (each target's descendants, children
+    /// before parents, then the target). A pending target in a run throws after the despawns before it.
     /// </para>
     /// <para>
     /// Allocates no managed memory once the archetypes the commands need exist (creating one is setup work); makes an
-    /// allocator call only when the world's storage grows, as its direct members do, or when a run of despawns is
-    /// longer than any before it. The first run of despawns in a process also allocates the runtime's sort helper, once.
+    /// allocator call only when the world's storage grows, as its direct members do, or when a run of despawns, with
+    /// their descendants, is longer than any before it, or a subtree deeper. The first run of despawns in a process also allocates the runtime's sort helper, once.
     /// </para>
     /// </remarks>
     public void Playback()
@@ -835,12 +919,36 @@ public sealed unsafe class CommandBuffer : IDisposable
         }
     }
 
-    private static void ThrowIfNull(Entity entity)
+    private static void ThrowIfNull(Entity entity, string paramName)
     {
         if (entity.IsNull)
         {
-            throw new ArgumentException("Entity.Null doesn't refer to an entity, so no command can target it.", nameof(entity));
+            throw new ArgumentException("Entity.Null doesn't refer to an entity, so no command can target it.", paramName);
         }
+    }
+
+    // Records a set of one component, registering its type.
+    private void RecordSet<T>(Entity entity, in T value)
+        where T : unmanaged, IComponent
+    {
+        ComponentId id = _world.Components.Register<T>();
+        int payload = EntryBytes<T>();
+        byte* entry = BeginRecord(CommandOp.Set, 1, payload, entity);
+        _ = WriteEntry(entry, id, in value);
+        EndRecord(payload);
+    }
+
+    // Records a removal of one component, registering its type.
+    private void RecordRemove<T>(Entity entity)
+        where T : unmanaged, IComponent
+    {
+        ComponentId id = _world.Components.Register<T>();
+        byte* entry = BeginRecord(CommandOp.Remove, 1, CommandComponent.Size, entity);
+
+        // Sound: BeginRecord reserved CommandComponent.Size payload bytes at this address, 8-byte aligned after the
+        // record's fixed part.
+        *(CommandComponent*)entry = new CommandComponent { Id = id.Index, ValueBytes = 0 };
+        EndRecord(CommandComponent.Size);
     }
 
     /// <summary>
