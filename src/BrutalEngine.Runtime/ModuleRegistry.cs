@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics;
 using BrutalEngine.Runtime.Internal;
 
 namespace BrutalEngine.Runtime;
@@ -192,6 +193,41 @@ public sealed class ModuleRegistry
         foreach (IFrameModule module in _frameModules)
         {
             module.BeginFrame(in frame);
+        }
+    }
+
+    /// <summary>Calls <see cref="IFrameModule.Extract"/> on every started frame module, in start order.</summary>
+    /// <param name="frame">The frame.</param>
+    /// <remarks>As for <see cref="BeginFrame"/>.</remarks>
+    internal void Extract(in FrameContext frame)
+    {
+        foreach (IFrameModule module in _frameModules)
+        {
+            module.Extract(in frame);
+        }
+    }
+
+    /// <summary>Calls <see cref="IFrameModule.Prepare"/> on every started frame module, in start order.</summary>
+    /// <param name="frame">The frame.</param>
+    /// <remarks>As for <see cref="BeginFrame"/>.</remarks>
+    internal void Prepare(in FrameContext frame)
+    {
+        foreach (IFrameModule module in _frameModules)
+        {
+            module.Prepare(in frame);
+        }
+    }
+
+    /// <summary>Calls <see cref="IFrameModule.Record"/> on every started frame module, in start order.</summary>
+    /// <param name="frame">The frame.</param>
+    /// <param name="commands">The frame's command list.</param>
+    /// <param name="target">The swapchain image and the status of its acquire.</param>
+    /// <remarks>As for <see cref="BeginFrame"/>.</remarks>
+    internal void Record(in FrameContext frame, CommandList commands, in RenderTarget target)
+    {
+        foreach (IFrameModule module in _frameModules)
+        {
+            module.Record(in frame, commands, in target);
         }
     }
 

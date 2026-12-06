@@ -87,7 +87,7 @@ internal sealed partial class HostRun
 
         _graphics = device;
         _undo.Push(DisposeDevice);
-        Result<SwapchainHandle> swapchain = device.CreateSwapchain(_window!, new SwapchainOptions { PresentMode = settings.PresentMode, DebugName = MainSwapchainName });
+        Result<SwapchainHandle> swapchain = CreateMainSwapchain(device);
         if (!swapchain.TryGetValue(out _swapchain))
         {
             return swapchain.ToResult();
@@ -96,6 +96,10 @@ internal sealed partial class HostRun
         _undo.Push(DestroySwapchain);
         return Result.Success;
     }
+
+    // The main window's swapchain, at the GraphicsDevice step and when the frame loop recreates it.
+    private Result<SwapchainHandle> CreateMainSwapchain(GraphicsDevice device) =>
+        device.CreateSwapchain(_window!, new SwapchainOptions { PresentMode = _options.Graphics.PresentMode, DebugName = MainSwapchainName });
 
     // Teardown: the main swapchain, the one the device holds now; none after a failed recreation.
     private void DestroySwapchain()
