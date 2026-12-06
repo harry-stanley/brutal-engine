@@ -9,8 +9,9 @@ namespace BrutalEngine.Runtime.Internal.CommandLine;
 /// and ends the run with <see cref="HostExitCode.Usage"/>.
 /// </summary>
 /// <remarks>
-/// Immutable and thread-safe. Created only on the error path; creating one allocates. Control characters in a quoted
-/// argument are shown as <c>?</c>, so the message is always one line.
+/// Immutable and thread-safe. Created only on the error path; creating one allocates. Control characters (C0 and C1)
+/// and the Unicode line and paragraph separators (U+2028, U+2029) in a quoted argument are each shown as <c>?</c>, so
+/// the message is always one line and carries no escape sequence.
 /// </remarks>
 internal sealed class CommandLineError
 {
@@ -63,14 +64,15 @@ internal sealed class CommandLineError
     /// <returns>The engine error.</returns>
     public EngineError ToEngineError() => new(ErrorKind.InvalidData, Message);
 
-    // Quotes an argument for the message, replacing control characters (line breaks included) with '?'.
+    // Quotes an argument for the message, replacing control characters (C0 and C1, line breaks included) and the Unicode
+    // line and paragraph separators (U+2028, U+2029) with '?'.
     private static string Quote(string argument)
     {
         StringBuilder quoted = new(argument.Length + 2);
         _ = quoted.Append('\'');
         foreach (char c in argument)
         {
-            _ = quoted.Append(char.IsControl(c) ? '?' : c);
+            _ = quoted.Append(char.IsControl(c) || c is '\u2028' or '\u2029' ? '?' : c);
         }
 
         return quoted.Append('\'').ToString();

@@ -147,6 +147,10 @@ public sealed class EngineCommandLineTests
             { ["--frames", "\u001b[2J"], "Option '--frames' got '?[2J': ", Frames },
             { ["--frames", "1\u00852"], "Option '--frames' got '1?2': ", Frames },
 
+            // The Unicode line and paragraph separators, which some editors and log viewers break lines on.
+            { ["--frames", "1\u20282"], "Option '--frames' got '1?2': ", Frames },
+            { ["--frames", "1\u20292"], "Option '--frames' got '1?2': ", Frames },
+
             // A value that looks like an option is still the value: a bad value, not a missing one.
             { ["--frames", "--validation"], "Option '--frames' got '--validation': ", Frames },
 
@@ -433,7 +437,7 @@ public sealed class EngineCommandLineTests
         Assert.Equal(line + Environment.NewLine + UsageText.Text + Environment.NewLine, printed);
         foreach (char c in line)
         {
-            Assert.False(char.IsControl(c), $"The error line has the control character U+{(int)c:X4}.");
+            Assert.False(char.IsControl(c) || c is '\u2028' or '\u2029', $"The error line has the line-breaking character U+{(int)c:X4}.");
         }
     }
 
