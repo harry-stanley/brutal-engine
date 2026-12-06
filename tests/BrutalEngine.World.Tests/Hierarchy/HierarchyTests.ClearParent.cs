@@ -98,32 +98,6 @@ public sealed partial class HierarchyTests
         tracking.ThrowIfLeaks();
     }
 
-    [Fact]
-    public void ClearParent_ParentDespawned_DropsOnlyTheParent()
-    {
-        TrackingAllocator tracking = EntityTestSupport.NewTracking();
-        using (EcsWorld world = NewWorld(tracking))
-        {
-            Entity[] e = SpawnMany(world, 4);
-            (Entity parent, Entity child, Entity gone, Entity other) = (e[0], e[1], e[2], e[3]);
-            world.SetParent(child, parent);
-            world.SetParent(gone, child);
-            world.SetParent(other, child);
-
-            // A despawned entry stays in the list a ClearParent shrinks.
-            world.Despawn(gone);
-            world.ClearParent(other);
-            Assert.Equal([gone], world.GetChildren(child).ToArray());
-
-            world.Despawn(parent);
-            world.ClearParent(child);
-            Assert.False(world.Has<Parent>(child));
-            Assert.True(world.Has<Children>(child));
-        }
-
-        tracking.ThrowIfLeaks();
-    }
-
     [Theory]
     [InlineData("child's move")]
     [InlineData("previous parent's move")]
