@@ -103,11 +103,21 @@ internal sealed partial class HostRun
         _log.Warning($"There is no user data directory, so the run continues without user://: {error}");
     }
 
-    // World: the run's world, on the engine allocator and the platform's clock, and the context over the services.
+    // World: the run's world, on the engine allocator and the platform's clock, and the context over the services. With
+    // the leak check on (by default in development builds), the engine allocator is wrapped in a tracking allocator, which
+    // is checked right after the world is disposed: the check's undo is pushed first, so it runs after the world's.
     private Result CreateWorld()
     {
         TimeProvider clock = _platform!.Clock;
-        _world = new EcsWorld(_options.World with { Allocator = _options.Allocator ?? new HeapAllocator(), Clock = clock });
+        INativeAllocator allocator = _options.Allocator ?? new HeapAllocator();
+        if (_options.LeakCheck ?? RuntimeFeatures.IsDevelopmentBuild)
+        {
+            _leakTracker = new TrackingAllocator(allocator, "engine");
+            allocator = _leakTracker;
+            _undo.Push(CheckLeaks);
+        }
+
+        _world = new EcsWorld(_options.World with { Allocator = allocator, Clock = clock });
         _undo.Push(_world.Dispose);
         _frameClock = new FixedStepClock(_options.Loop, clock.TimestampFrequency, clock.GetTimestamp());
         _context = new EngineContext(_options, _logger!, _platform, null, null, default, _world, _files, _frameClock, _logTail!);
@@ -117,6 +127,21 @@ internal sealed partial class HostRun
         }
 
         return Result.Success;
+    }
+
+    // LeakCheck: memory still allocated through the engine allocator once the world is disposed is a leak, logged at
+    // Error; the run then ends with exit code 4 unless it already failed.
+    private void CheckLeaks()
+    {
+        try
+        {
+            _leakTracker!.ThrowIfLeaks();
+        }
+        catch (NativeMemoryLeakException leak)
+        {
+            _leaked = true;
+            _log.Error($"The leak check found native memory still allocated after the world was disposed: {leak.Message}");
+        }
     }
 
     // Modules: the game adds its modules, then they start in dependency order. A fatal module's failure has already

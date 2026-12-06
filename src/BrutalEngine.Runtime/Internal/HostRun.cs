@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Logging.Sinks;
+using BrutalEngine.Core.Memory;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
 using BrutalEngine.World;
@@ -49,6 +50,11 @@ internal sealed partial class HostRun
     private EcsWorld? _world;
     private FixedStepClock? _frameClock;
     private EngineContext? _context;
+
+    // The tracking wrapper around the engine allocator when the leak check is on, null when it is off; and whether the
+    // check found memory still allocated after the world was disposed.
+    private TrackingAllocator? _leakTracker;
+    private bool _leaked;
     private long _framesRun;
 
     /// <summary>Prepares a run; nothing starts until <see cref="Run"/>.</summary>
@@ -72,8 +78,9 @@ internal sealed partial class HostRun
 
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
-    /// <see cref="HostExitCode.Success"/>, or <see cref="HostExitCode.StartupFailed"/> with the failed step; with the
-    /// frames run and the degradations.
+    /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step; or
+    /// <see cref="HostExitCode.RuntimeFailure"/> with no failure when an otherwise successful run's leak check found
+    /// leaks; with the frames run and the degradations.
     /// </returns>
     /// <remarks>
     /// A fatal failure is reported (one <see cref="Core.Logging.LogLevel.Critical"/> line and the message box of
@@ -100,6 +107,13 @@ internal sealed partial class HostRun
             }
 
             TearDown();
+
+            // Leaks fail a run that otherwise succeeded; a run that already failed keeps its code and failure.
+            if (_leaked && exitCode == HostExitCode.Success)
+            {
+                exitCode = HostExitCode.RuntimeFailure;
+            }
+
             return new HostRunResult
             {
                 ExitCode = exitCode,
