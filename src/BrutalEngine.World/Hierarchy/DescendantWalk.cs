@@ -1,5 +1,4 @@
 using System;
-using BrutalEngine.World.Storage;
 
 namespace BrutalEngine.World.Hierarchy;
 
@@ -12,8 +11,8 @@ namespace BrutalEngine.World.Hierarchy;
 /// Each frame on the world's walk stack (<see cref="ChildrenSlab.EnsureWalk"/>) holds a children list's start, its
 /// count and its next entry. A list's owner is the entry the frame below took last, so a frame needs no room for it.
 /// <see cref="Measure"/> grows the stack to the subtree's depth and changes nothing else, so the walk that follows
-/// makes no allocator call and can't fail part way. An entry that is dead (despawned without leaving the list) is
-/// skipped.
+/// makes no allocator call and can't fail part way. Every entry is alive: a despawn, direct or buffered, takes its
+/// entity out of its parent's list first.
 /// </para>
 /// <para>
 /// The caller may despawn each yielded entity, returning its children list to the slab, before the next step: the walk
@@ -50,8 +49,8 @@ internal ref struct DescendantWalk
     /// <param name="world">The world.</param>
     /// <param name="list">The children of an alive entity.</param>
     /// <returns>
-    /// The number of entries visited under <paramref name="list"/>, dead ones included: at least the number of
-    /// descendants the walk yields, and at least <paramref name="list"/>'s count.
+    /// The number of descendants under <paramref name="list"/>, the number the walk yields: at least
+    /// <paramref name="list"/>'s count.
     /// </returns>
     /// <exception cref="OutOfMemoryException">The allocator can't provide the grown stack. Nothing changes.</exception>
     public static int Measure(EcsWorld world, Children list)
@@ -105,13 +104,7 @@ internal ref struct DescendantWalk
             }
 
             entity = _slab.Range(_stack[frame], _stack[frame + 1])[_stack[frame + 2]++];
-            if (!_world.Entities.TryGetLocation(entity, out EntityRecord record))
-            {
-                // A dead entry, despawned without leaving the list: there is nothing to remove.
-                continue;
-            }
-
-            if (!_world.TryGetChildren(record, out Children list))
+            if (!_world.TryGetLocationWithChildren(entity, out _, out Children list))
             {
                 return true;
             }

@@ -1,13 +1,14 @@
 using System;
 using BrutalEngine.Core.Memory;
+using BrutalEngine.World.Hierarchy;
 using BrutalEngine.World.Storage;
 
 namespace BrutalEngine.World.Commands;
 
 /// <summary>
 /// Plays back a run of consecutive despawn records as one batch (docs/design/world.md, section 6, "Playback order"):
-/// the targets are resolved once into unmanaged scratch, with dead and duplicate targets dropped, then their rows are
-/// removed sorted by archetype, then chunk and row descending.
+/// the targets and their descendants are resolved once into unmanaged scratch, with dead and duplicate targets
+/// dropped, then their rows are removed sorted by archetype, then chunk and row descending.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -15,8 +16,15 @@ namespace BrutalEngine.World.Commands;
 /// skipped, and the freed slots are reused in the order record-by-record playback would reuse them. The rows go
 /// afterwards, from the last row down: a swap-remove moves an archetype's last row, which is then never a row still to
 /// be removed, so every gathered location stays valid and a removal moves a row only to keep a survivor. Only the rows
-/// of survivors differ from record-by-record playback, the same way for a given buffer and world. The hierarchy's
-/// descendants (docs/design/world.md, section 8) will be gathered with their ancestor.
+/// of survivors differ from record-by-record playback, the same way for a given buffer and world.
+/// </para>
+/// <para>
+/// <b>The hierarchy</b> (docs/design/world.md, section 8). A target in the hierarchy leaves its parent's list first,
+/// then its descendants are gathered and freed depth first, children before parents, and the target last, as the
+/// world's despawn does; their children lists go back to the slab. A descendant recorded later is dead by then and is
+/// skipped as a duplicate. Before a target whose parent moves (it is the parent's only child), or whose descendants
+/// don't fit the scratch, the rows gathered so far are removed: a move must not meet a gathered row, and growing the
+/// scratch doesn't keep it.
 /// </para>
 /// <para>
 /// One per command buffer, used on the world's owner thread only. The scratch comes from the world's allocator, grows
@@ -30,6 +38,7 @@ internal sealed unsafe class DespawnRun : IDisposable
     private readonly INativeAllocator _allocator;
     private Target* _targets;
     private int _capacity;
+    private int _count;
 
     /// <summary>Creates a run with no scratch; the first run allocates it.</summary>
     /// <param name="allocator">The world's allocator. Not owned; must outlive the run.</param>
@@ -40,6 +49,9 @@ internal sealed unsafe class DespawnRun : IDisposable
 
     /// <summary>Test seam: the removals that moved a surviving row into the hole they left.</summary>
     internal int MovedRowCount { get; private set; }
+
+    /// <summary>Test seam: the entries the scratch holds before it grows. The engine never reads it.</summary>
+    internal int Capacity => _capacity;
 
     /// <summary>
     /// Plays back the run of despawn records that starts at <paramref name="offset"/> and returns the offset after it.
@@ -53,7 +65,10 @@ internal sealed unsafe class DespawnRun : IDisposable
     /// A target is pending: reserved by another buffer that hasn't been played back. The targets before it are removed
     /// first; it and the rest of the run are not applied.
     /// </exception>
-    /// <exception cref="OutOfMemoryException">The scratch couldn't grow to the run's length. Nothing of the run is applied.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The scratch couldn't grow to the run's length, or to a target's descendants, or the walk stack or the parent's
+    /// move a target needs couldn't be provided. The targets before it are removed; it and the rest are not applied.
+    /// </exception>
     public int Apply(EcsWorld world, CommandStream stream, int offset, ref int skipped)
     {
         // Measure the run first, so the scratch grows before anything changes.
@@ -69,31 +84,39 @@ internal sealed unsafe class DespawnRun : IDisposable
         Reserve(records);
         RunCount++;
         EntityTable entities = world.Entities;
-        int count = 0;
-        while (offset < end)
+        _count = 0;
+        try
         {
-            // Sound: offset is the start of a committed despawn record of the run, measured above.
-            var record = (CommandRecord*)stream.At(offset);
-            Entity target = record->Target;
-            offset += CommandRecord.Size + record->PayloadBytes;
-            if (!entities.TryGetLocation(target, out EntityRecord location))
+            while (offset < end)
             {
-                if (entities.IsPending(target))
+                // Sound: offset is the start of a committed despawn record of the run, measured above.
+                var record = (CommandRecord*)stream.At(offset);
+                Entity target = record->Target;
+                offset += CommandRecord.Size + record->PayloadBytes;
+                records--;
+                if (!entities.TryGetLocation(target, out EntityRecord location))
                 {
-                    Remove(world, count);
-                    throw Playback.PendingTarget(target);
+                    skipped += entities.IsPending(target) ? throw Playback.PendingTarget(target) : 1;
+                    continue;
                 }
 
-                skipped++;
-                continue;
-            }
+                if (world.InHierarchy(location))
+                {
+                    GatherFamily(world, target, location, records);
+                    continue;
+                }
 
-            // Sound: count < records <= _capacity, one entry per despawn record at most.
-            _targets[count++] = new Target(location.Archetype, location.Chunk, location.Row);
-            entities.Free((int)target.Index);
+                // Sound: _count + records < _capacity: one entry per record to come at least is free (Reserve, GatherFamily).
+                _targets[_count++] = new Target(location.Archetype, location.Chunk, location.Row);
+                entities.Free((int)target.Index);
+            }
+        }
+        finally
+        {
+            // The targets gathered are freed already, so their rows go even when a later target fails.
+            Remove(world);
         }
 
-        Remove(world, count);
         return end;
     }
 
@@ -108,11 +131,57 @@ internal sealed unsafe class DespawnRun : IDisposable
         }
     }
 
-    /// <summary>Removes the first <paramref name="count"/> gathered rows, sorted so the last rows go first.</summary>
-    private void Remove(EcsWorld world, int count)
+    /// <summary>
+    /// Gathers a target in the hierarchy and its descendants, after taking it out of its parent's list. The steps that
+    /// can fail (the walk stack, the scratch, the parent's move) come before the target's first change.
+    /// </summary>
+    /// <param name="world">The world.</param>
+    /// <param name="target">The target, alive.</param>
+    /// <param name="location">Its record.</param>
+    /// <param name="later">The records of the run after this one, each of which needs a free entry.</param>
+    private void GatherFamily(EcsWorld world, Entity target, EntityRecord location, int later)
     {
-        // Sound: Apply wrote count <= _capacity targets at the start of the scratch, which holds _capacity of them.
-        var targets = new Span<Target>(_targets, count);
+        bool hasChildren = world.TryGetChildren(location, out Children list);
+        int family = 1 + (hasChildren ? DescendantWalk.Measure(world, list) : 0);
+        if (_count + family + later > _capacity || world.UnlinkMovesParent(location))
+        {
+            // Removing the gathered rows can move the target's row, or empty its chunk: read where it is now.
+            Remove(world);
+            Reserve(family + later);
+            location = world.Entities.GetRecord((int)target.Index);
+        }
+
+        world.UnlinkFromParent(target, location);
+        if (hasChildren)
+        {
+            DescendantWalk walk = new(world, list);
+            while (walk.MoveNext(out Entity descendant))
+            {
+                Gather(world, descendant);
+            }
+        }
+
+        Gather(world, target);
+    }
+
+    /// <summary>Gathers an alive entity's row, returning its children list to the slab, and frees its slot.</summary>
+    private void Gather(EcsWorld world, Entity entity)
+    {
+        EntityTable entities = world.Entities;
+        EntityRecord location = entities.GetRecord((int)entity.Index);
+        world.ReturnChildren(location);
+
+        // Sound: GatherFamily made room for the target's whole family and one entry per later record.
+        _targets[_count++] = new Target(location.Archetype, location.Chunk, location.Row);
+        entities.Free((int)entity.Index);
+    }
+
+    /// <summary>Removes the gathered rows, sorted so the last rows go first, and empties the scratch.</summary>
+    private void Remove(EcsWorld world)
+    {
+        // Sound: _count <= _capacity targets were written at the start of the scratch, which holds _capacity of them.
+        var targets = new Span<Target>(_targets, _count);
+        _count = 0;
         targets.Sort();
         EntityTable entities = world.Entities;
         uint tick = world.ChangeTick;

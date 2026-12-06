@@ -1,4 +1,6 @@
 using System;
+using System.Runtime.CompilerServices;
+using BrutalEngine.World.Hierarchy;
 using BrutalEngine.World.Storage;
 
 namespace BrutalEngine.World.Commands;
@@ -12,7 +14,9 @@ namespace BrutalEngine.World.Commands;
 /// resolved now, and a batch places each of its entities so, in order. Any other record skips a dead target (stale,
 /// retired, or out of the world's table) and reports it, and throws for a target that is still pending, which another
 /// buffer reserved and hasn't played back. The world's untyped entry points do the rest with the same steps as its
-/// typed members. Allocates no managed memory once the archetypes exist, except to throw.
+/// typed members. A set or remove of <see cref="Parent"/> is a buffered <c>SetParent</c> or <c>ClearParent</c>, the only
+/// way a buffer records either, and goes through the hierarchy instead: a set's parent is checked as its target is.
+/// Allocates no managed memory once the archetypes exist, except to throw.
 /// </remarks>
 internal static unsafe class Playback
 {
@@ -22,10 +26,11 @@ internal static unsafe class Playback
     /// <summary>Applies <paramref name="record"/> to <paramref name="world"/>.</summary>
     /// <param name="world">The world, checked by the caller and with its change tick advanced for this playback.</param>
     /// <param name="record">A committed record of a buffer of <paramref name="world"/>.</param>
-    /// <returns><see langword="false"/> if the record's target was dead and the record was skipped.</returns>
+    /// <returns><see langword="false"/> if the record's target, or the parent it names, was dead and the record was skipped.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The target is pending: reserved by another buffer that hasn't been played back. Or the world refused the change
-    /// (an archetype row too wide for a chunk). Nothing of this record is applied.
+    /// The target, or the parent it names, is pending: reserved by another buffer that hasn't been played back. Or a
+    /// parent change would make a cycle or too deep a hierarchy, or the world refused the change (an archetype row too
+    /// wide for a chunk). Nothing of this record is applied.
     /// </exception>
     /// <exception cref="OutOfMemoryException">The world's allocator failed. Nothing of this record is applied.</exception>
     public static bool Apply(EcsWorld world, CommandRecord* record)
@@ -58,11 +63,19 @@ internal static unsafe class Playback
             case CommandOp.Despawn:
                 world.DespawnAt(target, location);
                 break;
+            case CommandOp.Set when world.IsParentComponent(entry->Id):
+                return SetParent(world, target, location, Unsafe.ReadUnaligned<Parent>(entry + 1).Value);
             case CommandOp.Set:
                 world.SetBytes(target, location, new ComponentId(entry->Id), (byte*)(entry + 1));
                 break;
             default:
                 // CommandOp.Remove, the only other operation a buffer records.
+                if (world.IsParentComponent(entry->Id))
+                {
+                    world.ClearParentAt(target, location);
+                    break;
+                }
+
                 _ = world.RemoveById(target, location, new ComponentId(entry->Id));
                 break;
         }
@@ -75,6 +88,19 @@ internal static unsafe class Playback
     /// <returns>The exception, naming the target, for the caller to throw.</returns>
     public static InvalidOperationException PendingTarget(Entity target) =>
         new($"{target} is pending: another command buffer reserved it and hasn't been played back. Play that buffer back first; this buffer's remaining commands were discarded.");
+
+    /// <summary>Applies a buffered <c>SetParent</c> of an alive child; returns <see langword="false"/> for a dead parent.</summary>
+    private static bool SetParent(EcsWorld world, Entity child, EntityRecord childRecord, Entity parent)
+    {
+        EntityTable entities = world.Entities;
+        if (!entities.TryGetLocation(parent, out EntityRecord parentRecord))
+        {
+            return entities.IsPending(parent) ? throw PendingTarget(parent) : false;
+        }
+
+        world.SetParentAt(child, childRecord, parent, parentRecord, "CommandBuffer.Playback");
+        return true;
+    }
 
     /// <summary>Places a spawn record's reserved entity with the record's components.</summary>
     private static void Spawn(EcsWorld world, Entity entity, int componentCount, byte* payload)

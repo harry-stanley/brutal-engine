@@ -16,6 +16,7 @@ BrutalEngine.World.ChunkView.Write<T>() -> System.Span<T>
 BrutalEngine.World.Commands.CommandBuffer
 BrutalEngine.World.Commands.CommandBuffer.ByteCount.get -> int
 BrutalEngine.World.Commands.CommandBuffer.Clear() -> void
+BrutalEngine.World.Commands.CommandBuffer.ClearParent(BrutalEngine.World.Entity child) -> void
 BrutalEngine.World.Commands.CommandBuffer.CommandBuffer(BrutalEngine.World.EcsWorld! world, int initialCapacityBytes = 4096) -> void
 BrutalEngine.World.Commands.CommandBuffer.CommandCount.get -> int
 BrutalEngine.World.Commands.CommandBuffer.Despawn(BrutalEngine.World.Entity entity) -> void
@@ -24,6 +25,7 @@ BrutalEngine.World.Commands.CommandBuffer.LastPlaybackSkippedCount.get -> int
 BrutalEngine.World.Commands.CommandBuffer.Playback() -> void
 BrutalEngine.World.Commands.CommandBuffer.Remove<T>(BrutalEngine.World.Entity entity) -> void
 BrutalEngine.World.Commands.CommandBuffer.Set<T>(BrutalEngine.World.Entity entity, in T value) -> void
+BrutalEngine.World.Commands.CommandBuffer.SetParent(BrutalEngine.World.Entity child, BrutalEngine.World.Entity parent) -> void
 BrutalEngine.World.Commands.CommandBuffer.Spawn() -> BrutalEngine.World.Entity
 BrutalEngine.World.Commands.CommandBuffer.Spawn<T1, T2, T3, T4>(in T1 c1, in T2 c2, in T3 c3, in T4 c4) -> BrutalEngine.World.Entity
 BrutalEngine.World.Commands.CommandBuffer.Spawn<T1, T2, T3>(in T1 c1, in T2 c2, in T3 c3) -> BrutalEngine.World.Entity
