@@ -225,6 +225,37 @@ public sealed class VisibilityTests
     }
 
     [Fact]
+    public void Hiding_StopsOverlayTextInputAndRestoresCursor()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        var buffer = new ImInputString(32);
+        fixture.Frame(overlay);
+        Widgets.ActivateTextField(fixture, overlay, buffer);
+        Widgets.TextField(overlay, buffer);
+        fixture.Platform.Enqueue(TestEvents.Motion(fixture.FakeWindow.Id, Widgets.Inside, Widgets.Inside));
+        fixture.Frame(overlay);
+        Assert.Equal(new OverlayCapture(true, true, true), overlay.Capture);
+        Cursors.CursorTests.Apply(overlay, ImGuiMouseCursor.TextInput);
+        Assert.Equal([true], fixture.FakeWindow.TextInputCalls);
+        Assert.Equal([SystemCursor.Text], fixture.Platform.CursorCalls);
+
+        overlay.SetVisible(false);
+        fixture.Frame(overlay);
+
+        // Restored in the frame that hides, not a frame later.
+        Assert.Equal([SystemCursor.Text, SystemCursor.Default], fixture.Platform.CursorCalls);
+        Assert.Equal([true], fixture.Platform.CursorVisibleCalls);
+        fixture.Frame(overlay);
+
+        // Each once, however many hidden frames follow.
+        Assert.Equal([true, false], fixture.FakeWindow.TextInputCalls);
+        Assert.False(fixture.FakeWindow.IsTextInputActive);
+        Assert.Equal([SystemCursor.Text, SystemCursor.Default], fixture.Platform.CursorCalls);
+        Assert.Equal([true], fixture.Platform.CursorVisibleCalls);
+    }
+
+    [Fact]
     public void Showing_DropsEventsQueuedBeforeHiding()
     {
         using var fixture = new OverlayFixture();

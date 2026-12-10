@@ -19,6 +19,7 @@ public sealed partial class Overlay
 
     // The focus the overlay last told ImGui: a new context assumes the app is focused.
     private bool _focus = true;
+    private readonly CursorControl _cursor;
 
     /// <summary>Gets which of the last <see cref="BeginFrame(in OverlayInput)"/> batch's input ImGui wants for itself.</summary>
     /// <value>
@@ -96,7 +97,8 @@ public sealed partial class Overlay
     /// <see cref="IWindow.StartTextInput"/> and remembers that it did; when it is clear, the overlay calls
     /// <see cref="IWindow.StopTextInput"/> only if it started text input, so text input the game started is never stopped.
     /// A failed start or stop is retried at the next <see cref="BeginFrame(in OverlayInput)"/>; the first failure of each
-    /// logs one <see cref="LogLevel.Warning"/>.
+    /// logs one <see cref="LogLevel.Warning"/>. A frame that ends hidden also stops text input the overlay started, and
+    /// restores the cursor if the overlay changed it (see <see cref="UpdateCursor"/>).
     /// </para>
     /// </remarks>
     public void BeginFrame(in OverlayInput input)
@@ -111,6 +113,37 @@ public sealed partial class Overlay
 
         _capture = FeedAndStartFrame(input, window, pixels, density, scale, focused);
         _textInput.Update(_capture.TextInput);
+        if (!_visible)
+        {
+            _cursor.Restore();
+        }
+    }
+
+    /// <summary>
+    /// The cursor step that <c>Layout</c> will run after <c>Render</c> (#407): applies ImGui's mouse cursor to the
+    /// platform while <see cref="Capture"/> has <see cref="OverlayCapture.Mouse"/>, and only when it changed; otherwise
+    /// restores the cursor.
+    /// </summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
+    /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
+    /// <remarks>
+    /// Reads <c>ImGui.GetMouseCursor()</c> under the process-wide lock, then calls the platform outside it.
+    /// <see cref="ImGuiMouseCursor.None"/> hides the cursor; any other shows it again if it was hidden and sets the
+    /// <see cref="SystemCursor"/> it maps to one to one. Once the overlay stops capturing the mouse, hides or is disposed
+    /// after changing the cursor, it sets <see cref="SystemCursor.Default"/> and shows the cursor, once. The first failed
+    /// cursor call logs one <see cref="LogLevel.Warning"/>. Not honoured in M1: ImGui's
+    /// <c>ImGuiConfigFlags.NoMouseCursorChange</c> (the step changes the cursor regardless) and <c>io.MouseDrawCursor</c>
+    /// (ImGui's software cursor; the OS cursor isn't hidden for it).
+    /// </remarks>
+    internal void UpdateCursor()
+    {
+        ImGuiMouseCursor cursor;
+        using (ImGuiScope scope = EnterScope())
+        {
+            cursor = ImGui.GetMouseCursor();
+        }
+
+        _cursor.Update(cursor, _capture.Mouse);
     }
 
     /// <summary>
