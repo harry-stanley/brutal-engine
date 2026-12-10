@@ -4,6 +4,8 @@ using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
+using BrutalEngine.Runtime.Internal.CommandLine;
+using BrutalEngine.Runtime.Internal.Config;
 using BrutalEngine.Runtime.Internal.Logging;
 using BrutalEngine.World;
 
@@ -126,8 +128,41 @@ internal sealed partial class HostRun
         _files.Mount("user", new DirectoryFileSystem(new DirectoryFileSystemOptions { RootDirectory = userData.Value }));
         _userDataDirectory = userData.Value;
         AttachLogFile(userData.Value);
+        ApplyConfigFile();
         return Result.Success;
     }
+
+    // The player's user://engine.json, when it exists, applied between the code's options and the command line, so the
+    // later steps and the context see the result; its log.level replaces the logger's minimum unless --log-level set it.
+    // Nothing in the file stops the run: what can't be used is a warning and ignored (EngineConfigFile).
+    private void ApplyConfigFile()
+    {
+        var path = VfsPath.Parse(EngineConfigFile.Path);
+        Result<VfsEntryKind> kind = _files.GetEntryKind(path);
+        if (kind.IsSuccess && kind.Value == VfsEntryKind.None)
+        {
+            return;
+        }
+
+        Result<byte[]> read = _files.ReadAllBytes(path);
+        if (read.TryGetError(out EngineError error))
+        {
+            _log.Warning($"The config file '{EngineConfigFile.Path}' can't be read, so it is ignored: {error}");
+            return;
+        }
+
+        var file = EngineConfigFile.Read(read.Value, _log);
+        _options = WithCommandLine(file.ApplyTo(_options));
+        if (file.LogLevel is { } level && _logLevel is null)
+        {
+            _logger!.SetMinimumLevel(level);
+        }
+    }
+
+    // The command line applied again, over options the file changed, so it wins for what it sets. It parsed at Configure,
+    // and parsing reads only the command line, so it parses again; the fallback is never taken.
+    private static EngineOptions WithCommandLine(EngineOptions options) =>
+        EngineCommandLine.TryParse(options, out EngineCommandLine? commandLine, out _) ? commandLine.Options : options;
 
     private void DegradeUserData(EngineError error)
     {

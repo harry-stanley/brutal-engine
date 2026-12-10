@@ -36,7 +36,10 @@ internal sealed partial class HostRun
     private const string LogCategoryName = "Runtime";
 
     private readonly IGame _game;
-    private readonly EngineOptions _options;
+
+    // The run's options: from code with the command line applied, then, once the UserData step read the player's config
+    // file, with the file's settings applied between the two (code < file < command line).
+    private EngineOptions _options;
     private readonly Func<PlatformOptions, string?, Result<IPlatform>> _createPlatform;
     private readonly Func<VulkanBackendOptions, Result<(IGraphicsBackend Backend, string? LoaderPath)>> _createVulkanBackend;
     private readonly FatalErrorReporter _fatalErrors;
