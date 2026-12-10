@@ -295,6 +295,7 @@ public sealed partial class GraphicsDevice
         WriteBufferApi => WriteBufferApi + LostSuffix,
         WriteTextureApi => WriteTextureApi + LostSuffix,
         AllocateTransientApi => AllocateTransientApi + LostSuffix,
+        CreateTransientTextureApi => CreateTransientTextureApi + LostSuffix,
         _ => api + LostSuffix, // a call not listed above makes its message
     };
 

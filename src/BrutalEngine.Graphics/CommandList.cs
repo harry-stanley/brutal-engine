@@ -73,6 +73,56 @@ public readonly struct CommandList
     public Result AllocateTransient(long byteCount, TransientUsage usage, out TransientAllocation allocation) =>
         DeviceFor(nameof(AllocateTransient)).AllocateTransient(this, byteCount, usage, out allocation);
 
+    /// <summary>
+    /// Returns a texture for this frame only, from the device's pool of transient render targets, creating it the first
+    /// time the pool has no free texture of this description.
+    /// </summary>
+    /// <param name="description">The texture's description, checked as for <see cref="GraphicsDevice.CreateTexture"/>; the pool's key, every field included.</param>
+    /// <returns>
+    /// The texture, whose handle and default view (<see cref="GraphicsDevice.GetDefaultView"/>) are valid until
+    /// <see cref="GraphicsDevice.SubmitFrame"/>. A warm pool can't fail. A texture the pool has to create fails as
+    /// <see cref="GraphicsDevice.CreateTexture"/> does, with its messages (<see cref="ErrorKind.Unsupported"/>,
+    /// <see cref="ErrorKind.OutOfMemory"/>, or <see cref="ErrorKind.Unavailable"/> for a loss it detects); then nothing is
+    /// pooled. On a lost device it fails with <see cref="ErrorKind.Unavailable"/>, warm or not, without a backend call.
+    /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// The list isn't its device's open frame: <c>default</c>, or a copy from a submitted frame. Or every texture or
+    /// texture view handle slot is live or retired (that kind's handle allocator is exhausted); a texture the call
+    /// created stays pooled.
+    /// </exception>
+    /// <exception cref="ArgumentException">The description breaks a structural rule (docs/design/graphics.md section 5).</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A value in the description is outside its range or enum, or a side or the layers exceed the device's limits.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The device's tables couldn't grow; a texture the call created stays pooled.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <remarks>
+    /// <para>
+    /// The pool keeps every texture it created until <see cref="GraphicsDevice.Dispose"/> destroys them; a recovery
+    /// discards them with the old backend device. Each frame hands each pooled texture out at most once, so asking twice
+    /// for one description in a frame gives two textures, and a later frame gets them back without a backend call.
+    /// Pooled textures aren't counted in <see cref="GraphicsStatistics.LiveObjects"/> or reported as leaks; the device owns
+    /// them, so <c>Destroy</c> and <c>CreateTextureView</c> refuse a transient texture with
+    /// <see cref="InvalidOperationException"/>.
+    /// </para>
+    /// <para>
+    /// A transient texture's content is undefined at its first use in a frame, whatever an earlier frame left in it: the
+    /// frame graph starts it <see cref="Backend.ResourceState.Undefined"/>, and a render pass attachment that loads
+    /// (<see cref="LoadOp.Load"/>) any subresource of it that nothing earlier in the frame used makes
+    /// <see cref="GraphicsDevice.SubmitFrame"/> throw <see cref="InvalidOperationException"/> before any effect; the frame
+    /// stays open. Use <see cref="LoadOp.Clear"/> or <see cref="LoadOp.DontCare"/> there. On a lost device nothing is
+    /// planned, so nothing is refused.
+    /// </para>
+    /// <para>
+    /// The guards come first, then the description, then the lost-device refusal. Owner thread. Allocates no managed
+    /// memory once the pool holds a free texture of the description and the device's tables have grown to the most
+    /// transient textures a frame had, except the exceptions; creating a texture allocates.
+    /// </para>
+    /// </remarks>
+    public Result<TextureHandle> CreateTransientTexture(in TextureDescription description) =>
+        DeviceFor(nameof(CreateTransientTexture)).CreateTransientTexture(this, description);
+
     /// <summary>Records a copy of a byte range from one buffer to another, or within one.</summary>
     /// <param name="copy">The buffers, the offsets and the size; checked by the copy rules of docs/design/graphics.md section 6.</param>
     /// <exception cref="InvalidOperationException">

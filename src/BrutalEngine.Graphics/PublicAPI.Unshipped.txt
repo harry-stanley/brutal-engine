@@ -615,6 +615,7 @@ BrutalEngine.Graphics.CommandList.CopyBufferToBuffer(in BrutalEngine.Graphics.Bu
 BrutalEngine.Graphics.CommandList.CopyBufferToTexture(in BrutalEngine.Graphics.TextureBufferCopy copy) -> void
 BrutalEngine.Graphics.CommandList.CopyTextureToBuffer(in BrutalEngine.Graphics.TextureBufferCopy copy) -> void
 BrutalEngine.Graphics.CommandList.CopyTextureToTexture(in BrutalEngine.Graphics.TextureCopy copy) -> void
+BrutalEngine.Graphics.CommandList.CreateTransientTexture(in BrutalEngine.Graphics.TextureDescription description) -> BrutalEngine.Core.Result<BrutalEngine.Graphics.TextureHandle>
 BrutalEngine.Graphics.CommandList.PopDebugGroup() -> void
 BrutalEngine.Graphics.CommandList.PushDebugGroup(BrutalEngine.Graphics.DebugLabel label) -> void
 BrutalEngine.Graphics.CompareFunction
