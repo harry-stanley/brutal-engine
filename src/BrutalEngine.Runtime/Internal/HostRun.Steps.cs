@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
+using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
 using BrutalEngine.Runtime.Internal.CommandLine;
@@ -15,6 +17,11 @@ namespace BrutalEngine.Runtime.Internal;
 // line) ran in GameHost; the graphics steps (HostRun.Graphics.cs) are skipped under HeadlessMode.NoSurface.
 internal sealed partial class HostRun
 {
+    // Whether the run's adapter selection, and its validation (on), came from the player's config file: those degrade the
+    // GraphicsDevice step when they can't be had, instead of failing it.
+    private bool _fileAdapter;
+    private bool _fileValidation;
+
     // Runs the start-up steps in order until one fails. GraphicsBackend is skipped when HostBackends.Graphics gives the
     // backend; the three graphics steps are skipped without a surface.
     private HostFailure? Start()
@@ -152,11 +159,78 @@ internal sealed partial class HostRun
         }
 
         var file = EngineConfigFile.Read(read.Value, _log);
-        _options = WithCommandLine(file.ApplyTo(_options));
+        EngineOptions withFile = file.ApplyTo(_options);
+        _options = WithCommandLine(withFile);
         if (file.LogLevel is { } level && _logLevel is null)
         {
             _logger!.SetMinimumLevel(level);
         }
+
+        // A file value stays the run's unless the command line sets it: applied over two different adapters the command
+        // line gives one result only when it sets the adapter, and it can only turn validation on.
+        _fileAdapter = file.Adapter is not null
+            && CommandLineAdapter(withFile, AdapterSelection.Auto) != CommandLineAdapter(withFile, AdapterSelection.ByIndex(0));
+        _fileValidation = file.Validation == true
+            && WithCommandLine(withFile with { Graphics = withFile.Graphics with { Validation = false } }).Graphics.Validation == false;
+    }
+
+    private static AdapterSelection CommandLineAdapter(EngineOptions options, AdapterSelection probe) =>
+        WithCommandLine(options with { Graphics = options.Graphics with { Adapter = probe } }).Graphics.Adapter;
+
+    // GraphicsDevice: the device, with the two file settings that can still fail here degrading the step instead of
+    // failing it. A file adapter that matches no suitable adapter (asked before Create) becomes Auto; file validation
+    // whose Create fails with Unavailable is retried once without it. Each logs a Warning and is a degradation. The same
+    // values from code or the command line fail the step, and so does a failed enumeration.
+    private Result<GraphicsDevice> CreateGraphicsDevice(GraphicsDeviceOptions options)
+    {
+        if (_fileAdapter)
+        {
+            Result<IReadOnlyList<GraphicsAdapterInfo>> adapters = GraphicsDevice.EnumerateAdapters(_backend!, options);
+            if (!adapters.TryGetValue(out IReadOnlyList<GraphicsAdapterInfo>? list))
+            {
+                return adapters.Error;
+            }
+
+            if (!HasSuitableMatch(list, options.Adapter))
+            {
+                EngineError unmatched = new(ErrorKind.Unsupported, $"The adapter '{options.Adapter}' from '{EngineConfigFile.Path}' matches no suitable adapter.");
+                _log.Warning($"{unmatched.Message} The run uses the automatic choice instead.");
+                Degrade(new HostFailure(HostStep.GraphicsDevice, unmatched));
+                options = options with { Adapter = AdapterSelection.Auto };
+            }
+        }
+
+        Result<GraphicsDevice> created = GraphicsDevice.Create(_backend!, options);
+        if (!_fileValidation || !created.TryGetError(out EngineError error) || error.Kind != ErrorKind.Unavailable)
+        {
+            return created;
+        }
+
+        _log.Warning($"Graphics validation from '{EngineConfigFile.Path}' is unavailable, so the device is created without it: {error}");
+        Degrade(new HostFailure(HostStep.GraphicsDevice, error));
+        return GraphicsDevice.Create(_backend!, options with { Validation = false });
+    }
+
+    // Whether a suitable adapter matches the selection by GraphicsDevice.Create's rule: the index, a name containing the
+    // text (ordinal, ignoring case), or the type; Auto matches any. The selection's parts are internal to Graphics, so the
+    // index and the type compare by equality and the name text comes from the documented text form.
+    private static bool HasSuitableMatch(IReadOnlyList<GraphicsAdapterInfo> adapters, AdapterSelection selection)
+    {
+        const string NamePrefix = "name:";
+        string text = selection.ToString();
+        foreach (GraphicsAdapterInfo adapter in adapters)
+        {
+            if (adapter.RejectionReasons.Count == 0
+                && (selection == AdapterSelection.Auto || selection == AdapterSelection.ByIndex(adapter.Index)
+                    || selection == AdapterSelection.ByType(adapter.Type)
+                    || (text.StartsWith(NamePrefix, StringComparison.Ordinal)
+                        && adapter.Name.Contains(text.AsSpan(NamePrefix.Length), StringComparison.OrdinalIgnoreCase))))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // The command line applied again, over options the file changed, so it wins for what it sets. It parsed at Configure,
