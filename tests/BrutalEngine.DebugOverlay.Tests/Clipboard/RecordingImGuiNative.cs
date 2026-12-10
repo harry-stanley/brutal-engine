@@ -1,3 +1,4 @@
+using System;
 using Brutal.ImGuiApi;
 using BrutalEngine.DebugOverlay.Internal;
 
@@ -18,6 +19,9 @@ internal sealed class RecordingImGuiNative : IImGuiNative
     /// </summary>
     public (nint Get, nint Set, nint UserData)? AtDestroy { get; private set; }
 
+    /// <summary>When set, <see cref="DestroyContext"/> throws it after destroying the context.</summary>
+    public Exception? FailDestroy { get; set; }
+
     public nint GetCurrentContext() => _real.GetCurrentContext();
 
     public void SetCurrentContext(nint context) => _real.SetCurrentContext(context);
@@ -35,5 +39,9 @@ internal sealed class RecordingImGuiNative : IImGuiNative
         }
 
         _real.DestroyContext(context);
+        if (FailDestroy is { } failure)
+        {
+            throw failure;
+        }
     }
 }

@@ -166,7 +166,9 @@ public sealed partial class Overlay : IDisposable
     /// handle the callbacks found the overlay by. Then calls <see cref="IWindow.StopTextInput"/> only if the overlay
     /// started the window's text input; a failure is logged at <see cref="LogLevel.Warning"/> (unless an earlier failed
     /// stop was), not thrown. Doesn't dispose anything in the options. The window must outlive the overlay: otherwise its
-    /// <see cref="ObjectDisposedException"/> from that call propagates, after the context is destroyed.
+    /// <see cref="ObjectDisposedException"/> from that call propagates, after the context is destroyed. Should destroying
+    /// the context throw, the buffer and the handle are still freed and the text input still released before the exception
+    /// propagates; the overlay counts as disposed either way, so a second call does nothing.
     /// </remarks>
     public void Dispose()
     {
@@ -178,9 +180,16 @@ public sealed partial class Overlay : IDisposable
 
         nint context = _context;
         _context = 0;
-        DestroyContext(_native, context);
-        ReleaseClipboard();
-        _textInput.Release();
+        try
+        {
+            DestroyContext(_native, context);
+        }
+        finally
+        {
+            // Also after a throw: the overlay already counts as disposed, so no later call would free these.
+            ReleaseClipboard();
+            _textInput.Release();
+        }
     }
 
     /// <summary>Starts one serialised use of the overlay's context; dispose the result to end it.</summary>

@@ -103,6 +103,45 @@ public sealed class ClipboardTests
         Assert.False(Collected(overlay).IsAlive);
     }
 
+    [Fact]
+    public void Dispose_ThrowingDestroyContext_StillFreesBufferAndHandle()
+    {
+        using var fixture = new OverlayFixture();
+        var native = new RecordingImGuiNative { FailDestroy = new InvalidOperationException("injected") };
+
+        WeakReference overlay = CreatePasteAndDisposeThrowing(fixture, native);
+
+        // The exception surfaced, yet the buffer is freed and the handle too (only it could keep the overlay alive).
+        Assert.Equal(0, fixture.Allocator.LiveAllocationCount);
+        Assert.False(Collected(overlay).IsAlive);
+    }
+
+    [Fact]
+    public void Paste_EmptyPlatformText_ReturnsEmptyWithoutWarning()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        Assert.True(fixture.Platform.SetClipboardText("earlier").IsSuccess);
+        Assert.Equal("earlier", Paste(overlay));
+
+        Assert.True(fixture.Platform.SetClipboardText(string.Empty).IsSuccess);
+
+        Assert.Equal(string.Empty, Paste(overlay));
+        Assert.Empty(fixture.Warnings());
+    }
+
+    [Fact]
+    public void Paste_LoneSurrogate_ReachesImGuiAsReplacementCharacter()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+
+        Assert.True(fixture.Platform.SetClipboardText("a\uD800b").IsSuccess);
+
+        Assert.Equal("a\uFFFDb", Paste(overlay));
+        Assert.Empty(fixture.Warnings());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -145,6 +184,21 @@ public sealed class ClipboardTests
         Assert.True(fixture.Platform.SetClipboardText(new string('x', 1000)).IsSuccess);
         Assert.Equal(1000, Paste(overlay).Length);
         Assert.Equal(1, fixture.Allocator.LiveAllocationCount);
+        overlay.Dispose();
+        return new WeakReference(overlay);
+    }
+
+    /// <summary>Like <see cref="CreatePasteAndDispose"/>, with a <c>DestroyContext</c> that throws.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference CreatePasteAndDisposeThrowing(OverlayFixture fixture, RecordingImGuiNative native)
+    {
+        Overlay overlay = Overlay.Create(fixture.Options(), native, fixture.Allocator).Value;
+        Assert.True(fixture.Platform.SetClipboardText("text").IsSuccess);
+        Assert.Equal("text", Paste(overlay));
+        Assert.Equal(1, fixture.Allocator.LiveAllocationCount);
+
+        InvalidOperationException e = Assert.Throws<InvalidOperationException>(overlay.Dispose);
+        Assert.Equal("injected", e.Message);
         overlay.Dispose();
         return new WeakReference(overlay);
     }
