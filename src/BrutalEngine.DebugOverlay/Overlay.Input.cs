@@ -120,8 +120,9 @@ public sealed partial class Overlay
     }
 
     /// <summary>
-    /// The cursor step <c>Layout</c> runs after <c>Render</c>: applies ImGui's mouse cursor to the platform while
-    /// <see cref="Capture"/> has <see cref="OverlayCapture.Mouse"/>, and only when it changed; otherwise restores the cursor.
+    /// The cursor step that <c>Layout</c> will run after <c>Render</c> (#407): applies ImGui's mouse cursor to the
+    /// platform while <see cref="Capture"/> has <see cref="OverlayCapture.Mouse"/>, and only when it changed; otherwise
+    /// restores the cursor.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
     /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
@@ -130,7 +131,9 @@ public sealed partial class Overlay
     /// <see cref="ImGuiMouseCursor.None"/> hides the cursor; any other shows it again if it was hidden and sets the
     /// <see cref="SystemCursor"/> it maps to one to one. Once the overlay stops capturing the mouse, hides or is disposed
     /// after changing the cursor, it sets <see cref="SystemCursor.Default"/> and shows the cursor, once. The first failed
-    /// cursor call logs one <see cref="LogLevel.Warning"/>.
+    /// cursor call logs one <see cref="LogLevel.Warning"/>. Not honoured in M1: ImGui's
+    /// <c>ImGuiConfigFlags.NoMouseCursorChange</c> (the step changes the cursor regardless) and <c>io.MouseDrawCursor</c>
+    /// (ImGui's software cursor; the OS cursor isn't hidden for it).
     /// </remarks>
     internal void UpdateCursor()
     {
