@@ -13,14 +13,15 @@ using BrutalEngine.Graphics.Vulkan.Pipelines;
 using BrutalEngine.Graphics.Vulkan.Recording;
 using BrutalEngine.Graphics.Vulkan.Resources;
 using BrutalEngine.Graphics.Vulkan.Swapchains;
+using BrutalEngine.Graphics.Vulkan.Timing;
 using BrutalEngine.Graphics.Vulkan.Validation;
 
 namespace BrutalEngine.Graphics.Vulkan;
 
 /// <summary>
 /// The Vulkan backend's device (docs/design/graphics-vulkan.md section 17, G9e): the contract's members over the
-/// components built for it (the object factories, the pipeline cache, the descriptor pools, the frame slots, the frame
-/// recorder, the swapchains and the validation canary), each a thin delegation, and the window surfaces.
+/// components built for it (the object factories, the pipeline cache, the descriptor pools, the frame slots, the timestamp
+/// query pools, the frame recorder, the swapchains and the validation canary), each a thin delegation, and the window surfaces.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -70,6 +71,7 @@ internal sealed partial class VulkanDevice : IBackendDevice
     private readonly PersistentPools _persistentPools;
     private readonly FramePools _framePools;
     private readonly FrameSlots _slots;
+    private readonly QueryPools? _queries;
     private readonly BindGroupWriter _writer;
     private readonly FrameRecorder _recorder;
     private readonly nint _timeout;
@@ -85,10 +87,10 @@ internal sealed partial class VulkanDevice : IBackendDevice
     private int _openSlot;
     private bool _disposed;
 
-    private VulkanDevice(in Parts parts, BackendDeviceRequest request, BackendObjectTable objects, VmaHandle vma, PipelineCache cache, FramePools framePools, FrameSlots slots)
+    private VulkanDevice(in Parts parts, BackendDeviceRequest request, BackendObjectTable objects, VmaHandle vma, PipelineCache cache, FramePools framePools, FrameSlots slots, QueryPools? queries)
     {
         (_instance, _ownsInstance, _core, _gate, Adapter) = (parts.Instance, parts.OwnsInstance, parts.Core, parts.Gate, parts.Adapter);
-        (_objects, _vma, _cache, _log, _framePools, _slots) = (objects, vma, cache, parts.Log, framePools, slots);
+        (_objects, _vma, _cache, _log, _framePools, _slots, _queries) = (objects, vma, cache, parts.Log, framePools, slots, queries);
         _timeout = ToNanoseconds(request.GpuTimeout);
         _persistentPools = new PersistentPools(_core, _gate);
         _writer = new BindGroupWriter(_core);
@@ -132,19 +134,25 @@ internal sealed partial class VulkanDevice : IBackendDevice
     /// <summary>Gets the frame slots' descriptor pools; exists for tests, which observe which chain a frame group comes from.</summary>
     internal FramePools FramePools => _framePools;
 
+    /// <summary>Gets the slots' timestamp query pools, <see langword="null"/> without <c>TimestampQueries</c>; exists for tests.</summary>
+    internal QueryPools? Queries => _queries;
+
     /// <summary>Gets the persistent descriptor pools; exists for tests, which check that frame groups never come from them.</summary>
     internal PersistentPools PersistentPools => _persistentPools;
 
     /// <summary>Gets the tables a frame's ids resolve in: the device's own, not copies.</summary>
     internal RecorderContext Context => new(_objects, _textures.Table, _views.Table, _buffers.Table, _graphicsPipelines.Table, _computePipelines.Table, _bindGroups);
 
-    /// <summary>Creates a device over a core made on a chosen adapter: its allocator, pipeline cache, factories and frame slots.</summary>
+    /// <summary>
+    /// Creates a device over a core made on a chosen adapter: its allocator, pipeline cache, factories, frame slots and,
+    /// when the core enabled <c>TimestampQueries</c>, each slot's timestamp query pool (section 11).
+    /// </summary>
     /// <param name="parts">The instance, the core, its gate, the adapter's report and the log category.</param>
     /// <param name="request">The front end's request the core was made for; its frames in flight and timeout are used.</param>
     /// <param name="objects">The front end's handle table that descriptions' handles resolve in; it outlives the device.</param>
     /// <returns>
     /// The device, which then owns the core (and the instance when <see cref="Parts.OwnsInstance"/> is set); or the
-    /// first failure (the allocator's, the pipeline cache's or the frame slots', through the gate), after which everything
+    /// first failure (the allocator's, the pipeline cache's, the frame slots' or the query pools', through the gate), after which everything
     /// this call made is destroyed and the core and instance stay the caller's.
     /// </returns>
     /// <exception cref="ArgumentNullException">A reference in <paramref name="parts"/>, <paramref name="request"/> or <paramref name="objects"/> is <see langword="null"/>.</exception>
@@ -181,7 +189,21 @@ internal sealed partial class VulkanDevice : IBackendDevice
             return slots.Error;
         }
 
-        return new VulkanDevice(parts, request, objects, allocator, cache.Value, framePools, slots.Value);
+        QueryPools? queries = null;
+        if (parts.Core.Features.Has(GraphicsFeatures.TimestampQueries))
+        {
+            Result<QueryPools> pools = QueryPools.Create(parts.Core, parts.Gate, request.FramesInFlight);
+            if (!pools.TryGetValue(out queries))
+            {
+                slots.Value.Dispose();
+                framePools.Dispose();
+                cache.Value.Dispose();
+                allocator.Destroy();
+                return pools.Error;
+            }
+        }
+
+        return new VulkanDevice(parts, request, objects, allocator, cache.Value, framePools, slots.Value, queries);
     }
 
     /// <summary>

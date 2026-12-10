@@ -85,7 +85,9 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
                 expected.AddRange(kind == "descriptor pools" ? [kind] : objects.Where(o => _kindNames[o.Kind] == kind).Select(_ => kind));
             }
 
-            expected.AddRange(["swapchain", "swapchain", "surface", "surface", "canary", "frame slots", "frame pools", "pipeline cache", "allocator", "device"]);
+            expected.AddRange(["swapchain", "swapchain", "surface", "surface", "canary", "frame slots"]);
+            expected.AddRange(d.Device.Queries is null ? [] : ["query pools"]);
+            expected.AddRange(["frame pools", "pipeline cache", "allocator", "device"]);
             Assert.Equal(expected, trace);
             string[] leaks = [.. d.Log.Entries.Skip(logged).Where(e => e.Message.StartsWith("Backend leak: ", StringComparison.Ordinal)).Select(e => e.Message)];
             Assert.Equal(expected.Count(e => _kindNames.ContainsValue(e)), leaks.Length);
