@@ -26,6 +26,15 @@
   </ItemGroup>
 
   <!--
+    The splash shaders' SPIR-V, cooked from Shaders/splash.slang by brutal-cook (docs/design/cook.md, ADR-0012) and
+    committed; CI's cook job re-cooks Shaders/shaders.cook.json and fails on any byte difference. SplashShaders loads
+    each module by its LogicalName.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders/*.spv" LogicalName="BrutalEngine.Runtime.Shaders.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!--
     The development-build switch's props file (docs/design/runtime.md section 9). Under buildTransitive/, NuGet imports
     it into every consumer, also through another package; RuntimePropsTests reads it back from a packed package.
   -->
