@@ -208,7 +208,7 @@ public sealed class SplashRendererTests
 
         ArgumentException thrown = Assert.ThrowsAny<ArgumentException>(() => renderer.Record(commands, view, new PixelSize(width, height), format));
 
-        Assert.Equal(nullView ? "target" : width == 84 && height == 200 ? "format" : "target", thrown.ParamName);
+        Assert.Equal(nullView ? "target" : width == 84 && height == 200 ? "format" : "size", thrown.ParamName);
         Assert.Equal(FrameStatus.Ready, rig.Device.SubmitFrame(commands));
         Assert.Equal(0, Read(rig.Fake.Plans.Single()).Passes);
         Assert.DoesNotContain(rig.Fake.Calls.Skip(before), call => call.Operation == FakeBackendOperation.CreateGraphicsPipeline);

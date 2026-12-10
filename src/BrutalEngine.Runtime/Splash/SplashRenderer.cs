@@ -131,6 +131,7 @@ internal sealed class SplashRenderer : IGpuResourceOwner, IDisposable
     public Result Record(CommandList commands, TextureViewHandle target, PixelSize size, TextureFormat format)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentOutOfRangeException.ThrowIfLessThan(Math.Min(size.Width, size.Height), 1, nameof(size));
         int slot = Slot(format);
         if (target.IsNull)
         {
