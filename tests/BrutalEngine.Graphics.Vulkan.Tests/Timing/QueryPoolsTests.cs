@@ -309,8 +309,9 @@ public sealed class QueryPoolsTests(TimingFixture fixture) : IClassFixture<Timin
         Assert.Empty(native.Destroyed);
     }
 
-    // AC3: a plan using 300 queries grows each slot's pool once, to 512; later frames create nothing and allocate no
-    // managed memory, their reads included.
+    // AC3: after warm-up frames of 20 queries, a plan using 300 queries grows each slot's pool once, to 512; the measured
+    // window holds both growth frames and 58 later frames, which create nothing, and allocates no managed memory, the
+    // reads included.
     [Fact]
     [Trait("Category", "Gpu")]
     public void Grow_Once_ThenNoAllocation()
@@ -318,16 +319,15 @@ public sealed class QueryPoolsTests(TimingFixture fixture) : IClassFixture<Timin
         fixture.OnEveryTimestampDevice(d =>
         {
             QueryPools pools = d.Device.Queries!;
+            using PlanBuilder small = Passes(10);
             using PlanBuilder plan = Passes(PassesFor300Queries);
             ulong[] ticks = new ulong[2 * PassesFor300Queries];
-            Assert.Equal((256, 256, 2), (pools.Capacity(0), pools.Capacity(1), pools.PoolsCreated));
-
             for (int frame = 0; frame < 6; frame++)
             {
-                Assert.True(RunFrame(d, plan, frame, ticks), $"{d.Name}: frame {frame}");
+                Assert.True(RunFrame(d, small, frame, ticks.AsSpan(0, 20)), $"{d.Name}: frame {frame}");
             }
 
-            Assert.Equal((512, 512, 4), (pools.Capacity(0), pools.Capacity(1), pools.PoolsCreated));
+            Assert.Equal((256, 256, 2), (pools.Capacity(0), pools.Capacity(1), pools.PoolsCreated));
             long before = GC.GetAllocatedBytesForCurrentThread();
             int read = 0;
             for (int frame = 6; frame < 66; frame++)
@@ -338,7 +338,7 @@ public sealed class QueryPoolsTests(TimingFixture fixture) : IClassFixture<Timin
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(60, read);
             Assert.Equal((512, 512, 4), (pools.Capacity(0), pools.Capacity(1), pools.PoolsCreated));
-            Assert.True(allocated == 0, $"{d.Name}: {allocated} bytes over 60 frames of 300 queries");
+            Assert.True(allocated == 0, $"{d.Name}: {allocated} bytes over 60 frames of 300 queries, the two growth frames included");
         });
     }
 
@@ -370,7 +370,7 @@ public sealed class QueryPoolsTests(TimingFixture fixture) : IClassFixture<Timin
     }
 
     // One frame in its slot, then waits for it and reads its ticks; true when every step succeeded and the read did.
-    private static bool RunFrame(TestDevice d, PlanBuilder plan, int frame, ulong[] ticks)
+    private static bool RunFrame(TestDevice d, PlanBuilder plan, int frame, Span<ulong> ticks)
     {
         int slot = frame % TestDevice.FramesInFlight;
         bool ok = d.Device.WaitForFrame(slot).IsSuccess;
