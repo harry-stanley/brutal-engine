@@ -17,8 +17,8 @@ namespace BrutalEngine.DebugOverlay.Tests;
 /// <summary>
 /// What an overlay needs, without a GPU or a display: a device on the fake graphics backend, a fake platform with one
 /// window (no surface) that has input focus, a logger, a tracking allocator that must end with no live allocations, and a
-/// counting native seam over the real ImGui library. One per test, never shared. The device and the platform are created, and later disposed,
-/// on the given owner threads, or on the constructing thread when none is given.
+/// counting native seam over the real ImGui library. One per test, never shared. The device and the platform are created,
+/// and later disposed, on the given owner threads, or on the constructing thread when none is given.
 /// </summary>
 internal sealed class OverlayFixture : IDisposable
 {

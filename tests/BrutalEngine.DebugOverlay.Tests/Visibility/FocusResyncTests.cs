@@ -17,7 +17,8 @@ public sealed class FocusResyncTests
         fixture.Frame(overlay);
         Assert.True(OverlayFixture.IsKeyDown(overlay, ImGuiKey.A));
 
-        // The focus events, and any release, are in batches the host never passes.
+        // The focus events, and any release, are in batches the host never passes; a BeginFrame still runs while the
+        // window reads unfocused, which the resync needs (a loss and regain with no BeginFrame between goes unseen).
         fixture.FakeWindow.ChangeState(WindowState.Visible);
         _ = fixture.Platform.PumpEvents();
         fixture.Frame(overlay);

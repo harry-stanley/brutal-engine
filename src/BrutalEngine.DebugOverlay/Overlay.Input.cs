@@ -58,15 +58,17 @@ public sealed partial class Overlay
     /// that isn't a repeat toggles it at its place in the batch: only the events while it is shown are fed. Events of the
     /// toggle key are never fed. Becoming visible first drops ImGui's held keys, mouse buttons, mouse position (leaving
     /// ImGui's "no mouse" position) and queued events, then sends the window's focus (<see cref="WindowState.InputFocus"/>),
-    /// before the rest of the batch. A frame that ends
-    /// hidden starts no ImGui frame and leaves <see cref="Capture"/> <see cref="OverlayCapture.None"/>; one that is hidden
-    /// throughout, with no toggle key press, makes no ImGui or native call at all.
+    /// before the rest of the batch. A frame that ends hidden starts no ImGui frame and leaves <see cref="Capture"/>
+    /// <see cref="OverlayCapture.None"/>; one that is hidden throughout, with no toggle key press, makes no ImGui or native
+    /// call at all.
     /// </para>
     /// <para>
     /// <b>Focus.</b> The overlay keeps the focus it last told ImGui. While shown, when the window's
     /// <see cref="WindowState.InputFocus"/> differs from it, the overlay sends the window's focus before the batch, and on
-    /// gaining focus first drops ImGui's held keys and mouse buttons: so a release in a batch the host didn't pass (focus
-    /// lost and regained meanwhile) never leaves a key held.
+    /// gaining focus first drops ImGui's held keys and mouse buttons. So when focus is lost at some
+    /// <see cref="BeginFrame(in OverlayInput)"/> (the window reads unfocused there) and regained later, a release in a
+    /// batch the host didn't pass never leaves a key held. A loss and regain entirely between two calls, with no call
+    /// while the window reads unfocused, isn't seen: a release in those batches can leave the key held.
     /// </para>
     /// <para>
     /// <b>Events</b> are fed in batch order; events for another window are skipped, events with the default window id are
