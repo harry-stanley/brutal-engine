@@ -27,8 +27,9 @@ namespace BrutalEngine.Runtime.Splash;
 /// </para>
 /// <para>
 /// Owner thread of the device: every member calls it. Owns its objects and the registration; dispose it before the
-/// device. Creation, a new target format and recovery allocate; a <see cref="Record"/> with a format already seen
-/// allocates nothing, except the exceptions and the command stream's growth.
+/// device. Creation, a new target format, a change of encoding and recovery allocate; a <see cref="Record"/> with a
+/// format already seen, whose encoding matches the texture's, allocates nothing, except the exceptions and the command
+/// stream's growth.
 /// </para>
 /// </remarks>
 internal sealed class SplashRenderer : IGpuResourceOwner, IDisposable
@@ -121,10 +122,11 @@ internal sealed class SplashRenderer : IGpuResourceOwner, IDisposable
     /// </exception>
     /// <exception cref="ObjectDisposedException">The renderer has been disposed.</exception>
     /// <remarks>
-    /// The arguments are checked first, so a throw records and creates nothing. A format not seen before gets its pipeline
-    /// first; a format whose encoding (sRGB or UNORM) differs from the texture's replaces the texture and its bind group
-    /// and uploads the logo again, before the frame's commands. The pass and the command list's own checks and exceptions
-    /// apply as <see cref="CommandList.BeginRenderPass"/> documents them.
+    /// The other arguments are checked first, so their throws record and create nothing; <paramref name="commands"/> is
+    /// checked only by <see cref="CommandList.BeginRenderPass"/>, after the steps below. A format not seen before gets
+    /// its pipeline first; a format whose encoding (sRGB or UNORM) differs from the texture's replaces the texture and
+    /// its bind group and uploads the logo again, before the frame's commands. The pass and the command list's own checks
+    /// and exceptions apply as <see cref="CommandList.BeginRenderPass"/> documents them.
     /// </remarks>
     public Result Record(CommandList commands, TextureViewHandle target, PixelSize size, TextureFormat format)
     {
