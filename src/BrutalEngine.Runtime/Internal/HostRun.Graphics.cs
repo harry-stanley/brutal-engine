@@ -76,12 +76,13 @@ internal sealed partial class HostRun
     }
 
     // GraphicsDevice: the device on the engine allocator (made first, so its tracking check runs after the device is
-    // disposed), with the main window as its compatible window, then the window's swapchain.
+    // disposed), with the main window as its compatible window, then the window's swapchain. The config file's adapter
+    // and validation degrade the step instead of failing it (CreateGraphicsDevice, HostRun.Steps.cs).
     private Result CreateDevice()
     {
         GraphicsSettings settings = _options.Graphics;
         INativeAllocator allocator = EngineAllocator();
-        Result<GraphicsDevice> created = GraphicsDevice.Create(_backend!, new GraphicsDeviceOptions
+        Result<GraphicsDevice> created = CreateGraphicsDevice(new GraphicsDeviceOptions
         {
             Logger = _logger!,
             Allocator = allocator,

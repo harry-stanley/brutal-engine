@@ -17,8 +17,9 @@ namespace BrutalEngine.Runtime.Internal.Config;
 /// The file belongs to the player, so nothing in it stops the game. Invalid JSON (an empty file included) or a root that
 /// isn't an object is one <see cref="Core.Logging.LogLevel.Warning"/> naming the file, and the whole file is ignored. An
 /// unknown key, a repeated key (the later value), a value of the wrong JSON type and a bad value are one warning each,
-/// naming the key, and only that key is ignored; their warnings are logged only when the document is valid JSON. A UTF-8
-/// byte order mark is skipped.
+/// naming the key, and only that key is ignored; their warnings are kept only when the document is valid JSON. A UTF-8
+/// byte order mark is skipped. The warnings are kept in <see cref="Warnings"/> for the host, which logs them once it has
+/// applied the file's <see cref="LogLevel"/>.
 /// </para>
 /// <para>Immutable and thread-safe once read. Reading allocates (start-up only).</para>
 /// </remarks>
@@ -45,11 +46,13 @@ internal sealed class EngineConfigFile
     /// <summary>The logger's minimum level from <see cref="ConfigKeys.LogLevel"/>.</summary>
     public LogLevel? LogLevel { get; private set; }
 
-    /// <summary>Reads the file's bytes, logging a warning for each thing it ignores.</summary>
+    /// <summary>One <see cref="Core.Logging.LogLevel.Warning"/> line for each thing the file had that is ignored, in file order.</summary>
+    public IReadOnlyList<string> Warnings { get; private set; } = [];
+
+    /// <summary>Reads the file's bytes, keeping a warning for each thing it ignores.</summary>
     /// <param name="utf8">The file's contents.</param>
-    /// <param name="log">Where the warnings go.</param>
-    /// <returns>The keys the file sets validly; none when the whole file is ignored.</returns>
-    public static EngineConfigFile Read(ReadOnlySpan<byte> utf8, LogCategory log)
+    /// <returns>The keys the file sets validly, with the warnings; no keys and one warning when the whole file is ignored.</returns>
+    public static EngineConfigFile Read(ReadOnlySpan<byte> utf8)
     {
         ReadOnlySpan<byte> byteOrderMark = [0xEF, 0xBB, 0xBF];
         EngineConfigFile file = new();
@@ -58,22 +61,16 @@ internal sealed class EngineConfigFile
         {
             if (!file.TryReadRoot(utf8.StartsWith(byteOrderMark) ? utf8[byteOrderMark.Length..] : utf8, warnings))
             {
-                log.Warning($"The config file '{Path}' must hold one JSON object, so it is ignored.");
-                return new EngineConfigFile();
+                return new EngineConfigFile { Warnings = [$"The config file '{Path}' must hold one JSON object, so it is ignored."] };
             }
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             // InvalidOperationException: a string that isn't valid UTF-8, found when it is read.
-            log.Warning($"The config file '{Path}' isn't valid JSON, so it is ignored: {exception.Message}");
-            return new EngineConfigFile();
+            return new EngineConfigFile { Warnings = [$"The config file '{Path}' isn't valid JSON, so it is ignored: {exception.Message}"] };
         }
 
-        foreach (string warning in warnings)
-        {
-            log.Warning($"{warning}");
-        }
-
+        file.Warnings = warnings;
         return file;
     }
 
