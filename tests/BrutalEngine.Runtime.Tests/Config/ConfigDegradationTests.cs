@@ -114,14 +114,16 @@ public sealed class ConfigDegradationTests
         Assert.Null(fixture.Harness.Backend.LastDevice);
     }
 
-    [Fact]
-    public void FileValidation_Unavailable_RetriedWithout()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // code sets it too: the file's value is the one used, so it degrades
+    public void FileValidation_Unavailable_RetriedWithout(bool codeValidation)
     {
         using ConfigFixture fixture = new("""{"graphics.validation":true}""");
         EngineError unavailable = new(ErrorKind.Unavailable, "validation layer not installed");
         var backend = new FailingBackend(fixture.Harness.Backend, unavailable);
 
-        HostRunResult result = fixture.Run(o => backend.Use(ConfigFixture.ProfileB(o)));
+        HostRunResult result = fixture.Run(o => backend.Use(ConfigFixture.ProfileB(o) with { Graphics = o.Graphics with { Validation = codeValidation } }));
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.Equal([true, false], backend.Validation);
