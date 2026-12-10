@@ -73,6 +73,10 @@ public sealed partial class Overlay : IDisposable
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or one of its members is <see langword="null"/>; the message names the member.
     /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <see cref="OverlayOptions.ToggleKey"/> is <see cref="Scancode.Unknown"/> or not a defined <see cref="Scancode"/>;
+    /// the message names it.
+    /// </exception>
     /// <exception cref="WrongThreadException">
     /// The calling thread isn't the device's owner thread (named <c>GraphicsDevice.Statistics</c>) or the window's thread,
     /// the platform's main thread (named after the window's <c>State</c>). So a device and a window owned by different
@@ -81,8 +85,8 @@ public sealed partial class Overlay : IDisposable
     /// <exception cref="ObjectDisposedException">The device, the window or the logger has been disposed.</exception>
     /// <remarks>
     /// The checks run in this order before anything is created: <paramref name="options"/> and each of its members for
-    /// <see langword="null"/>, the device's thread and disposal, the window's thread and disposal, then the logger, which
-    /// creates the <c>DebugOverlay</c> category.
+    /// <see langword="null"/>, <see cref="OverlayOptions.ToggleKey"/>, the device's thread and disposal, the window's
+    /// thread and disposal, then the logger, which creates the <c>DebugOverlay</c> category.
     /// Only then does the overlay call ImGui, under the process-wide lock, restoring whichever context was current
     /// before. A failure after the context exists destroys it before returning or throwing. Allocates.
     /// </remarks>
@@ -102,6 +106,10 @@ public sealed partial class Overlay : IDisposable
         _ = options.Platform ?? throw new ArgumentNullException(nameof(options), "OverlayOptions.Platform is null.");
         IWindow window = options.Window ?? throw new ArgumentNullException(nameof(options), "OverlayOptions.Window is null.");
         Logger logger = options.Logger ?? throw new ArgumentNullException(nameof(options), "OverlayOptions.Logger is null.");
+        if (options.ToggleKey is { } toggleKey && (toggleKey == Scancode.Unknown || !Enum.IsDefined(toggleKey)))
+        {
+            throw new ArgumentException($"OverlayOptions.ToggleKey is {toggleKey}: not a defined Scancode other than Unknown.", nameof(options));
+        }
 
         // Each read throws WrongThreadException off its owner's thread (naming itself) and ObjectDisposedException once
         // disposed, so a device and a window owned by different threads always fail here, before anything is created.

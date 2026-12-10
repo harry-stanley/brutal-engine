@@ -36,6 +36,10 @@ public sealed record OverlayOptions
     /// <value>
     /// <see cref="Scancode.Grave"/> (left of 1 on a US layout) by default; <see langword="null"/>: no key, so only
     /// <see cref="Overlay.SetVisible(bool)"/> shows and hides the overlay. The key's events are never fed to ImGui.
+    /// Otherwise it must be a defined <see cref="Scancode"/> other than <see cref="Scancode.Unknown"/>: the key events
+    /// without a scancode would all toggle the overlay, and an undefined value would never toggle it.
+    /// <see cref="Overlay.Create(OverlayOptions)"/> throws <see cref="System.ArgumentException"/> for either, before it
+    /// creates anything.
     /// </value>
     public Scancode? ToggleKey { get; init; } = Scancode.Grave;
 
