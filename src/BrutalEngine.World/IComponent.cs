@@ -12,8 +12,9 @@ namespace BrutalEngine.World;
 /// types aren't supported yet: the stable id is a hash of a non-generic full type name.
 /// </para>
 /// <para>
-/// The component generator implements <see cref="Info"/>; until it ships, components write it by hand. The world reads
-/// it through the static abstract member, with no reflection, so it works under NativeAOT.
+/// The component generator implements <see cref="Info"/> for a <c>[Component]</c> partial struct; engine types and tests
+/// may write it by hand. The world reads it through the static abstract member, with no reflection, so it works under
+/// NativeAOT.
 /// </para>
 /// </remarks>
 public interface IComponent

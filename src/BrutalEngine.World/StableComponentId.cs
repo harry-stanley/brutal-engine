@@ -12,8 +12,8 @@ namespace BrutalEngine.World;
 /// <para>
 /// Serialised data names component types by stable id, never by the dense <see cref="ComponentId"/> a registry
 /// issues. The schema version is kept separately in <see cref="ComponentInfo.SchemaVersion"/>, so a type keeps its
-/// stable id when its layout changes. The component generator, once it ships, will compute the same value at compile
-/// time and pin the same known vectors in its tests.
+/// stable id when its layout changes. The component generator computes the same value at compile time, and its tests
+/// pin the same known vectors.
 /// </para>
 /// <para>
 /// Equality compares <see cref="Value"/>. <c>default(StableComponentId)</c> has <see cref="Value"/> <c>0</c>, which no
