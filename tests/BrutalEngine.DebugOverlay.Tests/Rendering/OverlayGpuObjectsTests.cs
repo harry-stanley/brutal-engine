@@ -122,7 +122,7 @@ public sealed class OverlayGpuObjectsTests
             rig.Destroyed().Select(d => d.Kind));
         Assert.Null(overlay.Gpu);
 
-        // A recovery makes nothing for the disposed overlay.
+        // The owner is unregistered: a recovery makes nothing for the disposed overlay.
         int modules = rig.Backend.ShaderModules.Count;
         rig.LoseAndRecover();
         Assert.Equal(modules, rig.Backend.ShaderModules.Count);

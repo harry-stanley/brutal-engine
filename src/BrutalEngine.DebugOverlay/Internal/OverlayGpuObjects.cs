@@ -6,11 +6,15 @@ using BrutalEngine.Graphics;
 namespace BrutalEngine.DebugOverlay.Internal;
 
 /// <summary>
-/// The overlay's GPU objects: two shader modules, the bind group layout, the pipeline layout, the sampler and the
-/// <see cref="PipelineTable"/> (docs/design/debug-overlay.md section 4).
+/// The overlay's GPU objects (two shader modules, the bind group layout, the pipeline layout, the sampler and the
+/// <see cref="PipelineTable"/>) and its device-loss owner (docs/design/debug-overlay.md section 4).
 /// </summary>
-/// <remarks>The device's owner thread only; the device checks it on every call.</remarks>
-internal sealed class OverlayGpuObjects
+/// <remarks>
+/// Registered with the device once its objects exist. <see cref="OnDeviceLost"/> drops every handle without a device
+/// call; <see cref="OnDeviceRecreated"/> recreates the objects, all or nothing; pipelines come back on their next
+/// request. The device's owner thread only; the device checks it on every call.
+/// </remarks>
+internal sealed class OverlayGpuObjects : IGpuResourceOwner
 {
     /// <summary>The push-constant block's size: <c>Scale</c> (2 floats), <c>Translate</c> (2 floats), <c>DecodeSrgb</c> (uint), 4 reserved bytes.</summary>
     public const int PushConstantSize = 24;
@@ -21,6 +25,7 @@ internal sealed class OverlayGpuObjects
     private readonly GraphicsDevice _device;
     private readonly byte[] _vertexCode = LoadModule("overlay.vertexMain.spv");
     private readonly byte[] _fragmentCode = LoadModule("overlay.fragmentMain.spv");
+    private GpuOwnerRegistration? _registration;
     private ShaderModuleHandle _vertexModule;
     private ShaderModuleHandle _fragmentModule;
     private BindGroupLayoutHandle _bindGroupLayout;
@@ -51,7 +56,7 @@ internal sealed class OverlayGpuObjects
     /// <summary>The overlay's pipelines, one per target format.</summary>
     public PipelineTable Pipelines { get; }
 
-    /// <summary>Creates the objects on <paramref name="device"/>.</summary>
+    /// <summary>Creates the objects on <paramref name="device"/>, then registers them as a device-loss owner.</summary>
     /// <param name="device">The overlay's device; not owned.</param>
     /// <returns>
     /// The objects; or the first creation's failure, the device's error unchanged, after destroying, newest first, every
@@ -61,16 +66,45 @@ internal sealed class OverlayGpuObjects
     public static Result<OverlayGpuObjects> Create(GraphicsDevice device)
     {
         var objects = new OverlayGpuObjects(device);
-        return objects.CreateObjects().TryGetError(out EngineError error) ? error : objects;
+        if (objects.CreateObjects().TryGetError(out EngineError error))
+        {
+            return error;
+        }
+
+        try
+        {
+            objects._registration = device.RegisterOwner(objects);
+        }
+        catch
+        {
+            objects.DestroyObjects();
+            throw;
+        }
+
+        return objects;
     }
 
-    /// <summary>Destroys every pipeline and object that exists. A second call does nothing.</summary>
+    /// <summary>Unregisters the owner, then destroys every pipeline and object that exists. A second call does nothing.</summary>
     /// <remarks>The device must not be disposed yet: its <see cref="ObjectDisposedException"/> propagates.</remarks>
     public void Dispose()
     {
+        _registration?.Dispose();
+        _registration = null;
         Pipelines.DestroyAll();
         DestroyObjects();
     }
+
+    /// <inheritdoc/>
+    /// <remarks>Drops every pipeline and object handle without a device call.</remarks>
+    public void OnDeviceLost(GraphicsDevice device)
+    {
+        Pipelines.Drop();
+        (_vertexModule, _fragmentModule, _bindGroupLayout, _pipelineLayout, _sampler) = (default, default, default, default, default);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>As <see cref="Create"/>: a failure destroys what this call created and is returned, so <see cref="GraphicsDevice.Recover"/> fails.</remarks>
+    public Result OnDeviceRecreated(GraphicsDevice device) => CreateObjects();
 
     // All or nothing, in order; the first failure destroys what came before it and is returned unchanged.
     private Result CreateObjects()
