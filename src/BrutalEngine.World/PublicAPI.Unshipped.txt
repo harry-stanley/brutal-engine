@@ -1,4 +1,8 @@
 #nullable enable
+BrutalEngine.World.AddedAttribute<T>
+BrutalEngine.World.AddedAttribute<T>.AddedAttribute() -> void
+BrutalEngine.World.ChangedAttribute<T>
+BrutalEngine.World.ChangedAttribute<T>.ChangedAttribute() -> void
 BrutalEngine.World.ChunkEnumerator
 BrutalEngine.World.ChunkEnumerator.ChunkEnumerator() -> void
 BrutalEngine.World.ChunkEnumerator.Current.get -> BrutalEngine.World.ChunkView
@@ -75,6 +79,8 @@ BrutalEngine.World.ComponentType.Info.get -> BrutalEngine.World.ComponentInfo
 BrutalEngine.World.ComponentType.Info.init -> void
 BrutalEngine.World.ComponentType.Size.get -> int
 BrutalEngine.World.ComponentType.Size.init -> void
+BrutalEngine.World.EcsSystemAttribute
+BrutalEngine.World.EcsSystemAttribute.EcsSystemAttribute() -> void
 BrutalEngine.World.EcsWorld
 BrutalEngine.World.EcsWorld.Add<T>(BrutalEngine.World.Entity entity, in T value) -> void
 BrutalEngine.World.EcsWorld.AdvanceChangeTick() -> void
@@ -246,6 +252,10 @@ BrutalEngine.World.Transforms.TransformSystem.TransformSystem() -> void
 BrutalEngine.World.Transforms.WorldTransform2D
 BrutalEngine.World.Transforms.WorldTransform2D.Matrix -> System.Numerics.Matrix3x2
 BrutalEngine.World.Transforms.WorldTransform2D.WorldTransform2D() -> void
+BrutalEngine.World.WithAttribute<T>
+BrutalEngine.World.WithAttribute<T>.WithAttribute() -> void
+BrutalEngine.World.WithoutAttribute<T>
+BrutalEngine.World.WithoutAttribute<T>.WithoutAttribute() -> void
 BrutalEngine.World.WorldOptions
 BrutalEngine.World.WorldOptions.<Clone>$() -> BrutalEngine.World.WorldOptions!
 BrutalEngine.World.WorldOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
