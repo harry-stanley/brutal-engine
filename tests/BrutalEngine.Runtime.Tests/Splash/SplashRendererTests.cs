@@ -128,6 +128,22 @@ public sealed class SplashRendererTests
     }
 
     [Fact]
+    public void OnDeviceLost_LiveDevice_DropsHandlesWithoutDeviceCalls()
+    {
+        using Rig rig = new();
+        using SplashRenderer renderer = rig.Create(TextureFormat.Rgba8Unorm);
+        Assert.True(rig.Frame(renderer, TextureFormat.Rgba8Unorm).IsSuccess);
+        int live = rig.Device.Statistics.LiveObjects;
+        int calls = rig.Fake.Calls.Count;
+
+        // Called directly on a device that isn't lost, so a destroy through it would show: nothing reaches the device.
+        renderer.OnDeviceLost(rig.Device);
+
+        Assert.Equal(live, rig.Device.Statistics.LiveObjects);
+        Assert.Equal(calls, rig.Fake.Calls.Count);
+    }
+
+    [Fact]
     public void RecreationFails_RecordUnavailableWithoutDeviceCalls()
     {
         using Rig rig = new();
