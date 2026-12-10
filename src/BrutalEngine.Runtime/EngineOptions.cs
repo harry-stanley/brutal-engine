@@ -16,9 +16,11 @@ namespace BrutalEngine.Runtime;
 /// <see cref="System.ArgumentOutOfRangeException"/> for a range) naming the property that breaks its rule: a name
 /// that doesn't match its pattern, a directory or loader path that isn't fully qualified
 /// (<see cref="System.IO.Path.IsPathFullyQualified(string)"/>), a <see cref="FrameLimit"/> below 1, a
-/// <see cref="GraphicsSettings.FramesInFlight"/> outside 1 to 3, a <see langword="null"/> <see cref="CommandLine"/>
-/// entry, a <see langword="null"/> nested settings object, or <see cref="Loop"/> settings that
-/// <see cref="FixedStepClock"/> rejects.
+/// <see cref="GraphicsSettings.FramesInFlight"/> outside 1 to 3, a <see cref="LoggingOptions.MinimumLevel"/> that
+/// isn't a defined level, a <see cref="LoggingOptions.MemoryTailEntries"/> below 1 or
+/// <see cref="LoggingOptions.MemoryTailBytes"/> below 64, a <see langword="null"/> <see cref="CommandLine"/> or
+/// <see cref="LoggingOptions.AdditionalSinks"/> entry, a <see langword="null"/> nested settings object, or
+/// <see cref="Loop"/> settings that <see cref="FixedStepClock"/> rejects.
 /// </para>
 /// <para>
 /// Equality compares every property with its own type's equality: the nested settings records by value,
@@ -101,6 +103,13 @@ public sealed record EngineOptions
     /// platform's clock.
     /// </summary>
     public WorldOptions World { get; init; } = new();
+
+    /// <summary>
+    /// The host logger's level and sinks. Default: <see cref="LoggingOptions"/>' own defaults (console, log file and
+    /// memory tail, at <see cref="Core.Logging.LogLevel.Information"/>). The command line's <c>--log-level</c> wins over
+    /// <see cref="LoggingOptions.MinimumLevel"/>.
+    /// </summary>
+    public LoggingOptions Logging { get; init; } = new();
 
     /// <summary>
     /// Whether the host checks for leaked native memory and GPU objects at shutdown. Default <see langword="null"/>:
