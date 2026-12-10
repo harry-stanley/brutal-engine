@@ -107,35 +107,44 @@ public sealed class CursorTests
     {
         using var fixture = new OverlayFixture();
         Overlay overlay = fixture.Create();
-        Capture(fixture, overlay);
-        Apply(overlay, ImGuiMouseCursor.None);
-        Assert.Equal([false], fixture.Platform.CursorVisibleCalls);
 
-        if (release == Release.StopCapture)
+        // The finally keeps a failed assertion from being replaced by the fixture's leak check (the overlay's buffer).
+        try
         {
-            Widgets.Window(overlay);
-            fixture.Platform.Enqueue(TestEvents.Motion(fixture.FakeWindow.Id, Widgets.Outside, Widgets.Outside));
-            fixture.Frame(overlay);
-            Assert.False(overlay.Capture.Mouse);
-            Apply(overlay, ImGuiMouseCursor.Hand);
+            Capture(fixture, overlay);
+            Apply(overlay, ImGuiMouseCursor.None);
+            Assert.Equal([false], fixture.Platform.CursorVisibleCalls);
 
-            // Restored by the first cursor step after the capture ends.
-            Assert.Equal([SystemCursor.Default], fixture.Platform.CursorCalls);
-            Assert.Equal([false, true], fixture.Platform.CursorVisibleCalls);
-            Apply(overlay, ImGuiMouseCursor.Hand);
-            fixture.Frame(overlay);
-            overlay.UpdateCursor();
+            if (release == Release.StopCapture)
+            {
+                Widgets.Window(overlay);
+                fixture.Platform.Enqueue(TestEvents.Motion(fixture.FakeWindow.Id, Widgets.Outside, Widgets.Outside));
+                fixture.Frame(overlay);
+                Assert.False(overlay.Capture.Mouse);
+                Apply(overlay, ImGuiMouseCursor.Hand);
 
-            // Restored as soon as the capture ends, not only by the Dispose below.
+                // Restored by the first cursor step after the capture ends.
+                Assert.Equal([SystemCursor.Default], fixture.Platform.CursorCalls);
+                Assert.Equal([false, true], fixture.Platform.CursorVisibleCalls);
+                Apply(overlay, ImGuiMouseCursor.Hand);
+                fixture.Frame(overlay);
+                overlay.UpdateCursor();
+
+                // Restored as soon as the capture ends, not only by the Dispose below.
+                Assert.Equal([SystemCursor.Default], fixture.Platform.CursorCalls);
+                Assert.Equal([false, true], fixture.Platform.CursorVisibleCalls);
+            }
+
+            overlay.Dispose();
+            overlay.Dispose();
+
             Assert.Equal([SystemCursor.Default], fixture.Platform.CursorCalls);
             Assert.Equal([false, true], fixture.Platform.CursorVisibleCalls);
         }
-
-        overlay.Dispose();
-        overlay.Dispose();
-
-        Assert.Equal([SystemCursor.Default], fixture.Platform.CursorCalls);
-        Assert.Equal([false, true], fixture.Platform.CursorVisibleCalls);
+        finally
+        {
+            overlay.Dispose();
+        }
     }
 
     [Fact]
@@ -143,12 +152,19 @@ public sealed class CursorTests
     {
         using var fixture = new OverlayFixture();
         Overlay overlay = fixture.Create();
-        Capture(fixture, overlay);
+        try
+        {
+            Capture(fixture, overlay);
 
-        overlay.Dispose();
+            overlay.Dispose();
 
-        Assert.Empty(fixture.Platform.CursorCalls);
-        Assert.Empty(fixture.Platform.CursorVisibleCalls);
+            Assert.Empty(fixture.Platform.CursorCalls);
+            Assert.Empty(fixture.Platform.CursorVisibleCalls);
+        }
+        finally
+        {
+            overlay.Dispose();
+        }
     }
 
     [Fact]
@@ -176,11 +192,17 @@ public sealed class CursorTests
         using var fixture = new OverlayFixture();
         using var other = new OwnerThread();
         Overlay overlay = fixture.Create();
-
-        Assert.Equal("Overlay.EnterScope", Assert.Throws<Core.WrongThreadException>(() => other.Run(overlay.UpdateCursor)).ApiName);
-        overlay.Dispose();
-        _ = Assert.Throws<ObjectDisposedException>(overlay.UpdateCursor);
-        Assert.Empty(fixture.Platform.CursorCalls);
+        try
+        {
+            Assert.Equal("Overlay.EnterScope", Assert.Throws<Core.WrongThreadException>(() => other.Run(overlay.UpdateCursor)).ApiName);
+            overlay.Dispose();
+            _ = Assert.Throws<ObjectDisposedException>(overlay.UpdateCursor);
+            Assert.Empty(fixture.Platform.CursorCalls);
+        }
+        finally
+        {
+            overlay.Dispose();
+        }
     }
 
     /// <summary>Hovers a window with the mouse, so the frame that starts captures it.</summary>
