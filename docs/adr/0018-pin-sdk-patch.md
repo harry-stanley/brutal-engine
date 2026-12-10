@@ -24,6 +24,6 @@ Decision (maintainer, 2026-12-11): option 1. `global.json` keeps `version` `11.0
 ## Consequences
 
 - **An SDK bump is a PR.** It changes `version` in `global.json` and regenerates every `packages.lock.json` in the same change, so CI's locked restore checks the new versions. Dependabot's `dotnet-sdk` ecosystem (`.github/dependabot.yml`) keeps proposing these bumps; a bump PR without regenerated lock files fails CI.
-- **Contributors install the exact pinned SDK.** With only a later patch installed the host rolls forward to it, and a locked restore can then fail with NU1004 just as CI did.
+- **Contributors install the exact pinned SDK.** With only a later patch installed the host rolls forward to it: a locked restore (`CI=true`) then fails with NU1004 just as CI did, and an ordinary local restore rewrites every `packages.lock.json` to the newer implicit versions, a change that must not be committed.
 - **Servicing fixes in the SDK wait** for the bump PR. That is the intended trade: the build changes only when a reviewed change says so.
 - **Docs updated with this ADR:** the [tech stack](../02-tech-stack.md)'s SDK row, the [ADR index](README.md) and ADR-0014's status line.
