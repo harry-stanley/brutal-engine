@@ -17,6 +17,7 @@ One file per decision that is expensive to reverse. See the [ADR process](../08-
 | [0011](0011-brutal-objectpool-dependency.md) | Accept BRUTAL's .NET 11 `Microsoft.Extensions.ObjectPool` dependency, pinned to GA | Accepted; amended by [0015](0015-tested-platforms-windows-linux.md); errata in [0014](0014-dotnet-11.md#errata-for-adr-0011) |
 | [0012](0012-m1-shader-cooking.md) | M1 shaders: a Slang-only cook command and committed SPIR-V | Accepted |
 | [0013](0013-imgui-without-brutal-backends.md) | ImGui overlay on `Ahwoo.Brutal.ImGui` only, with our own backends | Accepted |
-| [0014](0014-dotnet-11.md) | Target .NET 11 | Accepted |
+| [0014](0014-dotnet-11.md) | Target .NET 11 | Accepted; the SDK roll-forward policy is superseded by [0018](0018-pin-sdk-patch.md) |
 | [0015](0015-tested-platforms-windows-linux.md) | Windows and Linux are the tested targets; macOS is best-effort and leaves CI | Accepted |
 | [0016](0016-trunk-based-milestones.md) | Develop milestones on trunk and gate what each release ships | Accepted |
+| [0018](0018-pin-sdk-patch.md) | Pin the .NET SDK patch (`rollForward: patch`) | Accepted |
