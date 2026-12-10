@@ -76,6 +76,7 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
             List<string> trace = [];
             d.Device.DisposeTrace = trace;
             int logged = d.Log.Entries.Count;
+            Assert.Equal(d.Core.Features.Has(GraphicsFeatures.TimestampQueries), d.Device.Queries is not null);
 
             d.Device.Dispose();
 
