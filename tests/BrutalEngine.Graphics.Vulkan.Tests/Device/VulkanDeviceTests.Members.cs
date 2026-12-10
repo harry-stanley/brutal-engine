@@ -40,7 +40,16 @@ public sealed partial class VulkanDeviceTests
         ["IsFrameComplete"] = [nameof(Frames_RealDevice_NewSlotsCompleteAndWaitIdleWaits)],
         ["BeginFrame"] = [nameof(Frames_RealDevice_ComputeFrameWithBothGroupLifetimes), nameof(BindGroups_FrameGroup_ForgottenAtItsSlotsNextBeginFrame)],
         ["Execute"] = [nameof(Execute_PrologueOrder), nameof(Frames_RealDevice_ComputeFrameWithBothGroupLifetimes), nameof(SteadyFrames_DoNotAllocate)],
-        ["TryReadTimestamps"] = [nameof(Timestamps_RealDevice_NoFrameHasResults)],
+        ["TryReadTimestamps"] =
+        [
+            nameof(Timestamps_NoQueriesWritten_ReturnsFalse),
+            $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.LabelledPasses_TicksDoNotDecrease)}",
+            $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.Read_BeforeComplete_False)}",
+            $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.Read_AfterLoss_False)}",
+            $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.Read_AfterFailedExecute_False)}",
+            $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.WithoutTimestampQueries_NoPoolsAndReadsAreFalse)}",
+            $"{typeof(Timing.QueryPoolsTests).FullName}.{nameof(Timing.QueryPoolsTests.Grow_Once_ThenNoAllocation)}",
+        ],
         ["WaitIdle"] = [nameof(Frames_RealDevice_NewSlotsCompleteAndWaitIdleWaits), nameof(Swapchains_WaitIdle_WaitsPresentFences)],
         ["ValidationErrors"] = [nameof(Statistics_RealDevice_MirrorTheInstance)],
         ["ValidationWarnings"] = [nameof(Statistics_RealDevice_MirrorTheInstance)],
@@ -93,8 +102,10 @@ public sealed partial class VulkanDeviceTests
     [Fact]
     public void VulkanDevice_DeclaresTheInterface() => Assert.True(typeof(IBackendDevice).IsAssignableFrom(typeof(VulkanDevice)));
 
+    // A frame that wrote no timestamps has none to read, on a device with timestamp queries or without: asking for two
+    // ticks from it, or from a slot never submitted, is false and leaves them alone.
     [Fact]
-    public void Timestamps_RealDevice_NoFrameHasResults()
+    public void Timestamps_NoQueriesWritten_ReturnsFalse()
     {
         OnEveryAdapter(d =>
         {

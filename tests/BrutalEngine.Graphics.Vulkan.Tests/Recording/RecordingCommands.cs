@@ -159,6 +159,12 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
         Inner?.PipelineBarrier(commands, dependency);
     }
 
+    public void WriteTimestamp(VkCommandBuffer commands, VkPipelineStageFlags2 stage, VkQueryPool pool, int query)
+    {
+        Calls.Add(new TimestampCall(commands, stage, pool, query));
+        Inner?.WriteTimestamp(commands, stage, pool, query);
+    }
+
     /// <summary>A buffer region's fields, its chain's emptiness included, in one line a row can compare.</summary>
     public static string Describe(VkBufferCopy2 r) => $"src={r.SrcOffset.Value} dst={r.DstOffset.Value} size={r.Size.Value} next={r.Next == null}";
 
@@ -221,6 +227,9 @@ internal sealed unsafe class RecordingCommands : FrameRecorder.INative
 
     /// <summary>A <c>vkCmdPipelineBarrier2</c>: the flags, whether the chain was empty, and copies of its three arrays.</summary>
     public sealed record BarrierCall(VkCommandBuffer Commands, VkDependencyFlags Flags, bool NullNext, VkMemoryBarrier2[] Memory, VkBufferMemoryBarrier2[] Buffers, VkImageMemoryBarrier2[] Images);
+
+    /// <summary>A <c>vkCmdWriteTimestamp2</c>.</summary>
+    public sealed record TimestampCall(VkCommandBuffer Commands, VkPipelineStageFlags2 Stage, VkQueryPool Pool, int Query);
 
     public sealed record CopyImageCall(VkCommandBuffer Commands, VkImage Source, VkImageLayout SourceLayout, VkImage Destination, VkImageLayout DestinationLayout, string Region);
 }

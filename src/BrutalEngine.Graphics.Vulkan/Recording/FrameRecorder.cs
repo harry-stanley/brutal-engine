@@ -30,7 +30,11 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// <see cref="UnhandledKind"/>, so a frame is never recorded with a command silently left out. The bound pipeline's
 /// layout and bind point, the open compute pass and the open debug groups last for the
 /// call: each call starts with none. Labels are recorded when <see cref="Labels"/> is on: for a device, when it enabled
-/// <c>VK_EXT_debug_utils</c> (<see cref="LabelsEnabled"/>). <see cref="WroteHostReadback"/> tells the caller whether the
+/// <c>VK_EXT_debug_utils</c> (<see cref="LabelsEnabled"/>). With a query pool given, a pass whose begin or end record
+/// carries a timestamp query index (0 or more) gets <c>vkCmdWriteTimestamp2</c> (docs/design/graphics-vulkan.md section
+/// 11, "Writes") outside its rendering scope and labels: at <c>TOP_OF_PIPE</c> into its begin index before the pass's
+/// begin record is recorded, and at <c>BOTTOM_OF_PIPE</c> into its end index once its end record is; without a pool,
+/// or with an index of -1, nothing is written. <see cref="WroteHostReadback"/> tells the caller whether the
 /// call recorded a copy to a <see cref="BackendMemory.HostReadback"/> buffer; when it did, a successful call ends with the
 /// host-read barrier (<see cref="BarrierRecorder.HostRead"/>, docs/design/graphics-vulkan.md section 5, "Host visibility
 /// for readback") as its last command, and a call without one records none.
@@ -42,7 +46,8 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// </para>
 /// <para>
 /// A failure stops the recording at the failing record: the records before it are recorded, the failing one and every
-/// later one aren't, and the command buffer is left recording, for the caller to report the error and reset it; a frame
+/// later one aren't (a failing begin record keeps its start timestamp, written before the record's checks), and the
+/// command buffer is left recording, for the caller to report the error and reset it; a frame
 /// that ends with a debug group open fails after its last record (<see cref="DebugGroupRecorder.Finish"/>). A
 /// malformed stream throws from <see cref="CommandReader.MoveNext"/>, as the reader documents. The recorder adds no checks
 /// beyond the ones <see cref="PassRecorder"/>, <see cref="DrawRecorder"/>, <see cref="ComputeRecorder"/> and
@@ -61,6 +66,7 @@ internal sealed class FrameRecorder
 
     private readonly INative _native;
     private bool _wroteHostReadback;
+    private VkQueryPool _timestamps;
 
     /// <summary>Creates the recorder of a live device.</summary>
     /// <param name="core">The device; it outlives the recorder.</param>
@@ -111,6 +117,10 @@ internal sealed class FrameRecorder
     /// The plan's acquired images resolved, one per <see cref="FramePlan.Acquired"/> entry in the same order: empty when
     /// the frame acquired none. Read during the call only.
     /// </param>
+    /// <param name="timestamps">
+    /// The slot's timestamp query pool, reset in the prologue for every index the plan uses; <c>default</c> for none, when
+    /// the device has no timestamp queries.
+    /// </param>
     /// <returns>Success once every record is recorded, or the first failure's error.</returns>
     /// <exception cref="ArgumentException">
     /// <paramref name="acquired"/> doesn't have one entry per acquired image; thrown before anything is recorded or the
@@ -125,7 +135,7 @@ internal sealed class FrameRecorder
     /// A push record's stages have a bit that isn't a <see cref="ShaderStages"/> member, a copy record's aspect isn't a
     /// <see cref="TextureAspect"/> member, or a transition's state or stages aren't members (front-end bugs).
     /// </exception>
-    public Result Record(VkCommandBuffer commands, in FramePlan plan, in RecorderContext context, ReadOnlySpan<AcquiredImage> acquired = default)
+    public Result Record(VkCommandBuffer commands, in FramePlan plan, in RecorderContext context, ReadOnlySpan<AcquiredImage> acquired = default, VkQueryPool timestamps = default)
     {
         if (acquired.Length != plan.Acquired.Length)
         {
@@ -133,6 +143,7 @@ internal sealed class FrameRecorder
         }
 
         _wroteHostReadback = false;
+        _timestamps = timestamps;
         CommandReader reader = new(plan.Commands);
         DrawRecorder draws = new(_native, commands);
         ComputeRecorder compute = new(_native, commands);
@@ -141,10 +152,10 @@ internal sealed class FrameRecorder
         {
             Result recorded = reader.Kind switch
             {
-                CommandKind.BeginRenderPass => PassRecorder.Begin(_native, commands, reader.Payload<BeginRenderPassCommand>(), reader.Trailing<AttachmentCommand>(), context, ref groups),
-                CommandKind.EndRenderPass => PassRecorder.End(_native, commands, ref groups),
-                CommandKind.BeginComputePass => BeginComputePass(ref compute, ref groups, reader.Payload<BeginComputePassCommand>(), context),
-                CommandKind.EndComputePass => EndComputePass(ref compute, ref groups),
+                CommandKind.BeginRenderPass => BeginRenderPass(commands, reader.Payload<BeginRenderPassCommand>(), reader.Trailing<AttachmentCommand>(), context, ref groups),
+                CommandKind.EndRenderPass => Ended(commands, PassRecorder.End(_native, commands, ref groups), reader.Payload<EndPassCommand>()),
+                CommandKind.BeginComputePass => BeginComputePass(commands, ref compute, ref groups, reader.Payload<BeginComputePassCommand>(), context),
+                CommandKind.EndComputePass => Ended(commands, EndComputePass(ref compute, ref groups), reader.Payload<EndPassCommand>()),
                 CommandKind.SetPipeline => SetPipeline(ref draws, ref compute, reader.Payload<SetPipelineCommand>(), context),
                 CommandKind.SetBindGroup => draws.SetBindGroup(reader.Payload<SetBindGroupCommand>(), context),
                 CommandKind.SetVertexBuffer => draws.SetVertexBuffer(reader.Payload<SetVertexBufferCommand>(), context),
@@ -180,10 +191,36 @@ internal sealed class FrameRecorder
         return finished;
     }
 
-    private static Result BeginComputePass(ref ComputeRecorder compute, ref DebugGroupRecorder groups, in BeginComputePassCommand command, in RecorderContext context)
+    private Result BeginRenderPass(VkCommandBuffer commands, in BeginRenderPassCommand command, ReadOnlySpan<AttachmentCommand> attachments, in RecorderContext context, ref DebugGroupRecorder groups)
     {
+        WriteTimestamp(commands, command.TimestampQueryIndex, VkPipelineStageFlags2.TopOfPipeBit);
+        return PassRecorder.Begin(_native, commands, command, attachments, context, ref groups);
+    }
+
+    private Result BeginComputePass(VkCommandBuffer commands, ref ComputeRecorder compute, ref DebugGroupRecorder groups, in BeginComputePassCommand command, in RecorderContext context)
+    {
+        WriteTimestamp(commands, command.TimestampQueryIndex, VkPipelineStageFlags2.TopOfPipeBit);
         groups.BeginPass(command.Label, context);
         return compute.BeginPass();
+    }
+
+    // A pass's end timestamp, written only once its end record was recorded.
+    private Result Ended(VkCommandBuffer commands, Result ended, in EndPassCommand command)
+    {
+        if (ended.IsSuccess)
+        {
+            WriteTimestamp(commands, command.TimestampQueryIndex, VkPipelineStageFlags2.BottomOfPipeBit);
+        }
+
+        return ended;
+    }
+
+    private void WriteTimestamp(VkCommandBuffer commands, int query, VkPipelineStageFlags2 stage)
+    {
+        if (query >= 0 && !_timestamps.IsNull())
+        {
+            _native.WriteTimestamp(commands, stage, _timestamps, query);
+        }
     }
 
     // Both checks come before the pass's end label.
@@ -339,6 +376,13 @@ internal sealed class FrameRecorder
         /// <param name="commands">The command buffer.</param>
         /// <param name="dependency">The barriers, with their arrays; valid during the call only.</param>
         public void PipelineBarrier(VkCommandBuffer commands, VkDependencyInfo* dependency);
+
+        /// <summary>Calls <c>vkCmdWriteTimestamp2</c>.</summary>
+        /// <param name="commands">The command buffer.</param>
+        /// <param name="stage">The stage the timestamp is written at.</param>
+        /// <param name="pool">The timestamp query pool.</param>
+        /// <param name="query">The query, reset in this command buffer and inside the pool.</param>
+        public void WriteTimestamp(VkCommandBuffer commands, VkPipelineStageFlags2 stage, VkQueryPool pool, int query);
     }
 
     /// <summary>The real calls, through the device's raw function table (<c>Brutal.Vulkan/Generated/Handles/VkDevice.gen.cs</c>).</summary>
@@ -415,5 +459,9 @@ internal sealed class FrameRecorder
 
         /// <inheritdoc/>
         public void PipelineBarrier(VkCommandBuffer commands, VkDependencyInfo* dependency) => device.PInvoke.vkCmdPipelineBarrier2.Invoke(commands, dependency);
+
+        /// <inheritdoc/>
+        public void WriteTimestamp(VkCommandBuffer commands, VkPipelineStageFlags2 stage, VkQueryPool pool, int query) =>
+            device.PInvoke.vkCmdWriteTimestamp2.Invoke(commands, stage, pool, query);
     }
 }

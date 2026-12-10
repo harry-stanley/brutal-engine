@@ -428,6 +428,10 @@ public sealed unsafe class FrameRecorderTests(GpuResourceFixture fixture) : ICla
         public void PipelineBarrier(VkCommandBuffer commands, VkDependencyInfo* dependency)
         {
         }
+
+        public void WriteTimestamp(VkCommandBuffer commands, VkPipelineStageFlags2 stage, VkQueryPool pool, int query)
+        {
+        }
     }
 
     // Runs a row on every suitable adapter, checking the instance's validation counts didn't change.

@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Graphics.Vulkan.Tests.Recording;
 using BrutalEngine.Graphics.Vulkan.Timing;
 using Xunit;
 
@@ -10,10 +12,12 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Timing;
 /// <summary>
 /// The slots' timestamp query pools (docs/design/graphics-vulkan.md section 11, "Pools" and "Reads, never waiting"):
 /// over a scripted seam, creation, growth by doubling, the reset range, the read's exact arguments and mask, and every
-/// false return.
+/// false return; on every real adapter with timestamps, a 300-query plan that grows each slot's pool once and then
+/// runs frames that create nothing and allocate nothing.
 /// </summary>
-public sealed class QueryPoolsTests
+public sealed class QueryPoolsTests(TimingFixture fixture) : IClassFixture<TimingFixture>
 {
+    private const int PassesFor300Queries = 150;
     private static readonly VkCommandBuffer _commands = new(0x7300);
 
     [Theory]
@@ -305,6 +309,52 @@ public sealed class QueryPoolsTests
         Assert.Empty(native.Destroyed);
     }
 
+    // AC3: a plan using 300 queries grows each slot's pool once, to 512; later frames create nothing and allocate no
+    // managed memory, their reads included.
+    [Fact]
+    [Trait("Category", "Gpu")]
+    public void Grow_Once_ThenNoAllocation()
+    {
+        fixture.OnEveryTimestampDevice(d =>
+        {
+            QueryPools pools = d.Device.Queries!;
+            using PlanBuilder plan = Passes(PassesFor300Queries);
+            ulong[] ticks = new ulong[2 * PassesFor300Queries];
+            Assert.Equal((256, 256, 2), (pools.Capacity(0), pools.Capacity(1), pools.PoolsCreated));
+
+            for (int frame = 0; frame < 6; frame++)
+            {
+                Assert.True(RunFrame(d, plan, frame, ticks), $"{d.Name}: frame {frame}");
+            }
+
+            Assert.Equal((512, 512, 4), (pools.Capacity(0), pools.Capacity(1), pools.PoolsCreated));
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            int read = 0;
+            for (int frame = 6; frame < 66; frame++)
+            {
+                read += RunFrame(d, plan, frame, ticks) ? 1 : 0;
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(60, read);
+            Assert.Equal((512, 512, 4), (pools.Capacity(0), pools.Capacity(1), pools.PoolsCreated));
+            Assert.True(allocated == 0, $"{d.Name}: {allocated} bytes over 60 frames of 300 queries");
+        });
+    }
+
+    // A plan of empty compute passes, pass i writing queries 2i and 2i+1.
+    internal static PlanBuilder Passes(int count)
+    {
+        PlanBuilder plan = new(64 * 1024);
+        for (int i = 0; i < count; i++)
+        {
+            plan.Add(CommandKind.BeginComputePass, new BeginComputePassCommand { TimestampQueryIndex = 2 * i })
+                .Add(CommandKind.EndComputePass, new EndPassCommand { TimestampQueryIndex = (2 * i) + 1 });
+        }
+
+        return plan;
+    }
+
     private static QueryPools Created(ScriptedQueries native, VulkanCallGate gate, int slots, int bits)
     {
         Result<QueryPools> created = QueryPools.Create(native, gate, slots, bits);
@@ -317,5 +367,17 @@ public sealed class QueryPoolsTests
         Assert.True(pools.Prepare(slot, queries).IsSuccess);
         pools.RecordReset(_commands, slot);
         pools.Submitted(slot);
+    }
+
+    // One frame in its slot, then waits for it and reads its ticks; true when every step succeeded and the read did.
+    private static bool RunFrame(TestDevice d, PlanBuilder plan, int frame, ulong[] ticks)
+    {
+        int slot = frame % TestDevice.FramesInFlight;
+        bool ok = d.Device.WaitForFrame(slot).IsSuccess;
+        ok &= d.Device.BeginFrame(slot).IsSuccess;
+        ok &= d.Device.Execute(GraphicsInternals.NewFramePlan(slot, frame, plan.Commands, [])).IsSuccess;
+        ok &= d.Device.WaitForFrame(slot).IsSuccess;
+        ok &= d.Device.TryReadTimestamps(slot, ticks);
+        return ok;
     }
 }
