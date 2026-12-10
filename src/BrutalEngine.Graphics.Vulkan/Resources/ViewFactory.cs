@@ -170,7 +170,11 @@ internal sealed class ViewFactory
     /// <summary>A live view: its handle and the description it was created from, debug name included.</summary>
     /// <param name="View">The image view.</param>
     /// <param name="Description">Its description: texture, dimension, mip and layer range and debug name.</param>
-    internal readonly record struct Entry(VkImageView View, TextureViewDescription Description);
+    /// <param name="SwapchainTexture">
+    /// For a swapchain image's view, the backend id of that image's texture entry: its description names no texture,
+    /// because the front end gives swapchain images their handles after the backend registered them. 0 for every other view.
+    /// </param>
+    internal readonly record struct Entry(VkImageView View, TextureViewDescription Description, ulong SwapchainTexture = 0);
 
     /// <summary>Makes the native calls, so tests can observe them or script their results.</summary>
     internal unsafe interface INative : DebugNames.INamer

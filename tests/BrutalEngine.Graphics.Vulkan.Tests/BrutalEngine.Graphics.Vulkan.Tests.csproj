@@ -10,10 +10,12 @@
 
   <!--
     BRUTAL's SDL binding is test-only: the Gpu tests create a hidden SDL window for a real VkSurfaceKHR
-    (docs/design/graphics-vulkan.md section 15). The backend itself never references SDL.
+    (docs/design/graphics-vulkan.md section 15). The backend itself never references SDL. Platform.Sdl3 is test-only
+    too: the end-to-end tests drive GraphicsDevice on an SdlPlatform window, as a host does.
   -->
   <ItemGroup>
     <ProjectReference Include="../../src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
+    <ProjectReference Include="../../src/BrutalEngine.Platform.Sdl3/BrutalEngine.Platform.Sdl3.csproj" />
     <PackageReference Include="Ahwoo.Brutal.Sdl" />
   </ItemGroup>
 

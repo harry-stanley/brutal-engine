@@ -149,11 +149,13 @@ internal static unsafe class PassRecorder
     }
 
     // Resolves an attachment's view and its size at the view's base mip level; false when the view or its texture isn't live.
+    // A swapchain image's view carries its texture's backend id, since its description names no texture.
     private static bool TryGetSize(ulong viewId, in RecorderContext context, out ViewFactory.Entry view, out int width, out int height)
     {
         width = 0;
         height = 0;
-        if (!context.Views.TryGet(viewId, out view) || !context.Textures.TryGet(context.Objects.GetId(view.Description.Texture), out TextureFactory.Entry texture))
+        if (!context.Views.TryGet(viewId, out view)
+            || !context.Textures.TryGet(view.SwapchainTexture != 0 ? view.SwapchainTexture : context.Objects.GetId(view.Description.Texture), out TextureFactory.Entry texture))
         {
             return false;
         }

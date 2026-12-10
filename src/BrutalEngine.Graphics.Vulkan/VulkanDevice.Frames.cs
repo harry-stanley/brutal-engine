@@ -282,7 +282,7 @@ internal sealed partial class VulkanDevice
         for (int i = 0; i < textures.Length; i++)
         {
             textures[i] = _textures.Table.Add(new TextureFactory.Entry(swapchain.GetImage(i), default, description));
-            views[i] = _views.Table.Add(new ViewFactory.Entry(swapchain.GetView(i), new TextureViewDescription { Texture = default }));
+            views[i] = _views.Table.Add(new ViewFactory.Entry(swapchain.GetView(i), new TextureViewDescription { Texture = default }, textures[i]));
         }
 
         ulong id = _swapchains.Add(new SwapchainState(swapchain, textures, views));

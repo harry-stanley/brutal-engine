@@ -545,6 +545,7 @@ None blocks an implementation of this note. Each is a clarification or proposal 
 ## Not verified
 
 - The note is design only; nothing in it has run. M0's proven behaviour is cited where it is ported.
+- The end-to-end run through `GraphicsDevice` (G9f): `EndToEndTests` and the smoke's `graphics-device` scenario ran locally on Linux, on the RTX 2070 SUPER and on lavapipe alone. Windowed frames with a resize ran on SDL's `wayland` driver (RTX and lavapipe), headless frames on lavapipe, and the offscreen readback, the 1,000 allocation-free steady frames and the smoke's JIT and NativeAOT runs on both drivers, all validation-clean with synchronization validation. Not run: everything on Windows (the windowed row and the smoke on Windows lavapipe are CI's) and X11.
 - Cited, not observed by this note: the RTX 2070 SUPER's swapchain maintenance1, timestamp and present-wait support (the maintainer's `vulkaninfo`, 2026-11-26); the y-flip keeping `FrontFace` meaning (from the Vulkan specification; G9c pins it); the specification's guarantee of a host-coherent memory type; `VK_EXT_swapchain_maintenance1` and timestamp support on lavapipe (unknown until G5 and G11 run there).
 - The host-read barrier and the hung-GPU abandon rule follow the Vulkan specification's memory model and the runtime host note; neither has run (G9d and G12 test them).
 - VMA has never run in this repository: the package isn't restored anywhere yet, and its native library loading under NativeAOT is unproven until G6.
