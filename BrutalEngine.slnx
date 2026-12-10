@@ -21,6 +21,7 @@
     <Project Path="tests/BrutalEngine.Core.Tests/BrutalEngine.Core.Tests.csproj" />
     <Project Path="tests/BrutalEngine.DebugOverlay.Tests/BrutalEngine.DebugOverlay.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Generators.Tests/BrutalEngine.Generators.Tests.csproj" />
+    <Project Path="tests/BrutalEngine.Graphics.Conformance/BrutalEngine.Graphics.Conformance.csproj" />
     <Project Path="tests/BrutalEngine.Graphics.Tests/BrutalEngine.Graphics.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Graphics.Vulkan.Tests/BrutalEngine.Graphics.Vulkan.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Platform.Tests/BrutalEngine.Platform.Tests.csproj" />
