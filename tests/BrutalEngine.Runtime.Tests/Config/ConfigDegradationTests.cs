@@ -205,6 +205,26 @@ public sealed class ConfigDegradationTests
         Assert.Equal("1280x720 Windowed adapter0 Fifo validation:False Information/Information", fixture.Effective());
     }
 
+    // GraphicsAdapterInfo doesn't rule out a negative index or an undefined type (a third-party backend); the file
+    // adapter's check skips such an adapter for that part of the rule, as GraphicsDevice.Create's matching does.
+    [Theory]
+    [InlineData("index:1", -1, AdapterType.Discrete)] // a suitable adapter listed first with index -1
+    [InlineData("type:discrete", 0, (AdapterType)99)] // adapter 0 has an undefined type
+    [InlineData("type:other", 1, AdapterType.Other)] // the first and last defined types still match
+    [InlineData("type:cpu", 1, AdapterType.Cpu)]
+    public void FileAdapter_OddAdapterInfo_IsMatchedWithoutThrowing(string adapter, int oddIndex, AdapterType oddType)
+    {
+        using ConfigFixture fixture = new($$"""{"graphics.adapter":"{{adapter}}"}""");
+        var backend = new OddAdapterBackend(fixture.Harness.Backend, oddIndex, oddType);
+
+        HostRunResult result = fixture.Run(o => backend.Use(ConfigFixture.ProfileB(o)));
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Contains(" adapter1 ", fixture.Effective(), StringComparison.Ordinal);
+        Assert.Empty(result.Degradations);
+        Assert.Empty(fixture.Warnings());
+    }
+
     // The Vulkan backend's enumeration creates an instance with the request's validation, so without the layer it fails
     // with Unavailable as Create does (VulkanBackend.EnumerateAdapters): the file adapter's check must not stop the run.
     [Theory]
@@ -257,6 +277,35 @@ public sealed class ConfigDegradationTests
         List<GraphicsAdapterInfo> adapters = fixture.Harness.Backend.Script.Adapters;
         adapters[0] = rejectFirst ? FakeBackendScript.CreateAdapter(0, "rejected for the test") : adapters[0];
         adapters[1] = rejectSecond ? FakeBackendScript.CreateAdapter(1, "rejected for the test") : adapters[1];
+    }
+
+    /// <summary>
+    /// The fake backend, listing one adapter with an odd index or type: index -1 is listed first as an extra, suitable
+    /// adapter; any other index has its type replaced. Device creation goes to the fake's real adapters.
+    /// </summary>
+    private sealed class OddAdapterBackend(FakeGraphicsBackend inner, int oddIndex, AdapterType oddType) : IGraphicsBackend
+    {
+        public string Name => inner.Name;
+
+        public EngineOptions Use(EngineOptions options) => options with { Backends = options.Backends with { Graphics = this } };
+
+        public Result<IReadOnlyList<GraphicsAdapterInfo>> EnumerateAdapters(BackendDeviceRequest request)
+        {
+            List<GraphicsAdapterInfo> adapters = [.. inner.EnumerateAdapters(request).Value];
+            if (oddIndex < 0)
+            {
+                adapters.Insert(0, FakeBackendScript.CreateAdapter(0) with { Index = oddIndex, Type = oddType, Name = "Odd GPU" });
+            }
+            else
+            {
+                adapters[oddIndex] = adapters[oddIndex] with { Type = oddType };
+            }
+
+            return adapters;
+        }
+
+        public Result<IBackendDevice> CreateDevice(BackendDeviceRequest request, int adapterIndex, BackendObjectTable objects) =>
+            inner.CreateDevice(request, adapterIndex, objects);
     }
 
     /// <summary>

@@ -215,7 +215,9 @@ internal sealed partial class HostRun
 
     // Whether a suitable adapter matches the selection by GraphicsDevice.Create's rule: the index, a name containing the
     // text (ordinal, ignoring case), or the type; Auto matches any. The selection's parts are internal to Graphics, so the
-    // index and the type compare by equality and the name text comes from the documented text form.
+    // index and the type compare by equality with a selection built from the adapter, and the name text comes from the
+    // documented text form. An adapter whose index is negative or whose type is undefined (GraphicsAdapterInfo allows
+    // both, and the factories refuse them) matches no index or type selection, as in Create.
     private static bool HasSuitableMatch(IReadOnlyList<GraphicsAdapterInfo> adapters, AdapterSelection selection)
     {
         const string NamePrefix = "name:";
@@ -223,8 +225,9 @@ internal sealed partial class HostRun
         foreach (GraphicsAdapterInfo adapter in adapters)
         {
             if (adapter.RejectionReasons.Count == 0
-                && (selection == AdapterSelection.Auto || selection == AdapterSelection.ByIndex(adapter.Index)
-                    || selection == AdapterSelection.ByType(adapter.Type)
+                && (selection == AdapterSelection.Auto
+                    || (adapter.Index >= 0 && selection == AdapterSelection.ByIndex(adapter.Index))
+                    || (adapter.Type is >= AdapterType.Other and <= AdapterType.Cpu && selection == AdapterSelection.ByType(adapter.Type))
                     || (text.StartsWith(NamePrefix, StringComparison.Ordinal)
                         && adapter.Name.Contains(text.AsSpan(NamePrefix.Length), StringComparison.OrdinalIgnoreCase))))
             {
