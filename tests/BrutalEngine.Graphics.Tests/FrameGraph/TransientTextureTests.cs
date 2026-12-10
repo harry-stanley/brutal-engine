@@ -32,7 +32,9 @@ public sealed partial class TransientTextureTests : IDisposable
     public TransientTextureTests()
     {
         _fixture.Script.RecordPlans = true;
-        _device = _fixture.Create();
+
+        // One frame in flight, so each frame's texture is free again in the next one; the InFlight rows cover more.
+        _device = _fixture.Create(_fixture.Options() with { FramesInFlight = 1 });
     }
 
     public void Dispose() => _fixture.Dispose();

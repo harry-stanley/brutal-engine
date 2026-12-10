@@ -11,8 +11,11 @@ namespace BrutalEngine.Graphics.Internal;
 /// </summary>
 /// <remarks>
 /// <para>
-/// An entry is free when it has no handles. The open frame hands an entry out by giving it handles, and the frame's end
-/// takes them back, so each entry goes to at most one caller per frame. Entries stay until <see cref="Clear"/>: the pool
+/// An entry is free when it has no handles. The open frame hands an entry out by giving it handles and stamping its
+/// frame number, and the frame's end takes the handles back, so each entry goes to at most one caller per frame. A free
+/// entry is handed out again only once its last frame has completed (the device waited for that frame's slot), so a
+/// frame still in flight never shares a texture with the open one: in steady state the pool holds up to one texture per
+/// description, request and frame in flight. Entries stay until <see cref="Clear"/>: the pool
 /// never shrinks, and its backend objects are its owner's to destroy or discard.
 /// </para>
 /// <para>
@@ -41,15 +44,19 @@ internal sealed class TransientTexturePool
         }
     }
 
-    /// <summary>Finds a free texture whose description equals <paramref name="description"/>, every field included.</summary>
+    /// <summary>
+    /// Finds a free texture whose description equals <paramref name="description"/>, every field included, and whose
+    /// last frame has completed, so no frame in flight can still use it.
+    /// </summary>
     /// <param name="description">The description to match.</param>
+    /// <param name="completedFrame">The newest frame whose GPU work has completed; -1 before any.</param>
     /// <returns>The entry's index; -1 when no free entry matches.</returns>
     /// <remarks>Allocates nothing.</remarks>
-    internal int FindFree(in TextureDescription description)
+    internal int FindFree(in TextureDescription description, long completedFrame)
     {
         for (int i = 0; i < Count; i++)
         {
-            if (_entries[i].Texture.IsNull && _entries[i].Description == description)
+            if (_entries[i].Texture.IsNull && _entries[i].LastFrame <= completedFrame && _entries[i].Description == description)
             {
                 return i;
             }
@@ -88,6 +95,9 @@ internal sealed class TransientTexturePool
 
         /// <summary>Its default view's backend id.</summary>
         public ulong ViewId;
+
+        /// <summary>The number of the last frame it was handed out to.</summary>
+        public long LastFrame;
 
         /// <summary>The handle the open frame handed it out under; null while free.</summary>
         public Handle Texture;

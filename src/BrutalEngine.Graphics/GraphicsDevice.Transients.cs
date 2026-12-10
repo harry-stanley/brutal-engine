@@ -68,7 +68,8 @@ public sealed partial class GraphicsDevice
             return LostError(CreateTransientTextureApi);
         }
 
-        int index = _transientTextures.FindFree(description);
+        // Only a texture whose last frame has completed: a frame still in flight may be writing it on the GPU.
+        int index = _transientTextures.FindFree(description, _completedFrameNumber);
         if (index < 0)
         {
             _transientTextures.ReserveOne();
@@ -87,6 +88,7 @@ public sealed partial class GraphicsDevice
         }
 
         ref TransientTexturePool.Entry entry = ref _transientTextures.Entries[index];
+        entry.LastFrame = _frameNumber;
 
         // Listed before the handles exist: if issuing them throws, the planner only discards a texture nothing uses.
         _planner.States.AddTransientTexture(entry.TextureId);

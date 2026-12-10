@@ -101,7 +101,10 @@ public readonly struct CommandList
     /// <para>
     /// The pool keeps every texture it created until <see cref="GraphicsDevice.Dispose"/> destroys them; a recovery
     /// discards them with the old backend device. Each frame hands each pooled texture out at most once, so asking twice
-    /// for one description in a frame gives two textures, and a later frame gets them back without a backend call.
+    /// for one description in a frame gives two textures. A pooled texture goes to a later frame only once the frame that
+    /// last used it has completed, so a frame still in flight never shares one with this frame: the pool is warm after
+    /// the first <see cref="GraphicsDeviceOptions.FramesInFlight"/> frames, and from then on each frame gets its textures
+    /// back without a backend call.
     /// Pooled textures aren't counted in <see cref="GraphicsStatistics.LiveObjects"/> or reported as leaks; the device owns
     /// them, so <c>Destroy</c> and <c>CreateTextureView</c> refuse a transient texture with
     /// <see cref="InvalidOperationException"/>.
