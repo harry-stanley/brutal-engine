@@ -40,14 +40,14 @@ internal sealed partial class VulkanDevice
     /// pipeline layouts, bind group layouts, shader modules, samplers, texture views, textures and buffers. Swapchain
     /// images and views and the frame bind groups of every slot not reset since aren't leaks: their ids are forgotten first. Then the swapchains,
     /// the surfaces (destroying those the device owns, the unused selection surface included), the validation canary,
-    /// the frame slots, the frame descriptor pools, the pipeline cache, the allocator, the device core and, when the device
+    /// the frame slots, the timestamp query pools (with <c>TimestampQueries</c>), the frame descriptor pools, the pipeline cache, the allocator, the device core and, when the device
     /// owns it, the instance (its messenger, then the instance, then the sink's handle).
     /// </para>
     /// <para>
     /// After a timeout loss (<see cref="VulkanCallGate.LostTimedOut"/>), including one the wait meets, a hung GPU may
     /// still use every object, so nothing native is waited for or destroyed: one <see cref="LogLevel.Error"/> line,
     /// <c>device abandoned after a GPU timeout: native objects leaked</c>, is logged, the frame slots' and pools'
-    /// unmanaged arrays are freed, and the instance and its sink's handle stay alive, because the layer may still call
+    /// unmanaged arrays are freed (the query pools are left alone), and the instance and its sink's handle stay alive, because the layer may still call
     /// back. A second call does nothing. May allocate (log text, the order's lambdas).
     /// </para>
     /// </remarks>
@@ -99,6 +99,11 @@ internal sealed partial class VulkanDevice
         }
 
         Step("frame slots", _slots.Dispose);
+        if (_queries is not null)
+        {
+            Step("query pools", _queries.Dispose);
+        }
+
         Step("frame pools", _framePools.Dispose);
         Step("pipeline cache", _cache.Dispose);
         Step("allocator", _vma.Destroy);
