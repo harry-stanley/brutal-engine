@@ -38,8 +38,8 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// its texture's id, isn't live. A stale texture handle in a view throws from the handle table, as it documents. The
 /// pass's label is recorded through <see cref="DebugGroupRecorder"/>, its begin label after the checks and before
 /// <c>vkCmdBeginRendering</c>, its end label after <c>vkCmdEndRendering</c>; an end while a group opened in the pass is
-/// still open is its <see cref="DebugGroupRecorder.Unbalanced"/> error with no call. The timestamp query indices aren't
-/// recorded: timestamps are a later issue's.
+/// still open is its <see cref="DebugGroupRecorder.Unbalanced"/> error with no call. The timestamp query indices are
+/// written by <see cref="FrameRecorder"/>, before <see cref="Begin"/> and after <see cref="End"/>.
 /// </para>
 /// <para>
 /// Pure apart from the native calls; the device's owner thread uses it. Allocates no managed memory: the attachment infos

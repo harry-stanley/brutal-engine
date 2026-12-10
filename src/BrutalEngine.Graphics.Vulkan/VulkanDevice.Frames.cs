@@ -1,11 +1,11 @@
 using System;
-using System.Diagnostics.CodeAnalysis;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan.Recording;
 using BrutalEngine.Graphics.Vulkan.Resources;
 using BrutalEngine.Graphics.Vulkan.Swapchains;
+using BrutalEngine.Graphics.Vulkan.Timing;
 
 namespace BrutalEngine.Graphics.Vulkan;
 
@@ -58,23 +58,27 @@ internal sealed partial class VulkanDevice
     }
 
     /// <summary>
-    /// Records and submits a planned frame: begins the slot's command buffer, records the fixed prologue (the validation
-    /// canary's barrier when one is pending; the timestamp reset will come first once timestamps exist), records the plan
+    /// Records and submits a planned frame. With timestamp queries it first readies the slot's query pool for the plan's
+    /// highest query index (<see cref="QueryPools.Prepare"/>, which grows the pool before anything refers to it); then it
+    /// begins the slot's command buffer, records the fixed prologue (the reset of the queries the plan uses, then the
+    /// validation canary's barrier when one is pending), records the plan with the slot's pool for its timestamp writes
     /// (ending with the host-read barrier when a copy wrote a <see cref="BackendMemory.HostReadback"/> buffer), then ends
     /// it and submits it with the slot's fence, waiting on each acquired image's acquire semaphore and signalling its
-    /// render-finished semaphore, both at <c>COLOR_ATTACHMENT_OUTPUT</c>.
+    /// render-finished semaphore, both at <c>COLOR_ATTACHMENT_OUTPUT</c>. Only a successful submit makes the frame's
+    /// timestamps readable.
     /// </summary>
     /// <param name="plan">The frame's plan, valid during the call only.</param>
     /// <returns>
-    /// Success once submitted; or the first failure (beginning, a record the recorder refuses, ending or submitting),
-    /// after which the slot's fence is still signalled unless the submit itself failed; or the gate's loss without a
-    /// driver call.
+    /// Success once submitted; or the first failure (growing the query pool, beginning, a record the recorder refuses,
+    /// ending or submitting), after which the slot's fence is still signalled unless the submit itself failed; or the
+    /// gate's loss without a driver call.
     /// </returns>
     /// <exception cref="ArgumentException">An acquired image names no live swapchain (a front-end bug); thrown before recording.</exception>
     /// <exception cref="InvalidOperationException">The command stream is malformed (a front-end bug).</exception>
     /// <remarks>
-    /// The acquired images resolve into arrays the device sizes at <c>CreateSwapchain</c> for every live swapchain, so
-    /// this allocates nothing.
+    /// The acquired images resolve into arrays the device sizes at <c>CreateSwapchain</c> for every live swapchain, and the
+    /// plan's queries are counted by reading its records once without copying, so this allocates nothing, also when the
+    /// query pool grows.
     /// </remarks>
     public Result Execute(in FramePlan plan)
     {
@@ -94,28 +98,58 @@ internal sealed partial class VulkanDevice
             _signals[i] = swapchain.GetRenderFinished(image);
         }
 
+        Result prepared = _queries?.Prepare(slot, CountQueries(plan.Commands)) ?? Result.Success;
+        if (prepared.IsFailure)
+        {
+            return prepared;
+        }
+
         Result<CommandBuffer> begun = _slots.BeginRecording(slot);
         if (!begun.TryGetValue(out CommandBuffer commands))
         {
             return begun.Error;
         }
 
+        _queries?.RecordReset(commands.Handle, slot);
         _canary?.Record(_commands, commands.Handle);
-        Result recorded = _recorder.Record(commands.Handle, plan, Context, _acquired.AsSpan(0, uses.Length));
-        return recorded.IsFailure ? recorded : _slots.Submit(slot, _waits.AsSpan(0, uses.Length), _signals.AsSpan(0, uses.Length));
+        Result recorded = _recorder.Record(commands.Handle, plan, Context, _acquired.AsSpan(0, uses.Length), _queries?.Pool(slot) ?? default);
+        Result submitted = recorded.IsFailure ? recorded : _slots.Submit(slot, _waits.AsSpan(0, uses.Length), _signals.AsSpan(0, uses.Length));
+        if (submitted.IsSuccess)
+        {
+            _queries?.Submitted(slot);
+        }
+
+        return submitted;
     }
 
-    /// <summary>Reads the timestamps a slot's last frame wrote; no frame writes any yet.</summary>
+    /// <summary>Reads the timestamps a slot's last submitted frame wrote, without waiting (section 11, "Reads, never waiting").</summary>
     /// <param name="frameSlot">The slot.</param>
-    /// <param name="ticks">Not written.</param>
+    /// <param name="ticks">
+    /// Receives one tick count per query index from 0, masked to the valid bits, when this returns true. A false without a
+    /// driver call leaves it as it was; after a read that returned false its contents are unspecified
+    /// (<see cref="QueryPools.TryRead"/>).
+    /// </param>
     /// <returns>
-    /// Always <see langword="false"/>: the device records no timestamp queries yet, so no frame has results, even when
-    /// <see cref="GraphicsFeatures.TimestampQueries"/> was negotiated.
+    /// <see langword="false"/> without a driver call when the device has no timestamp queries or is lost;
+    /// <see langword="false"/> while the slot's frame isn't complete (<see cref="IsFrameComplete"/>, whose failure, a loss
+    /// included, is false too); otherwise <see cref="QueryPools.TryRead"/>'s answer: <see langword="true"/> at once for an
+    /// empty <paramref name="ticks"/>, <see langword="false"/> when it is longer than the queries the slot's last
+    /// submitted frame used, and <see langword="false"/> for <c>NOT_READY</c> or an error (a loss marks the device lost,
+    /// which the next frame call reports). The slot's last submitted frame stays readable until the slot's next
+    /// <see cref="Execute"/> prepares its pool: <see cref="BeginFrame"/> doesn't forget it, because the front end reads a
+    /// slot's results after that call's fence wait.
     /// </returns>
-    /// <remarks>Never calls the driver. Allocates nothing.</remarks>
-    [SuppressMessage("Style", "IDE0060:Remove unused parameter", Justification = "The contract's signature (IBackendDevice.TryReadTimestamps); timestamp queries will read both (#329).")]
-    [SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "A contract member of the device (IBackendDevice.TryReadTimestamps).")]
-    public bool TryReadTimestamps(int frameSlot, Span<ulong> ticks) => false; // TODO(#329): read the slot's query pool.
+    /// <remarks>Never waits: neither call blocks, and the read passes no <c>WAIT</c> flag. Allocates nothing.</remarks>
+    public bool TryReadTimestamps(int frameSlot, Span<ulong> ticks)
+    {
+        if (_queries is null || _gate.IsLost)
+        {
+            return false;
+        }
+
+        Result<bool> complete = _slots.IsComplete(frameSlot);
+        return complete.IsSuccess && complete.Value && _queries.TryRead(frameSlot, ticks);
+    }
 
     /// <summary>
     /// Waits, bounded, until the device has finished all submitted work: each swapchain's armed present fences, then every
@@ -261,6 +295,26 @@ internal sealed partial class VulkanDevice
     /// <exception cref="ArgumentException"><paramref name="swapchain"/> isn't live (a front-end bug).</exception>
     /// <remarks>Allocates nothing.</remarks>
     public BackendPresent Present(ulong swapchain, int imageIndex) => LiveSwapchain(swapchain).Swapchain.Present(_core.Queue, imageIndex);
+
+    // The queries a plan uses: its highest timestamp query index plus 1, or 0 for none. Reads the records in place.
+    private static int CountQueries(ReadOnlySpan<byte> commands)
+    {
+        int highest = -1;
+        CommandReader reader = new(commands);
+        while (reader.MoveNext())
+        {
+            int query = reader.Kind switch
+            {
+                CommandKind.BeginRenderPass => reader.Payload<BeginRenderPassCommand>().TimestampQueryIndex,
+                CommandKind.BeginComputePass => reader.Payload<BeginComputePassCommand>().TimestampQueryIndex,
+                CommandKind.EndRenderPass or CommandKind.EndComputePass => reader.Payload<EndPassCommand>().TimestampQueryIndex,
+                _ => -1,
+            };
+            highest = Math.Max(highest, query);
+        }
+
+        return highest + 1;
+    }
 
     private SwapchainState LiveSwapchain(ulong id) =>
         _swapchains.TryGet(id, out SwapchainState? state) ? state : throw new ArgumentException("The id isn't a live swapchain of this device.", nameof(id));
