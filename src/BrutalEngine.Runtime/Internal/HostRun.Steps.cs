@@ -158,12 +158,18 @@ internal sealed partial class HostRun
             return;
         }
 
-        var file = EngineConfigFile.Read(read.Value, _log);
+        var file = EngineConfigFile.Read(read.Value);
         EngineOptions withFile = file.ApplyTo(_options);
         _options = WithCommandLine(withFile);
         if (file.LogLevel is { } level && _logLevel is null)
         {
             _logger!.SetMinimumLevel(level);
+        }
+
+        // After the file's level, so a player who asked for more logging also sees what the file got wrong.
+        foreach (string warning in file.Warnings)
+        {
+            _log.Warning($"{warning}");
         }
 
         // A file value stays the run's unless the command line sets it: applied over two different adapters the command

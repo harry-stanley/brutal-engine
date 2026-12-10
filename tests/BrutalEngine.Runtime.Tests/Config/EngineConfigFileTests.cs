@@ -202,6 +202,18 @@ public sealed class EngineConfigFileTests
     }
 
     [Fact]
+    public void LogLevel_AppliesBeforeTheFilesWarnings()
+    {
+        // From code the minimum is Error, so the file's warnings show only once its log.level (debug) is applied.
+        using ConfigFixture fixture = new("""{"window.mode":"huge","log.level":"debug"}""");
+
+        _ = fixture.Run(ConfigFixture.ProfileA);
+
+        Assert.Contains("'window.mode' has the bad value 'huge'", Assert.Single(fixture.Warnings()), StringComparison.Ordinal);
+        Assert.EndsWith(" Debug/Debug", fixture.Effective(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void NoFile_NothingChangesAndNothingIsLogged()
     {
         using ConfigFixture fixture = new(contents: null);
