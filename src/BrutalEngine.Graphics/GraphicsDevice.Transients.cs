@@ -88,6 +88,9 @@ public sealed partial class GraphicsDevice
 
         ref TransientTexturePool.Entry entry = ref _transientTextures.Entries[index];
 
+        // Listed before the handles exist: if issuing them throws, the planner only discards a texture nothing uses.
+        _planner.States.AddTransientTexture(entry.TextureId);
+
         // Owned handles, like a swapchain image's: never counted, reported as leaks, destroyed or given other views.
         (entry.Texture, entry.View) = _handles.AddSwapchainImage(entry.TextureId, entry.ViewId, entry.Description);
         return new TextureHandle(entry.Texture);

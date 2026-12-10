@@ -132,8 +132,9 @@ public sealed partial class GraphicsDevice
     /// device's, or <c>default</c>. Or a pass is open (its encoder's <c>End</c> comes first), or a debug group the list
     /// opened is; the frame stays open, on a lost device too. Or a pass or a copy needs one texture subresource in two
     /// states (a texture sampled through one bind group and bound as storage through another in one pass, or a
-    /// <c>CopyTextureToTexture</c> within one subresource): the message names the texture and the pass, nothing is
-    /// planned or submitted and the frame stays open (docs/design/graphics.md section 10).
+    /// <c>CopyTextureToTexture</c> within one subresource), or a render pass loads a transient texture's subresource at its
+    /// first use in the frame (<see cref="CommandList.CreateTransientTexture"/>): the message names the texture and the
+    /// pass, nothing is planned or submitted and the frame stays open (docs/design/graphics.md section 10).
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The plan's memory couldn't grow; the frame stays open and nothing was submitted.
