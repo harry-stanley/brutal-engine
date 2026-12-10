@@ -100,7 +100,7 @@ public sealed partial class GraphicsDevice
     /// <para>
     /// In order: every owner's <see cref="IGpuResourceOwner.OnDeviceLost"/>, newest registration first; the old backend
     /// device's validation counts go into <see cref="Statistics"/>; every id held for it (deletion queues, upload blocks,
-    /// swapchains and surfaces) is dropped without a backend call, and it is disposed; every handle is released, so every
+    /// the pooled transient render targets, swapchains and surfaces) is dropped without a backend call, and it is disposed; every handle is released, so every
     /// buffer, texture, view, sampler and swapchain image handle is stale; the new device is created; each swapchain gets
     /// a new surface, so its next acquire recreates it in place and reports <see cref="AcquireStatus.Recreated"/>; the
     /// device stops being lost; then every owner's <see cref="IGpuResourceOwner.OnDeviceRecreated"/>, oldest first. The
@@ -338,6 +338,7 @@ public sealed partial class GraphicsDevice
         }
 
         _ = _handles.TakeAll();
+        _transientTextures.Clear();
         _planner.Clear();
         if (!_backendGone)
         {

@@ -131,6 +131,19 @@ public sealed partial class GraphicsDevice
         _aliased.Clear();
     }
 
+    // Dispose's part: each pooled texture's default view, then the texture. A frame's handles of them are owned entries,
+    // which the handle tables never destroy.
+    private void DestroyTransientTextures()
+    {
+        foreach (ref TransientTexturePool.Entry entry in _transientTextures.Entries)
+        {
+            _backend.Destroy(BackendObjectKind.TextureView, entry.ViewId);
+            _backend.Destroy(BackendObjectKind.Texture, entry.TextureId);
+        }
+
+        _transientTextures.Clear();
+    }
+
     // At SubmitFrame, on a lost device too: the frame's transient textures go stale and their pooled textures are free.
     private void EndTransientTextures()
     {
