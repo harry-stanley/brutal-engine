@@ -121,6 +121,10 @@ public sealed class CursorTests
             Apply(overlay, ImGuiMouseCursor.Hand);
             fixture.Frame(overlay);
             overlay.UpdateCursor();
+
+            // Restored as soon as the capture ends, not only by the Dispose below.
+            Assert.Equal([SystemCursor.Default], fixture.Platform.CursorCalls);
+            Assert.Equal([false, true], fixture.Platform.CursorVisibleCalls);
         }
 
         overlay.Dispose();
