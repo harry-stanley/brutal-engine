@@ -166,7 +166,10 @@ internal enum ExitCode
     /// <summary>The Khronos validation layer reported at least one error or warning.</summary>
     ValidationMessages = 2,
 
-    /// <summary>Setup failed: no suitable device, missing layer, wrong loader, or an exception.</summary>
+    /// <summary>
+    /// Setup failed: no suitable device, missing layer, wrong loader, or an exception; for graphics-device, also a
+    /// warning or error the engine logged outside validation, or a dropped log record.
+    /// </summary>
     SetupFailure = 3,
 
     /// <summary>Bad command line.</summary>

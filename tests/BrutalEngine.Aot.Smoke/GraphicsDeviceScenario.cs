@@ -25,6 +25,9 @@ internal static class GraphicsDeviceScenario
     /// <summary>The scenario's name on the command line.</summary>
     public const string Name = "graphics-device";
 
+    // The category the backend logs the validation layer's messages under.
+    private const string ValidationCategory = "Graphics.Validation";
+
     private const int Size = 16;
     private const int BytesPerRow = TextureBufferCopy.RowPitchAlignment;
     private const int FrameBytes = BytesPerRow * Size;
@@ -40,8 +43,9 @@ internal static class GraphicsDeviceScenario
     /// <summary>Runs the scenario.</summary>
     /// <returns>
     /// <see cref="ExitCode.Pass"/>; <see cref="ExitCode.PixelMismatch"/> for a wrong pixel;
-    /// <see cref="ExitCode.ValidationMessages"/> when validation reported an error or a warning; or
-    /// <see cref="ExitCode.SetupFailure"/>.
+    /// <see cref="ExitCode.ValidationMessages"/> when validation reported an error or a warning, while rendering or
+    /// during the device's teardown; or <see cref="ExitCode.SetupFailure"/>, also for any other log record at
+    /// <see cref="LogLevel.Warning"/> or above (a backend leak report, say) or a log record the sink had to drop.
     /// </returns>
     public static ExitCode Run()
     {
@@ -52,15 +56,31 @@ internal static class GraphicsDeviceScenario
             result = RunDevice(logger);
         }
 
+        // Read after the logger is disposed, so the device's teardown messages are in.
         var records = new MemoryLogRecord[sink.CapacityEntries];
         byte[] messages = new byte[sink.CapacityBytes];
         int count = sink.CopyTo(records, messages);
+        int validation = 0;
+        int warnings = 0;
         for (int i = 0; i < count; i++)
         {
             Console.WriteLine($"log: {records[i].Level} {records[i].Category}: {Encoding.UTF8.GetString(records[i].Message.Span)}");
+            if (records[i].Level >= LogLevel.Warning)
+            {
+                validation += records[i].Category == ValidationCategory ? 1 : 0;
+                warnings += records[i].Category == ValidationCategory ? 0 : 1;
+            }
         }
 
-        return result;
+        if (sink.DroppedCount != 0)
+        {
+            Console.WriteLine($"The log sink dropped {sink.DroppedCount} records, which may have been warnings.");
+        }
+
+        Console.WriteLine($"Log: {validation} validation messages, {warnings} other warnings or errors.");
+        return validation != 0 ? ExitCode.ValidationMessages
+            : result == ExitCode.Pass && (warnings != 0 || sink.DroppedCount != 0) ? ExitCode.SetupFailure
+            : result;
     }
 
     private static ExitCode RunDevice(Logger logger)
