@@ -87,14 +87,14 @@ public readonly struct CommandList
     /// </returns>
     /// <exception cref="InvalidOperationException">
     /// The list isn't its device's open frame: <c>default</c>, or a copy from a submitted frame. Or every texture or
-    /// texture view handle slot is live or retired (that kind's handle allocator is exhausted); a texture the call
-    /// created stays pooled.
+    /// texture view handle slot is live or retired (that kind's handle allocator is exhausted); a texture the pool
+    /// already took stays pooled.
     /// </exception>
     /// <exception cref="ArgumentException">The description breaks a structural rule (docs/design/graphics.md section 5).</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// A value in the description is outside its range or enum, or a side or the layers exceed the device's limits.
     /// </exception>
-    /// <exception cref="OutOfMemoryException">The device's tables couldn't grow; a texture the call created stays pooled.</exception>
+    /// <exception cref="OutOfMemoryException">The device's tables couldn't grow; a texture the pool already took stays pooled.</exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
     /// <remarks>

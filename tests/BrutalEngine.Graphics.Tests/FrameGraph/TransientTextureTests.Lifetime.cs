@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
@@ -67,6 +68,14 @@ public sealed partial class TransientTextureTests
         Assert.Equal(
             [(BackendObjectKind.TextureView, views[0]), (BackendObjectKind.Texture, textures[0]), (BackendObjectKind.TextureView, views[1]), (BackendObjectKind.Texture, textures[1])],
             destroyed.Select(call => (call.Kind!.Value, call.Id)));
+        if (state == "healthy")
+        {
+            // Frames were submitted, so the GPU is waited for before anything it may still use is destroyed.
+            List<FakeBackendCall> after = [.. backend.Calls.Skip(calls)];
+            int wait = after.FindIndex(call => call.Operation == Op.WaitIdle);
+            Assert.InRange(wait, 0, after.IndexOf(destroyed[0]) - 1);
+        }
+
         Assert.DoesNotContain(_fixture.Entries(), entry => entry.Message.Contains("Leak", StringComparison.Ordinal));
     }
 

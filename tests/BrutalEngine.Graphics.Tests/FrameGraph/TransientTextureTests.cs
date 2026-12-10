@@ -251,6 +251,9 @@ public sealed partial class TransientTextureTests : IDisposable
         _ = _device.BeginFrame(out CommandList submitted);
         _ = _device.SubmitFrame(submitted);
         Assert.Throws<InvalidOperationException>(() => submitted.CreateTransientTexture(_light));
+
+        // The open-frame guard comes before the description check.
+        Assert.Throws<InvalidOperationException>(() => submitted.CreateTransientTexture(_light with { Width = 0 }));
         _ = _device.BeginFrame(out CommandList commands);
         int calls = _fixture.BackendDevice.Calls.Count;
 
