@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "shaders": [
+    {
+      "source": "overlay.slang",
+      "entries": [
+        { "name": "vertexMain", "stage": "vertex" },
+        { "name": "fragmentMain", "stage": "fragment" }
+      ],
+      "matrixLayout": "column-major"
+    }
+  ]
+}

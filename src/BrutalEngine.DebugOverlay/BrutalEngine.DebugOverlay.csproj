@@ -16,4 +16,12 @@
     <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
     <PackageReference Include="Ahwoo.Brutal.ImGui" />
   </ItemGroup>
+
+  <!--
+    The overlay shader's cooked SPIR-V (ADR-0012): Shaders/shaders.cook.json lists the source, and CI's cook job re-cooks
+    it and fails on any byte difference. The overlay reads the modules by these resource names.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders/*.spv" LogicalName="BrutalEngine.DebugOverlay.Shaders.%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
