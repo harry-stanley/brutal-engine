@@ -75,6 +75,11 @@ public sealed class CursorTests
 
             Assert.Equal([SystemCursor.Text, SystemCursor.Default], fixture.Platform.CursorCalls);
             Assert.Equal([true], fixture.Platform.CursorVisibleCalls);
+            if (step == ThrowingStep.DestroyContext)
+            {
+                // The window is alive here: the overlay's text input is still stopped after the throw.
+                Assert.Equal([true, false], fixture.FakeWindow.TextInputCalls);
+            }
         }
         finally
         {
