@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
@@ -45,12 +46,14 @@ public sealed class PackLayoutTests
             Assert.Contains("BrutalEngine.Core", dependencies);
             Assert.DoesNotContain("BrutalEngine.Generators", dependencies);
 
-            // A consumer: the packaged generator, loaded as the compiler loads analyzers, run over code that references
-            // the packaged World assembly, gives the component its IComponent implementation.
+            // A consumer: the packaged generators, exactly the component and system generators, loaded as the compiler
+            // loads analyzers and run over code that references the packaged World assembly, give the component its
+            // IComponent implementation and the system its ISystem implementation.
             string generatorPath = Extract(archive, GeneratorEntry, output);
             string worldPath = Extract(archive, "lib/net11.0/BrutalEngine.World.dll", output);
             ImmutableArray<ISourceGenerator> generators = new AnalyzerFileReference(generatorPath, new GeneratorHarness.IsolatedAnalyzerLoader("PackagedGenerator"))
                 .GetGenerators(LanguageNames.CSharp);
+            Assert.Equal(["ComponentGenerator", "SystemGenerator"], generators.Select(g => g.GetGeneratorType().Name).Order(StringComparer.Ordinal));
             const string consumer = """
                 using BrutalEngine.World;
 
@@ -62,22 +65,36 @@ public sealed class PackLayoutTests
                     public float X;
                 }
 
+                [EcsSystem]
+                public sealed partial class MoveSystem
+                {
+                    private void Execute(ref Velocity velocity) => velocity.X += 1;
+                }
+
                 public static class Use
                 {
                     public static ComponentInfo Info() => Of<Velocity>();
+
+                    public static ISystem System() => new MoveSystem();
 
                     private static ComponentInfo Of<T>()
                         where T : IComponent
                         => T.Info;
                 }
                 """;
-            (Compilation compiled, GeneratorRunResult result) = GeneratorHarness.Run(
-                Assert.Single(generators),
-                GeneratorHarness.Compile(GeneratorHarness.References(worldPath), consumer),
-                TestContext.Current.CancellationToken);
+            GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, parseOptions: GeneratorHarness.ParseOptions)
+                .RunGeneratorsAndUpdateCompilation(
+                    GeneratorHarness.Compile(GeneratorHarness.References(worldPath), consumer),
+                    out Compilation compiled,
+                    out ImmutableArray<Diagnostic> generatorDiagnostics,
+                    TestContext.Current.CancellationToken);
+            Assert.Empty(generatorDiagnostics);
+            Assert.All(driver.GetRunResult().Results, r => Assert.Null(r.Exception));
 
-            // The full name, then its FNV-1a 64 (computed outside this code base).
-            Assert.Equal("Consumer.Velocity.6B41915A0FA4FEF2.g.cs", Assert.Single(result.GeneratedSources).HintName);
+            // Each full name, then its FNV-1a 64 (computed outside this code base).
+            Assert.Equal(
+                ["Consumer.MoveSystem.9AA46B5ECDC5968D.g.cs", "Consumer.Velocity.6B41915A0FA4FEF2.g.cs"],
+                driver.GetRunResult().GeneratedTrees.Select(t => Path.GetFileName(t.FilePath)).Order(StringComparer.Ordinal));
             Assert.Empty(GeneratorHarness.Problems(compiled.GetDiagnostics(TestContext.Current.CancellationToken)));
         }
         finally
