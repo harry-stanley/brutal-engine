@@ -10,6 +10,12 @@ namespace BrutalEngine.DebugOverlay.Tests.Visibility;
 
 public sealed class VisibilityTests
 {
+    public enum HideBy
+    {
+        SetVisible,
+        ToggleKeyMidBatch,
+    }
+
     [Fact]
     public void StartVisibleFalse_StartsHidden()
     {
@@ -118,6 +124,42 @@ public sealed class VisibilityTests
         Assert.Equal(mouse, MouseInputTests.MousePos(overlay));
         Assert.Equal(0, QueuedEvents(overlay));
         Assert.False(OverlayFixture.ReadIO(overlay, io => io.AppFocusLost));
+    }
+
+    [Theory]
+    [InlineData(HideBy.SetVisible)]
+    [InlineData(HideBy.ToggleKeyMidBatch)]
+    public void HidingFrame_ReportsNoCaptureAndStopsTextInput(HideBy hideBy)
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create(fixture.Options() with { StartVisible = true, ToggleKey = Scancode.Grave });
+        var buffer = new ImInputString(32);
+        fixture.Frame(overlay);
+        Widgets.ActivateTextField(fixture, overlay, buffer);
+        Widgets.TextField(overlay, buffer);
+        fixture.Platform.Enqueue(TestEvents.Motion(fixture.FakeWindow.Id, Widgets.Inside, Widgets.Inside));
+        fixture.Frame(overlay);
+        Assert.Equal(new OverlayCapture(true, true, true), overlay.Capture);
+        Assert.Equal([true], fixture.FakeWindow.TextInputCalls);
+
+        if (hideBy == HideBy.SetVisible)
+        {
+            overlay.SetVisible(false);
+        }
+        else
+        {
+            fixture.EnqueueKey(true, Scancode.A, new Keycode('a'));
+            fixture.EnqueueKey(true, Scancode.Grave, new Keycode('`'));
+            fixture.EnqueueKey(true, Scancode.B, new Keycode('b'));
+        }
+
+        fixture.Frame(overlay);
+
+        // The single frame that hides already reports nothing captured and stops the text input the overlay started.
+        Assert.False(overlay.IsVisible);
+        Assert.Equal(OverlayCapture.None, overlay.Capture);
+        Assert.Equal([true, false], fixture.FakeWindow.TextInputCalls);
+        Assert.False(fixture.FakeWindow.IsTextInputActive);
     }
 
     [Theory]
