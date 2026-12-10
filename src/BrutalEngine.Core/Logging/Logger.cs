@@ -42,8 +42,10 @@ public sealed class Logger : IDisposable
 
     private readonly Lock _lock = new();
     private readonly ILogSink[] _sinks;
-    private readonly Dictionary<string, LogCategoryState> _categories = new(StringComparer.Ordinal);
-    private readonly LogLevel _minimumLevel;
+    private readonly Dictionary<string, CategoryEntry> _categories = new(StringComparer.Ordinal);
+
+    // The level new categories get, and SetMinimumLevel gives the categories SetLevel hasn't set; written under _lock.
+    private LogLevel _minimumLevel;
     private long _sinkFailureCount;
     private volatile bool _disposed;
     private bool _dispatching;
@@ -123,7 +125,10 @@ public sealed class Logger : IDisposable
     /// <summary>The buffers enabled messages are formatted into. Used by <see cref="LogMessageHandler{TLevel}"/>.</summary>
     internal MessageBufferCache MessageBuffers { get; }
 
-    /// <summary>Returns the category with this name, creating it at the minimum level the first time.</summary>
+    /// <summary>
+    /// Returns the category with this name, creating it at the minimum level the first time (the latest
+    /// <see cref="SetMinimumLevel"/>, else <see cref="LoggerOptions.MinimumLevel"/>).
+    /// </summary>
     /// <param name="name">1 to 64 characters from <c>A-Z</c>, <c>a-z</c>, <c>0-9</c>, <c>.</c>, <c>_</c> and <c>-</c>. Case-sensitive.</param>
     /// <returns>The category. Equal to every other category this logger returned for the same name.</returns>
     /// <remarks>Allocates when the category is new.</remarks>
@@ -139,7 +144,7 @@ public sealed class Logger : IDisposable
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!_categories.TryGetValue(name, out LogCategoryState? state))
+            if (!_categories.TryGetValue(name, out CategoryEntry? entry))
             {
                 if (_categories.Count >= MaxCategories)
                 {
@@ -147,15 +152,18 @@ public sealed class Logger : IDisposable
                         $"The logger already has {MaxCategories} categories, its maximum, so '{name}' was not created. Reuse categories instead of creating them per object or per message.");
                 }
 
-                state = new LogCategoryState(this, name, _minimumLevel);
-                _categories.Add(name, state);
+                entry = new CategoryEntry(new LogCategoryState(this, name, _minimumLevel));
+                _categories.Add(name, entry);
             }
 
-            return new LogCategory(state);
+            return new LogCategory(entry.State);
         }
     }
 
-    /// <summary>Sets the level of one category, overriding <see cref="LoggerOptions.MinimumLevel"/> for it.</summary>
+    /// <summary>
+    /// Sets the level of one category, overriding <see cref="LoggerOptions.MinimumLevel"/> and every later
+    /// <see cref="SetMinimumLevel"/> for it.
+    /// </summary>
     /// <param name="category">A category created by this logger.</param>
     /// <param name="level">The new level. <see cref="LogLevel.None"/> turns the category off.</param>
     /// <remarks>Takes effect for log calls that start after it returns. Doesn't allocate.</remarks>
@@ -179,6 +187,43 @@ public sealed class Logger : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             state.Level = level;
+            _categories[state.Name].Overridden = true;
+        }
+    }
+
+    /// <summary>
+    /// Changes the logger's minimum level: the level of categories created from now on and of every existing category
+    /// whose level <see cref="SetLevel"/> hasn't set.
+    /// </summary>
+    /// <param name="level">The new minimum level. <see cref="LogLevel.None"/> turns those categories off.</param>
+    /// <remarks>
+    /// Replaces <see cref="LoggerOptions.MinimumLevel"/> for the rest of the logger's life; a category whose level
+    /// <see cref="SetLevel"/> set keeps it, even when it equals the old minimum. Takes effect for log calls that start
+    /// after it returns. Thread-safe. Doesn't allocate.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> isn't a defined <see cref="LogLevel"/>; nothing changes.</exception>
+    /// <exception cref="ObjectDisposedException">The logger is disposed.</exception>
+    public void SetMinimumLevel(LogLevel level)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        // A range check, not Enum.IsDefined, for the reason SetLevel gives.
+        if (level > LogLevel.None)
+        {
+            throw new ArgumentOutOfRangeException(nameof(level), level, "Not a defined LogLevel.");
+        }
+
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _minimumLevel = level;
+            foreach (CategoryEntry entry in _categories.Values)
+            {
+                if (!entry.Overridden)
+                {
+                    entry.State.Level = level;
+                }
+            }
         }
     }
 
@@ -220,9 +265,9 @@ public sealed class Logger : IDisposable
             }
 
             _disposed = true;
-            foreach (LogCategoryState state in _categories.Values)
+            foreach (CategoryEntry entry in _categories.Values)
             {
-                state.Level = LogLevel.None;
+                entry.State.Level = LogLevel.None;
             }
 
             FlushSinks();
@@ -304,6 +349,14 @@ public sealed class Logger : IDisposable
         }
 
         return state;
+    }
+
+    // One category and whether SetLevel set its level, which SetMinimumLevel then leaves alone; written under _lock.
+    private sealed class CategoryEntry(LogCategoryState state)
+    {
+        public LogCategoryState State { get; } = state;
+
+        public bool Overridden { get; set; }
     }
 
     // Called with _lock held.

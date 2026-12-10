@@ -109,6 +109,7 @@ BrutalEngine.Core.Logging.Logger.Flush() -> void
 BrutalEngine.Core.Logging.Logger.IsEnabled(BrutalEngine.Core.Logging.LogCategory category, BrutalEngine.Core.Logging.LogLevel level) -> bool
 BrutalEngine.Core.Logging.Logger.Logger(BrutalEngine.Core.Logging.LoggerOptions! options) -> void
 BrutalEngine.Core.Logging.Logger.SetLevel(BrutalEngine.Core.Logging.LogCategory category, BrutalEngine.Core.Logging.LogLevel level) -> void
+BrutalEngine.Core.Logging.Logger.SetMinimumLevel(BrutalEngine.Core.Logging.LogLevel level) -> void
 BrutalEngine.Core.Logging.Logger.SinkFailureCount.get -> long
 BrutalEngine.Core.Logging.LoggerOptions
 BrutalEngine.Core.Logging.LoggerOptions.<Clone>$() -> BrutalEngine.Core.Logging.LoggerOptions!
