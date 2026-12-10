@@ -130,7 +130,7 @@ public sealed class SteadyFrameTests
         };
 
         // Made before the run: a hook that made them would allocate in a measured frame.
-        PlatformEvent displayEvent = DisplayEvent(cause);
+        PlatformEvent[] displayEvents = DisplayEvents(cause);
         FakePlatformWindow? window = null;
         long current = -1;
         bool markInSystem = false;
@@ -159,7 +159,7 @@ public sealed class SteadyFrameTests
                 AllocateFor(in frame, excluded);
                 if (!IsPaused(in frame) && frame.FrameNumber == CauseFrame - 1)
                 {
-                    Arrange(cause, harness, frame.Engine, added, in displayEvent);
+                    Arrange(cause, harness, frame.Engine, added, displayEvents);
                 }
 
                 if (cause == Cause.SwapchainCreatedOnRestore && !IsPaused(in frame) && frame.FrameNumber == CauseFrame - 2)
@@ -536,13 +536,17 @@ public sealed class SteadyFrameTests
     }
 
     // Sets the cause up at the end of the frame before CauseFrame.
-    private static void Arrange(Cause cause, SteadyHarness harness, EngineContext context, MotionSystem added, in PlatformEvent displayEvent)
+    private static void Arrange(Cause cause, SteadyHarness harness, EngineContext context, MotionSystem added, PlatformEvent[] displayEvents)
     {
         FakeBackendScript script = harness.Backend.Script;
         switch (cause)
         {
             case Cause.DisplayAdded or Cause.DisplayRemoved or Cause.DisplayContentScaleChanged or Cause.DisplayCurrentModeChanged:
-                harness.Platform!.Enqueue(in displayEvent);
+                foreach (ref readonly PlatformEvent queued in displayEvents.AsSpan())
+                {
+                    harness.Platform!.Enqueue(in queued);
+                }
+
                 break;
             case Cause.SystemAddedToFixedUpdate or Cause.SystemAddedToUpdate or Cause.SystemAddedToPostUpdate:
                 ScheduleLabel label = cause == Cause.SystemAddedToFixedUpdate ? ScheduleLabel.FixedUpdate
@@ -569,16 +573,21 @@ public sealed class SteadyFrameTests
         }
     }
 
-    // The display event of a display cause; a default event for the others.
-    private static PlatformEvent DisplayEvent(Cause cause) => cause switch
+    // The batch a display cause queues: a window's display event ahead of the display event, so the rule has to look past
+    // an event it skips to find the display event behind it. Empty for the other causes.
+    private static PlatformEvent[] DisplayEvents(Cause cause)
     {
-        Cause.DisplayAdded => PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.DisplayAdded, default, 1), new DisplayId(1)),
-        Cause.DisplayRemoved => PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.DisplayRemoved, default, 1), new DisplayId(1)),
-        Cause.DisplayCurrentModeChanged => PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.DisplayCurrentModeChanged, default, 1), new DisplayId(1)),
-        Cause.DisplayContentScaleChanged => PlatformEvent.CreateDisplayScale(
-            new PlatformEventHeader(PlatformEventKind.DisplayContentScaleChanged, default, 1), new DisplayId(1), 2),
-        _ => default,
-    };
+        var leading = PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.WindowDisplayChanged, new WindowId(7), 1), new DisplayId(1));
+        return cause switch
+        {
+            Cause.DisplayAdded => [leading, PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.DisplayAdded, default, 1), new DisplayId(1))],
+            Cause.DisplayRemoved => [leading, PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.DisplayRemoved, default, 1), new DisplayId(1))],
+            Cause.DisplayCurrentModeChanged => [leading, PlatformEvent.CreateDisplay(new PlatformEventHeader(PlatformEventKind.DisplayCurrentModeChanged, default, 1), new DisplayId(1))],
+            Cause.DisplayContentScaleChanged => [leading, PlatformEvent.CreateDisplayScale(
+                new PlatformEventHeader(PlatformEventKind.DisplayContentScaleChanged, default, 1), new DisplayId(1), 2)],
+            _ => [],
+        };
+    }
 
     // Checks the cause really happened in the frame the row expects.
     private static void AssertArranged(Cause cause, SteadyProbe probe, MotionSystem added)
