@@ -93,6 +93,43 @@ public sealed partial class SystemGeneratorTests
         }
     }
 
+    [Fact]
+    public void ForeignTermAttributes_AddNoTerms()
+    {
+        // Generic attributes with the term attributes' names, declared in another namespace, aren't query terms.
+        const string source = """
+            using BrutalEngine.Generators.Tests.Systems;
+            using BrutalEngine.World;
+
+            namespace Other
+            {
+                [System.AttributeUsage(System.AttributeTargets.Method)] public sealed class WithAttribute<T> : System.Attribute { }
+                [System.AttributeUsage(System.AttributeTargets.Method)] public sealed class WithoutAttribute<T> : System.Attribute { }
+                [System.AttributeUsage(System.AttributeTargets.Method)] public sealed class ChangedAttribute<T> : System.Attribute { }
+                [System.AttributeUsage(System.AttributeTargets.Method)] public sealed class AddedAttribute<T> : System.Attribute { }
+            }
+
+            namespace N
+            {
+                [EcsSystem]
+                public sealed partial class S
+                {
+                    [Other.With<Marker>, Other.Without<Frozen>, Other.Changed<Position>, Other.Added<Velocity>]
+                    private void Execute(ref Position position) => position.X++;
+                }
+            }
+            """;
+        GeneratorRunResult result = GeneratorHarness.RunReporting(
+            new SystemGenerator().AsSourceGenerator(),
+            GeneratorHarness.Compile(SystemSnippet.References, source),
+            TestContext.Current.CancellationToken);
+
+        Assert.Contains(
+            $"_query = builder.Query().Write<{Types}Position>().Build();\n",
+            Assert.Single(result.GeneratedSources).SourceText.ToString(),
+            StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("not sealed", "[EcsSystem] public partial class S { private void Execute(ref Position p) { } }")]
     [InlineData("not partial", "[EcsSystem] public sealed class S { private void Execute(ref Position p) { } }")]
