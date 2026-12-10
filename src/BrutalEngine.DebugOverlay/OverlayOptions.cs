@@ -7,8 +7,9 @@ namespace BrutalEngine.DebugOverlay;
 /// <summary>The settings <see cref="Overlay.Create(OverlayOptions)"/> reads: the device, platform, window and logger the overlay uses.</summary>
 /// <remarks>
 /// An immutable record, safe to share between threads. The overlay owns none of the objects it names: each must outlive
-/// the overlay, so the host disposes the overlay before the device and the window. Every member is required and must not
-/// be <see langword="null"/>; <see cref="Overlay.Create(OverlayOptions)"/> checks them before anything else.
+/// the overlay, so the host disposes the overlay before the device and the window. <see cref="Device"/>,
+/// <see cref="Platform"/>, <see cref="Window"/> and <see cref="Logger"/> are required and must not be
+/// <see langword="null"/>; <see cref="Overlay.Create(OverlayOptions)"/> checks them before anything else.
 /// </remarks>
 public sealed record OverlayOptions
 {
@@ -30,4 +31,21 @@ public sealed record OverlayOptions
     /// <summary>The logger the overlay writes to, in the category <c>DebugOverlay</c>. Not owned.</summary>
     /// <value>A live logger.</value>
     public required Logger Logger { get; init; }
+
+    /// <summary>The key that shows and hides the overlay, by its physical position on the keyboard.</summary>
+    /// <value>
+    /// <see cref="Scancode.Grave"/> (left of 1 on a US layout) by default; <see langword="null"/>: no key, so only
+    /// <see cref="Overlay.SetVisible(bool)"/> shows and hides the overlay. The key's events are never fed to ImGui.
+    /// Otherwise it must be a defined <see cref="Scancode"/> other than <see cref="Scancode.Unknown"/>: the key events
+    /// without a scancode would all toggle the overlay, and an undefined value would never toggle it.
+    /// <see cref="Overlay.Create(OverlayOptions)"/> throws <see cref="System.ArgumentException"/> for either, before it
+    /// creates anything.
+    /// </value>
+    public Scancode? ToggleKey { get; init; } = Scancode.Grave;
+
+    /// <summary>Whether the overlay is shown from the start.</summary>
+    /// <value>
+    /// <see langword="false"/> by default: hidden until the toggle key or <see cref="Overlay.SetVisible(bool)"/> shows it.
+    /// </value>
+    public bool StartVisible { get; init; }
 }

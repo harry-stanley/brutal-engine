@@ -16,9 +16,9 @@ namespace BrutalEngine.DebugOverlay.Tests;
 
 /// <summary>
 /// What an overlay needs, without a GPU or a display: a device on the fake graphics backend, a fake platform with one
-/// window (no surface), a logger, a tracking allocator that must end with no live allocations, and a counting native seam
-/// over the real ImGui library. One per test, never shared. The device and the platform are created, and later disposed,
-/// on the given owner threads, or on the constructing thread when none is given.
+/// window (no surface) that has input focus, a logger, a tracking allocator that must end with no live allocations, and a
+/// counting native seam over the real ImGui library. One per test, never shared. The device and the platform are created,
+/// and later disposed, on the given owner threads, or on the constructing thread when none is given.
 /// </summary>
 internal sealed class OverlayFixture : IDisposable
 {
@@ -44,6 +44,10 @@ internal sealed class OverlayFixture : IDisposable
         {
             var platform = new FakePlatform(new FakePlatformOptions());
             var window = (FakePlatformWindow)platform.CreateWindow(new WindowOptions { Surface = WindowSurface.None }).Value;
+
+            // A real window has focus once shown; the focus events this queues are drained, so no test sees them.
+            window.ChangeState(WindowState.Visible | WindowState.InputFocus);
+            _ = platform.PumpEvents();
             return (platform, window);
         });
         Window = pixelDensity == 1f ? FakeWindow : new DensityWindow(FakeWindow, pixelDensity);
@@ -70,11 +74,18 @@ internal sealed class OverlayFixture : IDisposable
 
     public CountingImGuiNative Native { get; } = new();
 
-    /// <summary>Options naming this fixture's device, platform, window and logger.</summary>
-    public OverlayOptions Options() => new() { Device = Device, Platform = Platform, Window = Window, Logger = Logger };
+    /// <summary>
+    /// Options naming this fixture's device, platform, window and logger; shown from the start, with no toggle key, so the
+    /// input rows see every event they queue.
+    /// </summary>
+    public OverlayOptions Options() =>
+        new() { Device = Device, Platform = Platform, Window = Window, Logger = Logger, StartVisible = true, ToggleKey = null };
 
     /// <summary>Creates an overlay through the seam with this fixture's native calls and allocator, asserting success.</summary>
-    public Overlay Create() => Overlay.Create(Options(), Native, Allocator).Value;
+    public Overlay Create() => Create(Options());
+
+    /// <summary>Creates an overlay from <paramref name="options"/> through the seam with this fixture's native calls and allocator.</summary>
+    public Overlay Create(OverlayOptions options) => Overlay.Create(options, Native, Allocator).Value;
 
     /// <summary>Pumps the platform and passes the new batch to <paramref name="overlay"/>'s <c>BeginFrame</c>.</summary>
     /// <param name="overlay">The overlay.</param>

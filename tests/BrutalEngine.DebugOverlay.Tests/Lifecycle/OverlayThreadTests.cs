@@ -153,6 +153,53 @@ public sealed class OverlayThreadTests
         Assert.Equal("Overlay.Capture", e.ApiName);
     }
 
+    [Theory]
+    [InlineData("IsVisible")]
+    [InlineData("SetVisible")]
+    public void Visibility_OffOwnerThread_ThrowsWrongThread(string member)
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        using Overlay overlay = fixture.Create();
+        int calls = fixture.Native.Calls.Count;
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(() => CallVisibility(overlay, member)));
+
+        Assert.Equal($"Overlay.{member}", e.ApiName);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+
+        // The refused SetVisible(false) changed nothing.
+        fixture.Frame(overlay);
+        Assert.True(overlay.IsVisible);
+    }
+
+    [Theory]
+    [InlineData("IsVisible")]
+    [InlineData("SetVisible")]
+    public void Visibility_DisposedOffOwnerThread_ThrowsWrongThread(string member)
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(() => CallVisibility(overlay, member)));
+
+        Assert.Equal($"Overlay.{member}", e.ApiName);
+    }
+
+    /// <summary>Reads <see cref="Overlay.IsVisible"/>, or calls <see cref="Overlay.SetVisible(bool)"/> with false.</summary>
+    internal static bool CallVisibility(Overlay overlay, string member)
+    {
+        if (member == "IsVisible")
+        {
+            return overlay.IsVisible;
+        }
+
+        overlay.SetVisible(false);
+        return false;
+    }
+
     [Fact]
     public void BeginFrame_OffOwnerThread_ThrowsWrongThread()
     {

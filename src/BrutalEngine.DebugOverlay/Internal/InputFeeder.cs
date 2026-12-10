@@ -7,7 +7,8 @@ namespace BrutalEngine.DebugOverlay.Internal;
 
 /// <summary>
 /// Turns a frame's platform events into ImGui input events, as docs/design/debug-overlay.md section 2 ("Events") says:
-/// mouse motion, buttons, wheel and leave, focus, keys with their modifiers, and text. Every other kind is ignored.
+/// mouse motion, buttons, wheel and leave, focus, keys with their modifiers, and text. Every other kind is ignored, and so
+/// is every event of the overlay's toggle key.
 /// </summary>
 /// <remarks>
 /// Call inside the overlay's serialised scope, with its context current. Reads the batch in place.
@@ -17,17 +18,18 @@ internal static class InputFeeder
     /// <summary>ImGui's "no mouse" coordinate, sent when the mouse leaves the window.</summary>
     internal const float NoMouse = -float.MaxValue;
 
-    /// <summary>Feeds <paramref name="batch"/>'s events to <paramref name="io"/>, in batch order.</summary>
+    /// <summary>Feeds <paramref name="events"/> to <paramref name="io"/>, in order.</summary>
     /// <param name="io">The current context's IO.</param>
-    /// <param name="batch">The frame's events.</param>
-    /// <param name="window">The overlay's window: events for any other window, except the default id, are skipped.</param>
-    /// <param name="density">The window's pixel density.</param>
-    /// <param name="scale">The window's display scale: mouse positions become window coordinates × density / scale.</param>
-    public static void Feed(ImGuiIOPtr io, in PlatformEventBatch batch, WindowId window, float density, float scale)
+    /// <param name="batch">The frame's batch, which holds the text of its text events.</param>
+    /// <param name="events">The events to feed: <paramref name="batch"/>'s, or a run of them.</param>
+    /// <param name="target">The overlay's window, scale and toggle key.</param>
+    public static void Feed(ImGuiIOPtr io, in PlatformEventBatch batch, ReadOnlySpan<PlatformEvent> events, in FeedTarget target)
     {
-        foreach (ref readonly PlatformEvent e in batch.Events)
+        float density = target.Density;
+        float scale = target.Scale;
+        foreach (ref readonly PlatformEvent e in events)
         {
-            if (e.Window != window && e.Window != default)
+            if (e.Window != target.Window && e.Window != default)
             {
                 continue;
             }
@@ -51,7 +53,12 @@ internal static class InputFeeder
                     io.AddFocusEvent(e.Kind == PlatformEventKind.WindowFocusGained);
                     break;
                 case PlatformEventKind.KeyDown or PlatformEventKind.KeyUp:
-                    FeedKey(io, e.Key, e.Kind == PlatformEventKind.KeyDown);
+                    // The toggle key is the overlay's own: ImGui never sees it, presses, repeats or releases.
+                    if (e.Key.Scancode != target.ToggleKey)
+                    {
+                        FeedKey(io, e.Key, e.Kind == PlatformEventKind.KeyDown);
+                    }
+
                     break;
                 case PlatformEventKind.TextInput:
                     FeedText(io, batch.GetText(e));

@@ -3,6 +3,9 @@ BrutalEngine.DebugOverlay.Overlay
 BrutalEngine.DebugOverlay.Overlay.BeginFrame(in BrutalEngine.DebugOverlay.OverlayInput input) -> void
 BrutalEngine.DebugOverlay.Overlay.Capture.get -> BrutalEngine.DebugOverlay.OverlayCapture
 BrutalEngine.DebugOverlay.Overlay.Dispose() -> void
+BrutalEngine.DebugOverlay.Overlay.IsVisible.get -> bool
+BrutalEngine.DebugOverlay.Overlay.SetVisible(bool visible) -> void
+BrutalEngine.DebugOverlay.Overlay.ToggleKey.get -> BrutalEngine.Platform.Scancode?
 BrutalEngine.DebugOverlay.OverlayCapture
 BrutalEngine.DebugOverlay.OverlayCapture.Deconstruct(out bool Keyboard, out bool Mouse, out bool TextInput) -> void
 BrutalEngine.DebugOverlay.OverlayCapture.Equals(BrutalEngine.DebugOverlay.OverlayCapture other) -> bool
@@ -30,6 +33,10 @@ BrutalEngine.DebugOverlay.OverlayOptions.Logger.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.OverlayOptions() -> void
 BrutalEngine.DebugOverlay.OverlayOptions.Platform.get -> BrutalEngine.Platform.IPlatform!
 BrutalEngine.DebugOverlay.OverlayOptions.Platform.init -> void
+BrutalEngine.DebugOverlay.OverlayOptions.StartVisible.get -> bool
+BrutalEngine.DebugOverlay.OverlayOptions.StartVisible.init -> void
+BrutalEngine.DebugOverlay.OverlayOptions.ToggleKey.get -> BrutalEngine.Platform.Scancode?
+BrutalEngine.DebugOverlay.OverlayOptions.ToggleKey.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.Window.get -> BrutalEngine.Platform.IWindow!
 BrutalEngine.DebugOverlay.OverlayOptions.Window.init -> void
 override BrutalEngine.DebugOverlay.OverlayCapture.GetHashCode() -> int

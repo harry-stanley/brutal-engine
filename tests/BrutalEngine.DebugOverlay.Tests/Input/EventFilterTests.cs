@@ -140,7 +140,8 @@ public sealed class EventFilterTests
     }
 
     // The other window kinds through the fake window, as SDL would report them. Mouse focus stays off (its loss would
-    // send a leave, which is fed), and the window ends visible, as it started, so the sequence can run again.
+    // send a leave, which is fed) and input focus stays on (its changes are fed), and the window ends visible and
+    // focused, as it started, so the sequence can run again.
     private static void FakePlatformWindowEvents(OverlayFixture fixture)
     {
         TestUtilities.FakePlatformWindow window = fixture.FakeWindow;
@@ -152,7 +153,7 @@ public sealed class EventFilterTests
             WindowState.Visible | WindowState.Minimized, WindowState.Visible | WindowState.Maximized, WindowState.Visible,
             WindowState.Visible | WindowState.Occluded, WindowState.None, WindowState.Visible])
         {
-            window.ChangeState(state);
+            window.ChangeState(state | WindowState.InputFocus);
         }
     }
 }

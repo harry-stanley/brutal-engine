@@ -46,6 +46,36 @@ public sealed class FrameStateTests
         }
     }
 
+    [Fact]
+    public void TogglingWithoutLayout_KeepsFramesBalanced()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create(fixture.Options() with { ToggleKey = Scancode.Grave });
+        (int Count, int Ended, bool Open) expected = (0, -1, false);
+
+        for (int frame = 1; frame <= 100; frame++)
+        {
+            if (frame % 3 == 0)
+            {
+                fixture.EnqueueKey(true, Scancode.Grave, new Keycode('`'));
+            }
+
+            if (frame % 7 == 0)
+            {
+                overlay.SetVisible(!overlay.IsVisible);
+            }
+
+            fixture.Frame(overlay);
+
+            // A frame left open is ended first; a visible overlay then starts the next one.
+            expected = expected.Open ? (expected.Count, expected.Count, false) : expected;
+            expected = overlay.IsVisible ? (expected.Count + 1, expected.Ended, true) : expected;
+            Assert.Equal(expected, FrameState(overlay));
+        }
+
+        Assert.True(expected.Count is > 30 and < 70, $"{expected.Count} frames started: the toggles didn't alternate.");
+    }
+
     private static int FrameCount(Overlay overlay) => OverlayFixture.ReadContext(overlay, context => context.FrameCount);
 
     private static (int Count, int Ended, bool Open) FrameState(Overlay overlay) =>

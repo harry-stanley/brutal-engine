@@ -86,6 +86,22 @@ public sealed class OverlayLifecycleTests
         Assert.Equal(typeof(Overlay).FullName, e.ObjectName);
     }
 
+    [Theory]
+    [InlineData("IsVisible")]
+    [InlineData("SetVisible")]
+    public void Visibility_AfterDispose_ThrowsObjectDisposed(string member)
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+        int calls = fixture.Native.Calls.Count;
+
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => OverlayThreadTests.CallVisibility(overlay, member));
+
+        Assert.Equal(typeof(Overlay).FullName, e.ObjectName);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+    }
+
     [Fact]
     public void Create_DisposedDevice_ThrowsObjectDisposed()
     {
