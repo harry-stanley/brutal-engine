@@ -11,7 +11,7 @@ namespace BrutalEngine.Aot.Smoke;
 /// </summary>
 /// <remarks>
 /// Usage: <c>BrutalEngine.Aot.Smoke vulkan-offscreen [options]</c> or <c>BrutalEngine.Aot.Smoke graphics-vulkan
-/// [--vulkan-loader &lt;path&gt;]</c>; the options are listed in the usage text.
+/// [--vulkan-loader &lt;path&gt;]</c> or <c>BrutalEngine.Aot.Smoke graphics-device</c>; the options are listed in the usage text.
 /// Exit codes are listed in <see cref="ExitCode"/>.
 /// </remarks>
 internal static class Program
@@ -27,6 +27,8 @@ internal static class Program
         Usage: BrutalEngine.Aot.Smoke graphics-vulkan [--vulkan-loader <path>]
           create the engine's Vulkan backend, which chooses the loader, and check the decision it logs
           --vulkan-loader <path>     the loader the backend must use (VulkanBackendOptions.LoaderPath), absolute
+        Usage: BrutalEngine.Aot.Smoke graphics-device
+          render and read back three offscreen frames through GraphicsDevice with validation; no options
         """;
 
     private static int Main(string[] args)
@@ -44,8 +46,10 @@ internal static class Program
 
         SmokeOptions? options = null;
         string? loaderPath = null;
-        string error;
-        bool parsed = args.Length > 0 && args[0] == GraphicsVulkanScenario.Name
+        string error = $"{GraphicsDeviceScenario.Name} takes no options.";
+        bool device = args.Length > 0 && args[0] == GraphicsDeviceScenario.Name;
+        bool parsed = device ? args.Length == 1
+            : args.Length > 0 && args[0] == GraphicsVulkanScenario.Name
             ? GraphicsVulkanScenario.TryParse(args.AsSpan(1), out loaderPath, out error)
             : TryParse(args, out options, out error);
         if (!parsed)
@@ -57,7 +61,8 @@ internal static class Program
 
         try
         {
-            ExitCode result = options is null ? GraphicsVulkanScenario.Run(loaderPath) : VulkanOffscreenScenario.Run(options);
+            ExitCode result = device ? GraphicsDeviceScenario.Run()
+                : options is null ? GraphicsVulkanScenario.Run(loaderPath) : VulkanOffscreenScenario.Run(options);
             Console.WriteLine(result == ExitCode.Pass ? "PASS" : $"FAIL ({result})");
             return (int)result;
         }
@@ -74,7 +79,7 @@ internal static class Program
         error = string.Empty;
         if (args.Length == 0 || args[0] != "vulkan-offscreen")
         {
-            error = "Expected the scenario name 'vulkan-offscreen' or 'graphics-vulkan'.";
+            error = "Expected the scenario name 'vulkan-offscreen', 'graphics-vulkan' or 'graphics-device'.";
             return false;
         }
 
