@@ -170,7 +170,8 @@ public sealed partial class Overlay : IDisposable
     /// (a failure logged once, like the cursor step's). Doesn't dispose anything in the options. The window and the
     /// platform must outlive the overlay: otherwise their <see cref="ObjectDisposedException"/> from those calls
     /// propagates, after the context is destroyed. Should destroying the context throw, the buffer and the handle are
-    /// still freed and the text input still released before the exception propagates; the overlay counts as disposed
+    /// still freed and the text input still released before the exception propagates; the cursor is restored even when
+    /// destroying the context, freeing the clipboard or stopping the text input throws. The overlay counts as disposed
     /// either way, so a second call does nothing.
     /// </remarks>
     public void Dispose()
@@ -190,9 +191,16 @@ public sealed partial class Overlay : IDisposable
         finally
         {
             // Also after a throw: the overlay already counts as disposed, so no later call would free these.
-            ReleaseClipboard();
-            _textInput.Release();
-            _cursor.Restore();
+            try
+            {
+                ReleaseClipboard();
+                _textInput.Release();
+            }
+            finally
+            {
+                // Even when stopping the text input throws (a window disposed first), the cursor is given back.
+                _cursor.Restore();
+            }
         }
     }
 

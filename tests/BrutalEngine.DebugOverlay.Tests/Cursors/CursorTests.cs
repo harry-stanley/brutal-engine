@@ -32,6 +32,56 @@ public sealed class CursorTests
         Dispose,
     }
 
+    public enum ThrowingStep
+    {
+        DestroyContext,
+        StopTextInput,
+    }
+
+    [Theory]
+    [InlineData(ThrowingStep.DestroyContext)]
+    [InlineData(ThrowingStep.StopTextInput)]
+    public void Dispose_ThrowingStep_StillRestoresCursor(ThrowingStep step)
+    {
+        using var fixture = new OverlayFixture();
+        var native = new RecordingImGuiNative();
+        Overlay overlay = Overlay.Create(fixture.Options(), native, fixture.Allocator).Value;
+        try
+        {
+            // The overlay's text input started and its cursor applied, so each later step has something to undo.
+            var buffer = new ImInputString(32);
+            fixture.Frame(overlay);
+            Widgets.ActivateTextField(fixture, overlay, buffer);
+            Widgets.TextField(overlay, buffer);
+            fixture.Platform.Enqueue(TestEvents.Motion(fixture.FakeWindow.Id, Widgets.Inside, Widgets.Inside));
+            fixture.Frame(overlay);
+            Assert.Equal(new OverlayCapture(true, true, true), overlay.Capture);
+            Apply(overlay, ImGuiMouseCursor.TextInput);
+            Assert.Equal([SystemCursor.Text], fixture.Platform.CursorCalls);
+
+            if (step == ThrowingStep.DestroyContext)
+            {
+                native.FailDestroy = new InvalidOperationException("injected");
+                Assert.Equal("injected", Assert.Throws<InvalidOperationException>(overlay.Dispose).Message);
+            }
+            else
+            {
+                // Misuse (the window must outlive the overlay): stopping its text input throws.
+                fixture.FakeWindow.Dispose();
+                _ = Assert.Throws<ObjectDisposedException>(overlay.Dispose);
+            }
+
+            overlay.Dispose();
+
+            Assert.Equal([SystemCursor.Text, SystemCursor.Default], fixture.Platform.CursorCalls);
+            Assert.Equal([true], fixture.Platform.CursorVisibleCalls);
+        }
+        finally
+        {
+            overlay.Dispose();
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Map))]
     public void Cursor_MapsToSystemCursor(ImGuiMouseCursor cursor, SystemCursor expected)
