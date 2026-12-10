@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using BrutalEngine.Core;
@@ -40,13 +41,24 @@ public sealed partial class Overlay : IDisposable
     private readonly TextInputControl _textInput;
     private nint _context;
 
-    private Overlay(OverlayOptions options, IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log, nint context)
+    // Allocates the clipboard buffer and handle; the context comes later, so until then the overlay reads as disposed.
+    private Overlay(OverlayOptions options, IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log)
     {
         _native = native;
         _owner = owner;
         _window = options.Window;
         _textInput = new TextInputControl(options.Window, log);
-        _context = context;
+        _clipboard = new ClipboardBridge(options.Platform, allocator, log);
+        try
+        {
+            _clipboardHandle = GCHandle.ToIntPtr(GCHandle.Alloc(this));
+        }
+        catch
+        {
+            _clipboard.Dispose();
+            throw;
+        }
+
         _visible = options.StartVisible;
         _requestedVisible = options.StartVisible;
         ToggleKey = options.ToggleKey;
@@ -88,7 +100,10 @@ public sealed partial class Overlay : IDisposable
     /// <see langword="null"/>, <see cref="OverlayOptions.ToggleKey"/>, the device's thread and disposal, the window's
     /// thread and disposal, then the logger, which creates the <c>DebugOverlay</c> category.
     /// Only then does the overlay call ImGui, under the process-wide lock, restoring whichever context was current
-    /// before. A failure after the context exists destroys it before returning or throwing. Allocates.
+    /// before. The clipboard buffer and the handle ImGui's clipboard callbacks find the overlay by are allocated just
+    /// before, and the callbacks registered with the new context (section 2 of the design note, "Clipboard and cursors").
+    /// A failure from then on frees the buffer and the handle, and destroys the context once it exists, before returning
+    /// or throwing. Allocates.
     /// </remarks>
     public static Result<Overlay> Create(OverlayOptions options) => Create(options, new ImGuiNative(), new HeapAllocator());
 
@@ -118,21 +133,42 @@ public sealed partial class Overlay : IDisposable
         var owner = ThreadAffinity.CurrentThread();
         LogCategory log = logger.CreateCategory(LogCategoryName);
 
-        Result<nint> context = CreateContext(native);
-        return context.TryGetValue(out nint created) ? new Overlay(options, native, allocator, owner, log, created) : context.Error;
+        var overlay = new Overlay(options, native, allocator, owner, log);
+        Result<nint> context;
+        try
+        {
+            context = CreateContext(native, overlay);
+        }
+        catch
+        {
+            overlay.ReleaseClipboard();
+            throw;
+        }
+
+        if (!context.TryGetValue(out nint created))
+        {
+            overlay.ReleaseClipboard();
+            return context.Error;
+        }
+
+        overlay._context = created;
+        return overlay;
     }
 
     /// <summary>
-    /// Destroys the overlay's ImGui context and stops the window's text input if the overlay started it. A second call
-    /// does nothing.
+    /// Destroys the overlay's ImGui context, frees its clipboard buffer and stops the window's text input if the overlay
+    /// started it. A second call does nothing.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
     /// <remarks>
-    /// Destroys the context under the process-wide lock and restores whichever context was current before (none, when that
-    /// was this overlay's context). Then calls <see cref="IWindow.StopTextInput"/> only if the overlay
+    /// Under the process-wide lock, unregisters ImGui's clipboard callbacks, destroys the context and restores whichever
+    /// context was current before (none, when that was this overlay's context). Then frees the clipboard buffer and the
+    /// handle the callbacks found the overlay by. Then calls <see cref="IWindow.StopTextInput"/> only if the overlay
     /// started the window's text input; a failure is logged at <see cref="LogLevel.Warning"/> (unless an earlier failed
     /// stop was), not thrown. Doesn't dispose anything in the options. The window must outlive the overlay: otherwise its
-    /// <see cref="ObjectDisposedException"/> from that call propagates, after the context is destroyed.
+    /// <see cref="ObjectDisposedException"/> from that call propagates, after the context is destroyed. Should destroying
+    /// the context throw, the buffer and the handle are still freed and the text input still released before the exception
+    /// propagates; the overlay counts as disposed either way, so a second call does nothing.
     /// </remarks>
     public void Dispose()
     {
@@ -144,8 +180,16 @@ public sealed partial class Overlay : IDisposable
 
         nint context = _context;
         _context = 0;
-        DestroyContext(_native, context);
-        _textInput.Release();
+        try
+        {
+            DestroyContext(_native, context);
+        }
+        finally
+        {
+            // Also after a throw: the overlay already counts as disposed, so no later call would free these.
+            ReleaseClipboard();
+            _textInput.Release();
+        }
     }
 
     /// <summary>Starts one serialised use of the overlay's context; dispose the result to end it.</summary>
@@ -159,12 +203,16 @@ public sealed partial class Overlay : IDisposable
         return new ImGuiScope(_native, _context);
     }
 
-    /// <summary>Under the ImGui lock: destroys <paramref name="context"/>, restoring whichever context was current before.</summary>
+    /// <summary>
+    /// Under the ImGui lock: unregisters <paramref name="context"/>'s clipboard callbacks and destroys it, restoring whichever
+    /// context was current before.
+    /// </summary>
     private static void DestroyContext(IImGuiNative native, nint context)
     {
         using Lock.Scope held = ImGuiSerialisation.Lock.EnterScope();
         nint saved = native.GetCurrentContext();
         native.SetCurrentContext(context);
+        UnregisterClipboard();
         native.DestroyContext(context);
 
         // Destroying the current context leaves none current; never make the destroyed one current again.
@@ -173,9 +221,10 @@ public sealed partial class Overlay : IDisposable
 
     /// <summary>
     /// Under the ImGui lock: the first native call, the version and layout check, then a new context set up as the design
-    /// note says. Restores whichever context was current before, and destroys the new context on any failure.
+    /// note says, with <paramref name="overlay"/>'s clipboard callbacks. Restores whichever context was current before, and
+    /// destroys the new context on any failure.
     /// </summary>
-    private static Result<nint> CreateContext(IImGuiNative native)
+    private static Result<nint> CreateContext(IImGuiNative native, Overlay overlay)
     {
         using Lock.Scope held = ImGuiSerialisation.Lock.EnterScope();
         nint saved = 0;
@@ -196,6 +245,7 @@ public sealed partial class Overlay : IDisposable
             context = native.CreateContext();
             native.SetCurrentContext(context);
             ContextSetup.Apply();
+            overlay.RegisterClipboard();
             nint created = context;
             context = 0;
             return created;
