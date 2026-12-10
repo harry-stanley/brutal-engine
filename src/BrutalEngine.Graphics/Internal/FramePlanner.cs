@@ -25,7 +25,9 @@ namespace BrutalEngine.Graphics.Internal;
 /// </para>
 /// <para>
 /// <b>Failures.</b> A pass or copy that needs one texture subresource in two states throws
-/// <see cref="InvalidOperationException"/> naming the texture and the pass; a failed growth of the plan's block throws
+/// <see cref="InvalidOperationException"/> naming the texture and the pass, and so does a render pass attachment that
+/// loads (<see cref="LoadOp.Load"/>) a subresource of a transient render target that nothing earlier in the frame used
+/// (<see cref="ResourceStateTracker.TryFindUnusedTransient"/>), whose content is undefined; a failed growth of the plan's block throws
 /// <see cref="OutOfMemoryException"/>. Either way nothing is committed: the tracked states, the pending removals and the
 /// frame's registrations stay as they were.
 /// </para>
@@ -66,7 +68,8 @@ internal sealed unsafe class FramePlanner(INativeAllocator allocator) : IDisposa
     /// <param name="acquired">The frame's acquired images, in acquire order, each with whether to clear it.</param>
     /// <returns>The plan, with no acquired list; valid until the next call.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A pass or copy needs one texture subresource in two states; the plan would exceed a command stream's maximum size;
+    /// A pass or copy needs one texture subresource in two states; a render pass loads a transient render target's
+    /// subresource at its first use in the frame; the plan would exceed a command stream's maximum size;
     /// or the streams name an object that isn't registered (a front-end bug). Nothing is committed.
     /// </exception>
     /// <exception cref="OutOfMemoryException">The planner's block couldn't grow. Nothing is committed.</exception>
@@ -89,6 +92,11 @@ internal sealed unsafe class FramePlanner(INativeAllocator allocator) : IDisposa
             States.BeginPass();
             _uses.Clear();
             int end = Uses.ForPass(stream, offset, _uses);
+            if (kind == CommandKind.BeginRenderPass)
+            {
+                ThrowIfLoadsUndefined(stream[offset..], pass);
+            }
+
             NeedAll(kind is CommandKind.BeginRenderPass or CommandKind.BeginComputePass ? pass : -1, kind);
             WriteBarrier(States.EndPass());
             Write(stream[offset..end]);
@@ -251,6 +259,30 @@ internal sealed unsafe class FramePlanner(INativeAllocator allocator) : IDisposa
                 throw new InvalidOperationException(string.Create(
                     CultureInfo.InvariantCulture,
                     $"SubmitFrame: {unit} uses texture {texture} (mip {mip}, layer {layer}) as both {held} and {use.State}; one subresource can't be in two states in one pass or copy."));
+            }
+        }
+    }
+
+    // A transient render target's content is undefined until the frame uses it: its first use must clear or discard it.
+    private void ThrowIfLoadsUndefined(ReadOnlySpan<byte> record, int pass)
+    {
+        var reader = new CommandReader(record);
+        _ = reader.MoveNext();
+        foreach (AttachmentCommand attachment in reader.Trailing<AttachmentCommand>())
+        {
+            if (attachment.Load != LoadOp.Load)
+            {
+                continue;
+            }
+
+            Uses.GetView(attachment.View, out ulong texture, out SubresourceRange range);
+            if (States.TryFindUnusedTransient(texture, range, out int mip, out int layer))
+            {
+                string? name = States.NameOf(texture);
+                string named = string.IsNullOrEmpty(name) ? string.Create(CultureInfo.InvariantCulture, $"with backend id {texture}") : $"'{name}'";
+                throw new InvalidOperationException(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"SubmitFrame: pass {pass} loads transient texture {named} (mip {mip}, layer {layer}) at its first use in the frame, where its content is undefined; use LoadOp.Clear or LoadOp.DontCare there."));
             }
         }
     }

@@ -132,8 +132,9 @@ public sealed partial class GraphicsDevice
     /// device's, or <c>default</c>. Or a pass is open (its encoder's <c>End</c> comes first), or a debug group the list
     /// opened is; the frame stays open, on a lost device too. Or a pass or a copy needs one texture subresource in two
     /// states (a texture sampled through one bind group and bound as storage through another in one pass, or a
-    /// <c>CopyTextureToTexture</c> within one subresource): the message names the texture and the pass, nothing is
-    /// planned or submitted and the frame stays open (docs/design/graphics.md section 10).
+    /// <c>CopyTextureToTexture</c> within one subresource), or a render pass loads a transient texture's subresource at its
+    /// first use in the frame (<see cref="CommandList.CreateTransientTexture"/>): the message names the texture and the
+    /// pass, nothing is planned or submitted and the frame stays open (docs/design/graphics.md section 10).
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The plan's memory couldn't grow; the frame stays open and nothing was submitted.
@@ -147,7 +148,8 @@ public sealed partial class GraphicsDevice
     /// and takes each acquired image to its present state last (docs/design/graphics.md section 10). After a successful submission each acquired image is presented, in acquire order;
     /// a suboptimal or out-of-date present marks its swapchain for recreation, a lost surface sticks to its swapchain,
     /// and a device loss returns <see cref="FrameStatus.DeviceLost"/>. Once the frame is closed, on a lost device too,
-    /// the buffer handles of its transient allocations and its frame bind groups are stale. A failed submission marks the device lost and presents
+    /// the buffer handles of its transient allocations, its transient textures (and their views) and its frame bind groups
+    /// are stale. A failed submission marks the device lost and presents
     /// nothing; on a lost device the backend isn't called and the frame completes empty, its writes dropped. A newly
     /// detected loss raises <see cref="DeviceLost"/> once the frame is closed; a handler's exception propagates. Owner
     /// thread. Allocates nothing, except the exception, the growth of the stream, the acquired lists or the frame planner's
@@ -164,6 +166,7 @@ public sealed partial class GraphicsDevice
         long frame = _frameNumber++;
         _frameOpen = false;
         _bindGroups.ReleaseFrameGroups(_handles);
+        EndTransientTextures();
         _planner.EndFrame();
         slot.LastSubmittedFrame = frame;
         bool submitted = !IsLostCore && CheckFrameCall(Faults.TryTake(FaultSeam.Operation.Execute, out EngineError fault) ? fault : _backend.Execute(plan), nameof(SubmitFrame));

@@ -40,7 +40,9 @@ namespace BrutalEngine.Graphics.Internal;
 /// tracked states stay where the last submitted frame left them. Buffers registered with <see cref="AddBuffer"/> keep
 /// their state across frames; any other buffer id (staging blocks, the upload ring, transient allocations) is added
 /// when first used and dropped by <see cref="EndFrame"/>, so its state never outlives its frame. Textures must be
-/// registered with <see cref="AddTexture"/>.
+/// registered with <see cref="AddTexture"/>. A texture the open frame uses as a transient render target
+/// (<see cref="AddTransientTexture"/>) starts each plan of that frame <see cref="ResourceState.Undefined"/>, whatever
+/// the frame before left it in.
 /// </para>
 /// <para>
 /// Not thread-safe: the device's owner thread only. Nothing allocates once the tables and lists have grown to the most a
@@ -65,6 +67,8 @@ internal sealed class ResourceStateTracker
     private int _frameTouchedCount;
     private ulong[] _transients = new ulong[16];
     private int _transientCount;
+    private ulong[] _transientTextures = new ulong[16];
+    private int _transientTextureCount;
     private long _pass;
     private long _frame;
 
@@ -110,14 +114,64 @@ internal sealed class ResourceStateTracker
     {
         _buffers.Clear();
         _textures.Clear();
-        (_passTouchedCount, _frameTouchedCount, _transientCount, _transitionCount) = (0, 0, 0, 0);
+        (_passTouchedCount, _frameTouchedCount, _transientCount, _transitionCount, _transientTextureCount) = (0, 0, 0, 0, 0);
     }
 
-    /// <summary>Starts a frame's working state from the committed state.</summary>
+    /// <summary>
+    /// Starts a frame's working state from the committed state, with every texture <see cref="AddTransientTexture"/>
+    /// listed since the last <see cref="EndFrame"/> in <see cref="ResourceState.Undefined"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A listed texture isn't registered (a front-end bug).</exception>
     internal void BeginFrame()
     {
         _frame++;
         _frameTouchedCount = 0;
+        for (int i = 0; i < _transientTextureCount; i++)
+        {
+            Discard(_transientTextures[i]);
+            FindTexture(_transientTextures[i]).TransientFrame = _frame;
+        }
+    }
+
+    /// <summary>Lists a registered texture as a transient render target of the open frame, until <see cref="EndFrame"/>.</summary>
+    /// <param name="texture">The texture's backend id.</param>
+    /// <exception cref="OutOfMemoryException">The list couldn't grow; nothing changed.</exception>
+    /// <remarks>Allocates only when the list grows past the most a frame has had.</remarks>
+    internal void AddTransientTexture(ulong texture) => Append(ref _transientTextures, ref _transientTextureCount, texture);
+
+    /// <summary>
+    /// Whether a texture is a transient render target of the frame being planned with a subresource in the range that
+    /// nothing in the frame used yet: its content there is undefined.
+    /// </summary>
+    /// <param name="texture">A registered texture's backend id.</param>
+    /// <param name="range">A range inside the texture.</param>
+    /// <param name="mipLevel">On <see langword="true"/>: the first unused subresource's mip level.</param>
+    /// <param name="arrayLayer">On <see langword="true"/>: its layer.</param>
+    /// <returns><see langword="true"/> for an unused subresource of a listed texture; <see langword="false"/> otherwise.</returns>
+    /// <exception cref="InvalidOperationException">The texture isn't registered (a front-end bug).</exception>
+    internal bool TryFindUnusedTransient(ulong texture, SubresourceRange range, out int mipLevel, out int arrayLayer)
+    {
+        (mipLevel, arrayLayer) = (0, 0);
+        ref TextureEntry entry = ref FindTexture(texture);
+        if (entry.TransientFrame != _frame)
+        {
+            return false;
+        }
+
+        // BeginFrame made each unit's working state current and empty; an ended pass that used a unit filled it.
+        for (int mip = range.BaseMipLevel; mip < range.BaseMipLevel + range.MipLevelCount; mip++)
+        {
+            for (int layer = range.BaseArrayLayer; layer < range.BaseArrayLayer + range.ArrayLayerCount; layer++)
+            {
+                if (entry.Units[(mip * entry.Layers) + layer].Working.States == 0)
+                {
+                    (mipLevel, arrayLayer) = (mip, layer);
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Puts every subresource of a registered texture in <see cref="ResourceState.Undefined"/> for this frame: an acquired swapchain image.</summary>
@@ -293,9 +347,13 @@ internal sealed class ResourceStateTracker
         _frameTouchedCount = 0;
     }
 
-    /// <summary>Drops the buffers that weren't registered and were used since the last call: their state ends with the frame.</summary>
+    /// <summary>
+    /// Drops the buffers that weren't registered and were used since the last call, whose state ends with the frame, and
+    /// the list of transient render targets.
+    /// </summary>
     internal void EndFrame()
     {
+        _transientTextureCount = 0;
         for (int i = 0; i < _transientCount; i++)
         {
             ref BufferEntry buffer = ref _buffers.Find(_transients[i]);
@@ -520,5 +578,6 @@ internal sealed class ResourceStateTracker
         public string? Name;
         public long PassTouched;
         public long FrameTouched;
+        public long TransientFrame;
     }
 }
