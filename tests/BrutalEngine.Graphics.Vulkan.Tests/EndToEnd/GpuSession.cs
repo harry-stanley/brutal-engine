@@ -66,10 +66,11 @@ internal sealed class GpuSession : IDisposable
 
     /// <summary>
     /// A session with a window on the SDL driver <paramref name="mode"/> asks for, or <see langword="null"/> with the
-    /// reason when this machine can't give one: no desktop video driver (Linux CI has no display) or another driver
-    /// forced by <c>SDL_VIDEO_DRIVER</c> for <see cref="HeadlessMode.None"/>; for <see cref="HeadlessMode.Offscreen"/>,
-    /// a driver forced by <c>SDL_VIDEO_DRIVER</c>, or no installed Vulkan driver offering <c>VK_EXT_headless_surface</c>
-    /// (NVIDIA's, and every Windows driver). Any other failure fails the test.
+    /// reason when the environment proves this machine can't give one. For <see cref="HeadlessMode.None"/>, only on
+    /// Linux: <c>SDL_VIDEO_DRIVER</c> names a driver other than wayland or x11, or neither <c>WAYLAND_DISPLAY</c> nor
+    /// <c>DISPLAY</c> is set (Linux CI); Windows never skips. For <see cref="HeadlessMode.Offscreen"/>: a driver forced by
+    /// <c>SDL_VIDEO_DRIVER</c>, or no installed Vulkan driver offering <c>VK_EXT_headless_surface</c> (NVIDIA's, and every
+    /// Windows driver), both reported as <see cref="ErrorKind.Unsupported"/>. Any other failure fails the test.
     /// </summary>
     public static GpuSession? TryWindowed(HeadlessMode mode, out string skipReason)
     {
@@ -96,8 +97,9 @@ internal sealed class GpuSession : IDisposable
     }
 
     /// <summary>
-    /// A session with a desktop window when this machine has one, otherwise a headless one; when neither can present,
-    /// skips the test with both reasons (never in CI: Windows has a desktop, Linux lavapipe offers headless surfaces).
+    /// A session with a desktop window when this machine has one (by <see cref="TryWindowed"/>'s rule, so always on
+    /// Windows), otherwise a headless one; when neither can present, skips the test with both reasons (never in CI:
+    /// Windows has a desktop, Linux lavapipe offers headless surfaces).
     /// </summary>
     public static GpuSession AnyWindowed()
     {
@@ -183,23 +185,52 @@ internal sealed class GpuSession : IDisposable
         return result.Value;
     }
 
-    // Empty when the window is open; otherwise why this machine can't give one.
+    // Why this machine has no desktop session, or empty when it has one and a desktop window must open. Every OS but
+    // Linux has one (Windows always runs windowed, as Platform.Sdl3's VulkanWindowHarness assumes). On Linux there is
+    // none when SDL_VIDEO_DRIVER names a driver other than wayland or x11, or when neither WAYLAND_DISPLAY nor DISPLAY is
+    // set (Linux CI); unset and empty read the same.
+    private static string NoDesktopReason()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return string.Empty;
+        }
+
+        string? driver = Environment.GetEnvironmentVariable("SDL_VIDEO_DRIVER");
+        foreach (string name in (driver ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!name.Equals("wayland", StringComparison.OrdinalIgnoreCase) && !name.Equals("x11", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"SDL_VIDEO_DRIVER={driver} forces a video driver that isn't a desktop one.";
+            }
+        }
+
+        return string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
+            ? "Neither WAYLAND_DISPLAY nor DISPLAY is set: there is no desktop session."
+            : string.Empty;
+    }
+
+    // Empty when the window is open; otherwise why this machine can't give one. A desktop request skips only for
+    // NoDesktopReason; past it, every failure fails the test.
     private string TryOpenWindow(HeadlessMode mode)
     {
+        if (mode == HeadlessMode.None && NoDesktopReason() is { Length: > 0 } noDesktop)
+        {
+            return noDesktop;
+        }
+
         Result<SdlPlatform> platform = SdlPlatform.Create(
             new PlatformOptions { Organization = "BrutalEngine", Application = Name, Headless = mode, Logger = _logger },
             new SdlPlatformOptions { VulkanLibraryPath = Backend.LoaderPath });
         if (!platform.TryGetValue(out SdlPlatform? started))
         {
-            Assert.True(mode == HeadlessMode.None || platform.Error.Kind == ErrorKind.Unsupported, platform.ToString());
-            return $"SDL can't start the video driver for HeadlessMode.{mode}: {platform.Error.Message}";
+            // Only a headless request may fail, as Unsupported: SDL_VIDEO_DRIVER forces another driver.
+            Assert.True(mode == HeadlessMode.Offscreen && platform.Error.Kind == ErrorKind.Unsupported, platform.ToString());
+            return "SDL can't start its offscreen driver: " + platform.Error.Message;
         }
 
         Platform = started;
-        if (started.Headless != mode)
-        {
-            return $"SDL runs its '{started.VideoDriver}' driver (SDL_VIDEO_DRIVER), not a desktop one.";
-        }
+        Assert.True(started.Headless == mode, $"SDL runs its '{started.VideoDriver}' driver for HeadlessMode.{mode}.");
 
         Result<IWindow> window = started.CreateWindow(new WindowOptions { Title = Name, ContentSize = ContentSize });
         if (!window.TryGetValue(out IWindow? created))
