@@ -180,12 +180,14 @@ internal sealed partial class HostRun
     // GraphicsDevice: the device, with the two file settings that can still fail here degrading the step instead of
     // failing it. A file adapter that matches no suitable adapter (asked before Create) becomes Auto; file validation
     // whose Create fails with Unavailable is retried once without it. Each logs a Warning and is a degradation. The same
-    // values from code or the command line fail the step, and so does a failed enumeration.
+    // values from code or the command line fail the step, and so does a failed enumeration for the adapter check.
     private Result<GraphicsDevice> CreateGraphicsDevice(GraphicsDeviceOptions options)
     {
         if (_fileAdapter)
         {
-            Result<IReadOnlyList<GraphicsAdapterInfo>> adapters = GraphicsDevice.EnumerateAdapters(_backend!, options);
+            // Asked without validation: an adapter's suitability doesn't depend on it, and a backend that enumerates with
+            // it (the Vulkan backend creates an instance) fails without the layer, which the retry below handles.
+            Result<IReadOnlyList<GraphicsAdapterInfo>> adapters = GraphicsDevice.EnumerateAdapters(_backend!, options with { Validation = false });
             if (!adapters.TryGetValue(out IReadOnlyList<GraphicsAdapterInfo>? list))
             {
                 return adapters.Error;

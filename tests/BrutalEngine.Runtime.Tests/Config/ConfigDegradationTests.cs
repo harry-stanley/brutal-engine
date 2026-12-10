@@ -205,6 +205,50 @@ public sealed class ConfigDegradationTests
         Assert.Equal("1280x720 Windowed adapter0 Fifo validation:False Information/Information", fixture.Effective());
     }
 
+    // The Vulkan backend's enumeration creates an instance with the request's validation, so without the layer it fails
+    // with Unavailable as Create does (VulkanBackend.EnumerateAdapters): the file adapter's check must not stop the run.
+    [Theory]
+    [InlineData("index:1", 1, false)] // the file adapter matches
+    [InlineData("index:9", 0, true)] // it matches nothing, so Auto
+    public void FileAdapterAndValidation_LayerMissingInEnumerationToo_BothDegrade(string adapter, int expectedAdapter, bool adapterDegraded)
+    {
+        using ConfigFixture fixture = new($$"""{"graphics.adapter":"{{adapter}}","graphics.validation":true}""");
+        var backend = new NoValidationLayerBackend(fixture.Harness.Backend);
+
+        HostRunResult result = fixture.Run(o => backend.Use(ConfigFixture.ProfileB(o)));
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal($"1280x720 Windowed adapter{expectedAdapter} Fifo validation:False Information/Information", fixture.Effective());
+        // The adapter check enumerates without validation; Create's own enumeration hits the missing layer; the retry runs.
+        Assert.Equal(["enumerate False", "enumerate True", "enumerate False", "create False"], backend.Calls);
+        Assert.Equal(adapterDegraded ? [ErrorKind.Unsupported, ErrorKind.Unavailable] : [ErrorKind.Unavailable], result.Degradations.Select(failure => failure.Error.Kind));
+        Assert.All(result.Degradations, failure => Assert.Equal(HostStep.GraphicsDevice, failure.Step));
+        Assert.Equal(NoValidationLayerBackend.Missing, result.Degradations[^1].Error);
+        List<string> warnings = fixture.Warnings();
+        Assert.Equal(adapterDegraded ? 2 : 1, warnings.Count);
+        Assert.Contains("validation layer not installed", warnings[^1], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("--validation", false)] // validation from the command line, the adapter from the file
+    [InlineData("", true)] // validation from code
+    public void FileAdapter_ValidationNotFromFile_LayerMissing_Exit3(string commandLine, bool codeValidation)
+    {
+        using ConfigFixture fixture = new("""{"graphics.adapter":"index:1"}""");
+        var backend = new NoValidationLayerBackend(fixture.Harness.Backend);
+        string[] arguments = commandLine.Length == 0 ? [] : [commandLine];
+
+        HostRunResult result = fixture.Run(
+            o => backend.Use(ConfigFixture.ProfileB(o) with { Graphics = o.Graphics with { Validation = codeValidation } }),
+            arguments);
+
+        Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
+        Assert.Equal(new HostFailure(HostStep.GraphicsDevice, NoValidationLayerBackend.Missing), result.Failure);
+        Assert.Empty(result.Degradations);
+        Assert.Equal(["enumerate False", "enumerate True"], backend.Calls);
+        Assert.Null(fixture.Harness.Backend.LastDevice);
+    }
+
     private static EngineOptions WithAutoAdapter(EngineOptions options) =>
         options with { Graphics = options.Graphics with { Adapter = AdapterSelection.Auto } };
 
@@ -213,6 +257,34 @@ public sealed class ConfigDegradationTests
         List<GraphicsAdapterInfo> adapters = fixture.Harness.Backend.Script.Adapters;
         adapters[0] = rejectFirst ? FakeBackendScript.CreateAdapter(0, "rejected for the test") : adapters[0];
         adapters[1] = rejectSecond ? FakeBackendScript.CreateAdapter(1, "rejected for the test") : adapters[1];
+    }
+
+    /// <summary>
+    /// The fake backend on a machine without the validation layer: enumeration and device creation both fail with
+    /// <see cref="ErrorKind.Unavailable"/> when the request asks for validation, as the Vulkan backend's do.
+    /// </summary>
+    private sealed class NoValidationLayerBackend(FakeGraphicsBackend inner) : IGraphicsBackend
+    {
+        public static readonly EngineError Missing = new(ErrorKind.Unavailable, "validation layer not installed");
+
+        // Each call with the request's validation: "enumerate True", "create False".
+        public List<string> Calls { get; } = [];
+
+        public string Name => inner.Name;
+
+        public EngineOptions Use(EngineOptions options) => options with { Backends = options.Backends with { Graphics = this } };
+
+        public Result<IReadOnlyList<GraphicsAdapterInfo>> EnumerateAdapters(BackendDeviceRequest request)
+        {
+            Calls.Add($"enumerate {request.Validation}");
+            return request.Validation ? Missing : inner.EnumerateAdapters(request);
+        }
+
+        public Result<IBackendDevice> CreateDevice(BackendDeviceRequest request, int adapterIndex, BackendObjectTable objects)
+        {
+            Calls.Add($"create {request.Validation}");
+            return request.Validation ? Missing : inner.CreateDevice(request, adapterIndex, objects);
+        }
     }
 
     /// <summary>The fake backend, failing its first device creations with the given errors and recording each request's validation.</summary>
