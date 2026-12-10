@@ -17,8 +17,9 @@ namespace BrutalEngine.DebugOverlay;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Ownership.</b> The overlay owns its ImGui context and releases it in <see cref="Dispose"/>. It owns none of the
-/// objects in its <see cref="OverlayOptions"/>, which must outlive it.
+/// <b>Ownership.</b> The overlay owns its ImGui context and its GPU objects (shader modules, layouts, a sampler), and
+/// releases them in <see cref="Dispose"/>. It owns none of the objects in its <see cref="OverlayOptions"/>, which must
+/// outlive it.
 /// </para>
 /// <para>
 /// <b>Threading.</b> The thread that calls <see cref="Create(OverlayOptions)"/> is the owner thread; it must be the device's owner thread
@@ -39,6 +40,7 @@ public sealed partial class Overlay : IDisposable
     private readonly ThreadAffinity _owner;
     private readonly IWindow _window;
     private readonly TextInputControl _textInput;
+    private OverlayGpuObjects? _gpu;
     private nint _context;
 
     // Allocates the clipboard buffer and handle; the context comes later, so until then the overlay reads as disposed.
@@ -76,12 +78,17 @@ public sealed partial class Overlay : IDisposable
     /// <summary>The overlay's ImGui context (an <c>ImGuiContext*</c>); 0 once disposed.</summary>
     internal nint Context => _context;
 
+    /// <summary>The overlay's GPU objects; <see langword="null"/> once disposed.</summary>
+    internal OverlayGpuObjects? Gpu => _gpu;
+
     /// <summary>Creates an overlay with its own ImGui context.</summary>
     /// <param name="options">The device, platform, window and logger to use, none of which the overlay owns.</param>
     /// <returns>
     /// The overlay; or a failure, with nothing left behind: <see cref="ErrorKind.Unavailable"/> when the native ImGui
     /// library is missing or can't be loaded, <see cref="ErrorKind.Unsupported"/> when it doesn't match the binding's
-    /// version and data layout.
+    /// version and data layout, or the device's error, unchanged, when one of the overlay's GPU objects can't be created
+    /// (<see cref="ErrorKind.OutOfMemory"/>, <see cref="ErrorKind.Unavailable"/> on a lost device,
+    /// <see cref="ErrorKind.InvalidData"/> when the driver rejects the shader).
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or one of its members is <see langword="null"/>; the message names the member.
@@ -103,8 +110,9 @@ public sealed partial class Overlay : IDisposable
     /// Only then does the overlay call ImGui, under the process-wide lock, restoring whichever context was current
     /// before. The clipboard buffer and the handle ImGui's clipboard callbacks find the overlay by are allocated just
     /// before, and the callbacks registered with the new context (section 2 of the design note, "Clipboard and cursors").
-    /// A failure from then on frees the buffer and the handle, and destroys the context once it exists, before returning
-    /// or throwing. Allocates.
+    /// Then come the GPU objects: the two shader modules from the embedded SPIR-V, the bind group layout, the pipeline
+    /// layout and the sampler. A failure from then on destroys, newest first, the GPU objects already created, destroys the context once it
+    /// exists, and frees the buffer and the handle, before returning or throwing. Allocates.
     /// </remarks>
     public static Result<Overlay> Create(OverlayOptions options) => Create(options, new ImGuiNative(), new HeapAllocator());
 
@@ -152,13 +160,31 @@ public sealed partial class Overlay : IDisposable
             return context.Error;
         }
 
-        overlay._context = created;
+        // The GPU objects last, so a failure undoes everything in reverse: they clean up after themselves, then the context.
+        Result<OverlayGpuObjects> gpu;
+        try
+        {
+            gpu = OverlayGpuObjects.Create(device);
+        }
+        catch
+        {
+            overlay.Undo(created);
+            throw;
+        }
+
+        if (!gpu.TryGetValue(out OverlayGpuObjects? objects))
+        {
+            overlay.Undo(created);
+            return gpu.Error;
+        }
+
+        (overlay._gpu, overlay._context) = (objects, created);
         return overlay;
     }
 
     /// <summary>
-    /// Destroys the overlay's ImGui context, frees its clipboard buffer, stops the window's text input if the overlay
-    /// started it and restores the cursor if it changed it. A second call does nothing.
+    /// Destroys the overlay's GPU objects and ImGui context, frees its clipboard buffer, stops the window's text input if
+    /// the overlay started it and restores the cursor if it changed it. A second call does nothing.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
     /// <remarks>
@@ -171,8 +197,9 @@ public sealed partial class Overlay : IDisposable
     /// platform must outlive the overlay: otherwise their <see cref="ObjectDisposedException"/> from those calls
     /// propagates, after the context is destroyed. Should destroying the context throw, the buffer and the handle are
     /// still freed and the text input still released before the exception propagates; the cursor is restored even when
-    /// destroying the context, freeing the clipboard or stopping the text input throws. The overlay counts as disposed
-    /// either way, so a second call does nothing.
+    /// destroying the context, freeing the clipboard or stopping the text input throws. Last, whatever threw before,
+    /// destroys its sampler, layouts and shader modules; the device must outlive the overlay too, or its <see cref="ObjectDisposedException"/> propagates. The
+    /// overlay counts as disposed either way, so a second call does nothing.
     /// </remarks>
     public void Dispose()
     {
@@ -182,8 +209,8 @@ public sealed partial class Overlay : IDisposable
             return;
         }
 
-        nint context = _context;
-        _context = 0;
+        (nint context, OverlayGpuObjects? gpu) = (_context, _gpu);
+        (_context, _gpu) = (0, null);
         try
         {
             DestroyContext(_native, context);
@@ -198,9 +225,29 @@ public sealed partial class Overlay : IDisposable
             }
             finally
             {
-                // Even when stopping the text input throws (a window disposed first), the cursor is given back.
-                _cursor.Restore();
+                try
+                {
+                    // Even when stopping the text input throws (a window disposed first), the cursor is given back.
+                    _cursor.Restore();
+                }
+                finally
+                {
+                    gpu!.Dispose();
+                }
             }
+        }
+    }
+
+    // A failed Create's last step: destroys the context it made and frees the clipboard buffer and handle.
+    private void Undo(nint context)
+    {
+        try
+        {
+            DestroyContext(_native, context);
+        }
+        finally
+        {
+            ReleaseClipboard();
         }
     }
 
