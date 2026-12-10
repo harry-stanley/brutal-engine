@@ -118,6 +118,10 @@ public sealed class CursorTests
             fixture.Frame(overlay);
             Assert.False(overlay.Capture.Mouse);
             Apply(overlay, ImGuiMouseCursor.Hand);
+
+            // Restored by the first cursor step after the capture ends.
+            Assert.Equal([SystemCursor.Default], fixture.Platform.CursorCalls);
+            Assert.Equal([false, true], fixture.Platform.CursorVisibleCalls);
             Apply(overlay, ImGuiMouseCursor.Hand);
             fixture.Frame(overlay);
             overlay.UpdateCursor();

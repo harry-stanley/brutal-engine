@@ -242,6 +242,10 @@ public sealed class VisibilityTests
 
         overlay.SetVisible(false);
         fixture.Frame(overlay);
+
+        // Restored in the frame that hides, not a frame later.
+        Assert.Equal([SystemCursor.Text, SystemCursor.Default], fixture.Platform.CursorCalls);
+        Assert.Equal([true], fixture.Platform.CursorVisibleCalls);
         fixture.Frame(overlay);
 
         // Each once, however many hidden frames follow.
