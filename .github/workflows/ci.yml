@@ -332,6 +332,13 @@ jobs:
           path: TestResults/gpu/
           if-no-files-found: warn
           retention-days: 14
+      # The backend conformance suite (docs/design/graphics.md section 15), every test of it, on lavapipe with
+      # validation: windowless devices on both OSes. It isn't a tests/*.Tests project, so gpu-tests.sh doesn't run it,
+      # and build-test runs only its tests without the Gpu trait.
+      - name: Graphics conformance suite
+        run: |
+          dotnet build tests/BrutalEngine.Graphics.Conformance -c Release
+          dotnet test --project tests/BrutalEngine.Graphics.Conformance -c Release --no-build
       - name: Build smoke harness
         run: dotnet build tests/BrutalEngine.Aot.Smoke -c Release --no-restore
       # SMOKE_ARGS is split into words on purpose.

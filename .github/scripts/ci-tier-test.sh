@@ -25,6 +25,7 @@ check docs "community files" "CONTRIBUTING.md${nl}CHANGELOG.md${nl}SECURITY.md${
 check docs "GitHub templates and owners" ".github/ISSUE_TEMPLATE/bug_report.yml${nl}.github/pull_request_template.md${nl}.github/CODEOWNERS"
 check docs "name only starts like a backend" "docs/src/BrutalEngine.Graphics/notes.md"
 check docs "docs page about samples" "docs/samples/HelloWindow.md"
+check docs "docs page named like the conformance suite" "docs/tests/BrutalEngine.Graphics.Conformance/README.md"
 
 # Fast tier: no path can affect native interop, NativeAOT or GPU tests.
 check fast "README is packed into every package" "docs/06-ci-cd-and-release.md${nl}README.md"
@@ -56,6 +57,8 @@ check full "debug overlay (loads the native imgui library)" "src/BrutalEngine.De
 check full "SDL3 platform backend" "src/BrutalEngine.Platform.Sdl3/SdlPlatform.cs"
 check full "SDL3 platform backend tests (Gpu trait)" "tests/BrutalEngine.Platform.Sdl3.Tests/SdlWindowTests.cs"
 check full "Vulkan backend tests (Gpu trait)" "tests/BrutalEngine.Graphics.Vulkan.Tests/LoaderSetupTests.cs"
+check full "graphics conformance suite" "tests/BrutalEngine.Graphics.Conformance/Device/DeviceTests.cs"
+check full "graphics conformance suite's project and lock file" "tests/BrutalEngine.Graphics.Conformance/BrutalEngine.Graphics.Conformance.csproj${nl}tests/BrutalEngine.Graphics.Conformance/packages.lock.json"
 check full "CI workflow" ".github/workflows/ci.yml"
 check full "pinned natives" "natives/macos-vulkan/pins.env"
 check full "composite action" ".github/actions/setup-software-vulkan/action.yml"

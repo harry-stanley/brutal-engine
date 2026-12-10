@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The backend conformance suite (docs/design/graphics.md section 15): one suite every backend passes, through the
+    public GraphicsDevice API. Not named *.Tests, so tests/Directory.Build.props doesn't make it a test project: it says
+    so itself and takes the same test packages (no CsCheck, which it doesn't use). A solution-wide dotnet test still runs
+    it (xUnit's Microsoft.Testing.Platform package makes it a test application whatever its name), so every test that
+    needs a Vulkan driver carries the Gpu trait, which the build-and-test job excludes; SuiteConventionTests has none, so
+    that job runs at least one test here. The vulkan-smoke job runs the whole suite in a step of its own
+    (docs/06-ci-cd-and-release.md).
+  -->
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-v2" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
+  </ItemGroup>
+
+  <!-- The backends the suite runs against; ConformanceBackend creates them. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
+  </ItemGroup>
+</Project>
