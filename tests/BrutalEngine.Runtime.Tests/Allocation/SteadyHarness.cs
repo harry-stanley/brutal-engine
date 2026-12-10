@@ -37,6 +37,7 @@ internal sealed class SteadyHarness(bool graphics) : IDisposable
             Application = "SteadyFrameTests",
             Headless = graphics ? HeadlessMode.None : HeadlessMode.NoSurface,
             FrameLimit = frames,
+            Logging = new LoggingOptions { File = false }, // the fake platform deletes its folder at dispose, while a log file is open
             Backends = new HostBackends { CreatePlatform = CreatePlatform, Graphics = graphics ? Backend : null },
         };
         HostRun run = new(game, options, (platformOptions, _) => CreatePlatform(platformOptions), _ => throw new InvalidOperationException("The default graphics backend isn't used."));
