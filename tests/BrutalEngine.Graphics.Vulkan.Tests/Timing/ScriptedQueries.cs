@@ -7,8 +7,9 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.Timing;
 
 /// <summary>
 /// A query-pool seam that records every call and answers from a script: each created pool gets the next handle from
-/// 0x5100, and <c>vkGetQueryPoolResults</c> copies <see cref="Results"/> into the caller's memory and returns
-/// <see cref="ResultCode"/> (only on <c>SUCCESS</c> does it write).
+/// 0x5100, and <c>vkGetQueryPoolResults</c> returns <see cref="ResultCode"/>: on <c>SUCCESS</c> it copies
+/// <see cref="Results"/> into the caller's memory, on <c>NOT_READY</c> only the first <see cref="Available"/> of them (as a
+/// driver writes the queries already available without <c>WAIT</c>), and on an error nothing.
 /// </summary>
 internal sealed unsafe class ScriptedQueries : QueryPools.INative
 {
@@ -28,6 +29,9 @@ internal sealed unsafe class ScriptedQueries : QueryPools.INative
 
     public VkResult ResultCode { get; set; } = VkResult.Success;
 
+    /// <summary>Gets or sets how many leading queries are available when <see cref="ResultCode"/> is <c>NOT_READY</c>.</summary>
+    public int Available { get; set; }
+
     public VkResult CreatePool(VkQueryPoolCreateInfo* info, VkQueryPool* pool)
     {
         *pool = new VkQueryPool(unchecked((nint)_next++));
@@ -42,10 +46,8 @@ internal sealed unsafe class ScriptedQueries : QueryPools.INative
     public VkResult GetResults(VkQueryPool pool, int first, int count, nuint dataSize, void* data, ulong stride, VkQueryResultFlags flags)
     {
         Reads.Add(new Read(pool, first, count, dataSize, stride, flags));
-        if (ResultCode == VkResult.Success)
-        {
-            Results.AsSpan(0, count).CopyTo(new Span<ulong>(data, count));
-        }
+        int written = ResultCode == VkResult.Success ? count : ResultCode == VkResult.NotReady ? Math.Min(Available, count) : 0;
+        Results.AsSpan(0, written).CopyTo(new Span<ulong>(data, written));
 
         return ResultCode;
     }

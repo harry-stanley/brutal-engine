@@ -241,18 +241,18 @@ public sealed class QueryPoolsTests
         Assert.True(pools.TryRead(1, new ulong[2]));
     }
 
+    // NOT_READY with the first query already available, which the driver writes: false (the contents are unspecified),
+    // one read, and no loss.
     [Fact]
-    public void TryRead_NotReady_FalseAndUntouched()
+    public void TryRead_NotReady_False()
     {
-        ScriptedQueries native = new() { Results = [1, 2], ResultCode = VkResult.NotReady };
+        ScriptedQueries native = new() { Results = [0xABC0_0000_0000_0001UL, 2], ResultCode = VkResult.NotReady, Available = 1 };
         VulkanCallGate gate = new();
-        using QueryPools pools = Created(native, gate, 1, 64);
+        using QueryPools pools = Created(native, gate, 1, 36);
         Submit(pools, 0, 2);
-        ulong[] ticks = [7, 7];
 
-        Assert.False(pools.TryRead(0, ticks));
+        Assert.False(pools.TryRead(0, new ulong[2]));
 
-        Assert.Equal([7UL, 7], ticks);
         Assert.Single(native.Reads);
         Assert.False(gate.IsLost);
     }
@@ -268,11 +268,9 @@ public sealed class QueryPoolsTests
         using QueryPools pools = Created(native, gate, 1, 64);
         Submit(pools, 0, 2);
         gate.Faults.FailNth(VulkanCall.GetQueryPoolResults, 1, error);
-        ulong[] ticks = [7, 7];
 
-        Assert.False(pools.TryRead(0, ticks));
+        Assert.False(pools.TryRead(0, new ulong[2]));
 
-        Assert.Equal([7UL, 7], ticks);
         Assert.Equal(lost, gate.IsLost);
     }
 

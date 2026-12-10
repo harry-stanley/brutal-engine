@@ -175,7 +175,11 @@ internal sealed unsafe class QueryPools : IDisposable
 
     /// <summary>Reads the ticks of the slot's last submitted frame, without waiting.</summary>
     /// <param name="slot">The slot, whose frame the caller knows has completed.</param>
-    /// <param name="ticks">Receives queries 0 to its length minus 1, masked; left as it was when this returns false.</param>
+    /// <param name="ticks">
+    /// Receives queries 0 to its length minus 1, masked, when this returns true. When it returns false without a driver
+    /// call, it is left as it was; after a read that returned false its contents are unspecified (on <c>NOT_READY</c> the
+    /// driver still writes the queries already available, unmasked, and after an error nothing is promised).
+    /// </param>
     /// <returns>
     /// <see langword="true"/> at once for an empty <paramref name="ticks"/>; <see langword="false"/> without a driver call
     /// when it is longer than the queries the slot's last submitted frame wrote; otherwise whether
@@ -241,7 +245,8 @@ internal sealed unsafe class QueryPools : IDisposable
         }
     }
 
-    // The family's timestampValidBits, read once at creation; a void query, so it can't fail.
+    // The family's timestampValidBits, read once at creation through vkGetPhysicalDeviceQueueFamilyProperties
+    // (Brutal.Vulkan/Generated/Handles/VkInstance.gen.cs:51); a void query, so it can't fail.
     private static int ValidBits(PhysicalDevice adapter, int family)
     {
         int count = 0;
