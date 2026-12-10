@@ -117,6 +117,29 @@ public sealed class TimestampTests(TimingFixture fixture) : IClassFixture<Timing
         });
     }
 
+    // The slot's last submitted frame stays readable after BeginFrame opens the slot again (the front end reads after that
+    // call's fence wait), with the same ticks; the slot's next Execute forgets it, here with a plan that writes no queries.
+    [Fact]
+    public void Read_AfterBeginFrame_StillTheLastFrame()
+    {
+        fixture.OnEveryTimestampDevice(d =>
+        {
+            using PlanBuilder plan = QueryPoolsTests.Passes(1);
+            ulong[] first = new ulong[2];
+            ulong[] reopened = new ulong[2];
+            Assert.True(Run(d, plan, 0) && d.Device.TryReadTimestamps(0, first), d.Name);
+
+            Assert.True(d.Device.BeginFrame(0).IsSuccess, d.Name);
+            bool afterBegin = d.Device.TryReadTimestamps(0, reopened);
+            bool executed = d.Device.Execute(GraphicsInternals.NewFramePlan(0, 2, [], [])).IsSuccess && d.Device.WaitForFrame(0).IsSuccess;
+
+            Assert.True(afterBegin, d.Name);
+            Assert.Equal(first, reopened);
+            Assert.True(executed, d.Name);
+            Assert.False(d.Device.TryReadTimestamps(0, new ulong[2]), d.Name);
+        });
+    }
+
     // AC4, after a loss: a loss reported by the completion check, then one reported by the read itself, are false; once
     // lost, a read makes no driver call (armed throws on both calls would fire) and leaves the ticks alone.
     [Theory]
@@ -146,7 +169,11 @@ public sealed class TimestampTests(TimingFixture fixture) : IClassFixture<Timing
             Assert.False(reported, d.Name);
             Assert.True(lostFirst, d.Name);
             Assert.False(afterLoss, d.Name);
-            Assert.Equal([7UL, 7], ticks);
+            if (!reportedByTheRead)
+            {
+                // No read ran, so nothing was written; after a failed read the contents are unspecified.
+                Assert.Equal([7UL, 7], ticks);
+            }
         });
     }
 

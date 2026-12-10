@@ -47,6 +47,7 @@ public sealed partial class VulkanDeviceTests
             $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.Read_BeforeComplete_False)}",
             $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.Read_AfterLoss_False)}",
             $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.Read_AfterFailedExecute_False)}",
+            $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.Read_AfterBeginFrame_StillTheLastFrame)}",
             $"{typeof(Timing.TimestampTests).FullName}.{nameof(Timing.TimestampTests.WithoutTimestampQueries_NoPoolsAndReadsAreFalse)}",
             $"{typeof(Timing.QueryPoolsTests).FullName}.{nameof(Timing.QueryPoolsTests.Grow_Once_ThenNoAllocation)}",
         ],

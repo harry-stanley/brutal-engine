@@ -124,14 +124,20 @@ internal sealed partial class VulkanDevice
 
     /// <summary>Reads the timestamps a slot's last submitted frame wrote, without waiting (section 11, "Reads, never waiting").</summary>
     /// <param name="frameSlot">The slot.</param>
-    /// <param name="ticks">Receives one tick count per query index from 0, masked to the valid bits; left as it was on false.</param>
+    /// <param name="ticks">
+    /// Receives one tick count per query index from 0, masked to the valid bits, when this returns true. A false without a
+    /// driver call leaves it as it was; after a read that returned false its contents are unspecified
+    /// (<see cref="QueryPools.TryRead"/>).
+    /// </param>
     /// <returns>
     /// <see langword="false"/> without a driver call when the device has no timestamp queries or is lost;
     /// <see langword="false"/> while the slot's frame isn't complete (<see cref="IsFrameComplete"/>, whose failure, a loss
     /// included, is false too); otherwise <see cref="QueryPools.TryRead"/>'s answer: <see langword="true"/> at once for an
     /// empty <paramref name="ticks"/>, <see langword="false"/> when it is longer than the queries the slot's last
-    /// submitted frame used or once the slot was opened again, and <see langword="false"/> for <c>NOT_READY</c> or an
-    /// error (a loss marks the device lost, which the next frame call reports).
+    /// submitted frame used, and <see langword="false"/> for <c>NOT_READY</c> or an error (a loss marks the device lost,
+    /// which the next frame call reports). The slot's last submitted frame stays readable until the slot's next
+    /// <see cref="Execute"/> prepares its pool: <see cref="BeginFrame"/> doesn't forget it, because the front end reads a
+    /// slot's results after that call's fence wait.
     /// </returns>
     /// <remarks>Never waits: neither call blocks, and the read passes no <c>WAIT</c> flag. Allocates nothing.</remarks>
     public bool TryReadTimestamps(int frameSlot, Span<ulong> ticks)
