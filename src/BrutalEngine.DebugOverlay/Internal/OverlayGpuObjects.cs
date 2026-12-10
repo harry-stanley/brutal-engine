@@ -6,8 +6,8 @@ using BrutalEngine.Graphics;
 namespace BrutalEngine.DebugOverlay.Internal;
 
 /// <summary>
-/// The overlay's GPU objects: two shader modules, the bind group layout, the pipeline layout and the sampler
-/// (docs/design/debug-overlay.md section 4).
+/// The overlay's GPU objects: two shader modules, the bind group layout, the pipeline layout, the sampler and the
+/// <see cref="PipelineTable"/> (docs/design/debug-overlay.md section 4).
 /// </summary>
 /// <remarks>The device's owner thread only; the device checks it on every call.</remarks>
 internal sealed class OverlayGpuObjects
@@ -27,9 +27,13 @@ internal sealed class OverlayGpuObjects
     private PipelineLayoutHandle _pipelineLayout;
     private SamplerHandle _sampler;
 
-    private OverlayGpuObjects(GraphicsDevice device) => _device = device;
+    private OverlayGpuObjects(GraphicsDevice device)
+    {
+        _device = device;
+        Pipelines = new PipelineTable(device, this);
+    }
 
-    /// <summary>The vertex module. Each handle is the null handle once destroyed.</summary>
+    /// <summary>The vertex module. Each handle is the null handle while the objects don't exist (lost, not recreated).</summary>
     public ShaderModuleHandle VertexModule => _vertexModule;
 
     /// <summary>The fragment module.</summary>
@@ -44,6 +48,9 @@ internal sealed class OverlayGpuObjects
     /// <summary>The shared sampler: linear, clamped to the edge.</summary>
     public SamplerHandle Sampler => _sampler;
 
+    /// <summary>The overlay's pipelines, one per target format.</summary>
+    public PipelineTable Pipelines { get; }
+
     /// <summary>Creates the objects on <paramref name="device"/>.</summary>
     /// <param name="device">The overlay's device; not owned.</param>
     /// <returns>
@@ -57,9 +64,13 @@ internal sealed class OverlayGpuObjects
         return objects.CreateObjects().TryGetError(out EngineError error) ? error : objects;
     }
 
-    /// <summary>Destroys every object that exists. A second call does nothing.</summary>
+    /// <summary>Destroys every pipeline and object that exists. A second call does nothing.</summary>
     /// <remarks>The device must not be disposed yet: its <see cref="ObjectDisposedException"/> propagates.</remarks>
-    public void Dispose() => DestroyObjects();
+    public void Dispose()
+    {
+        Pipelines.DestroyAll();
+        DestroyObjects();
+    }
 
     // All or nothing, in order; the first failure destroys what came before it and is returned unchanged.
     private Result CreateObjects()

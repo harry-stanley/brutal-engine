@@ -17,9 +17,9 @@ namespace BrutalEngine.DebugOverlay;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Ownership.</b> The overlay owns its ImGui context and its GPU objects (shader modules, layouts, a sampler), and
-/// releases them in <see cref="Dispose"/>. It owns none of the objects in its <see cref="OverlayOptions"/>, which must
-/// outlive it.
+/// <b>Ownership.</b> The overlay owns its ImGui context and its GPU objects (shader modules, layouts, a sampler, a
+/// pipeline per target format), and releases them in <see cref="Dispose"/>. It owns none of the objects in its
+/// <see cref="OverlayOptions"/>, which must outlive it.
 /// </para>
 /// <para>
 /// <b>Threading.</b> The thread that calls <see cref="Create(OverlayOptions)"/> is the owner thread; it must be the device's owner thread
@@ -78,7 +78,7 @@ public sealed partial class Overlay : IDisposable
     /// <summary>The overlay's ImGui context (an <c>ImGuiContext*</c>); 0 once disposed.</summary>
     internal nint Context => _context;
 
-    /// <summary>The overlay's GPU objects; <see langword="null"/> once disposed.</summary>
+    /// <summary>The overlay's GPU objects and pipelines; <see langword="null"/> once disposed.</summary>
     internal OverlayGpuObjects? Gpu => _gpu;
 
     /// <summary>Creates an overlay with its own ImGui context.</summary>
@@ -111,7 +111,7 @@ public sealed partial class Overlay : IDisposable
     /// before. The clipboard buffer and the handle ImGui's clipboard callbacks find the overlay by are allocated just
     /// before, and the callbacks registered with the new context (section 2 of the design note, "Clipboard and cursors").
     /// Then come the GPU objects: the two shader modules from the embedded SPIR-V, the bind group layout, the pipeline
-    /// layout and the sampler. A failure from then on destroys, newest first, the GPU objects already created, destroys the context once it
+    /// layout and the sampler; pipelines wait for their first use. A failure from then on destroys, newest first, the GPU objects already created, destroys the context once it
     /// exists, and frees the buffer and the handle, before returning or throwing. Allocates.
     /// </remarks>
     public static Result<Overlay> Create(OverlayOptions options) => Create(options, new ImGuiNative(), new HeapAllocator());
@@ -198,7 +198,7 @@ public sealed partial class Overlay : IDisposable
     /// propagates, after the context is destroyed. Should destroying the context throw, the buffer and the handle are
     /// still freed and the text input still released before the exception propagates; the cursor is restored even when
     /// destroying the context, freeing the clipboard or stopping the text input throws. Last, whatever threw before,
-    /// destroys its sampler, layouts and shader modules; the device must outlive the overlay too, or its <see cref="ObjectDisposedException"/> propagates. The
+    /// destroys its pipelines, sampler, layouts and shader modules; the device must outlive the overlay too, or its <see cref="ObjectDisposedException"/> propagates. The
     /// overlay counts as disposed either way, so a second call does nothing.
     /// </remarks>
     public void Dispose()

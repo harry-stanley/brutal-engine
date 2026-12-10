@@ -106,16 +106,19 @@ public sealed class OverlayGpuObjectsTests
     {
         using var rig = new GpuRig();
         using Overlay overlay = rig.Create();
-        Assert.Equal(5, rig.LiveObjects);
+        OverlayGpuObjects gpu = overlay.Gpu!;
+        Assert.True(gpu.Pipelines.GetOrCreate(TextureFormat.Bgra8UnormSrgb, out _).IsSuccess);
+        Assert.True(gpu.Pipelines.GetOrCreate(TextureFormat.Rgba16Float, out _).IsSuccess);
+        Assert.Equal(7, rig.LiveObjects);
 
         overlay.Dispose();
 
-        // Every object is destroyed, newest first.
+        // Every object and both pipelines are destroyed, pipelines first, the rest newest first.
         Assert.Equal(0, rig.LiveObjects);
         Assert.Equal(0, rig.Backend.LastFake.LiveObjectCount);
         rig.Device.ThrowIfLeaks();
         Assert.Equal(
-            [BackendObjectKind.Sampler, BackendObjectKind.PipelineLayout, BackendObjectKind.BindGroupLayout, BackendObjectKind.ShaderModule, BackendObjectKind.ShaderModule],
+            [BackendObjectKind.GraphicsPipeline, BackendObjectKind.GraphicsPipeline, BackendObjectKind.Sampler, BackendObjectKind.PipelineLayout, BackendObjectKind.BindGroupLayout, BackendObjectKind.ShaderModule, BackendObjectKind.ShaderModule],
             rig.Destroyed().Select(d => d.Kind));
         Assert.Null(overlay.Gpu);
 
