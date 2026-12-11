@@ -492,9 +492,10 @@ public sealed partial class GraphicsDevice
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
     /// Pipeline layouts and persistent bind groups made from the layout stay usable: while any of them is alive, the
-    /// backend object is kept, and it goes with the last of them (frame groups don't count: their frame holds it anyway).
-    /// Otherwise it is destroyed once the frame that may still use it has completed: the open frame, else the last
-    /// submitted one; before the first frame begins, at once. Owner thread. Allocates nothing, except the exception.
+    /// backend object is kept, and it goes with the last of them (frame groups don't count: their frame holds it
+    /// anyway). Otherwise it is destroyed once the frame that may still use it has completed: the open frame, else the
+    /// last submitted one; before the first frame begins, at once. Owner thread. Allocates nothing, except the
+    /// exception.
     /// </remarks>
     public void Destroy(BindGroupLayoutHandle layout) => DestroyLayout(BackendObjectKind.BindGroupLayout, layout.Value, nameof(layout));
 
@@ -507,17 +508,20 @@ public sealed partial class GraphicsDevice
     /// pipeline layout here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
-    /// The open or last submitted frame's deletion queue couldn't grow. If the pipeline layout itself didn't fit, nothing was destroyed
-    /// and the handle stays live. If it did, it is destroyed, and the destroyed layouts it kept alive that didn't fit stay
-    /// alive until <see cref="Dispose"/>, which destroys them.
+    /// The open or last submitted frame's deletion queue couldn't grow. If the pipeline layout itself didn't fit,
+    /// nothing was destroyed and the handle stays live. If it did, it is destroyed, but the layouts it was made from
+    /// (and those of a pipeline layout it freed) whose references it hadn't dropped yet stay kept until
+    /// <see cref="Dispose"/>, which destroys them: a destroyed one stays alive, and a live one is kept when it is
+    /// destroyed later, even with no dependents left.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
-    /// Pipelines made from the layout stay usable: while any of them is alive, the backend object is kept, and it goes with
-    /// the last of them. Otherwise it is destroyed once the frame that may still use it has completed: the open frame, else
-    /// the last submitted one; before the first frame begins, at once. Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the
-    /// exception.
+    /// Pipelines made from the layout stay usable: while any of them is alive, the backend object is kept, and it goes
+    /// with the last of them. Otherwise it is destroyed once the frame that may still use it has completed: the open
+    /// frame, else the last submitted one; before the first frame begins, at once. Destroying the last object made from
+    /// a destroyed layout destroys that layout's backend object with it, after it (docs/design/graphics.md section 1).
+    /// Owner thread. Allocates nothing, except the exception.
     /// </remarks>
     public void Destroy(PipelineLayoutHandle layout) => DestroyLayout(BackendObjectKind.PipelineLayout, layout.Value, nameof(layout));
 
@@ -533,15 +537,19 @@ public sealed partial class GraphicsDevice
     /// or generation doesn't match a live bind group here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
-    /// The open or last submitted frame's deletion queue couldn't grow. If the bind group itself didn't fit, nothing was destroyed
-    /// and the handle stays live. If it did, it is destroyed, and the destroyed layouts it kept alive that didn't fit stay
-    /// alive until <see cref="Dispose"/>, which destroys them.
+    /// The open or last submitted frame's deletion queue couldn't grow. If the bind group itself didn't fit, nothing
+    /// was destroyed and the handle stays live. If it did, it is destroyed, but the layouts it was made from (and those
+    /// of a pipeline layout it freed) whose references it hadn't dropped yet stay kept until <see cref="Dispose"/>,
+    /// which destroys them: a destroyed one stays alive, and a live one is kept when it is destroyed later, even with
+    /// no dependents left.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
-    /// Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the exception and, while a frame is open or writes are pending, the
-    /// growth of the frame planner's list of destroyed objects past the most a frame has had.
+    /// Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it
+    /// (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the exception and, while a frame is
+    /// open or writes are pending, the growth of the frame planner's list of destroyed objects past the most a frame
+    /// has had.
     /// </remarks>
     public void Destroy(BindGroupHandle bindGroup)
     {
@@ -565,13 +573,18 @@ public sealed partial class GraphicsDevice
     /// live graphics pipeline here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
-    /// The open or last submitted frame's deletion queue couldn't grow. If the pipeline itself didn't fit, nothing was destroyed
-    /// and the handle stays live. If it did, it is destroyed, and the destroyed layouts it kept alive that didn't fit stay
-    /// alive until <see cref="Dispose"/>, which destroys them.
+    /// The open or last submitted frame's deletion queue couldn't grow. If the pipeline itself didn't fit, nothing was
+    /// destroyed and the handle stays live. If it did, it is destroyed, but the layouts it was made from (and those of
+    /// a pipeline layout it freed) whose references it hadn't dropped yet stay kept until <see cref="Dispose"/>, which
+    /// destroys them: a destroyed one stays alive, and a live one is kept when it is destroyed later, even with no
+    /// dependents left.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
-    /// <remarks>Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the exception.</remarks>
+    /// <remarks>
+    /// Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it
+    /// (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the exception.
+    /// </remarks>
     public void Destroy(GraphicsPipelineHandle pipeline) =>
         DestroyDependent(BackendObjectKind.GraphicsPipeline, pipeline.Value, nameof(pipeline));
 
@@ -584,13 +597,18 @@ public sealed partial class GraphicsDevice
     /// compute pipeline here; one that matches can't be told apart from it.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
-    /// The open or last submitted frame's deletion queue couldn't grow. If the pipeline itself didn't fit, nothing was destroyed
-    /// and the handle stays live. If it did, it is destroyed, and the destroyed layouts it kept alive that didn't fit stay
-    /// alive until <see cref="Dispose"/>, which destroys them.
+    /// The open or last submitted frame's deletion queue couldn't grow. If the pipeline itself didn't fit, nothing was
+    /// destroyed and the handle stays live. If it did, it is destroyed, but the layouts it was made from (and those of
+    /// a pipeline layout it freed) whose references it hadn't dropped yet stay kept until <see cref="Dispose"/>, which
+    /// destroys them: a destroyed one stays alive, and a live one is kept when it is destroyed later, even with no
+    /// dependents left.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
-    /// <remarks>Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the exception.</remarks>
+    /// <remarks>
+    /// Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it
+    /// (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the exception.
+    /// </remarks>
     public void Destroy(ComputePipelineHandle pipeline) =>
         DestroyDependent(BackendObjectKind.ComputePipeline, pipeline.Value, nameof(pipeline));
 

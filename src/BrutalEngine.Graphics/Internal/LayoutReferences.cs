@@ -13,11 +13,11 @@ namespace BrutalEngine.Graphics.Internal;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A pipeline layout depends on each of its bind group layouts (once per group number that names one), a persistent bind
-/// group on its bind group layout, and a pipeline on its pipeline layout. Frame groups aren't recorded: they are used
-/// only in the open frame, whose deletion queue already holds any layout destroyed during it. Objects are keyed by kind
-/// and backend id, which a backend device never reuses; <see cref="Clear"/> drops everything when the backend device is
-/// replaced.
+/// A pipeline layout depends on each of its bind group layouts (once per group number that names one), a persistent
+/// bind group on its bind group layout, and a pipeline on its pipeline layout. Frame groups aren't recorded: they are
+/// used only in the open frame, whose deletion queue already holds any layout destroyed during it. Objects are keyed by
+/// kind and backend id, which a backend device never reuses; <see cref="Clear"/> drops everything when the backend
+/// device is replaced.
 /// </para>
 /// <para>
 /// A layout has an entry only while it has live dependents. Destroying it then marks it <i>kept</i>
@@ -40,7 +40,9 @@ internal sealed class LayoutReferences
     public static BackendObjectKind ParentKind(BackendObjectKind dependent) =>
         dependent is BackendObjectKind.PipelineLayout or BackendObjectKind.BindGroup ? BackendObjectKind.BindGroupLayout : BackendObjectKind.PipelineLayout;
 
-    /// <summary>Makes room so the next <see cref="Add"/> of a dependent made from that many layouts can't fail.</summary>
+    /// <summary>
+    /// Makes room so the next <see cref="Add"/> of a dependent made from that many layouts can't fail.
+    /// </summary>
     /// <param name="parentCount">The number of layouts the dependent names.</param>
     /// <exception cref="OutOfMemoryException">A table couldn't grow; nothing changed.</exception>
     public void Reserve(int parentCount)
@@ -52,7 +54,9 @@ internal sealed class LayoutReferences
     /// <summary>Records a new dependent and adds one reference to each layout it names.</summary>
     /// <param name="kind">The dependent's kind.</param>
     /// <param name="id">The dependent's backend id.</param>
-    /// <param name="parents">The backend ids of the layouts it names, of <see cref="ParentKind"/>; kept, not copied.</param>
+    /// <param name="parents">
+    /// The backend ids of the layouts it names, of <see cref="ParentKind"/>; kept, not copied.
+    /// </param>
     public void Add(BackendObjectKind kind, ulong id, ulong[] parents)
     {
         BackendObjectKind parentKind = ParentKind(kind);
@@ -97,7 +101,9 @@ internal sealed class LayoutReferences
         return false;
     }
 
-    /// <summary>Whether dropping one reference would free a layout: it is kept, and this is its last dependent.</summary>
+    /// <summary>
+    /// Whether dropping one reference would free a layout: it is kept, and this is its last dependent.
+    /// </summary>
     /// <param name="kind">The layout's kind.</param>
     /// <param name="id">The layout's backend id.</param>
     /// <returns><see langword="true"/> when <see cref="Release"/> would leave nothing using the kept layout.</returns>
@@ -137,7 +143,9 @@ internal sealed class LayoutReferences
         return kept;
     }
 
-    /// <summary>Forgets everything without destroying anything, when the backend device that issued the ids is gone.</summary>
+    /// <summary>
+    /// Forgets everything without destroying anything, when the backend device that issued the ids is gone.
+    /// </summary>
     public void Clear()
     {
         _layouts.Clear();
