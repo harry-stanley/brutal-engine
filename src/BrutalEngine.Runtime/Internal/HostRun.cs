@@ -14,6 +14,7 @@ using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
 using BrutalEngine.Runtime.Crash;
 using BrutalEngine.Runtime.Internal.Logging;
+using BrutalEngine.Runtime.Splash;
 using BrutalEngine.World;
 
 namespace BrutalEngine.Runtime.Internal;
@@ -77,6 +78,10 @@ internal sealed partial class HostRun
     private FixedStepClock? _frameClock;
     private EngineContext? _context;
     private DeviceLossHandler? _deviceLoss;
+
+    // The splash, once the Splash step created it: null without a surface or with the splash turned off. Its renderers
+    // are disposed when the run switches to Running; its statistics give the exit line.
+    private SplashSequence? _splash;
 
     // The user data directory, once the UserData step had it; and the crash report the run wrote, if any.
     private string? _userDataDirectory;
@@ -207,6 +212,11 @@ internal sealed partial class HostRun
             // fatal failure, an abandoned GPU), while the logger is still live.
             long steadyBytes = _meter?.AllocatedBytes ?? 0;
             long steadyFrames = _meter?.Frames ?? 0;
+            if (_splash is not null)
+            {
+                _log.Information($"{_splash.Statistics.Format(_platform!.Clock.TimestampFrequency)}");
+            }
+
             if (_meter is not null)
             {
                 _log.Information($"{steadyBytes} managed bytes allocated over {steadyFrames} steady-state frames.");

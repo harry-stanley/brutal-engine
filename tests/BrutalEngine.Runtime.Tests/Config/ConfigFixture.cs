@@ -89,10 +89,14 @@ internal sealed class ConfigFixture : IDisposable
         return $"{window.ContentSize.Width}x{window.ContentSize.Height} {window.Mode} adapter{device.Adapter.Index} {_presentMode} validation:{device.Request.Validation} {_runtimeLevel}/{_gameLevel}";
     }
 
-    /// <summary>The log tail's entries at <see cref="LogLevel.Warning"/> and above, as "Level Category Message".</summary>
+    /// <summary>
+    /// The log tail's entries at <see cref="LogLevel.Warning"/> and above, as "Level Category Message", without the
+    /// warning that the harness's splash opt-out logs.
+    /// </summary>
     public List<string> Warnings() =>
         GraphicsHarness.LogLines(_harness.Context!.LogTail).Where(line => !line.StartsWith("Trace", StringComparison.Ordinal)
-            && !line.StartsWith("Debug", StringComparison.Ordinal) && !line.StartsWith("Information", StringComparison.Ordinal)).ToList();
+            && !line.StartsWith("Debug", StringComparison.Ordinal) && !line.StartsWith("Information", StringComparison.Ordinal)
+            && !line.StartsWith("Warning Runtime The splash is turned off", StringComparison.Ordinal)).ToList();
 
     public void Dispose() => _harness.Dispose();
 

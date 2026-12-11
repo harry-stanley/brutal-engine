@@ -51,6 +51,7 @@ internal sealed class GraphicsHarness : IDisposable
             Logging = new LoggingOptions { File = false }, // the fake platform deletes its folder at dispose, while a log file is open
             Graphics = new GraphicsSettings { Validation = true },
             Backends = new HostBackends { CreatePlatform = CreatePlatform, Graphics = new JournalBackend(this) },
+            Splash = new SplashOptions { Enabled = false }, // these rows aren't about the splash (Splash/ tests it)
         };
         return configure is null ? options : configure(options);
     }

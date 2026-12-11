@@ -1,3 +1,4 @@
+using System.Linq;
 using BrutalEngine.Runtime.Splash;
 using Xunit;
 
@@ -32,5 +33,21 @@ public sealed class GameLogoScalingTests
         Assert.Equal(new PixelRect(x, y, width, height), rect);
         PixelRect brutal = SplashLayout.Fit(_brutal, target, SplashRenderer.Margin);
         Assert.True((long)rect.Width * rect.Height <= (long)brutal.Width * brutal.Height);
+    }
+
+    [Fact]
+    public void Host_DrawsGameLogoWithinCap()
+    {
+        // A 1000x1000 game logo after the BRUTAL logo in the 1280x720 window; the run ends in its third frame.
+        using SplashRig rig = new(options => options with
+        {
+            Splash = new SplashOptions { GameLogos = [SplashRig.Logo(1000, 1000)] },
+        });
+
+        _ = rig.Run(SplashRig.DefaultFirstRunning + 3);
+
+        float[][] drawn = [.. rig.Drawn()];
+        Assert.Equal([284f, 276f, 712f, 168f, 1280f, 720f], drawn[SplashRig.DefaultFirstRunning - 1]);
+        Assert.All(drawn.Skip(SplashRig.DefaultFirstRunning), push => Assert.Equal([467f, 187f, 345f, 345f, 1280f, 720f], push));
     }
 }

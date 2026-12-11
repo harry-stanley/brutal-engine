@@ -6,9 +6,10 @@ using BrutalEngine.World;
 
 namespace BrutalEngine.Runtime.Internal;
 
-// The frame loop of docs/design/runtime.md section 4, "One frame". There is no splash yet, so the run goes straight to
-// the Running phase. With a window, each frame renders through the frame modules' Extract, Prepare and Record phases and
-// the present paces the loop; without a surface, the loop paces itself by waiting for events. Every pump is followed by
+// The frame loop of docs/design/runtime.md section 4, "One frame". A run with a splash starts in the Splash phase (no
+// schedule, no module rendering) and switches to Running once the splash completes; one without starts in Running. With
+// a window, each frame renders and the present paces the loop; without a surface, the loop paces itself by waiting for
+// events. Every pump is followed by
 // the frame modules' BeginFrame, so they see each batch while it is valid (until the next pump), also while the main
 // window is minimised and the loop waits instead of running frames. Each frame's managed allocations are measured from
 // before its pump to after its device-loss check, and added to the steady-state total unless the frame is non-steady
@@ -41,7 +42,7 @@ internal sealed partial class HostRun
         SteadyFrameMeter meter = _meter = new([fixedUpdate.SystemCount, update.SystemCount, postUpdate.SystemCount]);
 
         // Start-up and initialisation time isn't simulated: the first frame measures from here.
-        context.SetPhase(HostPhase.Running);
+        context.SetPhase(_splash is null ? HostPhase.Running : HostPhase.Splash);
         frameClock.Rebase(clock.GetTimestamp());
         while (fatal is null && !context.ExitRequested && (frameLimit is null || _framesRun < frameLimit))
         {
@@ -58,6 +59,20 @@ internal sealed partial class HostRun
                 meter.MarkNonSteady();
             }
 
+            // A press asks to end the current logo; once the last logo has ended, the game starts before this frame.
+            if (context.Phase == HostPhase.Splash)
+            {
+                if (HasPress(batch))
+                {
+                    _splash!.Skip();
+                }
+
+                if (_splash!.IsComplete && (fatal = EnterRunning(context, frameClock, clock)) is not null)
+                {
+                    break;
+                }
+            }
+
             if (IsMinimised(_window))
             {
                 // No frame: the modules see the batch, then the loop waits for the restore. The paused time is dropped,
@@ -70,8 +85,10 @@ internal sealed partial class HostRun
                     _ = platform.WaitForEvents(TimeSpan.FromTicks(MinimisedWaitTicks));
                 }
 
-                // A mark made while paused belongs to this iteration, which isn't measured, not to the next frame.
+                // A mark made while paused belongs to this iteration, which isn't measured, not to the next frame. The wait
+                // presented nothing, so the splash's next present credits 0.
                 _ = context.ConsumeFrameNonSteady();
+                _splash?.EndFrame(false, 0);
                 frameClock.Rebase(clock.GetTimestamp());
                 continue;
             }
@@ -87,13 +104,19 @@ internal sealed partial class HostRun
             _frameTimes.Add(timing.Delta);
             FrameContext frame = new(_framesRun, timing, context.Phase, context);
             modules.BeginFrame(in frame);
-            for (int step = 0; step < timing.Steps; step++)
+
+            // The game isn't initialised during the splash, so no schedule runs.
+            if (frame.Phase == HostPhase.Running)
             {
-                RunSchedule(meter, fixedUpdate, 0, frameClock.FixedDelta);
+                for (int step = 0; step < timing.Steps; step++)
+                {
+                    RunSchedule(meter, fixedUpdate, 0, frameClock.FixedDelta);
+                }
+
+                RunSchedule(meter, update, 1, timing.Delta);
+                RunSchedule(meter, postUpdate, 2, timing.Delta);
             }
 
-            RunSchedule(meter, update, 1, timing.Delta);
-            RunSchedule(meter, postUpdate, 2, timing.Delta);
             if (_graphics is { } graphics)
             {
                 fatal = Render(graphics, modules, in frame);
@@ -138,22 +161,56 @@ internal sealed partial class HostRun
     // recreate the swapchain after the submit, unless the device is lost (recovery gives it a new surface); a failed
     // recreation is fatal (a Running failure) unless a minimised main window cancelled it. Allocates nothing unless it
     // recreates the swapchain: the device's recreation (Recreated, or Skipped after a recreation) or the host's (a lost
-    // surface) makes the frame non-steady.
+    // surface) makes the frame non-steady. In a splash frame only the splash's current logo records, into an acquired
+    // image; after the submit the splash learns whether the frame presented, and a logo that can't record is fatal.
     private HostFailure? Render(GraphicsDevice graphics, ModuleRegistry modules, in FrameContext frame)
     {
+        bool splash = frame.Phase == HostPhase.Splash;
         _ = graphics.BeginFrame(out CommandList commands);
-        modules.Extract(in frame);
-        modules.Prepare(in frame);
+        if (!splash)
+        {
+            modules.Extract(in frame);
+            modules.Prepare(in frame);
+        }
+
         AcquireStatus status = commands.AcquireSwapchainImage(_swapchain, out SwapchainImage image);
         if (status is AcquireStatus.Recreated or AcquireStatus.Skipped)
         {
             _meter!.MarkNonSteady();
         }
 
-        RenderTarget target = new(status, image);
-        modules.Record(in frame, commands, in target);
-        _ = graphics.SubmitFrame(commands);
+        bool hasImage = status is AcquireStatus.Acquired or AcquireStatus.Recreated;
+        Result recorded = splash && hasImage ? _splash!.Record(commands, in image) : Result.Success;
+        if (!splash)
+        {
+            RenderTarget target = new(status, image);
+            modules.Record(in frame, commands, in target);
+        }
+
+        bool presented = graphics.SubmitFrame(commands) == FrameStatus.Ready && hasImage;
+        _splash?.EndFrame(presented, _platform!.Clock.GetTimestamp());
+        if (recorded.TryGetError(out EngineError error))
+        {
+            return new HostFailure(HostStep.Splash, error);
+        }
+
         return status == AcquireStatus.SurfaceLost && !graphics.IsLost ? RecreateSwapchain(graphics) : null;
+    }
+
+    // The splash has completed: its renderers are disposed, the game is initialised (the GameInitialize step, whose
+    // failure ends the run), the frame clock is rebased so initialisation time isn't simulated, and the phase switches to
+    // Running. Allocates; the frame that follows is the first of its phase, so it is non-steady.
+    private HostFailure? EnterRunning(EngineContext context, FixedStepClock frameClock, TimeProvider clock)
+    {
+        _splash!.Dispose();
+        HostFailure? failed = Step(HostStep.GameInitialize, InitializeGame);
+        if (failed is null)
+        {
+            frameClock.Rebase(clock.GetTimestamp());
+            context.SetPhase(HostPhase.Running);
+        }
+
+        return failed;
     }
 
     // Destroys the main window's lost swapchain and creates it again; on failure the run has no swapchain left to destroy.
@@ -201,6 +258,20 @@ internal sealed partial class HostRun
         {
             if (platformEvent.Kind == PlatformEventKind.QuitRequested
                 || (platformEvent.Kind == PlatformEventKind.WindowCloseRequested && platformEvent.Window == mainWindow))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Whether the batch has a key press or a mouse button press, which asks to end the current splash logo.
+    private static bool HasPress(PlatformEventBatch batch)
+    {
+        foreach (ref readonly PlatformEvent platformEvent in batch.Events)
+        {
+            if (platformEvent.Kind is PlatformEventKind.KeyDown or PlatformEventKind.MouseButtonDown)
             {
                 return true;
             }
