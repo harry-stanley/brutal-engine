@@ -121,6 +121,24 @@ public sealed class CrashReportWriteTests : IDisposable
     }
 
     [Fact]
+    public void WriteReport_SameSecondTwice_KeepsTheSecondReport()
+    {
+        // Two reports of one run in one second: the second gets the -2 name, and retention keeps it, not the first.
+        CrashReportInput input = Input();
+        CrashBoundary boundary = Boundary(new CrashReportOptions { MaxReports = 1 });
+
+        string? first = boundary.WriteReport(() => input, _userData, Log);
+        string? second = boundary.WriteReport(() => input, _userData, Log);
+
+        string crashes = Path.Join(_userData, "crashes");
+        Assert.Equal(Path.Join(crashes, FileName), first);
+        Assert.Equal(Path.Join(crashes, "crash-20261206-010203-run-42-2.txt"), second);
+        Assert.Equal(["crash-20261206-010203-run-42-2.txt"], Directory.GetFiles(crashes).Select(Path.GetFileName));
+        Assert.Equal(CrashReportWriter.Write(input), File.ReadAllText(second!));
+        Assert.Empty(_error.ToString());
+    }
+
+    [Fact]
     public void WriteReport_TrimFails_PathKeptAndTheReason()
     {
         // On Windows a read-only old report can't be deleted; elsewhere nothing makes only the trim fail, so the row

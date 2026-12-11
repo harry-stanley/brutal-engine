@@ -61,6 +61,166 @@ public sealed class CrashReportStoreTests : IDisposable
         Assert.StartsWith($"Writing '{Path.Join(directory, "crash-20260101-000000-a.txt")}' failed: ", written.Error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void SameSecond_SecondReportGetsSuffix()
+    {
+        string directory = Path.Join(_root, "crashes");
+
+        Result<string> first = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "first");
+        Result<string> second = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "second caf\u00e9");
+        Result<string> third = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "third");
+
+        Assert.Equal(Path.Join(directory, "crash-20260101-000000-r.txt"), first.Value);
+        Assert.Equal(Path.Join(directory, "crash-20260101-000000-r-2.txt"), second.Value);
+        Assert.Equal(Path.Join(directory, "crash-20260101-000000-r-3.txt"), third.Value);
+        Assert.Equal("first", File.ReadAllText(first.Value));
+        Assert.Equal(Encoding.UTF8.GetBytes("second caf\u00e9"), File.ReadAllBytes(second.Value));
+        Assert.Equal("third", File.ReadAllText(third.Value));
+        Assert.Equal(3, Directory.GetFiles(directory).Length);
+    }
+
+    [Theory]
+    [InlineData(1, "crash-20260101-000000-r-2.txt")]
+    [InlineData(4, "crash-20260101-000000-r-5.txt")]
+    [InlineData(8, "crash-20260101-000000-r-9.txt")] // the last name inside the bound
+    public void Write_NamesTaken_UsesTheNextFreeSuffix(int taken, string expected)
+    {
+        string directory = Directory.CreateDirectory(Path.Join(_root, "crashes")).FullName;
+        List<string> names = TakenNames(directory, taken);
+
+        Result<string> written = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "report");
+
+        Assert.Equal(Path.Join(directory, expected), written.Value);
+        Assert.Equal("report", File.ReadAllText(written.Value));
+        Assert.All(names, name => Assert.Equal(name, File.ReadAllText(Path.Join(directory, name))));
+        Assert.Equal(taken + 1, Directory.GetFiles(directory).Length);
+    }
+
+    [Fact]
+    public void Write_AllNineNamesTaken_IoErrorNamingTheLast()
+    {
+        string directory = Directory.CreateDirectory(Path.Join(_root, "crashes")).FullName;
+        List<string> names = TakenNames(directory, 9);
+
+        Result<string> written = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "report");
+
+        Assert.Equal(ErrorKind.Io, written.Error.Kind);
+        Assert.Equal(
+            $"Writing '{Path.Join(directory, "crash-20260101-000000-r-9.txt")}' failed: crash-20260101-000000-r.txt and its suffixed names up to -9 are all taken.",
+            written.Error.Message);
+        Assert.All(names, name => Assert.Equal(name, File.ReadAllText(Path.Join(directory, name))));
+        Assert.Equal(9, Directory.GetFiles(directory).Length);
+    }
+
+    [Fact]
+    public void Write_DirectoryTakesTheName_UsesNextSuffix()
+    {
+        string directory = Path.Join(_root, "crashes");
+        _ = Directory.CreateDirectory(Path.Join(directory, "crash-20260101-000000-r.txt"));
+
+        Result<string> written = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "report");
+
+        Assert.Equal(Path.Join(directory, "crash-20260101-000000-r-2.txt"), written.Value);
+        Assert.Equal("report", File.ReadAllText(written.Value));
+    }
+
+    [Fact]
+    public void NameTakenBetweenCheckAndCreate_UsesNextSuffix()
+    {
+        // Another writer creates the name after the store saw it free and before the store opens it.
+        string directory = Path.Join(_root, "crashes");
+        List<string> creating = [];
+
+        Result<string> written = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "report", path =>
+        {
+            creating.Add(path);
+            if (creating.Count == 1)
+            {
+                File.WriteAllText(path, "racer");
+            }
+        });
+
+        Assert.Equal(Path.Join(directory, "crash-20260101-000000-r-2.txt"), written.Value);
+        Assert.Equal("report", File.ReadAllText(written.Value));
+        Assert.Equal("racer", File.ReadAllText(Path.Join(directory, "crash-20260101-000000-r.txt")));
+        Assert.Equal([Path.Join(directory, "crash-20260101-000000-r.txt"), Path.Join(directory, "crash-20260101-000000-r-2.txt")], creating);
+    }
+
+    [Fact]
+    public void Write_NameAlreadyTaken_SkippedBeforeCreate()
+    {
+        // A name that exists at the check is skipped there: the create (and the seam before it) only sees free names.
+        string directory = Directory.CreateDirectory(Path.Join(_root, "crashes")).FullName;
+        File.WriteAllText(Path.Join(directory, "crash-20260101-000000-r.txt"), "earlier");
+        List<string> creating = [];
+
+        Result<string> written = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "report", creating.Add);
+
+        Assert.Equal(Path.Join(directory, "crash-20260101-000000-r-2.txt"), written.Value);
+        Assert.Equal([Path.Join(directory, "crash-20260101-000000-r-2.txt")], creating);
+        Assert.Equal("earlier", File.ReadAllText(Path.Join(directory, "crash-20260101-000000-r.txt")));
+    }
+
+    [Theory]
+    [InlineData("crash-20260101-000000-r.txt", "crash-20260101-000000-r-2.txt")]
+    [InlineData("crash-20260101-000000-r-2.txt", "crash-20260101-000000-r-3.txt")]
+    [InlineData("crash-20260101-000000-r-2.txt", "crash-20260101-000000-r-9.txt")]
+    [InlineData("crash-20251231-235959-q-2.txt", "crash-20260101-000000-r.txt")]
+    public void CompareReportNames_OlderFirstInBothArgumentOrders(string older, string newer)
+    {
+        Assert.True(CrashReportStore.CompareReportNames(older, newer) < 0);
+        Assert.True(CrashReportStore.CompareReportNames(newer, older) > 0);
+        Assert.Equal(0, CrashReportStore.CompareReportNames(newer, newer));
+    }
+
+    [Fact]
+    public void Write_CreateFailsForAnotherReason_IoErrorWithoutRetry()
+    {
+        // The folder disappears before the open: that failure isn't a taken name, so no other name is tried.
+        string directory = Path.Join(_root, "crashes");
+        List<string> creating = [];
+
+        Result<string> written = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "report", path =>
+        {
+            creating.Add(path);
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        });
+
+        Assert.Equal(ErrorKind.Io, written.Error.Kind);
+        Assert.StartsWith($"Writing '{Path.Join(directory, "crash-20260101-000000-r.txt")}' failed: ", written.Error.Message, StringComparison.Ordinal);
+        Assert.Equal([Path.Join(directory, "crash-20260101-000000-r.txt")], creating);
+        Assert.False(Directory.Exists(directory));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)] // only the newest other, the -2 of the same second, stays
+    [InlineData(3)]
+    [InlineData(4)] // the unsuffixed report of the earlier second goes before its -2
+    [InlineData(5)] // an exact fit: nothing goes
+    public void Retention_CountsSuffixedReports(int maxReports)
+    {
+        string directory = Directory.CreateDirectory(Path.Join(_root, "crashes")).FullName;
+
+        // Oldest first: within one second, a run's unsuffixed report came before its -2, which came before its -3.
+        string[] oldestFirst = ["crash-20251231-235959-q.txt", "crash-20251231-235959-q-2.txt", "crash-20260101-000000-r.txt", "crash-20260101-000000-r-2.txt"];
+        foreach (string name in oldestFirst)
+        {
+            File.WriteAllText(Path.Join(directory, name), name);
+        }
+
+        File.WriteAllText(Path.Join(directory, "crash-20260101-000000-r-3.txt"), "new");
+
+        Result trimmed = CrashReportStore.Trim(directory, "crash-20260101-000000-r-3.txt", maxReports);
+
+        Assert.True(trimmed.IsSuccess);
+        List<string> kept = [.. oldestFirst.TakeLast(maxReports - 1), "crash-20260101-000000-r-3.txt"];
+        Assert.Equal(kept.Order(StringComparer.Ordinal), Directory.GetFiles(directory).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
     [Theory]
     [InlineData(5, 3)] // two old reports go, the newest two stay with the new one
     [InlineData(2, 3)] // an exact fit: nothing goes
@@ -124,6 +284,19 @@ public sealed class CrashReportStoreTests : IDisposable
 
         Assert.Equal(ErrorKind.Io, trimmed.Error.Kind);
         Assert.StartsWith($"Removing old crash reports from '{directory}' failed: ", trimmed.Error.Message, StringComparison.Ordinal);
+    }
+
+    // Writes the first `count` names of crash-20260101-000000-r.txt (the unsuffixed name, then -2, -3, ...), each holding
+    // its own name.
+    private static List<string> TakenNames(string directory, int count)
+    {
+        List<string> names = [.. Enumerable.Range(1, count).Select(n => n == 1 ? "crash-20260101-000000-r.txt" : $"crash-20260101-000000-r-{n}.txt")];
+        foreach (string name in names)
+        {
+            File.WriteAllText(Path.Join(directory, name), name);
+        }
+
+        return names;
     }
 
     // The folder's entries (files and directories) by name, the reports first in name order, then the rest as listed in
