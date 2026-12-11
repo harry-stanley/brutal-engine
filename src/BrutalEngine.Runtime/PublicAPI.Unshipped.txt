@@ -1,4 +1,12 @@
 #nullable enable
+BrutalEngine.Runtime.CrashReportOptions
+BrutalEngine.Runtime.CrashReportOptions.<Clone>$() -> BrutalEngine.Runtime.CrashReportOptions!
+BrutalEngine.Runtime.CrashReportOptions.CrashReportOptions() -> void
+BrutalEngine.Runtime.CrashReportOptions.Enabled.get -> bool
+BrutalEngine.Runtime.CrashReportOptions.Enabled.init -> void
+BrutalEngine.Runtime.CrashReportOptions.Equals(BrutalEngine.Runtime.CrashReportOptions? other) -> bool
+BrutalEngine.Runtime.CrashReportOptions.MaxReports.get -> int
+BrutalEngine.Runtime.CrashReportOptions.MaxReports.init -> void
 BrutalEngine.Runtime.EngineContext
 BrutalEngine.Runtime.EngineContext.Degradations.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Runtime.HostFailure>!
 BrutalEngine.Runtime.EngineContext.Files.get -> BrutalEngine.Platform.Vfs.VirtualFileSystem!
@@ -32,6 +40,8 @@ BrutalEngine.Runtime.EngineOptions.CommandLine.get -> System.Collections.Generic
 BrutalEngine.Runtime.EngineOptions.CommandLine.init -> void
 BrutalEngine.Runtime.EngineOptions.ContentDirectory.get -> string?
 BrutalEngine.Runtime.EngineOptions.ContentDirectory.init -> void
+BrutalEngine.Runtime.EngineOptions.CrashReports.get -> BrutalEngine.Runtime.CrashReportOptions!
+BrutalEngine.Runtime.EngineOptions.CrashReports.init -> void
 BrutalEngine.Runtime.EngineOptions.EngineOptions() -> void
 BrutalEngine.Runtime.EngineOptions.Equals(BrutalEngine.Runtime.EngineOptions? other) -> bool
 BrutalEngine.Runtime.EngineOptions.FrameLimit.get -> int?
@@ -266,6 +276,9 @@ BrutalEngine.Runtime.SplashOptions.GameLogoDuration.init -> void
 BrutalEngine.Runtime.SplashOptions.GameLogos.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Runtime.Splash.SplashLogo!>!
 BrutalEngine.Runtime.SplashOptions.GameLogos.init -> void
 BrutalEngine.Runtime.SplashOptions.SplashOptions() -> void
+override BrutalEngine.Runtime.CrashReportOptions.Equals(object? obj) -> bool
+override BrutalEngine.Runtime.CrashReportOptions.GetHashCode() -> int
+override BrutalEngine.Runtime.CrashReportOptions.ToString() -> string!
 override BrutalEngine.Runtime.EngineOptions.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.EngineOptions.GetHashCode() -> int
 override BrutalEngine.Runtime.EngineOptions.ToString() -> string!
@@ -295,6 +308,8 @@ override BrutalEngine.Runtime.RenderTarget.GetHashCode() -> int
 override BrutalEngine.Runtime.SplashOptions.Equals(object? obj) -> bool
 override BrutalEngine.Runtime.SplashOptions.GetHashCode() -> int
 override BrutalEngine.Runtime.SplashOptions.ToString() -> string!
+static BrutalEngine.Runtime.CrashReportOptions.operator !=(BrutalEngine.Runtime.CrashReportOptions? left, BrutalEngine.Runtime.CrashReportOptions? right) -> bool
+static BrutalEngine.Runtime.CrashReportOptions.operator ==(BrutalEngine.Runtime.CrashReportOptions? left, BrutalEngine.Runtime.CrashReportOptions? right) -> bool
 static BrutalEngine.Runtime.EngineOptions.operator !=(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
 static BrutalEngine.Runtime.EngineOptions.operator ==(BrutalEngine.Runtime.EngineOptions? left, BrutalEngine.Runtime.EngineOptions? right) -> bool
 static BrutalEngine.Runtime.FrameLoopOptions.operator !=(BrutalEngine.Runtime.FrameLoopOptions? left, BrutalEngine.Runtime.FrameLoopOptions? right) -> bool

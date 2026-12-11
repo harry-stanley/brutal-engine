@@ -21,6 +21,8 @@ internal static class OptionsValidator
     private const int MaxFramesInFlight = 3;
     private const int MinTailEntries = 1;
     private const int MinTailBytes = 64;
+    private const int MinCrashReports = 1;
+    private const int MaxCrashReports = 1000;
 
     // The BRUTAL logo's shortest duration, its legibility floor (SplashTimeline.MinimumSeconds).
     private static TimeSpan MinBrutalLogoDuration => TimeSpan.FromSeconds(SplashTimeline.MinimumSeconds);
@@ -37,7 +39,7 @@ internal static class OptionsValidator
     /// <see cref="EngineOptions.Graphics"/>, <see cref="EngineOptions.Loop"/>, <see cref="EngineOptions.World"/>,
     /// <see cref="EngineOptions.Backends"/>, <see cref="EngineOptions.Logging"/>, <see cref="LoggingOptions.AdditionalSinks"/>
     /// or one of its entries, <see cref="EngineOptions.Splash"/>, <see cref="SplashOptions.GameLogos"/> or one of its
-    /// entries is <see langword="null"/>. The message names the property.
+    /// entries, or <see cref="EngineOptions.CrashReports"/> is <see langword="null"/>. The message names the property.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="EngineOptions.FrameLimit"/> is set and below 1; <see cref="GraphicsSettings.FramesInFlight"/> is
@@ -47,7 +49,8 @@ internal static class OptionsValidator
     /// constructor, checked at a timestamp frequency of <see cref="TimeSpan.TicksPerSecond"/> (the clock's exception,
     /// whose message names the <see cref="FrameLoopOptions"/> property); <see cref="SplashOptions.BrutalLogoDuration"/>
     /// is below 2 s, or <see cref="SplashOptions.GameLogoDuration"/> isn't more than zero and at most
-    /// <see cref="SplashOptions.BrutalLogoDuration"/>, whether or not <see cref="SplashOptions.Enabled"/> is set.
+    /// <see cref="SplashOptions.BrutalLogoDuration"/>, whether or not <see cref="SplashOptions.Enabled"/> is set; or
+    /// <see cref="CrashReportOptions.MaxReports"/> is outside 1 to 1000.
     /// </exception>
     public static void Validate(EngineOptions options)
     {
@@ -81,6 +84,11 @@ internal static class OptionsValidator
         _ = NotNull(options.Backends, "EngineOptions.Backends", parameter);
         ValidateLogging(NotNull(options.Logging, "EngineOptions.Logging", parameter), parameter);
         ValidateSplash(NotNull(options.Splash, "EngineOptions.Splash", parameter), parameter);
+        CrashReportOptions crashReports = NotNull(options.CrashReports, "EngineOptions.CrashReports", parameter);
+        if (crashReports.MaxReports is < MinCrashReports or > MaxCrashReports)
+        {
+            throw new ArgumentOutOfRangeException(parameter, crashReports.MaxReports, "EngineOptions.CrashReports.MaxReports must be from 1 to 1000.");
+        }
     }
 
     // Checked whether or not the splash is enabled. No game logo may last longer than the BRUTAL logo (LICENSE 2.2).

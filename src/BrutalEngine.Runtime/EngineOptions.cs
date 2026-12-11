@@ -20,8 +20,8 @@ namespace BrutalEngine.Runtime;
 /// isn't a defined level, a <see cref="LoggingOptions.MemoryTailEntries"/> below 1 or
 /// <see cref="LoggingOptions.MemoryTailBytes"/> below 64, a <see langword="null"/> <see cref="CommandLine"/> or
 /// <see cref="LoggingOptions.AdditionalSinks"/> entry, a <see langword="null"/> nested settings object,
-/// <see cref="Loop"/> settings that <see cref="FixedStepClock"/> rejects, or <see cref="Splash"/> settings that break
-/// <see cref="SplashOptions"/>' rules.
+/// <see cref="Loop"/> settings that <see cref="FixedStepClock"/> rejects, <see cref="Splash"/> settings that break
+/// <see cref="SplashOptions"/>' rules, or a <see cref="CrashReportOptions.MaxReports"/> outside 1 to 1000.
 /// </para>
 /// <para>
 /// Equality compares every property with its own type's equality: the nested settings records by value,
@@ -135,4 +135,10 @@ public sealed record EngineOptions
     /// 2 s and no game logos. Not used under <see cref="HeadlessMode.NoSurface"/>, which has no splash.
     /// </summary>
     public SplashOptions Splash { get; init; } = new();
+
+    /// <summary>
+    /// The crash reports the run writes. Default: <see cref="CrashReportOptions"/>' own defaults, up to 10 reports
+    /// kept.
+    /// </summary>
+    public CrashReportOptions CrashReports { get; init; } = new();
 }
