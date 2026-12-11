@@ -50,7 +50,7 @@ public sealed class BenchmarkTests
             for (int j = 0; j < Frames; j++)
             {
                 int k = Warmup + j;
-                simulation[j] = frames.SimulationMilliseconds(k) + (0.5 * frames.Steps[k]);
+                simulation[j] = frames.ExpectedSimulation(k);
                 render[j] = frames.RenderMilliseconds(k);
                 gpu[j] = frames.GpuTicks(k) * 1.0 / 1_000_000.0;
                 Assert.Equal(new FrameSample(frames.DeviceFrames[k], simulation[j], render[j], gpu[j]), outcome.Module.Samples[j]);
@@ -120,9 +120,53 @@ public sealed class BenchmarkTests
             else
             {
                 AssertNullColumn(root.GetProperty("render_ms"u8));
-                double[] simulation = [.. Enumerable.Range(Warmup, Frames).Select(k => frames.SimulationMilliseconds(k) + (0.5 * frames.Steps[k]))];
+                double[] simulation = [.. Enumerable.Range(Warmup, Frames).Select(frames.ExpectedSimulation)];
                 AssertColumn(simulation, root.GetProperty("cpu_ms"u8));
             }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    // Frames in flight; the measured frames (0-based) whose GPU work the fake never completes in time, comma-separated.
+    [Theory]
+    [InlineData(2, "")]
+    [InlineData(3, "")]
+    [InlineData(2, "1,4,7")]
+    [InlineData(3, "0,9")]
+    public void LateOrMissingGpuCompletion_TimesExactlyTheCompletedFrames(int framesInFlight, string missing)
+    {
+        // Each frame completes as late as it can and still be read: in the EndFrame before its slot's next frame begins.
+        int[] lost = missing.Length == 0 ? [] : Array.ConvertAll(missing.Split(','), int.Parse);
+        FakeGraphicsBackend backend = BenchmarkRuns.Backend(timestamps: true);
+        using HeadlessHost host = BenchmarkRuns.Host(backend, framesInFlight: framesInFlight);
+        ScriptedFrames frames = new(host, backend, Warmup)
+        {
+            LabelPass = true,
+            CompletionLag = framesInFlight - 1,
+            Incomplete = frame => Array.IndexOf(lost, frame - Warmup) >= 0,
+        };
+        backend.Script.TimestampTicks = frames.TimestampTicks;
+        string path = BenchmarkRuns.ReportPath();
+        try
+        {
+            Outcome outcome = BenchmarkRuns.Run(host, new ScriptedGame(frames), new BenchmarkOptions { Warmup = Warmup, Frames = Frames, ReportPath = path });
+
+            // A GPU time at exactly the completed frames, the statistics over those only, and gpu_frames counting them.
+            Assert.Equal((0, ""), (outcome.ExitCode, outcome.Error));
+            double[] timed = [.. Enumerable.Range(0, Frames).Where(j => Array.IndexOf(lost, j) < 0).Select(j => frames.GpuTicks(Warmup + j) / 1_000_000.0)];
+            for (int j = 0; j < Frames; j++)
+            {
+                double expected = Array.IndexOf(lost, j) >= 0 ? double.NaN : frames.GpuTicks(Warmup + j) / 1_000_000.0;
+                Assert.Equal(expected, outcome.Module.Samples[j].GpuMilliseconds);
+            }
+
+            using var report = JsonDocument.Parse(File.ReadAllBytes(path));
+            Assert.Equal(Frames - lost.Length, report.RootElement.GetProperty("gpu_frames"u8).GetInt32());
+            AssertColumn(timed, report.RootElement.GetProperty("gpu_ms"u8));
+            Assert.Contains(Invariant($" gpu_ms {Line(timed)} "), outcome.Output, StringComparison.Ordinal);
         }
         finally
         {

@@ -60,7 +60,7 @@ internal static class BenchmarkRuns
 /// <summary>How a benchmark run ended: the exit code, the host's result, the module and what was printed.</summary>
 internal sealed record Outcome(int ExitCode, HostRunResult Result, BenchmarkModule Module, string Output, string Error);
 
-/// <summary>A game that only runs the scripted module's systems: one in FixedUpdate, one in Update.</summary>
+/// <summary>A game that only runs the scripted module's systems: one each in FixedUpdate, Update and PostUpdate.</summary>
 internal sealed class ScriptedGame(ScriptedFrames frames) : IGame
 {
     public void ConfigureModules(ModuleRegistry modules) => modules.Add(frames);
@@ -70,6 +70,7 @@ internal sealed class ScriptedGame(ScriptedFrames frames) : IGame
         ScheduleCollection schedules = context.World.Schedules;
         schedules[ScheduleLabel.FixedUpdate].Add(new ActionSystem(frames.OnFixedStep), new SystemOptions { Name = "Scripted.FixedStep" });
         schedules[ScheduleLabel.Update].Add(new ActionSystem(frames.OnUpdate), new SystemOptions { Name = "Scripted.Update" });
+        schedules[ScheduleLabel.PostUpdate].Add(new ActionSystem(frames.OnPostUpdate), new SystemOptions { Name = "Scripted.PostUpdate" });
         return frames.InitializeResult;
     }
 
@@ -91,10 +92,13 @@ internal sealed class ActionSystem(Action run) : ISystem
 /// <summary>
 /// Scripts the times a frame takes on the host's manual clock, registered after the benchmark's module. Frame k of the
 /// game's run (counted as the benchmark counts: rendered or simulated, never a minimised iteration) advances the clock
-/// in its Update system by <see cref="SimulationMilliseconds"/>, 0.5 ms in each fixed step, and in <c>Record</c> by
-/// <see cref="RenderMilliseconds"/>; its labelled pass's GPU time is <see cref="GpuTicks"/> (1 ns ticks). Warm-up frames
-/// take far longer than measured ones, so a report that includes one can't match. Records each frame's steps and device
-/// frame number into preallocated arrays, so the steady frames allocate nothing unless <see cref="Allocate"/> is set.
+/// in its Update system by <see cref="SimulationMilliseconds"/>, 0.5 ms in each fixed step, in its PostUpdate system by
+/// <see cref="PostUpdateMilliseconds"/> and in <c>Record</c> by <see cref="RenderMilliseconds"/>; its labelled pass's GPU
+/// time is <see cref="GpuTicks"/> (1 ns ticks). Warm-up frames take far longer than measured ones, so a report that
+/// includes one can't match. The fake GPU completes a frame <see cref="CompletionLag"/> frames after its submit, in
+/// <c>EndFrame</c> (so before the benchmark's next read), except the frames <see cref="Incomplete"/> names, which only the
+/// device's own wait completes once their slot is reused. Records each frame's steps and device frame number into
+/// preallocated arrays, so the steady frames allocate nothing unless <see cref="Allocate"/> is set.
 /// </summary>
 internal sealed class ScriptedFrames(HeadlessHost host, FakeGraphicsBackend? backend, int warmup) : EngineModule(new ModuleInfo { Name = "Tests.Scripted" })
 {
@@ -113,6 +117,11 @@ internal sealed class ScriptedFrames(HeadlessHost host, FakeGraphicsBackend? bac
 
     public int MinimiseAt { get; init; } = -1;
 
+    // Up to frames in flight - 1: a frame completes at the latest in the EndFrame before its slot comes round again.
+    public int CompletionLag { get; init; }
+
+    public Func<int, bool>? Incomplete { get; init; }
+
     public Result InitializeResult { get; init; } = Result.Success;
 
     public int[] Steps { get; } = new int[MaxFrames];
@@ -126,6 +135,11 @@ internal sealed class ScriptedFrames(HeadlessHost host, FakeGraphicsBackend? bac
     public object? Garbage { get; private set; }
 
     public double SimulationMilliseconds(int frame) => frame < warmup ? 100 : frame - warmup + 1;
+
+    public double PostUpdateMilliseconds(int frame) => frame < warmup ? 30 : 0.125 * (frame - warmup + 1);
+
+    // What sim_ms must read for a frame: its Update, its fixed steps and its PostUpdate.
+    public double ExpectedSimulation(int frame) => SimulationMilliseconds(frame) + (0.5 * Steps[frame]) + PostUpdateMilliseconds(frame);
 
     public double RenderMilliseconds(int frame) => frame < warmup ? 50 : 0.25 * (frame - warmup + 1);
 
@@ -145,6 +159,8 @@ internal sealed class ScriptedFrames(HeadlessHost host, FakeGraphicsBackend? bac
 
     public void OnFixedStep() => host.Time.Advance(TimeSpan.FromMilliseconds(0.5));
 
+    public void OnPostUpdate() => host.Time.Advance(TimeSpan.FromMilliseconds(PostUpdateMilliseconds(Frames)));
+
     public override Result Start(EngineContext context)
     {
         _graphics = context.Graphics;
@@ -153,6 +169,16 @@ internal sealed class ScriptedFrames(HeadlessHost host, FakeGraphicsBackend? bac
 
         // Read here: the platform's window list allocates a view on each read, which would count in a steady frame.
         _window = _graphics is null ? null : host.Platform.Windows[0];
+
+        // The fake window's first state change that produces an event allocates once per process (24 B, measured cold):
+        // warm it here, so the minimise in a measured frame reads 0 B like the benchmark.
+        if (MinimiseAt >= 0)
+        {
+            WindowState state = _window!.State;
+            _window.ChangeState(state ^ WindowState.MouseFocus);
+            _window.ChangeState(state);
+        }
+
         return Result.Success;
     }
 
@@ -187,11 +213,8 @@ internal sealed class ScriptedFrames(HeadlessHost host, FakeGraphicsBackend? bac
 
         if (Frames == MinimiseAt)
         {
-            // The fake window's first state change allocates once per process (24 B in a cold run of this test alone):
-            // fixture work, so this frame isn't counted as steady.
             _window!.ChangeState(WindowState.Visible | WindowState.Minimized);
             _minimised = true;
-            frame.Engine.MarkFrameNonSteady();
         }
     }
 
@@ -203,10 +226,11 @@ internal sealed class ScriptedFrames(HeadlessHost host, FakeGraphicsBackend? bac
         }
 
         Steps[Frames] = frame.Timing.Steps;
-        if (_graphics is not null)
+        // The GPU "finishes" the frame CompletionLag frames back, so its timestamps are readable from the next frame on.
+        int done = Frames - CompletionLag;
+        if (_graphics is not null && done >= 0 && Incomplete?.Invoke(done) != true)
         {
-            // The GPU "finishes" the frame just submitted, so its timestamps are readable from the next frame on.
-            backend!.LastDevice!.CompleteFrame((int)(DeviceFrames[Frames] % _framesInFlight));
+            backend!.LastDevice!.CompleteFrame((int)(DeviceFrames[done] % _framesInFlight));
         }
 
         Frames++;
