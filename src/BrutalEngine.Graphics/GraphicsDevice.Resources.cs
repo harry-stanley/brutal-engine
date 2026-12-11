@@ -17,6 +17,10 @@ public sealed partial class GraphicsDevice
     private const string CreateTextureViewApi = nameof(GraphicsDevice) + "." + nameof(CreateTextureView);
     private const string CreateSamplerApi = nameof(GraphicsDevice) + "." + nameof(CreateSampler);
 
+    // The usages a view can be made for; a texture with none of them (copy-only) has no views at all, which Vulkan
+    // requires (VUID-VkImageViewCreateInfo-image-04441).
+    private const TextureUsage ViewUsages = TextureUsage.Sampled | TextureUsage.Storage | TextureUsage.ColorTarget | TextureUsage.DepthStencilTarget;
+
     /// <summary>Creates a buffer.</summary>
     /// <param name="description">The buffer's size, usage, memory intent and debug name.</param>
     /// <returns>
