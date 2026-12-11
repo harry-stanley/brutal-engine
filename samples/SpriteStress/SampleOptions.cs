@@ -37,7 +37,8 @@ internal sealed record SampleOptions
           --present-mode <m>    how frames are presented: fifo, mailbox or immediate (default fifo)
           --benchmark           measure frames and print a report, with:
             --warmup <n>        the frames before the measured ones, 0 to 100000 (default 120)
-            --frames <n>        the measured frames, 1 to 100000 (default 1000)
+            --frames <n>        the measured frames, 1 to 100000 (default 1000); without --benchmark,
+                                the engine's frame limit
             --report <path>     also write the report as JSON to this fully qualified path
         """;
 
