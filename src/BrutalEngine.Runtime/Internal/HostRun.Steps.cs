@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
+using BrutalEngine.DebugOverlay;
 using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
@@ -23,6 +24,19 @@ internal sealed partial class HostRun
     // GraphicsDevice step when they can't be had, instead of failing it.
     private bool _fileAdapter;
     private bool _fileValidation;
+
+    /// <summary>
+    /// Whether this run counts as a development build for the debug overlay: <see cref="RuntimeFeatures.IsDevelopmentBuild"/>
+    /// unless a test sets it. The overlay's branch also reads the switch itself, so the trimmer can still remove it.
+    /// </summary>
+    internal bool DevelopmentBuild { get; init; } = RuntimeFeatures.IsDevelopmentBuild;
+
+    /// <summary>Creates the debug overlay at its module's start; <see langword="null"/> (the default) for the real one.</summary>
+    internal Func<OverlayOptions, Result<DebugOverlayModule.OverlayDriver>>? CreateOverlay { get; init; }
+
+    // Whether the run installs the debug overlay: a development build, with the option on, and a surface (so a window and a
+    // graphics device). The graphics device then also measures pass times for it.
+    private bool OverlayRequested => DevelopmentBuild && _options.DebugOverlay && _options.Headless != HeadlessMode.NoSurface;
 
     // Runs the start-up steps in order until one fails. GraphicsBackend is skipped when HostBackends.Graphics gives the
     // backend; the three graphics steps and Splash are skipped without a surface. With a splash, GameInitialize runs in
@@ -352,12 +366,21 @@ internal sealed partial class HostRun
         }
     }
 
-    // Modules: the game adds its modules, then they start in dependency order. A fatal module's failure has already
-    // stopped the modules that started; degraded modules are recorded.
+    // Modules: the host adds the debug overlay's module first when the run requests it, the game adds its modules, then
+    // they start in dependency order. A fatal module's failure has already stopped the modules that started; degraded
+    // modules are recorded.
     private Result StartModules()
     {
         EngineContext context = _context!;
         context.Modules.OpenConfiguration();
+
+        // The trimmer and NativeAOT fold RuntimeFeatures.IsDevelopmentBuild to false in release builds, so this branch,
+        // and with it every overlay type, is removed from them (docs/design/runtime.md section 9).
+        if (RuntimeFeatures.IsDevelopmentBuild && OverlayRequested)
+        {
+            context.Modules.Add(new DebugOverlayModule(CreateOverlay));
+        }
+
         _game.ConfigureModules(context.Modules);
         Result started = context.Modules.Start(context);
         foreach (ModuleStatus status in context.Modules.Statuses)

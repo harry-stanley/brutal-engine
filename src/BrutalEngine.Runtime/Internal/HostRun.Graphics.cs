@@ -90,6 +90,7 @@ internal sealed partial class HostRun
             Adapter = settings.Adapter,
             Validation = settings.Validation ?? RuntimeFeatures.IsDevelopmentBuild,
             FramesInFlight = settings.FramesInFlight,
+            OptionalFeatures = OverlayRequested ? GraphicsFeatures.TimestampQueries : GraphicsFeatures.None,
             ApplicationName = _options.Application,
         });
         if (!created.TryGetValue(out GraphicsDevice? device))
