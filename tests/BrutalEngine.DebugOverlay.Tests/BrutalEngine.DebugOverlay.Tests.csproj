@@ -3,6 +3,18 @@
     The overlay runs ImGui on the CPU, so these tests run against the real native library on every CI OS, with the fake
     graphics backend and the fake platform: no display and no Vulkan (docs/design/debug-overlay.md section 8).
   -->
+  <!--
+    Background (concurrent) garbage collection off, so the allocation tests (Allocation/) measure exactly. When a
+    background collection ends its mark phase, the .NET runtime (10.0.15 and 11.0.0) voids every thread's allocation
+    context without taking the unused tail off that thread's count, so GC.GetAllocatedBytesForCurrentThread jumps by up
+    to a few KB on a thread that allocated nothing. Tests running in parallel cause such collections. Blocking
+    collections count correctly, and this setting doesn't change what the code under test allocates.
+    AllocationMeasurementTests guards it; docs/05-testing-strategy.md, "Allocation tests", explains it.
+  -->
+  <PropertyGroup>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="../../src/BrutalEngine.DebugOverlay/BrutalEngine.DebugOverlay.csproj" />
     <!-- The fake graphics backend, for a real device without a GPU, and the fake platform and windows. -->
