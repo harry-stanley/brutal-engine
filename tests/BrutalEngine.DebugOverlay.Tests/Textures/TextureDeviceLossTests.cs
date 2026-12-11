@@ -103,6 +103,22 @@ public sealed unsafe class TextureDeviceLossTests
         Assert.Equal((ImTextureStatus.WantCreate, 0), (kept.Status, (int)kept.TexId));
     }
 
+    [Fact]
+    public void DeviceLost_FailureKindStaysLoggedOnce()
+    {
+        using var rig = new TextureRig();
+        var memory = new EngineError(ErrorKind.OutOfMemory, "scripted out of memory", 1);
+        rig.Script.FailNext(FakeBackendOperation.CreateTexture, memory);
+        Assert.Equal(memory, rig.Frame().Error);
+        rig.LoseDevice();
+        rig.Recover();
+
+        // The same kind fails again on the recovered device: the warning logged before the loss stays the only one.
+        rig.Script.FailNext(FakeBackendOperation.CreateTexture, memory);
+        Assert.Equal(memory, rig.Frame().Error);
+        Assert.Single(rig.Host.Warnings());
+    }
+
     private sealed class ProbeOwner(Action<GraphicsDevice> onLost) : IGpuResourceOwner
     {
         public void OnDeviceLost(GraphicsDevice device) => onLost(device);

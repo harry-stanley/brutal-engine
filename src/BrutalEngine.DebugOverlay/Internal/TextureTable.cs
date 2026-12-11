@@ -47,7 +47,8 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
     /// for a format other than <c>RGBA32</c>, <see cref="ErrorKind.Unavailable"/> while the overlay's GPU objects are
     /// missing (lost with the device and not recreated), or the device's error, unchanged (<see cref="ErrorKind.Unavailable"/>
     /// on a lost device). A failed texture keeps its <c>Status</c>, so ImGui asks again next frame, and the first failure
-    /// of each <see cref="ErrorKind"/> logs one <see cref="LogLevel.Warning"/>.
+    /// of each <see cref="ErrorKind"/> logs one <see cref="LogLevel.Warning"/>, once for the overlay's lifetime: a kind
+    /// logged before a device loss isn't logged again after it.
     /// </returns>
     /// <exception cref="InvalidOperationException">
     /// A <c>WantUpdates</c> or <c>WantDestroy</c> request names a texture id that isn't a live entry: an overlay bug.
