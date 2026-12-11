@@ -108,7 +108,8 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
             {
                 if (!entry.Texture.IsNull)
                 {
-                    // Sound: a live entry's texture data is still in ImGui's list, which frees it only once Destroyed.
+                    // Sound: the overlay never registers user textures, so every entry's texture data is ImGui's own (the
+                    // atlas) and stays in ImGui's list, which frees it only once Destroyed.
                     var texture = new ImTextureDataPtr((ImTextureData*)entry.Data);
                     texture.SetTexID(ImTextureID.Invalid);
                     texture.SetStatus(ImTextureStatus.Destroyed);
