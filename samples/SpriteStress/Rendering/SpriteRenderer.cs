@@ -310,7 +310,8 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
         return Result.Success;
     }
 
-    private GraphicsPipelineDescription Pipeline(TextureFormat format) => new()
+    // A pipeline for one target format; internal for the row that pins its instance layout.
+    internal GraphicsPipelineDescription Pipeline(TextureFormat format) => new()
     {
         Layout = _layout,
         Vertex = new ShaderStage(_vertex, SpriteShaders.EntryPoint),

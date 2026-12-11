@@ -341,6 +341,26 @@ public sealed class SpriteRendererTests
     }
 
     [Fact]
+    public void Pipeline_ReadsInstancesInTheirLayout()
+    {
+        // The layout the shader's InstanceInput declares, at SpriteInstance's offsets: a swapped pair of matrix rows draws
+        // this sample's square, symmetric sprites the same, so only this row sees it.
+        using SpriteRig rig = new(1);
+
+        GraphicsPipelineDescription description = rig.Renderer.Pipeline(TextureFormat.Bgra8UnormSrgb);
+
+        VertexBufferLayout layout = Assert.Single(description.VertexBuffers.ToArray());
+        Assert.Equal((32, VertexStepMode.Instance), (layout.Stride, layout.StepMode));
+        VertexAttribute[] expected =
+        [
+            new(0, VertexFormat.Float32x2, 0), new(1, VertexFormat.Float32x2, 8), new(2, VertexFormat.Float32x2, 16), new(3, VertexFormat.Unorm8x4, 24),
+        ];
+        Assert.Equal(expected, layout.Attributes.ToArray());
+        Assert.Equal((0, 24, 28), ((int)Marshal.OffsetOf<SpriteInstance>("World"), (int)Marshal.OffsetOf<SpriteInstance>("Rgba"), (int)Marshal.OffsetOf<SpriteInstance>("Reserved")));
+        Assert.Equal(new ColorTargetState(TextureFormat.Bgra8UnormSrgb, BlendState.AlphaBlending), Assert.Single(description.ColorTargets.ToArray()));
+    }
+
+    [Fact]
     public void Game_DeviceLost_StaysSteady()
     {
         // A loss in the game's 20th frame: the host recovers the device, and the renderer's first draws on the new device,
