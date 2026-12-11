@@ -20,6 +20,9 @@ public sealed partial class Overlay
     private bool _rendered;
     private OverlayCapture _capture;
 
+    // The last BeginFrame's delta, which the next Layout adds to the frame history.
+    private TimeSpan _delta;
+
     // The focus the overlay last told ImGui: a new context assumes the app is focused.
     private bool _focus = true;
     private readonly CursorControl _cursor;
@@ -110,6 +113,7 @@ public sealed partial class Overlay
         _owner.ThrowIfNotCurrentThread(nameof(Overlay) + "." + nameof(BeginFrame));
         ObjectDisposedException.ThrowIf(_context == 0, this);
         _rendered = false;
+        _delta = input.Delta;
         WindowId window = _window.Id;
         WindowSize pixels = _window.PixelSize;
         float density = _window.PixelDensity;
@@ -125,7 +129,7 @@ public sealed partial class Overlay
     }
 
     /// <summary>
-    /// The cursor step that <c>Layout</c> will run after <c>Render</c> (#407): applies ImGui's mouse cursor to the
+    /// The cursor step <see cref="Layout(in OverlayStats)"/> runs after <c>Render</c>: applies ImGui's mouse cursor to the
     /// platform while <see cref="Capture"/> has <see cref="OverlayCapture.Mouse"/>, and only when it changed; otherwise
     /// restores the cursor.
     /// </summary>

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using Brutal.ImGuiApi;
+using BrutalEngine.Core;
 using BrutalEngine.DebugOverlay.Internal;
 using Xunit;
 
@@ -181,7 +182,7 @@ public sealed unsafe class ImGuiScopeTests
     }
 
     [Fact]
-    public void TwoOverlaysOnTwoThreads_KeepOnlyTheirOwnWindows()
+    public void TwoOverlaysOnTwoThreads_FullFrames_KeepOnlyTheirOwnWindows()
     {
         var failures = new ConcurrentQueue<Exception>();
         using var barrier = new Barrier(2);
@@ -208,6 +209,11 @@ public sealed unsafe class ImGuiScopeTests
         }
     }
 
+    /// <summary>
+    /// One overlay's thread: after both overlays exist, 1,000 full frames (<c>BeginFrame</c>, a window of its own name,
+    /// <c>Layout</c> with the frame-timings window, <c>Record</c> in a device frame), then a check that its context holds
+    /// only its own windows.
+    /// </summary>
     private static void Drive(byte[] name, string other, Barrier barrier, ConcurrentQueue<Exception> failures)
     {
         bool arrived = false;
@@ -217,26 +223,49 @@ public sealed unsafe class ImGuiScopeTests
             string own = System.Text.Encoding.UTF8.GetString(name);
             using var fixture = new OverlayFixture();
             using Overlay overlay = fixture.Create();
+            Graphics.TextureHandle texture = fixture.Device.CreateTexture(new Graphics.TextureDescription
+            {
+                Format = Graphics.TextureFormat.Rgba8Unorm,
+                Width = 800,
+                Height = 600,
+                Usage = Graphics.TextureUsage.ColorTarget,
+            }).Value;
+            var target = new OverlayTarget(fixture.Device.GetDefaultView(texture), 800, 600, Graphics.TextureFormat.Rgba8Unorm);
+            OverlayScheduleTimings[] schedules = Panels.LayoutStateTests.Schedules();
             arrived = true;
             Assert.True(barrier.SignalAndWait(OwnerThread.Timeout), "The other overlay's thread didn't arrive in time.");
             int foreignFrames = 0;
+            int failedRecords = 0;
             for (int i = 0; i < Frames; i++)
             {
+                overlay.BeginFrame(new OverlayInput { Events = default, Delta = OverlayFixture.FrameDelta });
                 using (overlay.EnterScope())
                 {
                     foreignFrames += ImGuiProbe.Current == overlay.Context ? 0 : 1;
-                    ImGuiProbe.RawFrame(windowName.AsSpan(0, name.Length));
+                    _ = ImGui.Begin(windowName.AsSpan(0, name.Length));
+                    ImGui.End();
                 }
+
+                overlay.Layout(new OverlayStats { FixedSteps = 2, Schedules = schedules });
+                _ = fixture.Device.BeginFrame(out Graphics.CommandList commands);
+                Result<OverlayRecordStats> recorded = overlay.Record(commands, target);
+                failedRecords += recorded.IsSuccess && recorded.Value.DrawCalls > 0 ? 0 : 1;
+                _ = fixture.Device.SubmitFrame(commands);
             }
 
             using (overlay.EnterScope())
             {
                 string[] names = [.. ImGuiProbe.WindowNames().Order(StringComparer.Ordinal)];
                 Assert.Equal(0, foreignFrames);
+                Assert.Equal(0, failedRecords);
+                Assert.Equal(Frames, ImGui.GetCurrentContext().FrameCountRendered);
                 Assert.Contains(own, names);
+                Assert.Contains("Frame timings", names);
                 Assert.DoesNotContain(other, names);
-                Assert.All(names, n => Assert.True(n == own || n == "Debug##Default", $"Unexpected window '{n}'."));
+                Assert.All(names, n => Assert.True(n == own || n == "Frame timings" || n == "Debug##Default", $"Unexpected window '{n}'."));
             }
+
+            fixture.Device.Destroy(texture);
         }
         catch (Exception e)
         {

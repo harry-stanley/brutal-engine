@@ -184,6 +184,29 @@ public sealed class OverlayLifecycleTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Layout_AfterDispose_ThrowsObjectDisposed(bool frameStarted)
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = fixture.Create();
+        if (frameStarted)
+        {
+            fixture.Frame(overlay);
+        }
+
+        // Without a started frame, nothing but Layout's own check can throw.
+        overlay.Dispose();
+        int calls = fixture.Native.Calls.Count;
+
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => overlay.Layout(default));
+
+        Assert.Equal(typeof(Overlay).FullName, e.ObjectName);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+        Assert.Equal(0, overlay.Timings.Model.Count);
+    }
+
+    [Theory]
     [InlineData(800)]
     [InlineData(0)]
     public void Record_AfterDispose_ThrowsObjectDisposed(int width)

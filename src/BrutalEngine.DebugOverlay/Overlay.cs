@@ -43,16 +43,18 @@ public sealed partial class Overlay : IDisposable
     private readonly ThreadAffinity _owner;
     private readonly IWindow _window;
     private readonly TextInputControl _textInput;
+    private readonly TimingWindow _timings;
     private OverlayGpuObjects? _gpu;
     private nint _context;
 
-    // Allocates the clipboard buffer and handle; the context comes later, so until then the overlay reads as disposed.
+    // Allocates the frame history, the text buffer, the clipboard buffer and handle; the context comes later, so until then the overlay reads as disposed.
     private Overlay(OverlayOptions options, IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log)
     {
         _native = native;
         _owner = owner;
         _window = options.Window;
         _textInput = new TextInputControl(options.Window, log);
+        _timings = new TimingWindow(options.FrameHistory);
         _cursor = new CursorControl(options.Platform, log);
         _clipboard = new ClipboardBridge(options.Platform, allocator, log);
         try
@@ -100,6 +102,10 @@ public sealed partial class Overlay : IDisposable
     /// <see cref="OverlayOptions.ToggleKey"/> is <see cref="Scancode.Unknown"/> or not a defined <see cref="Scancode"/>;
     /// the message names it.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="OverlayOptions.FrameHistory"/> is outside 16..4096; the message names it. Derives from
+    /// <see cref="ArgumentException"/>.
+    /// </exception>
     /// <exception cref="WrongThreadException">
     /// The calling thread isn't the device's owner thread (named <c>GraphicsDevice.Statistics</c>) or the window's thread,
     /// the platform's main thread (named after the window's <c>State</c>). So a device and a window owned by different
@@ -108,7 +114,7 @@ public sealed partial class Overlay : IDisposable
     /// <exception cref="ObjectDisposedException">The device, the window or the logger has been disposed.</exception>
     /// <remarks>
     /// The checks run in this order before anything is created: <paramref name="options"/> and each of its members for
-    /// <see langword="null"/>, <see cref="OverlayOptions.ToggleKey"/>, the device's thread and disposal, the window's
+    /// <see langword="null"/>, <see cref="OverlayOptions.ToggleKey"/>, <see cref="OverlayOptions.FrameHistory"/>, the device's thread and disposal, the window's
     /// thread and disposal, then the logger, which creates the <c>DebugOverlay</c> category.
     /// Only then does the overlay call ImGui, under the process-wide lock, restoring whichever context was current
     /// before. The clipboard buffer and the handle ImGui's clipboard callbacks find the overlay by are allocated just
@@ -137,6 +143,12 @@ public sealed partial class Overlay : IDisposable
         if (options.ToggleKey is { } toggleKey && (toggleKey == Scancode.Unknown || !Enum.IsDefined(toggleKey)))
         {
             throw new ArgumentException($"OverlayOptions.ToggleKey is {toggleKey}: not a defined Scancode other than Unknown.", nameof(options));
+        }
+
+        if (options.FrameHistory is < OverlayOptions.MinFrameHistory or > OverlayOptions.MaxFrameHistory)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options), options.FrameHistory, $"OverlayOptions.FrameHistory must be {OverlayOptions.MinFrameHistory}..{OverlayOptions.MaxFrameHistory}.");
         }
 
         // Each read throws WrongThreadException off its owner's thread (naming itself) and ObjectDisposedException once
@@ -257,7 +269,7 @@ public sealed partial class Overlay : IDisposable
     }
 
     /// <summary>
-    /// The frame-finish step <c>Layout</c> will run after building its panels (#407): ends the ImGui frame the last
+    /// The frame-finish step <see cref="Layout(in OverlayStats)"/> runs after building its panels: ends the ImGui frame the last
     /// <see cref="BeginFrame(in OverlayInput)"/> started with <c>ImGui.Render</c>, so its draw data and texture requests are
     /// ready, and marks the frame laid out, so the next <see cref="BeginFrame(in OverlayInput)"/> doesn't discard it.
     /// </summary>
@@ -279,8 +291,8 @@ public sealed partial class Overlay : IDisposable
     }
 
     /// <summary>
-    /// The texture step <c>Record</c> will run first (#406): honours the texture requests in the draw data ImGui last
-    /// rendered (docs/design/debug-overlay.md section 4, "Textures").
+    /// The texture step <see cref="Record"/> runs after creating the target format's pipeline: honours the texture
+    /// requests in the draw data ImGui last rendered (docs/design/debug-overlay.md section 4, "Textures").
     /// </summary>
     /// <returns>As for <see cref="TextureTable.Update"/>: success, or the first failure, logged once per kind.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>

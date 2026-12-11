@@ -230,6 +230,40 @@ public sealed class OverlayThreadTests
         Assert.Equal("Overlay.BeginFrame", e.ApiName);
     }
 
+    [Fact]
+    public void Layout_OffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        using Overlay overlay = fixture.Create();
+        fixture.Frame(overlay);
+        int calls = fixture.Native.Calls.Count;
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(() => overlay.Layout(default)));
+
+        Assert.Equal("Overlay.Layout", e.ApiName);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+        Assert.Equal(0, overlay.Timings.Model.Count);
+
+        // The frame is still open: the owner's Layout finishes it.
+        overlay.Layout(default);
+        Assert.Equal(1, overlay.Timings.Model.Count);
+    }
+
+    [Fact]
+    public void Layout_DisposedOffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        Overlay overlay = fixture.Create();
+        fixture.Frame(overlay);
+        overlay.Dispose();
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(() => other.Run(() => overlay.Layout(default)));
+
+        Assert.Equal("Overlay.Layout", e.ApiName);
+    }
+
     [Theory]
     [InlineData(800)]
     [InlineData(0)]

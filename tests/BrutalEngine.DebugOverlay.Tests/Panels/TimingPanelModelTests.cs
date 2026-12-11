@@ -115,6 +115,19 @@ public sealed class TimingPanelModelTests
     }
 
     [Fact]
+    public void StepsAndSpiral_Shown()
+    {
+        // The window writes them as given; drawn through Layout, they reach the text buffer in this order.
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        fixture.Frame(overlay);
+
+        overlay.Layout(new OverlayStats { FixedSteps = 3, SpiralCount = 12_345_678_901 });
+
+        Assert.Contains("Fixed steps 3, spiral frames 12345678901", TimingText.Lines(overlay));
+    }
+
+    [Fact]
     public void Schedules_InExecutionOrderWithSum()
     {
         SystemTiming[] systems = [new("Move", Ms(1.5)), new("Collide", Ms(0.25)), new("Animate", Ms(3))];
@@ -136,6 +149,26 @@ public sealed class TimingPanelModelTests
         Assert.Equal(new ScheduleSummary("PostUpdate", 2, false, 0, 0), summary);
     }
 
+    [Fact]
+    public void Schedules_DrawnInOrderWithSum()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        fixture.Frame(overlay);
+        OverlayScheduleTimings[] schedules =
+        [
+            new("Update", 1, new SystemTiming[] { new("Move", Ms(1.5)), new("Collide", Ms(0.25)) }),
+            new("PostUpdate", 2, new SystemTiming[] { new("Transforms", Ms(0.5)) }),
+        ];
+
+        overlay.Layout(new OverlayStats { Schedules = schedules });
+
+        string[] lines = TimingText.Lines(overlay);
+        int update = Array.IndexOf(lines, "Update: 1 run, times (ms)");
+        Assert.True(update > 0, string.Join(" | ", lines));
+        Assert.Equal(["Move", "1.50", "Collide", "0.25", "Total", "1.75", "PostUpdate: 2 runs, times (ms)", "Transforms", "0.50", "Total", "0.50"], lines[(update + 1)..]);
+    }
+
     [Theory]
     [InlineData(3)]
     [InlineData(1)]
@@ -151,6 +184,35 @@ public sealed class TimingPanelModelTests
         Assert.True(fixedUpdate.LastStep);
         Assert.False(update.LastStep);
         Assert.False(otherCase.LastStep);
+    }
+
+    [Fact]
+    public void FixedUpdate_DrawnWithLastStepLabel()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        fixture.Frame(overlay);
+        OverlayScheduleTimings[] schedules = [new("FixedUpdate", 3, new SystemTiming[] { new("Physics", Ms(2)) })];
+
+        overlay.Layout(new OverlayStats { Schedules = schedules });
+
+        Assert.Contains("FixedUpdate: 3 runs, last step's times (ms)", TimingText.Lines(overlay));
+    }
+
+    [Fact]
+    public void Frame_DrawnWithLastDeltaAndHistory()
+    {
+        using var fixture = new OverlayFixture();
+        using Overlay overlay = fixture.Create();
+        fixture.Frame(overlay, TimeSpan.FromMilliseconds(10));
+        overlay.Layout(default);
+        fixture.Frame(overlay, TimeSpan.FromMilliseconds(40));
+
+        overlay.Layout(default);
+
+        string[] lines = TimingText.Lines(overlay);
+        Assert.Equal("Frame 40.00 ms, 25.00 fps", lines[0]);
+        Assert.Equal("Min 10.00, avg 25.00, max 40.00 ms over 2 frames", lines[1]);
     }
 
     private static TimeSpan Ms(double milliseconds) => TimeSpan.FromTicks((long)(milliseconds * TimeSpan.TicksPerMillisecond));

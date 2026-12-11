@@ -100,6 +100,88 @@ public sealed class OverlayOptionsTests
         Assert.Equal(key, overlay.ToggleKey);
     }
 
+    [Theory]
+    [InlineData(15)]
+    [InlineData(4097)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    public void FrameHistory_OutOfRange_Throws(int frameHistory)
+    {
+        using var fixture = new OverlayFixture();
+
+        ArgumentOutOfRangeException e = ThrowsAndDisposes<ArgumentOutOfRangeException>(fixture, fixture.Options() with { FrameHistory = frameHistory });
+
+        Assert.Equal("options", e.ParamName);
+        Assert.Equal(frameHistory, e.ActualValue);
+        Assert.Contains("OverlayOptions.FrameHistory", e.Message, StringComparison.Ordinal);
+        Assert.Contains("16..4096", e.Message, StringComparison.Ordinal);
+        Assert.Empty(fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void FrameHistory_OutOfRangeOffOwnerThread_ThrowsArgumentFirst()
+    {
+        using var deviceThread = new OwnerThread();
+        using var fixture = new OverlayFixture(deviceThread: deviceThread);
+
+        ArgumentOutOfRangeException e = ThrowsAndDisposes<ArgumentOutOfRangeException>(fixture, fixture.Options() with { FrameHistory = 4097 });
+
+        Assert.Contains("OverlayOptions.FrameHistory", e.Message, StringComparison.Ordinal);
+        Assert.Empty(fixture.Native.Calls);
+    }
+
+    [Fact]
+    public void FrameHistory_InvalidToggleKeyToo_ThrowsForTheToggleKeyFirst()
+    {
+        using var fixture = new OverlayFixture();
+
+        ArgumentException e = Assert.Throws<ArgumentException>(
+            () => Overlay.Create(fixture.Options() with { FrameHistory = 0, ToggleKey = Scancode.Unknown }, fixture.Native, fixture.Allocator));
+
+        Assert.IsNotType<ArgumentOutOfRangeException>(e);
+        Assert.Contains("OverlayOptions.ToggleKey", e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(4096)]
+    public void FrameHistory_Bounds_Accepted(int frameHistory)
+    {
+        using var fixture = new OverlayFixture();
+
+        using Overlay overlay = fixture.Create(fixture.Options() with { FrameHistory = frameHistory });
+
+        Assert.Equal(frameHistory, overlay.Timings.Model.Capacity);
+    }
+
+    [Fact]
+    public void FrameHistory_DefaultIs240()
+    {
+        using var fixture = new OverlayFixture();
+        var options = new OverlayOptions { Device = fixture.Device, Platform = fixture.Platform, Window = fixture.Window, Logger = fixture.Logger };
+
+        using Overlay overlay = fixture.Create(options);
+
+        Assert.Equal(240, options.FrameHistory);
+        Assert.Equal(240, overlay.Timings.Model.Capacity);
+    }
+
+    // Asserts Create throws T; an overlay created instead is disposed, so a regression fails this row alone.
+    private static T ThrowsAndDisposes<T>(OverlayFixture fixture, OverlayOptions options)
+        where T : Exception
+    {
+        Overlay? created = null;
+        try
+        {
+            return Assert.Throws<T>(() => created = Overlay.Create(options, fixture.Native, fixture.Allocator).Value);
+        }
+        finally
+        {
+            created?.Dispose();
+        }
+    }
+
     private static OverlayOptions WithNull(OverlayOptions options, string member) => member switch
     {
         "Device" => options with { Device = null! },
