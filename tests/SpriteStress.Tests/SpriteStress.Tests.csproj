@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Tests of the SpriteStress sample: its options, its spawner on its own worlds, and its game run on the headless host
+    without graphics (no GPU or window needed).
+  -->
+
+  <ItemGroup>
+    <ProjectReference Include="../../samples/SpriteStress/SpriteStress.csproj" />
+    <!-- The headless host, the fake platform and the fake graphics backend. -->
+    <ProjectReference Include="../TestUtilities/TestUtilities.csproj" />
+  </ItemGroup>
+</Project>
