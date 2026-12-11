@@ -19,7 +19,8 @@ internal sealed record SampleOptions
     public const string Usage =
         """
         HelloWindow options (each at most once; every other argument is an engine option):
-          --exercise-resize          shrink the window at a third of the run and restore it at two thirds; needs --frames
+          --exercise-resize          shrink the window at a third of the scene's frames and restore it at two thirds;
+                                     needs --frames
           --require-cpu              use only a CPU (software) device, such as lavapipe: the engine's --gpu type:cpu
           --require-driver <name>    exit with code 3, before the splash, unless the device's driver has this name (any
                                      case), e.g. MesaLlvmpipe
@@ -98,7 +99,7 @@ internal sealed record SampleOptions
 
         if (resize && !engine.Contains("--frames"))
         {
-            error = "Option '--exercise-resize' needs --frames: it resizes at a third and at two thirds of the run.";
+            error = "Option '--exercise-resize' needs --frames: it resizes at a third and at two thirds of the scene.";
             return false;
         }
 

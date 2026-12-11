@@ -7,7 +7,9 @@ references only the engine, no BRUTAL package directly, and runs with the JIT an
 The code is four small types:
 
 - `Program`: takes the sample's own options out of the command line (`SampleOptions`), hands the rest to the host through
-  `EngineOptions.CommandLine`, and runs `GameHost.Execute`.
+  `EngineOptions.CommandLine`, and runs `GameHost.Execute`. It uses `Execute` rather than `GameHost.Run<TGame>` because
+  `Run<TGame>` constructs the game with `new()`, and this game needs its parsed options, so `Program` builds it and
+  passes it in.
 - `HelloWindowGame`: registers the modules.
 - `DriverCheck`: `--require-driver`, checked when the modules start, after the graphics device is created and before
   the splash, so it holds however the run ends.
@@ -38,7 +40,7 @@ option). The sample adds three, each at most once:
 
 | Option | Meaning |
 |--------|---------|
-| `--exercise-resize` | Shrink the window to three quarters of its content size at a third of the run's frames and restore it at two thirds, so the swapchain is recreated twice. Needs `--frames` and a window (not `--no-graphics`). If the platform refuses a resize, the run exits 4 |
+| `--exercise-resize` | Shrink the window to three quarters of its content size at a third of the scene's frames and restore it at two thirds, so the swapchain is recreated twice under the scene. The scene's frames run from its first frame, after the splash, to `--frames`, so both resizes land in the scene however long the splash takes. Needs `--frames` and a window (not `--no-graphics`). If the platform refuses a resize, or the run ends before both (in the splash, or a scene shorter than three frames), the run exits 4 |
 | `--require-cpu` | Use only a CPU device, such as lavapipe: the sample passes `--gpu type:cpu` to the engine, so it can't be combined with `--gpu` |
 | `--require-driver <name>` | Fail start-up (exit 3), before the splash, unless the device's driver has this name, in any case, for example `MesaLlvmpipe`, `NvidiaProprietary` or `Moltenvk` |
 
@@ -56,7 +58,7 @@ Each run ends with the host's lines, in the `Runtime` category. From a windowed 
 ```
 
 CI's `vulkan-smoke` job runs the sample headless on Linux (`--headless --frames 240 --validation --require-cpu`) and
-windowed on Windows (`--frames 3000 --exercise-resize --validation --require-cpu`), with the JIT and as NativeAOT. Each
+windowed on Windows (`--frames 5000 --exercise-resize --validation --require-cpu`), with the JIT and as NativeAOT. Each
 run fails unless both lines show a splash, at least one scene frame and 0 steady-state bytes, and validation messages
 fail it with exit code 2. CI also checks the published output's licence files and that it holds no XML doc files.
 
@@ -89,7 +91,7 @@ The host's (`HostExitCode`), with the numbers M0's sample used:
 | 0 | Pass |
 | 2 | Validation was on and reported at least one error or warning |
 | 3 | Start-up failed: no suitable device, a missing validation layer, a `--require-driver` mismatch, `--exercise-resize` without a window, or another start-up step |
-| 4 | A fatal failure after start-up, leaks found, or a resize `--exercise-resize` couldn't make |
+| 4 | A fatal failure after start-up, leaks found, or `--exercise-resize` didn't make both resizes |
 | 64 | Bad command line |
 
 ## Verified, and not verified

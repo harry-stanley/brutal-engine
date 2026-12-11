@@ -442,14 +442,16 @@ jobs:
       # toolchain. Linux presents headless (SDL's offscreen driver, through VK_EXT_headless_surface). No Windows driver
       # offers that extension, lavapipe included, so Windows runs windowed in the runner's desktop session and resizes the
       # window as well. --frames counts the host's BRUTAL splash too: headless shows it for the first 120 frames; windowed
-      # for at least 2.0 s, and lavapipe presents about 700-850 frames a second there, so 3000 frames leave over a second
-      # of scene (the first resize lands in the splash, the second in the scene). --require-cpu (SMOKE_ARGS) is the
+      # for at least 2.0 s, which on windows-2025's lavapipe was about 2,300-2,400 frames (about 1,150-1,200 a second).
+      # --exercise-resize counts from the scene's first frame and resizes at a third and two thirds of the frames left,
+      # so both resizes land in the scene; 5000 frames leave about 2,600 frames (over 2 s) of scene there, with steady
+      # frames after each resize. A run that ends before both resizes exits 4. --require-cpu (SMOKE_ARGS) is the
       # sample's name for the engine's --gpu type:cpu. Each run step fails unless the host's exit lines show the splash, a
       # scene frame after it and 0 managed bytes over its steady-state frames; validation messages fail it with exit 2.
       - name: Choose HelloWindow's arguments
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            args="--frames 3000 --exercise-resize --validation"
+            args="--frames 5000 --exercise-resize --validation"
           else
             args="--headless --frames 240 --validation"
           fi
