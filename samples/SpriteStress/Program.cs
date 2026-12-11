@@ -1,11 +1,13 @@
 using System;
 using BrutalEngine.Runtime;
+using SpriteStress.Benchmark;
 
 namespace SpriteStress;
 
 /// <summary>
 /// Entry point: the sample's own options, then the Runtime host. The exit code is the host's (<see cref="HostExitCode"/>),
-/// or <see cref="HostExitCode.Usage"/> for a bad sample option.
+/// or <see cref="HostExitCode.Usage"/> for a bad sample option; with <c>--benchmark</c>, the benchmark's
+/// (<see cref="BenchmarkReport.Complete"/>).
 /// </summary>
 internal static class Program
 {
@@ -30,7 +32,14 @@ internal static class Program
             return (int)HostExitCode.Usage;
         }
 
-        HostRunResult result = GameHost.Execute(new SpriteStressGame(options), CreateEngineOptions(options));
-        return (int)result.ExitCode;
+        SpriteStressGame game = new(options);
+        if (options.Benchmark is not { } benchmark)
+        {
+            return (int)GameHost.Execute(game, CreateEngineOptions(options)).ExitCode;
+        }
+
+        BenchmarkModule module = new(benchmark);
+        HostRunResult result = GameHost.Execute(new BenchmarkGame(game, module), CreateEngineOptions(options));
+        return BenchmarkReport.Complete(options.Sprites, benchmark, module, result, Console.Out, Console.Error);
     }
 }

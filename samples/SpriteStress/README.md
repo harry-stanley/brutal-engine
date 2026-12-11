@@ -5,8 +5,9 @@ moving and bouncing inside the view. It is the M1 stress test for the world, its
 ([roadmap, M1](../../docs/09-roadmap.md)): the budget is 100,000 moving sprites at 60 FPS. It references only the engine,
 no BRUTAL package directly, and runs with the JIT and as NativeAOT.
 
-The sprites aren't drawn yet: the instanced sprite path comes in a later change, and so does the benchmark mode with its
-report. Until then a windowed run shows the host's splash, then frames the scene doesn't draw into.
+The sprites aren't drawn yet: the instanced sprite path comes in a later change. Until then a windowed run shows the
+host's splash, then frames the scene doesn't draw into. `--benchmark` measures a run and reports its frame times
+([Benchmark](#benchmark)).
 
 The code is a handful of small types:
 
@@ -19,6 +20,9 @@ The code is a handful of small types:
 - `MoveSprites`: moves each sprite by its velocity times the fixed step, and on each axis mirrors a sprite that crossed an
   edge back inside (clamped into the view) and turns its velocity inwards. The world's own `TransformSystem` then writes
   every `WorldTransform2D` in `PostUpdate`.
+- `Benchmark/`: the benchmark mode. `BenchmarkModule` records a `FrameSample` per measured frame into a
+  `FrameSampleRing`; after the run `BenchmarkReport` summarises them (`Percentiles`, `ColumnStats`), prints and writes the
+  report and picks the exit code. `BenchmarkGame` adds the module to the game's run.
 - `SceneBounds`: the view, from (0, 0) to the main window's content size as the run's options give it (`--size`,
   default 1280x720), in content units. Runs without a window use the same size, and the bounds don't follow a later
   resize.
@@ -38,15 +42,73 @@ out/sprite-stress/SpriteStress --no-graphics --frames 300
 ```
 
 Every engine option works (`--headless`, `--no-graphics`, `--frames <n>`, `--size <w>x<h>`, `--gpu <selection>`,
-`--validation` and the rest; the host prints them with any bad option). The sample adds two, each at most once:
+`--validation` and the rest; the host prints them with any bad option). The sample adds its own, each at most once:
 
 | Option | Meaning |
 |--------|---------|
 | `--sprites <n>` | The number of sprites, 1 to 250,000. Default 100,000. |
 | `--seed <n>` | The scene's seed, 0 to 2,147,483,647. Default 1. |
+| `--present-mode <m>` | How the swapchain presents: `fifo` (vertical sync), `mailbox` or `immediate`. Default `fifo`. A mode the GPU doesn't support falls back to `fifo`. |
+| `--benchmark` | Measure the run and report it ([Benchmark](#benchmark)). |
+| `--warmup <n>` | With `--benchmark`: the frames before the measured ones, 0 to 100,000. Default 120. |
+| `--frames <n>` | With `--benchmark`: the measured frames, 1 to 100,000. Default 1,000. Without `--benchmark` it is the engine's option: the number of frames after which the run exits. |
+| `--report <path>` | With `--benchmark`: also write the report as JSON to this fully qualified path. |
 
-Values are digits only: no sign, spaces or separators. A bad or repeated sample option prints the problem and the
-sample's usage and exits with code 64; every other exit code is the host's.
+Values are digits only: no sign, spaces or separators; mode names are lower case. `--warmup` or `--report` without
+`--benchmark` is an error. A bad or repeated sample option prints the problem and the sample's usage and exits with code
+64; every other exit code is the host's, or with `--benchmark` the benchmark's.
+
+## Benchmark
+
+```sh
+dotnet run --project samples/SpriteStress -c Release -- --benchmark --present-mode immediate --report /tmp/spritestress.json
+```
+
+`--benchmark` lets the run's first `--warmup` frames go by, measures the next `--frames` frames and then ends the run. With
+a graphics device it runs as many frames again as the device keeps in flight (2 by default), so the last measured frames'
+GPU times can arrive. Frames are counted from the game's first frame after the splash; the minimised wait isn't a frame.
+
+Each measured frame gets these times, in milliseconds:
+
+- `sim_ms`: the time the frame's schedules took, from their system timings. `FixedUpdate`'s timings hold only its last
+  run, so they count once per fixed step the frame ran: an estimate when a frame runs more than one step. When frames
+  come faster than the fixed-step rate (60 per second), most frames run no fixed step, so the median can leave out
+  `FixedUpdate`'s work, `MoveSprites` included, altogether.
+- `render_ms`: the CPU time from the frame modules' `Extract` to their `EndFrame`. It leaves out the device's wait for a
+  free frame slot, and includes acquiring the swapchain image, so the present mode shows in it (`fifo` blocks there until
+  the next vertical blank). Without a graphics device it is unavailable.
+- `cpu_ms`: `sim_ms` plus `render_ms`, when the frame has a render time.
+- `gpu_ms`: the GPU time of the frame's labelled passes, with timestamp queries. The benchmark reads it without waiting,
+  at the start of each later frame, until the device reuses the frame's slot. A frame whose GPU work hadn't finished by
+  then, or that has no labelled pass, has none. Only a frame's first 64 labelled passes are summed. The scene draws
+  nothing yet, so it is unavailable for now.
+
+The report has the median and the 99th percentile of each, by the nearest-rank rule: of `n` values in ascending order, the
+`p`-th percentile is the one at rank `ceil(p * n / 100)`, so the median of an even count is the lower middle value. A
+column no frame has a value for is unavailable, never zero. The report also has the host's steady-state allocation
+measurement for the whole run (the bytes and the steady frames it covers, as in the exit line).
+
+It prints one line:
+
+```text
+spritestress: sprites=100000 frames=1000 present=fifo cpu_ms median=1.234 p99=2.345 sim_ms median=1.000 p99=1.500 render_ms median=0.234 p99=0.845 gpu_ms median=unavailable p99=unavailable steady_alloc_bytes=0
+```
+
+and with `--report` writes one JSON object with these members, in this order:
+
+| Member | Value |
+|--------|-------|
+| `version` | 1 |
+| `sprites`, `warmup`, `frames` | The run's options. |
+| `present_mode` | The present mode the swapchain uses (`fifo`, `fifo-relaxed`, `mailbox` or `immediate`), or `none` without graphics. |
+| `cpu_ms`, `sim_ms`, `render_ms`, `gpu_ms` | Each `{"median": ..., "p99": ...}`: numbers in milliseconds, or both `null` when the column is unavailable. |
+| `gpu_frames` | The measured frames that got a GPU time. |
+| `steady_alloc_bytes`, `steady_frames` | The host's steady-state allocation measurement. |
+
+The exit code is 0 when the run completed and its steady frames allocated nothing. A run the host ended with another code
+keeps that code, with no report; so does a run that ended with graphics validation messages (2). A run that ended
+before its last measured frame (the window closed), a report file that can't be written, and steady frames that allocated
+exit with 4; the last prints and writes the report first, and its error line names the bytes.
 
 ## Determinism
 
