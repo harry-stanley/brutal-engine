@@ -225,14 +225,27 @@ expect "a cut body may fill the limit exactly" \
   test "$status" -eq 0 -a "$output" = "$L1$nl$L2$nl$nl$TRAILER" -a "$(($(length)))" -eq "$fill"
 body $((fill - 1))
 expect "a cut body one character short of a line leaves the line out" test "$status" -eq 0 -a "$output" = "$L1$nl$nl$TRAILER"
+# The same cut in multi-byte text, with a multi-byte tag: lines and trailer are counted in characters, by the script's
+# own locale whatever the caller's (LC_ALL=C).
+readonly E1="- $(line 300 é)" E2="- $(line 500 é)" E_TAG=v0.2.0-é
+readonly E_TRAILER="The full notes are longer than a GitHub release allows: see [CHANGELOG.md at $E_TAG]($URL) and the attached release-notes-$E_TAG.md."
+changelog "## [Unreleased]
+$E1
+$E2
+- $(line 300 é)"
+for locale in C.UTF-8 C; do
+  LC_ALL=$locale run_script "$file" $((fill + 4)) "$E_TAG" "$URL"
+  expect "a cut body of multi-byte lines and tag fills the limit exactly, in characters (LC_ALL=$locale)" \
+    test "$status" -eq 0 -a "$output" = "$E1$nl$E2$nl$nl$E_TRAILER"
+done
 changelog "## [Unreleased]
 - a
 
-### Fixed
+###
 
 - $(line 300 z)"
 body $((${#TRAILER} + 2 + 16 + 5))
-expect "a heading and blank lines the cut leaves last are dropped" test "$status" -eq 0 -a "$output" = "- a$nl$nl$TRAILER"
+expect "a bare ### heading and blank lines the cut leaves last are dropped" test "$status" -eq 0 -a "$output" = "- a$nl$nl$TRAILER"
 changelog "## [Unreleased]
 $(line 300 x)
 - Short."
