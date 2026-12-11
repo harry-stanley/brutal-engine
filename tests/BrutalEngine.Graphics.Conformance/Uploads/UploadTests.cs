@@ -75,7 +75,7 @@ public sealed class UploadTests
         device.Destroy(readback);
     });
 
-    // An 8x6 Rgba8Unorm texture zeroed by a first write, then a 5x3 region at (2, 1) written from rows 32 bytes apart
+    // An 8x6 copy-only Rgba8Unorm texture zeroed by a first write, then a 5x3 region at (2, 1) written from rows 32 bytes apart
     // (12 bytes of padding the front end must drop when it repacks), inside or between frames; copied out whole.
     [Theory]
     [InlineData(true)]
@@ -88,8 +88,7 @@ public sealed class UploadTests
             Format = TextureFormat.Rgba8Unorm,
             Width = 8,
             Height = 6,
-            // Sampled too: a copy-only texture still gets a default view, which Vulkan refuses (#588).
-            Usage = TextureUsage.CopySource | TextureUsage.CopyDestination | TextureUsage.Sampled,
+            Usage = TextureUsage.CopySource | TextureUsage.CopyDestination,
             DebugName = "written",
         }).Value;
         BufferHandle readback = UploadKit.CreateReadback(device, Pitch * 6);
