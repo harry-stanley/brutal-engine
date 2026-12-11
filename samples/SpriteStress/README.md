@@ -60,8 +60,6 @@ many fixed steps as the time it took allows, so two such runs can end in differe
 
 The scene allocates no managed memory in its steady frames: the host's exit line (`0 managed bytes allocated over N
 steady-state frames`) reports it, and the tests check it for 1,000 frames of 10,000 sprites on the headless host, with and
-without a graphics device.
-
-One exception is known: as a NativeAOT executable without graphics (`--no-graphics`), the line reads 32 bytes. Under
-NativeAOT the first call of a generated system's `ISystem.Run` allocates 32 bytes, once per system type and process, and without graphics
-the first fixed step, and so the first `MoveSprites` run, falls in a steady frame.
+without a graphics device. That holds for the NativeAOT executable too, with and without graphics. Without graphics the
+first fixed step, and so the first `MoveSprites` run, falls in a steady frame, and a system's first run allocates
+nothing ([world design](../../docs/design/world.md#7-schedules), "Running a system").
