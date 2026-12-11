@@ -2,6 +2,7 @@ using System;
 using BrutalEngine.Platform;
 using BrutalEngine.Runtime;
 using BrutalEngine.TestUtilities;
+using SpriteStress.Systems;
 using Xunit;
 
 namespace SpriteStress.Tests;
@@ -27,13 +28,21 @@ public sealed class SpriteStressGameTests
         using HeadlessHost host = SceneRuns.Host(size: new WindowSize(320, 200));
         ProbedGame game = new(new SpriteStressGame(new SampleOptions { Sprites = 37, Seed = 5 }));
 
-        HostRunResult result = host.Run(game, 2);
+        HostRunResult result = host.Run(game, 600);
 
         // The scene is exactly what the spawner makes from those values and that size.
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         SceneSnapshot expected = SceneSpawnerTests.SpawnInNewWorld(37, 5, new SceneBounds(320f, 200f));
         Assert.Equal(expected.Bytes, game.Initial!.Bytes);
         Assert.Equal(37, game.Final!.EntityCount);
+
+        // MoveSprites got the same bounds: after 10 s at 40 units/s or more, every sprite is still inside them.
+        Assert.Equal(599, game.FixedSteps);
+        foreach (Sprite sprite in game.Final.Sprites)
+        {
+            Assert.InRange(sprite.Local.Position.X, 0f, 320f);
+            Assert.InRange(sprite.Local.Position.Y, 0f, 200f);
+        }
     }
 
     [Fact]
@@ -47,6 +56,7 @@ public sealed class SpriteStressGameTests
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         SceneSnapshot expected = SceneSpawnerTests.SpawnInNewWorld(500, 5, new SceneBounds(1280f, 720f));
         Assert.Equal(expected.Bytes, game.Initial!.Bytes);
+        Assert.Equal([MoveSprites.SystemName], game.FixedUpdateSystems);
     }
 
     [Fact]

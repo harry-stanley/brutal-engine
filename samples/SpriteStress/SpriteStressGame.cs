@@ -1,11 +1,15 @@
 using System;
 using BrutalEngine.Core;
 using BrutalEngine.Runtime;
+using BrutalEngine.World;
+using SpriteStress.Systems;
 
 namespace SpriteStress;
 
 /// <summary>
-/// The game: spawns the scene (<see cref="SceneSpawner"/>). Main thread only, as the host calls it.
+/// The game: spawns the scene (<see cref="SceneSpawner"/>) and adds <see cref="MoveSprites"/> to the world's
+/// <see cref="ScheduleLabel.FixedUpdate"/>; the world's own transform system writes the world transforms. Main thread
+/// only, as the host calls it.
 /// </summary>
 /// <param name="options">The sample's options.</param>
 internal sealed class SpriteStressGame(SampleOptions options) : Game
@@ -23,7 +27,8 @@ internal sealed class SpriteStressGame(SampleOptions options) : Game
     /// <summary>
     /// Spawns <see cref="SampleOptions.Sprites"/> sprites from <see cref="SampleOptions.Seed"/> inside bounds the size of
     /// the main window's content area as the run's options give it (<see cref="SceneBounds.FromContentSize"/>; also
-    /// without a window; taken once, here). Allocates (setup work).
+    /// without a window; taken once, here), then adds <see cref="MoveSprites"/> over the same bounds to
+    /// <see cref="ScheduleLabel.FixedUpdate"/> as <see cref="MoveSprites.SystemName"/>. Allocates (setup work).
     /// </summary>
     /// <param name="context">The run's services.</param>
     /// <returns><see cref="Result.Success"/>.</returns>
@@ -32,7 +37,9 @@ internal sealed class SpriteStressGame(SampleOptions options) : Game
     {
         ArgumentNullException.ThrowIfNull(context);
         var bounds = SceneBounds.FromContentSize(context.Options.Window.ContentSize);
-        SceneSpawner.Spawn(context.World, options.Sprites, options.Seed, bounds);
+        EcsWorld world = context.World;
+        SceneSpawner.Spawn(world, options.Sprites, options.Seed, bounds);
+        world.Schedules[ScheduleLabel.FixedUpdate].Add(new MoveSprites(bounds), new SystemOptions { Name = MoveSprites.SystemName });
         return Result.Success;
     }
 }
