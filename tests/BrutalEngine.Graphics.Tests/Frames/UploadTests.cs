@@ -237,23 +237,28 @@ public sealed class UploadTests : IDisposable
         Assert.Equal(0, reused);
     }
 
-    [Fact]
-    public void PendingBlocks_CreatedAFewAtATime_TakenTogetherWithoutAllocating()
+    // A frame's blocks come back when its slot begins its next frame, so no block is free before the first framesInFlight
+    // + 1 frames: the writes before each of them create new blocks, while the pending list only ever holds one frame's.
+    // Each total is one past a list capacity (4, 8, 16), so a pending list sized for one block fewer has to grow when the
+    // blocks are taken together.
+    [Theory]
+    [InlineData(3, new[] { 2, 2, 1 }, 5)]
+    [InlineData(2, new[] { 4, 4, 1 }, 9)]
+    [InlineData(1, new[] { 8, 9 }, 17)]
+    public void PendingBlocks_CreatedAFewAtATime_TakenTogetherWithoutAllocating(int framesInFlight, int[] writesPerFrame, int blocks)
     {
-        const int PerSpan = 2;
         byte[] data = new byte[RingBytes];
         int created = 0;
         long taken = 0;
         for (int pass = 0; pass < 2; pass++)
         {
-            // Three frames in flight and two whole-block writes before each frame: no block is free until frame 3 begins,
-            // so eight blocks come to exist while the pending list never holds more than two of them.
-            GraphicsDevice device = CreateQuiet(framesInFlight: 3);
+            // The first device runs the same steps, so only the second device's own lists are measured.
+            GraphicsDevice device = CreateQuiet(framesInFlight);
             BufferHandle buffer = device.CreateBuffer(_target).Value;
             int live = _fixture.BackendDevice.LiveObjectCount;
-            for (int frame = 0; frame < 5; frame++)
+            foreach (int writes in writesPerFrame)
             {
-                WriteBlocks(device, buffer, data, PerSpan);
+                WriteBlocks(device, buffer, data, writes);
                 RunFrame(device);
             }
 
@@ -268,7 +273,7 @@ public sealed class UploadTests : IDisposable
             RunFrame(device);
         }
 
-        Assert.Equal(4 * PerSpan, created);
+        Assert.Equal(blocks, created);
         Assert.Equal(0, taken);
     }
 
