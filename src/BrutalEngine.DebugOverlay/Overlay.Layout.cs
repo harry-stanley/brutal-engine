@@ -1,6 +1,7 @@
 using System;
 using BrutalEngine.Core;
 using BrutalEngine.DebugOverlay.Internal;
+using BrutalEngine.Graphics;
 
 namespace BrutalEngine.DebugOverlay;
 
@@ -11,16 +12,30 @@ public sealed partial class Overlay
     /// the ImGui frame, so <see cref="Record"/> draws it, and updates the cursor (docs/design/debug-overlay.md section 5).
     /// Call it once per frame, after the frame's schedules ran, so their timings are current.
     /// </summary>
-    /// <param name="stats">The fixed steps, spiral count and schedule timings to show; read during this call only.</param>
+    /// <param name="stats">
+    /// The fixed steps, spiral count, schedule timings and GPU pass times to show; read during this call only.
+    /// </param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
-    /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The overlay has been disposed; or the GPU part would show the passes (<see cref="OverlayStats.GpuTimingAvailable"/>
+    /// and a <see cref="OverlayStats.GpuFrameNumber"/> other than 0) and the overlay's device has been disposed, as
+    /// <see cref="GraphicsDevice.GetDebugLabelName"/> throws it. That one is thrown before any ImGui call.
+    /// </exception>
+    /// <exception cref="StaleHandleException">
+    /// The GPU part would show the passes and <see cref="GraphicsDevice.GetDebugLabelName"/> throws for a pass's label: it
+    /// isn't <c>default</c> and isn't detected as a live label of the overlay's device (see that method's exception docs:
+    /// another device's label whose index and generation match one of this device's isn't detected). Thrown before any
+    /// ImGui call, so the frame stays open for a correct call.
+    /// </exception>
     /// <remarks>
     /// <para>
     /// <b>Order.</b> The thread check runs first, then the disposal check. Then, when no ImGui frame is open, because the
     /// overlay is hidden, its window was minimised at the last <see cref="BeginFrame(in OverlayInput)"/>, or there was no
     /// <see cref="BeginFrame(in OverlayInput)"/> since the last <see cref="Layout(in OverlayStats)"/>, it returns at once:
-    /// no ImGui call and no change to the frame history. Otherwise, under the process-wide lock, it builds the
-    /// frame-timings window, positioned and sized on its first use only, then ends the frame with <c>ImGui.Render</c>;
+    /// no ImGui call and no change to the frame history. Otherwise it reads the GPU passes' label names through the device,
+    /// which checks them, then, under the
+    /// process-wide lock, builds the frame-timings window, positioned and sized on its first use only, then ends the frame
+    /// with <c>ImGui.Render</c>;
     /// then the cursor step applies ImGui's mouse cursor while <see cref="Capture"/> has
     /// <see cref="OverlayCapture.Mouse"/>, or restores the cursor if the overlay changed it.
     /// </para>
@@ -31,14 +46,18 @@ public sealed partial class Overlay
     /// graph of them; <see cref="OverlayStats.FixedSteps"/> and <see cref="OverlayStats.SpiralCount"/>; then, per
     /// schedule in <see cref="OverlayStats.Schedules"/>, its name (a <see langword="null"/> one as empty) and runs and a
     /// table of its systems' milliseconds in execution order with their sum, labelled as the last step's times for the
-    /// schedule named <c>FixedUpdate</c>, whatever its runs. Only the frames this
+    /// schedule named <c>FixedUpdate</c>, whatever its runs; then the GPU part: "GPU timing unavailable" while
+    /// <see cref="OverlayStats.GpuTimingAvailable"/> is <see langword="false"/>, otherwise "GPU timings pending" while
+    /// <see cref="OverlayStats.GpuFrameNumber"/> is 0, otherwise that frame number above a table of each pass's label name
+    /// (<see cref="GraphicsDevice.GetDebugLabelName"/>, empty for an unlabelled pass) and milliseconds, in the order given.
+    /// Only the frames this
     /// method lays out add their delta to the history, so after the overlay is hidden and shown again, the history still
     /// holds the frames from before. Numbers are formatted in the invariant culture, with two decimals for milliseconds
     /// and rates.
     /// </para>
     /// <para>
     /// <b>Allocation.</b> Allocates no managed memory in steady state: its text goes through a buffer the overlay owns
-    /// (16 KiB; text that doesn't fit is left out, a whole line at a time), and no <see cref="string"/> is passed to
+    /// (16 KiB; text that doesn't fit is left out, a whole piece (one text widget) at a time), and no <see cref="string"/> is passed to
     /// ImGui. Entering the process-wide lock while another overlay holds it allocates on the waiting thread.
     /// </para>
     /// </remarks>
@@ -51,6 +70,7 @@ public sealed partial class Overlay
             return;
         }
 
+        _timings.CheckLabels(stats);
         using (ImGuiScope scope = EnterScope())
         {
             _timings.Draw(_delta, stats);

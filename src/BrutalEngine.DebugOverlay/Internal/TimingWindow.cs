@@ -2,6 +2,8 @@ using System;
 using System.Runtime.InteropServices;
 using Brutal.ImGuiApi;
 using Brutal.Numerics;
+using BrutalEngine.Core;
+using BrutalEngine.Graphics;
 
 namespace BrutalEngine.DebugOverlay.Internal;
 
@@ -9,7 +11,8 @@ namespace BrutalEngine.DebugOverlay.Internal;
 /// Draws the frame-timings window from <see cref="TimingPanelModel"/>'s numbers (docs/design/debug-overlay.md section 5,
 /// "Frame timings"): the frame part (last delta and rate, minimum, average and maximum over the history, a graph of it,
 /// the fixed steps and the spiral count), then one section per schedule with its runs and a table of its systems'
-/// milliseconds and their sum.
+/// milliseconds and their sum, then the GPU part: one line for its state, or the frame number above a table of each
+/// pass's label name and milliseconds.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -24,8 +27,11 @@ internal sealed unsafe class TimingWindow
     /// <summary>The text buffer's size in bytes.</summary>
     public const int TextCapacity = 16 * 1024;
 
+    private readonly GraphicsDevice _device;
+
     /// <param name="frameHistory">The number of frame deltas the history keeps.</param>
-    public TimingWindow(int frameHistory) => Model = new TimingPanelModel(frameHistory);
+    /// <param name="device">The device whose label names the GPU part shows.</param>
+    public TimingWindow(int frameHistory, GraphicsDevice device) => (Model, _device) = (new TimingPanelModel(frameHistory), device);
 
     /// <summary>Gets the window's numbers.</summary>
     public TimingPanelModel Model { get; }
@@ -52,9 +58,26 @@ internal sealed unsafe class TimingWindow
                 DrawSchedule(stats.Schedules[i]);
                 ImGui.PopID();
             }
+
+            DrawGpu(stats);
         }
 
         ImGui.End();
+    }
+
+    /// <summary>
+    /// Throws unless every pass the GPU part would show has the null label or a label of the device; makes no ImGui call.
+    /// </summary>
+    /// <exception cref="StaleHandleException">A pass's label isn't a live label of the device.</exception>
+    public void CheckLabels(in OverlayStats stats)
+    {
+        if (ShowsPasses(stats))
+        {
+            foreach (PassTiming pass in stats.GpuPasses)
+            {
+                _ = _device.GetDebugLabelName(pass.Label);
+            }
+        }
     }
 
     private void DrawFrame(in OverlayStats stats)
@@ -106,6 +129,36 @@ internal sealed unsafe class TimingWindow
         }
 
         Row("Total", summary.TotalMilliseconds);
+        ImGui.EndTable();
+    }
+
+    // Whether the GPU part shows the passes' table rather than a one-line state.
+    private static bool ShowsPasses(in OverlayStats stats) => stats.GpuTimingAvailable && stats.GpuFrameNumber != 0;
+
+    private void DrawGpu(in OverlayStats stats)
+    {
+        ImGui.Separator();
+        if (!ShowsPasses(stats))
+        {
+            Text.Append(stats.GpuTimingAvailable ? "GPU timings pending"u8 : "GPU timing unavailable"u8);
+            Line();
+            return;
+        }
+
+        Text.Append("GPU passes, frame "u8);
+        Text.Append(stats.GpuFrameNumber);
+        Text.Append(" (ms)"u8);
+        Line();
+        if (!ImGui.BeginTable("passes"u8, 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+        {
+            return;
+        }
+
+        foreach (PassTiming pass in stats.GpuPasses)
+        {
+            Row(_device.GetDebugLabelName(pass.Label), pass.Milliseconds);
+        }
+
         ImGui.EndTable();
     }
 

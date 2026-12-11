@@ -78,6 +78,12 @@ BrutalEngine.DebugOverlay.OverlayStats
 BrutalEngine.DebugOverlay.OverlayStats.FixedSteps.get -> int
 BrutalEngine.DebugOverlay.OverlayStats.FixedSteps.init -> void
 BrutalEngine.DebugOverlay.OverlayStats.OverlayStats() -> void
+BrutalEngine.DebugOverlay.OverlayStats.GpuFrameNumber.get -> long
+BrutalEngine.DebugOverlay.OverlayStats.GpuFrameNumber.init -> void
+BrutalEngine.DebugOverlay.OverlayStats.GpuPasses.get -> System.ReadOnlySpan<BrutalEngine.Graphics.PassTiming>
+BrutalEngine.DebugOverlay.OverlayStats.GpuPasses.init -> void
+BrutalEngine.DebugOverlay.OverlayStats.GpuTimingAvailable.get -> bool
+BrutalEngine.DebugOverlay.OverlayStats.GpuTimingAvailable.init -> void
 BrutalEngine.DebugOverlay.OverlayStats.Schedules.get -> System.ReadOnlySpan<BrutalEngine.DebugOverlay.OverlayScheduleTimings>
 BrutalEngine.DebugOverlay.OverlayStats.Schedules.init -> void
 BrutalEngine.DebugOverlay.OverlayStats.SpiralCount.get -> long

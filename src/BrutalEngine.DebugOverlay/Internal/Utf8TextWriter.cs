@@ -81,6 +81,13 @@ internal sealed class Utf8TextWriter
     public void Append(int value) =>
         TakeFormatted(value.TryFormat(Free(), out int written, default, CultureInfo.InvariantCulture), written);
 
+    /// <summary>
+    /// Appends <paramref name="value"/>'s time of day in UTC as <c>HH:mm:ss.fff</c> in the invariant culture to the open
+    /// piece.
+    /// </summary>
+    public void AppendUtcTime(DateTimeOffset value) =>
+        TakeFormatted(value.ToUniversalTime().TryFormat(Free(), out int written, "HH:mm:ss.fff", CultureInfo.InvariantCulture), written);
+
     /// <summary>Ends the open piece with a NUL byte, unless some append didn't fit.</summary>
     /// <param name="piece">
     /// The piece's text without its NUL, which follows it in the buffer, valid until the next <see cref="Reset"/>; empty
