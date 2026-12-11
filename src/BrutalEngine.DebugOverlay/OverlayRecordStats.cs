@@ -1,7 +1,7 @@
 namespace BrutalEngine.DebugOverlay;
 
 /// <summary>What one <see cref="Overlay.Record"/> did (docs/design/debug-overlay.md section 4, "Draw data", step 4).</summary>
-/// <param name="DrawCalls">The indexed draws recorded: always 0 for now, as the pass's draws aren't recorded yet.</param>
+/// <param name="DrawCalls">The indexed draws recorded: one per ImGui draw command whose clip rectangle isn't empty on the target.</param>
 /// <param name="Vertices">The vertices copied into transient memory: the draw data's <c>TotalVtxCount</c>.</param>
 /// <param name="Indices">The 16-bit indices copied into transient memory: the draw data's <c>TotalIdxCount</c>.</param>
 /// <param name="TexturesCreated">The textures created at ImGui's request (<c>WantCreate</c>).</param>

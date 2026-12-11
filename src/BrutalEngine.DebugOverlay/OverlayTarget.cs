@@ -15,14 +15,14 @@ namespace BrutalEngine.DebugOverlay;
 /// <param name="Height">The view's height in pixels: at least 1.</param>
 /// <param name="Format">
 /// The view's format: a defined <see cref="TextureFormat"/> other than <see cref="TextureFormat.Undefined"/>. It selects
-/// the overlay's pipeline, so it must be the view's own format.
+/// the overlay's pipeline, so it must be the view's own format, and whether the shader decodes ImGui's sRGB colours.
 /// </param>
 /// <remarks>
 /// <para>
 /// <see cref="Overlay.Record"/> checks the size and the format, and throws <see cref="ArgumentOutOfRangeException"/> for a
 /// width or height below 1 or a format that isn't a defined member other than <see cref="TextureFormat.Undefined"/>. It
-/// doesn't check that the size and the format are the view's own: a smaller size shrinks the overlay's viewport to it,
-/// and a format the view doesn't have makes the pass's <c>SetPipeline</c> throw.
+/// doesn't check that the size and the format are the view's own: a smaller size clips the overlay's scissors and
+/// viewport to it, and a format the view doesn't have makes the pass's <c>SetPipeline</c> throw.
 /// </para>
 /// <para>A plain value: immutable and safe to use from any thread. No member allocates, except the generated <c>ToString</c>.</para>
 /// </remarks>
