@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Runtime.Splash;
 
 namespace BrutalEngine.Runtime.Internal;
 
@@ -21,6 +22,9 @@ internal static class OptionsValidator
     private const int MinTailEntries = 1;
     private const int MinTailBytes = 64;
 
+    // The BRUTAL logo's shortest duration, its legibility floor (SplashTimeline.MinimumSeconds).
+    private static TimeSpan MinBrutalLogoDuration => TimeSpan.FromSeconds(SplashTimeline.MinimumSeconds);
+
     /// <summary>Throws if an option breaks its rule; returns normally otherwise.</summary>
     /// <param name="options">The options to check.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
@@ -32,7 +36,8 @@ internal static class OptionsValidator
     /// (<see cref="Path.IsPathFullyQualified(string)"/>); or <see cref="EngineOptions.Window"/>,
     /// <see cref="EngineOptions.Graphics"/>, <see cref="EngineOptions.Loop"/>, <see cref="EngineOptions.World"/>,
     /// <see cref="EngineOptions.Backends"/>, <see cref="EngineOptions.Logging"/>, <see cref="LoggingOptions.AdditionalSinks"/>
-    /// or one of its entries is <see langword="null"/>. The message names the property.
+    /// or one of its entries, <see cref="EngineOptions.Splash"/>, <see cref="SplashOptions.GameLogos"/> or one of its
+    /// entries is <see langword="null"/>. The message names the property.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="EngineOptions.FrameLimit"/> is set and below 1; <see cref="GraphicsSettings.FramesInFlight"/> is
@@ -40,7 +45,9 @@ internal static class OptionsValidator
     /// <see cref="LoggingOptions.MemoryTailEntries"/> is below 1 or <see cref="LoggingOptions.MemoryTailBytes"/> below 64;
     /// or <see cref="EngineOptions.Loop"/> breaks a rule of the <see cref="FixedStepClock"/>
     /// constructor, checked at a timestamp frequency of <see cref="TimeSpan.TicksPerSecond"/> (the clock's exception,
-    /// whose message names the <see cref="FrameLoopOptions"/> property).
+    /// whose message names the <see cref="FrameLoopOptions"/> property); <see cref="SplashOptions.BrutalLogoDuration"/>
+    /// is below 2 s, or <see cref="SplashOptions.GameLogoDuration"/> isn't more than zero and at most
+    /// <see cref="SplashOptions.BrutalLogoDuration"/>, whether or not <see cref="SplashOptions.Enabled"/> is set.
     /// </exception>
     public static void Validate(EngineOptions options)
     {
@@ -73,6 +80,31 @@ internal static class OptionsValidator
         _ = NotNull(options.World, "EngineOptions.World", parameter);
         _ = NotNull(options.Backends, "EngineOptions.Backends", parameter);
         ValidateLogging(NotNull(options.Logging, "EngineOptions.Logging", parameter), parameter);
+        ValidateSplash(NotNull(options.Splash, "EngineOptions.Splash", parameter), parameter);
+    }
+
+    // Checked whether or not the splash is enabled. No game logo may last longer than the BRUTAL logo (LICENSE 2.2).
+    private static void ValidateSplash(SplashOptions splash, string parameter)
+    {
+        if (splash.BrutalLogoDuration < MinBrutalLogoDuration)
+        {
+            throw new ArgumentOutOfRangeException(parameter, splash.BrutalLogoDuration, "EngineOptions.Splash.BrutalLogoDuration must be at least 2 s.");
+        }
+
+        if (splash.GameLogoDuration <= TimeSpan.Zero || splash.GameLogoDuration > splash.BrutalLogoDuration)
+        {
+            throw new ArgumentOutOfRangeException(
+                parameter, splash.GameLogoDuration, "EngineOptions.Splash.GameLogoDuration must be more than zero and at most EngineOptions.Splash.BrutalLogoDuration.");
+        }
+
+        IReadOnlyList<SplashLogo> logos = NotNull(splash.GameLogos, "EngineOptions.Splash.GameLogos", parameter);
+        for (int i = 0; i < logos.Count; i++)
+        {
+            if (logos[i] is null)
+            {
+                throw new ArgumentException($"EngineOptions.Splash.GameLogos[{i}] must not be null.", parameter);
+            }
+        }
     }
 
     private static void ValidateName(string? name, string property, string parameter)
