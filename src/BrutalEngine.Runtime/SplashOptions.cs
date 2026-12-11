@@ -45,7 +45,8 @@ public sealed record SplashOptions
     /// <remarks>
     /// Each is fitted inside the window like the BRUTAL logo, then scaled down further when needed so that it covers no
     /// more pixels than the BRUTAL logo does in the same window. A key press or mouse button ends a game logo at any
-    /// time. The list is held by reference, not copied, until the host is configured.
+    /// time. The list is held by reference and not copied: it must not change once
+    /// <see cref="GameHost.Execute(IGame, EngineOptions)"/> has started.
     /// </remarks>
     public IReadOnlyList<SplashLogo> GameLogos { get; init; } = [];
 
