@@ -16,18 +16,24 @@ public sealed partial class Overlay
     /// The fixed steps, spiral count, schedule timings and GPU pass times to show; read during this call only.
     /// </param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
-    /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The overlay has been disposed; or the GPU part would show the passes (<see cref="OverlayStats.GpuTimingAvailable"/>
+    /// and a <see cref="OverlayStats.GpuFrameNumber"/> other than 0) and the overlay's device has been disposed, as
+    /// <see cref="GraphicsDevice.GetDebugLabelName"/> throws it. That one is thrown before any ImGui call.
+    /// </exception>
     /// <exception cref="StaleHandleException">
-    /// The GPU part would show the passes (<see cref="OverlayStats.GpuTimingAvailable"/> and a
-    /// <see cref="OverlayStats.GpuFrameNumber"/> other than 0) and a pass's label isn't <c>default</c> or a live label of
-    /// the overlay's device. Thrown before any ImGui call, so the frame stays open for a correct call.
+    /// The GPU part would show the passes and <see cref="GraphicsDevice.GetDebugLabelName"/> throws for a pass's label: it
+    /// isn't <c>default</c> and isn't detected as a live label of the overlay's device (see that method's exception docs:
+    /// another device's label whose index and generation match one of this device's isn't detected). Thrown before any
+    /// ImGui call, so the frame stays open for a correct call.
     /// </exception>
     /// <remarks>
     /// <para>
     /// <b>Order.</b> The thread check runs first, then the disposal check. Then, when no ImGui frame is open, because the
     /// overlay is hidden, its window was minimised at the last <see cref="BeginFrame(in OverlayInput)"/>, or there was no
     /// <see cref="BeginFrame(in OverlayInput)"/> since the last <see cref="Layout(in OverlayStats)"/>, it returns at once:
-    /// no ImGui call and no change to the frame history. Otherwise it checks the GPU passes' labels, then, under the
+    /// no ImGui call and no change to the frame history. Otherwise it reads the GPU passes' label names through the device,
+    /// which checks them, then, under the
     /// process-wide lock, builds the frame-timings window, positioned and sized on its first use only, then ends the frame
     /// with <c>ImGui.Render</c>;
     /// then the cursor step applies ImGui's mouse cursor while <see cref="Capture"/> has

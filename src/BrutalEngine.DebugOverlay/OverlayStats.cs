@@ -42,8 +42,11 @@ public readonly ref struct OverlayStats
     /// <value>
     /// Empty for none. Read only while <see cref="GpuTimingAvailable"/> is <see langword="true"/> and
     /// <see cref="GpuFrameNumber"/> isn't 0; then each <see cref="PassTiming.Label"/> must be <c>default</c> or a label of the
-    /// overlay's device, as <see cref="GraphicsDevice.TryGetPassTimings"/> writes them, or
-    /// <see cref="Overlay.Layout(in OverlayStats)"/> throws <see cref="StaleHandleException"/>.
+    /// overlay's device, as <see cref="GraphicsDevice.TryGetPassTimings"/> writes them. Each name is read with
+    /// <see cref="GraphicsDevice.GetDebugLabelName"/>, so a label it detects as not the device's makes
+    /// <see cref="Overlay.Layout(in OverlayStats)"/> throw its <see cref="StaleHandleException"/>. As that method's exception
+    /// docs say, another device's label whose index and generation match one of this device's isn't detected, and this
+    /// device's name for it is shown.
     /// </value>
     public ReadOnlySpan<PassTiming> GpuPasses { get; init; }
 }
