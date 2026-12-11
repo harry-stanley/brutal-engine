@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.IO;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -83,9 +82,14 @@ internal sealed partial class HostRun
     // are disposed when the run switches to Running; its statistics give the exit line.
     private SplashSequence? _splash;
 
-    // The user data directory, once the UserData step had it; and the crash report the run wrote, if any.
+    // The user data directory, once the UserData step had it; the log file's path once it was attached; and the crash
+    // report the run wrote, if any.
     private string? _userDataDirectory;
+    private string? _logFilePath;
     private string? _crashReportPath;
+
+    // How the run writes crash reports, made when the run starts.
+    private CrashBoundary? _crashes;
 
     // Set when a loss to a GPU timeout ends the run: teardown then abandons the GPU objects, the window and the platform.
     private bool _abandonGpu;
@@ -177,6 +181,9 @@ internal sealed partial class HostRun
     /// </summary>
     internal TrackingAllocator? LeakTracker => _leakTracker;
 
+    /// <summary>Where the crash path writes the line of each stage that failed: <see cref="Console.Error"/> unless set.</summary>
+    internal TextWriter StandardError { get; init; } = Console.Error;
+
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
     /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step;
@@ -198,6 +205,7 @@ internal sealed partial class HostRun
     /// </remarks>
     public HostRunResult Run()
     {
+        _crashes = new CrashBoundary(_options, StandardError);
         try
         {
             // A fatal failure from start-up, or from the frame loop (reported in the Running phase).
@@ -271,48 +279,30 @@ internal sealed partial class HostRun
         }
     }
 
-    // Writes the crash report of a failure that ends the frame loop (docs/design/runtime.md section 6) into the user data
-    // directory's crashes folder with System.IO, and keeps its path for the result. Without a user data directory, or when
-    // the write fails, there is no report: the reason is logged at Error. Reads only what the run holds; allocates.
-    private void WriteCrashReport(HostFailure failure, long frameNumber)
+    // Writes the crash report of a failure that ends the frame loop (docs/design/runtime.md section 6) through the crash
+    // boundary, as any report is written, and keeps its path for the result. Reads only what the run holds; allocates.
+    private void WriteCrashReport(HostFailure failure, long frameNumber) =>
+        _crashReportPath = _crashes!.WriteReport(() => ReportInput(failure.Step, _context!.Phase, frameNumber, null, failure), _userDataDirectory, _log);
+
+    // What a report needs besides the failure, read from what the run holds; the time from the platform's clock, or the
+    // system's before the platform exists.
+    private CrashReportInput ReportInput(HostStep step, HostPhase phase, long frameNumber, Exception? exception, HostFailure? error) => new()
     {
-        DateTimeOffset time = _platform!.Clock.GetUtcNow();
-        string text = CrashReportWriter.Write(new CrashReportInput
-        {
-            Options = _options,
-            Time = time,
-            RunId = _runId,
-            Step = failure.Step,
-            Phase = _context!.Phase,
-            FrameNumber = frameNumber,
-            Error = failure,
-            Facts = _facts,
-            FrameTimes = _frameTimes,
-            Clock = _frameClock,
-            LogTail = _logTail,
-        });
-        if (_userDataDirectory is null)
-        {
-            _log.Error($"The crash report couldn't be written: the run has no user data directory.");
-            return;
-        }
-
-        string directory = Path.Join(_userDataDirectory, "crashes");
-        string path = Path.Join(directory, $"crash-{time.UtcDateTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}-{_runId}.txt");
-        try
-        {
-            _ = Directory.CreateDirectory(directory);
-            File.WriteAllText(path, text);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _log.Error($"The crash report couldn't be written to '{path}': {exception.Message}");
-            return;
-        }
-
-        _crashReportPath = path;
-        _log.Information($"Crash report written to '{path}'.");
-    }
+        Options = _options,
+        Time = (_platform?.Clock ?? TimeProvider.System).GetUtcNow(),
+        RunId = _runId,
+        Step = step,
+        Phase = phase,
+        FrameNumber = frameNumber,
+        Exception = exception,
+        Error = error,
+        Facts = _facts,
+        FrameTimes = _frameTimes,
+        Clock = _frameClock,
+        LogTail = _logTail,
+        LogFilePath = _logFilePath,
+        LogFileFault = _logging?.FileFault,
+    };
 
     // Records a failure the run continues without, in the context too once it exists.
     private void Degrade(HostFailure failure)

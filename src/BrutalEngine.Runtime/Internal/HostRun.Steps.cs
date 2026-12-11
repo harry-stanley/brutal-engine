@@ -6,6 +6,7 @@ using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
 using BrutalEngine.Platform.Vfs;
+using BrutalEngine.Runtime.Crash;
 using BrutalEngine.Runtime.Internal.CommandLine;
 using BrutalEngine.Runtime.Internal.Config;
 using BrutalEngine.Runtime.Internal.Logging;
@@ -68,10 +69,12 @@ internal sealed partial class HostRun
     }
 
     // Attaches the log file under the directory, which replays the boot lines into it; a file that can't be written is
-    // reported now, once (the run continues without it).
+    // reported now, once (the run continues without it). Its path, the file sink's default name in the logs folder, is
+    // kept for crash reports.
     private void AttachLogFile(string directory)
     {
         _logging!.AttachFile(directory);
+        _logFilePath = _logging.File is null ? null : Path.Join(directory, "logs", "engine.log");
         if (_logging.FileFault is { } fault)
         {
             _log.Warning($"The log file can't be written, so the run continues without it: {fault}");
@@ -256,7 +259,7 @@ internal sealed partial class HostRun
     {
         Degrade(new HostFailure(HostStep.UserData, error));
         _log.Warning($"There is no user data directory, so the run continues without user://: {error}");
-        AttachLogFile(Path.Join(Path.GetTempPath(), _options.Organization, _options.Application));
+        AttachLogFile(CrashBoundary.FallbackDirectory(_options));
     }
 
     // World: the run's world, on the engine allocator and the platform's clock, and the context over the services. With
