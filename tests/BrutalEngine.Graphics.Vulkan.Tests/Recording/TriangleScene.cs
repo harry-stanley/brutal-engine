@@ -70,7 +70,7 @@ internal sealed unsafe class TriangleScene : IDisposable
         GraphicsInternals.SetEntry(Objects, BackendObjectKind.Texture, handle, _target);
         Assert.True(Textures.Table.TryGet(_target, out TextureFactory.Entry target));
         Target = target.Image;
-        View = Created(Views.Create(new TextureViewDescription { Texture = GraphicsInternals.NewTextureHandle(handle) }, target));
+        View = Created(Views.Create(new TextureViewDescription { Texture = GraphicsInternals.NewTextureHandle(handle) }, target, _target));
         Pipeline = Created(_pipelines.Create(Description, _real.GraphicsObjects));
         _silent = Created(_pipelines.Create(Description with { ColorTargets = new ColorTargetState[] { new(TextureFormat.Rgba8Unorm, null, ColorWriteMask.None) }, DebugName = "silent triangle" }, _real.GraphicsObjects));
         _readback = Created(Buffers.Create(new BufferDescription { Size = Size * Size * 4, Usage = BufferUsage.CopyDestination }, BackendMemory.HostReadback));

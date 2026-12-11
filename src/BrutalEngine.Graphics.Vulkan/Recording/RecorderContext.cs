@@ -10,8 +10,9 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// "The resource tracker and leak report"), for <see cref="FrameRecorder.Record"/>: one lookup per id a record names.
 /// </summary>
 /// <param name="Objects">
-/// The front end's handle table, which resolves a view's texture handle (<c>TextureViewDescription.Texture</c>) to the
-/// texture's id, so a pass knows its attachments' sizes.
+/// The front end's handle table, read only for debug-group labels (a pass's or group's <c>DebugLabel</c> to its UTF-8
+/// name). Attachment sizes don't use it: a view keeps its texture's id from creation
+/// (<see cref="ViewFactory.Entry.Texture"/>).
 /// </param>
 /// <param name="Textures">The live textures, by id.</param>
 /// <param name="Views">The live texture views, by id: a pass's attachments.</param>

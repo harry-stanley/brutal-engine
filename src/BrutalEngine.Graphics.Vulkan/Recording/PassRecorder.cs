@@ -16,8 +16,10 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Attachments.</b> Each <see cref="AttachmentCommand"/> resolves its view id in the view table, then the view's texture
-/// handle through the front end's handle table to the texture's entry. A color attachment is in
+/// <b>Attachments.</b> Each <see cref="AttachmentCommand"/> resolves its view id in the view table, then the texture id the
+/// view kept when it was created (<see cref="ViewFactory.Entry.Texture"/>) in the texture table; the front end's handle
+/// table isn't read, since the handle a view was created with may be freed while the view lives (a transient texture's,
+/// every frame). A color attachment is in
 /// <c>COLOR_ATTACHMENT_OPTIMAL</c> and clears to <see cref="AttachmentCommand.ClearColor"/>; the depth attachment is in
 /// <c>DEPTH_STENCIL_ATTACHMENT_OPTIMAL</c> and clears to <see cref="AttachmentCommand.ClearDepth"/> (the layouts the
 /// <c>ColorTarget</c> and <c>DepthReadWrite</c> states map to). <see cref="LoadOp"/> and <see cref="StoreOp"/> are recorded
@@ -35,7 +37,7 @@ namespace BrutalEngine.Graphics.Vulkan.Recording;
 /// with no call: <see cref="MalformedPass"/> when the trailing part isn't <see cref="BeginRenderPassCommand.ColorCount"/>
 /// attachments plus one with depth, when the pass has no attachment, or when it has more than
 /// <see cref="MaxColorAttachments"/> color attachments (the stack bound); <see cref="StaleAttachment"/> when a view id, or
-/// its texture's id, isn't live. A stale texture handle in a view throws from the handle table, as it documents. The
+/// its texture's id, isn't live. The
 /// pass's label is recorded through <see cref="DebugGroupRecorder"/>, its begin label after the checks and before
 /// <c>vkCmdBeginRendering</c>, its end label after <c>vkCmdEndRendering</c>; an end while a group opened in the pass is
 /// still open is its <see cref="DebugGroupRecorder.Unbalanced"/> error with no call. The timestamp query indices are
@@ -148,14 +150,14 @@ internal static unsafe class PassRecorder
         return Result.Success;
     }
 
-    // Resolves an attachment's view and its size at the view's base mip level; false when the view or its texture isn't live.
-    // A swapchain image's view carries its texture's backend id, since its description names no texture.
+    // Resolves an attachment's view and its size at the view's base mip level, through the texture id the view kept; false
+    // when the view or its texture isn't live.
     private static bool TryGetSize(ulong viewId, in RecorderContext context, out ViewFactory.Entry view, out int width, out int height)
     {
         width = 0;
         height = 0;
         if (!context.Views.TryGet(viewId, out view)
-            || !context.Textures.TryGet(view.SwapchainTexture != 0 ? view.SwapchainTexture : context.Objects.GetId(view.Description.Texture), out TextureFactory.Entry texture))
+            || !context.Textures.TryGet(view.Texture, out TextureFactory.Entry texture))
         {
             return false;
         }
