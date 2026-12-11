@@ -135,7 +135,7 @@ internal static class CrashReportStore
 
             // Oldest first; the newest maxReports - 1 stay beside the report just written. Compared without the extension,
             // a name sorts before its own suffixed names; with it, "x-2.txt" would sort before "x.txt" ('-' is below '.').
-            others.Sort(static (a, b) => a.AsSpan(0, a.Length - Extension.Length).CompareTo(b.AsSpan(0, b.Length - Extension.Length), StringComparison.Ordinal));
+            others.Sort(CompareReportNames);
             for (int i = 0; i < others.Count - (maxReports - 1); i++)
             {
                 File.Delete(Path.Join(directory, others[i]));
@@ -150,4 +150,14 @@ internal static class CrashReportStore
             return new EngineError(ErrorKind.Io, $"Removing old crash reports from '{directory}' failed: {exception.Message}", exception.HResult);
         }
     }
+
+    /// <summary>
+    /// Trim's order of two report names, oldest first: ordinal, without the <c>.txt</c> extension, so a name sorts before
+    /// its own suffixed names and <c>-2</c> before <c>-3</c>.
+    /// </summary>
+    /// <param name="a">A report's file name, ending with <c>.txt</c>.</param>
+    /// <param name="b">Another report's file name, ending with <c>.txt</c>.</param>
+    /// <returns>Negative when <paramref name="a"/> is older, positive when it is newer, zero when the names are equal.</returns>
+    internal static int CompareReportNames(string a, string b) =>
+        a.AsSpan(0, a.Length - Extension.Length).CompareTo(b.AsSpan(0, b.Length - Extension.Length), StringComparison.Ordinal);
 }

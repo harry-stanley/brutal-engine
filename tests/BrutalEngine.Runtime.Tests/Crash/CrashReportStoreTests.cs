@@ -147,6 +147,33 @@ public sealed class CrashReportStoreTests : IDisposable
     }
 
     [Fact]
+    public void Write_NameAlreadyTaken_SkippedBeforeCreate()
+    {
+        // A name that exists at the check is skipped there: the create (and the seam before it) only sees free names.
+        string directory = Directory.CreateDirectory(Path.Join(_root, "crashes")).FullName;
+        File.WriteAllText(Path.Join(directory, "crash-20260101-000000-r.txt"), "earlier");
+        List<string> creating = [];
+
+        Result<string> written = CrashReportStore.Write(directory, "crash-20260101-000000-r.txt", "report", creating.Add);
+
+        Assert.Equal(Path.Join(directory, "crash-20260101-000000-r-2.txt"), written.Value);
+        Assert.Equal([Path.Join(directory, "crash-20260101-000000-r-2.txt")], creating);
+        Assert.Equal("earlier", File.ReadAllText(Path.Join(directory, "crash-20260101-000000-r.txt")));
+    }
+
+    [Theory]
+    [InlineData("crash-20260101-000000-r.txt", "crash-20260101-000000-r-2.txt")]
+    [InlineData("crash-20260101-000000-r-2.txt", "crash-20260101-000000-r-3.txt")]
+    [InlineData("crash-20260101-000000-r-2.txt", "crash-20260101-000000-r-9.txt")]
+    [InlineData("crash-20251231-235959-q-2.txt", "crash-20260101-000000-r.txt")]
+    public void CompareReportNames_OlderFirstInBothArgumentOrders(string older, string newer)
+    {
+        Assert.True(CrashReportStore.CompareReportNames(older, newer) < 0);
+        Assert.True(CrashReportStore.CompareReportNames(newer, older) > 0);
+        Assert.Equal(0, CrashReportStore.CompareReportNames(newer, newer));
+    }
+
+    [Fact]
     public void Write_CreateFailsForAnotherReason_IoErrorWithoutRetry()
     {
         // The folder disappears before the open: that failure isn't a taken name, so no other name is tried.
@@ -180,7 +207,7 @@ public sealed class CrashReportStoreTests : IDisposable
 
         // Oldest first: within one second, a run's unsuffixed report came before its -2, which came before its -3.
         string[] oldestFirst = ["crash-20251231-235959-q.txt", "crash-20251231-235959-q-2.txt", "crash-20260101-000000-r.txt", "crash-20260101-000000-r-2.txt"];
-        foreach (string name in Enumerable.Reverse(oldestFirst))
+        foreach (string name in oldestFirst)
         {
             File.WriteAllText(Path.Join(directory, name), name);
         }
