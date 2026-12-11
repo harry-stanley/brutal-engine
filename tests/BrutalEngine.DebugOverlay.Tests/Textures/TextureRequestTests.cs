@@ -73,15 +73,18 @@ public sealed unsafe class TextureRequestTests
             });
 
             Result result = rig.Frame();
+            Result again = rig.Frame();
 
-            // Unsupported, naming the format; the Alpha8 request keeps its status and gets no id and no device object, while
-            // the atlas before it is still created.
+            // Unsupported, with the same constant message on each retry; the Alpha8 request keeps its status and gets no id
+            // and no device object, while the atlas before it is still created. The one warning names the format.
             Assert.Equal(ErrorKind.Unsupported, result.Error.Kind);
-            Assert.Contains("Alpha8", result.Error.Message, StringComparison.Ordinal);
+            Assert.Same(result.Error.Message, again.Error.Message);
             Assert.Equal([(ImTextureStatus.OK, 1), (ImTextureStatus.WantCreate, 0)], rig.Textures().Select(t => (t.Status, (int)t.TexId)));
             Assert.Single(rig.Backend.Textures);
             Assert.Single(rig.Backend.BindGroups);
-            Assert.Contains("Unsupported", Assert.Single(rig.Host.Warnings()), StringComparison.Ordinal);
+            string warning = Assert.Single(rig.Host.Warnings());
+            Assert.Contains("Unsupported", warning, StringComparison.Ordinal);
+            Assert.Contains("Alpha8", warning, StringComparison.Ordinal);
         }
         finally
         {

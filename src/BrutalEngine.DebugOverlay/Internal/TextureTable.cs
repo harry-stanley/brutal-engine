@@ -32,6 +32,9 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
     private readonly List<Entry> _entries = [];
     private int _freeHead = -1;
 
+    // A constant, so a request retried each frame builds no message; the one-time warning names the format.
+    private const string NotRgba32 = "Overlay: ImGui asked for a texture in a format other than RGBA32; the overlay creates RGBA32 textures only.";
+
     // One bit per ErrorKind already logged.
     private uint _loggedKinds;
 
@@ -112,7 +115,7 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
     {
         if (texture.Format != ImTextureFormat.RGBA32)
         {
-            return Fail(new EngineError(ErrorKind.Unsupported, $"Overlay: ImGui asked for a {texture.Format} texture; the overlay creates RGBA32 textures only."));
+            return Fail(new EngineError(ErrorKind.Unsupported, NotRgba32), texture.Format);
         }
 
         // Room for the entry first, so nothing can fail once the GPU objects exist.
@@ -228,14 +231,15 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         return (int)index;
     }
 
-    // The first failure of each kind logs a warning; the texture keeps its status, so ImGui asks again next frame.
-    private Result Fail(EngineError error)
+    // The first failure of each kind logs a warning, naming the format of a refused request; the texture keeps its status,
+    // so ImGui asks again next frame.
+    private Result Fail(EngineError error, ImTextureFormat? refused = null)
     {
         uint kind = 1u << ((int)error.Kind & 31);
         if ((_loggedKinds & kind) == 0)
         {
             _loggedKinds |= kind;
-            log.Warning($"Overlay: a texture request failed with {error.Kind} and is retried each frame; later {error.Kind} failures aren't logged: {error.Message}");
+            log.Warning($"Overlay: a texture request failed with {error.Kind} and is retried each frame; later {error.Kind} failures aren't logged: {error.Message}{(refused is { } format ? $" The request's format: {format}." : string.Empty)}");
         }
 
         return error;
