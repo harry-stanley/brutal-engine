@@ -38,10 +38,10 @@ public sealed class PercentilesTests
         double[] sorted = new double[count];
         for (int i = 0; i < count; i++)
         {
-            sorted[i] = ((i + 1) * 10) + 0.5;
+            sorted[i] = ((i + 1) * 10.0) + 0.5;
         }
 
-        Assert.Equal((rank * 10) + 0.5, Percentiles.NearestRank(sorted, percent));
+        Assert.Equal((rank * 10.0) + 0.5, Percentiles.NearestRank(sorted, percent));
     }
 
     [Fact]
