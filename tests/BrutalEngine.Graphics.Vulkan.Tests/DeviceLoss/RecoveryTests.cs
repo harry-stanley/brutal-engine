@@ -594,7 +594,16 @@ public sealed class RecoveryTests(ITestOutputHelper output)
             Device.DeviceLost += (_, e) => Losses.Add(e);
             for (int i = 0; i < 2; i++)
             {
-                Swapchains[i] = Created(Device.CreateSwapchain(_windows[i], new SwapchainOptions { PresentMode = PresentMode.Mailbox, DebugName = $"recovery {i}" }));
+                SwapchainOptions options = new() { PresentMode = PresentMode.Mailbox, DebugName = $"recovery {i}" };
+                Swapchains[i] = Created(Device.CreateSwapchain(_windows[i], options));
+                if (Device.GetSwapchainInfo(Swapchains[i]).PresentMode != PresentMode.Mailbox)
+                {
+                    // The surface doesn't offer Mailbox (lavapipe on Windows): the backend fell back to FIFO with a
+                    // warning, which every recreation would log again, so ask for FIFO itself. Before the first frame
+                    // the swapchain and its surface are destroyed at once.
+                    Device.Destroy(Swapchains[i]);
+                    Swapchains[i] = Created(Device.CreateSwapchain(_windows[i], options with { PresentMode = PresentMode.Fifo }));
+                }
             }
         }
 
