@@ -73,15 +73,15 @@ public sealed partial class Overlay
             return default(OverlayRecordStats);
         }
 
-        using ImGuiScope scope = EnterScope();
-
-        // ImGui's NewFrame invalidates the draw data, so there is some only after a frame-finish step since BeginFrame;
-        // a hidden or minimised BeginFrame starts no frame, but those return above.
-        ImDrawDataPtr drawData = ImGui.GetDrawData();
-        if (drawData.IsNull())
+        // A minimised BeginFrame starts no ImGui frame and leaves the previous frame's draw data valid, so ImGui's state
+        // can't tell whether a frame was rendered since the last BeginFrame: the overlay's own mark does.
+        if (!_rendered)
         {
             return default(OverlayRecordStats);
         }
+
+        using ImGuiScope scope = EnterScope();
+        ImDrawDataPtr drawData = ImGui.GetDrawData();
 
         OverlayGpuObjects gpu = _gpu!;
         Result<GraphicsPipelineHandle> pipeline = gpu.Pipelines.GetOrCreate(target.Format, out bool created);

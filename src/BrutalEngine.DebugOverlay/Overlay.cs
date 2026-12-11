@@ -274,6 +274,7 @@ public sealed partial class Overlay : IDisposable
         {
             ImGui.Render();
             _frameOpen = false;
+            _rendered = true;
         }
     }
 

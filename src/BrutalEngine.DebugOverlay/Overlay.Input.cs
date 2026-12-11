@@ -15,6 +15,9 @@ public sealed partial class Overlay
 
     // True between a NewFrame and the EndFrame that closes it.
     private bool _frameOpen;
+
+    // True once FinishFrame rendered a frame since the last BeginFrame: Record draws only then.
+    private bool _rendered;
     private OverlayCapture _capture;
 
     // The focus the overlay last told ImGui: a new context assumes the app is focused.
@@ -49,7 +52,8 @@ public sealed partial class Overlay
     /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
     /// <remarks>
     /// <para>
-    /// <b>Order.</b> The thread check runs first, then the disposal check, then the window's snapshots are read; only then
+    /// <b>Order.</b> The thread check runs first, then the disposal check; then no frame counts as laid out any more, so
+    /// <see cref="Record"/> draws nothing until the next frame is finished; then the window's snapshots are read; only then
     /// does the overlay call ImGui, under the process-wide lock. If the previous ImGui frame is still open (no
     /// <c>Layout</c> since), it is ended and discarded first, so ImGui's frame calls stay balanced.
     /// </para>
@@ -105,6 +109,7 @@ public sealed partial class Overlay
     {
         _owner.ThrowIfNotCurrentThread(nameof(Overlay) + "." + nameof(BeginFrame));
         ObjectDisposedException.ThrowIf(_context == 0, this);
+        _rendered = false;
         WindowId window = _window.Id;
         WindowSize pixels = _window.PixelSize;
         float density = _window.PixelDensity;

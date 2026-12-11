@@ -51,6 +51,31 @@ public sealed class RecordTests
     }
 
     [Theory]
+    [InlineData(0, 600)]
+    [InlineData(800, 0)]
+    public void MinimisedBeginFrame_RestoredBeforeRecord_DrawsNothing(int width, int height)
+    {
+        using var rig = new RecordRig();
+        OverlayTarget target = rig.Target();
+        rig.Layout(RecordRig.Windows(1));
+        Assert.Equal(1, rig.Record(target).Count(CommandKind.BeginRenderPass));
+
+        // The minimised BeginFrame starts no ImGui frame, so the recorded frame's draw data stays valid; the window is
+        // restored before Record, but no frame was laid out since that BeginFrame.
+        rig.Host.FakeWindow.ChangePixelSize(new WindowSize(width, height));
+        rig.Layout();
+        rig.Host.FakeWindow.ChangePixelSize(new WindowSize(800, 600));
+
+        RecordRig.Recorded stale = rig.Record(target);
+
+        Assert.NotNull(rig.Read());
+        Assert.Equal(default, stale.Stats);
+        Assert.DoesNotContain(stale.Commands, c => c.Kind is CommandKind.BeginRenderPass or CommandKind.SetVertexBuffer or CommandKind.DrawIndexed);
+        rig.Layout(RecordRig.Windows(1));
+        Assert.Equal(1, rig.Record(target).Count(CommandKind.BeginRenderPass));
+    }
+
+    [Theory]
     [InlineData("before any frame")]
     [InlineData("frame begun, not finished")]
     public void WithoutLaidOutFrame_DrawsNothing(string when)
