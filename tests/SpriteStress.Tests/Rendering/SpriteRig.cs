@@ -32,6 +32,7 @@ internal sealed class SpriteRig : IDisposable
     private readonly Dictionary<TextureFormat, TextureHandle> _targets = [];
     private readonly Logger _logger;
 
+    /// <summary>Makes the device, the world and the renderer, and initialises the renderer unless told not to.</summary>
     /// <param name="capacity">The renderer's capacity.</param>
     /// <param name="ringBytes">The device's upload ring per frame; the smallest allowed by default, so the instances overflow it.</param>
     /// <param name="recordPlans">Whether the fake keeps each frame's plan (allocates, so off for allocation rows).</param>

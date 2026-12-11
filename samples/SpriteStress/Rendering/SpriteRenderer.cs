@@ -227,7 +227,8 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
         const float Radius = TextureSize / 2f;
         for (int i = 0; i < TextureSize * TextureSize; i++)
         {
-            float coverage = Math.Clamp(Radius - new Vector2((i % TextureSize) + 0.5f - Radius, (i / TextureSize) + 0.5f - Radius).Length(), 0f, 1f);
+            (int y, int x) = Math.DivRem(i, TextureSize);
+            float coverage = Math.Clamp(Radius - new Vector2(x + 0.5f - Radius, y + 0.5f - Radius).Length(), 0f, 1f);
             texels.AsSpan(i * 4, 3).Fill(byte.MaxValue);
             texels[(i * 4) + 3] = (byte)((coverage * byte.MaxValue) + 0.5f);
         }
