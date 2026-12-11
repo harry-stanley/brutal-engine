@@ -308,7 +308,7 @@ public sealed class BenchmarkTests
     private static double Rank(double[] values, int percent)
     {
         double[] sorted = [.. values.Order()];
-        return sorted[(int)Math.Ceiling(percent * sorted.Length / 100.0) - 1];
+        return sorted[(int)Math.Ceiling(percent / 100.0 * sorted.Length) - 1];
     }
 
     private static string Line(double[] values) => Invariant($"median={Rank(values, 50):F3} p99={Rank(values, 99):F3}");
