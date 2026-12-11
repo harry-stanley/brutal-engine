@@ -35,15 +35,18 @@ public sealed partial class Overlay
     /// other than <see cref="TextureFormat.Undefined"/>; the message names the member. Thrown before any other step.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// A draw command names a texture id the overlay didn't issue (an overlay bug); thrown inside the pass, which stays
-    /// open. The device's own exceptions for misuse propagate too: a <paramref name="commands"/> that isn't the open
-    /// frame, or a <paramref name="target"/> view that isn't a live colour target of the format.
+    /// A draw command has a user callback, which the overlay's renderer doesn't run (no overlay panel adds one), or names
+    /// a texture id the overlay didn't issue (an overlay bug). Thrown after the texture step and before anything is
+    /// allocated or recorded. The device's own exceptions for misuse (a <paramref name="commands"/> that isn't the open
+    /// frame, a <paramref name="target"/> view that isn't a live colour target of the format) propagate too; one thrown
+    /// inside the pass leaves it open.
     /// </exception>
     /// <remarks>
     /// <para>
     /// <b>Order.</b> The thread check, the disposal check, then the target's. Then, unless nothing is drawn: under the
     /// process-wide ImGui lock, the pipeline for the target's format, created on the format's first use; the texture
-    /// step, which honours the draw data's texture requests. A frame without vertices or indices stops there. Otherwise one <see cref="CommandList.AllocateTransient"/> of <c>TotalVtxCount</c> x 20 bytes
+    /// step, which honours the draw data's texture requests; the draw commands' check. A frame without vertices or
+    /// indices stops there. Otherwise one <see cref="CommandList.AllocateTransient"/> of <c>TotalVtxCount</c> x 20 bytes
     /// with <see cref="TransientUsage.Vertex"/>, then one of <c>TotalIdxCount</c> x 2 bytes rounded up to 4 with
     /// <see cref="TransientUsage.Index"/>, into which every draw list's vertices and 16-bit indices are copied in list order.
     /// </para>
@@ -109,6 +112,7 @@ public sealed partial class Overlay
         }
 
         TextureTable textures = gpu.Textures;
+        DrawRecorder.CheckCommands(drawData, textures);
         bool empty = drawData.TotalVtxCount == 0 || drawData.TotalIdxCount == 0;
         int drawCalls = 0;
         if (!empty)

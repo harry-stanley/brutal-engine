@@ -20,10 +20,30 @@ internal static class DrawRecorder
     /// <summary>The index buffer's element size: ImGui's <c>ImDrawIdx</c> is 16-bit.</summary>
     private const int IndexSize = sizeof(ushort);
 
+    /// <summary>Throws when a draw command can't be drawn: it has a user callback, or names a texture id the table didn't issue.</summary>
+    /// <param name="drawData">The laid-out frame's draw data.</param>
+    /// <param name="textures">The overlay's texture table, after the frame's texture step.</param>
+    /// <exception cref="InvalidOperationException">A command has a non-zero <c>UserCallback</c>, or an unknown texture id.</exception>
+    public static void CheckCommands(ImDrawDataPtr drawData, TextureTable textures)
+    {
+        foreach (ImDrawListPtr list in drawData.CmdLists.Span)
+        {
+            foreach (ref readonly ImDrawCmd command in list.CmdBuffer.Span)
+            {
+                if (command.UserCallback != 0)
+                {
+                    throw new InvalidOperationException("Overlay.Record: a draw command has a user callback, which the overlay's renderer doesn't run.");
+                }
+
+                _ = textures.Lookup(TextureId(command));
+            }
+        }
+    }
+
     /// <summary>Allocates and fills the geometry, then records the pass over <paramref name="target"/>.</summary>
     /// <param name="commands">The device's open frame.</param>
     /// <param name="target">The checked target.</param>
-    /// <param name="drawData">The draw data, with vertices and indices.</param>
+    /// <param name="drawData">The draw data, with vertices and indices, its commands checked.</param>
     /// <param name="pipeline">The pipeline for the target's format.</param>
     /// <param name="gpu">The overlay's GPU objects: the texture table and the pass label.</param>
     /// <returns>The draws recorded; or a transient allocation's failure, unchanged, with nothing recorded.</returns>

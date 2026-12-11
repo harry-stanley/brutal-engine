@@ -92,6 +92,18 @@ public sealed class RecordFailureTests
         Assert.DoesNotContain(recorded.Commands, c => c.Kind is CommandKind.BeginRenderPass or CommandKind.DrawIndexed);
     }
 
+    [Fact]
+    public void UserCallback_Throws() => AssertThrowsBeforeRecording(cmd => cmd.UserCallback = 1, "user callback");
+
+    [Fact]
+    public void UnknownTexture_Throws() => AssertThrowsBeforeRecording(
+        cmd =>
+        {
+            cmd.TexRef._TexData = default;
+            cmd.TexRef._TexID = new ImTextureID(99);
+        },
+        "texture id 99");
+
     [Theory]
     [InlineData("before the frame")]
     [InlineData("creating the atlas")]
@@ -134,5 +146,36 @@ public sealed class RecordFailureTests
         Assert.Equal(ErrorKind.Unavailable, recorded.Result.Error.Kind);
         Assert.True(rig.Device.IsLost);
         Assert.DoesNotContain(recorded.Commands, c => c.Kind is CommandKind.BeginRenderPass or CommandKind.DrawIndexed);
+    }
+
+    // Breaks the second list's first command, after good ones; Record throws before allocating or recording anything,
+    // so the frame still submits.
+    private static void AssertThrowsBeforeRecording(Action<ImDrawCmdPtr> change, string message)
+    {
+        using var rig = new RecordRig();
+        OverlayTarget target = rig.Target();
+        rig.Layout(RecordRig.Windows(2));
+        _ = rig.Record(target).Stats;
+        rig.Layout(RecordRig.Windows(2));
+        rig.ChangeCommands((list, i, cmd) =>
+        {
+            if (list == 1 && i == 0)
+            {
+                change(cmd);
+            }
+        });
+
+        // Vertices past the ring: an allocation before the throw would count as overflow.
+        rig.Change(data => data.TotalVtxCount += RecordRig.RingBytes / 20);
+        long overflow = rig.Device.Statistics.UploadOverflowBytes;
+
+        RecordRig.Command[] commands = rig.Frame(list =>
+        {
+            InvalidOperationException e = Assert.Throws<InvalidOperationException>(() => rig.Overlay.Record(list, target));
+            Assert.Contains(message, e.Message, StringComparison.Ordinal);
+        });
+
+        Assert.DoesNotContain(commands, c => c.Kind is CommandKind.BeginRenderPass or CommandKind.SetVertexBuffer or CommandKind.DrawIndexed);
+        Assert.Equal(overflow, rig.Device.Statistics.UploadOverflowBytes);
     }
 }
