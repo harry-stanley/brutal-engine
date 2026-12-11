@@ -161,6 +161,36 @@ public sealed class RecordTests
         Assert.DoesNotContain(rig.Backend.LastFake.Calls, c => c.Operation == FakeBackendOperation.CreateGraphicsPipeline);
     }
 
+    [Theory]
+    [InlineData("hidden")]
+    [InlineData("minimised")]
+    public void InvalidTarget_WhenNothingIsDrawn_StillThrows(string state)
+    {
+        using var rig = new RecordRig();
+        rig.Layout(RecordRig.Windows(1));
+        if (state == "hidden")
+        {
+            rig.Overlay.SetVisible(false);
+        }
+        else
+        {
+            rig.Host.FakeWindow.ChangePixelSize(new WindowSize(0, 600));
+        }
+
+        rig.Layout();
+        var target = new OverlayTarget(default, 0, 600, TextureFormat.Rgba8Unorm);
+
+        // Both conditions hold: the target check comes before the early returns.
+        RecordRig.Command[] commands = rig.Frame(list =>
+        {
+            ArgumentOutOfRangeException e = Assert.Throws<ArgumentOutOfRangeException>(() => rig.Overlay.Record(list, target));
+            Assert.Equal("target", e.ParamName);
+            Assert.Contains("OverlayTarget.Width", e.Message, StringComparison.Ordinal);
+        });
+
+        Assert.DoesNotContain(commands, c => c.Kind == CommandKind.BeginRenderPass);
+    }
+
     [Fact]
     public void EmptyFrame_RecordsNoPass()
     {
