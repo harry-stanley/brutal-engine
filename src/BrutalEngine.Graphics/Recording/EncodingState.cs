@@ -21,7 +21,7 @@ namespace BrutalEngine.Graphics.Recording;
 /// <para>
 /// Not thread-safe: the device's owner thread only. Allocates no managed memory, except the exceptions and the growth of
 /// its lists past the most an earlier frame needed: attachments, vertex slots, bind group indices, nested debug groups,
-/// and a slot's labelled passes.
+/// and the labelled passes, whose lists grow in every slot at once.
 /// </para>
 /// </remarks>
 internal sealed class EncodingState
@@ -507,8 +507,32 @@ internal sealed class EncodingState
         }
 
         SlotPasses slot = _slots[_slot];
-        slot.Reserve();
+        if (slot.Count == slot.Capacity)
+        {
+            GrowSlots(slot.Capacity * 2);
+        }
+
         return slot.Count * 2;
+    }
+
+    // Grows every slot's list, not only the open frame's, to at least a capacity: a run that records the same passes each
+    // frame then allocates in the frame that needs the room, not again in the first frame of each other slot. Every
+    // array is made before any list takes one, so a failure leaves every list as it was.
+    private void GrowSlots(int capacity)
+    {
+        var grown = new (int[] Passes, DebugLabel[] Labels)[_slots.Length];
+        for (int i = 0; i < grown.Length; i++)
+        {
+            grown[i] = _slots[i].Capacity < capacity ? (new int[capacity], new DebugLabel[capacity]) : default;
+        }
+
+        for (int i = 0; i < grown.Length; i++)
+        {
+            if (grown[i].Passes is not null)
+            {
+                _slots[i].MoveTo(grown[i].Passes, grown[i].Labels);
+            }
+        }
     }
 
     private void OpenPass(PassKind kind, DebugLabel label, int query)
@@ -644,23 +668,20 @@ internal sealed class EncodingState
 
         public int Count { get; private set; }
 
+        public int Capacity => _labels.Length;
+
         public int[] Passes => _passes;
 
         public DebugLabel[] Labels => _labels;
 
         public void Begin(long frameNumber) => (Frame, Count) = (frameNumber, 0);
 
-        public void Reserve()
+        // Copies the list into larger arrays, which it keeps from then on; allocates nothing.
+        public void MoveTo(int[] passes, DebugLabel[] labels)
         {
-            if (Count == _labels.Length)
-            {
-                // Both arrays are made before either is replaced, so a failure leaves the list as it was.
-                int[] passes = new int[Count * 2];
-                var labels = new DebugLabel[Count * 2];
-                _passes.CopyTo(passes, 0);
-                _labels.CopyTo(labels, 0);
-                (_passes, _labels) = (passes, labels);
-            }
+            _passes.CopyTo(passes, 0);
+            _labels.CopyTo(labels, 0);
+            (_passes, _labels) = (passes, labels);
         }
 
         public void Add(int pass, DebugLabel label)
