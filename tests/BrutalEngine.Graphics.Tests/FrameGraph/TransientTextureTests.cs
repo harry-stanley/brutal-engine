@@ -278,6 +278,45 @@ public sealed partial class TransientTextureTests : IDisposable
         Assert.Throws<ObjectDisposedException>(() => commands.CreateTransientTexture(_light));
     }
 
+    // A transient texture is used through its default view, so a usage with none (copy-only) is refused after the
+    // description check and before the pool or the backend sees it, on a lost device too. The pool holds only textures the
+    // backend created, so no backend call means nothing pooled. A view-compatible usage without a target stays accepted.
+    [Theory]
+    [InlineData(TextureUsage.CopySource, false)]
+    [InlineData(TextureUsage.CopyDestination, false)]
+    [InlineData(TextureUsage.CopySource | TextureUsage.CopyDestination, false)]
+    [InlineData(TextureUsage.CopySource | TextureUsage.CopyDestination, true)]
+    public void Create_NoViewUsage_ThrowsBeforeThePool(TextureUsage usage, bool lost)
+    {
+        _ = _device.BeginFrame(out CommandList commands);
+        if (lost)
+        {
+            LoseInFrame();
+        }
+
+        int calls = _fixture.BackendDevice.Calls.Count;
+        int live = _device.Statistics.LiveObjects;
+
+        ArgumentException thrown = Assert.Throws<ArgumentException>(() => commands.CreateTransientTexture(_light with { Usage = usage }));
+
+        Assert.Equal("description", thrown.ParamName);
+        Assert.Equal(
+            $"CommandList.CreateTransientTexture: TextureDescription.Usage {usage} (debug name 'light') has no usage a view can be made for, and a transient texture is used through its default view: include Sampled, Storage, ColorTarget or DepthStencilTarget. (Parameter 'description')",
+            thrown.Message);
+        Assert.Equal(calls, _fixture.BackendDevice.Calls.Count);
+        Assert.Equal(live, _device.Statistics.LiveObjects);
+        // The description check still comes first.
+        Assert.Contains("TextureDescription.Width must be at least 1", Assert.ThrowsAny<ArgumentException>(() => commands.CreateTransientTexture(_light with { Width = 0, Usage = usage })).Message, StringComparison.Ordinal);
+        if (!lost)
+        {
+            TextureHandle sampled = commands.CreateTransientTexture(_light with { Usage = TextureUsage.Sampled }).Value;
+            Assert.False(_device.GetDefaultView(sampled).IsNull);
+            Assert.Equal([Op.CreateTexture, Op.CreateTextureView], _fixture.BackendDevice.Calls.Skip(calls).Select(call => call.Operation).Where(op => op is Op.CreateTexture or Op.CreateTextureView));
+        }
+
+        _ = _device.SubmitFrame(commands);
+    }
+
     private int Creates(FakeBackendDevice? backend = null) => (backend ?? _fixture.BackendDevice).Calls.Count(call => call.Operation == Op.CreateTexture);
 
     private ulong Id(TextureHandle texture) => _fixture.BackendDevice.Objects.GetId(texture);

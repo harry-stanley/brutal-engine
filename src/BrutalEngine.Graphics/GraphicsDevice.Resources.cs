@@ -17,6 +17,10 @@ public sealed partial class GraphicsDevice
     private const string CreateTextureViewApi = nameof(GraphicsDevice) + "." + nameof(CreateTextureView);
     private const string CreateSamplerApi = nameof(GraphicsDevice) + "." + nameof(CreateSampler);
 
+    // The usages a view can be made for; a texture with none of them (copy-only) has no views at all, which Vulkan
+    // requires (VUID-VkImageViewCreateInfo-image-04441).
+    private const TextureUsage ViewUsages = TextureUsage.Sampled | TextureUsage.Storage | TextureUsage.ColorTarget | TextureUsage.DepthStencilTarget;
+
     /// <summary>Creates a buffer.</summary>
     /// <param name="description">The buffer's size, usage, memory intent and debug name.</param>
     /// <returns>
@@ -70,10 +74,10 @@ public sealed partial class GraphicsDevice
         return new BufferHandle(handle);
     }
 
-    /// <summary>Creates a texture and its default view.</summary>
+    /// <summary>Creates a texture and, unless it is copy-only, its default view.</summary>
     /// <param name="description">The texture's format, size, layers, mip levels, sample count, usage and debug name.</param>
     /// <returns>
-    /// The texture's handle; the device owns the texture and its default view until <see cref="Destroy(TextureHandle)"/> or
+    /// The texture's handle; the device owns the texture and any default view until <see cref="Destroy(TextureHandle)"/> or
     /// <see cref="Dispose"/>. Fails with <see cref="ErrorKind.Unsupported"/> when <see cref="GetFormatSupport"/> lacks a use
     /// the usage needs, or <see cref="FormatSupport.Multisample"/> for a sample count above 1 (the message names the
     /// format and what is missing), or when a color format's sample count above 1 isn't in
@@ -105,8 +109,12 @@ public sealed partial class GraphicsDevice
     /// </para>
     /// <para>
     /// The default view covers every mip level and layer: a <see cref="TextureViewDimension.Texture2D"/> view for one layer,
-    /// <see cref="TextureViewDimension.Texture2DArray"/> for more; <see cref="GetDefaultView"/> returns it. A non-empty debug
-    /// name names both backend objects. Owner thread. Allocates.
+    /// <see cref="TextureViewDimension.Texture2DArray"/> for more; <see cref="GetDefaultView"/> returns it. Only a usage with
+    /// <see cref="TextureUsage.Sampled"/>, <see cref="TextureUsage.Storage"/>, <see cref="TextureUsage.ColorTarget"/> or
+    /// <see cref="TextureUsage.DepthStencilTarget"/> gets one. A copy-only texture (<see cref="TextureUsage.CopySource"/>
+    /// and/or <see cref="TextureUsage.CopyDestination"/> alone) is a single backend object: the backend is asked for no
+    /// view, and <see cref="GetDefaultView"/> and <see cref="CreateTextureView"/> refuse it. A non-empty debug name names
+    /// every backend object made. Owner thread. Allocates.
     /// </para>
     /// </remarks>
     public Result<TextureHandle> CreateTexture(in TextureDescription description)
@@ -154,6 +162,12 @@ public sealed partial class GraphicsDevice
         }
 
         Handle texture = Register(BackendObjectKind.Texture, textureId, description.DebugName, link: default);
+        if ((description.Usage & ViewUsages) == 0)
+        {
+            _handles.SetTexture(texture, description, defaultView: default);
+            return new TextureHandle(texture);
+        }
+
         var viewDescription = new TextureViewDescription
         {
             Texture = new TextureHandle(texture),
@@ -191,7 +205,7 @@ public sealed partial class GraphicsDevice
     }
 
     /// <summary>Returns the default view a texture was created with.</summary>
-    /// <param name="texture">A live texture of this device.</param>
+    /// <param name="texture">A live texture of this device with a view-compatible usage.</param>
     /// <returns>
     /// The view of every mip level and layer, live as long as the texture; the same handle on every call.
     /// </returns>
@@ -201,6 +215,12 @@ public sealed partial class GraphicsDevice
     /// here. A handle from another device is detected only when its index or generation doesn't match a live texture
     /// here; one that matches can't be told apart from it.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="texture"/> is copy-only: its usage has none of <see cref="TextureUsage.Sampled"/>,
+    /// <see cref="TextureUsage.Storage"/>, <see cref="TextureUsage.ColorTarget"/> and
+    /// <see cref="TextureUsage.DepthStencilTarget"/>, so it has no default view. The message names the texture, its debug
+    /// name and its usage. Thrown on a lost device too.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
@@ -208,6 +228,7 @@ public sealed partial class GraphicsDevice
     {
         ThrowIfUnusable(nameof(GraphicsDevice) + "." + nameof(GetDefaultView));
         _handles.ThrowIfNotLive(BackendObjectKind.Texture, texture.Value, nameof(texture));
+        ThrowIfViewless(texture.Value, nameof(GetDefaultView));
         return new TextureViewHandle(_handles.GetLink(BackendObjectKind.Texture, texture.Value));
     }
 
@@ -231,14 +252,15 @@ public sealed partial class GraphicsDevice
     /// <exception cref="OutOfMemoryException">The device's handle table couldn't grow; the new backend view is destroyed.</exception>
     /// <exception cref="InvalidOperationException">
     /// The texture is a swapchain image, whose only view is its own (<see cref="GetDefaultView"/>); nothing is created. Or
-    /// every texture view handle slot is live or retired (the kind's handle allocator is exhausted); the new backend view
-    /// is destroyed.
+    /// the texture is copy-only (as for <see cref="GetDefaultView"/>, on a lost device too), so no view can be made of it;
+    /// nothing is created. Or every texture view handle slot is live or retired (the kind's handle allocator is
+    /// exhausted); the new backend view is destroyed.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
-    /// The texture and the range are checked before the backend sees the description. A non-empty debug name names the
-    /// backend object. Owner thread. Allocates.
+    /// The texture is checked first (live, not a swapchain image, not copy-only), then the range, all before the backend
+    /// sees the description. A non-empty debug name names the backend object. Owner thread. Allocates.
     /// </remarks>
     public Result<TextureViewHandle> CreateTextureView(in TextureViewDescription description)
     {
@@ -246,6 +268,7 @@ public sealed partial class GraphicsDevice
         Handle texture = description.Texture.Value;
         _handles.ThrowIfNotLive(BackendObjectKind.Texture, texture, nameof(description));
         ThrowIfSwapchainImage(BackendObjectKind.Texture, texture, nameof(CreateTextureView));
+        ThrowIfViewless(texture, nameof(CreateTextureView));
         ResourceValidator.Validate(description, _handles.GetTexture(texture));
         if (TryRefuse(FaultSeam.Operation.CreateTextureView, CreateTextureViewApi, out EngineError refused))
         {
@@ -356,8 +379,8 @@ public sealed partial class GraphicsDevice
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
-    /// The default view and every view <see cref="CreateTextureView"/> made of the texture are destroyed first, then the
-    /// texture. The backend objects are destroyed once the frame that may still use them has completed: the open frame,
+    /// The default view and every view <see cref="CreateTextureView"/> made of the texture are destroyed first (a copy-only
+    /// texture has none), then the texture. The backend objects are destroyed once the frame that may still use them has completed: the open frame,
     /// else the last submitted one. Before the first frame begins, they are destroyed at once. Owner thread. Allocates no
     /// managed memory, except the exception and, while a frame is open or writes are pending, the growth of the frame planner's list of
     /// destroyed objects past the most a frame has had.
@@ -582,6 +605,16 @@ public sealed partial class GraphicsDevice
         {
             throw new InvalidOperationException(
                 $"{api}: {kind} '{_handles.GetDebugName(kind, handle)}' is a swapchain image, which its swapchain owns and destroys.");
+        }
+    }
+
+    private void ThrowIfViewless(Handle texture, string api)
+    {
+        TextureUsage usage = _handles.GetTexture(texture).Usage;
+        if ((usage & ViewUsages) == 0)
+        {
+            throw new InvalidOperationException(
+                $"{api}: {new TextureHandle(texture)} '{_handles.GetDebugName(BackendObjectKind.Texture, texture)}' has usage {usage}, so it has no views: a texture has views only with Sampled, Storage, ColorTarget or DepthStencilTarget usage.");
         }
     }
 

@@ -125,6 +125,149 @@ public sealed partial class GraphicsDeviceResourceTests
         Assert.Equal(calls, _fixture.BackendDevice.Calls.Count);
     }
 
+    // Usages with no view-compatible flag (Sampled, Storage, ColorTarget, DepthStencilTarget): copy-only textures.
+    public static TheoryData<TextureUsage> CopyOnlyUsages() =>
+        [TextureUsage.CopySource, TextureUsage.CopyDestination, TextureUsage.CopySource | TextureUsage.CopyDestination];
+
+    // Each view-compatible flag alone, and with the copy flags.
+    public static TheoryData<TextureUsage> ViewCompatibleUsages() =>
+    [
+        TextureUsage.Sampled, TextureUsage.Storage, TextureUsage.ColorTarget, TextureUsage.DepthStencilTarget,
+        TextureUsage.Storage | TextureUsage.CopySource | TextureUsage.CopyDestination, TextureUsage.DepthStencilTarget | TextureUsage.CopySource,
+    ];
+
+    [Theory]
+    [MemberData(nameof(CopyOnlyUsages))]
+    public void CreateTexture_CopyOnly_MakesNoView(TextureUsage usage)
+    {
+        var counting = new CountingBackend(_fixture.Backend);
+        GraphicsDevice device = _fixture.Create(counting);
+        FakeBackendDevice backend = _fixture.BackendDevice;
+
+        TextureHandle texture = device.CreateTexture(Texture() with { MipLevels = 2, ArrayLayers = 3, Usage = usage, DebugName = "Staging" }).Value;
+
+        // Only the texture reaches the backend, and only it is named.
+        FakeBackendCall create = Assert.Single(backend.Calls, call => call.Operation is FakeBackendOperation.CreateTexture or FakeBackendOperation.CreateTextureView);
+        Assert.Equal((FakeBackendOperation.CreateTexture, backend.Objects.GetId(texture)), (create.Operation, create.Id));
+        Assert.Empty(counting.LastDevice!.Views);
+        Assert.Equal([(BackendObjectKind.Texture, create.Id)], counting.LastDevice.Names.Select(name => (name.Kind, name.Id)));
+        Assert.Equal(1, backend.LiveObjectCount);
+        Assert.Equal(1, device.Statistics.LiveObjects);
+        device.Destroy(texture);
+    }
+
+    [Theory]
+    [MemberData(nameof(CopyOnlyUsages))]
+    public void GetDefaultView_CopyOnly_Throws(TextureUsage usage)
+    {
+        GraphicsDevice device = _fixture.Create();
+        TextureHandle texture = device.CreateTexture(Texture() with { Usage = usage, DebugName = "Staging" }).Value;
+        int calls = _fixture.BackendDevice.Calls.Count;
+
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => device.GetDefaultView(texture));
+
+        Assert.Equal(ViewlessMessage("GetDefaultView", texture, "Staging", usage), thrown.Message);
+        // Nothing changed: a second call fails the same way, and the texture stays live.
+        Assert.Equal(thrown.Message, Assert.Throws<InvalidOperationException>(() => device.GetDefaultView(texture)).Message);
+        Assert.Equal(calls, _fixture.BackendDevice.Calls.Count);
+        Assert.Equal(1, device.Statistics.LiveObjects);
+        device.Destroy(texture);
+    }
+
+    [Theory]
+    [MemberData(nameof(CopyOnlyUsages))]
+    public void CreateTextureView_CopyOnly_Throws(TextureUsage usage)
+    {
+        GraphicsDevice device = _fixture.Create();
+        TextureHandle texture = device.CreateTexture(Texture() with { MipLevels = 2, Usage = usage, DebugName = "Staging" }).Value;
+        int calls = _fixture.BackendDevice.Calls.Count;
+
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => device.CreateTextureView(new TextureViewDescription { Texture = texture, BaseMipLevel = 1 }));
+
+        Assert.Equal(ViewlessMessage("CreateTextureView", texture, "Staging", usage), thrown.Message);
+        // The refusal comes before the range check: a view outside the texture is refused the same way.
+        InvalidOperationException outside = Assert.Throws<InvalidOperationException>(() => device.CreateTextureView(new TextureViewDescription { Texture = texture, BaseMipLevel = 2 }));
+        Assert.Equal(thrown.Message, outside.Message);
+        Assert.Equal(calls, _fixture.BackendDevice.Calls.Count);
+        Assert.Equal(1, device.Statistics.LiveObjects);
+        device.Destroy(texture);
+    }
+
+    // On a lost device both refusals still throw, rather than CreateTextureView returning Unavailable; GetDefaultView of a
+    // texture with a view still answers.
+    [Fact]
+    public void CopyOnly_LostDevice_StillThrows()
+    {
+        GraphicsDevice device = _fixture.Create();
+        TextureHandle texture = device.CreateTexture(Texture() with { Usage = TextureUsage.CopySource, DebugName = "Staging" }).Value;
+        TextureHandle viewed = device.CreateTexture(Texture()).Value;
+        _fixture.Script.FailNext(FakeBackendOperation.CreateBuffer, new EngineError(ErrorKind.Unavailable, "lost", -4));
+        Assert.True(device.CreateBuffer(Buffer()).IsFailure);
+        Assert.True(device.IsLost);
+        int calls = _fixture.BackendDevice.Calls.Count;
+
+        InvalidOperationException view = Assert.Throws<InvalidOperationException>(() => device.CreateTextureView(new TextureViewDescription { Texture = texture }));
+        InvalidOperationException defaultView = Assert.Throws<InvalidOperationException>(() => device.GetDefaultView(texture));
+
+        Assert.Equal(ViewlessMessage("CreateTextureView", texture, "Staging", TextureUsage.CopySource), view.Message);
+        Assert.Equal(ViewlessMessage("GetDefaultView", texture, "Staging", TextureUsage.CopySource), defaultView.Message);
+        Assert.False(device.GetDefaultView(viewed).IsNull);
+        Assert.Equal(ErrorKind.Unavailable, device.CreateTextureView(new TextureViewDescription { Texture = viewed }).Error.Kind);
+        Assert.Equal(calls, _fixture.BackendDevice.Calls.Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(ViewCompatibleUsages))]
+    public void GetDefaultView_ViewCompatibleUsage_Unchanged(TextureUsage usage)
+    {
+        _fixture.Script.FormatSupport = _ => (FormatSupport)511;
+        var counting = new CountingBackend(_fixture.Backend);
+        GraphicsDevice device = _fixture.Create(counting);
+        FakeBackendDevice backend = _fixture.BackendDevice;
+        TextureFormat format = (usage & TextureUsage.DepthStencilTarget) != 0 ? TextureFormat.Depth32Float : TextureFormat.Rgba8Unorm;
+        TextureHandle texture = device.CreateTexture(Texture() with { Format = format, MipLevels = 2, ArrayLayers = 3, Usage = usage, DebugName = "Viewed" }).Value;
+
+        TextureViewHandle view = device.GetDefaultView(texture);
+
+        Assert.Equal(
+            [new TextureViewDescription { Texture = texture, Dimension = TextureViewDimension.Texture2DArray, MipLevelCount = 2, ArrayLayerCount = 3, DebugName = "Viewed" }],
+            counting.LastDevice!.Views);
+        Assert.Equal(backend.Objects.GetId(view), backend.Calls.Single(call => call.Operation == FakeBackendOperation.CreateTextureView).Id);
+        Assert.Equal(view, device.GetDefaultView(texture));
+        Assert.True(device.CreateTextureView(new TextureViewDescription { Texture = texture, BaseMipLevel = 1 }).IsSuccess);
+        Assert.Equal(3, device.Statistics.LiveObjects);
+        device.Destroy(texture);
+        Assert.Equal(0, backend.LiveObjectCount);
+    }
+
+    [Fact]
+    public void DestroyCopyOnly_LeakFree()
+    {
+        GraphicsDevice device = _fixture.Create();
+        FakeBackendDevice backend = _fixture.BackendDevice;
+        TextureHandle viewed = device.CreateTexture(Texture() with { DebugName = "Viewed" }).Value;
+        TextureHandle staging = device.CreateTexture(Texture() with { Usage = TextureUsage.CopySource | TextureUsage.CopyDestination, DebugName = "Staging" }).Value;
+        TextureHandle kept = device.CreateTexture(Texture() with { Usage = TextureUsage.CopyDestination, DebugName = "Kept" }).Value;
+        ulong id = backend.Objects.GetId(staging);
+        int before = backend.Calls.Count;
+
+        device.Destroy(staging);
+
+        // Only the texture goes: it has no view to take along.
+        FakeBackendCall destroyed = Assert.Single(backend.Calls.Skip(before));
+        Assert.Equal((FakeBackendOperation.Destroy, (BackendObjectKind?)BackendObjectKind.Texture, id), (destroyed.Operation, destroyed.Kind, destroyed.Id));
+        Assert.Throws<StaleHandleException>(() => device.GetDefaultView(staging));
+        Assert.Throws<StaleHandleException>(() => device.Destroy(staging));
+        // A live copy-only texture is one object in the leak report, with no view line.
+        GpuResourceLeakException leaks = Assert.Throws<GpuResourceLeakException>(device.ThrowIfLeaks);
+        Assert.Equal(["Texture 'Viewed'", "TextureView 'Viewed'", "Texture 'Kept'"], leaks.LeakedObjects);
+        device.Destroy(viewed);
+        device.Destroy(kept);
+        device.ThrowIfLeaks();
+        device.Dispose();
+        Assert.Equal(0, backend.LiveObjectCount);
+    }
+
     public static TheoryData<string> UnsupportedRules() =>
     [
         "Sampled", "Storage", "ColorTarget", "DepthStencilTarget", "CopySource", "CopyDestination", "Multisample",
@@ -424,6 +567,9 @@ public sealed partial class GraphicsDeviceResourceTests
 
     private static TextureDescription Texture() =>
         new() { Format = TextureFormat.Rgba8Unorm, Width = 16, Height = 16, Usage = TextureUsage.Sampled | TextureUsage.CopyDestination };
+
+    private static string ViewlessMessage(string api, TextureHandle texture, string debugName, TextureUsage usage) =>
+        $"{api}: {texture} '{debugName}' has usage {usage}, so it has no views: a texture has views only with Sampled, Storage, ColorTarget or DepthStencilTarget usage.";
 
     private static void CallTextureMember(GraphicsDevice device, string member, TextureHandle texture, TextureViewHandle view)
     {

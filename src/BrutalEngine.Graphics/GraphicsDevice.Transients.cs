@@ -63,6 +63,13 @@ public sealed partial class GraphicsDevice
         ThrowIfUnusable(CreateTransientTextureApi);
         ThrowIfNotOpenFrame(commands, CreateTransientTextureApi);
         ResourceValidator.Validate(description, Capabilities.Limits, Capabilities.Features);
+        if ((description.Usage & ViewUsages) == 0)
+        {
+            throw new ArgumentException(
+                $"{CreateTransientTextureApi}: TextureDescription.Usage {description.Usage} (debug name '{description.DebugName}') has no usage a view can be made for, and a transient texture is used through its default view: include Sampled, Storage, ColorTarget or DepthStencilTarget.",
+                nameof(description));
+        }
+
         if (IsLostCore)
         {
             return LostError(CreateTransientTextureApi);

@@ -376,6 +376,8 @@ The texture formats are the set every M1 consumer needs (sprites, render targets
 
 A texture's default view (`GetDefaultView`) covers every mip level and layer and lives exactly as long as its texture: `Destroy(TextureViewHandle)` on it throws `InvalidOperationException` and destroys nothing, and destroying the texture destroys it along with every view `CreateTextureView` made.
 
+Only a texture whose usage includes `Sampled`, `Storage`, `ColorTarget` or `DepthStencilTarget` has views. A copy-only texture (`CopySource` and/or `CopyDestination` alone), used for staging and readback, is one backend object with no default view, because Vulkan forbids a view of an image without a view-compatible usage (`VUID-VkImageViewCreateInfo-image-04441`). `GetDefaultView` and `CreateTextureView` on it throw `InvalidOperationException` naming the texture, its debug name and its usage, on a lost device too. `CreateTextureView` checks this after the swapchain-image check and before the range. Destroying a copy-only texture destroys only the texture. Adding a hidden `Sampled` usage instead isn't possible, because `Sampled` needs `FormatSupport.Sampled`, which not every format has.
+
 **Which failures are exceptions and which are results:**
 
 | Failure | Mechanism |
@@ -710,7 +712,7 @@ Attachments are color-target and depth read-write whatever their load op, over t
 - **Swapchain images.** An acquired image is `Undefined` at the frame's start. A `ClearSwapchainImage` (an acquired image nothing in the frame wrote) is recorded by the backend as a clearing render pass, so the planner puts it between `ColorTarget` transitions; the frame ends with one barrier record taking every acquired image to `Present`.
 - **Across frames.** A resource's state at the end of a submitted frame is its state at the next frame's start. A destroyed object's entry is dropped at once, or after the next plan while the open frame or the next frame's pending copies may still use it; staging blocks, the upload ring and transient allocations' buffers have no state beyond their frame; `Recover` drops every entry. A plan that throws changes no state.
 - **Limitation (M1).** One texture subresource can't be in two states at once (two layouts): a pass that samples it through one bind group and binds it as storage through another, or a `CopyTextureToTexture` within one subresource, is refused at `SubmitFrame` with `InvalidOperationException` naming the texture (its backend id when it has no debug name) and the pass or copy, before any effect, and the frame stays open. Refusing it when the command is encoded is a follow-up.
-- **Transient render targets.** `CommandList.CreateTransientTexture` returns a texture valid for this frame only (for lighting and post-processing targets, docs/03 3.8). The device keeps a pool keyed by description and reuses targets across frames. Creating one can fail like `CreateTexture` (`Unsupported`, `OutOfMemory`) the first time a description is seen; a warm pool can't fail. A transient texture's content is undefined at its first use in a frame, so that use must be `Clear` or `DontCare`; a `Load` throws `InvalidOperationException`.
+- **Transient render targets.** `CommandList.CreateTransientTexture` returns a texture valid for this frame only (for lighting and post-processing targets, docs/03 3.8). The device keeps a pool keyed by description and reuses targets across frames. Creating one can fail like `CreateTexture` (`Unsupported`, `OutOfMemory`) the first time a description is seen; a warm pool can't fail. A transient texture is used through its default view, so a copy-only description throws `ArgumentException` after the description check, before the pool or the backend sees it. A transient texture's content is undefined at its first use in a frame, so that use must be `Clear` or `DontCare`; a `Load` throws `InvalidOperationException`.
 - **Out of scope for M1:** reordering, pass culling, memory aliasing between transient targets, async compute and multiple queues (the transfer-queue path in docs/03 3.8 is the backend's concern, #55), split barriers, explicit resource declarations, and graph persistence across frames. All can be added behind the same recording API.
 - The planner is pure (command stream in, transitions out) and unit-tested without a GPU; its GPU behaviour is proven by the conformance suite's barrier cases under synchronization validation.
 
@@ -1063,7 +1065,7 @@ G3-G12 (#55's backend issues) implement the backend interface above piece by pie
 | `Swapchain` | Section 3: `SwapchainHandle`, created from an `IWindow` |
 | `Buffer` | Sections 5, 6: `BufferHandle` |
 | `Texture` | Sections 5, 6, 10: `TextureHandle`, including transient targets |
-| `TextureView` | Section 5: `TextureViewHandle`, plus a default view per texture |
+| `TextureView` | Section 5: `TextureViewHandle`, plus a default view per texture that isn't copy-only |
 | `Sampler` | Section 5: `SamplerHandle` |
 | `ShaderModule` | Section 7: `ShaderModuleHandle`, from embedded SPIR-V |
 | `PipelineLayout` | Section 7: `PipelineLayoutHandle`, declared in C# in M1 |

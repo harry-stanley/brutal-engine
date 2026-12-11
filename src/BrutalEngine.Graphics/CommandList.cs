@@ -90,7 +90,13 @@ public readonly struct CommandList
     /// texture view handle slot is live or retired (that kind's handle allocator is exhausted); a texture the pool
     /// already took stays pooled.
     /// </exception>
-    /// <exception cref="ArgumentException">The description breaks a structural rule (docs/design/graphics.md section 5).</exception>
+    /// <exception cref="ArgumentException">
+    /// The description breaks a structural rule (docs/design/graphics.md section 5). Or its usage has none of
+    /// <see cref="TextureUsage.Sampled"/>, <see cref="TextureUsage.Storage"/>, <see cref="TextureUsage.ColorTarget"/> and
+    /// <see cref="TextureUsage.DepthStencilTarget"/>: a transient texture is used through its default view, which a
+    /// copy-only texture doesn't have. That check follows the structural ones and comes before the pool or the backend sees
+    /// the description, on a lost device too.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// A value in the description is outside its range or enum, or a side or the layers exceed the device's limits.
     /// </exception>
