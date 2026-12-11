@@ -190,6 +190,27 @@ public sealed unsafe class TextureRequestTests
     }
 
     [Fact]
+    public void WantDestroy_TwoFreed_ReissuesNewestFreedFirst()
+    {
+        using var rig = new TextureRig();
+        Assert.True(rig.Frame().IsSuccess);
+        Assert.True(rig.Frame(TextureRig.Text(60f)).IsSuccess);
+
+        // Both textures are destroyed in one step, so ids 1 then 2 go onto the free list; then ImGui asks for both again.
+        rig.Change(0, t => t.Status = ImTextureStatus.WantDestroy);
+        rig.Change(1, t => t.Status = ImTextureStatus.WantDestroy);
+        Assert.True(rig.Overlay.UpdateTextures().IsSuccess);
+        rig.Change(0, t => t.Status = ImTextureStatus.WantCreate);
+        rig.Change(1, t => t.Status = ImTextureStatus.WantCreate);
+        Result result = rig.Overlay.UpdateTextures();
+
+        // The list is followed: the last freed id comes back first, then the one it links to, and the table doesn't grow.
+        Assert.True(result.IsSuccess, result.ToString());
+        Assert.Equal([(ImTextureStatus.OK, 2), (ImTextureStatus.OK, 1)], rig.Textures().Select(t => (t.Status, (int)t.TexId)));
+        Assert.Throws<InvalidOperationException>(() => rig.Table.Lookup(3));
+    }
+
+    [Fact]
     public void WantDestroy_NeverCreated_LeavesIt()
     {
         using var rig = new TextureRig();
