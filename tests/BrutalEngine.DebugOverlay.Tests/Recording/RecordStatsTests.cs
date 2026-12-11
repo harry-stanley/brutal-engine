@@ -77,10 +77,10 @@ public sealed class RecordStatsTests
         Assert.False(default(OverlayRecordStats).CreatedResources);
     }
 
-    // The stats of a laid-out frame with the given texture and pipeline counts: no geometry or draws are recorded yet.
+    // The stats of a laid-out frame with the given texture and pipeline counts: its geometry is copied, no draws recorded yet.
     private static OverlayRecordStats Expected(RecordRig.Snapshot drawn, int skipped, int created, int updated, int destroyed, int pipelines)
     {
-        _ = (drawn, skipped);
-        return new(0, 0, 0, created, updated, destroyed, pipelines);
+        _ = skipped;
+        return new(0, drawn.TotalVtxCount, drawn.TotalIdxCount, created, updated, destroyed, pipelines);
     }
 }

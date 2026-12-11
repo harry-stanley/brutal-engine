@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Brutal.ImGuiApi;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics;
@@ -11,6 +12,50 @@ namespace BrutalEngine.DebugOverlay.Tests.Recording;
 /// <summary><c>Record</c>'s failures (docs/design/debug-overlay.md section 4, "Draw data" and "Pipelines and the shader").</summary>
 public sealed class RecordFailureTests
 {
+    [Theory]
+    [InlineData("vertices")]
+    [InlineData("indices")]
+    public void TransientFailure_ReturnsErrorWithoutDraws(string failing)
+    {
+        using var rig = new RecordRig();
+        OverlayTarget target = rig.Target();
+
+        // Two warm frames give both frame slots their ring and make the atlas and the pipeline.
+        for (int i = 0; i < 2; i++)
+        {
+            rig.Layout(RecordRig.Windows(1));
+            _ = rig.Record(target).Stats;
+        }
+
+        // The failing allocation overflows the ring, and its dedicated block can't be created; the vertices come first,
+        // so when the indices fail the vertex allocation has succeeded.
+        rig.Layout(RecordRig.Windows(1));
+        rig.Change(data =>
+        {
+            if (failing == "vertices")
+            {
+                data.TotalVtxCount += RecordRig.RingBytes / 20;
+            }
+            else
+            {
+                data.TotalIdxCount += RecordRig.RingBytes / 2;
+            }
+        });
+        var injected = new EngineError(ErrorKind.OutOfMemory, "scripted block failure", -2);
+        rig.Script.FailNext(FakeBackendOperation.CreateBuffer, injected);
+        int buffers = rig.Backend.LastFake.Calls.Count(c => c.Operation == FakeBackendOperation.CreateBuffer);
+
+        RecordRig.Recorded failed = rig.Record(target);
+
+        Assert.Equal(injected, failed.Result.Error);
+        Assert.Equal(buffers + 1, rig.Backend.LastFake.Calls.Count(c => c.Operation == FakeBackendOperation.CreateBuffer));
+        Assert.DoesNotContain(failed.Commands, c => c.Kind is CommandKind.BeginRenderPass or CommandKind.SetVertexBuffer or CommandKind.DrawIndexed);
+
+        // The next frame records its pass again.
+        rig.Layout(RecordRig.Windows(1));
+        Assert.Equal(1, rig.Record(target).Count(CommandKind.BeginRenderPass));
+    }
+
     [Fact]
     public void TextureFailure_ReturnsErrorWithoutDraws()
     {
@@ -48,16 +93,40 @@ public sealed class RecordFailureTests
     }
 
     [Theory]
+    [InlineData("before the frame")]
     [InlineData("creating the atlas")]
+    [InlineData("allocating the vertices")]
     public void LostFrame_CompletesWithoutThrowing(string when)
     {
         using var rig = new RecordRig();
         OverlayTarget target = rig.Target();
         var loss = new EngineError(ErrorKind.Unavailable, "scripted loss", -4);
-        _ = when;
-        rig.Script.FailNext(FakeBackendOperation.CreateTexture, loss);
+        if (when == "before the frame")
+        {
+            rig.Layout(RecordRig.Windows(1));
+            _ = rig.Record(target).Stats;
+            rig.LoseDevice();
+        }
+        else if (when == "creating the atlas")
+        {
+            rig.Script.FailNext(FakeBackendOperation.CreateTexture, loss);
+        }
+        else
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                rig.Layout(RecordRig.Windows(1));
+                _ = rig.Record(target).Stats;
+            }
+
+            rig.Script.FailNext(FakeBackendOperation.CreateBuffer, loss);
+        }
 
         rig.Layout(RecordRig.Windows(1));
+        if (when == "allocating the vertices")
+        {
+            rig.Change(data => data.TotalVtxCount += RecordRig.RingBytes / 20);
+        }
 
         // The frame records and submits without throwing; the device reports the loss.
         RecordRig.Recorded recorded = rig.Record(target);

@@ -136,6 +136,70 @@ public sealed class RecordTests
         Assert.DoesNotContain(rig.Backend.LastFake.Calls, c => c.Operation == FakeBackendOperation.CreateGraphicsPipeline);
     }
 
+    [Fact]
+    public void EmptyFrame_RecordsNoPass()
+    {
+        using var rig = new RecordRig();
+        OverlayTarget target = rig.Target();
+        rig.Layout();
+        Assert.Equal(0, rig.Read()!.TotalVtxCount);
+
+        RecordRig.Recorded recorded = rig.Record(target);
+
+        // The pipeline and the atlas are still made, but nothing is drawn (an allocation of 0 bytes would throw).
+        Assert.Equal(new OverlayRecordStats(0, 0, 0, 1, 0, 0, 1), recorded.Stats);
+        Assert.DoesNotContain(recorded.Commands, c => c.Kind is CommandKind.BeginRenderPass or CommandKind.SetVertexBuffer or CommandKind.DrawIndexed);
+    }
+
+    [Theory]
+    [InlineData("no vertices")]
+    [InlineData("no indices")]
+    public void EmptyGeometry_RecordsNoPass(string which)
+    {
+        using var rig = new RecordRig();
+        OverlayTarget target = rig.Target();
+        rig.Layout(RecordRig.Windows(1));
+        rig.Change(data =>
+        {
+            if (which == "no vertices")
+            {
+                data.TotalVtxCount = 0;
+            }
+            else
+            {
+                data.TotalIdxCount = 0;
+            }
+        });
+
+        RecordRig.Recorded recorded = rig.Record(target);
+
+        Assert.Equal(new OverlayRecordStats(0, 0, 0, 1, 0, 0, 1), recorded.Stats);
+        Assert.DoesNotContain(recorded.Commands, c => c.Kind is CommandKind.BeginRenderPass or CommandKind.SetVertexBuffer or CommandKind.DrawIndexed);
+    }
+
+    [Fact]
+    public void Pass_LoadsAndStoresTargetWithLabel()
+    {
+        using var rig = new RecordRig();
+        OverlayTarget target = rig.Target(TextureFormat.Rgba8Unorm, 1024, 512);
+        rig.Layout(RecordRig.Windows(2));
+
+        RecordRig.Recorded recorded = rig.Record(target);
+
+        // One pass with one colour attachment, the target's view loaded and stored, named "DebugOverlay".
+        BeginRenderPassCommand pass = Assert.Single(recorded.Of<BeginRenderPassCommand>(CommandKind.BeginRenderPass));
+        Assert.Equal((1, false), (pass.ColorCount, pass.HasDepth));
+        Assert.Equal(rig.Device.CreateDebugLabel("DebugOverlay"), pass.Label);
+        AttachmentCommand attachment = Assert.Single(recorded.Commands.Single(c => c.Kind == CommandKind.BeginRenderPass).Attachments);
+        Assert.Equal((rig.Backend.LastFake.Objects.GetId(target.View), LoadOp.Load, StoreOp.Store), (attachment.View, attachment.Load, attachment.Store));
+        Assert.Equal(1, recorded.Count(CommandKind.EndRenderPass));
+
+        // The whole target is the viewport, and one pipeline draws (the pass refuses one of another format).
+        Assert.Equal(new Viewport(0, 0, 1024, 512), Assert.Single(recorded.Of<Viewport>(CommandKind.SetViewport)));
+        Assert.Single(recorded.Of<SetPipelineCommand>(CommandKind.SetPipeline));
+        Assert.True(recorded.Stats.Vertices > 0);
+    }
+
     // Default stats, no pipeline or texture made (the target is the only texture), and no pass or draw recorded.
     private static void AssertNothing(RecordRig rig, RecordRig.Recorded recorded)
     {
