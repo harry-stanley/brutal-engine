@@ -223,6 +223,41 @@ public sealed class PngTests
         AssertInvalid(Build(Header(1, 1), Chunk("IDAT", [0x78, 0xDA, 0xFF, 0xFF, 0xFF]), Chunk("IEND", [])), "image data");
     }
 
+    // ZLibStream treats a stream whose Adler-32 trailer is cut off as a normal end, so the reader checks the trailer
+    // itself; the chunk CRCs are recomputed, so only that check can see it.
+    [Theory]
+    [InlineData(4)]
+    [InlineData(1)]
+    public void Decode_AdlerTrailerCut_Throws(int cut)
+    {
+        byte[] zlib = Deflate(Filtered(3, 2, Pattern(3, 2), 0));
+
+        AssertInvalid(Build(Header(3, 2), Chunk("IDAT", zlib.AsSpan(0, zlib.Length - cut)), Chunk("IEND", [])), "Adler-32");
+    }
+
+    [Fact]
+    public void Decode_AdlerTrailerWrong_Throws()
+    {
+        byte[] zlib = Deflate(Filtered(3, 2, Pattern(3, 2), 0));
+        zlib[^1] ^= 1;
+
+        AssertInvalid(Build(Header(3, 2), Chunk("IDAT", zlib), Chunk("IEND", [])), "image data");
+    }
+
+    // The writer's side: the IDAT data ends with the Adler-32 of the filtered rows, computed here independently.
+    [Fact]
+    public void Encode_ImageDataEndsWithAdler32()
+    {
+        byte[] pixels = Pattern(5, 3);
+        byte[] png = Png.Encode(new Size(5, 3), pixels);
+        int idat = 33;
+        int length = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(idat));
+
+        uint trailer = BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(idat + 8 + length - 4));
+
+        Assert.Equal(ReferenceAdler32(Filtered(5, 3, pixels, 0)), trailer);
+    }
+
     [Fact]
     public void Decode_NoImageData_Throws()
     {
@@ -364,6 +399,20 @@ public sealed class PngTests
         }
 
         return output.ToArray();
+    }
+
+    // Adler-32 (RFC 1950 section 8.2), written independently of the code under test.
+    private static uint ReferenceAdler32(ReadOnlySpan<byte> bytes)
+    {
+        ulong a = 1;
+        ulong b = 0;
+        foreach (byte value in bytes)
+        {
+            a = (a + value) % 65521;
+            b = (b + a) % 65521;
+        }
+
+        return (uint)((b << 16) | a);
     }
 
     // A table-driven CRC-32 (ISO 3309, reflected 0xEDB88320), written independently of the code under test.

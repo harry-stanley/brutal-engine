@@ -22,7 +22,8 @@ namespace BrutalEngine.TestUtilities;
 /// </para>
 /// <para>
 /// Pixels are rows top to bottom, each pixel R, G, B, A, with no row padding: <c>Width * Height * 4</c> bytes. Every
-/// chunk's CRC-32 is written and checked. Both dimensions are at most <see cref="MaxDimension"/>, which also bounds what a
+/// chunk's CRC-32 is written and checked, and so is the zlib stream's Adler-32 trailer, which <see cref="ZLibStream"/>
+/// doesn't check when the trailer is cut off. Both dimensions are at most <see cref="MaxDimension"/>, which also bounds what a
 /// corrupt header can make <see cref="Decode"/> allocate. Stateless and safe to call from any thread; each call
 /// allocates its result and its working buffers.
 /// </para>
@@ -84,7 +85,7 @@ public static class Png
     /// <param name="size">The image's size in pixels.</param>
     /// <returns>The pixels, in a new array: <c>Width * Height * 4</c> bytes, rows top to bottom, R, G, B, A per pixel.</returns>
     /// <exception cref="InvalidDataException">
-    /// The file is malformed (signature, chunk order, a CRC, the image data's length or zlib stream) or outside the
+    /// The file is malformed (signature, chunk order, a CRC, the image data's length, zlib stream or Adler-32 trailer) or outside the
     /// subset (another color type, bit depth, interlacing, row filter or critical chunk); the message says which.
     /// </exception>
     public static byte[] Decode(ReadOnlySpan<byte> png, out Size size)
@@ -203,6 +204,14 @@ public static class Png
             throw new InvalidDataException($"The PNG image data is not a valid zlib stream: {exception.Message}", exception);
         }
 
+        // ZLibStream ends a stream whose Adler-32 trailer is cut off, whole or in part, as if it were complete, so the
+        // trailer is checked here: the IDAT data's last 4 bytes must be the Adler-32 of the inflated rows.
+        ReadOnlySpan<byte> compressed = data.GetBuffer().AsSpan(0, (int)data.Length);
+        if (compressed.Length < 6 || BinaryPrimitives.ReadUInt32BigEndian(compressed[^4..]) != Adler32(raw))
+        {
+            throw new InvalidDataException("The PNG image data's zlib stream lacks its Adler-32 trailer, or the trailer is wrong.");
+        }
+
         byte[] pixels = new byte[stride * size.Height];
         for (int y = 0; y < size.Height; y++)
         {
@@ -236,6 +245,29 @@ public static class Png
         file.Write(data);
         BinaryPrimitives.WriteUInt32BigEndian(word, Crc32(file.GetBuffer().AsSpan((int)start, type.Length + data.Length)));
         file.Write(word);
+    }
+
+    // Adler-32 as zlib defines it (RFC 1950 section 8.2): sums modulo 65521, reduced every 5552 bytes, the most that can't
+    // overflow 32 bits.
+    private static uint Adler32(ReadOnlySpan<byte> bytes)
+    {
+        uint a = 1;
+        uint b = 0;
+        while (!bytes.IsEmpty)
+        {
+            int count = Math.Min(bytes.Length, 5552);
+            foreach (byte value in bytes[..count])
+            {
+                a += value;
+                b += a;
+            }
+
+            a %= 65521;
+            b %= 65521;
+            bytes = bytes[count..];
+        }
+
+        return (b << 16) | a;
     }
 
     // CRC-32 as PNG defines it (ISO 3309, reflected polynomial 0xEDB88320), bit by bit: test images are small, and no
