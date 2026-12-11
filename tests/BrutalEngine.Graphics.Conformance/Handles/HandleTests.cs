@@ -140,6 +140,79 @@ public sealed class HandleTests
         }
     });
 
+    // Destroying the bind group layout, the pipeline layout or both leaves the pipeline and bind group made from them
+    // usable, with no validation message; each destroyed layout's backend object goes with the frame that destroyed its
+    // last dependent (section 1).
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void DestroyedLayouts_KeepPipelinesAndBindGroups(bool destroyGroupLayout, bool destroyLayout) => ConformanceFixture.Run(fixture =>
+    {
+        (GraphicsDevice device, CountingBackendDevice backend) = CountingBackend.Open(fixture);
+        using (device)
+        {
+            using var kit = new HandleKit(device);
+            var groupLayout = (BindGroupLayoutHandle)kit.Create(BackendObjectKind.BindGroupLayout, "kept group layout");
+            PipelineLayoutHandle layout = device.CreatePipelineLayout(new PipelineLayoutDescription { BindGroupLayouts = new[] { groupLayout }, DebugName = "kept layout" }).Value;
+            ComputePipelineHandle pipeline = device.CreateComputePipeline(new ComputePipelineDescription { Layout = layout, Compute = new(kit.Module, "cs"), DebugName = "dependent pipeline" }).Value;
+            BindGroupEntry[] entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(kit.Buffer)), BindGroupEntry.FromTexture(1, device.GetDefaultView(kit.Texture)), BindGroupEntry.FromSampler(2, kit.Sampler)];
+            BindGroupHandle group = device.CreateBindGroup(new BindGroupDescription { Layout = groupLayout, Entries = entries, DebugName = "dependent group" }).Value;
+            (BackendObjectKind Kind, ulong Id)[] layouts = [(BackendObjectKind.BindGroupLayout, backend.Objects.GetId(groupLayout)), (BackendObjectKind.PipelineLayout, backend.Objects.GetId(layout))];
+            Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
+            Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
+
+            if (destroyGroupLayout)
+            {
+                kit.Destroy(groupLayout);
+            }
+
+            if (destroyLayout)
+            {
+                device.Destroy(layout);
+            }
+
+            // More frames than are in flight bind both, past the frame the layouts' destruction would have waited for.
+            for (int frame = 0; frame < 3; frame++)
+            {
+                Assert.Equal(FrameStatus.Ready, device.BeginFrame(out commands));
+                ComputePassEncoder pass = commands.BeginComputePass();
+                pass.SetPipeline(pipeline);
+                pass.SetBindGroup(0, group);
+                pass.Dispatch(1);
+                pass.End();
+                Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
+            }
+
+            Assert.True(device.WaitIdle().IsSuccess);
+            Assert.All(layouts, id => Assert.True(backend.IsLive(id.Kind, id.Id), $"{id.Kind} {id.Id} was destroyed while its dependents live."));
+
+            // The pipeline and group go in a frame; once it completed, a destroyed pipeline layout has gone with its pipeline,
+            // and a destroyed group layout with its group only if its pipeline layout went too (else that still uses it).
+            Assert.Equal(FrameStatus.Ready, device.BeginFrame(out commands));
+            device.Destroy(pipeline);
+            device.Destroy(group);
+            Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
+            Assert.All(layouts, id => Assert.True(backend.IsLive(id.Kind, id.Id), $"{id.Kind} {id.Id} was destroyed before its dependents' frame completed."));
+            Assert.True(device.WaitIdle().IsSuccess);
+            Assert.Equal(!(destroyGroupLayout && destroyLayout), backend.IsLive(layouts[0].Kind, layouts[0].Id));
+            Assert.Equal(!destroyLayout, backend.IsLive(layouts[1].Kind, layouts[1].Id));
+
+            if (!destroyLayout)
+            {
+                device.Destroy(layout);
+            }
+
+            if (!destroyGroupLayout)
+            {
+                kit.Destroy(groupLayout);
+            }
+
+            Assert.True(device.WaitIdle().IsSuccess);
+            Assert.All(layouts, id => Assert.False(backend.IsLive(id.Kind, id.Id), $"{id.Kind} {id.Id} is still alive."));
+        }
+    });
+
     // Destroys one object of every kind, used in frame 0 where it can be, in frame 0 or right after it; each must stay
     // alive on the backend until frame FramesInFlight begins, which waits for frame 0 (docs/design/graphics.md section 1).
     private static void DestroyEveryKind(ConformanceFixture fixture, int framesInFlight, bool inFrame)
