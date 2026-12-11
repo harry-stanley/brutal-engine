@@ -438,6 +438,23 @@ public sealed class HeadlessHostTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AssertionExceptionInCallback_FailsWithItsMessage(bool markerOnly)
+    {
+        // The assertion failure's own type carries xUnit's marker: a plain XunitException, or a type that implements
+        // Xunit.Sdk.IAssertionException directly, with no XunitException base.
+        using HeadlessHost host = new(new HeadlessHostOptions());
+        Exception crash = markerOnly ? new MarkerOnlyAssertionException() : new XunitException("A plain assertion failure.");
+        PlatformProbeGame game = new() { OnInitialize = () => throw crash };
+
+        Exception thrown = Assert.ThrowsAny<Exception>(() => host.Run(game, 1));
+
+        Assert.Same(crash, thrown);
+        Assert.Equal(markerOnly ? "A marker-only assertion failure." : "A plain assertion failure.", thrown.Message);
+    }
+
+    [Theory]
     [InlineData("plain")]
     [InlineData("wrapped assertion")]
     [InlineData("lookalike marker")]
@@ -560,6 +577,9 @@ public sealed class HeadlessHostTests
     private interface IAssertionException;
 
     private sealed class LookalikeAssertionException() : Exception("Not an xUnit assertion."), IAssertionException;
+
+    /// <summary>Implements xUnit's real marker directly, with no XunitException base: an assertion failure.</summary>
+    private sealed class MarkerOnlyAssertionException() : Exception("A marker-only assertion failure."), Xunit.Sdk.IAssertionException;
 
     /// <summary>A game that asks to exit as soon as it is initialised.</summary>
     private sealed class ExitingGame : Game
