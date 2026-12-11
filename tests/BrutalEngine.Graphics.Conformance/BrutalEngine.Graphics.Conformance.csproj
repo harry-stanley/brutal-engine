@@ -21,5 +21,16 @@
   <!-- The backends the suite runs against; ConformanceBackend creates them. -->
   <ItemGroup>
     <ProjectReference Include="../../src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
+    <!-- The golden-image diff and the PNG codec the Passes tests compare rendered frames with. -->
+    <ProjectReference Include="../TestUtilities/TestUtilities.csproj" />
+  </ItemGroup>
+
+  <!--
+    The suite's shaders, cooked from Shaders/shaders.cook.json and committed (docs/design/cook.md, "Manifests"), embedded
+    as "Shaders/<file name>"; and the golden-image references, produced on lavapipe, embedded as "Golden/<file name>".
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders/*.spv" LogicalName="Shaders/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Golden/*.png" LogicalName="Golden/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
