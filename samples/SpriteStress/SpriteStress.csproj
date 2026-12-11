@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    SpriteStress: a benchmark scene on the engine's Runtime host (README.md). It spawns many moving sprites as entities
+    and moves them with a generated system. Runs with the JIT and as NativeAOT. Trim/AOT warnings are errors
+    (TreatWarningsAsErrors), and TrimmerSingleWarn=false reports them per call site instead of one summary warning per
+    assembly. BRUTAL's licence files: samples/Directory.Build.targets.
+  -->
+  <PropertyGroup>
+    <AssemblyName>SpriteStress</AssemblyName>
+    <RootNamespace>SpriteStress</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!-- Listed so the lock file covers the NativeAOT compiler packages for every supported RID. -->
+    <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <!-- The engine only: no BRUTAL package is referenced directly (the engine's backends bring them). -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/BrutalEngine.Runtime/BrutalEngine.Runtime.csproj" />
+  </ItemGroup>
+
+  <!--
+    The components' and the system's implementations are generated. Referenced as a consumer of the World package gets
+    the generator (build-time only, so no lock-file entry); a project reference to World alone doesn't bring it.
+    dotnet format evaluates this project in the Debug configuration and loads the generator from its built assembly
+    without building it, so the reference pins the Release build: the one the solution build and CI's format job make.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/BrutalEngine.Generators/BrutalEngine.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"
+                      SetConfiguration="Configuration=Release" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SpriteStress.Tests" />
+  </ItemGroup>
+</Project>

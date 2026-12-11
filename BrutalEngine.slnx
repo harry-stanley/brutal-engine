@@ -13,6 +13,7 @@
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/HelloWindow/HelloWindow.csproj" />
+    <Project Path="samples/SpriteStress/SpriteStress.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/BrutalEngine.Analyzers.Tests/BrutalEngine.Analyzers.Tests.csproj" />
@@ -29,6 +30,7 @@
     <Project Path="tests/BrutalEngine.Runtime.Tests/BrutalEngine.Runtime.Tests.csproj" />
     <Project Path="tests/BrutalEngine.World.Tests/BrutalEngine.World.Tests.csproj" />
     <Project Path="tests/HelloWindow.Tests/HelloWindow.Tests.csproj" />
+    <Project Path="tests/SpriteStress.Tests/SpriteStress.Tests.csproj" />
     <Project Path="tests/TestUtilities/TestUtilities.csproj" />
     <Project Path="tests/TestUtilities.Tests/TestUtilities.Tests.csproj" />
   </Folder>
