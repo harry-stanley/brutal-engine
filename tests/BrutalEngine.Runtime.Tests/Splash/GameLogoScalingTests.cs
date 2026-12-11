@@ -1,0 +1,30 @@
+using BrutalEngine.Runtime.Splash;
+using Xunit;
+
+namespace BrutalEngine.Runtime.Tests.Splash;
+
+/// <summary>The game logos' area cap (docs/design/runtime.md section 5): never more pixels than the BRUTAL logo's.</summary>
+public sealed class GameLogoScalingTests
+{
+    // The BRUTAL logo's size and the splash margin.
+    private static readonly PixelSize _brutal = new(712, 168);
+
+    // Expected rectangles worked by hand. In 1280x720 the BRUTAL logo fits unscaled: 712 x 168 = 119,616 pixels.
+    [Theory]
+    [InlineData(40, 20, 1280, 720, 620, 350, 40, 20)] // small: Fit's rectangle unchanged
+    [InlineData(356, 336, 1280, 720, 462, 192, 356, 336)] // exactly 119,616 pixels: the cap is inclusive
+    [InlineData(2000, 100, 1280, 720, 32, 330, 1216, 60)] // Fit scales it to 1216 x 60 = 72,960: under the cap
+    [InlineData(1000, 1000, 1280, 720, 467, 187, 345, 345)] // Fit gives 656 x 656; 345^2 = 119,025 <= 119,616 < 346^2
+    [InlineData(400, 100, 200, 100, 34, 34, 131, 32)] // BRUTAL fits to 136 x 32 = 4,352; Fit's 136 x 34 cut to 131 x 32
+    [InlineData(1000, 2, 1064, 66, 524, 32, 16, 1)] // BRUTAL fits to 8 x 2 = 16; a side held at 1 pixel cuts the other to 16
+    [InlineData(50, 50, 1, 1, 0, 0, 1, 1)] // a 1x1 target
+    public void AreaCap(int logoWidth, int logoHeight, int targetWidth, int targetHeight, int x, int y, int width, int height)
+    {
+        PixelSize target = new(targetWidth, targetHeight);
+        PixelRect rect = GameLogoScaling.Fit(new PixelSize(logoWidth, logoHeight), _brutal, target, SplashRenderer.Margin);
+
+        Assert.Equal(new PixelRect(x, y, width, height), rect);
+        PixelRect brutal = SplashLayout.Fit(_brutal, target, SplashRenderer.Margin);
+        Assert.True((long)rect.Width * rect.Height <= (long)brutal.Width * brutal.Height);
+    }
+}
