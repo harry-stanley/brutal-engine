@@ -181,7 +181,10 @@ public static class GameHost
     /// Creates the default graphics backend when <see cref="HostBackends.Graphics"/> is <see langword="null"/>, returning it
     /// with its loader path.
     /// </param>
-    /// <param name="standardError">Where a usage error and the usage text go; <see langword="null"/> for <see cref="Console.Error"/>.</param>
+    /// <param name="standardError">
+    /// Where a usage error, the usage text and the crash path's failed stages go; <see langword="null"/> for
+    /// <see cref="Console.Error"/>.
+    /// </param>
     /// <returns>How the run ended.</returns>
     internal static HostRunResult Execute(
         IGame game,
@@ -214,7 +217,10 @@ public static class GameHost
         Func<PlatformOptions, Result<IPlatform>>? createPlatform = options.Backends.CreatePlatform;
         if (createPlatform is not null)
         {
-            return new HostRun(game, options, (platformOptions, _) => createPlatform(platformOptions), createVulkanBackend, logLevel: commandLine.LogLevel).Run();
+            return new HostRun(game, options, (platformOptions, _) => createPlatform(platformOptions), createVulkanBackend, logLevel: commandLine.LogLevel)
+            {
+                StandardError = standardError ?? Console.Error,
+            }.Run();
         }
 
         // Claimed only from 0 to 1, so a rejected run never changes the count and can't turn away a later run.
@@ -231,7 +237,10 @@ public static class GameHost
                 options,
                 (platformOptions, loaderPath) => createSdlPlatform(platformOptions, new SdlPlatformOptions { VulkanLibraryPath = loaderPath }),
                 createVulkanBackend,
-                logLevel: commandLine.LogLevel).Run();
+                logLevel: commandLine.LogLevel)
+            {
+                StandardError = standardError ?? Console.Error,
+            }.Run();
         }
         finally
         {

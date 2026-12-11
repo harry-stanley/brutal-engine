@@ -129,25 +129,11 @@ public sealed class DeviceLossTests
         Assert.Contains("Last 2 frame deltas", text, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(false)] // a file where the crashes folder would go: the folder can't be created
-    [InlineData(true)] // the UserData step degraded: there is no user data directory
-    public void RecoverFails_ReportUnwritable_StillExit4(bool noUserData)
+    [Fact]
+    public void RecoverFails_ReportUnwritable_StillExit4()
     {
-        using GraphicsHarness harness = new()
-        {
-            Setup = platform =>
-            {
-                if (noUserData)
-                {
-                    platform.FailNextGetUserDataDirectory(new EngineError(ErrorKind.Io, "No home.", 2));
-                }
-                else
-                {
-                    File.WriteAllText(Path.Join(platform.GetUserDataDirectory().Value, "crashes"), "");
-                }
-            },
-        };
+        // A file where the crashes folder would go: the folder can't be created.
+        using GraphicsHarness harness = new() { Setup = platform => File.WriteAllText(Path.Join(platform.GetUserDataDirectory().Value, "crashes"), "") };
         EngineError error = new(ErrorKind.Native, "The probe's atlas can't be made again.", 9);
         LoopProbe probe = new(harness, "p") { OwnsGpuResources = true, Recreated = error, OnEnd = frame => ScriptLossAfterFrame0(harness, frame, "SubmitFrame") };
 
@@ -158,7 +144,36 @@ public sealed class DeviceLossTests
         Assert.Equal(new HostFailure(HostStep.Running, error), result.Failure);
         Assert.Null(result.CrashReportPath);
         string line = Assert.Single(GraphicsHarness.LogLines(run.LogTail!), line => line.StartsWith("Error Runtime The crash report couldn't be written", StringComparison.Ordinal));
-        Assert.Contains(noUserData ? "no user data directory" : "crashes", line, StringComparison.Ordinal);
+        Assert.Contains("crashes", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RecoverFails_NoUserData_ReportInFallbackDirectory()
+    {
+        // The UserData step degraded: the report goes to the fallback directory, under an application name of this row's
+        // own so no other run shares it.
+        string application = "LossFallback-" + Guid.NewGuid().ToString("N")[..12];
+        string fallback = Path.Join(Path.GetTempPath(), "BrutalEngine", application);
+        using GraphicsHarness harness = new() { Setup = platform => platform.FailNextGetUserDataDirectory(new EngineError(ErrorKind.Io, "No home.", 2)) };
+        EngineError error = new(ErrorKind.Native, "The probe's atlas can't be made again.", 9);
+        LoopProbe probe = new(harness, "p") { OwnsGpuResources = true, Recreated = error, OnEnd = frame => ScriptLossAfterFrame0(harness, frame, "SubmitFrame") };
+        try
+        {
+            (HostRunResult result, _) = harness.Execute(new GraphicsGame(harness, probe), harness.Options(o => o with { Application = application, FrameLimit = 3 }));
+
+            Assert.Equal(HostExitCode.RuntimeFailure, result.ExitCode);
+            Assert.Equal(new HostFailure(HostStep.Running, error), result.Failure);
+            string report = Assert.Single(Directory.GetFiles(Path.Join(fallback, "crashes")));
+            Assert.Equal(report, result.CrashReportPath);
+            Assert.Contains(error.Message, File.ReadAllText(report), StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(fallback))
+            {
+                Directory.Delete(fallback, recursive: true);
+            }
+        }
     }
 
     [Theory]
