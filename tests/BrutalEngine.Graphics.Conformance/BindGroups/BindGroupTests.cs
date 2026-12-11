@@ -62,12 +62,13 @@ public sealed class BindGroupTests
         var textureEntry = BindGroupEntry.FromTexture(0, view);
         var samplerEntry = BindGroupEntry.FromSampler(1, kit.Sampler);
 
-        Assert.Throws<InvalidOperationException>(() => device.CreateBindGroup(new BindGroupDescription
+        InvalidOperationException closed = Assert.Throws<InvalidOperationException>(() => device.CreateBindGroup(new BindGroupDescription
         {
             Layout = kit.SampleLayout,
             Entries = [textureEntry, samplerEntry, BindGroupEntry.FromBuffer(2, new BufferBinding(kit.IdentityTint))],
             Lifetime = BindGroupLifetime.Frame,
         }));
+        Assert.Contains("a Frame group needs an open frame", closed.Message, StringComparison.Ordinal);
         Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
         UploadKit.Succeeded(commands.AllocateTransient(Tint.Size, TransientUsage.Uniform, out TransientAllocation allocation));
         tint.ToBytes().CopyTo(allocation.Data);
@@ -126,8 +127,10 @@ public sealed class BindGroupTests
 
         Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
         RenderPassEncoder pass = kit.BeginSample(commands);
-        Assert.Throws<InvalidOperationException>(() => pass.SetBindGroup(0, foreign));
-        Assert.Throws<InvalidOperationException>(() => pass.SetBindGroup(1, matching));
+        InvalidOperationException twinRefused = Assert.Throws<InvalidOperationException>(() => pass.SetBindGroup(0, foreign));
+        Assert.Contains("bind group 'twin group' wasn't created from the bind group layout the pipeline layout has at index 0 (it has 1 group(s))", twinRefused.Message, StringComparison.Ordinal);
+        InvalidOperationException pastRefused = Assert.Throws<InvalidOperationException>(() => pass.SetBindGroup(1, matching));
+        Assert.Contains("bind group 'sample group' wasn't created from the bind group layout the pipeline layout has at index 1 (it has 1 group(s))", pastRefused.Message, StringComparison.Ordinal);
         pass.SetBindGroup(0, matching);
         pass.Draw(new DrawArguments(6));
         pass.End();
