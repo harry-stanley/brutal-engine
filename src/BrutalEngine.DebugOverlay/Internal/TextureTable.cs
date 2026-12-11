@@ -40,6 +40,15 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
     // One bit per ErrorKind already logged.
     private uint _loggedKinds;
 
+    /// <summary>The textures the last <see cref="Update"/> created.</summary>
+    public int Created { get; private set; }
+
+    /// <summary>The textures the last <see cref="Update"/> wrote again (<c>WantUpdates</c>).</summary>
+    public int Updated { get; private set; }
+
+    /// <summary>The textures the last <see cref="Update"/> destroyed; a texture that never got an id isn't counted.</summary>
+    public int Destroyed { get; private set; }
+
     /// <summary>Honours the texture requests in <paramref name="drawData"/>, in list order.</summary>
     /// <param name="drawData">The draw data ImGui last rendered; null or without a texture list: nothing to do.</param>
     /// <returns>
@@ -62,10 +71,12 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
     /// destroys the texture and its bind group at once (the device defers the native destruction until the GPU is done
     /// with them), frees the index and sets the invalid id and <c>Destroyed</c>; a texture that never got an id is left
     /// as it is. Every write reads ImGui's pixels at their pitch (<c>GetPitch</c>) from <c>GetPixelsAt</c> of the
-    /// rectangle's corner. <c>OK</c> and <c>Destroyed</c>: nothing, and no device call.
+    /// rectangle's corner. <c>OK</c> and <c>Destroyed</c>: nothing, and no device call. Resets <see cref="Created"/>,
+    /// <see cref="Updated"/> and <see cref="Destroyed"/> first, then counts each request it honours.
     /// </remarks>
     public Result Update(ImDrawDataPtr drawData)
     {
+        (Created, Updated, Destroyed) = (0, 0, 0);
         if (drawData.IsNull() || drawData.Textures.IsNull())
         {
             return Result.Success;
@@ -204,6 +215,7 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
 
         texture.SetTexID(new ImTextureID(index + 1));
         texture.SetStatus(ImTextureStatus.OK);
+        Created++;
         return Result.Success;
     }
 
@@ -218,6 +230,7 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         }
 
         texture.SetStatus(ImTextureStatus.OK);
+        Updated++;
         return Result.Success;
     }
 
@@ -236,6 +249,7 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         _freeHead = index;
         texture.SetTexID(ImTextureID.Invalid);
         texture.SetStatus(ImTextureStatus.Destroyed);
+        Destroyed++;
         return Result.Success;
     }
 

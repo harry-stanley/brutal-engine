@@ -4,6 +4,7 @@ BrutalEngine.DebugOverlay.Overlay.BeginFrame(in BrutalEngine.DebugOverlay.Overla
 BrutalEngine.DebugOverlay.Overlay.Capture.get -> BrutalEngine.DebugOverlay.OverlayCapture
 BrutalEngine.DebugOverlay.Overlay.Dispose() -> void
 BrutalEngine.DebugOverlay.Overlay.IsVisible.get -> bool
+BrutalEngine.DebugOverlay.Overlay.Record(BrutalEngine.Graphics.CommandList commands, in BrutalEngine.DebugOverlay.OverlayTarget target) -> BrutalEngine.Core.Result<BrutalEngine.DebugOverlay.OverlayRecordStats>
 BrutalEngine.DebugOverlay.Overlay.SetVisible(bool visible) -> void
 BrutalEngine.DebugOverlay.Overlay.ToggleKey.get -> BrutalEngine.Platform.Scancode?
 BrutalEngine.DebugOverlay.OverlayCapture
@@ -39,15 +40,58 @@ BrutalEngine.DebugOverlay.OverlayOptions.ToggleKey.get -> BrutalEngine.Platform.
 BrutalEngine.DebugOverlay.OverlayOptions.ToggleKey.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.Window.get -> BrutalEngine.Platform.IWindow!
 BrutalEngine.DebugOverlay.OverlayOptions.Window.init -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats
+BrutalEngine.DebugOverlay.OverlayRecordStats.CreatedResources.get -> bool
+BrutalEngine.DebugOverlay.OverlayRecordStats.Deconstruct(out int DrawCalls, out int Vertices, out int Indices, out int TexturesCreated, out int TexturesUpdated, out int TexturesDestroyed, out int PipelinesCreated) -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats.DrawCalls.get -> int
+BrutalEngine.DebugOverlay.OverlayRecordStats.DrawCalls.init -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats.Equals(BrutalEngine.DebugOverlay.OverlayRecordStats other) -> bool
+BrutalEngine.DebugOverlay.OverlayRecordStats.Indices.get -> int
+BrutalEngine.DebugOverlay.OverlayRecordStats.Indices.init -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats.OverlayRecordStats() -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats.OverlayRecordStats(int DrawCalls, int Vertices, int Indices, int TexturesCreated, int TexturesUpdated, int TexturesDestroyed, int PipelinesCreated) -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats.PipelinesCreated.get -> int
+BrutalEngine.DebugOverlay.OverlayRecordStats.PipelinesCreated.init -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats.TexturesCreated.get -> int
+BrutalEngine.DebugOverlay.OverlayRecordStats.TexturesCreated.init -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats.TexturesDestroyed.get -> int
+BrutalEngine.DebugOverlay.OverlayRecordStats.TexturesDestroyed.init -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats.TexturesUpdated.get -> int
+BrutalEngine.DebugOverlay.OverlayRecordStats.TexturesUpdated.init -> void
+BrutalEngine.DebugOverlay.OverlayRecordStats.Vertices.get -> int
+BrutalEngine.DebugOverlay.OverlayRecordStats.Vertices.init -> void
+BrutalEngine.DebugOverlay.OverlayTarget
+BrutalEngine.DebugOverlay.OverlayTarget.Deconstruct(out BrutalEngine.Graphics.TextureViewHandle View, out int Width, out int Height, out BrutalEngine.Graphics.TextureFormat Format) -> void
+BrutalEngine.DebugOverlay.OverlayTarget.Equals(BrutalEngine.DebugOverlay.OverlayTarget other) -> bool
+BrutalEngine.DebugOverlay.OverlayTarget.Format.get -> BrutalEngine.Graphics.TextureFormat
+BrutalEngine.DebugOverlay.OverlayTarget.Format.init -> void
+BrutalEngine.DebugOverlay.OverlayTarget.Height.get -> int
+BrutalEngine.DebugOverlay.OverlayTarget.Height.init -> void
+BrutalEngine.DebugOverlay.OverlayTarget.OverlayTarget() -> void
+BrutalEngine.DebugOverlay.OverlayTarget.OverlayTarget(BrutalEngine.Graphics.TextureViewHandle View, int Width, int Height, BrutalEngine.Graphics.TextureFormat Format) -> void
+BrutalEngine.DebugOverlay.OverlayTarget.View.get -> BrutalEngine.Graphics.TextureViewHandle
+BrutalEngine.DebugOverlay.OverlayTarget.View.init -> void
+BrutalEngine.DebugOverlay.OverlayTarget.Width.get -> int
+BrutalEngine.DebugOverlay.OverlayTarget.Width.init -> void
 override BrutalEngine.DebugOverlay.OverlayCapture.GetHashCode() -> int
 override BrutalEngine.DebugOverlay.OverlayOptions.Equals(object? obj) -> bool
 override BrutalEngine.DebugOverlay.OverlayOptions.GetHashCode() -> int
 override BrutalEngine.DebugOverlay.OverlayOptions.ToString() -> string!
+override BrutalEngine.DebugOverlay.OverlayRecordStats.GetHashCode() -> int
+override BrutalEngine.DebugOverlay.OverlayTarget.GetHashCode() -> int
 static BrutalEngine.DebugOverlay.Overlay.Create(BrutalEngine.DebugOverlay.OverlayOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.DebugOverlay.Overlay!>
 static BrutalEngine.DebugOverlay.OverlayCapture.None.get -> BrutalEngine.DebugOverlay.OverlayCapture
 static BrutalEngine.DebugOverlay.OverlayCapture.operator !=(BrutalEngine.DebugOverlay.OverlayCapture left, BrutalEngine.DebugOverlay.OverlayCapture right) -> bool
 static BrutalEngine.DebugOverlay.OverlayCapture.operator ==(BrutalEngine.DebugOverlay.OverlayCapture left, BrutalEngine.DebugOverlay.OverlayCapture right) -> bool
 static BrutalEngine.DebugOverlay.OverlayOptions.operator !=(BrutalEngine.DebugOverlay.OverlayOptions? left, BrutalEngine.DebugOverlay.OverlayOptions? right) -> bool
 static BrutalEngine.DebugOverlay.OverlayOptions.operator ==(BrutalEngine.DebugOverlay.OverlayOptions? left, BrutalEngine.DebugOverlay.OverlayOptions? right) -> bool
+static BrutalEngine.DebugOverlay.OverlayRecordStats.operator !=(BrutalEngine.DebugOverlay.OverlayRecordStats left, BrutalEngine.DebugOverlay.OverlayRecordStats right) -> bool
+static BrutalEngine.DebugOverlay.OverlayRecordStats.operator ==(BrutalEngine.DebugOverlay.OverlayRecordStats left, BrutalEngine.DebugOverlay.OverlayRecordStats right) -> bool
+static BrutalEngine.DebugOverlay.OverlayTarget.operator !=(BrutalEngine.DebugOverlay.OverlayTarget left, BrutalEngine.DebugOverlay.OverlayTarget right) -> bool
+static BrutalEngine.DebugOverlay.OverlayTarget.operator ==(BrutalEngine.DebugOverlay.OverlayTarget left, BrutalEngine.DebugOverlay.OverlayTarget right) -> bool
 ~override BrutalEngine.DebugOverlay.OverlayCapture.Equals(object obj) -> bool
 ~override BrutalEngine.DebugOverlay.OverlayCapture.ToString() -> string
+~override BrutalEngine.DebugOverlay.OverlayRecordStats.Equals(object obj) -> bool
+~override BrutalEngine.DebugOverlay.OverlayRecordStats.ToString() -> string
+~override BrutalEngine.DebugOverlay.OverlayTarget.Equals(object obj) -> bool
+~override BrutalEngine.DebugOverlay.OverlayTarget.ToString() -> string
