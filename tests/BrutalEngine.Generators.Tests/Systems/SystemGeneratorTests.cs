@@ -157,14 +157,13 @@ public sealed partial class SystemGeneratorTests
     [InlineData("two entities", "[EcsSystem] public sealed partial class S { private void Execute(Entity e, Entity f, ref Position p) { } }")]
     public void UnsupportedShape_EmitsNothing(string shape, string declaration)
     {
-        // These shapes get no implementation and, until BE2006 and BE2007 land, no diagnostic.
+        // These shapes get no implementation; SystemDiagnosticTests pins the diagnostic each reports.
         GeneratorRunResult result = GeneratorHarness.RunReporting(
             new SystemGenerator().AsSourceGenerator(),
             GeneratorHarness.Compile(SystemSnippet.References, "using BrutalEngine.World;\nusing BrutalEngine.Generators.Tests.Systems;\nnamespace N;\n" + declaration),
             TestContext.Current.CancellationToken);
 
         Assert.True(result.GeneratedSources.IsEmpty, shape + ": generated " + string.Join(", ", result.GeneratedSources.Select(s => s.HintName)));
-        Assert.Empty(result.Diagnostics);
     }
 
     [Fact]

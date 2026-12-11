@@ -18,9 +18,10 @@ internal sealed record LocationInfo(string FilePath, TextSpan Span, LinePosition
     /// <summary>The location of <paramref name="node"/>.</summary>
     public static LocationInfo From(SyntaxNode node) => From(node.GetLocation());
 
+    /// <summary>The same file, span and lines as <paramref name="location"/>.</summary>
+    public static LocationInfo From(Location location) =>
+        new(location.SourceTree?.FilePath ?? string.Empty, location.SourceSpan, location.GetLineSpan().Span);
+
     /// <summary>A location that points at the same file, span and lines.</summary>
     public Location ToLocation() => Location.Create(FilePath, Span, LineSpan);
-
-    private static LocationInfo From(Location location) =>
-        new(location.SourceTree?.FilePath ?? string.Empty, location.SourceSpan, location.GetLineSpan().Span);
 }

@@ -7,7 +7,7 @@ namespace BrutalEngine.Generators.Diagnostics;
 /// A diagnostic to report, as values only, so the pipeline can compare it between runs; it becomes a
 /// <see cref="Diagnostic"/> only when it is reported.
 /// </summary>
-/// <param name="Descriptor">One of the <see cref="ComponentDiagnostics"/> descriptors.</param>
+/// <param name="Descriptor">One of the <see cref="ComponentDiagnostics"/> or <see cref="SystemDiagnostics"/> descriptors.</param>
 /// <param name="Location">Where the diagnostic points.</param>
 /// <param name="Arguments">The message format's arguments, in order.</param>
 internal sealed record DiagnosticInfo(DiagnosticDescriptor Descriptor, LocationInfo Location, EquatableArray<string> Arguments)

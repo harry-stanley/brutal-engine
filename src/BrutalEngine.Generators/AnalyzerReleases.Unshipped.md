@@ -10,3 +10,5 @@ BE2002 | Usage | Error | ComponentDiagnostics
 BE2003 | Usage | Error | ComponentDiagnostics
 BE2004 | Usage | Error | ComponentDiagnostics
 BE2005 | Usage | Error | ComponentDiagnostics
+BE2006 | Usage | Error | SystemDiagnostics
+BE2007 | Usage | Error | SystemDiagnostics
