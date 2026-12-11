@@ -10,8 +10,14 @@ namespace HelloWindow;
 /// </summary>
 /// <remarks>
 /// Each sample option may appear once. Every other argument is left for the engine in its original order, and the engine
-/// rejects what it doesn't know (exit code 64). An engine option's value that equals a sample option's name is taken as
-/// that sample option; no engine option accepts such a value, so the engine rejects the run either way.
+/// rejects what it doesn't know (exit code 64). The parser doesn't know which engine options take a value, so:
+/// <list type="bullet">
+/// <item>An engine option's value that equals a sample option's name is taken as that sample option.</item>
+/// <item>The <c>--require-cpu</c> and <c>--exercise-resize</c> checks look for <c>--gpu</c> and <c>--frames</c> anywhere in
+/// the engine's share, so an engine option's value equal to either (<c>--user-data --gpu</c>) counts as that option.</item>
+/// </list>
+/// No engine option accepts such a value, so the engine rejects those runs anyway (exit code 64), and
+/// <see cref="ResizeExerciser"/> checks the frame limit again when it starts: neither misreading can make a run pass.
 /// </remarks>
 internal sealed record SampleOptions
 {

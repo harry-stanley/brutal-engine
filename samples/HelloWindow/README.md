@@ -53,8 +53,10 @@ Each run ends with the host's lines, in the `Runtime` category. From a windowed 
 `--frames 900 --validation --exercise-resize` on Linux with an RTX 2070 SUPER:
 
 ```text
-2026-12-11T05:46:31.197Z INFO [Runtime] splash: 292 frames over 2.01 s, scene: 608 frames
-2026-12-11T05:46:31.197Z INFO [Runtime] 0 managed bytes allocated over 894 steady-state frames.
+2026-12-11T06:48:32.018Z INFO [HelloWindow] Resizing the window to 960x540 (at frame 493, scene frame 203)
+2026-12-11T06:48:33.434Z INFO [HelloWindow] Resizing the window to 1280x720 (at frame 696, scene frame 406)
+2026-12-11T06:48:34.857Z INFO [Runtime] splash: 290 frames over 2.01 s, scene: 610 frames
+2026-12-11T06:48:34.858Z INFO [Runtime] 0 managed bytes allocated over 894 steady-state frames.
 ```
 
 CI's `vulkan-smoke` job runs the sample headless on Linux (`--headless --frames 240 --validation --require-cpu`) and
