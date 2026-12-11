@@ -129,6 +129,25 @@ public sealed unsafe class VmaImportBindingTests
     }
 
     [Fact]
+    public void BindingFailure_OtherException_DestroysAllocatorAndRethrowsUnchanged()
+    {
+        InvalidOperationException failure = new("not a binding failure");
+        RecordingVma native = new();
+        RecordingImports imports = new() { FailingCall = 1, Failure = failure };
+        VulkanCallGate gate = new();
+
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(
+            () => VmaAllocatorFactory.Create(native, imports, Request(), gate));
+
+        // The caller never receives the allocator, so the factory destroys it, once, before the same exception leaves.
+        Assert.Same(failure, thrown);
+        Assert.Equal([(nint)RecordingVma.ScriptedHandle], imports.DestroyedAllocators);
+        Assert.Single(imports.Calls);
+        Assert.Equal(1, native.Calls);
+        Assert.False(gate.IsLost);
+    }
+
+    [Fact]
     public void CreationFailure_BindsNothing()
     {
         RecordingVma native = new() { Result = VkResult.ErrorOutOfHostMemory };

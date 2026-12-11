@@ -86,7 +86,9 @@ internal static class VmaAllocatorFactory
     /// <param name="imports">Makes the binding's native calls and the rollback's destroy.</param>
     /// <param name="request">The handles, entry points and enabled extensions VMA is given.</param>
     /// <param name="gate">The device's gate.</param>
-    /// <returns>As the public overload.</returns>
+    /// <returns>
+    /// As the public overload. Any other exception from the binding leaves unchanged, after the allocator is destroyed.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="gate"/> is <see langword="null"/>.</exception>
     internal static Result<VmaHandle> Create<TNative, TImports>(TNative native, TImports imports, in Request request, VulkanCallGate gate)
         where TNative : INative
@@ -98,7 +100,19 @@ internal static class VmaAllocatorFactory
             return created;
         }
 
-        Result bound = VmaImports.Bind(imports, allocator.VkHandle);
+        Result bound;
+        try
+        {
+            bound = VmaImports.Bind(imports, allocator.VkHandle);
+        }
+        catch
+        {
+            // Bind maps only the binding exceptions; for any other the caller never receives the allocator, so it is
+            // destroyed here before the exception leaves unchanged.
+            imports.DestroyAllocator(allocator.VkHandle);
+            throw;
+        }
+
         if (bound.IsFailure)
         {
             imports.DestroyAllocator(allocator.VkHandle);
