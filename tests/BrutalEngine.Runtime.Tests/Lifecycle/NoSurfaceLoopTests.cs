@@ -72,7 +72,7 @@ public sealed class NoSurfaceLoopTests
             frameLimit,
             onUpdate: context =>
             {
-                // A bound on the test's side, so a loop that ignores the exit fails (the throw propagates) instead of hanging.
+                // A bound on the test's side, so a loop that ignores the exit fails (the throw crashes the run) instead of hanging.
                 Assert.True(++updates <= 20, "The loop ran on past the requested exit.");
                 if (updates == 2)
                 {
@@ -133,7 +133,7 @@ public sealed class NoSurfaceLoopTests
     }
 
     [Fact]
-    public void Exception_FromASystem_PropagatesAndOnlyLoggingStops()
+    public void Exception_FromASystem_Exit70AndOnlyLoggingStops()
     {
         InvalidOperationException thrown = new("The system broke.");
         int updates = 0;
@@ -154,7 +154,11 @@ public sealed class NoSurfaceLoopTests
                 new SystemOptions { Name = "U" }),
         };
 
-        Assert.Same(thrown, Assert.Throws<InvalidOperationException>(() => harness.Run(game, options => options with { FrameLimit = 10 })));
+        HostRunResult result = harness.Run(game, options => options with { FrameLimit = 10 });
+
+        Assert.Equal(HostExitCode.Crashed, result.ExitCode);
+        Assert.Same(thrown, result.CrashException);
+        Assert.Equal(1, result.FramesRun);
 
         // Frame 2's Update threw; nothing that touches game state or the platform ran after it: no shutdown, no module
         // stop, no world or platform disposal. Only the log sinks were disposed.

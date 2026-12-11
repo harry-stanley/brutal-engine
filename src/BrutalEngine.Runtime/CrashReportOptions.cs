@@ -6,8 +6,8 @@ namespace BrutalEngine.Runtime;
 /// <remarks>
 /// <para>
 /// A report goes to <c>&lt;user data&gt;/crashes/crash-&lt;yyyyMMdd-HHmmss&gt;-&lt;run id&gt;.txt</c>, or under the
-/// temporary fallback directory when the run has no user data directory. The host writes one when a failed device
-/// recovery ends the run.
+/// temporary fallback directory when the run has no user data directory. The host writes one when an unhandled
+/// exception ends the run (exit code <see cref="HostExitCode.Crashed"/>) and when a failed device recovery ends it.
 /// </para>
 /// <para>
 /// The host validates it with the rest of <see cref="EngineOptions"/> and throws
@@ -18,8 +18,9 @@ namespace BrutalEngine.Runtime;
 public sealed record CrashReportOptions
 {
     /// <summary>
-    /// Whether the host writes crash reports. Default <see langword="true"/>. With <see langword="false"/> the run ends
-    /// as it would otherwise, and <see cref="HostRunResult.CrashReportPath"/> is <see langword="null"/>.
+    /// Whether the host writes crash reports. Default <see langword="true"/>. With <see langword="false"/> a crash still
+    /// ends the run with <see cref="HostExitCode.Crashed"/>, and <see cref="HostRunResult.CrashReportPath"/> is
+    /// <see langword="null"/>.
     /// </summary>
     public bool Enabled { get; init; } = true;
 

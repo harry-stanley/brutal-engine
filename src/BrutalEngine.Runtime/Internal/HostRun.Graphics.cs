@@ -61,7 +61,7 @@ internal sealed partial class HostRun
 
         _window = window;
         _facts = _facts.WithWindow(window);
-        _undo.Push(DisposeWindow);
+        _undo.Push((HostStep.Teardown, DisposeWindow));
         return Result.Success;
     }
 
@@ -100,14 +100,14 @@ internal sealed partial class HostRun
         _graphics = device;
         _facts = _facts.WithAdapter(device.Adapter);
         _deviceLoss = new DeviceLossHandler(device);
-        _undo.Push(DisposeDevice);
+        _undo.Push((HostStep.Teardown, DisposeDevice));
         Result<SwapchainHandle> swapchain = CreateMainSwapchain(device);
         if (!swapchain.TryGetValue(out _swapchain))
         {
             return swapchain.ToResult();
         }
 
-        _undo.Push(DestroySwapchain);
+        _undo.Push((HostStep.Teardown, DestroySwapchain));
         return Result.Success;
     }
 

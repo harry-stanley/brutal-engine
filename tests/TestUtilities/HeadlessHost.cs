@@ -127,7 +127,7 @@ public sealed class HeadlessHost : IDisposable
     /// </exception>
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the one that created the host.</exception>
-    /// <remarks>An exception from the game, a module or the engine propagates unchanged, as from the host itself.</remarks>
+    /// <remarks>An exception from the game, a module or the engine ends the run with <see cref="HostExitCode.Crashed"/> (70), as from the host itself.</remarks>
     public HostRunResult Run(IGame game, int frames)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

@@ -84,11 +84,14 @@ namespace BrutalEngine.Runtime;
 /// code and failure. <see cref="HostExitCode"/> describes every code.
 /// </para>
 /// <para>
-/// <b>Exceptions</b> from the game, a module, a system or the engine itself propagate out of <c>Run</c> and
-/// <c>Execute</c> unchanged. Nothing that could touch game state or the platform runs after one: no
-/// <see cref="IGame.Shutdown"/>, no module stop, no disposal of the world or the platform; the host only flushes and
-/// disposes its log sinks. Crash reports, which will turn such exceptions into <see cref="HostExitCode.Crashed"/>, are
-/// not part of the host yet.
+/// <b>Crashes.</b> An exception from the game, a module, a system, the shutdown or the engine itself (also
+/// <see cref="OutOfMemoryException"/>, on a best-effort basis) ends the run with <see cref="HostExitCode.Crashed"/> and
+/// <see cref="HostRunResult.CrashException"/>. Nothing that could touch game state, the GPU or the platform runs after
+/// one: no <see cref="IGame.Shutdown"/>, no module stop, no disposal of the world, the device or the platform. The host
+/// writes a crash report from what it already holds (<see cref="EngineOptions.CrashReports"/>,
+/// <see cref="HostRunResult.CrashReportPath"/>), then flushes and disposes its log sinks. Each of those stages is
+/// guarded, so a crash never throws out of <c>Run</c> or <c>Execute</c>; a stage that fails writes one line to
+/// standard error.
 /// </para>
 /// <para>
 /// <b>Threads.</b> The thread that calls <c>Run</c> or <c>Execute</c> is the run's main thread: every game and module

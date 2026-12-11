@@ -167,7 +167,7 @@ public enum HostStep
 | `Splash` | Decode the logos, create the splash's GPU resources (section 5) | `Unsupported`, `OutOfMemory` | fatal (a licence duty is never skipped silently, `samples/HelloWindow/HelloWindowApp.cs:259-263`) |
 | `GameInitialize` | `IGame.Initialize` (after the splash frames, section 4), then `Build()` on `FixedUpdate`, `Update` and `PostUpdate` | the game's `Result`; a `Build` error is misuse (a crash) | fatal |
 | `Running` | The frame loop | device lost and `Recover()` failed (`docs/design/graphics.md:748`), or a `TimedOut` loss (section 4) | fatal: exit 4 |
-| `GameShutdown`, `ModulesStop` | `IGame.Shutdown`, then each started module's `Stop` in reverse start order | a module's `Stop` exception is logged at `Error` and the next module still stops (section 3); an `IGame.Shutdown` exception propagates out of `Run` as a crash (section 6) | |
+| `GameShutdown`, `ModulesStop` | `IGame.Shutdown`, then each started module's `Stop` in reverse start order | a module's `Stop` exception is logged at `Error` and the next module still stops (section 3); an `IGame.Shutdown` exception ends the run as a crash (section 6) | |
 | `Teardown` | Splash resources, the world (`EcsWorld.Dispose`), the swapchain, the device, the window, the platform, in that order | none | |
 | `LeakCheck` | `GraphicsDevice.ThrowIfLeaks()` after the swapchain is destroyed and before the device's `Dispose`; `TrackingAllocator.ThrowIfLeaks()` once everything given the wrapper is disposed: after the device, or right after the world without a surface (the "Leak check" bullet below) | leaks: logged at `Error`, exit 4 | when `LeakCheck` |
 

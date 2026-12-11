@@ -85,7 +85,8 @@ public sealed class GameHostTests
 
         try
         {
-            Exception? exception = Record.Exception(() => GameHost.Execute(
+            HostRunResult? result = null;
+            Exception? exception = Record.Exception(() => result = GameHost.Execute(
                 outcome == "throws" ? game : new ProbeGame(harness),
                 options,
                 ref liveSdlRuns,
@@ -96,7 +97,11 @@ public sealed class GameHostTests
                     return outcome == "fails" ? HostHarness.Error("SDL") : platform;
                 }));
 
-            Assert.Same(outcome == "throws" ? thrown : null, exception);
+            // A throwing game is a crash: the run returns 70 with the exception instead of throwing, and still releases the count.
+            Assert.Null(exception);
+            HostExitCode code = outcome switch { "succeeds" => HostExitCode.Success, "fails" => HostExitCode.StartupFailed, _ => HostExitCode.Crashed };
+            Assert.Equal(code, result!.ExitCode);
+            Assert.Same(outcome == "throws" ? thrown : null, result.CrashException);
             Assert.Equal((1, 0), (countWhileLive, liveSdlRuns));
         }
         finally

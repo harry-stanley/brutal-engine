@@ -40,9 +40,13 @@ internal sealed partial class HostRun
             ?? (_splash is null ? Step(HostStep.GameInitialize, InitializeGame) : null);
     }
 
-    // Runs one step; on success the step has pushed its undo. A failure is named after the step; Run reports it.
-    private static HostFailure? Step(HostStep step, Func<Result> run) =>
-        run().TryGetError(out EngineError error) ? new HostFailure(step, error) : null;
+    // Runs one step, as the step a crash names; on success the step has pushed its undo. A failure is named after the
+    // step; Run reports it.
+    private HostFailure? Step(HostStep step, Func<Result> run)
+    {
+        _step = step;
+        return run().TryGetError(out EngineError error) ? new HostFailure(step, error) : null;
+    }
 
     // Logging: the logger and its sinks from LoggingOptions, at the command line's minimum level, else the options'. The
     // log file drops entries until UserData attaches it (section 7).
@@ -52,7 +56,7 @@ internal sealed partial class HostRun
         _logTail = _logging.Tail;
         _logger = _logging.Logger;
         _log = _logger.CreateCategory(LogCategoryName);
-        _undo.Push(StopLogging);
+        _undo.Push((HostStep.Teardown, StopLogging));
         return Result.Success;
     }
 
@@ -99,15 +103,17 @@ internal sealed partial class HostRun
 
         _platform = platform;
         _facts = _facts.WithPlatform(platform);
-        _undo.Push(DisposePlatform);
+        _undo.Push((HostStep.Teardown, DisposePlatform));
         return Result.Success;
     }
 
     // Teardown: the platform, unless a GPU timeout abandoned it (the window it would dispose may have a live device).
+    // From here on a crash doesn't read the platform's clock.
     private void DisposePlatform()
     {
         if (!_abandonGpu)
         {
+            _platformDisposing = true;
             _platform!.Dispose();
         }
     }
@@ -275,7 +281,7 @@ internal sealed partial class HostRun
         }
 
         _world = new EcsWorld(_options.World with { Allocator = allocator, Clock = clock });
-        _undo.Push(DisposeWorld);
+        _undo.Push((HostStep.Teardown, DisposeWorld));
         _frameClock = new FixedStepClock(_options.Loop, clock.TimestampFrequency, clock.GetTimestamp());
         _context = new EngineContext(_options, _logger!, _platform, _window, _graphics, _swapchain, _world, _files, _frameClock, _logTail!);
         foreach (HostFailure degradation in _degradations)
@@ -310,7 +316,7 @@ internal sealed partial class HostRun
             {
                 _leakTracker = new TrackingAllocator(_engineAllocator, "engine");
                 _engineAllocator = _leakTracker;
-                _undo.Push(CheckLeaks);
+                _undo.Push((HostStep.LeakCheck, CheckLeaks));
             }
         }
 
@@ -361,7 +367,7 @@ internal sealed partial class HostRun
 
         if (started.IsSuccess)
         {
-            _undo.Push(() => context.Modules.Stop(context));
+            _undo.Push((HostStep.ModulesStop, () => context.Modules.Stop(context)));
         }
 
         return started;
@@ -406,7 +412,7 @@ internal sealed partial class HostRun
         _ = schedules[ScheduleLabel.FixedUpdate].Build();
         _ = schedules[ScheduleLabel.Update].Build();
         _ = schedules[ScheduleLabel.PostUpdate].Build();
-        _undo.Push(() => _game.Shutdown(context));
+        _undo.Push((HostStep.GameShutdown, () => _game.Shutdown(context)));
         return Result.Success;
     }
 }
