@@ -34,27 +34,29 @@ public sealed class SwapchainTests(ITestOutputHelper output)
     public void Headless_PresentsFrames_OrUnsupported() => ConformanceFixture.Run(fixture =>
     {
         SdlPlatform platform = PresentingWindow.StartPlatform(fixture, HeadlessMode.Offscreen);
-        Result<IWindow> window;
+        PresentingWindow presenting;
         try
         {
-            window = PresentingWindow.CreateWindow(platform);
+            Result<IWindow> window = PresentingWindow.CreateWindow(platform);
+            if (!window.IsSuccess)
+            {
+                platform.Dispose();
+                output.WriteLine($"Headless windows unsupported here: {window.Error}");
+                Assert.Equal(ErrorKind.Unsupported, window.Error.Kind);
+                Assert.Contains("VK_EXT_headless_surface", window.Error.Message, StringComparison.Ordinal);
+                return;
+            }
+
+            presenting = PresentingWindow.Create(fixture, platform, window.Value);
         }
         catch
         {
+            // A failed window, device or swapchain creation never leaves SDL started for the rows after this one.
             platform.Dispose();
             throw;
         }
 
-        if (!window.IsSuccess)
-        {
-            platform.Dispose();
-            output.WriteLine($"Headless windows unsupported here: {window.Error}");
-            Assert.Equal(ErrorKind.Unsupported, window.Error.Kind);
-            Assert.Contains("VK_EXT_headless_surface", window.Error.Message, StringComparison.Ordinal);
-            return;
-        }
-
-        using var presenting = PresentingWindow.Create(fixture, platform, window.Value);
+        using PresentingWindow opened = presenting;
         output.WriteLine($"Headless on {presenting.Device.Adapter.Name}");
         AssertPresents(presenting, 30);
     });

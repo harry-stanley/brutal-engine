@@ -21,7 +21,7 @@ public sealed partial class FrameGraphTests(ITestOutputHelper output)
     {
         using var window = PresentingWindow.Open(fixture, output);
         GraphicsDevice device = window.Device;
-        var kit = new FrameKit(device);
+        using var kit = new FrameKit(device);
         TextureHandle texture = kit.Texture(TextureUsage.ColorTarget | TextureUsage.Sampled, "presented source");
         BindGroupHandle group = kit.SampleGroup(texture, new BufferBinding(kit.IdentityTint));
         SwapchainInfo info = device.GetSwapchainInfo(window.Swapchain);
@@ -51,6 +51,5 @@ public sealed partial class FrameGraphTests(ITestOutputHelper output)
         }
 
         Assert.True(device.WaitIdle().IsSuccess);
-        kit.Dispose();
     });
 }

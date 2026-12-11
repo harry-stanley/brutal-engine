@@ -94,7 +94,10 @@ internal sealed class PresentingWindow : IDisposable
     public static Result<IWindow> CreateWindow(SdlPlatform platform) =>
         platform.CreateWindow(new WindowOptions { Title = Name, ContentSize = ContentSize });
 
-    /// <summary>Opens the device and the swapchain on a window <see cref="CreateWindow"/> made; takes the window.</summary>
+    /// <summary>
+    /// Opens the device and the swapchain on a window <see cref="CreateWindow"/> made; takes the window. When it throws,
+    /// the window is disposed, and the platform may be (disposing it again does nothing): the caller disposes it.
+    /// </summary>
     public static PresentingWindow Create(ConformanceFixture fixture, SdlPlatform platform, IWindow window)
     {
         var minimisable = new MinimisableWindow(window);
@@ -166,8 +169,23 @@ internal sealed class PresentingWindow : IDisposable
         }
         finally
         {
-            Window.Dispose();
-            Platform.Dispose();
+            // A device CloseCounted refused (or never reached) still goes before its window and platform; Dispose after
+            // CloseCounted does nothing.
+            try
+            {
+                Device.Dispose();
+            }
+            finally
+            {
+                try
+                {
+                    Window.Dispose();
+                }
+                finally
+                {
+                    Platform.Dispose();
+                }
+            }
         }
     }
 
