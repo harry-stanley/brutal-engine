@@ -87,6 +87,7 @@ public sealed class SdlGlobalCommandStressTests
         }
 
         int surfaces = 0;
+        int[] stuck;
         try
         {
             Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken), "a worker never started");
@@ -97,15 +98,14 @@ public sealed class SdlGlobalCommandStressTests
         }
         finally
         {
-            foreach (Thread worker in workers)
-            {
-                Assert.True(worker.Join(TimeSpan.FromMinutes(2)), "a worker didn't finish its devices");
-            }
-
+            // Nothing in here throws: every worker is joined and the instance disposed even when one times out, and an
+            // exception from the windows' loop above isn't replaced. The timed-out workers are asserted after the block.
+            stuck = [.. Enumerable.Range(0, DeviceThreads).Where(t => !workers[t].Join(TimeSpan.FromMinutes(2)))];
             instance.Dispose();
             GC.KeepAlive(logger);
         }
 
+        Assert.True(stuck.Length == 0, $"a worker didn't finish its devices: worker {string.Join(", ", stuck)}");
         TestContext.Current.TestOutputHelper?.WriteLine($"{surfaces} windows and surfaces; {devices} devices on {DeviceThreads} threads over adapters {string.Join(", ", suitable)}");
         Assert.Empty(failures);
         Assert.Equal(Iterations, devices);
