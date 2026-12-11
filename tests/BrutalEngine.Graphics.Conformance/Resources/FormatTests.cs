@@ -39,8 +39,9 @@ public sealed class FormatTests(ITestOutputHelper output)
         }
     }
 
-    // A color format (usage CopySource, CopyDestination and Sampled) is written with WriteTexture into mip 1, layer 1 at
-    // (1, 1), then copied out of the same place; a depth format, which is never written from a buffer, is cleared by a
+    // A color format (usage CopySource, CopyDestination and Sampled) is written with WriteTexture into mip 1, layer 2 at
+    // (1, 1), then copied out of the same place (distinct mip and layer, so a swap of the two addresses mip 2, which
+    // doesn't exist); a depth format, which is never written from a buffer, is cleared by a
     // render pass to 0.25 and copied out.
     [Theory]
     [MemberData(nameof(Formats))]
@@ -52,14 +53,13 @@ public sealed class FormatTests(ITestOutputHelper output)
         FormatSupport needed = FormatSupport.CopySource | (depth ? FormatSupport.DepthStencilTarget : FormatSupport.CopyDestination | FormatSupport.Sampled);
         FormatSupport support = device.GetFormatSupport(format);
         output.WriteLine($"{format}: {support}");
-        int levels = depth ? 1 : 2;
         Result<TextureHandle> created = device.CreateTexture(new TextureDescription
         {
             Format = format,
             Width = 8,
             Height = 6,
-            MipLevels = levels,
-            ArrayLayers = levels,
+            MipLevels = depth ? 1 : 2,
+            ArrayLayers = depth ? 1 : 3,
             Usage = usage,
             DebugName = "round trip",
         });
@@ -72,7 +72,7 @@ public sealed class FormatTests(ITestOutputHelper output)
         TextureHandle texture = created.Value;
         int texel = TexelSize(format);
         TextureRegion region = depth ? new TextureRegion(0, 0, 8, 6) : new TextureRegion(1, 1, 3, 2);
-        TextureLocation location = depth ? new TextureLocation(texture, Aspect: TextureAspect.Depth) : new TextureLocation(texture, 1, 1);
+        TextureLocation location = depth ? new TextureLocation(texture, Aspect: TextureAspect.Depth) : new TextureLocation(texture, 1, 2);
         byte[] written = new byte[region.Width * region.Height * texel];
         for (int i = 0; i < written.Length; i++)
         {
@@ -144,11 +144,20 @@ public sealed class FormatTests(ITestOutputHelper output)
             {
                 AssertUnsupported(created, format, needed & ~support);
             }
-            else if (colorCountMissing || (samples > 1 && depth && created.IsFailure))
+            else if (colorCountMissing)
             {
-                // Color: the count isn't in ColorSampleCounts. Depth: depth sample counts aren't reported, so the front end
-                // checks only the flag and the backend refuses a count it lacks (lavapipe has no 2-sample depth).
+                // The count isn't in ColorSampleCounts, so the front end refuses it.
                 Assert.Equal(ErrorKind.Unsupported, created.Error.Kind);
+                Assert.Contains($"2 samples aren't supported for color format {format} on this device", created.Error.Message, StringComparison.Ordinal);
+            }
+            else if (samples > 1 && depth && created.IsFailure)
+            {
+                // Depth sample counts aren't reported, so the front end checks only the flag and the backend refuses a
+                // count it lacks (lavapipe has no 2-sample depth). The refusal must be the backend's: every front-end
+                // refusal starts with the "CreateTexture '<debug name>'" prefix. A backend that wrongly refuses 2-sample
+                // depth still passes here; the Vulkan backend's own texture-factory tests pin its depth sample counts.
+                Assert.Equal(ErrorKind.Unsupported, created.Error.Kind);
+                Assert.DoesNotContain("CreateTexture 'usage'", created.Error.Message, StringComparison.Ordinal);
             }
             else
             {
