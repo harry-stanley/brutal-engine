@@ -19,7 +19,8 @@ namespace BrutalEngine.DebugOverlay.Internal;
 /// as pieces of one <see cref="Utf8TextWriter"/>, reset at the start of each <see cref="Draw"/>, and each message straight
 /// from the copied buffer; no format string, no <see cref="string"/> and no <c>ImString</c> arena. A line is its
 /// prefix, its message's first line and, when cut, <c> …</c>, side by side in its level's colour; a prefix the writer
-/// refuses is left out, the message is still drawn.
+/// refuses is left out, the message is still drawn, and a line left with nothing to draw gets an empty text widget, so
+/// every line keeps the one fixed height.
 /// </para>
 /// <para>Owner thread only, inside the overlay's ImGui scope and frame. Only the constructor allocates.</para>
 /// </remarks>
@@ -127,7 +128,14 @@ internal sealed unsafe class LogWindow
         started = Unformatted(model.Message(line, out bool cut), started);
         if (cut)
         {
-            _ = Unformatted(Ellipsis, started);
+            started = Unformatted(Ellipsis, started);
+        }
+
+        if (!started)
+        {
+            // A refused prefix and an empty, uncut first line: an empty text widget still takes the line's height, so the
+            // clipper's rows stay one fixed height.
+            DrawText(Ellipsis[..0]);
         }
 
         ImGui.PopStyleColor();

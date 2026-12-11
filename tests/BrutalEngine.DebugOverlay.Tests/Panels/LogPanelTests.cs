@@ -173,6 +173,56 @@ public sealed class LogPanelTests
     }
 
     [Fact]
+    public void Lines_DrawnInTheirLevelsColour()
+    {
+        using var fixture = new OverlayFixture();
+        var sink = new MemoryLogSink(16, 4096);
+        using Overlay overlay = fixture.Create(fixture.Options() with { LogTail = sink });
+        LogRecords.Write(sink, LogLevel.Debug, "debug line");
+        LogRecords.Write(sink, LogLevel.Warning, "warning line\nsecond");
+        LogRecords.Write(sink, LogLevel.Error, "error line");
+        overlay.LogPanel.Model!.MinimumLevel = LogLevel.Trace;
+
+        LaidOut(fixture, overlay, frames: 2);
+
+        // Each row's glyphs, prefix, message and " …" alike, carry its own level's colour and no other level's.
+        LogLevel[] levels = [LogLevel.Debug, LogLevel.Warning, LogLevel.Error];
+        uint[][] rows = OverlayFixture.ReadContext(overlay, context => RowColours(context, levels.Length));
+        for (int row = 0; row < levels.Length; row++)
+        {
+            Assert.Equal([Packed(LogWindow.Colour(levels[row]))], rows[row]);
+        }
+    }
+
+    [Fact]
+    public void RefusedPrefix_EmptyLine_KeepsItsHeight()
+    {
+        using var fixture = new OverlayFixture();
+        var sink = new MemoryLogSink(16, 64 * 1024);
+        using Overlay overlay = fixture.Create(fixture.Options() with { LogTail = sink });
+
+        // Each prefix takes 3,022 bytes with its NUL, so after "0 dropped" five fit in the 16 KiB text buffer and the
+        // rest are refused. Row 5's message is a bare line break: nothing to draw once its prefix is refused. Row 6 is
+        // drawn by its message alone.
+        string category = new('c', 3000);
+        for (int i = 0; i < 5; i++)
+        {
+            LogRecords.Write(sink, LogLevel.Warning, "fits", category);
+        }
+
+        LogRecords.Write(sink, LogLevel.Warning, "\n", category);
+        LogRecords.Write(sink, LogLevel.Error, "after", category);
+
+        LaidOut(fixture, overlay, frames: 2);
+
+        // Row 6's glyphs sit in row 6, one fixed line height below row 5, not drawn over it.
+        Assert.Equal(5, TimingText.LogLines(overlay).Length - 1);
+        uint[][] rows = OverlayFixture.ReadContext(overlay, context => RowColours(context, 7));
+        Assert.Empty(rows[5]);
+        Assert.Equal([Packed(LogWindow.Colour(LogLevel.Error))], rows[6]);
+    }
+
+    [Fact]
     public void Colour_DistinctPerLevel()
     {
         // Trace and Debug grey, Information white, Warning yellow, Error and Critical reds.
@@ -232,6 +282,23 @@ public sealed class LogPanelTests
 
     private static unsafe ImGuiWindowPtr Named(ImGuiContextPtr context, string name) =>
         context.Windows.Span.ToArray().Single(w => Marshal.PtrToStringUTF8((nint)w.Name) == name);
+
+    // Per row of the lines child, from the top, the distinct level colours its vertices carry; the vertices of other
+    // colours (the child's background, borders and scrollbars) are left out.
+    private static uint[][] RowColours(ImGuiContextPtr context, int rows)
+    {
+        uint[] palette = [.. Enumerable.Range(0, 6).Select(l => Packed(LogWindow.Colour((LogLevel)l)))];
+        ImGuiWindowPtr window = LinesWindow(context);
+        float top = window.DC.CursorStartPos.Y;
+        float height = ImGui.GetTextLineHeightWithSpacing();
+        ImDrawVert[] vertices = [.. window.DrawList.VtxBuffer.Span.ToArray().Where(v => palette.Contains(v.col))];
+        return
+        [
+            .. Enumerable.Range(0, rows).Select(row => vertices
+                .Where(v => v.pos.Y >= top + (row * height) && v.pos.Y < top + ((row + 1) * height))
+                .Select(v => v.col).Distinct().ToArray()),
+        ];
+    }
 
     // The log window's scrolling child, which holds the lines.
     private static unsafe ImGuiWindowPtr LinesWindow(ImGuiContextPtr context) =>
