@@ -9,6 +9,14 @@
   <Import Project="$(_SampleParentTargets)" Condition="'$(_SampleParentTargets)' != ''" />
 
   <!--
+    The Runtime host's development-build switch (docs/design/runtime.md section 9). A package reference to
+    BrutalEngine.Runtime imports this file through NuGet's buildTransitive folder; the samples reference the project, so
+    they import it here. A Release build of a sample is then a release build of a game: validation, the leak check and
+    the debug overlay stay off unless asked for.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)../src/BrutalEngine.Runtime/build/BrutalEngine.Runtime.props" />
+
+  <!--
     BRUTAL's licence duties for a product built on it, met next to each sample's executable (nothing is vendored into
     the repo):
     - LICENSE 1.0: BRUTAL's copyright and permission notice ship with every copy, as LICENSE.txt.
