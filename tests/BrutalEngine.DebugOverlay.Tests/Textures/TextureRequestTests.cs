@@ -52,6 +52,7 @@ public sealed unsafe class TextureRequestTests
         // The frame that lands the writes copies exactly the atlas's texels; an OK texture asks for nothing more.
         rig.SubmitFrame();
         Assert.Equal((long)atlas.Width * atlas.Height * 4, rig.Device.Statistics.UploadBytesLastFrame);
+        Assert.Equal([(texture, new TextureRegion(0, 0, 512, 128))], rig.Backend.Copies);
         int calls = rig.Backend.LastFake.Calls.Count;
         Assert.True(rig.Overlay.UpdateTextures().IsSuccess);
         Assert.Equal(calls, rig.Backend.LastFake.Calls.Count);
@@ -119,6 +120,7 @@ public sealed unsafe class TextureRequestTests
         Assert.True(rig.Backend.Holds(request.Pixels, request.Pitch, 37, 21, 61, 28));
         rig.SubmitFrame();
         Assert.Equal(61L * 28 * 4, rig.Device.Statistics.UploadBytesLastFrame);
+        Assert.Equal((2, (rig.Backend.Textures[0].Id, new TextureRegion(37, 21, 61, 28))), (rig.Backend.Copies.Count, rig.Backend.Copies[^1]));
         Texture updated = Assert.Single(rig.Textures());
         Assert.Equal((ImTextureStatus.OK, 1), (updated.Status, (int)updated.TexId));
     }

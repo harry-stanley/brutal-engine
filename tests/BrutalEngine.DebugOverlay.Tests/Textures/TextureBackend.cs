@@ -26,6 +26,9 @@ internal sealed class TextureBackend(FakeGraphicsBackend inner) : IGraphicsBacke
     /// <summary>Each bind group created, in order, across devices.</summary>
     public List<(ulong Id, BindGroupLayoutHandle Layout, BindGroupEntry[] Entries, BindGroupLifetime Lifetime, string? DebugName)> BindGroups { get; } = [];
 
+    /// <summary>Each copy into a texture the devices executed: the texture's backend id and the region, in order.</summary>
+    public List<(ulong Texture, TextureRegion Region)> Copies { get; } = [];
+
     /// <summary>The live host-visible buffers of every live device: their ids, mapped memory and sizes.</summary>
     public List<(IBackendDevice Device, ulong Id, nint Mapped, long Size)> HostBuffers { get; } = [];
 
@@ -153,7 +156,19 @@ internal sealed class TextureBackend(FakeGraphicsBackend inner) : IGraphicsBacke
         public Result WaitForFrame(int frameSlot) => inner.WaitForFrame(frameSlot);
         public Result<bool> IsFrameComplete(int frameSlot) => inner.IsFrameComplete(frameSlot);
         public Result BeginFrame(int frameSlot) => inner.BeginFrame(frameSlot);
-        public Result Execute(in FramePlan plan) => inner.Execute(plan);
+        public Result Execute(in FramePlan plan)
+        {
+            for (var reader = new CommandReader(plan.Commands); reader.MoveNext();)
+            {
+                if (reader.Kind == CommandKind.CopyBufferToTexture)
+                {
+                    records.Copies.Add((reader.Payload<CopyBufferTextureCommand>().Texture, reader.Payload<CopyBufferTextureCommand>().Region));
+                }
+            }
+
+            return inner.Execute(plan);
+        }
+
         public bool TryReadTimestamps(int frameSlot, Span<ulong> ticks) => inner.TryReadTimestamps(frameSlot, ticks);
         public Result WaitIdle() => inner.WaitIdle();
         public void InjectValidationError() => inner.InjectValidationError();
