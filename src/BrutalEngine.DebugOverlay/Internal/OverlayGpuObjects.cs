@@ -1,13 +1,15 @@
 using System;
 using System.IO;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
 
 namespace BrutalEngine.DebugOverlay.Internal;
 
 /// <summary>
-/// The overlay's GPU objects (two shader modules, the bind group layout, the pipeline layout, the sampler and the
-/// <see cref="PipelineTable"/>) and its device-loss owner (docs/design/debug-overlay.md section 4).
+/// The overlay's GPU objects (two shader modules, the bind group layout, the pipeline layout, the sampler, the
+/// <see cref="PipelineTable"/> and the <see cref="TextureTable"/>) and its device-loss owner (docs/design/debug-overlay.md
+/// section 4).
 /// </summary>
 /// <remarks>
 /// Registered with the device once its objects exist. <see cref="OnDeviceLost"/> drops every handle without a device
@@ -32,10 +34,11 @@ internal sealed class OverlayGpuObjects : IGpuResourceOwner
     private PipelineLayoutHandle _pipelineLayout;
     private SamplerHandle _sampler;
 
-    private OverlayGpuObjects(GraphicsDevice device)
+    private OverlayGpuObjects(GraphicsDevice device, LogCategory log)
     {
         _device = device;
         Pipelines = new PipelineTable(device, this);
+        Textures = new TextureTable(device, this, log);
     }
 
     /// <summary>The vertex module. Each handle is the null handle while the objects don't exist (lost, not recreated).</summary>
@@ -56,16 +59,20 @@ internal sealed class OverlayGpuObjects : IGpuResourceOwner
     /// <summary>The overlay's pipelines, one per target format.</summary>
     public PipelineTable Pipelines { get; }
 
+    /// <summary>The overlay's textures, made at ImGui's request.</summary>
+    public TextureTable Textures { get; }
+
     /// <summary>Creates the objects on <paramref name="device"/>, then registers them as a device-loss owner.</summary>
     /// <param name="device">The overlay's device; not owned.</param>
+    /// <param name="log">The overlay's log category, for the texture table's warnings.</param>
     /// <returns>
     /// The objects; or the first creation's failure, the device's error unchanged, after destroying, newest first, every
     /// object created before it.
     /// </returns>
     /// <remarks>An exception from the device also destroys what was created first. Allocates.</remarks>
-    public static Result<OverlayGpuObjects> Create(GraphicsDevice device)
+    public static Result<OverlayGpuObjects> Create(GraphicsDevice device, LogCategory log)
     {
-        var objects = new OverlayGpuObjects(device);
+        var objects = new OverlayGpuObjects(device, log);
         if (objects.CreateObjects().TryGetError(out EngineError error))
         {
             return error;
@@ -84,12 +91,16 @@ internal sealed class OverlayGpuObjects : IGpuResourceOwner
         return objects;
     }
 
-    /// <summary>Unregisters the owner, then destroys every pipeline and object that exists. A second call does nothing.</summary>
+    /// <summary>
+    /// Unregisters the owner, then destroys every texture with its bind group, every pipeline and every object that
+    /// exists. A second call does nothing.
+    /// </summary>
     /// <remarks>The device must not be disposed yet: its <see cref="ObjectDisposedException"/> propagates.</remarks>
     public void Dispose()
     {
         _registration?.Dispose();
         _registration = null;
+        Textures.DestroyAll();
         Pipelines.DestroyAll();
         DestroyObjects();
     }
