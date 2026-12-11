@@ -9,6 +9,7 @@ using BrutalEngine.Platform.Vfs;
 using BrutalEngine.Runtime.Internal.CommandLine;
 using BrutalEngine.Runtime.Internal.Config;
 using BrutalEngine.Runtime.Internal.Logging;
+using BrutalEngine.Runtime.Splash;
 using BrutalEngine.World;
 
 namespace BrutalEngine.Runtime.Internal;
@@ -23,7 +24,8 @@ internal sealed partial class HostRun
     private bool _fileValidation;
 
     // Runs the start-up steps in order until one fails. GraphicsBackend is skipped when HostBackends.Graphics gives the
-    // backend; the three graphics steps are skipped without a surface.
+    // backend; the three graphics steps and Splash are skipped without a surface. With a splash, GameInitialize runs in
+    // the frame loop once the splash completes (HostRun.Loop.cs).
     private HostFailure? Start()
     {
         bool graphics = _options.Headless != HeadlessMode.NoSurface;
@@ -33,7 +35,8 @@ internal sealed partial class HostRun
             ?? Step(HostStep.Platform, StartPlatform) ?? Step(HostStep.UserData, MountFiles)
             ?? (graphics ? Step(HostStep.Window, CreateMainWindow) ?? Step(HostStep.GraphicsDevice, CreateDevice) : null)
             ?? Step(HostStep.World, CreateWorld) ?? Step(HostStep.Modules, StartModules)
-            ?? Step(HostStep.GameInitialize, InitializeGame);
+            ?? (graphics ? Step(HostStep.Splash, StartSplash) : null)
+            ?? (_splash is null ? Step(HostStep.GameInitialize, InitializeGame) : null);
     }
 
     // Runs one step; on success the step has pushed its undo. A failure is named after the step; Run reports it.
@@ -269,7 +272,7 @@ internal sealed partial class HostRun
         }
 
         _world = new EcsWorld(_options.World with { Allocator = allocator, Clock = clock });
-        _undo.Push(_world.Dispose);
+        _undo.Push(DisposeWorld);
         _frameClock = new FixedStepClock(_options.Loop, clock.TimestampFrequency, clock.GetTimestamp());
         _context = new EngineContext(_options, _logger!, _platform, _window, _graphics, _swapchain, _world, _files, _frameClock, _logTail!);
         foreach (HostFailure degradation in _degradations)
@@ -278,6 +281,18 @@ internal sealed partial class HostRun
         }
 
         return Result.Success;
+    }
+
+    // Teardown: the splash's GPU objects if the run ended during the splash (unless a GPU timeout abandoned them with the
+    // device), then the world.
+    private void DisposeWorld()
+    {
+        if (!_abandonGpu)
+        {
+            _splash?.Dispose();
+        }
+
+        _world!.Dispose();
     }
 
     // The engine allocator, made by the first step that needs it (GraphicsDevice, else World). With the leak check on (by
@@ -347,6 +362,30 @@ internal sealed partial class HostRun
         }
 
         return started;
+    }
+
+    // Splash: with the splash turned off, a warning naming the licence and no splash; otherwise the renderers of the BRUTAL
+    // logo and the game logos for the main swapchain's format, timed on the platform's clock, or by presented frames
+    // under Offscreen. A failure is fatal: a licence duty is never skipped silently. The world's undo disposes them.
+    private Result StartSplash()
+    {
+        SplashOptions options = _options.Splash;
+        if (!options.Enabled)
+        {
+            _log.Warning($"The splash is turned off (EngineOptions.Splash.Enabled is false). BRUTAL LICENSE 2.2 requires the BRUTAL logo before gameplay, so this is the game developer's decision and responsibility.");
+            return Result.Success;
+        }
+
+        long? ticksPerSecond = _options.Headless == HeadlessMode.Offscreen ? null : _platform!.Clock.TimestampFrequency;
+        TextureFormat format = _graphics!.GetSwapchainInfo(_swapchain).Format;
+        Result<SplashSequence> created = SplashSequence.Create(_graphics, format, options, ticksPerSecond, SplashRenderer.Create);
+        if (!created.TryGetValue(out SplashSequence? splash))
+        {
+            return created.ToResult();
+        }
+
+        _splash = splash;
+        return Result.Success;
     }
 
     // GameInitialize: the game's initialisation, then the three loop schedules are built, so the frame loop won't build

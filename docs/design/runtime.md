@@ -171,7 +171,7 @@ public enum HostStep
 | `Teardown` | Splash resources, the world (`EcsWorld.Dispose`), the swapchain, the device, the window, the platform, in that order | none | |
 | `LeakCheck` | `GraphicsDevice.ThrowIfLeaks()` after the swapchain is destroyed and before the device's `Dispose`; `TrackingAllocator.ThrowIfLeaks()` once everything given the wrapper is disposed: after the device, or right after the world without a surface (the "Leak check" bullet below) | leaks: logged at `Error`, exit 4 | when `LeakCheck` |
 
-- **Fatal vs degradable** follows docs/03: "Audio is degradable. Graphics is fatal." (`docs/03-architecture.md:53`). A fatal failure is logged at `Critical`, shown in a message box with its user-facing message (the rule below), and ends the run with exit 3 before `Running`, or 4 from it. A degradable failure is logged at `Warning`, recorded in `EngineContext.Degradations`, and the run continues without that service.
+- **Fatal vs degradable** follows docs/03: "Audio is degradable. Graphics is fatal." (`docs/03-architecture.md:53`). A fatal failure is logged at `Critical`, shown in a message box with its user-facing message (the rule below), and ends the run with exit 3 before `Running`, or 4 from it. The code follows the phase, not the step: a `Running` failure during the splash (a failed `Recover()` or swapchain recreation) exits 3, because the game hasn't started. A degradable failure is logged at `Warning`, recorded in `EngineContext.Degradations`, and the run continues without that service.
 - **Which message box.** No box when the platform is headless, when the `CI` environment variable is set, or (for crashes) when `CrashReportOptions.ShowMessageBox` is false. Otherwise a live platform, default or custom, always gets `IPlatform.ShowMessageBox` with `MessageBoxKind.Error`. When there is no live platform (it never started, or it is already disposed), the host calls `HostBackends.ShowFatalError` if set; if it is null and the default SDL platform was requested, `SdlPlatform.TryShowFatalError` (`docs/design/platform.md:469`); with a custom platform and no `ShowFatalError`, nothing. The headless host sets `ShowFatalError` to its recorder, so tests never open a real dialog. `ShowFatalError` returns false when it showed no box, as `TryShowFatalError` does, and shouldn't throw; the host treats a throw like false. A box that fails is logged and ignored.
 - **Partial teardown.** A failure at any step undoes exactly the steps that completed, in reverse: modules that started are stopped, the world is disposed, the device is disposed before the window and the window before the platform (the surface rule of `docs/design/platform.md`, [section 4](platform.md#4-vulkan-surface-source)), and the logger last. A step that never ran is never undone. After a `TimedOut` device loss the GPU steps are abandoned instead of undone (section 4).
 - **Reserved steps.** The audio device and the asset database are absent in M1. Their steps are numbered 80 and 90, between `GraphicsDevice` and `Modules`, so they will start in the docs/03 order without renumbering `HostStep` (its values are spaced for that) and their services will be ready before any module starts. Audio will be degradable ("continuing without audio"), the asset database fatal.
@@ -306,6 +306,7 @@ public readonly record struct FrameTiming(int Steps, float Alpha, TimeSpan Delta
 while not exit requested and FrameLimit not reached:
     platform.PumpEvents()                                  # main thread
     QuitRequested, or WindowCloseRequested for the main window -> request exit
+    if phase == Splash: a press ends the current logo; if the splash is complete: phase transition (below)
     if the main window is minimised (State has Minimized, or a side of PixelSize is zero):
         modules.BeginFrame; modules.EndFrame               # the batch reaches the modules; not a frame
         platform.WaitForEvents(1 s) unless exit requested; frameClock.Rebase(now); continue
@@ -328,7 +329,6 @@ while not exit requested and FrameLimit not reached:
                                less the frame's own elapsed time, at least 0)   # NoSurface pacing
     modules.EndFrame
     if graphics.IsLost: Recover(), or end the run          # Device loss, below
-    phase transitions (below)
 ```
 
 - **Phases.** The loop starts in `Splash`: events are pumped and frames presented, but no schedule runs and no module renders, because the game isn't initialised. The host rebases the frame clock just before the first loop frame, so set-up time isn't in the first `Delta`. When the splash completes (section 5), the host calls `IGame.Initialize` between two frames, builds the three schedules (so no `Build` allocates inside a measured frame), rebases the clock (initialisation time is not simulated), and switches to `Running`. A run without a splash (`NoSurface`, or the splash disabled) goes straight to `Running`.
@@ -410,6 +410,7 @@ The BRUTAL logo is 712x168, 8-bit RGBA, non-interlaced and `IDAT`-only, so it is
 **Timing and skipping.**
 
 - The BRUTAL logo comes first and lasts `BrutalLogoDuration` (at least 2.0 s, `ArgumentOutOfRangeException` below that). Nothing skips it before 2.0 s of on-screen time (credited as below). When its time is up it ends by itself; with a longer `BrutalLogoDuration`, a key press, mouse button or (later) gamepad button ends the rest of it, which is docs/01's "skippable-after-legible splash" (`docs/01-vision-and-scope.md:77`).
+- The press that ends the splash also reaches the game's first frame: the splash doesn't consume it, and it stays in the event batch that frame's `IPlatform.Events` holds.
 - Windowed runs time each logo on a **splash clock that counts only time the logo was on screen**. It doesn't use `FrameTiming.Delta`, which measures from the previous frame's start and so would include set-up before the first splash frame, a slow first frame, or a recovery:
   - After every **presented** frame (acquire `Acquired` or `Recreated`, and `SubmitFrame` `Ready`: section 4), the host reads `IPlatform.Clock.GetTimestamp()`: that frame's present timestamp `t_k`.
   - Frame `k` credits `t_k - t_(k-1)` to a logo only when frames `k-1` and `k` both presented that same logo. A logo's first presented frame credits 0, and so does the first presented frame after a frame that didn't present it (a `Skipped` or `Minimised` acquire, a lost device, a minimised wait). Gaps are never credited, even when the old image may still have been visible.

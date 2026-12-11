@@ -28,6 +28,7 @@ public sealed class HeadlessHostTests
         FakeGraphicsBackend hostBackend = new(new FakeBackendScript());
         EngineOptions engine = new HeadlessHostOptions().Engine with
         {
+            Splash = new SplashOptions { Enabled = false }, // not about the splash
             FrameLimit = 50,
             Backends = new HostBackends
             {
@@ -86,7 +87,7 @@ public sealed class HeadlessHostTests
     [Fact]
     public void Run_AllowedCommandLine_ReachesRun()
     {
-        EngineOptions engine = new HeadlessHostOptions().Engine with { CommandLine = ["--log-level", "trace", "--size", "640x480"] };
+        EngineOptions engine = new HeadlessHostOptions().Engine with { CommandLine = ["--log-level", "trace", "--size", "640x480"], Splash = new SplashOptions { Enabled = false } };
         using HeadlessHost host = new(new HeadlessHostOptions { Engine = engine, Graphics = new FakeGraphicsBackend(new FakeBackendScript()) });
         bool traceEnabled = false;
         WindowSize? windowSize = null;
@@ -165,7 +166,7 @@ public sealed class HeadlessHostTests
     [InlineData(false, HeadlessMode.None)] // no graphics forces NoSurface: no box
     public void FatalError_RecordedNotShown(bool graphics, HeadlessMode requested)
     {
-        EngineOptions engine = new HeadlessHostOptions().Engine with { Application = "Rocket", Headless = requested };
+        EngineOptions engine = new HeadlessHostOptions().Engine with { Application = "Rocket", Headless = requested, Splash = new SplashOptions { Enabled = false } };
         using HeadlessHost host = new(new HeadlessHostOptions { Engine = engine, Graphics = graphics ? new FakeGraphicsBackend(new FakeBackendScript()) : null });
         PlatformProbeGame game = new() { InitializeResult = new EngineError(ErrorKind.Unsupported, "The save is broken.", 0) };
 
@@ -212,7 +213,7 @@ public sealed class HeadlessHostTests
         {
             try
             {
-                using HeadlessHost host = new(new HeadlessHostOptions { Graphics = new FakeGraphicsBackend(new FakeBackendScript()), FrameTime = frameTime });
+                using HeadlessHost host = new(new HeadlessHostOptions { Engine = new HeadlessHostOptions().Engine with { Splash = new SplashOptions { Enabled = false } }, Graphics = new FakeGraphicsBackend(new FakeBackendScript()), FrameTime = frameTime });
                 PlatformProbeGame game = new()
                 {
                     OnInitialize = () => bothStarted.SignalAndWait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken),
@@ -291,7 +292,7 @@ public sealed class HeadlessHostTests
     public void Run_GamePlatformCalls_ForwardedToFake(bool graphics)
     {
         // Every IPlatform member a game reaches through context.Platform, with values a dropped or altered forward changes.
-        using HeadlessHost host = new(new HeadlessHostOptions { Graphics = graphics ? new FakeGraphicsBackend(new FakeBackendScript()) : null });
+        using HeadlessHost host = new(new HeadlessHostOptions { Engine = new HeadlessHostOptions().Engine with { Splash = new SplashOptions { Enabled = false } }, Graphics = graphics ? new FakeGraphicsBackend(new FakeBackendScript()) : null });
         MessageBoxRequest box = new(MessageBoxKind.Warning, "Fuel", "Low.");
         PlatformCalls? calls = null;
         PlatformProbeGame game = new()

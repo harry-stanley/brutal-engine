@@ -132,8 +132,7 @@ public sealed record EngineOptions
 
     /// <summary>
     /// The engine splash shown before gameplay. Default: <see cref="SplashOptions"/>' own defaults, the BRUTAL logo for
-    /// 2 s and no game logos. Not used under <see cref="HeadlessMode.NoSurface"/>, which has no splash. Validated, but not
-    /// read by the host yet: the splash phase follows in the next change.
+    /// 2 s and no game logos. Not used under <see cref="HeadlessMode.NoSurface"/>, which has no splash.
     /// </summary>
     public SplashOptions Splash { get; init; } = new();
 }

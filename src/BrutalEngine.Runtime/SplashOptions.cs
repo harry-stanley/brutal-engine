@@ -14,8 +14,7 @@ namespace BrutalEngine.Runtime;
 /// throws <see cref="ArgumentOutOfRangeException"/> for a duration out of range or <see cref="ArgumentException"/> for a
 /// <see langword="null"/> <see cref="GameLogos"/> or entry, naming the property. Equality compares
 /// <see cref="GameLogos"/> by reference. An immutable record, safe to share between threads. Creating one allocates;
-/// reading it doesn't. The host doesn't read these options yet: the splash phase that shows them follows in the next
-/// change.
+/// reading it doesn't.
 /// </remarks>
 public sealed record SplashOptions
 {
