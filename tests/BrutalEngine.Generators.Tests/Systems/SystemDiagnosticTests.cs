@@ -94,12 +94,14 @@ public sealed class SystemDiagnosticTests
     public void Valid_ContextEntityAndComponents_ReportNothing()
     {
         // The documented limits, accepted: the context first, the entity right after it (and the entity alone first),
-        // exactly 8 components, ref and in. A struct with no field but a primary-constructor parameter isn't a tag,
-        // nor is a component that is a type parameter.
+        // exactly 8 components, ref and in. A struct with a primary-constructor parameter isn't a tag, captured or not
+        // (the component generator's IsTag rule, because the compiler may capture it into a hidden field), nor is a
+        // component that is a type parameter.
         const string declaration = """
             public struct Captured(int value) : IComponent { public readonly int Value => value; static ComponentInfo IComponent.Info => default; }
+            public struct Uncaptured(int value) : IComponent { static ComponentInfo IComponent.Info => default; }
             [EcsSystem] public sealed partial class Eight { private void Execute(in SystemContext c, Entity e, ref Slot<S1> a, in Slot<S2> b, ref Slot<S3> d, in Slot<S4> f, ref Slot<S5> g, in Slot<S6> h, ref Slot<S7> i, in Slot<S8> j) { } }
-            [EcsSystem] public sealed partial class First { private void Execute(Entity e, in Captured c) { } }
+            [EcsSystem] public sealed partial class First { private void Execute(Entity e, in Captured c, ref Uncaptured u) { } }
             [EcsSystem] public sealed partial class Typed<TComponent> where TComponent : unmanaged, IComponent { private void Execute(ref TComponent value) { } }
             """;
         (_, GeneratorRunResult result) = Run(declaration);
