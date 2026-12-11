@@ -60,6 +60,17 @@ BrutalEngine.DebugOverlay.OverlayRecordStats.TexturesUpdated.get -> int
 BrutalEngine.DebugOverlay.OverlayRecordStats.TexturesUpdated.init -> void
 BrutalEngine.DebugOverlay.OverlayRecordStats.Vertices.get -> int
 BrutalEngine.DebugOverlay.OverlayRecordStats.Vertices.init -> void
+BrutalEngine.DebugOverlay.OverlayScheduleTimings
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.Deconstruct(out string! Name, out int Runs, out System.ReadOnlyMemory<BrutalEngine.World.SystemTiming> Systems) -> void
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.Equals(BrutalEngine.DebugOverlay.OverlayScheduleTimings other) -> bool
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.Name.get -> string!
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.Name.init -> void
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.OverlayScheduleTimings() -> void
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.OverlayScheduleTimings(string! Name, int Runs, System.ReadOnlyMemory<BrutalEngine.World.SystemTiming> Systems) -> void
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.Runs.get -> int
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.Runs.init -> void
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.Systems.get -> System.ReadOnlyMemory<BrutalEngine.World.SystemTiming>
+BrutalEngine.DebugOverlay.OverlayScheduleTimings.Systems.init -> void
 BrutalEngine.DebugOverlay.OverlayTarget
 BrutalEngine.DebugOverlay.OverlayTarget.Deconstruct(out BrutalEngine.Graphics.TextureViewHandle View, out int Width, out int Height, out BrutalEngine.Graphics.TextureFormat Format) -> void
 BrutalEngine.DebugOverlay.OverlayTarget.Equals(BrutalEngine.DebugOverlay.OverlayTarget other) -> bool
@@ -78,6 +89,7 @@ override BrutalEngine.DebugOverlay.OverlayOptions.Equals(object? obj) -> bool
 override BrutalEngine.DebugOverlay.OverlayOptions.GetHashCode() -> int
 override BrutalEngine.DebugOverlay.OverlayOptions.ToString() -> string!
 override BrutalEngine.DebugOverlay.OverlayRecordStats.GetHashCode() -> int
+override BrutalEngine.DebugOverlay.OverlayScheduleTimings.GetHashCode() -> int
 override BrutalEngine.DebugOverlay.OverlayTarget.GetHashCode() -> int
 static BrutalEngine.DebugOverlay.Overlay.Create(BrutalEngine.DebugOverlay.OverlayOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.DebugOverlay.Overlay!>
 static BrutalEngine.DebugOverlay.OverlayCapture.None.get -> BrutalEngine.DebugOverlay.OverlayCapture
@@ -87,11 +99,15 @@ static BrutalEngine.DebugOverlay.OverlayOptions.operator !=(BrutalEngine.DebugOv
 static BrutalEngine.DebugOverlay.OverlayOptions.operator ==(BrutalEngine.DebugOverlay.OverlayOptions? left, BrutalEngine.DebugOverlay.OverlayOptions? right) -> bool
 static BrutalEngine.DebugOverlay.OverlayRecordStats.operator !=(BrutalEngine.DebugOverlay.OverlayRecordStats left, BrutalEngine.DebugOverlay.OverlayRecordStats right) -> bool
 static BrutalEngine.DebugOverlay.OverlayRecordStats.operator ==(BrutalEngine.DebugOverlay.OverlayRecordStats left, BrutalEngine.DebugOverlay.OverlayRecordStats right) -> bool
+static BrutalEngine.DebugOverlay.OverlayScheduleTimings.operator !=(BrutalEngine.DebugOverlay.OverlayScheduleTimings left, BrutalEngine.DebugOverlay.OverlayScheduleTimings right) -> bool
+static BrutalEngine.DebugOverlay.OverlayScheduleTimings.operator ==(BrutalEngine.DebugOverlay.OverlayScheduleTimings left, BrutalEngine.DebugOverlay.OverlayScheduleTimings right) -> bool
 static BrutalEngine.DebugOverlay.OverlayTarget.operator !=(BrutalEngine.DebugOverlay.OverlayTarget left, BrutalEngine.DebugOverlay.OverlayTarget right) -> bool
 static BrutalEngine.DebugOverlay.OverlayTarget.operator ==(BrutalEngine.DebugOverlay.OverlayTarget left, BrutalEngine.DebugOverlay.OverlayTarget right) -> bool
 ~override BrutalEngine.DebugOverlay.OverlayCapture.Equals(object obj) -> bool
 ~override BrutalEngine.DebugOverlay.OverlayCapture.ToString() -> string
 ~override BrutalEngine.DebugOverlay.OverlayRecordStats.Equals(object obj) -> bool
 ~override BrutalEngine.DebugOverlay.OverlayRecordStats.ToString() -> string
+~override BrutalEngine.DebugOverlay.OverlayScheduleTimings.Equals(object obj) -> bool
+~override BrutalEngine.DebugOverlay.OverlayScheduleTimings.ToString() -> string
 ~override BrutalEngine.DebugOverlay.OverlayTarget.Equals(object obj) -> bool
 ~override BrutalEngine.DebugOverlay.OverlayTarget.ToString() -> string

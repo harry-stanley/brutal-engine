@@ -190,6 +190,12 @@
           "BrutalEngine.Core": "[1.0.0, )"
         }
       },
+      "brutalengine.world": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Core": "[1.0.0, )"
+        }
+      },
       "Microsoft.Extensions.ObjectPool": {
         "type": "CentralTransitive",
         "requested": "[11.0.0, )",

@@ -9,11 +9,13 @@
     An L4 host (docs/design/debug-overlay.md, "Layering"): input through Platform's abstraction, drawing through Graphics,
     and no backend. Ahwoo.Brutal.ImGui brings the native imgui library (Ahwoo.BRUTAL.ImGui.Native) and, through
     Ahwoo.Brutal.Strings, the ObjectPool closure ADR-0011 allows here. No GLFW or OpenGL package (ADR-0013).
+    World (L3) for SystemTiming, the per-system timings the frame-timings window shows.
   -->
   <ItemGroup>
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
     <ProjectReference Include="../BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
     <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
+    <ProjectReference Include="../BrutalEngine.World/BrutalEngine.World.csproj" />
     <PackageReference Include="Ahwoo.Brutal.ImGui" />
   </ItemGroup>
 

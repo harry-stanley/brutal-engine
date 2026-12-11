@@ -335,7 +335,8 @@
           "Ahwoo.Brutal.ImGui": "[2026.10.3, )",
           "BrutalEngine.Core": "[1.0.0, )",
           "BrutalEngine.Graphics": "[1.0.0, )",
-          "BrutalEngine.Platform": "[1.0.0, )"
+          "BrutalEngine.Platform": "[1.0.0, )",
+          "BrutalEngine.World": "[1.0.0, )"
         }
       },
       "brutalengine.graphics": {
