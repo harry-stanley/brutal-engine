@@ -158,6 +158,11 @@ jobs:
         with:
           global-json-file: global.json
       - uses: ./.github/actions/dotnet-restore
+      # dotnet format loads source generators from their built assemblies and doesn't build them, so code that
+      # consumes generated members (the AOT smoke's world scenario) only compiles once the generator is built. The
+      # smoke harness references its Release build.
+      - name: Build the World source generators
+        run: dotnet build src/BrutalEngine.Generators -c Release --no-restore
       - name: Check formatting
         run: dotnet format BrutalEngine.slnx --verify-no-changes --no-restore
 
@@ -350,6 +355,9 @@ jobs:
       # The full device through GraphicsDevice: offscreen frames, clears and a readback, with validation counted to 0.
       - name: Run graphics-device (JIT)
         run: dotnet run --project tests/BrutalEngine.Aot.Smoke -c Release --no-build -- graphics-device
+      # A world with generated components and a generated system: 100,000 entities, 60 frames, sums and leaks checked.
+      - name: Run world (JIT)
+        run: dotnet run --project tests/BrutalEngine.Aot.Smoke -c Release --no-build -- world
       - name: Negative test (JIT, injected validation error must exit 2)
         run: |
           set +e
@@ -408,6 +416,8 @@ jobs:
         run: ./artifacts/aot/BrutalEngine.Aot.Smoke graphics-vulkan
       - name: Run graphics-device (NativeAOT)
         run: ./artifacts/aot/BrutalEngine.Aot.Smoke graphics-device
+      - name: Run world (NativeAOT)
+        run: ./artifacts/aot/BrutalEngine.Aot.Smoke world
       - name: Negative test (NativeAOT, injected validation error must exit 2)
         run: |
           set +e

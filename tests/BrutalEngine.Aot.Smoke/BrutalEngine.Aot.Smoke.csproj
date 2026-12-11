@@ -16,5 +16,20 @@
     <PackageReference Include="Ahwoo.Brutal.Vulkan" />
     <PackageReference Include="Ahwoo.Brutal.Vulkan.Abstractions" />
     <ProjectReference Include="../../src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
+    <ProjectReference Include="../../src/BrutalEngine.World/BrutalEngine.World.csproj" />
+  </ItemGroup>
+
+  <!--
+    The world scenario's components and system are generated. Referenced as a consumer of the World package gets the
+    generator (build-time only, so no lock-file entry); a project reference to World alone doesn't bring it.
+    dotnet format evaluates this project in the Debug configuration and loads the generator from its built assembly
+    without building it, so the reference pins the Release build: the one the solution build and CI's format job make.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/BrutalEngine.Generators/BrutalEngine.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"
+                      SetConfiguration="Configuration=Release" />
   </ItemGroup>
 </Project>
