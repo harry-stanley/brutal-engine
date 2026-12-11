@@ -27,6 +27,9 @@ public sealed class ScissorTests
         { "zero width", [0, 0], [1, 1], [10, 10, 10, 50], null },
         { "zero height", [0, 0], [1, 1], [10, 10, 50, 10], null },
         { "fractional edges", [0, 0], [1, 1], [10.25f, 20.75f, 30.5f, 40.1f], [10, 20, 21, 21] },
+        { "scale 2, partly outside", [0, 0], [2, 2], [300, 200, 400, 300], [600, 400, 40, 80] },
+        { "scale 2, partly outside, display offset", [5, 8], [2, 2], [300, 200, 400, 300], [590, 384, 50, 96] },
+        { "scale 2, fractional edges", [0, 0], [2, 2], [10.25f, 20.75f, 30.3f, 40.1f], [20, 41, 41, 40] },
     };
 
     [Theory]
