@@ -11,8 +11,8 @@ namespace BrutalEngine.Aot.Smoke;
 /// </summary>
 /// <remarks>
 /// Usage: <c>BrutalEngine.Aot.Smoke vulkan-offscreen [options]</c> or <c>BrutalEngine.Aot.Smoke graphics-vulkan
-/// [--vulkan-loader &lt;path&gt;]</c> or <c>BrutalEngine.Aot.Smoke graphics-device</c> or <c>BrutalEngine.Aot.Smoke world</c>;
-/// the options are listed in the usage text.
+/// [--vulkan-loader &lt;path&gt;]</c> or <c>BrutalEngine.Aot.Smoke graphics-device</c> or <c>BrutalEngine.Aot.Smoke world</c>
+/// or <c>BrutalEngine.Aot.Smoke generated-system-first-run</c>; the options are listed in the usage text.
 /// Exit codes are listed in <see cref="ExitCode"/>.
 /// </remarks>
 internal static class Program
@@ -32,6 +32,8 @@ internal static class Program
           render and read back three offscreen frames through GraphicsDevice with validation; no options
         Usage: BrutalEngine.Aot.Smoke world
           run a world with generated components and systems for 60 frames, then check its sums and leaks; no options
+        Usage: BrutalEngine.Aot.Smoke generated-system-first-run
+          run a schedule, add a generated system, and check its first run allocates no managed bytes; no options
         """;
 
     private static int Main(string[] args)
@@ -50,7 +52,9 @@ internal static class Program
         SmokeOptions? options = null;
         string? loaderPath = null;
         // The scenarios that take no options.
-        string? plain = args.Length > 0 && args[0] is GraphicsDeviceScenario.Name or WorldScenario.Name ? args[0] : null;
+        string? plain = args.Length > 0 && args[0] is GraphicsDeviceScenario.Name or WorldScenario.Name or GeneratedSystemFirstRunScenario.Name
+            ? args[0]
+            : null;
         string error = $"{plain} takes no options.";
         bool parsed = plain is not null ? args.Length == 1
             : args.Length > 0 && args[0] == GraphicsVulkanScenario.Name
@@ -66,6 +70,7 @@ internal static class Program
         try
         {
             ExitCode result = plain == WorldScenario.Name ? WorldScenario.Run()
+                : plain == GeneratedSystemFirstRunScenario.Name ? GeneratedSystemFirstRunScenario.Run()
                 : plain is not null ? GraphicsDeviceScenario.Run()
                 : options is null ? GraphicsVulkanScenario.Run(loaderPath) : VulkanOffscreenScenario.Run(options);
             Console.WriteLine(result == ExitCode.Pass ? "PASS" : $"FAIL ({result})");
@@ -84,7 +89,7 @@ internal static class Program
         error = string.Empty;
         if (args.Length == 0 || args[0] != "vulkan-offscreen")
         {
-            error = "Expected the scenario name 'vulkan-offscreen', 'graphics-vulkan', 'graphics-device' or 'world'.";
+            error = "Expected the scenario name 'vulkan-offscreen', 'graphics-vulkan', 'graphics-device', 'world' or 'generated-system-first-run'.";
             return false;
         }
 
@@ -182,6 +187,9 @@ internal enum ExitCode
 
     /// <summary>The world scenario's world left native memory allocated after it was disposed.</summary>
     Leak = 5,
+
+    /// <summary>The generated-system-first-run scenario's measured run allocated managed memory.</summary>
+    Allocation = 6,
 
     /// <summary>Bad command line.</summary>
     Usage = 64,
