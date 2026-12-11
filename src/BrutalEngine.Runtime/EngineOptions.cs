@@ -19,8 +19,9 @@ namespace BrutalEngine.Runtime;
 /// <see cref="GraphicsSettings.FramesInFlight"/> outside 1 to 3, a <see cref="LoggingOptions.MinimumLevel"/> that
 /// isn't a defined level, a <see cref="LoggingOptions.MemoryTailEntries"/> below 1 or
 /// <see cref="LoggingOptions.MemoryTailBytes"/> below 64, a <see langword="null"/> <see cref="CommandLine"/> or
-/// <see cref="LoggingOptions.AdditionalSinks"/> entry, a <see langword="null"/> nested settings object, or
-/// <see cref="Loop"/> settings that <see cref="FixedStepClock"/> rejects.
+/// <see cref="LoggingOptions.AdditionalSinks"/> entry, a <see langword="null"/> nested settings object,
+/// <see cref="Loop"/> settings that <see cref="FixedStepClock"/> rejects, or <see cref="Splash"/> settings that break
+/// <see cref="SplashOptions"/>' rules.
 /// </para>
 /// <para>
 /// Equality compares every property with its own type's equality: the nested settings records by value,
@@ -128,4 +129,11 @@ public sealed record EngineOptions
 
     /// <summary>The platform and graphics backends, and the fatal-error box. Default: the SDL 3 and Vulkan backends.</summary>
     public HostBackends Backends { get; init; } = new();
+
+    /// <summary>
+    /// The engine splash shown before gameplay. Default: <see cref="SplashOptions"/>' own defaults, the BRUTAL logo for
+    /// 2 s and no game logos. Not used under <see cref="HeadlessMode.NoSurface"/>, which has no splash. Validated, but not
+    /// read by the host yet: the splash phase follows in the next change.
+    /// </summary>
+    public SplashOptions Splash { get; init; } = new();
 }

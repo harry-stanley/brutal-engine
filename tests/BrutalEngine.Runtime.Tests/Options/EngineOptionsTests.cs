@@ -55,6 +55,13 @@ public sealed class EngineOptionsTests
         Assert.Null(options.Backends.CreatePlatform);
         Assert.Null(options.Backends.Graphics);
         Assert.Null(options.Backends.ShowFatalError);
+
+        Assert.NotNull(options.Splash);
+        Assert.True(options.Splash.Enabled);
+        Assert.Equal(TimeSpan.FromSeconds(2), options.Splash.BrutalLogoDuration);
+        Assert.NotNull(options.Splash.GameLogos);
+        Assert.Empty(options.Splash.GameLogos);
+        Assert.Equal(TimeSpan.FromSeconds(2), options.Splash.GameLogoDuration);
     }
 
     [Fact]
@@ -67,6 +74,7 @@ public sealed class EngineOptionsTests
         Assert.NotSame(first.Graphics, second.Graphics);
         Assert.NotSame(first.Backends, second.Backends);
         Assert.NotSame(first.Logging, second.Logging);
+        Assert.NotSame(first.Splash, second.Splash);
     }
 
     [Fact]
@@ -89,7 +97,7 @@ public sealed class EngineOptionsTests
     [Fact]
     public void Properties_AreTheNotesWithoutLaterOnes()
     {
-        // Splash, CrashReports and DebugOverlay arrive with the issues that add their types.
+        // CrashReports and DebugOverlay arrive with the issues that add their types.
         string[] names =
         [
             .. typeof(EngineOptions)
@@ -101,8 +109,8 @@ public sealed class EngineOptionsTests
         Assert.Equal(
             [
                 "Allocator", "Application", "ApplicationVersion", "Backends", "CommandLine", "ContentDirectory",
-                "FrameLimit", "Graphics", "Headless", "LeakCheck", "Logging", "Loop", "Organization", "UserDataDirectory", "Window",
-                "World",
+                "FrameLimit", "Graphics", "Headless", "LeakCheck", "Logging", "Loop", "Organization", "Splash", "UserDataDirectory",
+                "Window", "World",
             ],
             names);
     }

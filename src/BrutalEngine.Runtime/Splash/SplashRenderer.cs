@@ -103,9 +103,16 @@ internal sealed class SplashRenderer : IGpuResourceOwner, IDisposable
     }
 
     /// <summary>
+    /// Gets or sets the size of the logo whose fitted area caps this one's: <see langword="null"/> (the default) for the
+    /// BRUTAL logo, the BRUTAL logo's size for a game logo (<see cref="GameLogoScaling.Fit"/>).
+    /// </summary>
+    public PixelSize? AreaCap { get; set; }
+
+    /// <summary>
     /// Records the splash into an open frame: one render pass on <paramref name="target"/> that clears it to opaque
     /// black, then one 6-vertex draw of the logo into <see cref="SplashLayout.Fit"/>'s rectangle for
-    /// <paramref name="size"/> with <see cref="Margin"/>.
+    /// <paramref name="size"/> with <see cref="Margin"/>, or <see cref="GameLogoScaling.Fit"/>'s when
+    /// <see cref="AreaCap"/> is set.
     /// </summary>
     /// <param name="commands">The open frame's command list.</param>
     /// <param name="target">A colour-target view of the target, of <paramref name="size"/> and <paramref name="format"/>.</param>
@@ -138,7 +145,7 @@ internal sealed class SplashRenderer : IGpuResourceOwner, IDisposable
             throw new ArgumentException("The target view is the null handle.", nameof(target));
         }
 
-        PixelRect rect = SplashLayout.Fit(_logoSize, size, Margin);
+        PixelRect rect = AreaCap is { } cap ? GameLogoScaling.Fit(_logoSize, cap, size, Margin) : SplashLayout.Fit(_logoSize, size, Margin);
         if (!_ready)
         {
             return new EngineError(ErrorKind.Unavailable, "SplashRenderer.Record: the splash has no GPU objects; the device's recovery failed.");
