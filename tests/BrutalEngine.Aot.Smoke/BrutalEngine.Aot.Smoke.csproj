@@ -8,6 +8,11 @@
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!--
+      The generated-system-first-run scenario measures GC.GetAllocatedBytesForCurrentThread. The end of a background
+      GC's mark can make that count jump on an idle thread, so background GC is off, as in the allocation test projects.
+    -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <!-- Listed so the lock file covers the NativeAOT compiler packages for every supported RID. -->
     <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
   </PropertyGroup>

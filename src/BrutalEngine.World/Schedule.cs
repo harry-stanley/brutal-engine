@@ -42,7 +42,9 @@ namespace BrutalEngine.World;
 /// <para>
 /// <b>Allocation and threading.</b> Setup work: <see cref="Add"/>, <see cref="AddSyncPoint"/> and <see cref="Build"/>
 /// allocate. <see cref="Run"/> allocates no managed memory once the schedule is built and the archetypes its commands
-/// need exist. Every member but the properties is for the world's owner thread and throws
+/// need exist, a system's first run included: configuring a system binds its <see cref="ISystem.Run"/> to a delegate,
+/// and runs call that delegate, so no run makes an interface call into a system (under NativeAOT, the first interface
+/// call from one call site to a new type allocates while the runtime resolves it). Every member but the properties is for the world's owner thread and throws
 /// <see cref="WrongThreadException"/> on any other thread, and <see cref="ObjectDisposedException"/> once the world is
 /// disposed; and none of them can be called while a schedule of the same world runs. The properties only read fields.
 /// The schedule doesn't own its systems; the world owns the systems' command buffers and disposes them with itself.
@@ -341,7 +343,7 @@ public sealed class Schedule
         _world.Advance();
         SystemContext context = new(_world, entry.Buffer!, delta, system.LastRunTick, !system.HasRun);
         _world.AccessGuard.Enter(system, entry.Options.Name);
-        entry.System!.Run(in context);
+        entry.Run!(in context);
         _world.AccessGuard.Exit();
 
         // A system that disposed the world ends the run here, before its tick slot (freed with the world) is touched.
@@ -395,6 +397,9 @@ public sealed class Schedule
 
         entry.Access = builder;
         entry.Buffer = buffer;
+
+        // Resolved here, at build time, so the run's call is a delegate call rather than an interface call.
+        entry.Run = system.Run;
     }
 
     // Pairs in run order: a later entry never has a path to an earlier one, so one HasPath per pair is enough.
@@ -498,7 +503,14 @@ public sealed class Schedule
         }
     }
 
-    /// <summary>A system or sync point, with its validated options and, once configured, the system's access and buffer.</summary>
+    /// <summary>A system's <see cref="ISystem.Run"/>, bound when the schedule configures the system.</summary>
+    /// <param name="context">The context for this run.</param>
+    private delegate void SystemRun(in SystemContext context);
+
+    /// <summary>
+    /// A system or sync point, with its validated options and, once configured, the system's access, buffer and bound
+    /// <see cref="ISystem.Run"/>.
+    /// </summary>
     private sealed class Entry(ISystem? system, SystemOptions options)
     {
         public ISystem? System { get; } = system;
@@ -508,5 +520,7 @@ public sealed class Schedule
         public SystemBuilder? Access { get; set; }
 
         public CommandBuffer? Buffer { get; set; }
+
+        public SystemRun? Run { get; set; }
     }
 }
