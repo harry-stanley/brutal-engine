@@ -18,10 +18,12 @@ namespace BrutalEngine.DebugOverlay.Tests.Textures;
 /// </summary>
 internal sealed class TextureRig : IDisposable
 {
-    public TextureRig()
+    /// <param name="probe">A device-loss owner registered before the overlay, so it runs right after the overlay's callback.</param>
+    public TextureRig(IGpuResourceOwner? probe = null)
     {
         Backend = new TextureBackend(new FakeGraphicsBackend(Script));
         Device = GraphicsDevice.Create(Backend, new GraphicsDeviceOptions { Logger = Host.Logger }).Value;
+        Probe = probe is null ? null : Device.RegisterOwner(probe);
         Overlay = Overlay.Create(Host.Options() with { Device = Device }, Host.Native, Host.Allocator).Value;
     }
 
@@ -32,6 +34,8 @@ internal sealed class TextureRig : IDisposable
     public TextureBackend Backend { get; }
 
     public GraphicsDevice Device { get; }
+
+    public GpuOwnerRegistration? Probe { get; }
 
     public Overlay Overlay { get; }
 
@@ -129,6 +133,7 @@ internal sealed class TextureRig : IDisposable
         try
         {
             Overlay.Dispose();
+            Probe?.Dispose();
             Device.Dispose();
         }
         finally

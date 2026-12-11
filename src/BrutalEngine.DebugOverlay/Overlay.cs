@@ -22,7 +22,7 @@ namespace BrutalEngine.DebugOverlay;
 /// pipeline per target format, and the textures ImGui asks for, each with a bind group), and releases them in
 /// <see cref="Dispose"/>. It owns none of the objects in its <see cref="OverlayOptions"/>, which must outlive it. As the
 /// device's GPU resource owner, it drops its GPU objects without device calls on a loss and creates them again in
-/// <see cref="GraphicsDevice.Recover"/>, failing it if it can't.
+/// <see cref="GraphicsDevice.Recover"/>, failing it if it can't; its textures come back when ImGui asks for them again.
 /// </para>
 /// <para>
 /// <b>Threading.</b> The thread that calls <see cref="Create(OverlayOptions)"/> is the owner thread; it must be the device's owner thread
@@ -168,7 +168,7 @@ public sealed partial class Overlay : IDisposable
         Result<OverlayGpuObjects> gpu;
         try
         {
-            gpu = OverlayGpuObjects.Create(device, log);
+            gpu = OverlayGpuObjects.Create(device, native, created, log);
         }
         catch
         {

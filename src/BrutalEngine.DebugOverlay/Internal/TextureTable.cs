@@ -9,24 +9,26 @@ namespace BrutalEngine.DebugOverlay.Internal;
 
 /// <summary>
 /// The overlay's textures: honours ImGui's texture requests and maps the texture ids ImGui draws with to bind groups
-/// (docs/design/debug-overlay.md section 4, "Textures (<c>RendererHasTextures</c>)").
+/// (docs/design/debug-overlay.md section 4, "Textures (<c>RendererHasTextures</c>)" and "Device loss").
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Ids.</b> A texture id is the index of the texture's entry in the table plus one, never a GPU handle, so 0 stays
-/// ImGui's invalid id. Each entry holds the texture and its persistent bind group. A
-/// destroyed texture's index goes onto a free list, and an index is issued again only from that list, so never while its
-/// texture lives.
+/// ImGui's invalid id. Each entry holds the texture, its persistent bind group and the <c>ImTextureData</c> it was made
+/// for. A destroyed texture's index goes onto a free list, and an index is issued again only from that list, so never
+/// while its texture lives.
 /// </para>
 /// <para>
 /// <b>Threading.</b> The device's owner thread only. <see cref="Update"/> runs inside the overlay's ImGui scope;
-/// <see cref="Lookup"/> and <see cref="DestroyAll"/> make no ImGui call.
+/// <see cref="Drop"/> enters the scope itself; <see cref="Lookup"/> and <see cref="DestroyAll"/> make no ImGui call.
 /// </para>
 /// </remarks>
 /// <param name="device">The overlay's device; not owned.</param>
 /// <param name="objects">The bind group layout and sampler of every texture's bind group.</param>
+/// <param name="native">The overlay's native calls, for the scope <see cref="Drop"/> enters.</param>
+/// <param name="context">The overlay's ImGui context, live as long as the table.</param>
 /// <param name="log">The overlay's log category.</param>
-internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjects objects, LogCategory log)
+internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjects objects, IImGuiNative native, nint context, LogCategory log)
 {
     // Indexed by texture id minus one; a free entry has no texture and links to the next free index.
     private readonly List<Entry> _entries = [];
@@ -42,8 +44,9 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
     /// <param name="drawData">The draw data ImGui last rendered; null or without a texture list: nothing to do.</param>
     /// <returns>
     /// Success; or the first failure, after every other texture has been handled: <see cref="ErrorKind.Unsupported"/>
-    /// for a format other than <c>RGBA32</c>, or the device's error, unchanged (<see cref="ErrorKind.Unavailable"/> on a
-    /// lost device). A failed texture keeps its <c>Status</c>, so ImGui asks again next frame, and the first failure
+    /// for a format other than <c>RGBA32</c>, <see cref="ErrorKind.Unavailable"/> while the overlay's GPU objects are
+    /// missing (lost with the device and not recreated), or the device's error, unchanged (<see cref="ErrorKind.Unavailable"/>
+    /// on a lost device). A failed texture keeps its <c>Status</c>, so ImGui asks again next frame, and the first failure
     /// of each <see cref="ErrorKind"/> logs one <see cref="LogLevel.Warning"/>.
     /// </returns>
     /// <exception cref="InvalidOperationException">
@@ -92,6 +95,30 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
     /// <exception cref="InvalidOperationException"><paramref name="id"/> isn't a live entry of the table: an overlay bug.</exception>
     public BindGroupHandle Lookup(nint id) => _entries[IndexOf(id)].BindGroup;
 
+    /// <summary>
+    /// On device loss: inside the overlay's scope, sets every texture this table issued an id to the invalid id and
+    /// <c>Destroyed</c>, then forgets every entry, with no device call. ImGui then asks again for the textures still in use.
+    /// </summary>
+    public void Drop()
+    {
+        using (ImGuiScope scope = new(native, context))
+        {
+            foreach (Entry entry in _entries)
+            {
+                if (!entry.Texture.IsNull)
+                {
+                    // Sound: a live entry's texture data is still in ImGui's list, which frees it only once Destroyed.
+                    var texture = new ImTextureDataPtr((ImTextureData*)entry.Data);
+                    texture.SetTexID(ImTextureID.Invalid);
+                    texture.SetStatus(ImTextureStatus.Destroyed);
+                }
+            }
+        }
+
+        _entries.Clear();
+        _freeHead = -1;
+    }
+
     /// <summary>Destroys every texture and bind group the table holds; a second call does nothing.</summary>
     /// <remarks>Makes no ImGui call, so it runs after the context is gone. The device's exceptions propagate.</remarks>
     public void DestroyAll()
@@ -116,6 +143,11 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         if (texture.Format != ImTextureFormat.RGBA32)
         {
             return Fail(new EngineError(ErrorKind.Unsupported, NotRgba32), texture.Format);
+        }
+
+        if (objects.BindGroupLayout.IsNull)
+        {
+            return Fail(new EngineError(ErrorKind.Unavailable, "Overlay: its GPU objects were lost with the device and aren't recreated yet."));
         }
 
         // Room for the entry first, so nothing can fail once the GPU objects exist.
@@ -160,12 +192,12 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         if (index >= 0)
         {
             _freeHead = _entries[index].NextFree;
-            _entries[index] = new Entry(handle, bindGroup, -1);
+            _entries[index] = new Entry(handle, bindGroup, (nint)texture.Ptr, -1);
         }
         else
         {
             index = _entries.Count;
-            _entries.Add(new Entry(handle, bindGroup, -1));
+            _entries.Add(new Entry(handle, bindGroup, (nint)texture.Ptr, -1));
         }
 
         texture.SetTexID(new ImTextureID(index + 1));
@@ -198,7 +230,7 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         Entry entry = _entries[index];
         device.Destroy(entry.BindGroup);
         device.Destroy(entry.Texture);
-        _entries[index] = new Entry(default, default, _freeHead);
+        _entries[index] = new Entry(default, default, 0, _freeHead);
         _freeHead = index;
         texture.SetTexID(ImTextureID.Invalid);
         texture.SetStatus(ImTextureStatus.Destroyed);
@@ -245,5 +277,5 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         return error;
     }
 
-    private readonly record struct Entry(TextureHandle Texture, BindGroupHandle BindGroup, int NextFree);
+    private readonly record struct Entry(TextureHandle Texture, BindGroupHandle BindGroup, nint Data, int NextFree);
 }
