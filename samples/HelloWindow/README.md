@@ -8,7 +8,9 @@ The code is four small types:
 
 - `Program`: takes the sample's own options out of the command line (`SampleOptions`), hands the rest to the host through
   `EngineOptions.CommandLine`, and runs `GameHost.Execute`.
-- `HelloWindowGame`: registers the modules and checks `--require-driver` in `Initialize`, after the splash.
+- `HelloWindowGame`: registers the modules.
+- `DriverCheck`: `--require-driver`, checked when the modules start, after the graphics device is created and before
+  the splash, so it holds however the run ends.
 - `SceneModule`: records one render pass per frame that clears the acquired swapchain image, and nothing when a frame
   has no image (minimised, skipped, lost). It allocates nothing per frame.
 - `ResizeExerciser`: `--exercise-resize`, below.
@@ -38,7 +40,7 @@ option). The sample adds three, each at most once:
 |--------|---------|
 | `--exercise-resize` | Shrink the window to three quarters of its content size at a third of the run's frames and restore it at two thirds, so the swapchain is recreated twice. Needs `--frames` and a window (not `--no-graphics`). If the platform refuses a resize, the run exits 4 |
 | `--require-cpu` | Use only a CPU device, such as lavapipe: the sample passes `--gpu type:cpu` to the engine, so it can't be combined with `--gpu` |
-| `--require-driver <name>` | Fail start-up (exit 3) unless the device's driver has this name, in any case, for example `MesaLlvmpipe`, `NvidiaProprietary` or `Moltenvk` |
+| `--require-driver <name>` | Fail start-up (exit 3), before the splash, unless the device's driver has this name, in any case, for example `MesaLlvmpipe`, `NvidiaProprietary` or `Moltenvk` |
 
 Any other argument goes to the engine, which rejects what it doesn't know with exit code 64. M0's
 `--inject-validation-error` is gone: the render interface keeps its validation canary internal (the render interface

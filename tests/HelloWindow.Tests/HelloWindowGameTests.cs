@@ -86,10 +86,35 @@ public sealed class HelloWindowGameTests
 
         HostRunResult result = host.Run(new HelloWindowGame(new SampleOptions { RequireDriver = "MesaLlvmpipe" }), SplashFrames + 10);
 
+        // The modules start before the splash, so no frame runs.
         Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
         HostFailure failure = Assert.NotNull(result.Failure);
-        Assert.Equal((HostStep.GameInitialize, ErrorKind.NotFound), (failure.Step, failure.Error.Kind));
+        Assert.Equal((HostStep.Modules, ErrorKind.NotFound), (failure.Step, failure.Error.Kind));
         Assert.Contains("--require-driver MesaLlvmpipe: the device's driver is Fake.", failure.Error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, result.FramesRun);
+    }
+
+    [Fact]
+    public void RequireDriver_MismatchInARunThatEndsInTheSplash_Exit3()
+    {
+        using HeadlessHost host = Host(new FakeGraphicsBackend(new FakeBackendScript()), HeadlessMode.Offscreen);
+
+        HostRunResult result = host.Run(new HelloWindowGame(new SampleOptions { RequireDriver = "MesaLlvmpipe" }), SplashFrames / 2);
+
+        Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
+        HostFailure failure = Assert.NotNull(result.Failure);
+        Assert.Equal((HostStep.Modules, ErrorKind.NotFound), (failure.Step, failure.Error.Kind));
+    }
+
+    [Fact]
+    public void RequireDriver_MatchInARunThatEndsInTheSplash_Runs()
+    {
+        using HeadlessHost host = Host(new FakeGraphicsBackend(new FakeBackendScript()), HeadlessMode.Offscreen);
+
+        HostRunResult result = host.Run(new HelloWindowGame(new SampleOptions { RequireDriver = "Fake" }), SplashFrames / 2);
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(SplashFrames / 2, result.FramesRun);
     }
 
     [Fact]
@@ -112,7 +137,7 @@ public sealed class HelloWindowGameTests
 
         Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
         HostFailure failure = Assert.NotNull(result.Failure);
-        Assert.Equal(HostStep.GameInitialize, failure.Step);
+        Assert.Equal(HostStep.Modules, failure.Step);
         Assert.Contains("the device's driver is none (no graphics device).", failure.Error.Message, StringComparison.Ordinal);
     }
 

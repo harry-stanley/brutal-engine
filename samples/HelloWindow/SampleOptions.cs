@@ -21,7 +21,8 @@ internal sealed record SampleOptions
         HelloWindow options (each at most once; every other argument is an engine option):
           --exercise-resize          shrink the window at a third of the run and restore it at two thirds; needs --frames
           --require-cpu              use only a CPU (software) device, such as lavapipe: the engine's --gpu type:cpu
-          --require-driver <name>    exit with code 3 unless the device's driver has this name (any case), e.g. MesaLlvmpipe
+          --require-driver <name>    exit with code 3, before the splash, unless the device's driver has this name (any
+                                     case), e.g. MesaLlvmpipe
         """;
 
     /// <summary>Whether the resize exerciser runs (<see cref="ResizeExerciser"/>).</summary>

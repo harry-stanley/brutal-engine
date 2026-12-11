@@ -1,19 +1,18 @@
 using System;
-using BrutalEngine.Core;
 using BrutalEngine.Runtime;
 
 namespace HelloWindow;
 
 /// <summary>
-/// The game: a clear-colour scene (<see cref="SceneModule"/>) after the host's BRUTAL splash, plus the sample options'
-/// checks. Main thread only, as the host calls it.
+/// The game: a clear-colour scene (<see cref="SceneModule"/>) after the host's BRUTAL splash, plus the modules for the
+/// sample's options. Main thread only, as the host calls it.
 /// </summary>
 /// <param name="options">The sample's options.</param>
 internal sealed class HelloWindowGame(SampleOptions options) : Game
 {
     private ResizeExerciser? _resizer;
 
-    /// <summary>Whether <c>--exercise-resize</c> ran and the platform refused one of its resizes.</summary>
+    /// <summary>Whether <c>--exercise-resize</c> ran and didn't make both of its resizes (<see cref="ResizeExerciser.Failed"/>).</summary>
     public bool ResizeFailed => _resizer?.Failed == true;
 
     /// <summary>The host's options for a run of the sample: its names and the engine's share of the command line.</summary>
@@ -27,8 +26,8 @@ internal sealed class HelloWindowGame(SampleOptions options) : Game
     };
 
     /// <summary>
-    /// The process's exit code: <paramref name="host"/>, except that a refused resize turns a passing run, or one with
-    /// only validation messages, into <see cref="HostExitCode.RuntimeFailure"/> (the run didn't do what its options
+    /// The process's exit code: <paramref name="host"/>, except that a failed resize exerciser turns a passing run, or one
+    /// with only validation messages, into <see cref="HostExitCode.RuntimeFailure"/> (the run didn't do what its options
     /// required). A run that failed otherwise keeps its code.
     /// </summary>
     /// <param name="host">The host's exit code.</param>
@@ -37,32 +36,24 @@ internal sealed class HelloWindowGame(SampleOptions options) : Game
     public static HostExitCode ExitCode(HostExitCode host, bool resizeFailed) =>
         resizeFailed && host is HostExitCode.Success or HostExitCode.ValidationMessages ? HostExitCode.RuntimeFailure : host;
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// Registers the modules: <see cref="DriverCheck"/> first with <c>--require-driver</c>, so a mismatch fails before any
+    /// other module starts; then the scene; then <see cref="ResizeExerciser"/> with <c>--exercise-resize</c>.
+    /// </summary>
+    /// <param name="modules">The run's module registry.</param>
     public override void ConfigureModules(ModuleRegistry modules)
     {
         ArgumentNullException.ThrowIfNull(modules);
+        if (options.RequireDriver is { } driver)
+        {
+            modules.Add(new DriverCheck(driver));
+        }
+
         modules.Add(new SceneModule());
         if (options.ExerciseResize)
         {
             _resizer = new ResizeExerciser();
             modules.Add(_resizer);
         }
-    }
-
-    /// <summary>Checks <c>--require-driver</c> against the device's driver; a mismatch fails start-up (exit code 3).</summary>
-    /// <param name="context">The run's context.</param>
-    /// <returns>Success, or a <see cref="ErrorKind.NotFound"/> naming both drivers.</returns>
-    public override Result Initialize(EngineContext context)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        if (options.RequireDriver is not { } required)
-        {
-            return Result.Success;
-        }
-
-        string? driver = context.Graphics?.Adapter.Driver;
-        return string.Equals(driver, required, StringComparison.OrdinalIgnoreCase)
-            ? Result.Success
-            : new EngineError(ErrorKind.NotFound, $"--require-driver {required}: the device's driver is {driver ?? "none (no graphics device)"}.");
     }
 }
