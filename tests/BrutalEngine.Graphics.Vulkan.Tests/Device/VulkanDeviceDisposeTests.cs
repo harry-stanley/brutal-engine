@@ -1,15 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Brutal.VulkanApi;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan.Instances;
+using BrutalEngine.Graphics.Vulkan.Memory;
+using BrutalEngine.Graphics.Vulkan.Resources;
 using BrutalEngine.Graphics.Vulkan.Tests.DeviceCreation;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
 using BrutalEngine.Graphics.Vulkan.Tests.Recording;
 using BrutalEngine.Graphics.Vulkan.Tests.Swapchains;
 using BrutalEngine.Graphics.Vulkan.Tests.Validation;
+using BrutalEngine.Graphics.Vulkan.Validation;
 using Xunit;
 
 namespace BrutalEngine.Graphics.Vulkan.Tests;
@@ -56,39 +60,11 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
     {
         OnEveryAdapter(d =>
         {
-            List<(BackendObjectKind Kind, ulong Id)> objects = VulkanDeviceTests.CreateOneOfEach(d);
-            ulong first = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "first" }, BackendMemory.DeviceLocal)).Id;
-            ulong second = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "second" }, BackendMemory.DeviceLocal)).Id;
-            objects.AddRange([(BackendObjectKind.Buffer, first), (BackendObjectKind.Buffer, second)]);
-            ulong surface = d.Device.AdoptSurface(fixture.Raw.Surface, owned: false);
-            _ = d.Device.AdoptSurface(fixture.Raw.Surface, owned: false);
-            BackendSwapchain retired = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), new SwapchainOptions(), 0)));
-            _ = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), new SwapchainOptions(), retired.Id)));
-            ulong uniform = objects.First(o => o.Kind == BackendObjectKind.Buffer).Id;
-            ulong set1 = objects.Where(o => o.Kind == BackendObjectKind.BindGroupLayout).ElementAt(1).Id;
-            Assert.True(d.Device.BeginFrame(0).IsSuccess);
-            _ = d.Created(d.Device.CreateBindGroup(new BindGroupDescription
-            {
-                Layout = d.Handles.GroupLayout(set1),
-                Entries = (BindGroupEntry[])[BindGroupEntry.FromBuffer(0, new BufferBinding(d.Handles.Buffer(uniform)))],
-                Lifetime = BindGroupLifetime.Frame,
-            }));
-            List<string> trace = [];
-            d.Device.DisposeTrace = trace;
-            int logged = d.Log.Entries.Count;
-            Assert.Equal(d.Core.Features.Has(GraphicsFeatures.TimestampQueries), d.Device.Queries is not null);
+            (List<(BackendObjectKind Kind, ulong Id)> objects, List<string> trace, int logged) = LeakEveryKind(d);
 
             d.Device.Dispose();
 
-            List<string> expected = [];
-            foreach (string kind in _kinds)
-            {
-                expected.AddRange(kind == "descriptor pools" ? [kind] : objects.Where(o => _kindNames[o.Kind] == kind).Select(_ => kind));
-            }
-
-            expected.AddRange(["swapchain", "swapchain", "surface", "surface", "canary", "frame slots"]);
-            expected.AddRange(d.Device.Queries is null ? [] : ["query pools"]);
-            expected.AddRange(["frame pools", "pipeline cache", "allocator", "device"]);
+            List<string> expected = ExpectedTrace(objects, d.Device.Queries is not null);
             Assert.Equal(expected, trace);
             string[] leaks = [.. d.Log.Entries.Skip(logged).Where(e => e.Message.StartsWith("Backend leak: ", StringComparison.Ordinal)).Select(e => e.Message)];
             Assert.Equal(expected.Count(e => _kindNames.ContainsValue(e)), leaks.Length);
@@ -100,6 +76,31 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
             Assert.Equal(
                 ["Backend leak: buffer 'second' was still alive at disposal and is destroyed now", "Backend leak: buffer 'first' was still alive at disposal and is destroyed now"],
                 buffers);
+            Assert.True(d.Core.IsDisposed);
+        });
+    }
+
+    // Recovery's disposal with the same objects left alive: the same destructions in the same order, every VMA allocation
+    // released (each belongs to a buffer, a texture or the canary's image, so their count equals the buffers and textures
+    // destroyed plus the canary's image), and not one backend leak line. A later Dispose does nothing.
+    [Fact]
+    public void DisposeForRecovery_LeakedObjects_DestroysInOrderWithoutReporting()
+    {
+        OnEveryAdapter(d =>
+        {
+            (List<(BackendObjectKind Kind, ulong Id)> objects, List<string> trace, int logged) = LeakEveryKind(d);
+            uint allocations = BackendLeakReport.VmaAllocationCount(Vma(d.Device), default);
+            int canary = Canary(d.Device) is { } image && !image.Image.IsNull() ? 1 : 0;
+
+            d.Device.DisposeForRecovery();
+            string[] once = [.. trace];
+            d.Device.Dispose();
+
+            Assert.Equal(ExpectedTrace(objects, d.Device.Queries is not null), once);
+            Assert.Equal(once, trace);
+            Assert.True(allocations > 0, "the device held no VMA allocation");
+            Assert.Equal(allocations, (uint)(trace.Count(step => step is "buffer" or "texture") + canary));
+            Assert.DoesNotContain(d.Log.Entries.Skip(logged), e => e.Message.StartsWith("Backend leak: ", StringComparison.Ordinal));
             Assert.True(d.Core.IsDisposed);
         });
     }
@@ -300,6 +301,55 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
         Assert.NotEmpty(ran);
         Assert.True(problems.Count == 0, string.Join("; ", problems));
     }
+
+    // Leaves one object of every kind alive (two named buffers among them), two swapchains on an adopted surface (the
+    // retired one still in the table), a second adopted surface and a frame bind group in an open frame; returns the
+    // objects, the destroy-order trace now attached to the device, and the log position.
+    private (List<(BackendObjectKind Kind, ulong Id)> Objects, List<string> Trace, int Logged) LeakEveryKind(TestDevice d)
+    {
+        List<(BackendObjectKind Kind, ulong Id)> objects = VulkanDeviceTests.CreateOneOfEach(d);
+        ulong first = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "first" }, BackendMemory.DeviceLocal)).Id;
+        ulong second = d.Created(d.Device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "second" }, BackendMemory.DeviceLocal)).Id;
+        objects.AddRange([(BackendObjectKind.Buffer, first), (BackendObjectKind.Buffer, second)]);
+        ulong surface = d.Device.AdoptSurface(fixture.Raw.Surface, owned: false);
+        _ = d.Device.AdoptSurface(fixture.Raw.Surface, owned: false);
+        BackendSwapchain retired = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), new SwapchainOptions(), 0)));
+        _ = d.Created(d.Device.CreateSwapchain(new BackendSwapchainRequest(surface, PixelSizeWindow.Source(), new SwapchainOptions(), retired.Id)));
+        ulong uniform = objects.First(o => o.Kind == BackendObjectKind.Buffer).Id;
+        ulong set1 = objects.Where(o => o.Kind == BackendObjectKind.BindGroupLayout).ElementAt(1).Id;
+        Assert.True(d.Device.BeginFrame(0).IsSuccess);
+        _ = d.Created(d.Device.CreateBindGroup(new BindGroupDescription
+        {
+            Layout = d.Handles.GroupLayout(set1),
+            Entries = (BindGroupEntry[])[BindGroupEntry.FromBuffer(0, new BufferBinding(d.Handles.Buffer(uniform)))],
+            Lifetime = BindGroupLifetime.Frame,
+        }));
+        List<string> trace = [];
+        d.Device.DisposeTrace = trace;
+        Assert.Equal(d.Core.Features.Has(GraphicsFeatures.TimestampQueries), d.Device.Queries is not null);
+        return (objects, trace, d.Log.Entries.Count);
+    }
+
+    // Section 5's order for LeakEveryKind's objects: each leaked kind, the swapchains and surfaces, the device's own objects.
+    private static List<string> ExpectedTrace(List<(BackendObjectKind Kind, ulong Id)> objects, bool queries)
+    {
+        List<string> expected = [];
+        foreach (string kind in _kinds)
+        {
+            expected.AddRange(kind == "descriptor pools" ? [kind] : objects.Where(o => _kindNames[o.Kind] == kind).Select(_ => kind));
+        }
+
+        expected.AddRange(["swapchain", "swapchain", "surface", "surface", "canary", "frame slots"]);
+        expected.AddRange(queries ? ["query pools"] : []);
+        expected.AddRange(["frame pools", "pipeline cache", "allocator", "device"]);
+        return expected;
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_vma")]
+    private static extern ref VmaHandle Vma(VulkanDevice device);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_canary")]
+    private static extern ref ValidationCanary? Canary(VulkanDevice device);
 
     // Destroys an abandoned device's core and instance (its children with them, which the layer then reports).
     private static unsafe void Release(VulkanDevice device)

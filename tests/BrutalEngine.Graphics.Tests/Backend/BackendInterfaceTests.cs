@@ -72,6 +72,7 @@ public sealed class BackendInterfaceTests : IDisposable
                     "long ValidationErrors { get; }",
                     "long ValidationWarnings { get; }",
                     "void InjectValidationError()",
+                    "void DisposeForRecovery()",
                 ],
                 [typeof(IDisposable)]),
             _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Unknown interface."),

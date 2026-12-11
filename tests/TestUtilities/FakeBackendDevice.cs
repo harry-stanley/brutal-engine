@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
 using BrutalEngine.Graphics.Backend;
 
@@ -59,6 +60,12 @@ namespace BrutalEngine.TestUtilities;
 /// last executed frame's images can be presented, once each. The command stream isn't decoded: that waits for the command
 /// reader (#230).
 /// </para>
+/// <para>
+/// <b>Leak report.</b> Like the Vulkan backend's, <see cref="Dispose"/> logs each object still alive, other than a
+/// swapchain image's texture or view and a frame-lifetime bind group, at <see cref="LogLevel.Error"/> under
+/// <see cref="LogCategoryName"/> as <c>Backend leak: Buffer id 7 was still alive at disposal and is destroyed now</c>;
+/// <see cref="DisposeForRecovery"/> logs none. Surfaces and swapchains aren't reported, as on the Vulkan backend.
+/// </para>
 /// <para><b>Threading.</b> Not thread-safe, like the contract: the owner thread only.</para>
 /// </remarks>
 public sealed unsafe class FakeBackendDevice : IBackendDevice
@@ -69,7 +76,11 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
     // The images one frame can acquire: one per window, far more windows than any test opens.
     private const int MaxAcquiresPerFrame = 16;
 
+    /// <summary>The category the device logs its leak report under.</summary>
+    public const string LogCategoryName = "Graphics.Fake";
+
     private readonly FakeBackendScript _script;
+    private readonly LogCategory _log;
     private readonly Dictionary<ulong, ObjectEntry> _live = [];
     private readonly Dictionary<ulong, SurfaceState> _surfaces = [];
     private readonly Dictionary<ulong, SwapchainState> _swapchains = [];
@@ -93,6 +104,7 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
     internal FakeBackendDevice(FakeBackendScript script, BackendDeviceRequest request, GraphicsAdapterInfo adapter, BackendObjectTable objects)
     {
         _script = script;
+        _log = request.Logger.CreateCategory(LogCategoryName);
         Objects = objects;
         Request = request;
         Adapter = adapter;
@@ -901,12 +913,28 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
         Record(FakeBackendOperation.InjectValidationError, null, 0);
     }
 
-    /// <summary>Destroys every object, surface and swapchain still alive, the selection surface included, and frees mapped memory.</summary>
+    /// <summary>
+    /// Destroys every object, surface and swapchain still alive, the selection surface included, and frees mapped memory,
+    /// logging each object the front end should have destroyed as a backend leak (see remarks on the type).
+    /// </summary>
     /// <remarks>
-    /// Idempotent: only the first call does anything or is recorded; <see cref="DisposeCalls"/> counts every call.
-    /// <see cref="Calls"/> stays readable.
+    /// Idempotent: only the first call, of this or <see cref="DisposeForRecovery"/>, does anything or is recorded (as
+    /// <see cref="FakeBackendOperation.Dispose"/>); <see cref="DisposeCalls"/> counts every call. <see cref="Calls"/> stays
+    /// readable.
     /// </remarks>
-    public void Dispose()
+    public void Dispose() => Release(reportLeaks: true);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// <see cref="Dispose"/> without its leak report: recorded as <see cref="FakeBackendOperation.Dispose"/>, counted in
+    /// <see cref="DisposeCalls"/>, and like it only the first call of either does anything.
+    /// </remarks>
+    public void DisposeForRecovery() => Release(reportLeaks: false);
+
+    private static InvalidOperationException Violation(string rule) => new($"contract violation: {rule}.");
+
+    // Dispose's and DisposeForRecovery's shared body.
+    private void Release(bool reportLeaks)
     {
         DisposeCalls++;
         if (_disposed)
@@ -915,8 +943,13 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
         }
 
         _disposed = true;
-        foreach (ObjectEntry entry in _live.Values)
+        foreach ((ulong id, ObjectEntry entry) in _live)
         {
+            if (reportLeaks && entry.Swapchain == 0 && entry.FrameSlot < 0)
+            {
+                _log.Error($"Backend leak: {entry.Kind} id {id} was still alive at disposal and is destroyed now");
+            }
+
             Free(entry);
         }
 
@@ -927,8 +960,6 @@ public sealed unsafe class FakeBackendDevice : IBackendDevice
         _selectionSurface = 0;
         Record(FakeBackendOperation.Dispose, null, 0);
     }
-
-    private static InvalidOperationException Violation(string rule) => new($"contract violation: {rule}.");
 
     private Result<ulong> CreateObject(FakeBackendOperation operation, BackendObjectKind kind)
     {
