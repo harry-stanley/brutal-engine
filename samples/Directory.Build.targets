@@ -1,0 +1,99 @@
+<Project>
+  <!--
+    Build steps every sample shares (docs/04-repo-layout.md). There is no Directory.Build.targets above this one today;
+    the import keeps one that is added later in effect for the samples too.
+  -->
+  <PropertyGroup>
+    <_SampleParentTargets>$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))</_SampleParentTargets>
+  </PropertyGroup>
+  <Import Project="$(_SampleParentTargets)" Condition="'$(_SampleParentTargets)' != ''" />
+
+  <!--
+    BRUTAL's licence duties for a product built on it, met next to each sample's executable (nothing is vendored into
+    the repo):
+    - LICENSE 1.0: BRUTAL's copyright and permission notice ship with every copy, as LICENSE.txt.
+    - LICENSE 2.1: BRUTAL's copyright notice appears in the credits. CREDITS.txt is generated at build time from that
+      LICENSE.txt's copyright line and the repo LICENSE's copyright lines (BrutalEngine), so none is retyped.
+    - LICENSE 2.3: NOTICE.txt ships alongside the product.
+    - LICENSE 4.0: each package's LICENSES/ directory lists the third-party components it redistributes, with their
+      licences.
+    The packages have no contentFiles or build targets that would copy these, so collect them from the root of every
+    BRUTAL package that contributes a runtime asset (managed or native, direct or transitive). Every package carries
+    the same LICENSE.txt and NOTICE.txt; the build fails if any copy differs, rather than picking one silently.
+  -->
+  <Target Name="SampleCollectBrutalLicenceFiles" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <_SampleBrutalAsset Include="@(RuntimeCopyLocalItems);@(NativeCopyLocalItems);@(RuntimeTargetsCopyLocalItems)"
+                          Condition="$([System.String]::Copy('%(NuGetPackageId)').StartsWith('Ahwoo.Brutal.', System.StringComparison.OrdinalIgnoreCase))" />
+      <!-- A restore graph holds one version per package, so the ID alone identifies the package. -->
+      <_SampleBrutalPackage Include="@(_SampleBrutalAsset->'%(NuGetPackageId)'->Distinct())" />
+      <_SampleBrutalPackageRoot Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))$([System.String]::Copy('%(_SampleBrutalPackage.Identity)').ToLowerInvariant())/%(_SampleBrutalPackage.NuGetPackageVersion)/"
+                                PackageId="%(_SampleBrutalPackage.Identity)" />
+      <!-- Files every package ships once, identically; OutputName is their name in the output. -->
+      <_SampleBrutalSharedFile Include="%(_SampleBrutalPackageRoot.Identity)NOTICE.txt" OutputName="NOTICE.txt" />
+      <_SampleBrutalSharedFile Include="%(_SampleBrutalPackageRoot.Identity)LICENSE.txt" OutputName="LICENSE.txt" />
+      <!-- One folder per package: packages ship different files under the same name (Sdl and Sdl.Native, for example). -->
+      <_SampleBrutalLicence Include="%(_SampleBrutalPackageRoot.Identity)LICENSES/**/*" PackageId="%(_SampleBrutalPackageRoot.PackageId)" />
+    </ItemGroup>
+
+    <Error Condition="'@(_SampleBrutalPackage)' == ''" Text="No Ahwoo.Brutal package assets were resolved, so BRUTAL's licence files can't be collected." />
+    <Error Condition="!Exists('%(_SampleBrutalSharedFile.Identity)')" Text="BRUTAL package without %(_SampleBrutalSharedFile.OutputName): %(_SampleBrutalSharedFile.Identity)" />
+    <GetFileHash Files="@(_SampleBrutalSharedFile)">
+      <Output TaskParameter="Items" ItemName="_SampleBrutalSharedFileHash" />
+    </GetFileHash>
+    <ItemGroup>
+      <_SampleBrutalSharedFileVariant Include="@(_SampleBrutalSharedFileHash->'%(OutputName)/%(FileHash)'->Distinct())" OutputName="%(OutputName)" />
+    </ItemGroup>
+    <!-- Batched by OutputName, so each check sees, and lists, only that file's copies with their hashes. -->
+    <Error Condition="'%(OutputName)' != '' and @(_SampleBrutalSharedFileVariant->Count()) != 1"
+           Text="The BRUTAL packages' %(OutputName) files differ: @(_SampleBrutalSharedFileHash->'%(Identity) (SHA-256 %(FileHash))', '; ')" />
+
+    <ItemGroup>
+      <_SampleBrutalNotice Include="@(_SampleBrutalSharedFile->WithMetadataValue('OutputName', 'NOTICE.txt'))" />
+      <_SampleBrutalLicense Include="@(_SampleBrutalSharedFile->WithMetadataValue('OutputName', 'LICENSE.txt'))" />
+    </ItemGroup>
+    <!-- The copies are identical (checked above), so any one will do: batching leaves the last. -->
+    <PropertyGroup>
+      <_SampleBrutalNoticeFile>%(_SampleBrutalNotice.FullPath)</_SampleBrutalNoticeFile>
+      <_SampleBrutalLicenseFile>%(_SampleBrutalLicense.FullPath)</_SampleBrutalLicenseFile>
+    </PropertyGroup>
+    <PropertyGroup>
+      <_SampleEngineLicenseFile>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)../LICENSE'))</_SampleEngineLicenseFile>
+      <_SampleCreditsFile>$(IntermediateOutputPath)CREDITS.txt</_SampleCreditsFile>
+    </PropertyGroup>
+
+    <!-- CREDITS.txt: the copyright lines, copied from the licences rather than retyped. -->
+    <ReadLinesFromFile File="$(_SampleBrutalLicenseFile)">
+      <Output TaskParameter="Lines" ItemName="_SampleBrutalLicenseLine" />
+    </ReadLinesFromFile>
+    <ReadLinesFromFile File="$(_SampleEngineLicenseFile)">
+      <Output TaskParameter="Lines" ItemName="_SampleEngineLicenseLine" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_SampleBrutalCopyright Include="@(_SampleBrutalLicenseLine)" Condition="$([System.String]::Copy('%(Identity)').Contains('is Copyright (c)'))" />
+      <_SampleEngineCopyright Include="@(_SampleEngineLicenseLine)" Condition="$([System.String]::Copy('%(Identity)').StartsWith('Copyright (c)'))" />
+      <_SampleEngineLicenseName Include="@(_SampleEngineLicenseLine)" Condition="$([System.String]::Copy('%(Identity)').EndsWith(' License'))" />
+    </ItemGroup>
+    <Error Condition="@(_SampleBrutalCopyright->Count()) != 1" Text="Expected one copyright line in $(_SampleBrutalLicenseFile), found @(_SampleBrutalCopyright->Count())." />
+    <!-- BrutalEngine's LICENSE may name several copyright holders: credit every one. -->
+    <Error Condition="@(_SampleEngineCopyright->Count()) == 0 or @(_SampleEngineLicenseName->Count()) != 1"
+           Text="Expected one licence name and at least one copyright line in $(_SampleEngineLicenseFile)." />
+    <!-- One property, so blank lines survive (the text has no ';' to split it into items), with the platform's newlines. -->
+    <PropertyGroup>
+      <_SampleNewLine>$([System.Environment]::NewLine)</_SampleNewLine>
+      <_SampleCreditsText>$(AssemblyName), a BrutalEngine sample.$(_SampleNewLine)$(_SampleNewLine)</_SampleCreditsText>
+      <_SampleCreditsText>$(_SampleCreditsText)Built with BRUTAL:$(_SampleNewLine)@(_SampleBrutalCopyright)$(_SampleNewLine)</_SampleCreditsText>
+      <_SampleCreditsText>$(_SampleCreditsText)BRUTAL's licence is in LICENSE.txt, its notice in NOTICE.txt, and the licences of the third-party components it redistributes in LICENSES/.$(_SampleNewLine)$(_SampleNewLine)</_SampleCreditsText>
+      <_SampleCreditsText>$(_SampleCreditsText)BrutalEngine (@(_SampleEngineLicenseName)):$(_SampleNewLine)@(_SampleEngineCopyright, '$(_SampleNewLine)')</_SampleCreditsText>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_SampleCreditsFile)" Lines="$(_SampleCreditsText)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+
+    <ItemGroup>
+      <FileWrites Include="$(_SampleCreditsFile)" />
+      <None Include="$(_SampleBrutalNoticeFile)" Link="NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <None Include="$(_SampleBrutalLicenseFile)" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <None Include="$(_SampleCreditsFile)" Link="CREDITS.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <None Include="@(_SampleBrutalLicence)" Link="LICENSES/%(_SampleBrutalLicence.PackageId)/%(_SampleBrutalLicence.RecursiveDir)%(_SampleBrutalLicence.Filename)%(_SampleBrutalLicence.Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>
