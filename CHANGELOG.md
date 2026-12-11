@@ -275,6 +275,7 @@ Changes for the milestone after the next release go in the *Next* section below 
 - `BrutalEngine.Graphics.Vulkan`: a render pass into an acquired swapchain image (its `SwapchainImage.View` as a color attachment) no longer throws `ArgumentException` ("The Texture handle is null") at `GraphicsDevice.SubmitFrame`. The backend now finds the attachment's size through the swapchain image's own texture.
 - `BrutalEngine.Graphics`: the first frame that reuses a pooled transient render target no longer allocates 176 bytes. Comparing texture descriptions made the runtime create its equality comparers for `TextureFormat` and `TextureUsage` on first use; the device now does that when it's created.
 - `BrutalEngine.Graphics`: the first frame that gets a pending upload block back (the frame that begins on the slot of the frame that copied a write made between frames) no longer allocates 56 bytes, and taking free blocks for writes between frames no longer grows a list either. The pool's lists now get room for every block when a block is created.
+- `BrutalEngine.Graphics.Vulkan`: on the JIT, the first texture or buffer destroyed mid-run no longer allocates 32 managed bytes in that frame. The runtime binds each VMA import on its first call, and the binding allocates; creating a device now binds `vmaDestroyBuffer` and `vmaDestroyImage` by calling each once with null handles, which VMA documents as safe. A VMA library missing either entry point fails device creation with an `Unavailable` error and destroys the new allocator.
 
 ## Next: 0.3.0 (not in the next release)
 
