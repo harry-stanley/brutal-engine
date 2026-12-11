@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics.Backend;
@@ -102,6 +103,34 @@ public sealed class PassTimingTests : IDisposable
             // Queries 2p and 2p + 1: ((2p + 1)^2 - (2p)^2) * 1000 + 1 ticks.
             long ticks = ((((2 * pass) + 1) * ((2 * pass) + 1)) - (4 * pass * pass)) * 1000 + 1;
             Assert.Equal(new PassTiming(pass, pass % 2 == 0 ? kit.Label : kit.Inner, ticks * Period / 1e6), timings[pass]);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(FramesInFlight))]
+    public void ManyLabelledPasses_EverySlotReportsAll(int framesInFlight)
+    {
+        GraphicsDevice device = Create(framesInFlight);
+        DebugLabel[] labels = [.. Enumerable.Range(0, 20).Select(i => device.CreateDebugLabel(string.Create(CultureInfo.InvariantCulture, $"pass {i}")))];
+
+        // One frame in each slot, of 12 labelled passes: past the 8 a slot's list starts with, so the first grows them all.
+        for (int frame = 0; frame < framesInFlight; frame++)
+        {
+            RecordLabelled(device, labels, frame, 12);
+        }
+
+        Assert.True(device.WaitIdle().IsSuccess);
+        for (int frame = 0; frame < framesInFlight; frame++)
+        {
+            AssertLabelled(device, labels, frame, 12);
+        }
+
+        // The next frame, back in slot 0, has 20 and grows every list again while the other slots still hold their frames.
+        RecordLabelled(device, labels, framesInFlight, 20);
+        Assert.True(device.WaitIdle().IsSuccess);
+        for (int frame = 1; frame <= framesInFlight; frame++)
+        {
+            AssertLabelled(device, labels, frame, frame == framesInFlight ? 20 : 12);
         }
     }
 
@@ -299,6 +328,34 @@ public sealed class PassTimingTests : IDisposable
 
     private GraphicsDevice Create(int framesInFlight = 2) =>
         _fixture.Create(_fixture.Options() with { RequiredFeatures = GraphicsFeatures.TimestampQueries, FramesInFlight = framesInFlight });
+
+    // A frame of an unlabelled compute pass, then count labelled ones; frame f's pass p is labelled (f + p) % 20, so each
+    // frame's labels start at another one.
+    private static void RecordLabelled(GraphicsDevice device, DebugLabel[] labels, int frame, int count)
+    {
+        _ = device.BeginFrame(out CommandList commands);
+        commands.BeginComputePass().End();
+        for (int pass = 0; pass < count; pass++)
+        {
+            commands.BeginComputePass(labels[(frame + pass) % labels.Length]).End();
+        }
+
+        _ = device.SubmitFrame(commands);
+    }
+
+    // The frame's timings are its count labelled passes, in order: pass p is the frame's pass p + 1, after the unlabelled
+    // one, and spans queries 2p and 2p + 1: ((2p + 1)^2 - (2p)^2) * 1000 + 1 ticks.
+    private static void AssertLabelled(GraphicsDevice device, DebugLabel[] labels, int frame, int count)
+    {
+        var timings = new PassTiming[labels.Length + 1];
+        Assert.True(device.TryGetPassTimings(frame, timings, out int written));
+        Assert.Equal(count, written);
+        for (int pass = 0; pass < count; pass++)
+        {
+            long ticks = ((4L * pass) + 1) * 1000 + 1;
+            Assert.Equal(new PassTiming(pass + 1, labels[(frame + pass) % labels.Length], ticks * Period / 1e6), timings[pass]);
+        }
+    }
 
     private int Reads() => _fixture.BackendDevice.Calls.Count(call => call.Operation == FakeBackendOperation.TryReadTimestamps);
 
