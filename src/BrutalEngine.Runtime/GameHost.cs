@@ -89,9 +89,12 @@ namespace BrutalEngine.Runtime;
 /// <see cref="HostRunResult.CrashException"/>. Nothing that could touch game state, the GPU or the platform runs after
 /// one: no <see cref="IGame.Shutdown"/>, no module stop, no disposal of the world, the device or the platform. The host
 /// writes a crash report from what it already holds (<see cref="EngineOptions.CrashReports"/>,
-/// <see cref="HostRunResult.CrashReportPath"/>), then flushes and disposes its log sinks. Each of those stages is
-/// guarded, so a crash never throws out of <c>Run</c> or <c>Execute</c>; a stage that fails writes one line to
-/// standard error.
+/// <see cref="HostRunResult.CrashReportPath"/>), shows a message box by the rule above, titled "&lt;Application&gt;
+/// stopped unexpectedly" (unless <see cref="CrashReportOptions.ShowMessageBox"/> is off), then flushes and disposes its
+/// log sinks. Each of those stages is guarded, so a crash never throws out of <c>Run</c> or <c>Execute</c>; a stage
+/// that fails writes one line to standard error. An exception that no code catches on another thread gets a report too,
+/// with no box, from a handler the run registers on <see cref="AppDomain.UnhandledException"/> after the logger starts
+/// and removes when it ends; the runtime then ends the process.
 /// </para>
 /// <para>
 /// <b>Threads.</b> The thread that calls <c>Run</c> or <c>Execute</c> is the run's main thread: every game and module

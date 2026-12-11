@@ -49,7 +49,8 @@ internal sealed partial class HostRun
     }
 
     // Logging: the logger and its sinks from LoggingOptions, at the command line's minimum level, else the options'. The
-    // log file drops entries until UserData attaches it (section 7).
+    // log file drops entries until UserData attaches it (section 7). Then the other-thread crash handler, which Run removes
+    // whatever ends the run.
     private Result StartLogging()
     {
         _logging = new HostLogging(_options.Logging, _logLevel);
@@ -57,6 +58,8 @@ internal sealed partial class HostRun
         _logger = _logging.Logger;
         _log = _logger.CreateCategory(LogCategoryName);
         _undo.Push((HostStep.Teardown, StopLogging));
+        _otherThreads = new OtherThreadCrashHandler(ReportOtherThreadCrash, AddUnhandledExceptionHandler, RemoveUnhandledExceptionHandler);
+        _otherThreads.Register();
         return Result.Success;
     }
 
@@ -108,7 +111,7 @@ internal sealed partial class HostRun
     }
 
     // Teardown: the platform, unless a GPU timeout abandoned it (the window it would dispose may have a live device).
-    // From here on a crash doesn't read the platform's clock.
+    // From here on a crash has no live platform for its box, and doesn't read the platform's clock.
     private void DisposePlatform()
     {
         if (!_abandonGpu)

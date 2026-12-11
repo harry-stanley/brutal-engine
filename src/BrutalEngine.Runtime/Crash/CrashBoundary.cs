@@ -2,13 +2,15 @@ using System;
 using System.IO;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Platform;
+using BrutalEngine.Runtime.Internal;
 
 namespace BrutalEngine.Runtime.Crash;
 
 /// <summary>
 /// The stages of the crash path that don't touch the run's services (docs/design/runtime.md section 6, "Each stage is
-/// guarded on its own"): the report's text and its write into the crash folder, and a guard for the host's own stages.
-/// None of them throws.
+/// guarded on its own"): the report's text and its write into the crash folder, the crash's message box, and a guard
+/// for the host's own stages. None of them throws.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,21 +18,27 @@ namespace BrutalEngine.Runtime.Crash;
 /// <see cref="LogLevel.Error"/> in the log too; the run's exit code doesn't depend on it.
 /// </para>
 /// <para>
-/// One per run, used on the main thread; <see cref="WriteReport"/> keeps no state, so other threads may call it too.
-/// Allocates (the crash path may).
+/// One per run. <see cref="WriteReport"/> may be called from any thread (the other-thread handler does); the rest is
+/// called on the main thread. Allocates (the crash path may).
 /// </para>
 /// </remarks>
 internal sealed class CrashBoundary
 {
+    /// <summary>The crash message box's text when there is no report.</summary>
+    public const string NoReportMessage = "No crash report could be written; see the log.";
+
     private readonly EngineOptions _options;
+    private readonly FatalErrorReporter _boxes;
     private readonly TextWriter _standardError;
 
     /// <summary>Creates the run's crash boundary.</summary>
     /// <param name="options">The run's options: its crash report settings, organisation and application.</param>
+    /// <param name="boxes">The message-box rule the fatal-error path uses too.</param>
     /// <param name="standardError">Where each failed stage's line goes.</param>
-    public CrashBoundary(EngineOptions options, TextWriter standardError)
+    public CrashBoundary(EngineOptions options, FatalErrorReporter boxes, TextWriter standardError)
     {
         _options = options;
+        _boxes = boxes;
         _standardError = standardError;
     }
 
@@ -95,6 +103,26 @@ internal sealed class CrashBoundary
         }
 
         return path;
+    }
+
+    /// <summary>
+    /// Shows the crash's message box by the rule of <see cref="FatalErrorReporter"/>, unless
+    /// <see cref="CrashReportOptions.ShowMessageBox"/> is off: an error box titled "&lt;Application&gt; stopped
+    /// unexpectedly", with the report's path or <see cref="NoReportMessage"/>. A failed or throwing box is ignored after
+    /// a line on standard error.
+    /// </summary>
+    /// <param name="reportPath">The report's path, or <see langword="null"/> when there is none.</param>
+    /// <param name="livePlatform">The platform, if it started and isn't disposed or being disposed; otherwise <see langword="null"/>.</param>
+    public void ShowBox(string? reportPath, IPlatform? livePlatform)
+    {
+        if (_options.CrashReports.ShowMessageBox)
+        {
+            Guard("Showing the crash's message box", () => _boxes.ShowBox(
+                $"{_options.Application} stopped unexpectedly",
+                reportPath ?? NoReportMessage,
+                livePlatform,
+                reason => WriteError($"The crash's message box failed: {reason}")));
+        }
     }
 
     /// <summary>Runs one of the host's crash-path stages; an exception from it becomes a line on standard error.</summary>

@@ -30,7 +30,7 @@ public sealed class CrashReportOptionsTests
     [InlineData(1)]
     [InlineData(1000)]
     public void MaxReports_Bounds_Accepted(int maxReports) =>
-        OptionsValidator.Validate(Options(new CrashReportOptions { MaxReports = maxReports, Enabled = false }));
+        OptionsValidator.Validate(Options(new CrashReportOptions { MaxReports = maxReports, Enabled = false, ShowMessageBox = false }));
 
     [Fact]
     public void Null_Throws()

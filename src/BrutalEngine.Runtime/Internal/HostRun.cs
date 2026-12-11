@@ -88,14 +88,17 @@ internal sealed partial class HostRun
     private string? _logFilePath;
     private string? _crashReportPath;
 
-    // Where the run is, for a crash report: the step running (or being undone) and the phase, mirrored from the context.
-    // Written on the main thread only.
+    // Where the run is, for a crash report: the step running (or being undone) and the phase, mirrored from the context
+    // so the other-thread handler can read them (the context's getters check the main thread). Written on the main
+    // thread only.
     private HostStep _step;
     private HostPhase _phase;
 
-    // The crash path's stages, made when the run starts; and whether the platform's disposal has started, after which
-    // a crash report takes its time from the system's clock.
+    // The crash path's stages, made when the run starts; the other-thread handler, once Logging registered it; and
+    // whether the platform's disposal has started, after which a crash has no live platform for its box and takes its
+    // report's time from the system's clock.
     private CrashBoundary? _crashes;
+    private OtherThreadCrashHandler? _otherThreads;
     private bool _platformDisposing;
 
     // Set when a loss to a GPU timeout ends the run: teardown then abandons the GPU objects, the window and the platform.
@@ -191,6 +194,17 @@ internal sealed partial class HostRun
     /// <summary>Where the crash path writes the line of each stage that failed: <see cref="Console.Error"/> unless set.</summary>
     internal TextWriter StandardError { get; init; } = Console.Error;
 
+    /// <summary>
+    /// Registers the run's other-thread crash handler at the <see cref="HostStep.Logging"/> step: on
+    /// <see cref="AppDomain.UnhandledException"/> of the current domain unless set (tests record it instead).
+    /// </summary>
+    internal Action<UnhandledExceptionEventHandler> AddUnhandledExceptionHandler { get; init; } =
+        static handler => AppDomain.CurrentDomain.UnhandledException += handler;
+
+    /// <summary>Removes the handler <see cref="AddUnhandledExceptionHandler"/> registered, when the run ends.</summary>
+    internal Action<UnhandledExceptionEventHandler> RemoveUnhandledExceptionHandler { get; init; } =
+        static handler => AppDomain.CurrentDomain.UnhandledException -= handler;
+
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
     /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step;
@@ -207,13 +221,14 @@ internal sealed partial class HostRun
     /// </para>
     /// <para>
     /// An exception from any step, the game, a module, a system or the shutdown is a crash (docs/design/runtime.md
-    /// section 6): the run ends with <see cref="HostExitCode.Crashed"/> and the exception, after a crash report and the
-    /// log sinks' flush and disposal, each guarded so neither throws; nothing else is undone.
+    /// section 6): the run ends with <see cref="HostExitCode.Crashed"/> and the exception, after a crash report, the
+    /// message box and the log sinks' flush and disposal, each guarded so none of them throws; nothing else is undone.
+    /// The other-thread handler registered at the Logging step is removed whatever ends the run.
     /// </para>
     /// </remarks>
     public HostRunResult Run()
     {
-        _crashes = new CrashBoundary(_options, StandardError);
+        _crashes = new CrashBoundary(_options, _fatalErrors, StandardError);
         try
         {
             // A fatal failure from start-up, or from the frame loop (reported in the Running phase).
@@ -269,11 +284,15 @@ internal sealed partial class HostRun
         {
             return Crash(exception);
         }
+        finally
+        {
+            _otherThreads?.Unregister();
+        }
     }
 
     // The crash path (docs/design/runtime.md section 6, "What is safe after a crash"): nothing that touches the game, the
-    // modules, the world, the GPU or the platform. A Critical line, the report from what the run holds, then the log sinks
-    // flushed and disposed; each stage guarded on its own, so the run returns 70.
+    // modules, the world, the GPU or the platform beyond its box. A Critical line, the report from what the run holds,
+    // the box after it, then the log sinks flushed and disposed; each stage guarded on its own, so the run returns 70.
     private HostRunResult Crash(Exception exception)
     {
         CrashBoundary crashes = _crashes!;
@@ -281,6 +300,7 @@ internal sealed partial class HostRun
         HostPhase phase = _phase;
         crashes.Guard("Logging the crash", () => _log.Critical($"The run crashed at the {step} step with an unhandled {exception.GetType().FullName}."));
         string? path = crashes.WriteReport(() => ReportInput(step, phase, _framesRun, exception, null), _userDataDirectory, _log);
+        crashes.ShowBox(path, _platformDisposing ? null : _platform);
         crashes.Guard("Flushing and disposing the log", StopLogging);
         return new HostRunResult
         {
@@ -292,6 +312,17 @@ internal sealed partial class HostRun
             SteadyStateFrames = _meter?.Frames ?? 0,
             Degradations = _degradations.ToArray(),
         };
+    }
+
+    // The other-thread handler's report (docs/design/runtime.md section 6, "Caught where"), on the throwing thread: a
+    // Critical line, the report without a box, and a flush so the log file has both before the process ends. Reads the
+    // main thread's state unsynchronised; the crash boundary guards each stage.
+    private void ReportOtherThreadCrash(Exception exception)
+    {
+        CrashBoundary crashes = _crashes!;
+        crashes.Guard("Logging the other thread's crash", () => _log.Critical($"An unhandled {exception.GetType().FullName} on another thread is ending the process."));
+        _ = crashes.WriteReport(() => ReportInput(_step, _phase, _framesRun, exception, null), _userDataDirectory, _log);
+        crashes.Guard("Flushing the log", () => _logger?.Flush());
     }
 
     // Moves the run, and the context once it exists, to the phase.

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using BrutalEngine.Core;
+using BrutalEngine.Platform;
 using BrutalEngine.Runtime.Internal;
 using BrutalEngine.Runtime.Tests.Rendering;
 using BrutalEngine.TestUtilities;
@@ -12,8 +13,9 @@ namespace BrutalEngine.Runtime.Tests.Crash;
 
 /// <summary>
 /// Runs the real host with a window and the fake graphics backend (<see cref="GraphicsHarness"/>), with the crash
-/// path's standard error captured (a <see cref="StringWriter"/> unless set). A throw point calls <see cref="MarkThrow"/>
-/// first, so a row can assert that nothing reached the journal or the backend after it.
+/// path's outputs captured: standard error (a <see cref="StringWriter"/> unless set), the <c>CI</c> variable the message-box rule
+/// reads, every message box the platform was asked for, and the other-thread handler's registration. A throw point
+/// calls <see cref="MarkThrow"/> first, so a row can assert that nothing reached the journal or the backend after it.
 /// </summary>
 internal sealed class CrashRig : IDisposable
 {
@@ -23,6 +25,31 @@ internal sealed class CrashRig : IDisposable
 
     public TextWriter StandardError { get; init; } = new StringWriter();
 
+    // The CI variable's value for the run's message-box rule; null: not set.
+    public string? Ci { get; init; }
+
+    // What the platform reports as its headless mode; null: the fake platform's own (None).
+    public HeadlessMode? PlatformHeadless { get; init; }
+
+    // Thrown by the platform's ShowMessageBox and by its Dispose instead of their work.
+    public Exception? BoxThrows { get; init; }
+
+    public Exception? DisposeThrows { get; init; }
+
+    // Run when the platform is asked for a box, before it records it.
+    public Action? OnBox { get; set; }
+
+    // The handlers the run registered and removed, in order.
+    public List<UnhandledExceptionEventHandler> Added { get; } = [];
+
+    public List<UnhandledExceptionEventHandler> Removed { get; } = [];
+
+    // How many handlers were registered when the platform factory ran.
+    public int AddedAtPlatform { get; private set; } = -1;
+
+    // The boxes ShowFatalError was asked for ("title|message").
+    public List<string> FatalErrorBoxes { get; } = [];
+
     // The journal length and the backend's call count when a throw point threw; null until one did.
     public (int Journal, int Calls)? AtThrow { get; private set; }
 
@@ -31,20 +58,26 @@ internal sealed class CrashRig : IDisposable
 
     public FakePlatform Platform => Harness.Platform!;
 
-    // Options for a run of three frames with a window, the fake backend and the splash off, changed further by
-    // configure.
+    // Options for a run of three frames with a window, the fake backend, a ShowFatalError that records and the splash
+    // off, changed further by configure.
     public EngineOptions Options(Func<EngineOptions, EngineOptions>? configure = null) => Harness.Options(options =>
     {
-        options = options with { FrameLimit = 3 };
+        options = options with { FrameLimit = 3, Backends = options.Backends with { ShowFatalError = RecordFatalError } };
         return configure is null ? options : configure(options);
     });
 
-    // A run through HostRun with the rig's standard error.
+    // A run through HostRun with the rig's standard error, CI variable and handler registration.
     public (HostRunResult Result, HostRun Run) Execute(IGame game, EngineOptions options)
     {
-        HostRun run = new(game, options, (platformOptions, _) => Harness.CreatePlatform(platformOptions), Harness.CreateBackend)
+        FatalErrorReporter boxes = new(
+            options,
+            name => name == FatalErrorReporter.CiVariable ? Ci : null,
+            (_, _) => throw new InvalidOperationException("SDL's fatal-error box is never asked for: the platform is custom."));
+        HostRun run = new(game, options, (platformOptions, _) => CreatePlatform(platformOptions), Harness.CreateBackend, boxes)
         {
             StandardError = StandardError,
+            AddUnhandledExceptionHandler = Added.Add,
+            RemoveUnhandledExceptionHandler = Removed.Add,
         };
         return (run.Run(), run);
     }
@@ -61,6 +94,8 @@ internal sealed class CrashRig : IDisposable
 
     public List<string> ErrorLines() =>
         [.. (StandardError.ToString() ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd('\r'))];
+
+    public List<string> Boxes() => [.. Platform.MessageBoxes.Select(box => $"{box.Kind} {box.Title}|{box.Message}")];
 
     public string LoggerState()
     {
@@ -85,6 +120,73 @@ internal sealed class CrashRig : IDisposable
         finally
         {
             Harness.Dispose();
+        }
+    }
+
+    private bool RecordFatalError(string title, string message)
+    {
+        OnBox?.Invoke();
+        FatalErrorBoxes.Add(title + "|" + message);
+        return true;
+    }
+
+    private Result<IPlatform> CreatePlatform(PlatformOptions options)
+    {
+        AddedAtPlatform = Added.Count;
+        Result<IPlatform> created = Harness.CreatePlatform(options);
+        return new BoxPlatform(created.Value, this);
+    }
+
+    /// <summary>The journalled platform, with the rig's headless mode, box hook and throws.</summary>
+    private sealed class BoxPlatform(IPlatform inner, CrashRig rig) : IPlatform
+    {
+        public string BackendName => inner.BackendName;
+
+        public string VideoDriver => inner.VideoDriver;
+
+        public HeadlessMode Headless => rig.PlatformHeadless ?? inner.Headless;
+
+        public TimeProvider Clock => inner.Clock;
+
+        public string BaseDirectory => inner.BaseDirectory;
+
+        public PlatformEventBatch Events => inner.Events;
+
+        public IReadOnlyList<DisplayInfo> Displays => inner.Displays;
+
+        public Result ShowMessageBox(MessageBoxRequest request)
+        {
+            rig.OnBox?.Invoke();
+            return rig.BoxThrows is { } thrown ? throw thrown : inner.ShowMessageBox(request);
+        }
+
+        public Result<string> GetUserDataDirectory() => inner.GetUserDataDirectory();
+
+        public PlatformEventBatch PumpEvents() => inner.PumpEvents();
+
+        public bool WaitForEvents(TimeSpan timeout) => inner.WaitForEvents(timeout);
+
+        public Result<IWindow> CreateWindow(WindowOptions options) => inner.CreateWindow(options);
+
+        public Result<IReadOnlyList<DisplayMode>> GetFullscreenModes(DisplayId display) => inner.GetFullscreenModes(display);
+
+        public Result<string> GetClipboardText() => inner.GetClipboardText();
+
+        public Result SetClipboardText(string text) => inner.SetClipboardText(text);
+
+        public Result SetCursor(SystemCursor cursor) => inner.SetCursor(cursor);
+
+        public Result SetCursorVisible(bool visible) => inner.SetCursorVisible(visible);
+
+        public void Dispose()
+        {
+            if (rig.DisposeThrows is { } thrown)
+            {
+                rig.MarkThrow();
+                throw thrown;
+            }
+
+            inner.Dispose();
         }
     }
 }
