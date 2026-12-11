@@ -142,6 +142,22 @@ public sealed class HelloWindowGameTests
     }
 
     [Fact]
+    public void RequireDriver_MismatchWithExerciseResize_FailsBeforeTheExerciserStarts()
+    {
+        // The driver check is registered first, so the exerciser never starts and reports no resize failure of its own.
+        HelloWindowGame game = new(new SampleOptions { RequireDriver = "MesaLlvmpipe", ExerciseResize = true });
+        using HeadlessHost host = Host(new FakeGraphicsBackend(new FakeBackendScript()), HeadlessMode.Offscreen);
+
+        HostRunResult result = host.Run(game, SplashFrames + 10);
+
+        Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
+        HostFailure failure = Assert.NotNull(result.Failure);
+        Assert.Equal((HostStep.Modules, ErrorKind.NotFound), (failure.Step, failure.Error.Kind));
+        Assert.False(game.ResizeFailed);
+        Assert.Equal(HostExitCode.StartupFailed, HelloWindowGame.ExitCode(result.ExitCode, game.ResizeFailed));
+    }
+
+    [Fact]
     public void RequireDriver_MatchInARunThatEndsInTheSplash_Runs()
     {
         using HeadlessHost host = Host(new FakeGraphicsBackend(new FakeBackendScript()), HeadlessMode.Offscreen);
@@ -197,6 +213,26 @@ public sealed class HelloWindowGameTests
         int second = sceneStart + (2 * (300 - sceneStart) / 3);
         Assert.Equal((0, 1, 1, 2, 2), (probe.CallsAtFrame[first - 1], probe.CallsAtFrame[first], probe.CallsAtFrame[second - 1], probe.CallsAtFrame[second], probe.CallsAtFrame[299]));
         Assert.False(game.ResizeFailed);
+    }
+
+    [Fact]
+    public void ExerciseResize_RunEndsBetweenTheResizes_Exit4()
+    {
+        // In a 300-frame run on the windowed fake, the scene starts after frame 100, so its resizes come after frame 166
+        // and after frame 233; the probe ends the run at frame 200, between them (asserted below).
+        Probe probe = new() { Track = true, ExitAt = 200 };
+        HelloWindowGame game = new(new SampleOptions { ExerciseResize = true });
+        using HeadlessHost host = Host(new FakeGraphicsBackend(new FakeBackendScript()), HeadlessMode.None);
+
+        HostRunResult result = host.Run(new ProbedGame(game, probe), 300);
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(201, result.FramesRun);
+        int sceneStart = probe.Phases.IndexOf(HostPhase.Running);
+        Assert.InRange(200, sceneStart + ((300 - sceneStart) / 3), (sceneStart + (2 * (300 - sceneStart) / 3)) - 1);
+        Assert.Equal([new WindowSize(960, 540)], probe.Calls);
+        Assert.True(game.ResizeFailed);
+        Assert.Equal(HostExitCode.RuntimeFailure, HelloWindowGame.ExitCode(result.ExitCode, game.ResizeFailed));
     }
 
     [Fact]

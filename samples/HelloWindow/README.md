@@ -40,7 +40,7 @@ option). The sample adds three, each at most once:
 
 | Option | Meaning |
 |--------|---------|
-| `--exercise-resize` | Shrink the window to three quarters of its content size at a third of the scene's frames and restore it at two thirds, so the swapchain is recreated twice under the scene. The scene's frames run from its first frame, after the splash, to `--frames`, so both resizes land in the scene however long the splash takes. Needs `--frames` and a window (not `--no-graphics`). If the platform refuses a resize, or the run ends before both (in the splash, or a scene shorter than three frames), the run exits 4 |
+| `--exercise-resize` | Shrink the window to three quarters of its content size at a third of the scene's frames and restore it at two thirds, so the swapchain is recreated twice under the scene. The scene's frames run from its first frame, after the splash, to `--frames`, so both resizes land in the scene however long the splash takes. Needs `--frames` and a window (not `--no-graphics`). If the platform refuses a resize, or the run ends before both (in the splash, after a one-frame scene, or because the window was closed or another exit was requested first), the run exits 4 |
 | `--require-cpu` | Use only a CPU device, such as lavapipe: the sample passes `--gpu type:cpu` to the engine, so it can't be combined with `--gpu` |
 | `--require-driver <name>` | Fail start-up (exit 3), before the splash, unless the device's driver has this name, in any case, for example `MesaLlvmpipe`, `NvidiaProprietary` or `Moltenvk` |
 

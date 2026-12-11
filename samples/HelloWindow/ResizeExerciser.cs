@@ -23,7 +23,8 @@ internal sealed class ResizeExerciser() : EngineModule(new ModuleInfo { Name = "
 
     /// <summary>
     /// Whether the exerciser failed (logged as an error): the platform refused a resize, or the run ended before both
-    /// resizes (a scene shorter than three frames, or none). The run then exits with code 4.
+    /// resizes (in the splash, after a one-frame scene, or early through a closed window or another exit request). The
+    /// run then exits with code 4.
     /// </summary>
     public bool Failed { get; private set; }
 
