@@ -7,6 +7,8 @@ BrutalEngine.Runtime.CrashReportOptions.Enabled.init -> void
 BrutalEngine.Runtime.CrashReportOptions.Equals(BrutalEngine.Runtime.CrashReportOptions? other) -> bool
 BrutalEngine.Runtime.CrashReportOptions.MaxReports.get -> int
 BrutalEngine.Runtime.CrashReportOptions.MaxReports.init -> void
+BrutalEngine.Runtime.CrashReportOptions.ShowMessageBox.get -> bool
+BrutalEngine.Runtime.CrashReportOptions.ShowMessageBox.init -> void
 BrutalEngine.Runtime.EngineContext
 BrutalEngine.Runtime.EngineContext.Degradations.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Runtime.HostFailure>!
 BrutalEngine.Runtime.EngineContext.Files.get -> BrutalEngine.Platform.Vfs.VirtualFileSystem!

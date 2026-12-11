@@ -300,16 +300,23 @@ public sealed class LifecycleTests
     }
 
     [Fact]
-    public void Exception_FromTheGame_PropagatesAndOnlyLoggingStops()
+    public void Exception_FromTheGame_Exit70AndOnlyLoggingStops()
     {
         InvalidOperationException thrown = new("The game broke.");
         using HostHarness harness = new();
         ProbeGame game = new(harness, new JournalModule(harness, "a")) { OnInitialize = _ => throw thrown };
 
-        Assert.Same(thrown, Assert.Throws<InvalidOperationException>(() => harness.Run(game)));
+        HostRunResult result = harness.Run(game);
 
         // Nothing that touches game state or the platform runs after a crash: no stop, no world or platform disposal.
         Assert.Equal([Created, "user data", "configure modules", "start a, world alive", "initialize Starting"], harness.Journal);
+
+        // The run crashed: exit 70 with the exception, and a report in the user data directory's crashes folder.
+        Assert.Equal(HostExitCode.Crashed, result.ExitCode);
+        Assert.Same(thrown, result.CrashException);
+        Assert.Null(result.Failure);
+        Assert.Equal(Path.Join(harness.Platform!.Inner.GetUserDataDirectory().Value, "crashes"), Path.GetDirectoryName(result.CrashReportPath));
+        Assert.True(File.Exists(result.CrashReportPath));
         Assert.Equal(("alive", "disposed"), (harness.WorldState(), harness.LoggerState()));
         harness.Context!.World.Dispose();
     }

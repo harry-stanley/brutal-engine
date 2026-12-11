@@ -66,6 +66,7 @@ public sealed class EngineOptionsTests
         Assert.NotNull(options.CrashReports);
         Assert.True(options.CrashReports.Enabled);
         Assert.Equal(10, options.CrashReports.MaxReports);
+        Assert.True(options.CrashReports.ShowMessageBox);
     }
 
     [Fact]

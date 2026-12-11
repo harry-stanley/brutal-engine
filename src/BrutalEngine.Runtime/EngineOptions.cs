@@ -137,8 +137,8 @@ public sealed record EngineOptions
     public SplashOptions Splash { get; init; } = new();
 
     /// <summary>
-    /// The crash reports the run writes. Default: <see cref="CrashReportOptions"/>' own defaults, up to 10 reports
-    /// kept.
+    /// The crash reports the run writes. Default: <see cref="CrashReportOptions"/>' own defaults, up to 10 reports kept
+    /// and a message box on a crash.
     /// </summary>
     public CrashReportOptions CrashReports { get; init; } = new();
 }

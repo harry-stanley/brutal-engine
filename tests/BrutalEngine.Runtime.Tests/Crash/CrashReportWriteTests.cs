@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Runtime.Crash;
+using BrutalEngine.Runtime.Internal;
 using BrutalEngine.Runtime.Tests.Logging;
 using Xunit;
 
@@ -91,7 +92,7 @@ public sealed class CrashReportWriteTests : IDisposable
         string fallback = CrashBoundary.FallbackDirectory(options);
         try
         {
-            string? path = new CrashBoundary(options, _error).WriteReport(Input, null, Log);
+            string? path = new CrashBoundary(options, Reporter(options), _error).WriteReport(Input, null, Log);
 
             Assert.Equal(Path.Join(Path.GetTempPath(), "BrutalEngine", options.Application, "crashes", FileName), path);
             Assert.True(File.Exists(path));
@@ -173,7 +174,7 @@ public sealed class CrashReportWriteTests : IDisposable
     public void StandardErrorThrows_StagesStillReturn()
     {
         EngineOptions options = new() { Organization = "Org", Application = "App", CrashReports = new CrashReportOptions { Enabled = false } };
-        CrashBoundary boundary = new(options, new ThrowingWriter());
+        CrashBoundary boundary = new(options, Reporter(options), new ThrowingWriter());
 
         boundary.Guard("Flushing the log", () => throw new IOException("The disk is gone."));
         Assert.Null(boundary.WriteReport(Input, _userData, Log));
@@ -184,10 +185,13 @@ public sealed class CrashReportWriteTests : IDisposable
 
     private static CrashReportInput Input() => ReportFixture.ForException(new InvalidOperationException("The game broke."));
 
+    private static FatalErrorReporter Reporter(EngineOptions options) =>
+        new(options, _ => null, (_, _) => throw new InvalidOperationException("No box is shown here."));
+
     private CrashBoundary Boundary(CrashReportOptions crashReports)
     {
         EngineOptions options = new() { Organization = "Org", Application = "App", CrashReports = crashReports };
-        return new CrashBoundary(options, _error);
+        return new CrashBoundary(options, Reporter(options), _error);
     }
 
     private List<(LogLevel Level, string Message)> Entries() => [.. _sink.Entries.Select(entry => (entry.Level, entry.Message))];

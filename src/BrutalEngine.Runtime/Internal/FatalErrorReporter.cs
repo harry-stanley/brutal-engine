@@ -21,9 +21,10 @@ namespace BrutalEngine.Runtime.Internal;
 /// </para>
 /// <para>
 /// <b>The box</b> has the title "&lt;Application&gt; failed to start" before <see cref="HostPhase.Running"/> and
-/// "&lt;Application&gt; stopped" from it, and the error's message. A box that fails (an error from
+/// "&lt;Application&gt; stopped" from it, and the error's message. A box that fails (an error or an exception from
 /// <see cref="IPlatform.ShowMessageBox"/>, <see langword="false"/> from a fatal-error function, or an exception from
-/// one, which counts as <see langword="false"/>) is logged at <see cref="LogLevel.Warning"/> and ignored.
+/// one, which counts as <see langword="false"/>) is logged at <see cref="LogLevel.Warning"/> and ignored. The crash path
+/// shows its own box through the same rule (<see cref="ShowBox"/>).
 /// </para>
 /// <para>Used on the main thread by one run; holds no state beyond its settings. Reporting allocates.</para>
 /// </remarks>
@@ -80,12 +81,23 @@ internal sealed class FatalErrorReporter
         }
 
         string title = running ? $"{_options.Application} stopped" : $"{_options.Application} failed to start";
-        ShowBox(title, failure.Error.Message, livePlatform, log);
+        ShowBox(title, failure.Error.Message, livePlatform, reason => log.Warning($"The fatal error was shown in no message box: {reason}"));
         return running ? HostExitCode.RuntimeFailure : HostExitCode.StartupFailed;
     }
 
-    // Shows the box the rule picks, if any; a box that fails is logged and ignored.
-    private void ShowBox(string title, string message, IPlatform? livePlatform, LogCategory log)
+    /// <summary>
+    /// Shows an error box with <paramref name="title"/> and <paramref name="message"/> if the rule picks one (see the
+    /// class remarks), and hands the reason of a box that failed to <paramref name="onFailure"/>.
+    /// </summary>
+    /// <param name="title">The box's title.</param>
+    /// <param name="message">The box's text.</param>
+    /// <param name="livePlatform">The platform, if it started and isn't disposed yet; otherwise <see langword="null"/>.</param>
+    /// <param name="onFailure">
+    /// Told why no box was shown when one was asked for: the platform's box returned an error or threw, or the fatal-error
+    /// function returned <see langword="false"/> or threw. Not called when the rule picks no box.
+    /// </param>
+    /// <remarks>An exception from the platform's box or the fatal-error function is caught and handed on as a reason.</remarks>
+    public void ShowBox(string title, string message, IPlatform? livePlatform, Action<string> onFailure)
     {
         HeadlessMode headless = livePlatform?.Headless ?? _options.Headless;
         if (headless != HeadlessMode.None || !string.IsNullOrEmpty(_getEnvironmentVariable(CiVariable)))
@@ -95,9 +107,18 @@ internal sealed class FatalErrorReporter
 
         if (livePlatform is not null)
         {
-            if (livePlatform.ShowMessageBox(new MessageBoxRequest(MessageBoxKind.Error, title, message)).TryGetError(out EngineError error))
+            try
             {
-                log.Warning($"The fatal error's message box failed: {error}");
+                if (livePlatform.ShowMessageBox(new MessageBoxRequest(MessageBoxKind.Error, title, message)).TryGetError(out EngineError error))
+                {
+                    onFailure($"the platform's message box failed: {error}");
+                }
+            }
+#pragma warning disable CA1031 // A throwing box is ignored like a failed one (docs/design/runtime.md sections 2 and 6): any exception is reported instead.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                onFailure($"the platform's message box threw {exception.GetType().FullName}: {exception.Message}");
             }
 
             return;
@@ -114,14 +135,14 @@ internal sealed class FatalErrorReporter
         {
             if (!showFatalError(title, message))
             {
-                log.Warning($"The fatal error was shown in no message box: the fatal-error function returned false.");
+                onFailure("the fatal-error function returned false.");
             }
         }
-#pragma warning disable CA1031 // The rule treats a throwing ShowFatalError like false (docs/design/runtime.md section 2): any exception is logged instead.
+#pragma warning disable CA1031 // The rule treats a throwing ShowFatalError like false (docs/design/runtime.md section 2): any exception is reported instead.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            log.Warning($"The fatal error was shown in no message box: the fatal-error function threw: {exception}");
+            onFailure($"the fatal-error function threw {exception.GetType().FullName}: {exception.Message}");
         }
     }
 }

@@ -29,7 +29,7 @@ namespace BrutalEngine.Runtime.Internal;
 [SuppressMessage(
     "Reliability",
     "CA1001:Types that own disposable fields should be disposable",
-    Justification = "Run disposes them as it undoes the completed steps. After an exception it disposes only the log sinks: the world, the GPU objects, the window and the platform are abandoned on purpose (docs/design/runtime.md section 6).")]
+    Justification = "Run disposes them as it undoes the completed steps. After a crash it disposes only the log sinks: the world, the GPU objects, the window and the platform are abandoned on purpose (docs/design/runtime.md section 6).")]
 internal sealed partial class HostRun
 {
     // The host's log category (docs/design/runtime.md section 7).
@@ -47,9 +47,9 @@ internal sealed partial class HostRun
     // The logger's minimum level from the command line's --log-level; null for LoggingOptions.MinimumLevel.
     private readonly LogLevel? _logLevel;
 
-    // How to undo each step that completed, newest on top: shutdown undoes exactly these, in reverse, so a step that
-    // never ran is never undone.
-    private readonly Stack<Action> _undo = new();
+    // How to undo each step that completed, newest on top, with the step a crash in it reports: shutdown undoes exactly
+    // these, in reverse, so a step that never ran is never undone.
+    private readonly Stack<(HostStep Step, Action Undo)> _undo = new();
 
     // The failures the run continues without, in order; copied into the context once it exists.
     private readonly List<HostFailure> _degradations = [];
@@ -88,8 +88,18 @@ internal sealed partial class HostRun
     private string? _logFilePath;
     private string? _crashReportPath;
 
-    // How the run writes crash reports, made when the run starts.
+    // Where the run is, for a crash report: the step running (or being undone) and the phase, mirrored from the context
+    // so the other-thread handler can read them (the context's getters check the main thread). Written on the main
+    // thread only.
+    private HostStep _step;
+    private HostPhase _phase;
+
+    // The crash path's stages, made when the run starts; the other-thread handler, once Logging registered it; and
+    // whether the platform's disposal has started, after which a crash has no live platform for its box and takes its
+    // report's time from the system's clock.
     private CrashBoundary? _crashes;
+    private OtherThreadCrashHandler? _otherThreads;
+    private bool _platformDisposing;
 
     // Set when a loss to a GPU timeout ends the run: teardown then abandons the GPU objects, the window and the platform.
     private bool _abandonGpu;
@@ -184,6 +194,17 @@ internal sealed partial class HostRun
     /// <summary>Where the crash path writes the line of each stage that failed: <see cref="Console.Error"/> unless set.</summary>
     internal TextWriter StandardError { get; init; } = Console.Error;
 
+    /// <summary>
+    /// Registers the run's other-thread crash handler at the <see cref="HostStep.Logging"/> step: on
+    /// <see cref="AppDomain.UnhandledException"/> of the current domain unless set (tests record it instead).
+    /// </summary>
+    internal Action<UnhandledExceptionEventHandler> AddUnhandledExceptionHandler { get; init; } =
+        static handler => AppDomain.CurrentDomain.UnhandledException += handler;
+
+    /// <summary>Removes the handler <see cref="AddUnhandledExceptionHandler"/> registered, when the run ends.</summary>
+    internal Action<UnhandledExceptionEventHandler> RemoveUnhandledExceptionHandler { get; init; } =
+        static handler => AppDomain.CurrentDomain.UnhandledException -= handler;
+
     /// <summary>Starts the engine, runs the frame loop if start-up succeeded, and undoes every completed step in reverse.</summary>
     /// <returns>
     /// <see cref="HostExitCode.Success"/>; <see cref="HostExitCode.StartupFailed"/> with the failed step;
@@ -199,13 +220,15 @@ internal sealed partial class HostRun
     /// for the box.
     /// </para>
     /// <para>
-    /// An exception from any step, the game, a module or a system propagates unchanged after the log sinks are flushed and
-    /// disposed; nothing else is undone (docs/design/runtime.md section 6).
+    /// An exception from any step, the game, a module, a system or the shutdown is a crash (docs/design/runtime.md
+    /// section 6): the run ends with <see cref="HostExitCode.Crashed"/> and the exception, after a crash report, the
+    /// message box and the log sinks' flush and disposal, each guarded so none of them throws; nothing else is undone.
+    /// The other-thread handler registered at the Logging step is removed whatever ends the run.
     /// </para>
     /// </remarks>
     public HostRunResult Run()
     {
-        _crashes = new CrashBoundary(_options, StandardError);
+        _crashes = new CrashBoundary(_options, _fatalErrors, StandardError);
         try
         {
             // A fatal failure from start-up, or from the frame loop (reported in the Running phase).
@@ -255,11 +278,58 @@ internal sealed partial class HostRun
                 Degradations = _degradations.ToArray(),
             };
         }
-        catch
+#pragma warning disable CA1031 // The host boundary (docs/design/runtime.md section 6): every exception, OutOfMemoryException included, ends the run as a crash.
+        catch (Exception exception)
+#pragma warning restore CA1031
         {
-            StopLogging();
-            throw;
+            return Crash(exception);
         }
+        finally
+        {
+            _otherThreads?.Unregister();
+        }
+    }
+
+    // The crash path (docs/design/runtime.md section 6, "What is safe after a crash"): nothing that touches the game, the
+    // modules, the world, the GPU or the platform beyond its box. A Critical line, the report from what the run holds,
+    // the box after it, then the log sinks flushed and disposed; each stage guarded on its own, so the run returns 70.
+    private HostRunResult Crash(Exception exception)
+    {
+        CrashBoundary crashes = _crashes!;
+        HostStep step = _step;
+        HostPhase phase = _phase;
+        crashes.Guard("Logging the crash", () => _log.Critical($"The run crashed at the {step} step with an unhandled {exception.GetType().FullName}."));
+        string? path = crashes.WriteReport(() => ReportInput(step, phase, _framesRun, exception, null), _userDataDirectory, _log);
+        crashes.ShowBox(path, _platformDisposing ? null : _platform);
+        crashes.Guard("Flushing and disposing the log", StopLogging);
+        return new HostRunResult
+        {
+            ExitCode = HostExitCode.Crashed,
+            CrashException = exception,
+            CrashReportPath = path,
+            FramesRun = _framesRun,
+            SteadyStateAllocatedBytes = _meter?.AllocatedBytes ?? 0,
+            SteadyStateFrames = _meter?.Frames ?? 0,
+            Degradations = _degradations.ToArray(),
+        };
+    }
+
+    // The other-thread handler's report (docs/design/runtime.md section 6, "Caught where"), on the throwing thread: a
+    // Critical line, the report without a box, and a flush so the log file has both before the process ends. Reads the
+    // main thread's state unsynchronised; the crash boundary guards each stage.
+    private void ReportOtherThreadCrash(Exception exception)
+    {
+        CrashBoundary crashes = _crashes!;
+        crashes.Guard("Logging the other thread's crash", () => _log.Critical($"An unhandled {exception.GetType().FullName} on another thread is ending the process."));
+        _ = crashes.WriteReport(() => ReportInput(_step, _phase, _framesRun, exception, null), _userDataDirectory, _log);
+        crashes.Guard("Flushing the log", () => _logger?.Flush());
+    }
+
+    // Moves the run, and the context once it exists, to the phase.
+    private void SetPhase(HostPhase phase)
+    {
+        _phase = phase;
+        _context?.SetPhase(phase);
     }
 
     // Undoes the completed steps, newest first; logging is always the oldest, so the logger goes last. After a GPU
@@ -267,29 +337,30 @@ internal sealed partial class HostRun
     // themselves), said once here.
     private void TearDown()
     {
-        _context?.SetPhase(HostPhase.ShuttingDown);
+        SetPhase(HostPhase.ShuttingDown);
         if (_abandonGpu)
         {
             _log.Error($"The GPU stopped responding, so the swapchain, the graphics device, the window and the platform are abandoned, not disposed: waiting on the device could block forever. Process exit reclaims them.");
         }
 
-        while (_undo.TryPop(out Action? undo))
+        while (_undo.TryPop(out (HostStep Step, Action Undo) undo))
         {
-            undo();
+            _step = undo.Step;
+            undo.Undo();
         }
     }
 
     // Writes the crash report of a failure that ends the frame loop (docs/design/runtime.md section 6) through the crash
     // boundary, as any report is written, and keeps its path for the result. Reads only what the run holds; allocates.
     private void WriteCrashReport(HostFailure failure, long frameNumber) =>
-        _crashReportPath = _crashes!.WriteReport(() => ReportInput(failure.Step, _context!.Phase, frameNumber, null, failure), _userDataDirectory, _log);
+        _crashReportPath = _crashes!.WriteReport(() => ReportInput(failure.Step, _phase, frameNumber, null, failure), _userDataDirectory, _log);
 
     // What a report needs besides the failure, read from what the run holds; the time from the platform's clock, or the
-    // system's before the platform exists.
+    // system's when there is no platform or its disposal has started.
     private CrashReportInput ReportInput(HostStep step, HostPhase phase, long frameNumber, Exception? exception, HostFailure? error) => new()
     {
         Options = _options,
-        Time = (_platform?.Clock ?? TimeProvider.System).GetUtcNow(),
+        Time = ((_platformDisposing ? null : _platform?.Clock) ?? TimeProvider.System).GetUtcNow(),
         RunId = _runId,
         Step = step,
         Phase = phase,

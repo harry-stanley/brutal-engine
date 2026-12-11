@@ -42,7 +42,8 @@ internal sealed partial class HostRun
         SteadyFrameMeter meter = _meter = new([fixedUpdate.SystemCount, update.SystemCount, postUpdate.SystemCount]);
 
         // Start-up and initialisation time isn't simulated: the first frame measures from here.
-        context.SetPhase(_splash is null ? HostPhase.Running : HostPhase.Splash);
+        _step = HostStep.Running;
+        SetPhase(_splash is null ? HostPhase.Running : HostPhase.Splash);
         frameClock.Rebase(clock.GetTimestamp());
         while (fatal is null && !context.ExitRequested && (frameLimit is null || _framesRun < frameLimit))
         {
@@ -67,7 +68,7 @@ internal sealed partial class HostRun
                     _splash!.Skip();
                 }
 
-                if (_splash!.IsComplete && (fatal = EnterRunning(context, frameClock, clock)) is not null)
+                if (_splash!.IsComplete && (fatal = EnterRunning(frameClock, clock)) is not null)
                 {
                     break;
                 }
@@ -200,14 +201,15 @@ internal sealed partial class HostRun
     // The splash has completed: its renderers are disposed, the game is initialised (the GameInitialize step, whose
     // failure ends the run), the frame clock is rebased so initialisation time isn't simulated, and the phase switches to
     // Running. Allocates; the frame that follows is the first of its phase, so it is non-steady.
-    private HostFailure? EnterRunning(EngineContext context, FixedStepClock frameClock, TimeProvider clock)
+    private HostFailure? EnterRunning(FixedStepClock frameClock, TimeProvider clock)
     {
         _splash!.Dispose();
         HostFailure? failed = Step(HostStep.GameInitialize, InitializeGame);
         if (failed is null)
         {
             frameClock.Rebase(clock.GetTimestamp());
-            context.SetPhase(HostPhase.Running);
+            _step = HostStep.Running;
+            SetPhase(HostPhase.Running);
         }
 
         return failed;
