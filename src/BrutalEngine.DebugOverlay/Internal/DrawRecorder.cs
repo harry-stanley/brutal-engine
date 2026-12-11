@@ -12,7 +12,7 @@ namespace BrutalEngine.DebugOverlay.Internal;
 /// </summary>
 /// <remarks>
 /// <see cref="Overlay.Record"/>'s documentation is the contract. Called inside the overlay's ImGui scope, after the
-/// texture step, on the device's owner thread. Allocates no managed memory itself, except to throw.
+/// texture step, on the device's owner thread.
 /// </remarks>
 internal static class DrawRecorder
 {
