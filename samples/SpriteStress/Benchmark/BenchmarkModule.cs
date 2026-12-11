@@ -17,7 +17,8 @@ namespace SpriteStress.Benchmark;
 /// <see cref="ScheduleLabel.FixedUpdate"/> run counted once per fixed step the frame ran (the timings hold its last
 /// run). Render, with a graphics device: the platform clock from this module's <c>Extract</c> to its <c>EndFrame</c>, so
 /// the device's wait for a frame slot in <c>BeginFrame</c> isn't in it, and the swapchain acquire is. GPU, with
-/// timestamp queries: the sum of the frame's labelled passes (<see cref="GraphicsDevice.TryGetPassTimings"/>), read at
+/// timestamp queries: the sum of the frame's labelled passes (<see cref="GraphicsDevice.TryGetPassTimings"/>; the first 64
+/// of them, the size of the module's pass buffer, so a frame with more reads a partial sum), read at
 /// each later frame's <c>BeginFrame</c> while the frame is among the last frames in flight; with a graphics device the
 /// run lasts that many frames past the measured ones, so each one's last chance comes. A frame whose timings weren't
 /// complete in time, or that has no labelled pass, has no GPU time.

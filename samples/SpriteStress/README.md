@@ -71,14 +71,17 @@ GPU times can arrive. Frames are counted from the game's first frame after the s
 Each measured frame gets these times, in milliseconds:
 
 - `sim_ms`: the time the frame's schedules took, from their system timings. `FixedUpdate`'s timings hold only its last
-  run, so they count once per fixed step the frame ran: an estimate when a frame runs more than one step.
+  run, so they count once per fixed step the frame ran: an estimate when a frame runs more than one step. When frames
+  come faster than the fixed-step rate (60 per second), most frames run no fixed step, so the median can leave out
+  `FixedUpdate`'s work, `MoveSprites` included, altogether.
 - `render_ms`: the CPU time from the frame modules' `Extract` to their `EndFrame`. It leaves out the device's wait for a
   free frame slot, and includes acquiring the swapchain image, so the present mode shows in it (`fifo` blocks there until
   the next vertical blank). Without a graphics device it is unavailable.
 - `cpu_ms`: `sim_ms` plus `render_ms`, when the frame has a render time.
 - `gpu_ms`: the GPU time of the frame's labelled passes, with timestamp queries. The benchmark reads it without waiting,
   at the start of each later frame, until the device reuses the frame's slot. A frame whose GPU work hadn't finished by
-  then, or that has no labelled pass, has none. The scene draws nothing yet, so it is unavailable for now.
+  then, or that has no labelled pass, has none. Only a frame's first 64 labelled passes are summed. The scene draws
+  nothing yet, so it is unavailable for now.
 
 The report has the median and the 99th percentile of each, by the nearest-rank rule: of `n` values in ascending order, the
 `p`-th percentile is the one at rank `ceil(p * n / 100)`, so the median of an even count is the lower middle value. A
