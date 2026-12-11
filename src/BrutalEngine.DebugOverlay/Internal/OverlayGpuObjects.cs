@@ -14,7 +14,7 @@ namespace BrutalEngine.DebugOverlay.Internal;
 /// <remarks>
 /// Registered with the device once its objects exist. <see cref="OnDeviceLost"/> drops every handle without a device
 /// call; <see cref="OnDeviceRecreated"/> recreates the objects, all or nothing; pipelines come back on their next
-/// request. The device's owner thread only; the device checks it on every call.
+/// request, textures when ImGui asks for them again. The device's owner thread only; the device checks it on every call.
 /// </remarks>
 internal sealed class OverlayGpuObjects : IGpuResourceOwner
 {
@@ -34,11 +34,11 @@ internal sealed class OverlayGpuObjects : IGpuResourceOwner
     private PipelineLayoutHandle _pipelineLayout;
     private SamplerHandle _sampler;
 
-    private OverlayGpuObjects(GraphicsDevice device, LogCategory log)
+    private OverlayGpuObjects(GraphicsDevice device, IImGuiNative native, nint context, LogCategory log)
     {
         _device = device;
         Pipelines = new PipelineTable(device, this);
-        Textures = new TextureTable(device, this, log);
+        Textures = new TextureTable(device, this, native, context, log);
     }
 
     /// <summary>The vertex module. Each handle is the null handle while the objects don't exist (lost, not recreated).</summary>
@@ -64,15 +64,17 @@ internal sealed class OverlayGpuObjects : IGpuResourceOwner
 
     /// <summary>Creates the objects on <paramref name="device"/>, then registers them as a device-loss owner.</summary>
     /// <param name="device">The overlay's device; not owned.</param>
+    /// <param name="native">The overlay's native calls, for the texture table's loss handling.</param>
+    /// <param name="context">The overlay's ImGui context, live as long as the objects.</param>
     /// <param name="log">The overlay's log category, for the texture table's warnings.</param>
     /// <returns>
     /// The objects; or the first creation's failure, the device's error unchanged, after destroying, newest first, every
     /// object created before it.
     /// </returns>
     /// <remarks>An exception from the device also destroys what was created first. Allocates.</remarks>
-    public static Result<OverlayGpuObjects> Create(GraphicsDevice device, LogCategory log)
+    public static Result<OverlayGpuObjects> Create(GraphicsDevice device, IImGuiNative native, nint context, LogCategory log)
     {
-        var objects = new OverlayGpuObjects(device, log);
+        var objects = new OverlayGpuObjects(device, native, context, log);
         if (objects.CreateObjects().TryGetError(out EngineError error))
         {
             return error;
@@ -106,9 +108,13 @@ internal sealed class OverlayGpuObjects : IGpuResourceOwner
     }
 
     /// <inheritdoc/>
-    /// <remarks>Drops every pipeline and object handle without a device call.</remarks>
+    /// <remarks>
+    /// Drops every texture, pipeline and object handle without a device call; first, inside the overlay's ImGui scope,
+    /// marks every texture the table issued an id as destroyed (<see cref="TextureTable.Drop"/>).
+    /// </remarks>
     public void OnDeviceLost(GraphicsDevice device)
     {
+        Textures.Drop();
         Pipelines.Drop();
         (_vertexModule, _fragmentModule, _bindGroupLayout, _pipelineLayout, _sampler) = (default, default, default, default, default);
     }
