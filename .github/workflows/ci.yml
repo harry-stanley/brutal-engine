@@ -344,6 +344,17 @@ jobs:
         run: |
           dotnet build tests/BrutalEngine.Graphics.Conformance -c Release
           dotnet test --project tests/BrutalEngine.Graphics.Conformance -c Release --no-build
+      # A golden-image test that fails writes the expected, actual and diff PNGs into golden-diffs/<test> in its
+      # project's output directory (TestUtilities' ImageDiffResult). Uploaded whenever the job fails; nothing to upload
+      # when no comparison failed.
+      - name: Upload golden-image diffs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-diffs-${{ matrix.os }}
+          path: "**/golden-diffs/**"
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Build smoke harness
         run: dotnet build tests/BrutalEngine.Aot.Smoke -c Release --no-restore
       # SMOKE_ARGS is split into words on purpose.
