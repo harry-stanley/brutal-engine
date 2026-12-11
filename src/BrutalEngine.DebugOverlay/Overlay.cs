@@ -54,7 +54,7 @@ public sealed partial class Overlay : IDisposable
         _owner = owner;
         _window = options.Window;
         _textInput = new TextInputControl(options.Window, log);
-        _timings = new TimingWindow(options.FrameHistory);
+        _timings = new TimingWindow(options.FrameHistory, options.Device);
         _cursor = new CursorControl(options.Platform, log);
         _clipboard = new ClipboardBridge(options.Platform, allocator, log);
         try

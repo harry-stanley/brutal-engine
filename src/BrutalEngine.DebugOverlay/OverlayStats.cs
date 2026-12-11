@@ -1,4 +1,6 @@
 using System;
+using BrutalEngine.Core;
+using BrutalEngine.Graphics;
 
 namespace BrutalEngine.DebugOverlay;
 
@@ -9,7 +11,7 @@ namespace BrutalEngine.DebugOverlay;
 /// <remarks>
 /// A <see langword="ref"/> struct over the caller's spans, so a frame passes it without allocating. The overlay reads it
 /// only during the <see cref="Overlay.Layout(in OverlayStats)"/> call and keeps nothing of it. <c>default</c> shows no
-/// fixed steps, a spiral count of 0 and no schedules.
+/// fixed steps, a spiral count of 0, no schedules and "GPU timing unavailable".
 /// </remarks>
 public readonly ref struct OverlayStats
 {
@@ -24,4 +26,24 @@ public readonly ref struct OverlayStats
     /// <summary>Gets the CPU timings of this frame's schedules, one section each, in this order.</summary>
     /// <value>Empty for none.</value>
     public ReadOnlySpan<OverlayScheduleTimings> Schedules { get; init; }
+
+    /// <summary>Gets whether the device measures GPU pass times: its <see cref="GraphicsFeatures.TimestampQueries"/> is enabled.</summary>
+    /// <value><see langword="false"/>: the GPU part says "GPU timing unavailable", and the other GPU members aren't read.</value>
+    public bool GpuTimingAvailable { get; init; }
+
+    /// <summary>Gets the number of the frame <see cref="GpuPasses"/> belong to, as given to <see cref="GraphicsDevice.TryGetPassTimings"/>.</summary>
+    /// <value>
+    /// 0: no timings yet, so the GPU part says "GPU timings pending" and <see cref="GpuPasses"/> isn't read. Otherwise shown
+    /// as given, above the passes' table.
+    /// </value>
+    public long GpuFrameNumber { get; init; }
+
+    /// <summary>Gets the GPU time of each labelled pass of frame <see cref="GpuFrameNumber"/>, one table row each, in this order.</summary>
+    /// <value>
+    /// Empty for none. Read only while <see cref="GpuTimingAvailable"/> is <see langword="true"/> and
+    /// <see cref="GpuFrameNumber"/> isn't 0; then each <see cref="PassTiming.Label"/> must be <c>default</c> or a label of the
+    /// overlay's device, as <see cref="GraphicsDevice.TryGetPassTimings"/> writes them, or
+    /// <see cref="Overlay.Layout(in OverlayStats)"/> throws <see cref="StaleHandleException"/>.
+    /// </value>
+    public ReadOnlySpan<PassTiming> GpuPasses { get; init; }
 }

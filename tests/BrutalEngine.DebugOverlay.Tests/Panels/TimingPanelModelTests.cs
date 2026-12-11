@@ -166,7 +166,8 @@ public sealed class TimingPanelModelTests
         string[] lines = TimingText.Lines(overlay);
         int update = Array.IndexOf(lines, "Update: 1 run, times (ms)");
         Assert.True(update > 0, string.Join(" | ", lines));
-        Assert.Equal(["Move", "1.50", "Collide", "0.25", "Total", "1.75", "PostUpdate: 2 runs, times (ms)", "Transforms", "0.50", "Total", "0.50"], lines[(update + 1)..]);
+        // The GPU part follows the schedules: with default stats, its one-line state.
+        Assert.Equal(["Move", "1.50", "Collide", "0.25", "Total", "1.75", "PostUpdate: 2 runs, times (ms)", "Transforms", "0.50", "Total", "0.50", "GPU timing unavailable"], lines[(update + 1)..]);
     }
 
     [Theory]
