@@ -32,6 +32,8 @@ BrutalEngine.DebugOverlay.OverlayOptions.Device.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.Equals(BrutalEngine.DebugOverlay.OverlayOptions? other) -> bool
 BrutalEngine.DebugOverlay.OverlayOptions.FrameHistory.get -> int
 BrutalEngine.DebugOverlay.OverlayOptions.FrameHistory.init -> void
+BrutalEngine.DebugOverlay.OverlayOptions.LogTail.get -> BrutalEngine.Core.Logging.Sinks.MemoryLogSink?
+BrutalEngine.DebugOverlay.OverlayOptions.LogTail.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.Logger.get -> BrutalEngine.Core.Logging.Logger!
 BrutalEngine.DebugOverlay.OverlayOptions.Logger.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.OverlayOptions() -> void

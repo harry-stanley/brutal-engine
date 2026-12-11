@@ -13,8 +13,8 @@ using BrutalEngine.Platform;
 namespace BrutalEngine.DebugOverlay;
 
 /// <summary>
-/// The in-game debug overlay: a Dear ImGui context of its own, configured for the engine, that later draws frame timings
-/// and the log over the game (docs/design/debug-overlay.md).
+/// The in-game debug overlay: a Dear ImGui context of its own, configured for the engine, that draws frame timings and
+/// the log over the game (docs/design/debug-overlay.md).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -44,10 +44,11 @@ public sealed partial class Overlay : IDisposable
     private readonly IWindow _window;
     private readonly TextInputControl _textInput;
     private readonly TimingWindow _timings;
+    private readonly LogWindow _log;
     private OverlayGpuObjects? _gpu;
     private nint _context;
 
-    // Allocates the frame history, the text buffer, the clipboard buffer and handle; the context comes later, so until then the overlay reads as disposed.
+    // Allocates the frame history, the text buffers, the log tail's copy, the clipboard buffer and handle; the context comes later, so until then the overlay reads as disposed.
     private Overlay(OverlayOptions options, IImGuiNative native, INativeAllocator allocator, ThreadAffinity owner, LogCategory log)
     {
         _native = native;
@@ -55,6 +56,7 @@ public sealed partial class Overlay : IDisposable
         _window = options.Window;
         _textInput = new TextInputControl(options.Window, log);
         _timings = new TimingWindow(options.FrameHistory, options.Device);
+        _log = new LogWindow(options.LogTail);
         _cursor = new CursorControl(options.Platform, log);
         _clipboard = new ClipboardBridge(options.Platform, allocator, log);
         try
@@ -122,7 +124,9 @@ public sealed partial class Overlay : IDisposable
     /// Then come the GPU objects: the two shader modules from the embedded SPIR-V, the bind group layout, the pipeline
     /// layout and the sampler, then the registration as the device's GPU resource owner; pipelines wait for their first
     /// use. A failure from then on destroys, newest first, the GPU objects already created, destroys the context once it
-    /// exists, and frees the buffer and the handle, before returning or throwing. Allocates.
+    /// exists, and frees the buffer and the handle, before returning or throwing. Allocates, among the rest, the log
+    /// window's copy of <see cref="OverlayOptions.LogTail"/>, when set: a record array and a message buffer at the sink's
+    /// capacities and the filter's index buffer, so no frame allocates them.
     /// </remarks>
     public static Result<Overlay> Create(OverlayOptions options) => Create(options, new ImGuiNative(), new HeapAllocator());
 

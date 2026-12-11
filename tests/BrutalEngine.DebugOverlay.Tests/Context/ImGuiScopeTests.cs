@@ -262,7 +262,7 @@ public sealed unsafe class ImGuiScopeTests
                 Assert.Contains(own, names);
                 Assert.Contains("Frame timings", names);
                 Assert.DoesNotContain(other, names);
-                Assert.All(names, n => Assert.True(n == own || n == "Frame timings" || n == "Debug##Default", $"Unexpected window '{n}'."));
+                Assert.All(names, n => Assert.True(n == own || n == "Frame timings" || n == "Log" || n == "Debug##Default", $"Unexpected window '{n}'."));
             }
 
             fixture.Device.Destroy(texture);

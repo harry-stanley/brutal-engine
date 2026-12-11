@@ -1,5 +1,7 @@
 using System;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.DebugOverlay.Internal;
 using BrutalEngine.Graphics;
 
@@ -32,10 +34,9 @@ public sealed partial class Overlay
     /// <b>Order.</b> The thread check runs first, then the disposal check. Then, when no ImGui frame is open, because the
     /// overlay is hidden, its window was minimised at the last <see cref="BeginFrame(in OverlayInput)"/>, or there was no
     /// <see cref="BeginFrame(in OverlayInput)"/> since the last <see cref="Layout(in OverlayStats)"/>, it returns at once:
-    /// no ImGui call and no change to the frame history. Otherwise it reads the GPU passes' label names through the device,
-    /// which checks them, then, under the
-    /// process-wide lock, builds the frame-timings window, positioned and sized on its first use only, then ends the frame
-    /// with <c>ImGui.Render</c>;
+    /// no ImGui call, no change to the frame history and no copy of the log tail. Otherwise it reads the GPU passes' label
+    /// names through the device, which checks them, then, under the process-wide lock, builds the frame-timings window
+    /// and the log window, each positioned and sized on its first use only, then ends the frame with <c>ImGui.Render</c>;
     /// then the cursor step applies ImGui's mouse cursor while <see cref="Capture"/> has
     /// <see cref="OverlayCapture.Mouse"/>, or restores the cursor if the overlay changed it.
     /// </para>
@@ -56,9 +57,21 @@ public sealed partial class Overlay
     /// and rates.
     /// </para>
     /// <para>
-    /// <b>Allocation.</b> Allocates no managed memory in steady state: its text goes through a buffer the overlay owns
-    /// (16 KiB; text that doesn't fit is left out, a whole piece (one text widget) at a time), and no <see cref="string"/> is passed to
-    /// ImGui. Entering the process-wide lock while another overlay holds it allocates on the waiting thread.
+    /// <b>The log window</b> says "No log tail" without <see cref="OverlayOptions.LogTail"/>. With one, while the window
+    /// is open and not collapsed, each call copies the whole tail (a collapsed window copies nothing) and shows a
+    /// minimum-level menu (<see cref="LogLevel.Trace"/> to <see cref="LogLevel.Critical"/>, <see cref="LogLevel.Information"/>
+    /// at first), the sink's <see cref="MemoryLogSink.DroppedCount"/> as "N dropped", and one line per entry at or above
+    /// the minimum level, oldest first, through ImGui's list clipper, so only the visible lines are drawn. A line is
+    /// <c>HH:mm:ss.fff LEVEL [Category] message</c>, the time in UTC and the level as the log file's four-letter token,
+    /// in its level's colour; the message is shown up to its first line break, followed by <c> …</c> when text other
+    /// than line breaks comes after it, so every line has one fixed height. While the lines are scrolled to the bottom,
+    /// the view follows new ones.
+    /// </para>
+    /// <para>
+    /// <b>Allocation.</b> Allocates no managed memory in steady state: each window's text goes through a buffer the
+    /// overlay owns (16 KiB each; text that doesn't fit is left out, a whole piece (one text widget) at a time), the log
+    /// tail is copied into buffers <see cref="Create(OverlayOptions)"/> allocated, and no <see cref="string"/> is passed
+    /// to ImGui. Entering the process-wide lock while another overlay holds it allocates on the waiting thread.
     /// </para>
     /// </remarks>
     public void Layout(in OverlayStats stats)
@@ -74,6 +87,7 @@ public sealed partial class Overlay
         using (ImGuiScope scope = EnterScope())
         {
             _timings.Draw(_delta, stats);
+            _log.Draw();
         }
 
         FinishFrame();
@@ -82,4 +96,7 @@ public sealed partial class Overlay
 
     /// <summary>The frame-timings window: its numbers and text; for tests.</summary>
     internal TimingWindow Timings => _timings;
+
+    /// <summary>The log window: its lines and text; for tests.</summary>
+    internal LogWindow LogPanel => _log;
 }
