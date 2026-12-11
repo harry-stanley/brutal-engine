@@ -57,6 +57,8 @@ public sealed class SystemDiagnosticTests
     [InlineData("Execute(ref Position p, in float f)", "in float f", "parameter 'f' takes 'float', which is not a component; components are [Component] partial structs")]
     [InlineData("Execute(ref System.Numerics.Vector2 v)", "ref System.Numerics.Vector2 v", "parameter 'v' takes 'System.Numerics.Vector2', which is not a component; components are [Component] partial structs")]
     [InlineData("Execute(ref Position p, ref Plain s)", "ref Plain s", "parameter 's' takes 'N.Plain', which is not a component; components are [Component] partial structs")]
+    [InlineData("Execute(ref Position p, in int? n)", "in int? n", "parameter 'n' takes 'int?', which is not a component; components are [Component] partial structs")]
+    [InlineData("Execute(ref Position p, in Kind k)", "in Kind k", "parameter 'k' takes 'N.Kind', which is not a component; components are [Component] partial structs")]
     [InlineData("Execute(in Slot<S1> a, in Slot<S2> b, in Slot<S3> c, in Slot<S4> d, in Slot<S5> e, in Slot<S6> f, in Slot<S7> g, in Slot<S8> h, in Position i)", "in Position i", "parameter 'i' is component 9; 'Execute' takes at most 8")]
     [InlineData("Execute(ref Position p, in string s)", "in string s", "parameter 's' takes 'string', which is not a value type; components are unmanaged structs")]
     [InlineData("Execute(Holder h, ref Position p)", "Holder h", "parameter 'h' takes 'N.Holder', which is not a value type; components are unmanaged structs")]
@@ -74,11 +76,12 @@ public sealed class SystemDiagnosticTests
     public void BE2007_Cases(string execute, string marker, string reason)
     {
         // Flag is a tag declared in source (no instance state), Mark a [Component] tag whose IComponent the component
-        // generator would add, Plain a struct with data that isn't a component, Holder a reference type. Primitives
-        // (int, float) look field-less from metadata, so only the component check keeps them from reading as tags.
+        // generator would add, Plain a struct with data that isn't a component, Kind an enum, Holder a reference type.
+        // Primitives (int, float) look field-less from metadata, so only the component check keeps them from reading
+        // as tags.
         string declaration = "[EcsSystem] public sealed partial class Bad { private void " + (execute.Contains("=>", StringComparison.Ordinal) ? execute + ";" : execute + " { }")
             + " }\npublic struct Flag : IComponent { static ComponentInfo IComponent.Info => default; }\n[Component] public partial struct Mark { }"
-            + "\npublic struct Plain { public int Value; }\npublic sealed class Holder { }";
+            + "\npublic struct Plain { public int Value; }\npublic enum Kind { A }\npublic sealed class Holder { }";
         (string source, GeneratorRunResult result) = Run(declaration);
 
         AssertDiagnostic(Assert.Single(result.Diagnostics), source, "BE2007", "System 'N.Bad' has an invalid 'Execute' parameter list: " + reason, marker);
@@ -105,19 +108,39 @@ public sealed class SystemDiagnosticTests
         // exactly 8 components, ref and in. A struct with a primary-constructor parameter isn't a tag, captured or not
         // (the component generator's IsTag rule, because the compiler may capture it into a hidden field), nor is a
         // component that is a type parameter. A [Component] struct is a component before the component generator adds
-        // its IComponent, which this generator never sees.
+        // its IComponent, which this generator never sees. IComponent also counts transitively: through an interface
+        // that inherits it (Via, Derived) and through a constraint on a constraint (Chained).
         const string declaration = """
             public struct Captured(int value) : IComponent { public readonly int Value => value; static ComponentInfo IComponent.Info => default; }
             public struct Uncaptured(int value) : IComponent { static ComponentInfo IComponent.Info => default; }
             [Component] public partial struct Sourced { public int Value; }
+            public interface IMine : IComponent { }
+            public struct Via : IMine { public int Value; static ComponentInfo IComponent.Info => default; }
             [EcsSystem] public sealed partial class Eight { private void Execute(in SystemContext c, Entity e, ref Slot<S1> a, in Slot<S2> b, ref Slot<S3> d, in Slot<S4> f, ref Slot<S5> g, in Slot<S6> h, ref Slot<S7> i, in Slot<S8> j) { } }
             [EcsSystem] public sealed partial class First { private void Execute(Entity e, in Captured c, ref Uncaptured u, ref Sourced s) { } }
             [EcsSystem] public sealed partial class Typed<TComponent> where TComponent : unmanaged, IComponent { private void Execute(ref TComponent value) { } }
+            [EcsSystem] public sealed partial class Chained<TComponent, TBase> where TComponent : unmanaged, TBase where TBase : IComponent { private void Execute(ref TComponent value) { } }
+            [EcsSystem] public sealed partial class Derived<TComponent> where TComponent : unmanaged, IMine { private void Execute(ref TComponent value) { } }
+            [EcsSystem] public sealed partial class Direct { private void Execute(ref Via v) { } }
             """;
         (_, GeneratorRunResult result) = Run(declaration);
 
         Assert.Empty(result.Diagnostics);
-        Assert.Equal(["N.Eight", "N.First", "N.Good", "N.Typed`1"], Emitted(result));
+        Assert.Equal(["N.Chained`2", "N.Derived`1", "N.Direct", "N.Eight", "N.First", "N.Good", "N.Typed`1"], Emitted(result));
+    }
+
+    [Fact]
+    public void BE2007_CircularConstraint_ReportsNotAComponent()
+    {
+        // The walk through TA's constraints reaches TB, whose only constraint is TA again: it ends, and TA is not a
+        // component. The compiler also reports CS0454 for the cycle; result.Diagnostics holds only the generator's
+        // own diagnostics, so the row asserts the BE diagnostics alone.
+        (string source, GeneratorRunResult result) = Run(
+            "[EcsSystem] public sealed partial class Bad<TA, TB> where TA : struct, TB where TB : TA { private void Execute(ref Position p, ref TA a) { } }");
+
+        Diagnostic diagnostic = Assert.Single(result.Diagnostics, d => d.Id.StartsWith("BE", StringComparison.Ordinal));
+        AssertDiagnostic(diagnostic, source, "BE2007", "System 'N.Bad<TA, TB>' has an invalid 'Execute' parameter list: parameter 'a' takes 'TA', which is not a component; components are [Component] partial structs", "ref TA a");
+        Assert.Equal(["N.Good"], Emitted(result));
     }
 
     [Fact]
