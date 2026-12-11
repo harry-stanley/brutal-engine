@@ -20,12 +20,12 @@ namespace BrutalEngine.Runtime.Internal;
 /// a minimised wait's batches there reach the overlay with a zero delta and no layout.
 /// </para>
 /// <para>
-/// Main thread only, as every module. <see cref="Start"/> allocates the overlay, its timing buffers and the 64-entry GPU
-/// pass buffers. A frame allocates nothing, except: a timing buffer grown when its schedule has more systems than it
-/// holds, the device's tick buffer grown by a read with more passes than any before, and a frame slot's upload ring
-/// created by the overlay's first draws in it (each frame is then marked non-steady, except a tick buffer growth past 64
-/// passes); the one log line when a frame fills the pass buffer; and the log line
-/// of the first failed record of each error kind.
+/// Main thread only, as every module. <see cref="Start"/> allocates the overlay, its timing buffers and the 64-entry
+/// GPU pass buffers. A frame allocates nothing, except: a timing buffer grown when its schedule has more systems than
+/// it holds, the device's tick buffer grown by a read with more passes than any before, and a frame slot's upload ring
+/// created by the overlay's first draws in it (each frame is then marked non-steady, except a tick buffer growth past
+/// 64 passes); the one log line when a frame fills the pass buffer; and the log line of the first failed record of each
+/// error kind.
 /// </para>
 /// </remarks>
 internal sealed class DebugOverlayModule : EngineModule
