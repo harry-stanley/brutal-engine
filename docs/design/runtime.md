@@ -477,7 +477,7 @@ Step: <HostStep>   Phase: <HostPhase>   Frame: <FrameNumber>
 - **Message box**, only after the report is written or has failed (platform note section 8), chosen by section 2's rule: the title "<Application> stopped unexpectedly", and the report's path, or "No crash report could be written; see the log." when there is none.
 - **Each stage is guarded on its own**, so the crash path never throws out of `Execute`:
   - *Building the text:* each section is built in its own `try`. If `Exception.ToString()` throws (game exception types can override it), the section holds the exception's type name, its `Message` if that can be read, and a line saying `ToString` threw, with that exception's type. Any other failing section is replaced by one line naming the failure.
-  - *Writing:* creating the directory, writing the file and trimming old reports are one guarded stage. On failure, `CrashReportPath` is null and the reason goes to standard error (itself guarded) and the log.
+  - *Writing:* creating the directory, writing the file and trimming old reports are one guarded stage. If the write fails, `CrashReportPath` is null; if only the trim fails, the report exists and `CrashReportPath` keeps its path. Either way the reason goes to standard error (itself guarded) and the log.
   - *The message box:* a failed or throwing call is ignored after a line on standard error.
   - *Flushing and disposing the log sinks:* guarded the same way.
 - **Exit code** `Crashed` (70), whatever happened in those stages. `HostRunResult` carries the exception, and `CrashReportPath` is null when reports are disabled or the write failed.
@@ -568,7 +568,7 @@ public static class RuntimeFeatures
 
 - **The main thread is the one that calls `Run` or `Execute`.** The host captures Core's `ThreadAffinity` there ([platform note section 9](platform.md#9-threading)); on macOS the platform also requires it to be the process's main thread and fails start-up otherwise. Every `IGame` and `IEngineModule` callback, every frame hook and every schedule runs on it.
 - Every `EngineContext` and `ModuleRegistry` member checks the thread and throws `WrongThreadException` naming the API (docs/03, `docs/03-architecture.md:87`), in every build, as Platform, Graphics and World do. The exception is `RequestExit`, which any thread may call (a volatile flag the loop reads once per frame).
-- `FixedStepClock` is not thread-safe (owned by the loop). `EngineOptions` and its records, `SplashLogo` and `HostRunResult` are immutable and thread-safe. The crash handler for other threads (section 6) reads only cached start-up data, the thread-safe `MemoryLogSink` and the frame-timing ring (a torn read there costs one wrong number in a report).
+- `FixedStepClock` is not thread-safe (owned by the loop). `EngineOptions` and its records, `SplashLogo` and `HostRunResult` are immutable and thread-safe. The crash handler for other threads (section 6) reads only cached start-up data, the thread-safe `MemoryLogSink`, the frame-timing ring (a torn read there costs one wrong number in a report), and the run's step, phase and frame count, which the main thread writes without synchronisation: single-word reads, each read once, so at worst the report's `Step`, `Phase` or `Frame` line is stale, never torn.
 - **No static mutable state** beyond `GameHost`'s `static int` run count (section 1): the host's state lives in a per-run instance, and `RuntimeFeatures` reads its switch through `AppContext`, as the static-state rule requires ([architecture tests](architecture-tests.md#rules)).
 
 ## 11. Testing
