@@ -72,10 +72,12 @@ jobs:
             echo "dry_run=$DRY_RUN"
           } >> "$GITHUB_OUTPUT"
 
-  # The notes come from the tagged commit's ## [Unreleased] section (ADR-0016). A job of its own, so a dry run still
-  # builds everything when the notes are what's wrong.
+  # The notes come from the tagged commit's ## [Unreleased] section (ADR-0016): all of it as the release-notes-<tag>.md
+  # asset, and as the release body, cut to GitHub's 125,000 characters when longer. A job of its own, so a dry run
+  # still builds everything when the notes are what's wrong.
   notes:
     name: Release notes
+    needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -87,16 +89,21 @@ jobs:
       - name: Self-test the release notes
         run: bash .github/scripts/release-notes-test.sh
       - name: Take the notes from CHANGELOG.md
+        env:
+          LABEL: ${{ needs.check.outputs.label }}
+          LINK: ${{ github.server_url }}/${{ github.repository }}/blob/${{ needs.check.outputs.tag || github.sha }}/CHANGELOG.md
         run: |
           set -euo pipefail
           mkdir -p artifacts/notes
-          bash .github/scripts/release-notes.sh CHANGELOG.md > artifacts/notes/release-notes.md
-          cat artifacts/notes/release-notes.md >> "$GITHUB_STEP_SUMMARY"
+          bash .github/scripts/release-notes.sh CHANGELOG.md > "artifacts/notes/release-notes-$LABEL.md"
+          bash .github/scripts/release-notes.sh CHANGELOG.md 125000 "$LABEL" "$LINK" > artifacts/notes/release-body.md
+          wc -m artifacts/notes/*
+          cat artifacts/notes/release-body.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the notes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
-          path: artifacts/notes/release-notes.md
+          path: artifacts/notes/
           if-no-files-found: error
 
   pack:
@@ -307,7 +314,8 @@ jobs:
       - name: Check the assets
         run: |
           set -euo pipefail
-          test -s release/notes/release-notes.md
+          test -s release/notes/release-body.md
+          test -s "release/notes/release-notes-$LABEL.md"
           expected=$(for sample in HelloWindow SpriteStress; do
             for rid in linux-x64 win-x64; do
               echo "$sample-$LABEL-$rid.zip"
@@ -320,18 +328,18 @@ jobs:
             exit 1
           fi
           echo "Assets:"
-          printf '  %s\n' $expected
+          printf '  %s\n' $expected "release-notes-$LABEL.md"
       - name: Create the release
         if: needs.check.outputs.dry_run != 'true'
         run: |
           set -euo pipefail
-          flags=(--verify-tag --title "$TAG" --notes-file release/notes/release-notes.md)
+          flags=(--verify-tag --title "$TAG" --notes-file release/notes/release-body.md)
           if [ "$PRERELEASE" = true ]; then
             flags+=(--prerelease)
           fi
-          gh release create "$TAG" --repo "$REPO" "${flags[@]}" release/samples/*/*.zip
+          gh release create "$TAG" --repo "$REPO" "${flags[@]}" release/samples/*/*.zip "release/notes/release-notes-$TAG.md"
       - name: Dry run
         if: needs.check.outputs.dry_run == 'true'
         run: |
           echo "Dry run: no release created. A release run would create ${TAG:-the tag's release} (pre-release: $PRERELEASE)" \
-            "with these notes and the four sample archives." | tee -a "$GITHUB_STEP_SUMMARY"
+            "with this body, the four sample archives and release-notes-$LABEL.md." | tee -a "$GITHUB_STEP_SUMMARY"
