@@ -1,9 +1,10 @@
 namespace BrutalEngine.Graphics.Conformance.Misuse;
 
 /// <summary>
-/// Every misuse exception docs/design/graphics.md documents, cited by section and quoted phrase, each with the one
-/// conformance row that asserts its type and the part of its message that tells it apart: a row of another category
-/// where one already does, else a <see cref="MisuseTests"/> row. <see cref="MisuseChecklistTests"/> checks that every
+/// Every misuse exception docs/design/graphics.md documents, in its numbered sections and in its unnumbered section "The
+/// backend interface", cited by section and quoted phrase, each with the one conformance row that asserts its type and
+/// the part of its message that tells it apart: a row of another category where one already does, else a
+/// <see cref="MisuseTests"/> row. <see cref="MisuseChecklistTests"/> checks that every
 /// entry names a test (and theory row) that exists, and that every <see cref="MisuseTests"/> row is cited.
 /// </summary>
 /// <remarks>
@@ -18,6 +19,7 @@ internal static class MisuseChecklist
     private const string Window = "MisuseTests.Window_Throws";
     private const string Lost = "MisuseTests.Lost_Throws";
     private const string Validation = "ResourceTests.Validation_Throws";
+    private const string BackendInterface = "The backend interface";
 
     /// <summary>Gets the entries, in the note's order.</summary>
     public static Entry[] Entries { get; } =
@@ -54,6 +56,7 @@ internal static class MisuseChecklist
         new("5", "`Destroy(TextureViewHandle)` on it throws `InvalidOperationException`", Documented, "Destroy of a default view"),
         new("5", "`GetDefaultView` and `CreateTextureView` on it throw `InvalidOperationException`", "ResourceTests.CopyOnlyTexture_HasNoViews", null),
         new("5", "Structurally invalid description: zero size or usage", Validation, "buffer size 0"),
+        new("5", "Structurally invalid description: zero size or usage", Validation, "buffer usage none"),
         new("5", "mip count above `floor(log2(max(w,h)))+1`", Validation, "texture mips past the chain"),
         new("5", "a view outside its texture", Validation, "view base mip past the texture"),
         new("5", "`Readback` with a non-copy usage", "ResourceTests.Buffers_EveryUsageAndMemory", "Readback"),
@@ -153,10 +156,16 @@ internal static class MisuseChecklist
 
         // Section 14, threading and allocation.
         new("14", "throws `WrongThreadException` with the API name", Documented, "call from another thread"),
+
+        // The backend interface (unnumbered).
+        new(BackendInterface, "throws if T isn't Kind's payload type", Documented, "Payload of the wrong type"),
+        new(BackendInterface, "on a device created without `Validation`", Documented, "InjectValidationError without Validation"),
+        new(BackendInterface, "(or a lost one) it throws `InvalidOperationException`", Lost, "InjectValidationError on a lost device"),
+        new(BackendInterface, "the backend's own member does the same", Documented, "backend InjectValidationError without validation"),
     ];
 
     /// <summary>One documented exception and the row that asserts it.</summary>
-    /// <param name="Section">The graphics note's section number.</param>
+    /// <param name="Section">The graphics note's section number, or the exact heading of an unnumbered section.</param>
     /// <param name="Quote">The phrase of that section that documents the exception, quoted exactly.</param>
     /// <param name="Test">The asserting test, as <c>Class.Method</c>.</param>
     /// <param name="Row">The theory row (its first argument), or <see langword="null"/> for a fact or a whole theory.</param>

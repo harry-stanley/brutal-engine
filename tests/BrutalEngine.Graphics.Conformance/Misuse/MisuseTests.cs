@@ -4,8 +4,11 @@ using System.Numerics;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Conformance.FrameGraph;
+using BrutalEngine.Graphics.Conformance.Lifetimes;
 using BrutalEngine.Graphics.Conformance.Swapchain;
+using BrutalEngine.Graphics.Recording;
 using Xunit;
 
 namespace BrutalEngine.Graphics.Conformance.Misuse;
@@ -127,7 +130,12 @@ public sealed class MisuseTests(ITestOutputHelper output)
         ["ThrowIfLeaks with a live object"] = (k => Leak(k), typeof(GpuResourceLeakException), "Buffer 'leaked'"),
 
         // Section 14, threading.
-        ["call from another thread"] = (k => OtherThread(k), typeof(WrongThreadException), "was called on managed thread"),
+        ["call from another thread"] = (k => OtherThread(k), typeof(WrongThreadException), "GraphicsDevice.Statistics was called on managed thread"),
+
+        // The backend interface.
+        ["Payload of the wrong type"] = (k => ReadDrawAsDispatch(k), typeof(InvalidOperationException), "A Draw record's payload isn't a DispatchCommand."),
+        ["InjectValidationError without Validation"] = (k => InjectWithoutValidation(k, backend: false), typeof(InvalidOperationException), "InjectValidationError: the device was created without Validation, so no layer would catch the violation."),
+        ["backend InjectValidationError without validation"] = (k => InjectWithoutValidation(k, backend: true), typeof(InvalidOperationException), "InjectValidationError"),
     };
 
     internal static readonly Dictionary<string, (Action<PresentingWindow> Act, Type Exception, string Message)> WindowRows = new()
@@ -148,6 +156,7 @@ public sealed class MisuseTests(ITestOutputHelper output)
         ["Recover from an owner's OnDeviceLost"] = (r => FromCallback(r, recover: true), typeof(InvalidOperationException), "Recover: a recovery is already running."),
         ["Dispose from an owner's OnDeviceRecreated"] = (r => FromCallback(r, recover: false), typeof(InvalidOperationException), "Dispose: a recovery is running; an owner can't call the device from its callbacks."),
         ["GetFormatSupport after a failed re-creation"] = (r => AfterFailedRecreation(r), typeof(InvalidOperationException), "GetFormatSupport: the device has no backend device (a recovery failed, or it was abandoned after a GPU timeout)."),
+        ["InjectValidationError on a lost device"] = (r => InjectWhenLost(r), typeof(InvalidOperationException), "InjectValidationError: the device is lost."),
     };
 
     public static TheoryData<string> RowNames => new(Rows.Keys);
@@ -432,6 +441,53 @@ public sealed class MisuseTests(ITestOutputHelper output)
     }
 
     // Loses the device at a buffer creation, through the fault seam.
+    // One Draw record, written as the front end writes it, read back as another kind's payload.
+    private static void ReadDrawAsDispatch(MisuseKit k)
+    {
+        using var writer = new CommandWriter(k.Fixture.Allocator);
+        writer.Append(CommandKind.Draw, new DrawCommand { Arguments = new DrawArguments(3) });
+        var reader = new CommandReader(writer.Written);
+        Assert.True(reader.MoveNext());
+        _ = reader.Payload<DispatchCommand>();
+    }
+
+    // A device created without Validation, through a CountingBackend so the row can reach the backend device's own
+    // member as well as the front end's. The note promises the backend only the exception type, so its row pins that
+    // and the member's name.
+    private static void InjectWithoutValidation(MisuseKit k, bool backend)
+    {
+        var counting = new CountingBackend(k.Fixture.Backend);
+        GraphicsDevice device = GraphicsDevice.Create(counting, k.Fixture.Options with { Validation = false }).Value;
+        try
+        {
+            if (backend)
+            {
+                counting.Device!.InjectValidationError();
+            }
+            else
+            {
+                device.InjectValidationError();
+            }
+        }
+        finally
+        {
+            device.Dispose();
+        }
+    }
+
+    private static void InjectWhenLost(LostDevice r)
+    {
+        LoseAtCreation(r);
+        try
+        {
+            r.Device.InjectValidationError();
+        }
+        finally
+        {
+            Assert.True(r.Device.Recover().IsSuccess);
+        }
+    }
+
     private static void LoseAtCreation(LostDevice r)
     {
         r.Device.Faults.InjectLoss(Internal.FaultSeam.Operation.CreateBuffer, 1, new EngineError(ErrorKind.Unavailable, "injected loss", LossCode));

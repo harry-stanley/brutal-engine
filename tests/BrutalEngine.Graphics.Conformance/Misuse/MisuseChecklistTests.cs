@@ -46,7 +46,8 @@ public sealed class MisuseChecklistTests
         Assert.True(repeated.Length == 0, "listed twice: " + string.Join(", ", repeated.Select(e => e.ToString())));
     }
 
-    // Every quote is in the note, in the section the entry names (from its heading to the next heading).
+    // Every quote is in the note, in the section the entry names (from its heading to the next heading): a number names a
+    // numbered heading, any other text an unnumbered heading exactly; a heading the note doesn't have fails the row.
     [Fact]
     public void Checklist_EveryQuoteIsInItsSection()
     {
@@ -54,7 +55,8 @@ public sealed class MisuseChecklistTests
         List<string> missing = [];
         foreach (MisuseChecklist.Entry entry in MisuseChecklist.Entries)
         {
-            int start = note.IndexOf($"\n## {entry.Section}. ", StringComparison.Ordinal);
+            string heading = entry.Section.All(char.IsAsciiDigit) ? $"\n## {entry.Section}. " : $"\n## {entry.Section}\n";
+            int start = note.IndexOf(heading, StringComparison.Ordinal);
             int end = start < 0 ? -1 : note.IndexOf("\n## ", start + 1, StringComparison.Ordinal);
             if (start < 0 || note.AsSpan(start, (end < 0 ? note.Length : end) - start).IndexOf(entry.Quote, StringComparison.Ordinal) < 0)
             {
