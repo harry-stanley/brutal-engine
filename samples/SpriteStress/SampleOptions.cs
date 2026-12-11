@@ -65,7 +65,8 @@ internal sealed record SampleOptions
     /// False for a repeated sample option; a missing value; a number that isn't a whole number in the option's range
     /// (digits only: no sign, spaces or separators); a present mode other than <c>fifo</c>, <c>mailbox</c> or
     /// <c>immediate</c> (exact, lower case); a report path that isn't fully qualified; or <c>--warmup</c> or
-    /// <c>--report</c> without <c>--benchmark</c>. The first problem in argument order is reported.
+    /// <c>--report</c> without <c>--benchmark</c>. Repeats and bad values are checked in argument order and the first one
+    /// is reported; only when there is none, the first <c>--warmup</c> or <c>--report</c> without <c>--benchmark</c> is.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
     public static bool TryParse(
