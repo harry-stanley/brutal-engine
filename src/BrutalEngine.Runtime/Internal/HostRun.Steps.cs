@@ -25,6 +25,9 @@ internal sealed partial class HostRun
     private bool _fileAdapter;
     private bool _fileValidation;
 
+    // The debug overlay's module, once the Modules step installed it.
+    private DebugOverlayModule? _overlay;
+
     /// <summary>
     /// Whether this run counts as a development build for the debug overlay: <see cref="RuntimeFeatures.IsDevelopmentBuild"/>
     /// unless a test sets it. The overlay's branch also reads the switch itself, so the trimmer can still remove it.
@@ -378,7 +381,8 @@ internal sealed partial class HostRun
         // and with it every overlay type, is removed from them (docs/design/runtime.md section 9).
         if (RuntimeFeatures.IsDevelopmentBuild && OverlayRequested)
         {
-            context.Modules.Add(new DebugOverlayModule(CreateOverlay));
+            _overlay = new DebugOverlayModule(CreateOverlay);
+            context.Modules.Add(_overlay);
         }
 
         _game.ConfigureModules(context.Modules);
