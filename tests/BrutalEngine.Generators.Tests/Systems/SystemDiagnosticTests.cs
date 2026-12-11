@@ -52,6 +52,11 @@ public sealed class SystemDiagnosticTests
     [InlineData("Execute(ref Position p, in Marker m)", "in Marker m", $"parameter 'm' takes tag '{T}Marker', which has no data; filter on it with [With<{T}Marker>] or [Without<{T}Marker>] instead")]
     [InlineData("Execute(ref Frozen f, ref Position p)", "ref Frozen f", $"parameter 'f' takes tag '{T}Frozen', which has no data; filter on it with [With<{T}Frozen>] or [Without<{T}Frozen>] instead")]
     [InlineData("Execute(ref Position p, in Flag f)", "in Flag f", "parameter 'f' takes tag 'N.Flag', which has no data; filter on it with [With<N.Flag>] or [Without<N.Flag>] instead")]
+    [InlineData("Execute(ref Position p, in Mark m)", "in Mark m", "parameter 'm' takes tag 'N.Mark', which has no data; filter on it with [With<N.Mark>] or [Without<N.Mark>] instead")]
+    [InlineData("Execute(ref int i)", "ref int i", "parameter 'i' takes 'int', which is not a component; components are [Component] partial structs")]
+    [InlineData("Execute(ref Position p, in float f)", "in float f", "parameter 'f' takes 'float', which is not a component; components are [Component] partial structs")]
+    [InlineData("Execute(ref System.Numerics.Vector2 v)", "ref System.Numerics.Vector2 v", "parameter 'v' takes 'System.Numerics.Vector2', which is not a component; components are [Component] partial structs")]
+    [InlineData("Execute(ref Position p, ref Plain s)", "ref Plain s", "parameter 's' takes 'N.Plain', which is not a component; components are [Component] partial structs")]
     [InlineData("Execute(in Slot<S1> a, in Slot<S2> b, in Slot<S3> c, in Slot<S4> d, in Slot<S5> e, in Slot<S6> f, in Slot<S7> g, in Slot<S8> h, in Position i)", "in Position i", "parameter 'i' is component 9; 'Execute' takes at most 8")]
     [InlineData("Execute(ref Position p, in string s)", "in string s", "parameter 's' takes 'string', which is not a value type; components are unmanaged structs")]
     [InlineData("Execute(Holder h, ref Position p)", "Holder h", "parameter 'h' takes 'N.Holder', which is not a value type; components are unmanaged structs")]
@@ -68,9 +73,12 @@ public sealed class SystemDiagnosticTests
     [InlineData("Execute()", "Execute", "'Execute' takes no component; it needs 1 to 8")]
     public void BE2007_Cases(string execute, string marker, string reason)
     {
-        // Flag is a tag declared in source (no instance state), Holder a reference type.
+        // Flag is a tag declared in source (no instance state), Mark a [Component] tag whose IComponent the component
+        // generator would add, Plain a struct with data that isn't a component, Holder a reference type. Primitives
+        // (int, float) look field-less from metadata, so only the component check keeps them from reading as tags.
         string declaration = "[EcsSystem] public sealed partial class Bad { private void " + (execute.Contains("=>", StringComparison.Ordinal) ? execute + ";" : execute + " { }")
-            + " }\npublic struct Flag : IComponent { static ComponentInfo IComponent.Info => default; }\npublic sealed class Holder { }";
+            + " }\npublic struct Flag : IComponent { static ComponentInfo IComponent.Info => default; }\n[Component] public partial struct Mark { }"
+            + "\npublic struct Plain { public int Value; }\npublic sealed class Holder { }";
         (string source, GeneratorRunResult result) = Run(declaration);
 
         AssertDiagnostic(Assert.Single(result.Diagnostics), source, "BE2007", "System 'N.Bad' has an invalid 'Execute' parameter list: " + reason, marker);
@@ -96,12 +104,14 @@ public sealed class SystemDiagnosticTests
         // The documented limits, accepted: the context first, the entity right after it (and the entity alone first),
         // exactly 8 components, ref and in. A struct with a primary-constructor parameter isn't a tag, captured or not
         // (the component generator's IsTag rule, because the compiler may capture it into a hidden field), nor is a
-        // component that is a type parameter.
+        // component that is a type parameter. A [Component] struct is a component before the component generator adds
+        // its IComponent, which this generator never sees.
         const string declaration = """
             public struct Captured(int value) : IComponent { public readonly int Value => value; static ComponentInfo IComponent.Info => default; }
             public struct Uncaptured(int value) : IComponent { static ComponentInfo IComponent.Info => default; }
+            [Component] public partial struct Sourced { public int Value; }
             [EcsSystem] public sealed partial class Eight { private void Execute(in SystemContext c, Entity e, ref Slot<S1> a, in Slot<S2> b, ref Slot<S3> d, in Slot<S4> f, ref Slot<S5> g, in Slot<S6> h, ref Slot<S7> i, in Slot<S8> j) { } }
-            [EcsSystem] public sealed partial class First { private void Execute(Entity e, in Captured c, ref Uncaptured u) { } }
+            [EcsSystem] public sealed partial class First { private void Execute(Entity e, in Captured c, ref Uncaptured u, ref Sourced s) { } }
             [EcsSystem] public sealed partial class Typed<TComponent> where TComponent : unmanaged, IComponent { private void Execute(ref TComponent value) { } }
             """;
         (_, GeneratorRunResult result) = Run(declaration);

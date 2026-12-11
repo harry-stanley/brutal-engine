@@ -39,6 +39,8 @@ internal sealed record SystemModel(
     private const string WorldNamespace = "BrutalEngine.World";
     private const string ContextType = WorldNamespace + ".SystemContext";
     private const string EntityType = WorldNamespace + ".Entity";
+    private const string ComponentInterface = WorldNamespace + ".IComponent";
+    private const string ComponentAttribute = WorldNamespace + ".ComponentAttribute";
     private const ulong OffsetBasis = 0xCBF29CE484222325;
     private const ulong Prime = 0x100000001B3;
 
@@ -217,7 +219,7 @@ internal sealed record SystemModel(
     /// <summary>
     /// Adds <paramref name="parameter"/>'s term, or returns what BE2007 reports for it: the context may only come
     /// first, by <c>in</c>; the entity only first or right after the context, by value; a component is a value type
-    /// that isn't a tag, by <c>ref</c> or <c>in</c>, not taken twice, and at most the 8th.
+    /// that is a component and not a tag, by <c>ref</c> or <c>in</c>, not taken twice, and at most the 8th.
     /// </summary>
     private static string? AddTerm(IMethodSymbol execute, IParameterSymbol parameter, List<SystemTerm> terms, Dictionary<ITypeSymbol, string> components)
     {
@@ -241,6 +243,11 @@ internal sealed record SystemModel(
         if (!parameter.Type.IsValueType)
         {
             return subject + "takes '" + type + "', which is not a value type; components are unmanaged structs";
+        }
+
+        if (!IsComponent(parameter.Type))
+        {
+            return subject + "takes '" + type + "', which is not a component; components are [Component] partial structs";
         }
 
         if (IsTag(parameter.Type))
@@ -282,6 +289,18 @@ internal sealed record SystemModel(
         RefKind.RefReadOnlyParameter => "by 'ref readonly'",
         _ => "by value",
     };
+
+    /// <summary>
+    /// Whether <paramref name="type"/> is a component: it implements <c>IComponent</c>, or is a <c>[Component]</c> type,
+    /// whose <c>IComponent</c> the component generator adds in output this generator never sees, or is a type parameter
+    /// with such a constraint (the compiler drops circular constraints, so the walk ends). Checked before
+    /// <see cref="IsTag"/>, because Roslyn shows special-type structs from metadata (<c>int</c>, <c>float</c>,
+    /// <c>DateTime</c>) with no instance field, so they would read as tags.
+    /// </summary>
+    private static bool IsComponent(ITypeSymbol type) => type is ITypeParameterSymbol parameter
+        ? parameter.ConstraintTypes.Any(static constraint => constraint.ToDisplayString() == ComponentInterface || IsComponent(constraint))
+        : type.AllInterfaces.Any(static i => i.ToDisplayString() == ComponentInterface)
+            || type.GetAttributes().Any(static a => a.AttributeClass?.ToDisplayString() == ComponentAttribute);
 
     /// <summary>
     /// Whether <paramref name="type"/> is a tag, by the rule the component generator sets <c>IsTag</c> by: a struct with
