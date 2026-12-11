@@ -96,7 +96,8 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts/notes
           bash .github/scripts/release-notes.sh CHANGELOG.md > "artifacts/notes/release-notes-$LABEL.md"
-          bash .github/scripts/release-notes.sh CHANGELOG.md 125000 "$LABEL" "$LINK" > artifacts/notes/release-body.md
+          # 1,000 under GitHub's 125,000: its own counting (of newlines, for example) is unproven before the first tag.
+          bash .github/scripts/release-notes.sh CHANGELOG.md 124000 "$LABEL" "$LINK" > artifacts/notes/release-body.md
           wc -m artifacts/notes/*
           cat artifacts/notes/release-body.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the notes
@@ -122,7 +123,8 @@ jobs:
       - uses: ./.github/actions/dotnet-restore
       - name: Build (Release)
         run: dotnet build BrutalEngine.slnx -c Release --no-restore
-      # No Vulkan driver here: the Gpu-trait tests ran on software Vulkan in the CI run that release-check.sh required.
+      # No Vulkan driver here: CI ran the Gpu-trait tests on software Vulkan for this tree, in the commit's own run or,
+      # when the merge check skipped them on main, in the merged PR's run of the same tree.
       - name: Test
         run: dotnet test --solution BrutalEngine.slnx -c Release --no-build -- --filter-not-trait "Category=Gpu"
       - name: Pack (with package validation)
