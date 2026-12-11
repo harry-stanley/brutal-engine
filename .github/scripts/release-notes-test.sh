@@ -170,26 +170,83 @@ changelog "# Changelog
 run_script "$file"
 fails_with "a heading at the end of the file fails" "the '## [Unreleased]' section of $file is empty"
 
-# GitHub's limit for a release body: 125,000 characters, the final newline included.
 # line <count> <character>: <count> copies of <character>.
 line() {
   printf '%*s' "$1" '' | sed "s/ /$2/g"
 }
 changelog "## [Unreleased]
-$(line 124999 x)
-## Next"
-run_script "$file"
-expect "notes of exactly 125,000 characters are printed" \
-  test "$status" -eq 0 -a "$output" = "$(line 124999 x)" -a -z "$errors"
-changelog "## [Unreleased]
 $(line 125000 x)
 ## Next"
 run_script "$file"
-fails_with "notes of 125,001 characters fail" "125001 characters, more than the 125000"
+expect "the full section has no length limit" test "$status" -eq 0 -a "$output" = "$(line 125000 x)" -a -z "$errors"
+
+# The release body (<max-chars> <tag> <url>): the section when it fits, final newline included; otherwise whole lines
+# from its top, no heading or blank line last, then a blank line and the trailer.
+readonly URL=https://github.com/o/r/blob/v0.2.0/CHANGELOG.md
+readonly TRAILER="The full notes are longer than a GitHub release allows: see [CHANGELOG.md at v0.2.0]($URL) and the attached release-notes-v0.2.0.md."
+body() {
+  run_script "$file" "$1" v0.2.0 "$URL"
+}
+length() {
+  printf '%s\n' "$output" | LC_ALL=C.UTF-8 wc -m
+}
+changelog "## [Unreleased]
+
+$SECTION
+
+## Next"
+body 125000
+expect "a section under the limit is the body, unchanged and without the trailer" \
+  test "$status" -eq 0 -a "$output" = "$SECTION" -a -z "$errors"
+body 290
+cut=${output%"$nl$nl$TRAILER"}
+expect "a section over the limit (291 characters, 290 allowed) is cut at a line boundary, with the trailer, within it" \
+  test "$status" -eq 0 -a "$cut" != "$output" -a -n "$cut" -a "${SECTION#"$cut$nl"}" != "$SECTION" \
+  -a "$(($(length)))" -le 290 -a "${cut%kept as written.}" != "$cut"
+readonly L1="- $(line 300 a)" L2="- $(line 500 b)"
+changelog "## [Unreleased]
+$L1
+$L2
+## Next"
+body 806
+expect "a section of exactly the limit (806 characters) is the body, unchanged" \
+  test "$status" -eq 0 -a "$output" = "$L1$nl$L2"
+body 805
+expect "a section one character over the limit is cut" \
+  test "$status" -eq 0 -a "$output" = "$L1$nl$nl$TRAILER" -a "$(($(length)))" -le 805
+changelog "## [Unreleased]
+$L1
+$L2
+- $(line 300 c)
+## Next"
+fill=$((302 + 1 + 502 + 1 + 1 + ${#TRAILER} + 1))
+body "$fill"
+expect "a cut body may fill the limit exactly" \
+  test "$status" -eq 0 -a "$output" = "$L1$nl$L2$nl$nl$TRAILER" -a "$(($(length)))" -eq "$fill"
+body $((fill - 1))
+expect "a cut body one character short of a line leaves the line out" test "$status" -eq 0 -a "$output" = "$L1$nl$nl$TRAILER"
+changelog "## [Unreleased]
+- a
+
+### Fixed
+
+- $(line 300 z)"
+body $((${#TRAILER} + 2 + 16 + 5))
+expect "a heading and blank lines the cut leaves last are dropped" test "$status" -eq 0 -a "$output" = "- a$nl$nl$TRAILER"
+changelog "## [Unreleased]
+$(line 300 x)
+- Short."
+body 250
+fails_with "a first line too long for the body fails" "can't be cut to fit 250 characters"
+changelog "## [Unreleased]
+### Added
+$(line 300 x)"
+body 250
+fails_with "a heading before a line too long for the body fails" "can't be cut to fit 250 characters"
 changelog "## [Unreleased]
 $(line 124999 é)
 ## Next"
-run_script "$file"
+body 125000
 expect "the limit counts characters, not bytes (125,000 characters of which 124,999 take two bytes)" \
   test "$status" -eq 0 -a "$output" = "$(line 124999 é)" -a -z "$errors"
 
@@ -202,8 +259,11 @@ run_script
 expect "no argument is a usage error" test "$status" -eq 64 -a -z "$output"
 changelog "## [Unreleased]
 - Entry."
-run_script "$file" "$file"
-expect "two arguments are a usage error" test "$status" -eq 64 -a -z "$output"
+for arguments in "2" "2 v0.2.0" "12a v0.2.0 $URL" "0 v0.2.0 $URL" "2 v0.2.0 $URL extra"; do
+  read -r -a words <<< "$arguments"
+  run_script "$file" "${words[@]}"
+  expect "'<changelog> $arguments' is a usage error" test "$status" -eq 64 -a -z "$output"
+done
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures release notes check(s) failed."
