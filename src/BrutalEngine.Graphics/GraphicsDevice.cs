@@ -334,7 +334,8 @@ public sealed partial class GraphicsDevice : IDisposable
     /// Waits for the GPU, destroys the objects deletion queues still hold, the upload staging buffers and the pooled
     /// transient render targets (<see cref="CommandList.CreateTransientTexture"/>), logs every
     /// object still alive as a leak, destroys the live swapchains (each before its surface) and then the other objects,
-    /// newest first, then disposes the backend device and frees the frame slots, once; later calls do nothing.
+    /// newest first, then the destroyed layouts those objects kept alive (never reported as leaks), then disposes the
+    /// backend device and frees the frame slots, once; later calls do nothing.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also when already disposed.</exception>
     /// <exception cref="InvalidOperationException">
@@ -395,6 +396,7 @@ public sealed partial class GraphicsDevice : IDisposable
             _backend.Destroy(live.Kind, live.Id);
         }
 
+        DestroyKeptLayouts();
         _backend.Dispose();
         DisposeSlots(_slots);
         _planner.Dispose();

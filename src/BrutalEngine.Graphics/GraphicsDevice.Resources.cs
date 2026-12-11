@@ -21,6 +21,10 @@ public sealed partial class GraphicsDevice
     // requires (VUID-VkImageViewCreateInfo-image-04441).
     private const TextureUsage ViewUsages = TextureUsage.Sampled | TextureUsage.Storage | TextureUsage.ColorTarget | TextureUsage.DepthStencilTarget;
 
+    // Which layouts each live pipeline layout, pipeline and persistent bind group was made from, and the destroyed layouts
+    // they keep alive (docs/design/graphics.md section 1, "Dependent objects").
+    private readonly LayoutReferences _layoutReferences = new();
+
     /// <summary>Creates a buffer.</summary>
     /// <param name="description">The buffer's size, usage, memory intent and debug name.</param>
     /// <returns>
@@ -486,8 +490,13 @@ public sealed partial class GraphicsDevice
     /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
-    /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
-    public void Destroy(BindGroupLayoutHandle layout) => DestroyObject(BackendObjectKind.BindGroupLayout, layout.Value, nameof(layout));
+    /// <remarks>
+    /// Pipeline layouts and persistent bind groups made from the layout stay usable: while any of them is alive, the
+    /// backend object is kept, and it goes with the last of them (frame groups don't count: their frame holds it anyway).
+    /// Otherwise it is destroyed once the frame that may still use it has completed: the open frame, else the last
+    /// submitted one; before the first frame begins, at once. Owner thread. Allocates nothing, except the exception.
+    /// </remarks>
+    public void Destroy(BindGroupLayoutHandle layout) => DestroyLayout(BackendObjectKind.BindGroupLayout, layout.Value, nameof(layout));
 
     /// <summary>Destroys a pipeline layout: its handle and every copy become stale at once.</summary>
     /// <param name="layout">A live pipeline layout of this device.</param>
@@ -497,10 +506,20 @@ public sealed partial class GraphicsDevice
     /// issued here. A handle from another device is detected only when its index or generation doesn't match a live
     /// pipeline layout here; one that matches can't be told apart from it.
     /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The open or last submitted frame's deletion queue couldn't grow. If the pipeline layout itself didn't fit, nothing was destroyed
+    /// and the handle stays live. If it did, it is destroyed, and the destroyed layouts it kept alive that didn't fit stay
+    /// alive until <see cref="Dispose"/>, which destroys them.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
-    /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
-    public void Destroy(PipelineLayoutHandle layout) => DestroyObject(BackendObjectKind.PipelineLayout, layout.Value, nameof(layout));
+    /// <remarks>
+    /// Pipelines made from the layout stay usable: while any of them is alive, the backend object is kept, and it goes with
+    /// the last of them. Otherwise it is destroyed once the frame that may still use it has completed: the open frame, else
+    /// the last submitted one; before the first frame begins, at once. Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the
+    /// exception.
+    /// </remarks>
+    public void Destroy(PipelineLayoutHandle layout) => DestroyLayout(BackendObjectKind.PipelineLayout, layout.Value, nameof(layout));
 
     /// <summary>Destroys a persistent bind group: its handle and every copy become stale at once.</summary>
     /// <param name="bindGroup">A live persistent bind group of this device.</param>
@@ -513,11 +532,16 @@ public sealed partial class GraphicsDevice
     /// issued here, or is a frame group of a submitted frame. A handle from another device is detected only when its index
     /// or generation doesn't match a live bind group here; one that matches can't be told apart from it.
     /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The open or last submitted frame's deletion queue couldn't grow. If the bind group itself didn't fit, nothing was destroyed
+    /// and the handle stays live. If it did, it is destroyed, and the destroyed layouts it kept alive that didn't fit stay
+    /// alive until <see cref="Dispose"/>, which destroys them.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
-    /// Owner thread. Allocates nothing, except the exception and, while a frame is open or writes are pending, the growth of the frame planner's list of
-    /// destroyed objects past the most a frame has had.
+    /// Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the exception and, while a frame is open or writes are pending, the
+    /// growth of the frame planner's list of destroyed objects past the most a frame has had.
     /// </remarks>
     public void Destroy(BindGroupHandle bindGroup)
     {
@@ -529,7 +553,7 @@ public sealed partial class GraphicsDevice
                 "Destroy: the bind group is a frame group, which is released with its frame; it goes stale when its frame is submitted.", nameof(bindGroup));
         }
 
-        DestroyObject(BackendObjectKind.BindGroup, bindGroup.Value, nameof(bindGroup));
+        DestroyDependent(BackendObjectKind.BindGroup, bindGroup.Value, nameof(bindGroup));
     }
 
     /// <summary>Destroys a graphics pipeline: its handle and every copy become stale at once.</summary>
@@ -540,11 +564,16 @@ public sealed partial class GraphicsDevice
     /// never issued here. A handle from another device is detected only when its index or generation doesn't match a
     /// live graphics pipeline here; one that matches can't be told apart from it.
     /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The open or last submitted frame's deletion queue couldn't grow. If the pipeline itself didn't fit, nothing was destroyed
+    /// and the handle stays live. If it did, it is destroyed, and the destroyed layouts it kept alive that didn't fit stay
+    /// alive until <see cref="Dispose"/>, which destroys them.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
-    /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
+    /// <remarks>Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the exception.</remarks>
     public void Destroy(GraphicsPipelineHandle pipeline) =>
-        DestroyObject(BackendObjectKind.GraphicsPipeline, pipeline.Value, nameof(pipeline));
+        DestroyDependent(BackendObjectKind.GraphicsPipeline, pipeline.Value, nameof(pipeline));
 
     /// <summary>Destroys a compute pipeline: its handle and every copy become stale at once.</summary>
     /// <param name="pipeline">A live compute pipeline of this device.</param>
@@ -554,11 +583,16 @@ public sealed partial class GraphicsDevice
     /// issued here. A handle from another device is detected only when its index or generation doesn't match a live
     /// compute pipeline here; one that matches can't be told apart from it.
     /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The open or last submitted frame's deletion queue couldn't grow. If the pipeline itself didn't fit, nothing was destroyed
+    /// and the handle stays live. If it did, it is destroyed, and the destroyed layouts it kept alive that didn't fit stay
+    /// alive until <see cref="Dispose"/>, which destroys them.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
-    /// <remarks>Owner thread. Allocates nothing, except the exception.</remarks>
+    /// <remarks>Destroying the last object made from a destroyed layout destroys that layout's backend object with it, after it (docs/design/graphics.md section 1). Owner thread. Allocates nothing, except the exception.</remarks>
     public void Destroy(ComputePipelineHandle pipeline) =>
-        DestroyObject(BackendObjectKind.ComputePipeline, pipeline.Value, nameof(pipeline));
+        DestroyDependent(BackendObjectKind.ComputePipeline, pipeline.Value, nameof(pipeline));
 
     // Records a new backend object under a new handle and names it; if recording fails, the backend object is destroyed
     // so nothing leaks, and the exception propagates.
@@ -625,6 +659,69 @@ public sealed partial class GraphicsDevice
         DeletionQueue? queue = ReserveDeletion();
         Release(queue, kind, _handles.Remove(kind, handle, parameterName));
     }
+
+    // A layout's handle goes stale at once; its backend object stays while dependents made from it live (they release it),
+    // else it is destroyed as any object, a pipeline layout then releasing its bind group layouts.
+    private void DestroyLayout(BackendObjectKind kind, Handle handle, string parameterName)
+    {
+        ThrowIfUnusable(DestroyApi);
+        _handles.ThrowIfNotLive(kind, handle, parameterName);
+        if (_layoutReferences.TryKeep(kind, _handles.GetId(kind, handle, parameterName)))
+        {
+            _ = _handles.Remove(kind, handle, parameterName);
+            return;
+        }
+
+        DestroyDependent(kind, handle, parameterName);
+    }
+
+    // Destroys a pipeline layout, pipeline or persistent bind group, then releases the layouts it was made from.
+    private void DestroyDependent(BackendObjectKind kind, Handle handle, string parameterName)
+    {
+        ThrowIfUnusable(DestroyApi);
+        ulong id = _handles.GetId(kind, handle, parameterName);
+        DestroyObject(kind, handle, parameterName);
+        ReleaseLayouts(kind, id);
+    }
+
+    // Drops a destroyed dependent's references. A kept layout whose last dependent it was is queued right after it, in
+    // the same deletion queue, and a pipeline layout freed so releases its own bind group layouts. If a queue can't grow,
+    // the layouts not freed yet stay kept until Dispose destroys them (DestroyKeptLayouts).
+    private void ReleaseLayouts(BackendObjectKind kind, ulong id)
+    {
+        if (!_layoutReferences.TryTakeParents(kind, id, out ulong[] layouts))
+        {
+            return;
+        }
+
+        BackendObjectKind layoutKind = LayoutReferences.ParentKind(kind);
+        foreach (ulong layout in layouts)
+        {
+            if (!_layoutReferences.IsLastReference(layoutKind, layout))
+            {
+                _layoutReferences.Release(layoutKind, layout);
+                continue;
+            }
+
+            DeletionQueue? queue = ReserveDeletion();
+            _layoutReferences.Release(layoutKind, layout);
+            Release(queue, layoutKind, layout);
+            ReleaseLayouts(layoutKind, layout);
+        }
+    }
+
+    // Dispose's last destruction: the layouts still kept, for dependents it destroyed as leaks or that a full deletion
+    // queue left kept, pipeline layouts first.
+    private void DestroyKeptLayouts()
+    {
+        foreach ((BackendObjectKind kind, ulong id) in _layoutReferences.TakeKept())
+        {
+            _backend.Destroy(kind, id);
+        }
+    }
+
+    // Recovery's teardown: the old backend device's ids mean nothing to the new one, which may issue them again.
+    private void ForgetKeptLayouts() => _layoutReferences.Clear();
 
     // Hands a destroyed object to its deletion queue, whose room ReserveDeletion made before the handle was freed, or
     // straight to the backend when no frame was ever submitted or opened: then nothing can still use it.
