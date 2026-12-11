@@ -24,6 +24,9 @@ internal sealed class OverlayGpuObjects : IGpuResourceOwner
     /// <summary>The entry point in both modules: the cook tool writes each entry point to a module of its own, named <c>main</c>.</summary>
     public const string EntryPoint = "main";
 
+    /// <summary>The name of the overlay's render pass, which names its debug group and its GPU timing.</summary>
+    public const string PassLabelName = "DebugOverlay";
+
     private readonly GraphicsDevice _device;
     private readonly byte[] _vertexCode = LoadModule("overlay.vertexMain.spv");
     private readonly byte[] _fragmentCode = LoadModule("overlay.fragmentMain.spv");
@@ -37,6 +40,7 @@ internal sealed class OverlayGpuObjects : IGpuResourceOwner
     private OverlayGpuObjects(GraphicsDevice device, IImGuiNative native, nint context, LogCategory log)
     {
         _device = device;
+        PassLabel = device.CreateDebugLabel(PassLabelName);
         Pipelines = new PipelineTable(device, this);
         Textures = new TextureTable(device, this, native, context, log);
     }
@@ -55,6 +59,9 @@ internal sealed class OverlayGpuObjects : IGpuResourceOwner
 
     /// <summary>The shared sampler: linear, clamped to the edge.</summary>
     public SamplerHandle Sampler => _sampler;
+
+    /// <summary>The device's label <see cref="PassLabelName"/>, which the overlay's pass carries; labels survive a device loss.</summary>
+    public DebugLabel PassLabel { get; }
 
     /// <summary>The overlay's pipelines, one per target format.</summary>
     public PipelineTable Pipelines { get; }

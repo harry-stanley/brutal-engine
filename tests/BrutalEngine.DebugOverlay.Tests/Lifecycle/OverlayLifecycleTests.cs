@@ -182,4 +182,22 @@ public sealed class OverlayLifecycleTests
         Assert.Equal(calls, fixture.Native.Calls.Count);
         Assert.Equal(0, OverlayFixture.ReadContext(overlay, context => context.FrameCount));
     }
+
+    [Theory]
+    [InlineData(800)]
+    [InlineData(0)]
+    public void Record_AfterDispose_ThrowsObjectDisposed(int width)
+    {
+        using var fixture = new OverlayFixture();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+        int calls = fixture.Native.Calls.Count;
+
+        // The disposal check comes before the target's (width 0).
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(
+            () => overlay.Record(default, new OverlayTarget(default, width, 600, Graphics.TextureFormat.Rgba8Unorm)));
+
+        Assert.Equal(typeof(Overlay).FullName, e.ObjectName);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+    }
 }

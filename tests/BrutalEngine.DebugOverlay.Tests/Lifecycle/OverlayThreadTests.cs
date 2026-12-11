@@ -229,4 +229,38 @@ public sealed class OverlayThreadTests
 
         Assert.Equal("Overlay.BeginFrame", e.ApiName);
     }
+
+    [Theory]
+    [InlineData(800)]
+    [InlineData(0)]
+    public void Record_OffOwnerThread_ThrowsWrongThread(int width)
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        using Overlay overlay = fixture.Create();
+        int calls = fixture.Native.Calls.Count;
+        _ = fixture.Device.BeginFrame(out Graphics.CommandList commands);
+
+        // The thread check comes before the target's (width 0).
+        WrongThreadException e = Assert.Throws<WrongThreadException>(
+            () => other.Run(() => overlay.Record(commands, new OverlayTarget(default, width, 600, Graphics.TextureFormat.Rgba8Unorm))));
+
+        Assert.Equal("Overlay.Record", e.ApiName);
+        Assert.Equal(calls, fixture.Native.Calls.Count);
+        _ = fixture.Device.SubmitFrame(commands);
+    }
+
+    [Fact]
+    public void Record_DisposedOffOwnerThread_ThrowsWrongThread()
+    {
+        using var fixture = new OverlayFixture();
+        using var other = new OwnerThread();
+        Overlay overlay = fixture.Create();
+        overlay.Dispose();
+
+        WrongThreadException e = Assert.Throws<WrongThreadException>(
+            () => other.Run(() => overlay.Record(default, new OverlayTarget(default, 800, 600, Graphics.TextureFormat.Rgba8Unorm))));
+
+        Assert.Equal("Overlay.Record", e.ApiName);
+    }
 }
