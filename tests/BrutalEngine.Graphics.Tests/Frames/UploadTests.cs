@@ -221,6 +221,57 @@ public sealed class UploadTests : IDisposable
         Assert.Equal((first, (byte)2), (_gpu.Device.Plans[^1].Single().Buffer.Source, _gpu.Device.Plans[^1].Single().Staged[0]));
     }
 
+    // One block is the first return of all; twenty go well past the pool's lists' first room in one cycle.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(20)]
+    public void PendingBlocks_FirstReturnAndReuse_AllocateNothing(int blocks)
+    {
+        // A first device runs the same cycle, so every member on the path has already run once in this process: only the
+        // second device's own lists are measured.
+        _ = PendingCycle(CreateQuiet(), blocks);
+
+        (long returned, long reused) = PendingCycle(CreateQuiet(), blocks);
+
+        Assert.Equal(0, returned);
+        Assert.Equal(0, reused);
+    }
+
+    [Fact]
+    public void PendingBlocks_CreatedAFewAtATime_TakenTogetherWithoutAllocating()
+    {
+        const int PerSpan = 2;
+        byte[] data = new byte[RingBytes];
+        int created = 0;
+        long taken = 0;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            // Three frames in flight and two whole-block writes before each frame: no block is free until frame 3 begins,
+            // so eight blocks come to exist while the pending list never holds more than two of them.
+            GraphicsDevice device = CreateQuiet(framesInFlight: 3);
+            BufferHandle buffer = device.CreateBuffer(_target).Value;
+            int live = _fixture.BackendDevice.LiveObjectCount;
+            for (int frame = 0; frame < 5; frame++)
+            {
+                WriteBlocks(device, buffer, data, PerSpan);
+                RunFrame(device);
+            }
+
+            created = _fixture.BackendDevice.LiveObjectCount - live;
+            Assert.True(device.WaitIdle().IsSuccess);
+
+            // Every block is free now; writes before the next frame take them all into the pending list at once.
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            WriteBlocks(device, buffer, data, created);
+            taken = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(live + created, _fixture.BackendDevice.LiveObjectCount);
+            RunFrame(device);
+        }
+
+        Assert.Equal(4 * PerSpan, created);
+        Assert.Equal(0, taken);
+    }
+
     [Theory]
     [InlineData(RingBytes, false)]
     [InlineData(RingBytes + 1, true)]
@@ -606,6 +657,50 @@ public sealed class UploadTests : IDisposable
     private GraphicsDevice Create(int framesInFlight = 2)
     {
         return _fixture.Create(_gpu, _fixture.Options() with { FramesInFlight = framesInFlight, UploadRingBytesPerFrame = RingBytes });
+    }
+
+    // A device on the plain fake backend, which records nothing, so its frames can be measured for allocations.
+    private GraphicsDevice CreateQuiet(int framesInFlight = 2)
+    {
+        _fixture.Script.RecordCalls = false;
+        _fixture.Script.RecordPlans = false;
+        return _fixture.Create(_fixture.Options() with { FramesInFlight = framesInFlight, UploadRingBytesPerFrame = RingBytes });
+    }
+
+    // Whole-block writes between frames, so each needs a block of its own.
+    private static void WriteBlocks(GraphicsDevice device, BufferHandle buffer, byte[] data, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            data[0] = (byte)i;
+            Assert.True(device.WriteBuffer(buffer, 0, data).IsSuccess);
+        }
+    }
+
+    // On a device with two frames in flight: whole-block writes before frame 1 (new pending blocks), the frames that copy
+    // from them and let frame 1 complete, then frame 3, which begins on frame 1's slot and takes the blocks back; then as
+    // many writes again, which reuse every block. Returns the bytes frame 3 and the second writes allocated.
+    private (long Returned, long Reused) PendingCycle(GraphicsDevice device, int blocks)
+    {
+        BufferHandle buffer = device.CreateBuffer(_target).Value;
+        byte[] data = new byte[RingBytes];
+        RunFrame(device);
+        int live = _fixture.BackendDevice.LiveObjectCount;
+        WriteBlocks(device, buffer, data, blocks);
+        Assert.Equal(live + blocks, _fixture.BackendDevice.LiveObjectCount);
+        RunFrame(device);
+        RunFrame(device);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        RunFrame(device);
+        long returned = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        WriteBlocks(device, buffer, data, blocks);
+        long reused = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(live + blocks, _fixture.BackendDevice.LiveObjectCount);
+        RunFrame(device);
+        return (returned, reused);
     }
 
     private List<string> Warnings() =>
