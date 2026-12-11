@@ -137,16 +137,21 @@ internal sealed class CrashRig : IDisposable
         return new BoxPlatform(created.Value, this);
     }
 
-    /// <summary>The journalled platform, with the rig's headless mode, box hook and throws.</summary>
+    /// <summary>
+    /// The journalled platform, with the rig's headless mode, box hook and throws. Like the SDL platform's, its clock
+    /// throws <see cref="ObjectDisposedException"/> once <see cref="Dispose"/> has been called, also when it throws.
+    /// </summary>
     private sealed class BoxPlatform(IPlatform inner, CrashRig rig) : IPlatform
     {
+        private bool _disposed;
+
         public string BackendName => inner.BackendName;
 
         public string VideoDriver => inner.VideoDriver;
 
         public HeadlessMode Headless => rig.PlatformHeadless ?? inner.Headless;
 
-        public TimeProvider Clock => inner.Clock;
+        public TimeProvider Clock => _disposed ? throw new ObjectDisposedException(nameof(BoxPlatform)) : inner.Clock;
 
         public string BaseDirectory => inner.BaseDirectory;
 
@@ -180,6 +185,7 @@ internal sealed class CrashRig : IDisposable
 
         public void Dispose()
         {
+            _disposed = true;
             if (rig.DisposeThrows is { } thrown)
             {
                 rig.MarkThrow();

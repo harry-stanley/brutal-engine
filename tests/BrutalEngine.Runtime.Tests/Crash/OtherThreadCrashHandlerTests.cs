@@ -6,6 +6,7 @@ using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Runtime.Crash;
 using BrutalEngine.Runtime.Internal;
+using BrutalEngine.Runtime.Tests.Logging;
 using BrutalEngine.Runtime.Tests.Rendering;
 using Xunit;
 
@@ -57,6 +58,32 @@ public sealed class OtherThreadCrashHandlerTests
         // The test host survived, so the run went on and ended normally: the handler doesn't end the run itself.
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.Null(result.CrashReportPath);
+    }
+
+    [Fact]
+    public void Invoked_FlushesTheLog()
+    {
+        // The handler flushes the logger after the report, so the log file has its lines before the process ends: the
+        // game's sink sees one more flush from the handler than before it ran.
+        using CrashRig rig = new();
+        RecordingSink sink = new();
+        (int Before, int After) flushes = (-1, -1);
+        CrashGame game = new(rig)
+        {
+            OnInitialize = _ =>
+            {
+                UnhandledExceptionEventHandler handler = Assert.Single(rig.Added);
+                int before = sink.Flushes;
+                Thread thread = new(() => handler(AppDomain.CurrentDomain, new UnhandledExceptionEventArgs(new InvalidOperationException("Off the main thread."), isTerminating: true)));
+                thread.Start();
+                Assert.True(thread.Join(TimeSpan.FromSeconds(30)));
+                flushes = (before, sink.Flushes);
+            },
+        };
+
+        _ = rig.Execute(game, rig.Options(o => o with { Logging = o.Logging with { AdditionalSinks = [sink] } }));
+
+        Assert.Equal(flushes.Before + 1, flushes.After);
     }
 
     [Fact]
