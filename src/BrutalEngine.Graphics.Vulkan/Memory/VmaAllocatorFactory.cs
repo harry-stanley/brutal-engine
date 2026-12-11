@@ -27,6 +27,11 @@ namespace BrutalEngine.Graphics.Vulkan.Memory;
 /// by default). VMA's <c>vmaCreateAllocator</c> deletes a half-created allocator and returns the null handle (read in
 /// VMA's source; no real driver failure can be provoked to observe it), so a failure leaves nothing to destroy.
 /// </para>
+/// <para>
+/// The overloads that take a device then bind the VMA imports that allocation-free members call
+/// (<see cref="VmaImports.Bind{TNative}(TNative, VmaAllocatorHandle)"/>); when that fails, they destroy the new allocator and
+/// return the binding's error.
+/// </para>
 /// <para>Stateless; called on the device's owner thread at device creation.</para>
 /// </remarks>
 internal static class VmaAllocatorFactory
@@ -37,7 +42,11 @@ internal static class VmaAllocatorFactory
     /// <summary>Creates the allocator of a live device.</summary>
     /// <param name="core">The device; it outlives the allocator.</param>
     /// <param name="gate">The device's gate.</param>
-    /// <returns>The allocator, owned by the caller, who calls <see cref="VmaHandle.Destroy"/> once; or the error.</returns>
+    /// <returns>
+    /// The allocator with its imports bound, owned by the caller, who calls <see cref="VmaHandle.Destroy"/> once; or the
+    /// error: the creation's, or the binding's (<see cref="ErrorKind.Unavailable"/>, "VMA library missing: "), after which
+    /// the allocator is already destroyed.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="core"/> or <paramref name="gate"/> is <see langword="null"/>.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="core"/> is disposed.</exception>
     public static Result<VmaHandle> Create(VulkanDeviceCore core, VulkanCallGate gate) => Create(default(NativeVma), core, gate);
@@ -64,15 +73,50 @@ internal static class VmaAllocatorFactory
             global::Brutal.VulkanApi.Vulkan.GetInstanceProcAddr,
             device.PInvoke.vkGetDeviceProcAddr,
             core.Extensions.MemoryBudget);
-        return Create(native, request, gate);
+        return Create(native, default(VmaImports.NativeVma), request, gate);
     }
 
-    /// <summary><see cref="Create(VulkanDeviceCore, VulkanCallGate)"/> with given handles and entry points, through a given VMA entry point.</summary>
+    /// <summary>
+    /// <see cref="Create(VulkanDeviceCore, VulkanCallGate)"/> with given handles and entry points, through given VMA entry
+    /// points for the creation and for the binding.
+    /// </summary>
+    /// <typeparam name="TNative">Makes the creation's native call.</typeparam>
+    /// <typeparam name="TImports">Makes the binding's native calls and the rollback's destroy.</typeparam>
+    /// <param name="native">Makes the creation's native call.</param>
+    /// <param name="imports">Makes the binding's native calls and the rollback's destroy.</param>
+    /// <param name="request">The handles, entry points and enabled extensions VMA is given.</param>
+    /// <param name="gate">The device's gate.</param>
+    /// <returns>As the public overload.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="gate"/> is <see langword="null"/>.</exception>
+    internal static Result<VmaHandle> Create<TNative, TImports>(TNative native, TImports imports, in Request request, VulkanCallGate gate)
+        where TNative : INative
+        where TImports : VmaImports.INative
+    {
+        Result<VmaHandle> created = Create(native, request, gate);
+        if (!created.TryGetValue(out VmaHandle allocator))
+        {
+            return created;
+        }
+
+        Result bound = VmaImports.Bind(imports, allocator.VkHandle);
+        if (bound.IsFailure)
+        {
+            imports.DestroyAllocator(allocator.VkHandle);
+            return bound.Error;
+        }
+
+        return allocator;
+    }
+
+    /// <summary>
+    /// Creates the allocator with given handles and entry points, through a given VMA entry point, without binding the
+    /// imports (the overloads above bind them).
+    /// </summary>
     /// <typeparam name="TNative">Makes the native call; the real one is a struct, so nothing is boxed.</typeparam>
     /// <param name="native">Makes the native call.</param>
     /// <param name="request">The handles, entry points and enabled extensions VMA is given.</param>
     /// <param name="gate">The device's gate.</param>
-    /// <returns>As the public overload.</returns>
+    /// <returns>The allocator, owned by the caller, who calls <see cref="VmaHandle.Destroy"/> once; or the creation's error.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="gate"/> is <see langword="null"/>.</exception>
     internal static unsafe Result<VmaHandle> Create<TNative>(TNative native, in Request request, VulkanCallGate gate)
         where TNative : INative
