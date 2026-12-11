@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -173,6 +174,65 @@ public sealed class SplashPhaseTests
         Assert.Equal(firstRunning, rig.FirstRunning);
     }
 
+    [Fact]
+    public void SkipPress_ReachesFirstRunningFrame()
+    {
+        // The press queued in frame 200 ends the only logo at frame 201's pump, and that pump's batch is the one the
+        // game's first Running frame sees: the press isn't consumed by the splash.
+        using SplashRig rig = new();
+        List<string> presses = [];
+        rig.OnBegin = begun =>
+        {
+            if (begun.FrameNumber == 200)
+            {
+                rig.Enqueue(PlatformEventKind.KeyDown);
+            }
+
+            foreach (PlatformEvent platformEvent in begun.Engine.Platform.Events.Events)
+            {
+                if (platformEvent.Kind == PlatformEventKind.KeyDown)
+                {
+                    presses.Add($"{begun.FrameNumber} {begun.Phase}");
+                }
+            }
+        };
+
+        _ = rig.Run(First + 2);
+
+        Assert.Equal(First, rig.FirstRunning);
+        Assert.Equal([$"{First} Running"], presses);
+    }
+
+    // Offscreen, a 3 s BRUTAL logo lasts 180 presented frames, so frame 180 is the first Running frame unless input ends
+    // it. Each present credits one frame: an event queued in frame N reaches frame N + 1's pump with N + 1 credited, and
+    // the floor is 120 frames.
+    [Theory]
+    [InlineData(PlatformEventKind.KeyDown, 0)]
+    [InlineData(PlatformEventKind.KeyDown, 118)]
+    [InlineData(PlatformEventKind.MouseButtonDown, 118)]
+    public void Offscreen_InputBeforeFloor_Ignored(PlatformEventKind kind, int frame)
+    {
+        using SplashRig rig = LongLogo(kind, frame, HeadlessMode.Offscreen);
+
+        _ = rig.Run(185);
+
+        Assert.Equal(180, rig.FirstRunning);
+    }
+
+    [Theory]
+    [InlineData(PlatformEventKind.KeyDown, 119, 120)]
+    [InlineData(PlatformEventKind.MouseButtonDown, 119, 120)]
+    [InlineData(PlatformEventKind.KeyDown, 150, 151)]
+    [InlineData(PlatformEventKind.KeyUp, 119, 180)]
+    public void Offscreen_InputAfterFloor_Skips(PlatformEventKind kind, int frame, int firstRunning)
+    {
+        using SplashRig rig = LongLogo(kind, frame, HeadlessMode.Offscreen);
+
+        _ = rig.Run(185);
+
+        Assert.Equal(firstRunning, rig.FirstRunning);
+    }
+
     // A 0.5 s game logo follows the BRUTAL logo from frame 201: 50 frames of credit, so frame 252 is the first Running
     // frame unless input ends it.
     [Theory]
@@ -280,6 +340,53 @@ public sealed class SplashPhaseTests
         Assert.Equal("No memory for the pipeline.", result.Failure.Value.Error.Message);
         Assert.Equal(11, result.FramesRun);
         Assert.DoesNotContain("initialize", rig.Journal);
+        Assert.DoesNotContain(rig.Sink.Entries, entry => entry.Message.Contains("leak check found", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void InitializeFailure_AfterSplash_Exit3()
+    {
+        EngineError error = new(ErrorKind.NotFound, "No save directory.");
+        using SplashRig rig = new();
+        rig.OnInitialize = _ => Result.Failure(error);
+
+        HostRunResult result = rig.Run(First + 4);
+
+        // Fatal at the GameInitialize step once the splash has ended, before the phase is Running: a start-up failure. No
+        // frame runs the game, the game that failed to initialise isn't shut down, and the splash's objects are disposed.
+        Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
+        Assert.Equal(new HostFailure(HostStep.GameInitialize, error), result.Failure);
+        Assert.Equal(First, result.FramesRun);
+        Assert.Equal(-1, rig.FirstRunning);
+        Assert.Equal($"{First - 1} end", rig.Journal[^2]);
+        Assert.Equal("initialize", rig.Journal[^1]);
+        Assert.DoesNotContain("shutdown", rig.Journal);
+        Assert.DoesNotContain(rig.Sink.Entries, entry => entry.Message.Contains("leak check found", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RecreationFailure_DuringSplash_Exit3()
+    {
+        // In frame 50 the surface is lost and the host's swapchain recreation fails: a failure at the Running step, which
+        // exits as a start-up failure because the game hasn't started.
+        EngineError error = new(ErrorKind.Native, "No swapchain.", -3);
+        using SplashRig rig = new();
+        rig.OnBegin = frame =>
+        {
+            if (frame.FrameNumber == 50)
+            {
+                rig.Script.SwapchainStatusNext(FakeBackendOperation.AcquireImage, SwapchainStatus.SurfaceLost, 3);
+                rig.Script.FailNext(FakeBackendOperation.CreateSwapchain, error);
+            }
+        };
+
+        HostRunResult result = rig.Run(First + 4);
+
+        Assert.Equal(HostExitCode.StartupFailed, result.ExitCode);
+        Assert.Equal(new HostFailure(HostStep.Running, error), result.Failure);
+        Assert.Equal(51, result.FramesRun);
+        Assert.DoesNotContain("initialize", rig.Journal);
+        Assert.DoesNotContain(rig.Sink.Entries, entry => entry.Message.Contains("leak check found", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -312,9 +419,9 @@ public sealed class SplashPhaseTests
         Assert.Equal(first.SteadyStateAllocatedBytes, result.SteadyStateAllocatedBytes);
     }
 
-    private static SplashRig LongLogo(PlatformEventKind kind, int frame)
+    private static SplashRig LongLogo(PlatformEventKind kind, int frame, HeadlessMode headless = HeadlessMode.None)
     {
-        SplashRig rig = new(options => options with { Splash = new SplashOptions { BrutalLogoDuration = TimeSpan.FromSeconds(3) } });
+        SplashRig rig = new(options => options with { Splash = new SplashOptions { BrutalLogoDuration = TimeSpan.FromSeconds(3) } }, headless: headless);
         rig.OnBegin = begun =>
         {
             if (begun.FrameNumber == frame)
