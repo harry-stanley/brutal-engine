@@ -15,6 +15,9 @@ namespace BrutalEngine.Graphics.Conformance.Passes;
 [Trait("Category", "Gpu")]
 public sealed class PassTests
 {
+    // The compute output's size in words: the matrices (0 to 21), then a group slot at 32 + x + 4y + 16z up to z 2.
+    private const int Words = 96;
+
     private static readonly ColorValue _red = new(1, 0, 0, 1);
     private static readonly ColorValue _green = new(0, 1, 0, 1);
     private static readonly ColorValue _blue = new(0, 0, 1, 1);
@@ -307,20 +310,21 @@ public sealed class PassTests
         }
     });
 
-    // A 4 x 2 x 2 dispatch: every group writes its id into a storage buffer zeroed by WriteBuffer; the slots of groups
-    // outside the grid (y 2 and 3) stay zero.
+    // A 4 x 3 x 2 dispatch (three distinct counts, so swapped counts show): every group writes its id into a storage
+    // buffer zeroed by WriteBuffer; the slots of groups outside the grid (y 3, z 2) stay zero. The buffer holds z 2's
+    // slots too, so a dispatch with the counts swapped writes inside it.
     [Fact]
     public void Compute_Dispatch_WritesEveryGroup() => ConformanceFixture.Run(fixture =>
     {
-        uint[] words = Dispatch(fixture.Device, default, 4, 2, 2);
+        uint[] words = Dispatch(fixture.Device, default, 4, 3, 2);
 
-        for (int z = 0; z < 2; z++)
+        for (int z = 0; z < 3; z++)
         {
             for (int y = 0; y < 4; y++)
             {
                 for (int x = 0; x < 4; x++)
                 {
-                    uint expected = y < 2 ? 0x80000000u | (uint)x | ((uint)y << 8) | ((uint)z << 16) : 0;
+                    uint expected = y < 3 && z < 2 ? 0x80000000u | (uint)x | ((uint)y << 8) | ((uint)z << 16) : 0;
                     Assert.Equal(expected, words[32 + x + (y * 4) + (z * 16)]);
                 }
             }
@@ -363,18 +367,18 @@ public sealed class PassTests
         Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
     }
 
-    // Runs compute.slang over a groupsX x groupsY x groupsZ grid with the push constants, on a zeroed 64-word storage
-    // buffer, and returns the buffer's words.
+    // Runs compute.slang over a groupsX x groupsY x groupsZ grid with the push constants, on a zeroed storage buffer of
+    // Words words (group slots up to z 2), and returns the buffer's words.
     private static uint[] Dispatch(GraphicsDevice device, MatrixPush push, int groupsX, int groupsY, int groupsZ)
     {
         ShaderModuleHandle module = PassKit.Created(device.CreateShaderModule(ConformanceShaders.Module(ConformanceShaders.Compute)));
         BindGroupLayoutHandle groupLayout = PassKit.Created(device.CreateBindGroupLayout(new BindGroupLayoutDescription { Entries = new BindGroupLayoutEntry[] { new(0, ShaderStages.Compute, BindingType.StorageBuffer) }, DebugName = "compute group" }));
         PipelineLayoutHandle layout = PassKit.Created(device.CreatePipelineLayout(new PipelineLayoutDescription { BindGroupLayouts = new[] { groupLayout }, PushConstants = new PushConstantRange(ShaderStages.Compute, 88), DebugName = "compute layout" }));
         ComputePipelineHandle pipeline = PassKit.Created(device.CreateComputePipeline(new ComputePipelineDescription { Layout = layout, Compute = new ShaderStage(module, "main"), DebugName = "compute" }));
-        BufferHandle storage = UploadKit.CreateBuffer(device, 256, BufferUsage.Storage | BufferUsage.CopySource | BufferUsage.CopyDestination, "compute output");
-        BufferHandle readback = UploadKit.CreateReadback(device, 256);
+        BufferHandle storage = UploadKit.CreateBuffer(device, Words * 4, BufferUsage.Storage | BufferUsage.CopySource | BufferUsage.CopyDestination, "compute output");
+        BufferHandle readback = UploadKit.CreateReadback(device, Words * 4);
         BindGroupHandle group = PassKit.Created(device.CreateBindGroup(new BindGroupDescription { Layout = groupLayout, Entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(storage))], DebugName = "compute group" }));
-        UploadKit.Succeeded(device.WriteBuffer(storage, 0, new byte[256]));
+        UploadKit.Succeeded(device.WriteBuffer(storage, 0, new byte[Words * 4]));
 
         Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
         ComputePassEncoder pass = commands.BeginComputePass();
@@ -383,10 +387,10 @@ public sealed class PassTests
         pass.PushConstants(push);
         pass.Dispatch(groupsX, groupsY, groupsZ);
         pass.End();
-        commands.CopyBufferToBuffer(new BufferCopy { Source = storage, Destination = readback, Size = 256 });
+        commands.CopyBufferToBuffer(new BufferCopy { Source = storage, Destination = readback, Size = Words * 4 });
         Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
 
-        uint[] words = MemoryMarshal.Cast<byte, uint>(UploadKit.Read(device, readback, 256)).ToArray();
+        uint[] words = MemoryMarshal.Cast<byte, uint>(UploadKit.Read(device, readback, Words * 4)).ToArray();
         device.Destroy(group);
         device.Destroy(readback);
         device.Destroy(storage);
