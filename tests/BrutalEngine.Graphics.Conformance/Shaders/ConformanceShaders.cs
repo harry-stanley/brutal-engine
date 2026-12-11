@@ -21,6 +21,12 @@ internal static class ConformanceShaders
     /// <summary>The compute entry point of compute.slang, which writes its push-constant matrices and its group ids.</summary>
     public const string Compute = "compute.csMain.spv";
 
+    /// <summary>
+    /// The fragment entry point of sample.slang: samples the texture at binding 0 with the sampler at binding 1, at
+    /// <see cref="Vertex"/>'s interpolated colour's x and y, then scales and offsets it by the uniform block at binding 2.
+    /// </summary>
+    public const string Sample = "sample.fragSample.spv";
+
     /// <summary>A module description with the embedded module as its one SPIR-V entry.</summary>
     public static ShaderModuleDescription Module(string name) =>
         new() { Code = new ShaderCode[] { new(ShaderCodeFormat.SpirV, Load("Shaders/" + name)) }, DebugName = name };

@@ -12,6 +12,10 @@
     {
       "source": "compute.slang",
       "entries": [{ "name": "csMain", "stage": "compute" }]
+    },
+    {
+      "source": "sample.slang",
+      "entries": [{ "name": "fragSample", "stage": "fragment" }]
     }
   ]
 }
