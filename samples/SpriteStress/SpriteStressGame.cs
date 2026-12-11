@@ -2,14 +2,15 @@ using System;
 using BrutalEngine.Core;
 using BrutalEngine.Runtime;
 using BrutalEngine.World;
+using SpriteStress.Rendering;
 using SpriteStress.Systems;
 
 namespace SpriteStress;
 
 /// <summary>
-/// The game: spawns the scene (<see cref="SceneSpawner"/>) and adds <see cref="MoveSprites"/> to the world's
-/// <see cref="ScheduleLabel.FixedUpdate"/>; the world's own transform system writes the world transforms. Main thread
-/// only, as the host calls it.
+/// The game: draws the scene with a <see cref="SpriteRenderer"/>, spawns it (<see cref="SceneSpawner"/>) and adds
+/// <see cref="MoveSprites"/> to the world's <see cref="ScheduleLabel.FixedUpdate"/>; the world's own transform system
+/// writes the world transforms. Main thread only, as the host calls it.
 /// </summary>
 /// <param name="options">The sample's options.</param>
 internal sealed class SpriteStressGame(SampleOptions options) : Game
@@ -23,6 +24,15 @@ internal sealed class SpriteStressGame(SampleOptions options) : Game
         Application = "SpriteStress",
         CommandLine = options.EngineArguments,
     };
+
+    /// <summary>Adds the <see cref="SpriteRenderer"/>, sized for <see cref="SampleOptions.Sprites"/> sprites.</summary>
+    /// <param name="modules">The run's module registry.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="modules"/> is null.</exception>
+    public override void ConfigureModules(ModuleRegistry modules)
+    {
+        ArgumentNullException.ThrowIfNull(modules);
+        modules.Add(new SpriteRenderer(options.Sprites));
+    }
 
     /// <summary>
     /// Spawns <see cref="SampleOptions.Sprites"/> sprites from <see cref="SampleOptions.Seed"/> inside bounds the size of
