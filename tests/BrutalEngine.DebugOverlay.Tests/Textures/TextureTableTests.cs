@@ -1,4 +1,5 @@
 using System;
+using Brutal.ImGuiApi;
 using Xunit;
 
 namespace BrutalEngine.DebugOverlay.Tests.Textures;
@@ -22,5 +23,26 @@ public sealed class TextureTableTests
 
         Assert.Contains($"texture id {id} ", e.Message, StringComparison.Ordinal);
         Assert.Equal(rig.Backend.BindGroups[0].Id, rig.BindGroupId(1));
+    }
+
+    [Theory]
+    [InlineData(ImTextureStatus.WantUpdates)]
+    [InlineData(ImTextureStatus.WantDestroy)]
+    public void RequestForUnknownTexId_Throws(ImTextureStatus status)
+    {
+        using var rig = new TextureRig();
+        Assert.True(rig.Frame().IsSuccess);
+        rig.Change(0, t =>
+        {
+            t.TexID = new ImTextureID(5);
+            t.Status = status;
+        });
+        int calls = rig.Backend.LastFake.Calls.Count;
+
+        InvalidOperationException e = Assert.Throws<InvalidOperationException>(() => rig.Overlay.UpdateTextures());
+
+        // Refused before any device call.
+        Assert.Contains("texture id 5 ", e.Message, StringComparison.Ordinal);
+        Assert.Equal(calls, rig.Backend.LastFake.Calls.Count);
     }
 }

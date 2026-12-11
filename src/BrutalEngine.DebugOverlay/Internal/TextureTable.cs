@@ -14,7 +14,9 @@ namespace BrutalEngine.DebugOverlay.Internal;
 /// <remarks>
 /// <para>
 /// <b>Ids.</b> A texture id is the index of the texture's entry in the table plus one, never a GPU handle, so 0 stays
-/// ImGui's invalid id. Each entry holds the texture and its persistent bind group.
+/// ImGui's invalid id. Each entry holds the texture and its persistent bind group. A
+/// destroyed texture's index goes onto a free list, and an index is issued again only from that list, so never while its
+/// texture lives.
 /// </para>
 /// <para>
 /// <b>Threading.</b> The device's owner thread only. <see cref="Update"/> runs inside the overlay's ImGui scope;
@@ -26,8 +28,9 @@ namespace BrutalEngine.DebugOverlay.Internal;
 /// <param name="log">The overlay's log category.</param>
 internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjects objects, LogCategory log)
 {
-    // Indexed by texture id minus one.
+    // Indexed by texture id minus one; a free entry has no texture and links to the next free index.
     private readonly List<Entry> _entries = [];
+    private int _freeHead = -1;
 
     // One bit per ErrorKind already logged.
     private uint _loggedKinds;
@@ -40,13 +43,19 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
     /// lost device). A failed texture keeps its <c>Status</c>, so ImGui asks again next frame, and the first failure
     /// of each <see cref="ErrorKind"/> logs one <see cref="LogLevel.Warning"/>.
     /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// A <c>WantUpdates</c> or <c>WantDestroy</c> request names a texture id that isn't a live entry: an overlay bug.
+    /// </exception>
     /// <remarks>
     /// Call inside the overlay's ImGui scope. By <c>Status</c>: <c>WantCreate</c> creates an
     /// <see cref="TextureFormat.Rgba8Unorm"/> texture of the request's size with <see cref="TextureUsage.Sampled"/> and
     /// <see cref="TextureUsage.CopyDestination"/>, writes every texel, creates a persistent bind group of its default view
     /// and the overlay's sampler, then sets the id and <c>OK</c>; a failed write or bind group destroys the new texture
-    /// again. The write reads ImGui's pixels at their pitch (<c>GetPitch</c>) from <c>GetPixelsAt(0, 0)</c>. Any other
-    /// status: nothing, and no device call.
+    /// again. <c>WantUpdates</c> writes the one rectangle <c>UpdateRect</c>, then sets <c>OK</c>. <c>WantDestroy</c>
+    /// destroys the texture and its bind group at once (the device defers the native destruction until the GPU is done
+    /// with them), frees the index and sets the invalid id and <c>Destroyed</c>; a texture that never got an id is left
+    /// as it is. Every write reads ImGui's pixels at their pitch (<c>GetPitch</c>) from <c>GetPixelsAt</c> of the
+    /// rectangle's corner. <c>OK</c> and <c>Destroyed</c>: nothing, and no device call.
     /// </remarks>
     public Result Update(ImDrawDataPtr drawData)
     {
@@ -61,6 +70,8 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
             Result handled = texture.Status switch
             {
                 ImTextureStatus.WantCreate => Create(texture),
+                ImTextureStatus.WantUpdates => ApplyUpdates(texture),
+                ImTextureStatus.WantDestroy => Destroy(texture),
                 _ => Result.Success,
             };
             if (first.IsSuccess && handled.IsFailure)
@@ -94,6 +105,7 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         }
 
         _entries.Clear();
+        _freeHead = -1;
     }
 
     private Result Create(ImTextureDataPtr texture)
@@ -104,7 +116,10 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         }
 
         // Room for the entry first, so nothing can fail once the GPU objects exist.
-        _entries.EnsureCapacity(_entries.Count + 1);
+        if (_freeHead < 0)
+        {
+            _entries.EnsureCapacity(_entries.Count + 1);
+        }
 
         Result<TextureHandle> created = device.CreateTexture(new TextureDescription
         {
@@ -138,11 +153,52 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
             return Fail(group.Error);
         }
 
-        int index = _entries.Count;
-        _entries.Add(new Entry(handle, bindGroup));
+        int index = _freeHead;
+        if (index >= 0)
+        {
+            _freeHead = _entries[index].NextFree;
+            _entries[index] = new Entry(handle, bindGroup, -1);
+        }
+        else
+        {
+            index = _entries.Count;
+            _entries.Add(new Entry(handle, bindGroup, -1));
+        }
 
         texture.SetTexID(new ImTextureID(index + 1));
         texture.SetStatus(ImTextureStatus.OK);
+        return Result.Success;
+    }
+
+    private Result ApplyUpdates(ImTextureDataPtr texture)
+    {
+        TextureHandle target = _entries[IndexOf(texture.TexID.Value)].Texture;
+        ImTextureRect rect = texture.UpdateRect;
+        Result written = Write(texture, target, rect.x, rect.y, rect.w, rect.h);
+        if (written.TryGetError(out EngineError error))
+        {
+            return Fail(error);
+        }
+
+        texture.SetStatus(ImTextureStatus.OK);
+        return Result.Success;
+    }
+
+    private Result Destroy(ImTextureDataPtr texture)
+    {
+        if (texture.TexID == ImTextureID.Invalid)
+        {
+            return Result.Success;
+        }
+
+        int index = IndexOf(texture.TexID.Value);
+        Entry entry = _entries[index];
+        device.Destroy(entry.BindGroup);
+        device.Destroy(entry.Texture);
+        _entries[index] = new Entry(default, default, _freeHead);
+        _freeHead = index;
+        texture.SetTexID(ImTextureID.Invalid);
+        texture.SetStatus(ImTextureStatus.Destroyed);
         return Result.Success;
     }
 
@@ -185,5 +241,5 @@ internal sealed unsafe class TextureTable(GraphicsDevice device, OverlayGpuObjec
         return error;
     }
 
-    private readonly record struct Entry(TextureHandle Texture, BindGroupHandle BindGroup);
+    private readonly record struct Entry(TextureHandle Texture, BindGroupHandle BindGroup, int NextFree);
 }
