@@ -81,8 +81,9 @@ public sealed partial class GraphicsDevice
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
     /// The device keeps a copy of the entries to check bind groups against. Destroying the layout doesn't affect pipeline
-    /// layouts and bind groups already created from it. A non-empty debug name names the backend object. Owner thread.
-    /// Allocates.
+    /// layouts and persistent bind groups already created from it: its backend object lives until the last of them is
+    /// destroyed (<see cref="Destroy(BindGroupLayoutHandle)"/>). A non-empty debug name names the backend object. Owner
+    /// thread. Allocates.
     /// </remarks>
     public Result<BindGroupLayoutHandle> CreateBindGroupLayout(in BindGroupLayoutDescription description)
     {
@@ -132,10 +133,11 @@ public sealed partial class GraphicsDevice
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <remarks>
-    /// The description is checked against <see cref="Capabilities"/> before the backend sees it. Destroying the layout, or
-    /// one of its bind group layouts, doesn't affect pipelines already created from it. Misuse throws on a lost device too:
-    /// the description, the limits and the handles are checked before a lost device's refusal. A non-empty debug name names
-    /// the backend object. Owner thread. Allocates.
+    /// The description is checked against <see cref="Capabilities"/> before the backend sees it. Destroying the layout,
+    /// or one of its bind group layouts, doesn't affect pipelines already created from it: a destroyed layout's backend
+    /// object lives until the last pipeline or pipeline layout made from it is destroyed. Misuse throws on a lost
+    /// device too: the description, the limits and the handles are checked before a lost device's refusal. A non-empty
+    /// debug name names the backend object. Owner thread. Allocates.
     /// </remarks>
     public Result<PipelineLayoutHandle> CreatePipelineLayout(in PipelineLayoutDescription description)
     {
@@ -163,10 +165,17 @@ public sealed partial class GraphicsDevice
             return LostError(CreatePipelineLayoutApi);
         }
 
+        ulong[] groupLayouts = new ulong[layouts.Length];
+        for (int i = 0; i < layouts.Length; i++)
+        {
+            groupLayouts[i] = _handles.GetId(BackendObjectKind.BindGroupLayout, layouts[i].Value, nameof(description));
+        }
+
+        _layoutReferences.Reserve(groupLayouts.Length);
         var tracking = PipelineTracking.ForLayout(description);
         Result<ulong> created = _backend.CreatePipelineLayout(description);
         return created.TryGetValue(out ulong id)
-            ? new PipelineLayoutHandle(Track(BackendObjectKind.PipelineLayout, Register(BackendObjectKind.PipelineLayout, id, description.DebugName, link: default), tracking))
+            ? new PipelineLayoutHandle(Depend(BackendObjectKind.PipelineLayout, id, groupLayouts, Track(BackendObjectKind.PipelineLayout, Register(BackendObjectKind.PipelineLayout, id, description.DebugName, link: default), tracking)))
             : CreationFailed(CreatePipelineLayoutApi, created.Error);
     }
 
@@ -239,10 +248,11 @@ public sealed partial class GraphicsDevice
             return unsupported;
         }
 
+        ulong[] layout = ReserveLayout(BackendObjectKind.PipelineLayout, description.Layout.Value);
         var tracking = PipelineTracking.ForGraphics(description, _handles.GetPipeline(BackendObjectKind.PipelineLayout, description.Layout.Value));
         Result<ulong> created = _backend.CreateGraphicsPipeline(description);
         return created.TryGetValue(out ulong id)
-            ? new GraphicsPipelineHandle(Track(BackendObjectKind.GraphicsPipeline, Register(BackendObjectKind.GraphicsPipeline, id, description.DebugName, link: default), tracking))
+            ? new GraphicsPipelineHandle(Depend(BackendObjectKind.GraphicsPipeline, id, layout, Track(BackendObjectKind.GraphicsPipeline, Register(BackendObjectKind.GraphicsPipeline, id, description.DebugName, link: default), tracking)))
             : CreationFailed(CreateGraphicsPipelineApi, created.Error);
     }
 
@@ -285,10 +295,11 @@ public sealed partial class GraphicsDevice
             return LostError(CreateComputePipelineApi);
         }
 
+        ulong[] layout = ReserveLayout(BackendObjectKind.PipelineLayout, description.Layout.Value);
         var tracking = PipelineTracking.ForCompute(description, _handles.GetPipeline(BackendObjectKind.PipelineLayout, description.Layout.Value));
         Result<ulong> created = _backend.CreateComputePipeline(description);
         return created.TryGetValue(out ulong id)
-            ? new ComputePipelineHandle(Track(BackendObjectKind.ComputePipeline, Register(BackendObjectKind.ComputePipeline, id, description.DebugName, link: default), tracking))
+            ? new ComputePipelineHandle(Depend(BackendObjectKind.ComputePipeline, id, layout, Track(BackendObjectKind.ComputePipeline, Register(BackendObjectKind.ComputePipeline, id, description.DebugName, link: default), tracking)))
             : CreationFailed(CreateComputePipelineApi, created.Error);
     }
 
@@ -367,6 +378,7 @@ public sealed partial class GraphicsDevice
         // Everything that can fail for lack of memory happens before the backend call, so no backend group is left over.
         BindGroupTracking.Reference[]? references = frame ? null : BindGroupTracking.CopyReferences(description, _handles);
         ResourceUse[]? uses = frame ? null : BindGroupUses.Derive(description, _handles, _planner.Uses);
+        ulong[]? layout = frame ? null : ReserveLayout(BackendObjectKind.BindGroupLayout, description.Layout.Value);
         _planner.Uses.Groups.Reserve(frame, description.Entries.Length);
         if (frame)
         {
@@ -392,7 +404,7 @@ public sealed partial class GraphicsDevice
         _handles.SetGroupReferences(group, references!);
         _planner.Uses.Groups.AddPersistent(id, uses!);
         _handles.SetGroup(group, new HandleTables.GroupEntry(description.Layout.Value, 0, 0));
-        return new BindGroupHandle(group);
+        return new BindGroupHandle(Depend(BackendObjectKind.BindGroup, id, layout!, group));
     }
 
     /// <summary>
@@ -419,6 +431,23 @@ public sealed partial class GraphicsDevice
     private Handle Track(BackendObjectKind kind, Handle handle, PipelineTracking tracking)
     {
         _handles.SetPipeline(kind, handle, tracking);
+        return handle;
+    }
+
+    // The backend id of the layout a new pipeline or persistent bind group is made from, with room reserved to record it,
+    // before the backend call so nothing can fail after it.
+    private ulong[] ReserveLayout(BackendObjectKind kind, Handle layout)
+    {
+        ulong[] ids = [_handles.GetId(kind, layout, "description")];
+        _layoutReferences.Reserve(ids.Length);
+        return ids;
+    }
+
+    // Records which layouts a new dependent was made from (docs/design/graphics.md section 1), into the room reserved
+    // before the backend call, so a destroyed layout lives on while the dependent does.
+    private Handle Depend(BackendObjectKind kind, ulong id, ulong[] layouts, Handle handle)
+    {
+        _layoutReferences.Add(kind, id, layouts);
         return handle;
     }
 

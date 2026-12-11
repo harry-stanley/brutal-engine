@@ -338,6 +338,7 @@ public sealed partial class GraphicsDevice
         }
 
         _ = _handles.TakeAll();
+        ForgetKeptLayouts();
         _transientTextures.Clear();
         _planner.Clear();
         if (!_backendGone)
