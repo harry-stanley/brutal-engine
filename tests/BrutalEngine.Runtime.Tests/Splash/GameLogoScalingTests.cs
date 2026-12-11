@@ -18,6 +18,12 @@ public sealed class GameLogoScalingTests
     [InlineData(400, 100, 200, 100, 34, 34, 131, 32)] // BRUTAL fits to 136 x 32 = 4,352; Fit's 136 x 34 cut to 131 x 32
     [InlineData(1000, 2, 1064, 66, 524, 32, 16, 1)] // BRUTAL fits to 8 x 2 = 16; a side held at 1 pixel cuts the other to 16
     [InlineData(50, 50, 1, 1, 0, 0, 1, 1)] // a 1x1 target
+    // Portrait (taller than wide): the search runs over the height, and the width follows it.
+    [InlineData(168, 356, 1280, 720, 556, 182, 168, 356)] // 59,808 pixels: under the cap, Fit's rectangle unchanged
+    [InlineData(336, 356, 1280, 720, 472, 182, 336, 356)] // exactly 119,616 pixels: the cap is inclusive
+    // Fit gives 309 x 656 (656 * 336 / 712 = 309.6) = 202,704, over the cap. A height of 504 gives a width of
+    // 309 * 504 / 656 = 237.4 -> 237, and 237 x 504 = 119,448 <= 119,616; 505 gives 237 x 505 = 119,685, over.
+    [InlineData(336, 712, 1280, 720, 521, 108, 237, 504)]
     public void AreaCap(int logoWidth, int logoHeight, int targetWidth, int targetHeight, int x, int y, int width, int height)
     {
         PixelSize target = new(targetWidth, targetHeight);
