@@ -11,8 +11,9 @@ namespace BrutalEngine.Graphics.Backend;
 /// <remarks>
 /// <para>
 /// <b>Ownership.</b> Created by <see cref="IGraphicsBackend.CreateDevice"/>, then owned by the front end, which disposes it
-/// after <see cref="WaitIdle"/> and its leak report, or after a device loss to recover. <see cref="IDisposable.Dispose"/>
-/// destroys every object still alive, surfaces included (an unused selection surface too), and works on a lost device.
+/// after <see cref="WaitIdle"/> and its leak report, or, after a device loss to recover, with <see cref="DisposeForRecovery"/>.
+/// <see cref="IDisposable.Dispose"/> destroys every object still alive, surfaces included (an unused selection surface
+/// too), and works on a lost device.
 /// Object ids are non-zero, chosen by the backend and opaque to the front end; mapped pointers stay valid until their
 /// buffer is destroyed.
 /// </para>
@@ -369,4 +370,16 @@ public interface IBackendDevice : IDisposable
     /// </exception>
     /// <remarks>Reached through the front end's internal test seam only. May allocate.</remarks>
     public void InjectValidationError();
+
+    /// <summary>
+    /// Disposes the device for a recovery from device loss: does what <see cref="IDisposable.Dispose"/> does, but doesn't
+    /// report the objects still alive as leaks, because the recovery drops them on purpose.
+    /// </summary>
+    /// <remarks>
+    /// The front end calls it instead of <see cref="IDisposable.Dispose"/> in <see cref="GraphicsDevice.Recover"/>, once,
+    /// after it dropped every id it held for the device; a later <see cref="IDisposable.Dispose"/> does nothing. The default
+    /// implementation calls <see cref="IDisposable.Dispose"/>, so an implementation that doesn't override it (a test
+    /// decorator) reports leaks as <see cref="IDisposable.Dispose"/> does. May allocate.
+    /// </remarks>
+    public void DisposeForRecovery() => Dispose();
 }

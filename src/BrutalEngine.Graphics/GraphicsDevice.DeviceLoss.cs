@@ -100,7 +100,9 @@ public sealed partial class GraphicsDevice
     /// <para>
     /// In order: every owner's <see cref="IGpuResourceOwner.OnDeviceLost"/>, newest registration first; the old backend
     /// device's validation counts go into <see cref="Statistics"/>; every id held for it (deletion queues, upload blocks,
-    /// the pooled transient render targets, swapchains and surfaces) is dropped without a backend call, and it is disposed; every handle is released, so every
+    /// the pooled transient render targets, swapchains and surfaces) is dropped without a backend call, and it is disposed
+    /// with <see cref="IBackendDevice.DisposeForRecovery"/>, which destroys the objects it still holds without logging them
+    /// as backend leaks; every handle is released, so every
     /// buffer, texture, view, sampler and swapchain image handle is stale; the new device is created; each swapchain gets
     /// a new surface, so its next acquire recreates it in place and reports <see cref="AcquireStatus.Recreated"/>; the
     /// device stops being lost; then every owner's <see cref="IGpuResourceOwner.OnDeviceRecreated"/>, oldest first. The
@@ -310,9 +312,9 @@ public sealed partial class GraphicsDevice
         }
     }
 
-    // Recovery's teardown: every id held for the old backend device is dropped without a backend call (disposing the
-    // backend device destroys its objects) and every handle released, then the device is disposed. A retry after a failed
-    // re-creation drops what was queued since (destroyed while the backend device was gone).
+    // Recovery's teardown: every id held for the old backend device is dropped without a backend call and every handle
+    // released, then the device is disposed for the recovery, which destroys its objects without reporting them as leaks.
+    // A retry after a failed re-creation drops what was queued since (destroyed while the backend device was gone).
     private void ReleaseBackendDevice()
     {
         (_pastValidationErrors, _pastValidationWarnings) = (ValidationErrorCount, ValidationWarningCount);
@@ -344,7 +346,7 @@ public sealed partial class GraphicsDevice
         if (!_backendGone)
         {
             _backendGone = true;
-            _backend.Dispose();
+            _backend.DisposeForRecovery();
         }
     }
 

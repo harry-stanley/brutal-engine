@@ -292,6 +292,7 @@ BrutalEngine.Graphics.Backend.IBackendDevice.CreateTextureView(in BrutalEngine.G
 BrutalEngine.Graphics.Backend.IBackendDevice.Destroy(BrutalEngine.Graphics.Backend.BackendObjectKind kind, ulong id) -> void
 BrutalEngine.Graphics.Backend.IBackendDevice.DestroySurface(ulong surface) -> void
 BrutalEngine.Graphics.Backend.IBackendDevice.DestroySwapchain(ulong swapchain) -> void
+BrutalEngine.Graphics.Backend.IBackendDevice.DisposeForRecovery() -> void
 BrutalEngine.Graphics.Backend.IBackendDevice.Execute(in BrutalEngine.Graphics.Backend.FramePlan plan) -> BrutalEngine.Core.Result
 BrutalEngine.Graphics.Backend.IBackendDevice.GetFormatSupport(BrutalEngine.Graphics.TextureFormat format) -> BrutalEngine.Graphics.FormatSupport
 BrutalEngine.Graphics.Backend.IBackendDevice.GetSwapchainImage(ulong swapchain, int imageIndex, out ulong texture, out ulong view) -> void

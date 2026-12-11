@@ -48,10 +48,22 @@ internal sealed partial class VulkanDevice
     /// still use every object, so nothing native is waited for or destroyed: one <see cref="LogLevel.Error"/> line,
     /// <c>device abandoned after a GPU timeout: native objects leaked</c>, is logged, the frame slots' and pools'
     /// unmanaged arrays are freed (the query pools are left alone), and the instance and its sink's handle stay alive, because the layer may still call
-    /// back. A second call does nothing. May allocate (log text, the order's lambdas).
+    /// back. A second call, of this or <see cref="DisposeForRecovery"/>, does nothing. May allocate (log text, the order's
+    /// lambdas).
     /// </para>
     /// </remarks>
-    public void Dispose()
+    public void Dispose() => Shutdown(_log);
+
+    /// <summary>
+    /// Shuts the device down once for a recovery from device loss, through <see cref="Dispose"/>'s own body, except that
+    /// the objects still in the device's tables are destroyed without a <c>Backend leak</c> line, because the front end's
+    /// recovery drops them on purpose.
+    /// </summary>
+    /// <remarks>A second call, of this or <see cref="Dispose"/>, does nothing. May allocate.</remarks>
+    public void DisposeForRecovery() => Shutdown(default);
+
+    // Dispose's body; each object still alive is logged through leaks, the no-op default(LogCategory) for a recovery.
+    private void Shutdown(LogCategory leaks)
     {
         if (_disposed)
         {
@@ -80,17 +92,17 @@ internal sealed partial class VulkanDevice
         }
 
         ForgetNonLeaks();
-        _ = BackendLeakReport.DestroyAll(_graphicsPipelines.Table, "graphics pipeline", e => e.Name, Traced("graphics pipeline", _graphicsPipelines.Destroy), _log);
-        _ = BackendLeakReport.DestroyAll(_computePipelines.Table, "compute pipeline", e => e.Name, Traced("compute pipeline", _computePipelines.Destroy), _log);
-        _ = BackendLeakReport.DestroyAll(_bindGroups, "bind group", _ => null, Traced("bind group", FreeBindGroup), _log);
+        _ = BackendLeakReport.DestroyAll(_graphicsPipelines.Table, "graphics pipeline", e => e.Name, Traced("graphics pipeline", _graphicsPipelines.Destroy), leaks);
+        _ = BackendLeakReport.DestroyAll(_computePipelines.Table, "compute pipeline", e => e.Name, Traced("compute pipeline", _computePipelines.Destroy), leaks);
+        _ = BackendLeakReport.DestroyAll(_bindGroups, "bind group", _ => null, Traced("bind group", FreeBindGroup), leaks);
         Step("descriptor pools", _persistentPools.Dispose);
-        _ = BackendLeakReport.DestroyAll(_pipelineLayouts.Table, "pipeline layout", e => e.Name, Traced("pipeline layout", _pipelineLayouts.Destroy), _log);
-        _ = BackendLeakReport.DestroyAll(_setLayouts.Table, "bind group layout", e => e.Name, Traced("bind group layout", _setLayouts.Destroy), _log);
-        _ = BackendLeakReport.DestroyAll(_modules.Table, "shader module", e => e.Name, Traced("shader module", _modules.Destroy), _log);
-        _ = BackendLeakReport.DestroyAll(_samplers.Table, "sampler", e => e.Description.DebugName, Traced("sampler", _samplers.Destroy), _log);
-        _ = BackendLeakReport.DestroyAll(_views.Table, "texture view", e => e.Description.DebugName, Traced("texture view", _views.Destroy), _log);
-        _ = BackendLeakReport.DestroyAll(_textures.Table, "texture", e => e.Description.DebugName, Traced("texture", _textures.Destroy), _log);
-        _ = BackendLeakReport.DestroyAll(_buffers.Table, "buffer", e => e.Name, Traced("buffer", _buffers.Destroy), _log);
+        _ = BackendLeakReport.DestroyAll(_pipelineLayouts.Table, "pipeline layout", e => e.Name, Traced("pipeline layout", _pipelineLayouts.Destroy), leaks);
+        _ = BackendLeakReport.DestroyAll(_setLayouts.Table, "bind group layout", e => e.Name, Traced("bind group layout", _setLayouts.Destroy), leaks);
+        _ = BackendLeakReport.DestroyAll(_modules.Table, "shader module", e => e.Name, Traced("shader module", _modules.Destroy), leaks);
+        _ = BackendLeakReport.DestroyAll(_samplers.Table, "sampler", e => e.Description.DebugName, Traced("sampler", _samplers.Destroy), leaks);
+        _ = BackendLeakReport.DestroyAll(_views.Table, "texture view", e => e.Description.DebugName, Traced("texture view", _views.Destroy), leaks);
+        _ = BackendLeakReport.DestroyAll(_textures.Table, "texture", e => e.Description.DebugName, Traced("texture", _textures.Destroy), leaks);
+        _ = BackendLeakReport.DestroyAll(_buffers.Table, "buffer", e => e.Name, Traced("buffer", _buffers.Destroy), leaks);
         DestroyEach(_swapchains, Traced("swapchain", id => { DestroySwapchain(id); return true; }));
         DestroyEach(_surfaces, Traced("surface", id => { DestroySurface(id); return true; }));
         if (_canary is not null)
