@@ -8,10 +8,14 @@ using BrutalEngine.Core.Logging;
 using BrutalEngine.Platform;
 using BrutalEngine.Runtime;
 using Xunit;
+using Xunit.Sdk;
 
 namespace BrutalEngine.TestUtilities.Tests;
 
-/// <summary>The headless host: which settings win, its clock, fatal-error boxes, parallel hosts, and its platform's lifetime.</summary>
+/// <summary>
+/// The headless host: which settings win, its clock, fatal-error boxes, assertion failures from a run, parallel hosts,
+/// and its platform's lifetime.
+/// </summary>
 public sealed class HeadlessHostTests
 {
     // The host reads the real environment: with CI set to a non-empty value it shows no box at all.
@@ -410,6 +414,52 @@ public sealed class HeadlessHostTests
         Assert.Equal("game", Assert.Throws<ArgumentNullException>(() => host.Run(null!, 1)).ParamName);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AssertInCallback_FailsWithItsMessage(bool inModule)
+    {
+        // A failed Assert.Fail in the game's Initialize, or a failed Assert.Equal (a XunitException subclass) in a module's
+        // EndFrame: the host ends the run as a crash, and Run throws that same exception, not the crash result.
+        using HeadlessHost host = new(new HeadlessHostOptions());
+        AssertingModule module = new();
+        AssertingGame game = new(inModule ? module : null);
+
+        XunitException thrown = Assert.ThrowsAny<XunitException>(() => host.Run(game, 3));
+
+        Exception? original = inModule ? module.Thrown : game.Thrown;
+        Assert.NotNull(original);
+        Assert.Same(original, thrown);
+        Assert.Contains(inModule ? "Expected: 1" : "the probe's own failure", thrown.Message, StringComparison.Ordinal);
+        Assert.Equal(inModule ? 1 : 0, module.EndFrames);
+
+        // Rethrown with its stack trace kept, so the failure still points at the callback's own frame.
+        Assert.Contains(inModule ? nameof(AssertingModule) : nameof(AssertingGame), thrown.StackTrace, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("plain")]
+    [InlineData("wrapped assertion")]
+    [InlineData("lookalike marker")]
+    public void OtherException_StillReturnsCrash(string kind)
+    {
+        // Only the crash exception itself is matched, by xUnit's marker interface's full name: an assertion failure wrapped
+        // in another exception, or a marker of the same simple name in another namespace, is a real crash.
+        using HeadlessHost host = new(new HeadlessHostOptions());
+        Exception crash = kind switch
+        {
+            "plain" => new InvalidOperationException("A real crash."),
+            "wrapped assertion" => new InvalidOperationException("A real crash.", new XunitException("An inner assertion.")),
+            _ => new LookalikeAssertionException(),
+        };
+        PlatformProbeGame game = new() { OnInitialize = () => throw crash };
+
+        HostRunResult result = host.Run(game, 1);
+
+        Assert.Equal(HostExitCode.Crashed, result.ExitCode);
+        Assert.Same(crash, result.CrashException);
+    }
+
     // What a game read and got back through context.Platform.
     private readonly record struct PlatformCalls(
         string BackendName,
@@ -451,6 +501,65 @@ public sealed class HeadlessHostTests
             return InitializeResult;
         }
     }
+
+    /// <summary>A game that fails an assertion at initialisation, or adds a module that fails one in its first EndFrame.</summary>
+    private sealed class AssertingGame(AssertingModule? module) : Game
+    {
+        public Exception? Thrown { get; private set; }
+
+        public override void ConfigureModules(ModuleRegistry modules)
+        {
+            if (module is not null)
+            {
+                modules.Add(module);
+            }
+        }
+
+        public override Result Initialize(EngineContext context)
+        {
+            if (module is null)
+            {
+                try
+                {
+                    Assert.Fail("the probe's own failure");
+                }
+                catch (FailException exception)
+                {
+                    Thrown = exception;
+                    throw;
+                }
+            }
+
+            return Result.Success;
+        }
+    }
+
+    /// <summary>A module whose first EndFrame fails an Assert.Equal.</summary>
+    private sealed class AssertingModule() : EngineModule(new ModuleInfo { Name = "asserting" })
+    {
+        public Exception? Thrown { get; private set; }
+
+        public int EndFrames { get; private set; }
+
+        public override void EndFrame(in FrameContext frame)
+        {
+            EndFrames++;
+            try
+            {
+                Assert.Equal(1, EndFrames + 1);
+            }
+            catch (EqualException exception)
+            {
+                Thrown = exception;
+                throw;
+            }
+        }
+    }
+
+    /// <summary>Has xUnit's marker's simple name, in another namespace: not an assertion failure.</summary>
+    private interface IAssertionException;
+
+    private sealed class LookalikeAssertionException() : Exception("Not an xUnit assertion."), IAssertionException;
 
     /// <summary>A game that asks to exit as soon as it is initialised.</summary>
     private sealed class ExitingGame : Game

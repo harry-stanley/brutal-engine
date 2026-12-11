@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using BrutalEngine.Core;
 using BrutalEngine.Platform;
 using BrutalEngine.Runtime;
@@ -33,6 +34,11 @@ namespace BrutalEngine.TestUtilities;
 /// <b>Time.</b> <see cref="Time"/> is the platform's clock. When the run has a surface, each event pump advances it by
 /// <see cref="HeadlessHostOptions.FrameTime"/>; without one the pump leaves it alone and each wait for events advances it by
 /// the wait's timeout and returns at once, so pacing costs no real time. Tests can advance it themselves too.
+/// </para>
+/// <para>
+/// <b>Assertions.</b> The host ends a run as a crash on any exception from the game or a module, an xUnit assertion
+/// failure included. <see cref="Run(IGame, int)"/> throws an assertion failure again after the run ends, so the test fails
+/// with the assertion's own message; every other crash is returned as the host's result.
 /// </para>
 /// <para>
 /// <b>Fatal errors</b> follow the host's message-box rule: a box is recorded in <see cref="FakePlatform.MessageBoxes"/>
@@ -107,6 +113,7 @@ public sealed class HeadlessHost : IDisposable
     /// <see cref="GameHost.Execute(IGame, EngineOptions)"/>.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
+    /// <exception cref="Exception">The run crashed with an xUnit assertion failure, as for <see cref="Run(IGame, int)"/>.</exception>
     public HostRunResult Run<TGame>(int frames)
         where TGame : IGame, new() => Run(new TGame(), frames);
 
@@ -116,7 +123,7 @@ public sealed class HeadlessHost : IDisposable
     /// </summary>
     /// <param name="game">The game. Not owned.</param>
     /// <param name="frames">The run's frame limit, from 1: the run ends after that many frames, or sooner if an exit is requested.</param>
-    /// <returns>The host's result, unchanged.</returns>
+    /// <returns>The host's result, unchanged, unless the run crashed with an xUnit assertion failure (see the remarks).</returns>
     /// <exception cref="ArgumentNullException"><paramref name="game"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="frames"/> is below 1, or as for <see cref="GameHost.Execute(IGame, EngineOptions)"/>.</exception>
     /// <exception cref="ArgumentException">
@@ -127,7 +134,18 @@ public sealed class HeadlessHost : IDisposable
     /// </exception>
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the one that created the host.</exception>
-    /// <remarks>An exception from the game, a module or the engine ends the run with <see cref="HostExitCode.Crashed"/> (70), as from the host itself.</remarks>
+    /// <exception cref="Exception">
+    /// The run crashed with an xUnit assertion failure: the run's own <see cref="HostRunResult.CrashException"/>, thrown
+    /// again (see the remarks).
+    /// </exception>
+    /// <remarks>
+    /// An exception from the game, a module or the engine ends the run with <see cref="HostExitCode.Crashed"/> (70), as
+    /// from the host itself. When <see cref="HostRunResult.CrashException"/> is an xUnit assertion failure (its type
+    /// implements <c>Xunit.Sdk.IAssertionException</c>, as <c>Xunit.Sdk.XunitException</c> and every built-in assertion
+    /// exception do), this method throws that same exception after the host's crash path has run, with its original stack
+    /// trace, so the test fails with the assertion's own message. Only the crash exception itself is checked, not its inner
+    /// exceptions; any other crash is returned in the result.
+    /// </remarks>
     public HostRunResult Run(IGame game, int frames)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -135,7 +153,7 @@ public sealed class HeadlessHost : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(frames, 1);
         EngineOptions engine = _options.Engine;
         RejectOverridingCommandLine(engine.CommandLine, nameof(HeadlessHostOptions.Engine));
-        return GameHost.Execute(game, engine with
+        HostRunResult result = GameHost.Execute(game, engine with
         {
             FrameLimit = frames,
             Headless = _options.Graphics is null ? HeadlessMode.NoSurface : engine.Headless,
@@ -146,7 +164,18 @@ public sealed class HeadlessHost : IDisposable
                 ShowFatalError = _hostPlatform.ShowFatalError,
             },
         });
+        if (result.CrashException is { } crash && IsAssertionFailure(crash))
+        {
+            ExceptionDispatchInfo.Throw(crash);
+        }
+
+        return result;
     }
+
+    // xUnit marks every assertion exception with Xunit.Sdk.IAssertionException and tells assertion failures from other
+    // exceptions by that marker. This library doesn't reference xUnit, so the marker is matched by its full name.
+    private static bool IsAssertionFailure(Exception exception) =>
+        exception.GetType().GetInterface("Xunit.Sdk.IAssertionException") is not null;
 
     // The engine applies the command line after these options are built (GameHost.Execute), so these three names would
     // override the run's frame limit and mode. A null list or entry is left to the engine's own option checks. The
