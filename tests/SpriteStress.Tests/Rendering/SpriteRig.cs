@@ -145,6 +145,20 @@ internal sealed class SpriteRig : IDisposable
         return new Frame(Decode(Backend.LastDevice!.Plans[^1]), fresh);
     }
 
+    /// <summary>
+    /// Loses the device as a driver would (its next frame's open fails with <see cref="ErrorKind.Unavailable"/>), then
+    /// recovers it. The rig's targets went with the old device.
+    /// </summary>
+    public void LoseAndRecover()
+    {
+        Script.FailNext(FakeBackendOperation.BeginFrame, new EngineError(ErrorKind.Unavailable, "scripted loss", -4));
+        _ = Device.BeginFrame(out CommandList commands);
+        Assert.Equal(FrameStatus.DeviceLost, Device.SubmitFrame(commands));
+        _targets.Clear();
+        Result recovered = Device.Recover();
+        Assert.True(recovered.IsSuccess, recovered.ToString());
+    }
+
     /// <summary>The commands of the last plan the fake executed, with no new blocks.</summary>
     public Frame LastFrame() => new(Decode(Backend.LastDevice!.Plans[^1]), []);
 
@@ -239,9 +253,16 @@ internal sealed class SpriteRig : IDisposable
         public void Free(void* memory) => inner.Free(memory);
     }
 
-    private sealed class ListSink(List<(LogLevel Level, string Message)> entries) : ILogSink
+    /// <summary>A log sink into a list of levels and messages; locked, because a validation layer may log on its own thread.</summary>
+    internal sealed class ListSink(List<(LogLevel Level, string Message)> entries) : ILogSink
     {
-        public void Write(scoped in LogEntry entry) => entries.Add((entry.Level, Encoding.UTF8.GetString(entry.Message)));
+        public void Write(scoped in LogEntry entry)
+        {
+            lock (entries)
+            {
+                entries.Add((entry.Level, Encoding.UTF8.GetString(entry.Message)));
+            }
+        }
 
         public void Flush()
         {

@@ -34,6 +34,12 @@ namespace SpriteStress.Rendering;
 /// group, and one alpha-blended pipeline per swapchain format.
 /// </para>
 /// <para>
+/// <b>Device loss.</b> An <see cref="IGpuResourceOwner"/> of its device, as the graphics design lists for M1's sprite
+/// renderer: <see cref="OnDeviceLost"/> drops every handle without a device call, and <see cref="OnDeviceRecreated"/>
+/// makes every object again (the texture, the sampler, the pipelines and the bind group among them) and uploads the
+/// texture again, so the next frame draws again.
+/// </para>
+/// <para>
 /// Main thread only, as the host calls it. Start-up allocates; <c>Extract</c> and <c>Record</c> allocate nothing, except
 /// the exceptions, the failed allocation's log line, and the device's first transient allocation in each frame slot, which
 /// makes the slot's upload ring: the renderer marks the frames of its first draws, as many as the frames in flight, as
@@ -43,7 +49,7 @@ namespace SpriteStress.Rendering;
 /// </remarks>
 /// <param name="capacity">The most sprites the world will hold: the staging memory's size, in instances; at least 1.</param>
 /// <exception cref="ArgumentOutOfRangeException"><paramref name="capacity"/> is less than 1.</exception>
-internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new ModuleInfo { Name = ModuleName })
+internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new ModuleInfo { Name = ModuleName }), IGpuResourceOwner
 {
     /// <summary>The module's name.</summary>
     public const string ModuleName = "SpriteStress.Sprites";
@@ -73,6 +79,7 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
     private SceneBounds _view;
     private DebugLabel _label;
     private LogCategory _log;
+    private GpuOwnerRegistration? _registration;
     private ShaderModuleHandle _vertex;
     private ShaderModuleHandle _fragment;
     private BindGroupLayoutHandle _groupLayout;
@@ -90,10 +97,10 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
 
     /// <summary>
     /// With a graphics device, takes the engine allocator (or a heap allocator), the window's content size as the view
-    /// and the world's sprites, then creates every object (<see cref="Initialize"/>).
+    /// and the world's sprites, then creates every object and registers as an owner of the device (<see cref="Initialize"/>).
     /// </summary>
     /// <param name="context">The run's services.</param>
-    /// <returns>Success; or the first creation's failure, with nothing left allocated or created.</returns>
+    /// <returns>Success; or the first creation's failure, with nothing left allocated, created or registered.</returns>
     public override Result Start(EngineContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -103,7 +110,7 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
             : Initialize(device, context.World, context.Options.Allocator ?? new HeapAllocator(), SceneBounds.FromContentSize(context.Options.Window.ContentSize), context.Logger.CreateCategory(ModuleName));
     }
 
-    /// <summary>Destroys every object, and frees the staging memory and the query.</summary>
+    /// <summary>Unregisters from the device, destroys every object, and frees the staging memory and the query.</summary>
     /// <param name="context">The run's services; not read.</param>
     public override void Stop(EngineContext context) => Release();
 
@@ -179,10 +186,26 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
         pass.End();
     }
 
+    /// <summary>Drops every handle without a device call: the device's recovery discards the objects.</summary>
+    /// <param name="device">The renderer's device, which is lost.</param>
+    /// <remarks>
+    /// The recovered device makes new upload rings, so the renderer's next draws mark their frames as not steady again.
+    /// </remarks>
+    public void OnDeviceLost(GraphicsDevice device)
+    {
+        DropHandles();
+        _framesDrawn = 0;
+    }
+
+    /// <summary>Makes every object again on the recreated device and queues the texture's upload for the next frame.</summary>
+    /// <param name="device">The renderer's device, recovered.</param>
+    /// <returns>Success, or the first creation's or the upload's failure after destroying every object already made.</returns>
+    public Result OnDeviceRecreated(GraphicsDevice device) => CreateObjects();
+
     /// <summary>
     /// <see cref="Start"/>'s work, for a device, world and allocator of the caller's: allocates the staging memory, builds
-    /// the world query, interns the pass label, and creates every object on <paramref name="device"/>, queuing the
-    /// texture's upload.
+    /// the world query, interns the pass label, creates every object on <paramref name="device"/> (queuing the texture's
+    /// upload), and registers as an owner of the device.
     /// </summary>
     /// <returns>Success; or the first creation's or the upload's failure, after releasing everything (<see cref="Release"/>).</returns>
     internal Result Initialize(GraphicsDevice device, EcsWorld world, INativeAllocator allocator, SceneBounds view, LogCategory log)
@@ -198,12 +221,15 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
             return created;
         }
 
+        _registration = device.RegisterOwner(this);
         return Result.Success;
     }
 
-    /// <summary>Destroys every object, and frees the staging memory and the query. A second call does nothing.</summary>
+    /// <summary>Unregisters, destroys every object, and frees the staging memory and the query. A second call does nothing.</summary>
     internal void Release()
     {
+        _registration?.Dispose();
+        _registration = null;
         DestroyObjects();
         _query?.Dispose();
         _query = null;
