@@ -164,8 +164,8 @@ public sealed class OverlayModuleTests
             },
             OnEnd = frame =>
             {
-                // The GPU finishes each frame as it is submitted; frame 1 pumps a key, frame 3 runs past MaxFrameDelta.
-                rig.Device.CompleteFrame((int)((frame.Engine.Graphics!.FrameNumber - 1) % framesInFlight));
+                // The GPU finishes only the oldest frame in flight; frame 1 pumps a key, frame 3 runs past MaxFrameDelta.
+                rig.Device.CompleteFrame((int)(frame.Engine.Graphics!.FrameNumber % framesInFlight));
                 if (frame.FrameNumber == 1)
                 {
                     rig.Platform!.Enqueue(PlatformEvent.CreateKey(new PlatformEventHeader(PlatformEventKind.KeyDown, frame.Engine.Window!.Id, 1), new KeyEventData(Scancode.A, new Keycode('a'), KeyModifiers.None, false)));
@@ -197,12 +197,14 @@ public sealed class OverlayModuleTests
         Assert.Equal([0, 0, 0, 0, 1, 1], overlay.Layouts.Select(l => l.SpiralCount));
         Assert.Equal(seen.Select(s => s.Spiral), overlay.Layouts.Select(l => l.SpiralCount));
 
-        // Frame N lays out frame N - 1's passes (frame 0 is never read, its number meaning none), whatever the frames in flight.
+        // Frame N lays out frame N - framesInFlight's passes, the only finished one still in its slot (frame 0 is never
+        // read, its number meaning none).
         Assert.All(overlay.Layouts, l => Assert.True(l.GpuAvailable));
-        Assert.Equal([0, 0, 1, 2, 3, 4], overlay.Layouts.Select(l => l.GpuFrame));
-        for (int frame = 2; frame < 6; frame++)
+        Assert.Equal(Enumerable.Range(0, 6).Select(f => Math.Max(0L, f - framesInFlight)), overlay.Layouts.Select(l => l.GpuFrame));
+        Assert.All(overlay.Layouts.Take(framesInFlight + 1), l => Assert.Empty(l.Passes));
+        for (int frame = framesInFlight + 1; frame < 6; frame++)
         {
-            double ms = OverlayRig.PassMilliseconds(frame - 1);
+            double ms = OverlayRig.PassMilliseconds(frame - framesInFlight);
             Assert.Equal([new PassTiming(0, labels[0], ms), new PassTiming(2, labels[1], ms)], overlay.Layouts[frame].Passes);
         }
     }
