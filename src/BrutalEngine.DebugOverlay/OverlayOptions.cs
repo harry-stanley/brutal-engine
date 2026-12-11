@@ -4,7 +4,10 @@ using BrutalEngine.Platform;
 
 namespace BrutalEngine.DebugOverlay;
 
-/// <summary>The settings <see cref="Overlay.Create(OverlayOptions)"/> reads: the device, platform, window and logger the overlay uses.</summary>
+/// <summary>
+/// The settings <see cref="Overlay.Create(OverlayOptions)"/> reads: the device, platform, window and logger the overlay
+/// uses, and how it starts.
+/// </summary>
 /// <remarks>
 /// An immutable record, safe to share between threads. The overlay owns none of the objects it names: each must outlive
 /// the overlay, so the host disposes the overlay before the device and the window. <see cref="Device"/>,
@@ -48,4 +51,18 @@ public sealed record OverlayOptions
     /// <see langword="false"/> by default: hidden until the toggle key or <see cref="Overlay.SetVisible(bool)"/> shows it.
     /// </value>
     public bool StartVisible { get; init; }
+
+    /// <summary>The number of frame deltas the frame-timings window keeps for its graph and statistics.</summary>
+    /// <value>
+    /// 240 by default; 16 to 4096. <see cref="Overlay.Create(OverlayOptions)"/> throws
+    /// <see cref="System.ArgumentOutOfRangeException"/> for any other value, before it creates anything, and allocates the
+    /// history at this size.
+    /// </value>
+    public int FrameHistory { get; init; } = 240;
+
+    /// <summary>The smallest <see cref="FrameHistory"/> allowed.</summary>
+    internal const int MinFrameHistory = 16;
+
+    /// <summary>The largest <see cref="FrameHistory"/> allowed.</summary>
+    internal const int MaxFrameHistory = 4096;
 }

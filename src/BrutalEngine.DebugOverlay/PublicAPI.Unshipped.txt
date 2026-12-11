@@ -4,6 +4,7 @@ BrutalEngine.DebugOverlay.Overlay.BeginFrame(in BrutalEngine.DebugOverlay.Overla
 BrutalEngine.DebugOverlay.Overlay.Capture.get -> BrutalEngine.DebugOverlay.OverlayCapture
 BrutalEngine.DebugOverlay.Overlay.Dispose() -> void
 BrutalEngine.DebugOverlay.Overlay.IsVisible.get -> bool
+BrutalEngine.DebugOverlay.Overlay.Layout(in BrutalEngine.DebugOverlay.OverlayStats stats) -> void
 BrutalEngine.DebugOverlay.Overlay.Record(BrutalEngine.Graphics.CommandList commands, in BrutalEngine.DebugOverlay.OverlayTarget target) -> BrutalEngine.Core.Result<BrutalEngine.DebugOverlay.OverlayRecordStats>
 BrutalEngine.DebugOverlay.Overlay.SetVisible(bool visible) -> void
 BrutalEngine.DebugOverlay.Overlay.ToggleKey.get -> BrutalEngine.Platform.Scancode?
@@ -29,6 +30,8 @@ BrutalEngine.DebugOverlay.OverlayOptions.<Clone>$() -> BrutalEngine.DebugOverlay
 BrutalEngine.DebugOverlay.OverlayOptions.Device.get -> BrutalEngine.Graphics.GraphicsDevice!
 BrutalEngine.DebugOverlay.OverlayOptions.Device.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.Equals(BrutalEngine.DebugOverlay.OverlayOptions? other) -> bool
+BrutalEngine.DebugOverlay.OverlayOptions.FrameHistory.get -> int
+BrutalEngine.DebugOverlay.OverlayOptions.FrameHistory.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.Logger.get -> BrutalEngine.Core.Logging.Logger!
 BrutalEngine.DebugOverlay.OverlayOptions.Logger.init -> void
 BrutalEngine.DebugOverlay.OverlayOptions.OverlayOptions() -> void
@@ -71,6 +74,14 @@ BrutalEngine.DebugOverlay.OverlayScheduleTimings.Runs.get -> int
 BrutalEngine.DebugOverlay.OverlayScheduleTimings.Runs.init -> void
 BrutalEngine.DebugOverlay.OverlayScheduleTimings.Systems.get -> System.ReadOnlyMemory<BrutalEngine.World.SystemTiming>
 BrutalEngine.DebugOverlay.OverlayScheduleTimings.Systems.init -> void
+BrutalEngine.DebugOverlay.OverlayStats
+BrutalEngine.DebugOverlay.OverlayStats.FixedSteps.get -> int
+BrutalEngine.DebugOverlay.OverlayStats.FixedSteps.init -> void
+BrutalEngine.DebugOverlay.OverlayStats.OverlayStats() -> void
+BrutalEngine.DebugOverlay.OverlayStats.Schedules.get -> System.ReadOnlySpan<BrutalEngine.DebugOverlay.OverlayScheduleTimings>
+BrutalEngine.DebugOverlay.OverlayStats.Schedules.init -> void
+BrutalEngine.DebugOverlay.OverlayStats.SpiralCount.get -> long
+BrutalEngine.DebugOverlay.OverlayStats.SpiralCount.init -> void
 BrutalEngine.DebugOverlay.OverlayTarget
 BrutalEngine.DebugOverlay.OverlayTarget.Deconstruct(out BrutalEngine.Graphics.TextureViewHandle View, out int Width, out int Height, out BrutalEngine.Graphics.TextureFormat Format) -> void
 BrutalEngine.DebugOverlay.OverlayTarget.Equals(BrutalEngine.DebugOverlay.OverlayTarget other) -> bool
