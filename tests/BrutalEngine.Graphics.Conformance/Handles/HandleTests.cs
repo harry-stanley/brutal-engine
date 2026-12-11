@@ -213,6 +213,48 @@ public sealed class HandleTests
         }
     });
 
+    // A frame group made from a group layout destroyed during its frame binds in that frame with no validation message
+    // (section 1: frame groups aren't counted, their frame's deletion queue holds the layout). Binding needs a pipeline
+    // whose layout names the group layout, and that keeps it alive too, so the pipeline and its layout are destroyed after
+    // the dispatch in the same frame: only that frame's queue then holds the group layout, until the frame completed.
+    [Fact]
+    public void FrameGroup_LayoutDestroyedInItsFrame_BindsValidationClean() => ConformanceFixture.Run(static fixture =>
+    {
+        (GraphicsDevice device, CountingBackendDevice backend) = CountingBackend.Open(fixture);
+        using (device)
+        {
+            using var kit = new HandleKit(device);
+            var groupLayout = (BindGroupLayoutHandle)kit.Create(BackendObjectKind.BindGroupLayout, "frame group layout");
+            PipelineLayoutHandle layout = device.CreatePipelineLayout(new PipelineLayoutDescription { BindGroupLayouts = new[] { groupLayout }, DebugName = "frame group pipeline layout" }).Value;
+            ComputePipelineHandle pipeline = device.CreateComputePipeline(new ComputePipelineDescription { Layout = layout, Compute = new(kit.Module, "cs"), DebugName = "frame group pipeline" }).Value;
+            BindGroupEntry[] entries = [BindGroupEntry.FromBuffer(0, new BufferBinding(kit.Buffer)), BindGroupEntry.FromTexture(1, device.GetDefaultView(kit.Texture)), BindGroupEntry.FromSampler(2, kit.Sampler)];
+            (BackendObjectKind Kind, ulong Id)[] ids =
+            [
+                (BackendObjectKind.BindGroupLayout, backend.Objects.GetId(groupLayout)),
+                (BackendObjectKind.PipelineLayout, backend.Objects.GetId(layout)),
+                (BackendObjectKind.ComputePipeline, backend.Objects.GetId(pipeline)),
+            ];
+            Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
+            Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
+
+            Assert.Equal(FrameStatus.Ready, device.BeginFrame(out commands));
+            BindGroupHandle group = device.CreateBindGroup(new BindGroupDescription { Layout = groupLayout, Entries = entries, Lifetime = BindGroupLifetime.Frame }).Value;
+            kit.Destroy(groupLayout);
+            ComputePassEncoder pass = commands.BeginComputePass();
+            pass.SetPipeline(pipeline);
+            pass.SetBindGroup(0, group);
+            pass.Dispatch(1);
+            pass.End();
+            device.Destroy(pipeline);
+            device.Destroy(layout);
+            Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
+
+            Assert.All(ids, id => Assert.True(backend.IsLive(id.Kind, id.Id), $"{id.Kind} {id.Id} was destroyed before its frame completed."));
+            Assert.True(device.WaitIdle().IsSuccess);
+            Assert.All(ids, id => Assert.False(backend.IsLive(id.Kind, id.Id), $"{id.Kind} {id.Id} is still alive after its frame completed."));
+        }
+    });
+
     // Destroys one object of every kind, used in frame 0 where it can be, in frame 0 or right after it; each must stay
     // alive on the backend until frame FramesInFlight begins, which waits for frame 0 (docs/design/graphics.md section 1).
     private static void DestroyEveryKind(ConformanceFixture fixture, int framesInFlight, bool inFrame)
