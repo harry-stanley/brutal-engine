@@ -90,7 +90,7 @@ internal sealed class OverlayRig : IDisposable
         Backend.Script.TimestampTicks = static (frame, index) => (ulong)((frame * 1_000_000) + (index * (frame + 1) * 1000));
     }
 
-    public static double PassMilliseconds(long frame) => (frame + 1) * 1000 * 2.5 / 1e6;
+    public static double PassMilliseconds(long frame) => (frame + 1) * 2.5 * 1000 / 1e6;
 
     public void Dispose() => Platform?.Dispose();
 
