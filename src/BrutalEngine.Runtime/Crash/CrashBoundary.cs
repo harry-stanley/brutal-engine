@@ -97,7 +97,7 @@ internal sealed class CrashBoundary
         }
 
         Guard("Logging the crash report's path", () => log.Information($"Crash report written to '{path}'."));
-        if (CrashReportStore.Trim(directory, fileName, _options.CrashReports.MaxReports).TryGetError(out EngineError trimError))
+        if (CrashReportStore.Trim(directory, Path.GetFileName(path), _options.CrashReports.MaxReports).TryGetError(out EngineError trimError))
         {
             Fail($"Old crash reports couldn't be removed: {trimError.Message}", log);
         }
