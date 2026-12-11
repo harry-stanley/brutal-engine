@@ -839,7 +839,7 @@ Test categories (the suite covers each of them; a later graphics issue adds its 
 | Swapchain | headless (Linux lavapipe) and windowed (Windows lavapipe); macOS (MoltenVK) is best-effort and unverified, not run in CI ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)); resize, minimise, out-of-date, suboptimal, surface lost (the last three forced at an acquire and at a present by a test-local decorator of the backend device, which replaces the backend's status and otherwise forwards every call, so the real front end and backend handle it: this is docs/05's "mock surface layer"; the fault seam forces only device loss. A minimise is a window decorator reporting `WindowState.Minimized`, since `IWindow` has no minimise call) |
 | Timestamps | results arrive without waiting, or the unsupported path |
 | Device lost | loss forced at fence wait, submit, acquire, present and resource creation; event raised once; `Recover` recreates swapchains and calls owners; every old handle stale |
-| Misuse | every exception documented in this note, each mapped by a checklist to the row that asserts it |
+| Misuse | every exception documented in this note (its numbered sections and the backend interface), each mapped by a checklist to the row that asserts it |
 | Allocation | 1,000 steady-state frames of a representative scene allocate 0 managed bytes |
 
 ## The backend interface
