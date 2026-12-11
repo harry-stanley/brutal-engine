@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using Brutal.ImGuiApi;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
@@ -18,9 +19,10 @@ namespace BrutalEngine.DebugOverlay;
 /// <remarks>
 /// <para>
 /// <b>Ownership.</b> The overlay owns its ImGui context and its GPU objects (shader modules, layouts, a sampler, a
-/// pipeline per target format), and releases them in <see cref="Dispose"/>. It owns none of the objects in its
-/// <see cref="OverlayOptions"/>, which must outlive it. As the device's GPU resource owner, it drops its GPU objects
-/// without device calls on a loss and creates them again in <see cref="GraphicsDevice.Recover"/>, failing it if it can't.
+/// pipeline per target format, and the textures ImGui asks for, each with a bind group), and releases them in
+/// <see cref="Dispose"/>. It owns none of the objects in its <see cref="OverlayOptions"/>, which must outlive it. As the
+/// device's GPU resource owner, it drops its GPU objects without device calls on a loss and creates them again in
+/// <see cref="GraphicsDevice.Recover"/>, failing it if it can't.
 /// </para>
 /// <para>
 /// <b>Threading.</b> The thread that calls <see cref="Create(OverlayOptions)"/> is the owner thread; it must be the device's owner thread
@@ -166,7 +168,7 @@ public sealed partial class Overlay : IDisposable
         Result<OverlayGpuObjects> gpu;
         try
         {
-            gpu = OverlayGpuObjects.Create(device);
+            gpu = OverlayGpuObjects.Create(device, log);
         }
         catch
         {
@@ -200,8 +202,8 @@ public sealed partial class Overlay : IDisposable
     /// propagates, after the context is destroyed. Should destroying the context throw, the buffer and the handle are
     /// still freed and the text input still released before the exception propagates; the cursor is restored even when
     /// destroying the context, freeing the clipboard or stopping the text input throws. Last, whatever threw before,
-    /// unregisters the overlay as the device's GPU resource owner and destroys its pipelines, sampler, layouts and shader
-    /// modules; the device must outlive the overlay too, or its <see cref="ObjectDisposedException"/> propagates. The
+    /// unregisters the overlay as the device's GPU resource owner and destroys its textures and their bind groups, its
+    /// pipelines, sampler, layouts and shader modules; the device must outlive the overlay too, or its <see cref="ObjectDisposedException"/> propagates. The
     /// overlay counts as disposed either way, so a second call does nothing.
     /// </remarks>
     public void Dispose()
@@ -252,6 +254,42 @@ public sealed partial class Overlay : IDisposable
         {
             ReleaseClipboard();
         }
+    }
+
+    /// <summary>
+    /// The frame-finish step <c>Layout</c> will run after building its panels (#407): ends the ImGui frame the last
+    /// <see cref="BeginFrame(in OverlayInput)"/> started with <c>ImGui.Render</c>, so its draw data and texture requests are
+    /// ready, and marks the frame laid out, so the next <see cref="BeginFrame(in OverlayInput)"/> doesn't discard it.
+    /// </summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
+    /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
+    /// <remarks>
+    /// Under the process-wide lock. When no ImGui frame is open (before the first <see cref="BeginFrame(in OverlayInput)"/>,
+    /// after a hidden or minimised one, or a second call), it makes no ImGui call.
+    /// </remarks>
+    internal void FinishFrame()
+    {
+        using ImGuiScope scope = EnterScope();
+        if (_frameOpen)
+        {
+            ImGui.Render();
+            _frameOpen = false;
+        }
+    }
+
+    /// <summary>
+    /// The texture step <c>Record</c> will run first (#406): honours the texture requests in the draw data ImGui last
+    /// rendered (docs/design/debug-overlay.md section 4, "Textures").
+    /// </summary>
+    /// <returns>As for <see cref="TextureTable.Update"/>: success, or the first failure, logged once per kind.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread, also after disposal.</exception>
+    /// <exception cref="ObjectDisposedException">The overlay has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">A request names a texture id the overlay didn't issue: an overlay bug.</exception>
+    /// <remarks>Under the process-wide lock. Before the first <see cref="FinishFrame"/> there is no draw data: nothing to do.</remarks>
+    internal Result UpdateTextures()
+    {
+        using ImGuiScope scope = EnterScope();
+        return _gpu!.Textures.Update(ImGui.GetDrawData());
     }
 
     /// <summary>Starts one serialised use of the overlay's context; dispose the result to end it.</summary>
