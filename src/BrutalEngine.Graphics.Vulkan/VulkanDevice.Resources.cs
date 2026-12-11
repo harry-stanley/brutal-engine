@@ -36,7 +36,10 @@ internal sealed partial class VulkanDevice
     public Result<ulong> CreateTexture(in TextureDescription description) =>
         _gate.IsLost ? _gate.LostError : _textures.Create(description);
 
-    /// <summary>Creates a view of a texture, whose handle resolves through the front end's table to a live texture.</summary>
+    /// <summary>
+    /// Creates a view of a texture, whose handle resolves through the front end's table to a live texture; the view keeps
+    /// that texture's id, so a render pass can use it after the front end has freed the handle.
+    /// </summary>
     /// <param name="description">The view's description, already validated.</param>
     /// <returns>
     /// The view's id, the factory's failure, or the gate's loss without a driver call; a texture id that isn't live is the
@@ -51,8 +54,9 @@ internal sealed partial class VulkanDevice
             return _gate.LostError;
         }
 
-        return _textures.Table.TryGet(_objects.GetId(description.Texture), out TextureFactory.Entry texture)
-            ? _views.Create(description, texture)
+        ulong textureId = _objects.GetId(description.Texture);
+        return _textures.Table.TryGet(textureId, out TextureFactory.Entry texture)
+            ? _views.Create(description, texture, textureId)
             : new EngineError(ErrorKind.Native, StaleTexture);
     }
 

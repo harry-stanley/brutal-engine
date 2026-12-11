@@ -70,13 +70,17 @@ internal sealed class ViewFactory
     /// <summary>Creates a view of a texture and keeps it in <see cref="Table"/>.</summary>
     /// <param name="description">The description, already validated by the front end against <paramref name="texture"/>.</param>
     /// <param name="texture">The viewed texture's entry, from the texture factory's table.</param>
+    /// <param name="textureId">
+    /// The viewed texture's id in the texture factory's table, kept in the entry (<see cref="Entry.Texture"/>) for the
+    /// recorder. 0 only for a view no render pass records, which some factory tests create.
+    /// </param>
     /// <returns>The view's id, or the error, as the remarks give it.</returns>
     /// <exception cref="ArgumentOutOfRangeException">
     /// The dimension isn't a <see cref="TextureViewDimension"/> member, or the texture's format isn't one of the 16
     /// formats; checked before any native call.
     /// </exception>
     /// <exception cref="InvalidOperationException">The table can't issue another id; the new view is destroyed again.</exception>
-    public unsafe Result<ulong> Create(in TextureViewDescription description, in TextureFactory.Entry texture)
+    public unsafe Result<ulong> Create(in TextureViewDescription description, in TextureFactory.Entry texture, ulong textureId = 0)
     {
         VkImageViewCreateInfo info = Describe(description, texture);
         VkImageView view = default;
@@ -93,7 +97,7 @@ internal sealed class ViewFactory
         ulong id;
         try
         {
-            id = Table.Add(new Entry(view, description));
+            id = Table.Add(new Entry(view, description, textureId));
         }
         catch
         {
@@ -167,14 +171,17 @@ internal sealed class ViewFactory
         DebugNames.Set(_native, _naming, VkObjectType.ImageView, (ulong)view.VkHandle, new ReadOnlySpan<byte>(utf8, written));
     }
 
-    /// <summary>A live view: its handle and the description it was created from, debug name included.</summary>
+    /// <summary>A live view: its handle, the description it was created from, debug name included, and its texture's id.</summary>
     /// <param name="View">The image view.</param>
     /// <param name="Description">Its description: texture, dimension, mip and layer range and debug name.</param>
-    /// <param name="SwapchainTexture">
-    /// For a swapchain image's view, the backend id of that image's texture entry: its description names no texture,
-    /// because the front end gives swapchain images their handles after the backend registered them. 0 for every other view.
+    /// <param name="Texture">
+    /// The backend id of the viewed texture's entry, resolved once when the view is created. The recorder reads it rather
+    /// than the description's texture handle, which the front end may free while the view lives (the transient pool gives
+    /// its textures new handles every frame), and a swapchain image's view has no texture handle at all (the front end
+    /// gives swapchain images their handles after the backend registered them). 0 only in entries made without one, which
+    /// no render pass records.
     /// </param>
-    internal readonly record struct Entry(VkImageView View, TextureViewDescription Description, ulong SwapchainTexture = 0);
+    internal readonly record struct Entry(VkImageView View, TextureViewDescription Description, ulong Texture = 0);
 
     /// <summary>Makes the native calls, so tests can observe them or script their results.</summary>
     internal unsafe interface INative : DebugNames.INamer

@@ -224,20 +224,22 @@ public sealed class PassRecorderTests
         Assert.Empty(native.Calls);
     }
 
-    // A view whose texture handle has no entry in the front end's handle table is a front-end bug: the table's
-    // StaleHandleException, before any call.
+    // An attachment's texture comes from the id its view kept, not the view's texture handle: a view whose handle is no
+    // longer in the front end's handle table (the transient pool frees it every frame), after one whose handle is,
+    // records at its own texture's size, the smaller one here.
     [Fact]
-    public void Begin_ViewTextureHandleNotInHandleTable_Throws()
+    public void Begin_ViewTextureHandleNotInHandleTable_RecordsFromTheViewsTextureId()
     {
         FakeObjects objects = new();
         using PlanBuilder plan = new();
-        plan.BeginPass([Color(objects.AddView(8, 8).Id), Color(objects.AddView(8, 8, recordHandle: false).Id)]);
+        plan.BeginPass([Color(objects.AddView(8, 8).Id), Color(objects.AddView(4, 6, recordHandle: false).Id)]);
         RecordingCommands native = new();
-        FrameRecorder recorder = new(native);
 
-        Assert.Throws<StaleHandleException>(() => recorder.Record(_commands, plan.Plan, objects.Context));
+        Result result = new FrameRecorder(native).Record(_commands, plan.Plan, objects.Context);
 
-        Assert.Empty(native.Calls);
+        Assert.True(result.IsSuccess, result.ToString());
+        RecordingCommands.Begin begin = Assert.IsType<RecordingCommands.Begin>(native.Calls[0]);
+        Assert.Equal((4, 6), (begin.Info.RenderArea.Extent.Width, begin.Info.RenderArea.Extent.Height));
     }
 
     internal static AttachmentCommand Color(ulong view) => new() { View = view, Load = LoadOp.Clear, Store = StoreOp.Store };

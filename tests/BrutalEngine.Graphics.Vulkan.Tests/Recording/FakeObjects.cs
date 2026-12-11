@@ -47,8 +47,9 @@ internal sealed class FakeObjects
     public ulong AddBindGroup(nint pool, nint set) => BindGroups.Add(new PersistentPools.PooledSet(new VkDescriptorPool(pool), new VkDescriptorSet(set)));
 
     /// <summary>
-    /// Adds a texture of the given size and a view of it at a base mip level, and records the texture's handle in the
-    /// handle table unless told not to; returns the view's id and handle and the texture's id.
+    /// Adds a texture of the given size and a view of it at a base mip level that keeps the texture's id, as the device's
+    /// views do, and records the texture's handle in the handle table unless told not to; returns the view's id and handle
+    /// and the texture's id.
     /// </summary>
     public (ulong Id, VkImageView Handle, ulong Texture) AddView(int width, int height, int baseMipLevel = 0, TextureFormat format = TextureFormat.Rgba8Unorm, bool recordHandle = true)
     {
@@ -60,7 +61,7 @@ internal sealed class FakeObjects
         }
 
         VkImageView view = new(_nextView++);
-        ulong id = Views.Add(new ViewFactory.Entry(view, new TextureViewDescription { Texture = GraphicsInternals.NewTextureHandle(handle), BaseMipLevel = baseMipLevel }));
+        ulong id = Views.Add(new ViewFactory.Entry(view, new TextureViewDescription { Texture = GraphicsInternals.NewTextureHandle(handle), BaseMipLevel = baseMipLevel }, texture));
         return (id, view, texture);
     }
 }
