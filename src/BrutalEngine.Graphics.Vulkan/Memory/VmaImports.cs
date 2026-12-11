@@ -14,10 +14,12 @@ namespace BrutalEngine.Graphics.Vulkan.Memory;
 /// BRUTAL declares each VMA function as a <c>[LibraryImport("vma")]</c> that compiles to a plain <c>DllImport</c>
 /// (<c>Brutal.Vulkan.Vma/Generated/Vma.gen.cs</c>). On the JIT the runtime binds such an import on its first call, and
 /// that binding allocates: the runtime's library resolution (<c>NativeLibrary.LoadLibraryCallbackStub</c>) makes a
-/// managed copy of the library name, 32 bytes per import. <c>Marshal.Prelink</c> doesn't run that step, so the binding
-/// calls each import once, in a form VMA documents as doing nothing: <c>vmaDestroyBuffer</c> and <c>vmaDestroyImage</c>
-/// with a null buffer or image and a null allocation (<c>vk_mem_alloc.h</c> 3.3.0: "It is safe to pass null as buffer
-/// and/or allocation", and the same for images). NativeAOT binds imports at build time; there the calls only return.
+/// managed copy of the library name, 32 bytes per import. <c>Marshal.PrelinkAll</c> doesn't run that step, so the
+/// binding calls each import once, in a form VMA documents as doing nothing: <c>vmaDestroyBuffer</c> and
+/// <c>vmaDestroyImage</c> with a null buffer or image and a null allocation (<c>vk_mem_alloc.h</c> 3.3.0: "It is safe to
+/// pass null as buffer and/or allocation", and the same for images). NativeAOT also binds these imports lazily, on their
+/// first call (nothing configures <c>DirectPInvoke</c>), so the calls bind them at creation there too; the managed cost
+/// was measured on the JIT only.
 /// </para>
 /// <para>
 /// Those two are every VMA function the backend reaches from an allocation-free member: each <c>Destroy</c> of a buffer
