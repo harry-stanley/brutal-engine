@@ -438,16 +438,21 @@ jobs:
           echo "exit code: $code"
           test "$code" -eq 2
 
-      # HelloWindow (samples/HelloWindow) reuses this job's Vulkan setup and NativeAOT toolchain. Linux presents
-      # headless (SDL's offscreen driver, through VK_EXT_headless_surface). No Windows driver offers that extension,
-      # lavapipe included, so Windows runs windowed in the runner's desktop session and resizes the window as well.
-      # --frames counts the BRUTAL splash too: headless shows it for the first 120 frames; windowed for at least 2.0 s,
-      # and lavapipe presents about 700-850 frames a second there, so 3000 frames leave over a second of scene (the
-      # first resize lands in the splash, the second in the scene). The run steps fail if no scene frame was presented.
+      # HelloWindow (samples/HelloWindow), a game on the Runtime host, reuses this job's Vulkan setup and NativeAOT
+      # toolchain. Linux presents headless (SDL's offscreen driver, through VK_EXT_headless_surface). No Windows driver
+      # offers that extension, lavapipe included, so Windows runs windowed in the runner's desktop session and resizes the
+      # window as well. --frames counts the host's BRUTAL splash too: headless shows it for the first 120 frames; windowed
+      # for at least 2.0 s, which on windows-2025's lavapipe has taken from about 1,150 to about 2,400 frames (about 580
+      # to 1,200 a second, varying between runs). --exercise-resize counts from the scene's first frame and resizes at a
+      # third and two thirds of the frames left, so both resizes land in the scene; 5000 frames leave at least about
+      # 2,600 frames of scene there, with steady frames after each resize. A run that ends before both resizes exits 4.
+      # --require-cpu (SMOKE_ARGS) is the sample's name for the engine's --gpu type:cpu. Each run step fails unless the
+      # host's exit lines show the splash, a scene frame after it and 0 managed bytes over its steady-state frames;
+      # validation messages fail it with exit 2.
       - name: Choose HelloWindow's arguments
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            args="--frames 3000 --exercise-resize --validation"
+            args="--frames 5000 --exercise-resize --validation"
           else
             args="--headless --frames 240 --validation"
           fi
@@ -461,26 +466,25 @@ jobs:
           set -euo pipefail
           log=$RUNNER_TEMP/hello-window-jit.log
           dotnet run --project samples/HelloWindow -c Release --no-build -- $HELLO_WINDOW_ARGS $SMOKE_ARGS | tee "$log"
-          # The splash ran, and so did the scene after it.
-          grep -E ' INFO \[HelloWindow\] splash: [1-9][0-9]* frames over [0-9]+\.[0-9]{2} s, scene: [1-9][0-9]* frames$' "$log"
-      - name: Negative tests (HelloWindow JIT, injected validation error must exit 2, bad option must exit 64)
+          # The splash ran, then the scene; the steady-state frames allocated nothing.
+          grep -E ' INFO \[Runtime\] splash: [1-9][0-9]* frames over [0-9]+\.[0-9]{2} s, scene: [1-9][0-9]* frames$' "$log"
+          grep -E ' INFO \[Runtime\] 0 managed bytes allocated over [1-9][0-9]* steady-state frames\.$' "$log"
+      # The injected-validation proof (exit 2) is the smoke harness's vulkan-offscreen --inject-validation-error above:
+      # the render interface keeps its validation canary internal, so a game can't inject one.
+      - name: Negative test (HelloWindow JIT, bad option must exit 64)
         run: |
           set +e
-          dotnet run --project samples/HelloWindow -c Release --no-build -- $HELLO_WINDOW_ARGS $SMOKE_ARGS \
-            --inject-validation-error
-          injected=$?
           dotnet run --project samples/HelloWindow -c Release --no-build -- --bogus
           usage=$?
           set -e
-          echo "exit codes: injected validation error $injected, bad option $usage"
-          test "$injected" -eq 2
+          echo "exit code: bad option $usage"
           test "$usage" -eq 64
       - name: Publish HelloWindow (NativeAOT, ${{ matrix.rid }})
         run: >-
           dotnet publish samples/HelloWindow -c Release -r ${{ matrix.rid }} -o artifacts/hello-window/${{ matrix.rid }}
           ${AOT_CC:+"-p:CppCompilerAndLinker=$AOT_CC"}
       # BRUTAL LICENSE 1.0, 2.1, 2.3 and 4.0: its licence, a credit with its copyright line, NOTICE.txt and each
-      # package's third-party licences ship with the product.
+      # package's third-party licences ship with the product (samples/Directory.Build.targets).
       - name: Check HelloWindow ships BRUTAL's LICENSE.txt, CREDITS.txt, NOTICE.txt and LICENSES/
         env:
           OUT: artifacts/hello-window/${{ matrix.rid }}
@@ -492,7 +496,7 @@ jobs:
           find "$OUT/LICENSES" -type f -size +0 | sort | tee "$RUNNER_TEMP/hello-window-licences.txt"
           test -s "$RUNNER_TEMP/hello-window-licences.txt"
       # Samples generate XML docs only so IDE0005 runs in the build (samples/Directory.Build.props). They aren't
-      # shipped: neither HelloWindow.xml nor a referenced project's (BrutalEngine.Core.xml) is in the publish output.
+      # shipped: neither HelloWindow.xml nor a referenced project's (BrutalEngine.Runtime.xml) is in the publish output.
       - name: Check HelloWindow ships no XML doc files
         env:
           OUT: artifacts/hello-window/${{ matrix.rid }}
@@ -513,18 +517,9 @@ jobs:
           set -euo pipefail
           log=$RUNNER_TEMP/hello-window-aot.log
           "$OUT/HelloWindow" $HELLO_WINDOW_ARGS $SMOKE_ARGS | tee "$log"
-          # The splash ran, and so did the scene after it.
-          grep -E ' INFO \[HelloWindow\] splash: [1-9][0-9]* frames over [0-9]+\.[0-9]{2} s, scene: [1-9][0-9]* frames$' "$log"
-      - name: Negative test (HelloWindow NativeAOT, injected validation error must exit 2)
-        env:
-          OUT: artifacts/hello-window/${{ matrix.rid }}
-        run: |
-          set +e
-          "$OUT/HelloWindow" $HELLO_WINDOW_ARGS $SMOKE_ARGS --inject-validation-error
-          code=$?
-          set -e
-          echo "exit code: $code"
-          test "$code" -eq 2
+          # The splash ran, then the scene; the steady-state frames allocated nothing.
+          grep -E ' INFO \[Runtime\] splash: [1-9][0-9]* frames over [0-9]+\.[0-9]{2} s, scene: [1-9][0-9]* frames$' "$log"
+          grep -E ' INFO \[Runtime\] 0 managed bytes allocated over [1-9][0-9]* steady-state frames\.$' "$log"
       - name: Upload HelloWindow (NativeAOT, ${{ matrix.rid }})
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

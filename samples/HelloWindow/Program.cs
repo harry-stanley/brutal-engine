@@ -1,22 +1,26 @@
 using System;
-using System.Runtime.InteropServices;
-using BrutalEngine.Core.Logging.Sinks;
+using BrutalEngine.Runtime;
 
 namespace HelloWindow;
 
-/// <summary>Entry point. Exit codes are listed in <see cref="ExitCode"/>.</summary>
+/// <summary>
+/// Entry point: the sample's own options, then the Runtime host. The exit code is the host's (<see cref="HostExitCode"/>),
+/// or <see cref="HostExitCode.Usage"/> for a bad sample option, or <see cref="HostExitCode.RuntimeFailure"/> when
+/// <c>--exercise-resize</c> couldn't resize the window (<see cref="HelloWindowGame.ExitCode"/>).
+/// </summary>
 internal static class Program
 {
     private static int Main(string[] args)
     {
-        using var log = new SampleLog(new ConsoleLogSinkOptions());
-        log.App.Information($"HelloWindow on {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture}), .NET {Environment.Version}");
-        if (!HelloWindowOptions.TryParse(args, out HelloWindowOptions? options, out string error))
+        if (!SampleOptions.TryParse(args, out SampleOptions? options, out string? error))
         {
-            log.App.Error($"{error}\n{HelloWindowOptions.Usage}");
-            return (int)ExitCode.Usage;
+            Console.Error.WriteLine(error);
+            Console.Error.WriteLine(SampleOptions.Usage);
+            return (int)HostExitCode.Usage;
         }
 
-        return (int)HelloWindowApp.Run(options, log);
+        HelloWindowGame game = new(options);
+        HostRunResult result = GameHost.Execute(game, HelloWindowGame.CreateEngineOptions(options));
+        return (int)HelloWindowGame.ExitCode(result.ExitCode, game.ResizeFailed);
     }
 }

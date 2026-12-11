@@ -1,29 +1,24 @@
 # HelloWindow
 
-The M0 sample: an SDL3 window that shows the BRUTAL splash, then presents a Vulkan 1.3 clear-colour swapchain, with
-validation counting. It is written directly on BRUTAL's SDL3 and Vulkan bindings, and will be rewritten onto
-`BrutalEngine.Platform` and `BrutalEngine.Graphics` in M1.
+A small game on the engine's Runtime host (`BrutalEngine.Runtime`): the host opens the window, creates the graphics
+device, shows the BRUTAL splash and runs the frame loop; the game clears each scene frame to a slowly cycling colour. It
+references only the engine, no BRUTAL package directly, and runs with the JIT and as NativeAOT.
 
-What it does:
+The code is four small types:
 
-- Shows the official BRUTAL logo (`Assets/LOGO_BRUTAL_WHT.png`, a byte-for-byte copy of BRUTAL's) before the scene,
-  as BRUTAL LICENSE 2.2 requires. See [The splash](#the-splash).
-- Picks a device that has Vulkan 1.3, `VK_KHR_swapchain`, `dynamicRendering`, `synchronization2` and a queue family
-  with graphics and present support. It prefers a discrete GPU and prints every rejected device with its reasons.
-- Clears each swapchain image with dynamic rendering (`loadOp CLEAR`), using `synchronization2` barriers, with 2 frames
-  in flight and FIFO present.
-- On macOS, a published build uses the Vulkan loader, MoltenVK and its ICD manifest bundled next to the executable
-  (`libvulkan.1.dylib`, `libMoltenVK.dylib`, `MoltenVK_icd.json`), so it needs no Vulkan SDK, Homebrew or
-  `VK_DRIVER_FILES`. It preloads that loader by absolute path for both BRUTAL and SDL, and points `VK_DRIVER_FILES` at
-  the bundled manifest unless the user already set it or `VK_ICD_FILENAMES`. An explicit `--vulkan-loader` wins.
-- Ships BRUTAL's licence files and the credits next to the executable. See [Credits](#credits).
-- Recreates the swapchain on OUT_OF_DATE, SUBOPTIMAL or a real change of window size. While the window is minimised it
-  sleeps in `SDL_WaitEvent` instead of rendering.
-- Checks every native status, and tears everything down in reverse order after `vkDeviceWaitIdle`.
-- Logs through `BrutalEngine.Core`'s logger and console sink, one UTF-8 line per entry:
-  `2026-11-26T01:02:03.456Z INFO [HelloWindow] message`. The categories are `HelloWindow` (the sample) and
-  `HelloWindow.Vulkan` (Vulkan setup and the validation layer's messages). Warnings and errors go to standard error,
-  everything else to standard output.
+- `Program`: takes the sample's own options out of the command line (`SampleOptions`), hands the rest to the host through
+  `EngineOptions.CommandLine`, and runs `GameHost.Execute`. It uses `Execute` rather than `GameHost.Run<TGame>` because
+  `Run<TGame>` constructs the game with `new()`, and this game needs its parsed options, so `Program` builds it and
+  passes it in.
+- `HelloWindowGame`: registers the modules.
+- `DriverCheck`: `--require-driver`, checked when the modules start, after the graphics device is created and before
+  the splash, so it holds however the run ends.
+- `SceneModule`: records one render pass per frame that clears the acquired swapchain image, and nothing when a frame
+  has no image (minimised, skipped, lost). It allocates nothing per frame.
+- `ResizeExerciser`: `--exercise-resize`, below.
+
+Everything else, from device selection and swapchain recreation to validation counting, the splash, the exit lines and
+the exit code, is the host's: see [the runtime design](../../docs/design/runtime.md).
 
 ## Running
 
@@ -31,58 +26,50 @@ What it does:
 dotnet run --project samples/HelloWindow -c Release -- [options]
 
 # NativeAOT
-dotnet publish samples/HelloWindow -c Release -r win-x64 -o out/hello-window
+dotnet publish samples/HelloWindow -c Release -r linux-x64 -o out/hello-window
 out/hello-window/HelloWindow --frames 300 --validation
 ```
 
-Close the window or press Esc to quit.
+Close the window to quit. A Release build is a release build of the game: validation, the leak check and the debug
+overlay stay off unless an option turns them on (`samples/Directory.Build.targets` imports the host's development-build
+switch).
+
+Every engine option works (`--headless`, `--no-graphics`, `--frames <n>`, `--size <w>x<h>`, `--gpu <selection>`,
+`--validation`, `--vulkan-loader <path>`, `--log-level <level>`, `--user-data <dir>`; the host prints them with any bad
+option). The sample adds three, each at most once:
 
 | Option | Meaning |
 |--------|---------|
-| `--headless` | Use SDL's `offscreen` video driver (no visible window). Needs `--frames`, and a Vulkan driver with `VK_EXT_headless_surface` (see below) |
-| `--frames <n>` | Exit after `n` presented frames, splash frames included. Without it, run until the window is closed |
-| `--size <w>x<h>` | Initial window size (default `1280x720`) |
-| `--validation` | Enable `VK_LAYER_KHRONOS_validation` with synchronization validation. Any error or warning fails the run |
-| `--exercise-resize` | Shrink the window at a third of the run and restore it at two thirds. Fails unless the swapchain was recreated. Needs `--frames` |
-| `--require-cpu` | Accept only a CPU device, such as lavapipe |
-| `--require-driver <id>` | Accept only a device whose `VkDriverId` has this name, such as `Moltenvk` |
-| `--vulkan-loader <path>` | Load the Vulkan loader from this absolute path. Fails if BRUTAL doesn't end up using it |
-| `--inject-validation-error` | Record a barrier with a wrong old layout on the first frame. Implies `--validation`, so the run must exit 2 |
+| `--exercise-resize` | Shrink the window to three quarters of its content size at a third of the scene's frames and restore it at two thirds, so the swapchain is recreated twice under the scene. The scene's frames run from its first frame, after the splash, to `--frames`, so both resizes land in the scene however long the splash takes. Needs `--frames` and a window (not `--no-graphics`). If the platform refuses a resize, or the run ends before both (in the splash, after a one-frame scene, or because the window was closed or another exit was requested first), the run exits 4 |
+| `--require-cpu` | Use only a CPU device, such as lavapipe: the sample passes `--gpu type:cpu` to the engine, so it can't be combined with `--gpu` |
+| `--require-driver <name>` | Fail start-up (exit 3), before the splash, unless the device's driver has this name, in any case, for example `MesaLlvmpipe`, `NvidiaProprietary` or `Moltenvk` |
 
-The validation layer comes from the Vulkan SDK (or `vulkan-validationlayers` on Linux).
+Any other argument goes to the engine, which rejects what it doesn't know with exit code 64. M0's
+`--inject-validation-error` is gone: the render interface keeps its validation canary internal (the render interface
+design, section 12, "Who may use the seam"), so the smoke harness's `vulkan-offscreen --inject-validation-error` CI
+steps and the graphics conformance canary hold that proof. `--headless` no longer needs `--frames`.
 
-## The splash
+Each run ends with the host's lines, in the `Runtime` category. From a windowed NativeAOT run with
+`--frames 900 --validation --exercise-resize` on Linux with an RTX 2070 SUPER:
 
-The logo is shown, unaltered except for scaling, on a black background before the first scene frame:
+```text
+2026-12-11T06:48:32.018Z INFO [HelloWindow] Resizing the window to 960x540 (at frame 493, scene frame 203)
+2026-12-11T06:48:33.434Z INFO [HelloWindow] Resizing the window to 1280x720 (at frame 696, scene frame 406)
+2026-12-11T06:48:34.857Z INFO [Runtime] splash: 290 frames over 2.01 s, scene: 610 frames
+2026-12-11T06:48:34.858Z INFO [Runtime] 0 managed bytes allocated over 894 steady-state frames.
+```
 
-- **How long:** at least 2.0 s in a window, measured with a monotonic clock from the first frame, however many frames
-  that takes. Headless runs have no viewer and no fixed frame rate, so they count frames instead: the first 120
-  (2.0 s at 60 frames a second). Nothing can skip or shorten it. At exit the sample logs
-  `splash: X frames over Y s, scene: Z frames` (an `INFO` line in the `HelloWindow` category).
-- **How it is drawn:** without shaders. `SDL_LoadPNG` decodes the logo at startup, and it is composited onto black on
-  the CPU, in the swapchain's format. It is then uploaded once through a staging buffer into a device-local image.
-  Each splash frame clears the swapchain image to black and `vkCmdBlitImage`s the logo into it, centred with a 32-pixel
-  margin and scaled down (never up) to fit.
-- **Fallback:** if the surface or format can't blit, it uses `vkCmdCopyImage` at 1:1, provided the logo fits. The
-  window then can't be made smaller than the logo plus its margins until the splash is over, so the copy keeps
-  working through resizes. That minimum is in window coordinates, so it is recomputed from the pixel density for
-  every swapchain during the splash, and stays right after the window moves to a display with another density. One
-  case remains: a move to a lower density that itself leaves the window smaller than the logo plus margins in pixels.
-  The swapchain made at that size can't show the logo before the new minimum takes effect, so the run fails with a
-  runtime error (exit 4). Avoiding it would need the sample to grow the window and wait before making a swapchain,
-  relying on SDL resizing windows synchronously, which isn't true on every platform. If neither blit nor copy works
-  for the first swapchain, the run fails with a setup error naming what is missing (exit 3). The splash is never
-  silently skipped.
-- **Limits:** the swapchain must use an 8-bit RGBA or BGRA format with `SRGB_NONLINEAR` and offer `TRANSFER_DST`
-  images; every driver tried so far does. The splash clock keeps running while the window is minimised.
-
-On the reference machine, a screenshot of the windowed splash matches the logo composited onto black pixel for pixel.
+CI's `vulkan-smoke` job runs the sample headless on Linux (`--headless --frames 240 --validation --require-cpu`) and
+windowed on Windows (`--frames 5000 --exercise-resize --validation --require-cpu`), with the JIT and as NativeAOT. Each
+run fails unless both lines show a splash, at least one scene frame and 0 steady-state bytes, and validation messages
+fail it with exit code 2. CI also checks the published output's licence files and that it holds no XML doc files.
 
 ## Credits
 
 A product built on BRUTAL must meet the BRUTAL License's conditions. HelloWindow meets them like this:
 
-- **The logo (2.2):** the splash above, before the scene, unaltered except for scaling.
+- **The logo (2.2):** the host's splash shows the official logo, embedded in `BrutalEngine.Runtime`, before the game
+  starts, unaltered except for scaling ([the runtime design](../../docs/design/runtime.md#5-the-splash)).
 - **The licence (1.0):** BRUTAL's `LICENSE.txt` ships next to the executable.
 - **The credits (2.1):** `CREDITS.txt`, next to the executable, credits BRUTAL with its copyright line and BrutalEngine
   with its licence name and copyright lines. The build generates it from BRUTAL's `LICENSE.txt` and this repository's
@@ -92,49 +79,33 @@ A product built on BRUTAL must meet the BRUTAL License's conditions. HelloWindow
   its `LICENSES/` folder. They ship as `LICENSES/<package>/`, one folder per package, because packages use the same
   file names for different contents.
 
-The build takes all of these from the restored BRUTAL packages, never from this repository. Every
-BRUTAL package carries the same `LICENSE.txt` and `NOTICE.txt`, and the build fails if a copy differs. CI checks the
-published output for `LICENSE.txt`, `NOTICE.txt`, `LICENSES/` and BRUTAL's copyright line in `CREDITS.txt`.
+The files come from the restored BRUTAL packages, never from this repository, through the target every sample shares
+(`samples/Directory.Build.targets`). Every BRUTAL package carries the same `LICENSE.txt` and `NOTICE.txt`, and the
+build fails if a copy differs. CI checks the published output for `LICENSE.txt`, `NOTICE.txt`, `LICENSES/` and BRUTAL's
+copyright line in `CREDITS.txt`.
 
 ## Exit codes
+
+The host's (`HostExitCode`), with the numbers M0's sample used:
 
 | Code | Meaning |
 |------|---------|
 | 0 | Pass |
-| 2 | The validation layer reported at least one error or warning |
-| 3 | Setup failed: no suitable device, a missing layer or extension, the wrong loader, a first swapchain that can't show the splash, or a native error during setup |
-| 4 | A native call failed after setup, or `--exercise-resize` saw no swapchain recreation |
+| 2 | Validation was on and reported at least one error or warning |
+| 3 | Start-up failed: no suitable device, a missing validation layer, a `--require-driver` mismatch, `--exercise-resize` without a window, or another start-up step |
+| 4 | A fatal failure after start-up, leaks found, or `--exercise-resize` didn't make both resizes |
 | 64 | Bad command line |
 
 ## Verified, and not verified
 
-Verified:
+The tests (`tests/HelloWindow.Tests`) run the game on the headless host with the fake graphics backend: the options,
+the scene's clear on every frame after the splash, the driver check, both resizes and their failure paths, the exit code
+and the steady-state allocations. The sample's own M0 history (direct SDL and Vulkan code, macOS bundling) is in the
+`v0.1.0-alpha` tag.
 
-- **Windows 11, NVIDIA RTX 2070 SUPER** (JIT and NativeAOT win-x64, locally): windowed runs with the splash (blit at
-  1:1, and scaled down in a 400x300 window), `--exercise-resize` (including resizes during the splash),
-  `--inject-validation-error`, and windowed on Mesa lavapipe for Windows. Minimise and restore (no CPU used while
-  minimised) was verified before the splash existed (#24). A NativeAOT run minimised during the splash was checked in
-  review: no validation messages, and the scene followed after restore.
-- **CI** (`vulkan-smoke`, JIT and NativeAOT, with validation and the negative tests), first green in
-  [run 45599521930](https://github.com/harry-stanley/brutal-engine/actions/runs/45599521930):
-  - **Linux** (ubuntu-24.04, Mesa llvmpipe), `--headless`.
-  - **macOS** (macos-15, Apple Paravirtual device, MoltenVK), `--headless`. The NativeAOT run uses only the bundled
-    loader and MoltenVK, with `VK_DRIVER_FILES` unset, and CI checks the log for both bundled paths.
-  - **Windows** (windows-2025, Mesa lavapipe), windowed with `--exercise-resize`.
-  - Since the splash, CI also checks that each run presented scene frames after the splash, and that the published
-    output contains the files listed under [Credits](#credits).
+Run locally on Linux (Arch, RTX 2070 SUPER), with the JIT and as NativeAOT, with validation: windowed (with and
+without `--exercise-resize`) and `--headless` (on llvmpipe, since the NVIDIA driver can't present headless), each with
+0 steady-state bytes and no validation messages.
 
-Not verified yet:
-
-- **Real Linux and macOS hardware.** Linux has only run on llvmpipe in CI; the Arch Linux machine (#27) will run it on
-  the RTX 2070 SUPER. There is no Mac: macOS has only run on GitHub's paravirtual device.
-- **`--headless` on Windows.** It can't run there: neither the NVIDIA driver nor Mesa lavapipe for Windows offers
-  `VK_EXT_headless_surface`, so the run stops with exit 3 and says so.
-- **The 1:1 copy fallback on a device without blit support.** Every driver tried so far can blit. The copy path has
-  run only with blit support masked out by a temporary code change: on the RTX 2070 SUPER it passed with no validation
-  messages, through resizes during the splash (the window stayed at least the logo plus margins). The recomputed
-  minimum after a pixel-density change is unit-tested only: no mixed-density desktop has been tried.
-- **The SUBOPTIMAL path,** which no run has produced so far.
-- **Swapchain recreation without `VK_EXT_swapchain_maintenance1`.** The old swapchain's present semaphores are
-  destroyed after `vkDeviceWaitIdle`. Validation accepts this, but the spec doesn't strictly guarantee that the
-  presentation engine has finished with them.
+Not verified: the real-GPU Windows run (CI covers Windows on lavapipe only) and macOS, which isn't tested at all
+([ADR-0015](../../docs/adr/0015-tested-platforms-windows-linux.md)).
