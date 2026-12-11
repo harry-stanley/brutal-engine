@@ -45,11 +45,12 @@ Any other argument goes to the engine, which rejects what it doesn't know with e
 design, section 12, "Who may use the seam"), so the smoke harness's `vulkan-offscreen --inject-validation-error` CI
 steps and the graphics conformance canary hold that proof. `--headless` no longer needs `--frames`.
 
-Each run ends with the host's lines, in the `Runtime` category:
+Each run ends with the host's lines, in the `Runtime` category. From a windowed NativeAOT run with
+`--frames 900 --validation --exercise-resize` on Linux with an RTX 2070 SUPER:
 
 ```text
-2026-12-11T02:51:12.574Z INFO [Runtime] splash: 284 frames over 2.01 s, scene: 616 frames
-2026-12-11T02:51:12.574Z INFO [Runtime] 0 managed bytes allocated over 894 steady-state frames.
+2026-12-11T05:46:31.197Z INFO [Runtime] splash: 292 frames over 2.01 s, scene: 608 frames
+2026-12-11T05:46:31.197Z INFO [Runtime] 0 managed bytes allocated over 894 steady-state frames.
 ```
 
 CI's `vulkan-smoke` job runs the sample headless on Linux (`--headless --frames 240 --validation --require-cpu`) and
@@ -95,6 +96,10 @@ The tests (`tests/HelloWindow.Tests`) run the game on the headless host with the
 the scene's clear on every frame after the splash, the driver check, both resizes and their failure paths, the exit code
 and the steady-state allocations. The sample's own M0 history (direct SDL and Vulkan code, macOS bundling) is in the
 `v0.1.0-alpha` tag.
+
+Run locally on Linux (Arch, RTX 2070 SUPER), with the JIT and as NativeAOT, with validation: windowed (with and
+without `--exercise-resize`) and `--headless` (on llvmpipe, since the NVIDIA driver can't present headless), each with
+0 steady-state bytes and no validation messages.
 
 Not verified: the real-GPU Windows run (CI covers Windows on lavapipe only) and macOS, which isn't tested at all
 ([ADR-0015](../../docs/adr/0015-tested-platforms-windows-linux.md)).
