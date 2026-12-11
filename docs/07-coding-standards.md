@@ -57,6 +57,8 @@ Errors the World source generators report at the offending declaration ([world d
 | BE2003 | A `[Component]` type is generic or nested in a generic type. **Implemented** |
 | BE2004 | Two `[Component]` types in the compilation share a stable id; reported at each, naming both. **Implemented** |
 | BE2005 | A `[Component]` attribute sets `SchemaVersion = 0`. **Implemented** |
+| BE2006 | An `[EcsSystem]` type is not a `sealed partial class` with exactly one `Execute` method: a record, a static class, not sealed or not partial; no `Execute`, several members named `Execute`, or one that isn't a method, is generic or doesn't return `void`. Reported at the type's identifier, once per problem. **Implemented** |
+| BE2007 | An invalid `Execute` parameter, reported at the parameter: a component by value, `ref readonly` or `out`; a duplicate component; a value type that isn't a component (`int`, `Vector2`); a tag; a reference type; more than 8 components; a `SystemContext` that isn't first or isn't `in`; an `Entity` that isn't first or right after the context, or isn't by value. An `Execute` with no component and no invalid parameter reports it at `Execute`. **Implemented** |
 
 ## Comments and documentation
 
