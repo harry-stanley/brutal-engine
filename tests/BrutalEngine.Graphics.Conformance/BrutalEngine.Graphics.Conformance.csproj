@@ -8,8 +8,15 @@
     that job runs at least one test here. The vulkan-smoke job runs the whole suite in a step of its own
     (docs/06-ci-cd-and-release.md).
   -->
+  <!--
+    Background (concurrent) garbage collection off, so the Allocation category measures exactly: when a background
+    collection ends its mark phase, the runtime voids every thread's allocation context without taking the unused tail
+    off that thread's count, so GC.GetAllocatedBytesForCurrentThread can jump by a few KB on a thread that allocated
+    nothing. Allocation/AllocationMeasurementTests guards it; docs/05-testing-strategy.md, "Allocation tests", explains it.
+  -->
   <PropertyGroup>
     <IsTestProject>true</IsTestProject>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>
