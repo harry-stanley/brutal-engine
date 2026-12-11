@@ -1,4 +1,5 @@
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Logging.Sinks;
 using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
 
@@ -59,6 +60,14 @@ public sealed record OverlayOptions
     /// history at this size.
     /// </value>
     public int FrameHistory { get; init; } = 240;
+
+    /// <summary>The log tail the log window shows: the host's memory sink. Not owned.</summary>
+    /// <value>
+    /// <see langword="null"/> by default: the log window says "No log tail". Otherwise
+    /// <see cref="Overlay.Create(OverlayOptions)"/> allocates the window's copy of the tail at the sink's
+    /// <see cref="MemoryLogSink.CapacityEntries"/> and <see cref="MemoryLogSink.CapacityBytes"/>, so no frame allocates it.
+    /// </value>
+    public MemoryLogSink? LogTail { get; init; }
 
     /// <summary>The smallest <see cref="FrameHistory"/> allowed.</summary>
     internal const int MinFrameHistory = 16;
