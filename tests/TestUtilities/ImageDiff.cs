@@ -59,20 +59,22 @@ public sealed record ImageDiff
     }
 
     /// <summary>Compares an image with its reference.</summary>
-    /// <param name="size">Both images' size in pixels; each dimension at least 1.</param>
+    /// <param name="size">
+    /// Both images' size in pixels; each dimension 1 to <see cref="Png.MaxDimension"/>, so a failure's images can be written.
+    /// </param>
     /// <param name="expected">The reference: <c>Width * Height * 4</c> bytes, rows top to bottom, R, G, B, A per pixel.</param>
     /// <param name="actual">The image under test, in the same layout.</param>
     /// <returns>
     /// The result, which keeps copies of both images (so the spans may be reused at once) for
     /// <see cref="ImageDiffResult.WriteImagesOnFailure"/>.
     /// </returns>
-    /// <exception cref="ArgumentOutOfRangeException">A dimension of <paramref name="size"/> is below 1.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A dimension of <paramref name="size"/> is out of range.</exception>
     /// <exception cref="ArgumentException"><paramref name="expected"/> or <paramref name="actual"/> isn't exactly one image of that size.</exception>
     public ImageDiffResult Compare(Size size, ReadOnlySpan<byte> expected, ReadOnlySpan<byte> actual)
     {
-        if (size.Width < 1 || size.Height < 1)
+        if (size.Width is < 1 or > Png.MaxDimension || size.Height is < 1 or > Png.MaxDimension)
         {
-            throw new ArgumentOutOfRangeException(nameof(size), size, "Each dimension is at least 1 pixel.");
+            throw new ArgumentOutOfRangeException(nameof(size), size, $"Each dimension is 1 to {Png.MaxDimension} pixels.");
         }
 
         long length = 4L * size.Width * size.Height;
@@ -83,12 +85,7 @@ public sealed record ImageDiff
         int largest = 0;
         for (int i = 0; i < expected.Length; i += 4)
         {
-            int pixelLargest = 0;
-            for (int channel = 0; channel < 4; channel++)
-            {
-                pixelLargest = Math.Max(pixelLargest, Math.Abs(expected[i + channel] - actual[i + channel]));
-            }
-
+            int pixelLargest = PixelDifference(expected, actual, i);
             largest = Math.Max(largest, pixelLargest);
             if (pixelLargest > ChannelThreshold)
             {
@@ -97,6 +94,21 @@ public sealed record ImageDiff
         }
 
         return new ImageDiffResult(this, size, expected.ToArray(), actual.ToArray(), differing, largest);
+    }
+
+    /// <summary>
+    /// Returns the largest difference between the four channels, alpha included, of the pixel at byte
+    /// <paramref name="offset"/> of two images: the one per-pixel rule, shared by <see cref="Compare"/> and the diff image.
+    /// </summary>
+    internal static int PixelDifference(ReadOnlySpan<byte> expected, ReadOnlySpan<byte> actual, int offset)
+    {
+        int largest = 0;
+        for (int channel = 0; channel < 4; channel++)
+        {
+            largest = Math.Max(largest, Math.Abs(expected[offset + channel] - actual[offset + channel]));
+        }
+
+        return largest;
     }
 
     private static void CheckLength(long length, int actual, string parameter)

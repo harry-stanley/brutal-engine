@@ -178,11 +178,24 @@ public sealed class ImageDiffTests
     [InlineData(1, 0)]
     [InlineData(-1, 1)]
     [InlineData(1, -1)]
+    [InlineData(Png.MaxDimension + 1, 1)]
+    [InlineData(1, Png.MaxDimension + 1)]
     public void Compare_BadSize_Throws(int width, int height)
     {
         ArgumentOutOfRangeException exception = Assert.Throws<ArgumentOutOfRangeException>(() => ImageDiff.Default.Compare(new Size(width, height), [], []));
 
         Assert.Equal("size", exception.ParamName);
+    }
+
+    // The largest size Png can write, so a failed comparison can always write its images.
+    [Theory]
+    [InlineData(Png.MaxDimension, 1)]
+    [InlineData(1, Png.MaxDimension)]
+    public void Compare_MaxDimension_Accepted(int width, int height)
+    {
+        byte[] image = new byte[width * height * 4];
+
+        Assert.True(ImageDiff.Default.Compare(new Size(width, height), image, image).Passed);
     }
 
     [Theory]
@@ -199,14 +212,21 @@ public sealed class ImageDiffTests
         Assert.Contains("400 bytes", exception.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Failure_WritesImages()
+    // Pixel 5 differs by 40 in one channel, a theory over all four (alpha included); pixel 7 differs by exactly the
+    // threshold in the same channel, so the diff marks pixel 5 alone.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Failure_WritesImages(int channel)
     {
         string name = $"{nameof(ImageDiffTests)}-{Guid.NewGuid():N}";
         var size = new Size(4, 3);
         byte[] expected = Gradient(size);
         byte[] actual = (byte[])expected.Clone();
-        actual[(5 * 4) + 2] = (byte)(expected[(5 * 4) + 2] + 40);
+        actual[(5 * 4) + channel] = (byte)(expected[(5 * 4) + channel] + 40);
+        actual[(7 * 4) + channel] = (byte)(expected[(7 * 4) + channel] + 2);
         ImageDiffResult result = new ImageDiff { ChannelThreshold = 2, MaxDifferingRatio = 0 }.Compare(size, expected, actual);
         string directory = Path.Combine(ImageDiffResult.OutputRoot, name);
         try

@@ -101,11 +101,7 @@ public sealed class ImageDiffResult
         byte[] diff = new byte[_expected.Length];
         for (int i = 0; i < diff.Length; i += 4)
         {
-            bool differs = false;
-            for (int channel = 0; channel < 4; channel++)
-            {
-                differs |= Math.Abs(_expected[i + channel] - _actual[i + channel]) > Tolerance.ChannelThreshold;
-            }
+            bool differs = ImageDiff.PixelDifference(_expected, _actual, i) > Tolerance.ChannelThreshold;
 
             diff[i] = differs ? (byte)255 : (byte)(_expected[i] / 4);
             diff[i + 1] = differs ? (byte)0 : (byte)(_expected[i + 1] / 4);
