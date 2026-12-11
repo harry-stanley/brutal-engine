@@ -20,13 +20,24 @@ namespace BrutalEngine.Graphics.Internal;
 /// </para>
 /// <para>
 /// Not to be confused with transient buffer allocations (<see cref="TransientAllocation"/>), which come from the upload
-/// ring. Not thread-safe: the device's owner thread only. Allocates only in <see cref="ReserveOne"/>, when the entry array
-/// grows.
+/// ring. Not thread-safe: the device's owner thread only. Allocates only when it's created and in
+/// <see cref="ReserveOne"/>, when the entry array grows.
 /// </para>
 /// </remarks>
 internal sealed class TransientTexturePool
 {
     private Entry[] _entries = new Entry[4];
+
+    /// <summary>Creates an empty pool, with the description comparison <see cref="FindFree"/> makes already warm.</summary>
+    /// <remarks>
+    /// The record's compiler-generated <c>==</c> compares each field through <c>EqualityComparer&lt;T&gt;.Default</c>,
+    /// which the runtime creates on first use, once per process: <c>EnumEqualityComparer</c> for
+    /// <see cref="TextureFormat"/> and <see cref="TextureUsage"/>, 88 bytes each with the arrays the runtime builds them
+    /// with. Unoptimised (tier-0) code calls that getter, so without this the first frame that finds a pooled texture to
+    /// reuse allocated those bytes. Comparing two equal descriptions here reaches every field's comparer once, at
+    /// device creation.
+    /// </remarks>
+    internal TransientTexturePool() => _ = default(TextureDescription) == default(TextureDescription);
 
     /// <summary>The number of pooled textures, free or handed out.</summary>
     internal int Count { get; private set; }
