@@ -403,20 +403,18 @@ public sealed class SplashPhaseTests
     [Fact]
     public void SplashFrames_AllocateNothing()
     {
-        // Every frame after the phase's first is steady (no probe: its journal allocates). A warm-up run first: the first
-        // call of each path JITs and loads types, which this test doesn't measure. Splash frames 3 to 99 allocate nothing:
-        // a 100-frame run allocates exactly what a 3-frame run does. Frame 2 holds a one-time allocation of each new
-        // graphics device, not of the splash: its pending-upload pool's free list grows when the logo's staging block
-        // first comes back, as the frame slot that uploaded it is reused.
+        // Every frame after the phase's first is steady (no probe: its journal allocates), so frames 1 to 99 are measured
+        // and allocate nothing. A warm-up run first: the first call of each path JITs and loads types, which this test
+        // doesn't measure. Each run has a new graphics device, so frame 2, where the logo's staging block first comes back
+        // as the frame slot that uploaded it is reused, is a first time for that device's pending-upload pool too.
         using SplashRig rig = new(probe: false);
         _ = rig.Run(20);
 
-        HostRunResult first = rig.Run(3);
         HostRunResult result = rig.Run(100);
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
-        Assert.Equal((2, 99), (first.SteadyStateFrames, result.SteadyStateFrames));
-        Assert.Equal(first.SteadyStateAllocatedBytes, result.SteadyStateAllocatedBytes);
+        Assert.Equal(99, result.SteadyStateFrames);
+        Assert.Equal(0, result.SteadyStateAllocatedBytes);
     }
 
     private static SplashRig LongLogo(PlatformEventKind kind, int frame, HeadlessMode headless = HeadlessMode.None)

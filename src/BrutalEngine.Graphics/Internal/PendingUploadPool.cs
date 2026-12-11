@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using BrutalEngine.Graphics.Backend;
 
@@ -9,13 +10,18 @@ namespace BrutalEngine.Graphics.Internal;
 /// at <c>BeginFrame</c> and gives them back once it has completed.
 /// </summary>
 /// <remarks>
-/// Every block has the ring's size. The lists grow only when the pool does, so a warm pool allocates nothing. Not
-/// thread-safe: the device's owner thread only.
+/// Every block has the ring's size. Both lists get room for every block the pool has when a block is added, so they grow
+/// only when the pool does: taking a free block and getting blocks back allocate nothing, the first time included. A
+/// slot's list, which <see cref="HandOver"/> fills, is the caller's and grows on its own. Not thread-safe: the device's
+/// owner thread only.
 /// </remarks>
 internal sealed class PendingUploadPool
 {
     private readonly List<UploadRing> _pending = [];
     private readonly List<UploadRing> _free = [];
+
+    // The blocks added since creation, wherever they are now (pending, free or held by a frame slot).
+    private int _blocks;
 
     /// <summary>Reserves room for a write in the pending blocks, taking a free block when the current one is full.</summary>
     /// <param name="size">The bytes needed; at most a block's size.</param>
@@ -34,9 +40,19 @@ internal sealed class PendingUploadPool
         return offset < 0 ? null : _pending[^1];
     }
 
-    /// <summary>Adds a new block to the pending ones; the caller reserves from it next.</summary>
+    /// <summary>
+    /// Adds a new block to the pending ones; the caller reserves from it next. Both lists first get room for every block,
+    /// so neither grows when blocks move between them later.
+    /// </summary>
     /// <param name="block">A block the device just created.</param>
-    internal void Add(UploadRing block) => _pending.Add(block);
+    /// <exception cref="OutOfMemoryException">A list couldn't grow; the block wasn't added.</exception>
+    internal void Add(UploadRing block)
+    {
+        _ = _pending.EnsureCapacity(_blocks + 1);
+        _ = _free.EnsureCapacity(_blocks + 1);
+        _pending.Add(block);
+        _blocks++;
+    }
 
     /// <summary>Moves every pending block to a frame slot, whose frame copies from them.</summary>
     /// <param name="slotBlocks">The slot's list of blocks it returns on completion; empty.</param>

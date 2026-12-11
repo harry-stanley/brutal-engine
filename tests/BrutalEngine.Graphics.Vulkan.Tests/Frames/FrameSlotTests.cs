@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime;
 using System.Threading;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
@@ -378,10 +379,23 @@ public sealed unsafe partial class FrameSlotTests(GpuResourceFixture fixture) : 
             VkSemaphore[][] chains = [CreateSemaphores(gpu, 1), CreateSemaphores(gpu, 1), CreateSemaphores(gpu, 9), CreateSemaphores(gpu, 9)];
             (FrameSlots slots, VulkanFaultInjector faults, VulkanCallGate gate) = CreateFaulted(gpu, 2, allocator);
 
-            // Warm-up of every measured call, the scratch block's one growth included (named in the PR).
+            // Warm-up of every measured call, the scratch block's one growth included (named in the PR). The last frame
+            // also reads what the loop reads (both results' values, the command buffer's handle, an empty wait list from
+            // a conditional, which is Array.Empty), so no member runs for the first time inside the window. A first call
+            // JIT-compiles the member on this thread, and a generic type used for the first time (EmptyArray of
+            // VkSemaphore) takes a slot in the runtime's statics table; when the table's current bucket is full, the
+            // runtime allocates the next one on the thread asking. In a long test process that boundary can fall inside
+            // the window: an object[4080] of 32,664 bytes.
             Frame(slots, 0, [], chains[2]);
             Frame(slots, 1, chains[2], chains[3]);
-            Frame(slots, 0, chains[3], []);
+            ReadOnlySpan<VkSemaphore> noSignals = gate.IsLost ? chains[0] : [];
+            AssertSuccess(slots.Wait(0, _timeout));
+            Result<bool> warmComplete = slots.IsComplete(0);
+            Assert.True(warmComplete.IsSuccess && warmComplete.Value);
+            AssertSuccess(slots.Begin(0));
+            Result<CommandBuffer> warmRecording = slots.BeginRecording(0);
+            Assert.True(warmRecording.IsSuccess && warmRecording.Value.VkHandle != 0);
+            AssertSuccess(slots.Submit(0, chains[3], noSignals));
             AssertSuccess(slots.Wait(0, _timeout));
             AssertSuccess(slots.Wait(1, _timeout));
             _ = slots.IsComplete(0);
@@ -390,6 +404,7 @@ public sealed unsafe partial class FrameSlotTests(GpuResourceFixture fixture) : 
             // waiting on what the previous one signalled.
             bool ok = true;
             long checksum = 0;
+            long compiled = JitInfo.GetCompiledMethodCount(currentThread: true);
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int frame = 0; frame < Frames; frame++)
             {
@@ -408,7 +423,11 @@ public sealed unsafe partial class FrameSlotTests(GpuResourceFixture fixture) : 
             }
 
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            long compiledInWindow = JitInfo.GetCompiledMethodCount(currentThread: true) - compiled;
             Assert.True(ok && checksum >= 0);
+
+            // Nothing was compiled on this thread inside the window, so no first-use runtime work could allocate there.
+            Assert.Equal(0, compiledInWindow);
             Assert.Equal(0, allocated);
 
             // The failure branches, each measured on its own: a poll that isn't done, failed opens and submits, then a
