@@ -26,8 +26,9 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.DeviceLoss;
 /// through the front end's fault seam or through the backend's call gate (a <c>VK_ERROR_DEVICE_LOST</c> the backend
 /// detects itself), then <see cref="GraphicsDevice.Recover"/>. Each row checks what only the Vulkan backend shows: the
 /// old <see cref="VulkanDevice"/>, its device core and its instance are destroyed, its VMA allocations are all released,
-/// a new device and instance replace them, both swapchains come back, the owners run in order, every old handle is
-/// stale, and the next frames render and stay validation-clean.
+/// without one backend leak line for the objects the recovery dropped, a new device and instance replace them, both
+/// swapchains come back, the owners run in order, every old handle is stale, and the next frames render and stay
+/// validation-clean.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -41,7 +42,9 @@ namespace BrutalEngine.Graphics.Vulkan.Tests.DeviceLoss;
 /// the conformance suite only: the seam's property and the device's backend field are reached with
 /// <see cref="UnsafeAccessorAttribute"/>, and the seam's <c>InjectLoss</c>, whose operation parameter is an internal enum
 /// (which an accessor can't name), by reflection. Both bind by name when first called, so a renamed member fails these
-/// rows with a <see cref="MissingMemberException"/>, not the build.
+/// rows at run time, not the build: a renamed accessor target with a <see cref="MissingMemberException"/>, a renamed
+/// seam operation with an <see cref="ArgumentException"/> from <see cref="Enum.Parse(Type, string)"/>, and an exception
+/// thrown by <c>InjectLoss</c> itself arrives wrapped in a <see cref="TargetInvocationException"/>.
 /// </para>
 /// </remarks>
 [Collection(EndToEndGroup.Name)]
@@ -102,6 +105,17 @@ public sealed class RecoveryTests(ITestOutputHelper output)
         TextureHandle texture = Created(device.CreateTexture(new TextureDescription { Format = TextureFormat.Rgba8Unorm, Width = 8, Height = 8, Usage = TextureUsage.Sampled, DebugName = "kept texture" }));
         TextureViewHandle view = Created(device.CreateTextureView(new TextureViewDescription { Texture = texture, DebugName = "kept view" }));
         SamplerHandle sampler = Created(device.CreateSampler(new SamplerDescription { MinFilter = Filter.Linear, DebugName = "kept sampler" }));
+        BindGroupLayoutHandle groupLayout = Created(device.CreateBindGroupLayout(new BindGroupLayoutDescription
+        {
+            Entries = new BindGroupLayoutEntry[] { new(0, ShaderStages.Vertex, BindingType.UniformBuffer), new(1, ShaderStages.Fragment, BindingType.Sampler) },
+            DebugName = "kept group layout",
+        }));
+        BindGroupHandle group = Created(device.CreateBindGroup(new BindGroupDescription
+        {
+            Layout = groupLayout,
+            Entries = new[] { BindGroupEntry.FromBuffer(0, new BufferBinding(buffer)), BindGroupEntry.FromSampler(1, sampler) },
+            DebugName = "kept group",
+        }));
         SwapchainImage[] images = Warm(rig, draw.Made);
 
         VulkanDevice old = LoseAt(rig, Enum.Parse<Point>(point), seam == "Backend", draw.Made);
@@ -114,6 +128,8 @@ public sealed class RecoveryTests(ITestOutputHelper output)
         AssertStale(() => device.GetDefaultView(texture));
         AssertStale(() => device.Destroy(view));
         AssertStale(() => device.Destroy(sampler));
+        AssertStale(() => device.Destroy(group));
+        AssertStale(() => device.Destroy(groupLayout));
         Offscreen dropped = offscreen.Dropped!;
         AssertStale(() => device.GetDefaultView(dropped.Target));
         AssertStale(() => device.Destroy(dropped.Readback));
@@ -161,15 +177,16 @@ public sealed class RecoveryTests(ITestOutputHelper output)
         old.DisposeTrace = trace;
         VulkanDevice now = Recover(rig, old);
 
-        // The old device's disposal ran to its end, after its two swapchains and the windows' two surfaces.
+        // The old device's disposal ran to its end, after its two swapchains and the windows' two surfaces, and destroyed
+        // the queued texture and the pending buffer without reporting either (Recover checks that nothing was logged).
         string[] tail = old.Queries is null
             ? ["frame slots", "frame pools", "pipeline cache", "allocator", "device", "instance"]
             : ["frame slots", "query pools", "frame pools", "pipeline cache", "allocator", "device", "instance"];
         Assert.Equal(tail, trace.SkipWhile(step => step != "frame slots"));
         Assert.Equal((2, 2), (trace.Count(step => step == "swapchain"), trace.Count(step => step == "surface")));
-        string[] leaks = [.. rig.Log.Entries.Skip(logged).Where(e => e.Message.StartsWith(LeakPrefix, StringComparison.Ordinal)).Select(e => e.Message)];
-        Assert.Contains("Backend leak: texture 'queued texture' was still alive at disposal and is destroyed now", leaks);
-        Assert.Contains("Backend leak: buffer 'pending buffer' was still alive at disposal and is destroyed now", leaks);
+        Assert.Contains("texture", trace);
+        Assert.Contains("buffer", trace);
+        Assert.DoesNotContain(rig.Log.Entries.Skip(logged), e => e.Message.StartsWith(LeakPrefix, StringComparison.Ordinal));
         Assert.NotSame(old, now);
 
         int after = rig.Log.Entries.Count;
@@ -272,8 +289,9 @@ public sealed class RecoveryTests(ITestOutputHelper output)
     // instance of its own, and the old one is gone with its device core and instance, after its disposal released every
     // VMA allocation it held. Each allocation belongs to a buffer, a texture or the validation canary's image, which the
     // disposal destroys, so their count when the recovery starts must equal the buffers and textures its trace destroyed,
-    // plus the canary's image when it has one. Only backend leak lines may be logged at Warning or above meanwhile: the
-    // layer reports nothing at the old device's or instance's destruction.
+    // plus the canary's image when it has one. Nothing is logged at Warning or above meanwhile: the old device's disposal
+    // reports none of the objects the recovery dropped as a backend leak, and the layer reports nothing at the old
+    // device's or instance's destruction.
     private static VulkanDevice Recover(Rig rig, VulkanDevice old)
     {
         uint allocations = BackendLeakReport.VmaAllocationCount(Vma(old), default);
@@ -292,8 +310,9 @@ public sealed class RecoveryTests(ITestOutputHelper output)
         Assert.False(now.Core.IsDisposed || now.Instance.IsDisposed);
         Assert.True(allocations > 0, "the old device held no VMA allocation");
         Assert.Equal(allocations, (uint)(trace.Count(step => step is "buffer" or "texture") + canary));
-        string[] other = [.. rig.Log.Entries.Skip(logged).Where(e => e.Level >= LogLevel.Warning && !e.Message.StartsWith(LeakPrefix, StringComparison.Ordinal)).Select(e => e.Message)];
-        Assert.True(other.Length == 0, string.Join('\n', other));
+        Assert.DoesNotContain(rig.Log.Entries.Skip(logged), e => e.Message.StartsWith(LeakPrefix, StringComparison.Ordinal));
+        string[] warnings = [.. rig.Log.Entries.Skip(logged).Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message)];
+        Assert.True(warnings.Length == 0, string.Join('\n', warnings));
         return now;
     }
 
