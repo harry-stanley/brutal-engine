@@ -42,12 +42,19 @@ public sealed class BenchmarkOptionsTests
         { ["--benchmark", "--frames", "100001"], "Option '--frames' needs a whole number from 1 to 100000, not '100001'.", default, 0, 0, null, [] },
         { ["--benchmark", "--frames"], "Option '--frames' needs a whole number from 1 to 100000.", default, 0, 0, null, [] },
         { ["--benchmark", "--report", "report.json"], "Option '--report' needs a fully qualified path, not 'report.json'.", default, 0, 0, null, [] },
+
+        // Windows-shaped paths that are rooted on Windows but not fully qualified, and relative on every other OS.
+        { ["--benchmark", "--report", "C:report.json"], "Option '--report' needs a fully qualified path, not 'C:report.json'.", default, 0, 0, null, [] },
+        { ["--benchmark", "--report", @"\report.json"], @"Option '--report' needs a fully qualified path, not '\report.json'.", default, 0, 0, null, [] },
         { ["--benchmark", "--report", ""], "Option '--report' needs a fully qualified path, not ''.", default, 0, 0, null, [] },
         { ["--benchmark", "--report"], "Option '--report' needs a fully qualified path.", default, 0, 0, null, [] },
 
         // The benchmark's own options need it; the first in argument order is named.
         { ["--warmup", "5"], "Option '--warmup' needs '--benchmark'.", default, 0, 0, null, [] },
         { ["--report", _report, "--warmup", "5"], "Option '--report' needs '--benchmark'.", default, 0, 0, null, [] },
+
+        // A bad value is reported before a missing --benchmark, wherever it comes.
+        { ["--warmup", "5", "--sprites", "0"], "Option '--sprites' needs a whole number from 1 to 250000, not '0'.", default, 0, 0, null, [] },
 
         // Repeats.
         { ["--benchmark", "--frames", "9", "--benchmark"], "Option '--benchmark' appears more than once.", default, 0, 0, null, [] },
