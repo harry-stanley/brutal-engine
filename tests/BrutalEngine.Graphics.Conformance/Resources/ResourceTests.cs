@@ -143,6 +143,33 @@ public sealed class ResourceTests
         }
     });
 
+    // A copy-only texture is one backend object with no view (docs/design/graphics.md section 5): GetDefaultView and
+    // CreateTextureView refuse it before the backend sees anything, and destroying it leaves nothing live.
+    [Theory]
+    [InlineData(TextureUsage.CopySource)]
+    [InlineData(TextureUsage.CopyDestination)]
+    [InlineData(TextureUsage.CopySource | TextureUsage.CopyDestination)]
+    public void CopyOnlyTexture_HasNoViews(TextureUsage usage) => ConformanceFixture.Run(fixture =>
+    {
+        (GraphicsDevice device, CountingBackendDevice backend) = CountingBackend.Open(fixture);
+        using (device)
+        {
+            TextureHandle texture = device.CreateTexture(_target with { Usage = usage, DebugName = "copy only" }).Value;
+            Assert.Equal(1, backend.CreateCalls);
+            Assert.Equal(1, backend.LiveCount);
+            Assert.True(backend.IsLive(BackendObjectKind.Texture, backend.Objects.GetId(texture)));
+
+            InvalidOperationException defaultView = Assert.Throws<InvalidOperationException>(() => device.GetDefaultView(texture));
+            InvalidOperationException view = Assert.Throws<InvalidOperationException>(() => device.CreateTextureView(new TextureViewDescription { Texture = texture }));
+
+            Assert.Contains("so it has no views: a texture has views only with Sampled, Storage, ColorTarget or DepthStencilTarget usage.", defaultView.Message, StringComparison.Ordinal);
+            Assert.Contains("so it has no views", view.Message, StringComparison.Ordinal);
+            Assert.Equal(1, backend.CreateCalls);
+            device.Destroy(texture);
+            Assert.Equal(0, backend.LiveCount);
+        }
+    });
+
     private static Func<GraphicsDevice, TextureHandle, object> Buffer(Func<BufferDescription, BufferDescription> change) =>
         (device, _) => device.CreateBuffer(change(new BufferDescription { Size = 256, Usage = BufferUsage.CopyDestination, DebugName = "invalid" }));
 

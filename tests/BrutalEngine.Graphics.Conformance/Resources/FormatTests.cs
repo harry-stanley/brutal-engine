@@ -20,6 +20,7 @@ public sealed class FormatTests(ITestOutputHelper output)
     private static readonly TextureUsage[] _usages =
     [
         TextureUsage.Sampled, TextureUsage.Storage, TextureUsage.ColorTarget, TextureUsage.DepthStencilTarget,
+        TextureUsage.CopySource, TextureUsage.CopyDestination, TextureUsage.CopySource | TextureUsage.CopyDestination,
     ];
 
     public static TheoryData<TextureFormat> Formats
@@ -30,6 +31,23 @@ public sealed class FormatTests(ITestOutputHelper output)
             foreach (TextureFormat format in Enum.GetValues<TextureFormat>())
             {
                 if (format != TextureFormat.Undefined)
+                {
+                    formats.Add(format);
+                }
+            }
+
+            return formats;
+        }
+    }
+
+    public static TheoryData<TextureFormat> ColorFormats
+    {
+        get
+        {
+            var formats = new TheoryData<TextureFormat>();
+            foreach (TextureFormat format in Enum.GetValues<TextureFormat>())
+            {
+                if (format is not (TextureFormat.Undefined or TextureFormat.Depth16Unorm or TextureFormat.Depth32Float))
                 {
                     formats.Add(format);
                 }
@@ -118,7 +136,75 @@ public sealed class FormatTests(ITestOutputHelper output)
         device.Destroy(texture);
     });
 
-    // Each usage a view can be made for alone, then multisampling with the format's target usage: created when GetFormatSupport has everything
+    // A copy-only round trip (docs/design/graphics.md section 5: a copy-only texture has no default view): written with
+    // WriteTexture into mip 1, layer 2 of a CopySource | CopyDestination texture, copied into mip 1, layer 1 of a second
+    // one, then out of it into a readback buffer. Neither texture gets a view, so the device must log no validation
+    // message for either.
+    [Theory]
+    [MemberData(nameof(ColorFormats))]
+    public void RoundTrip_CopyOnly_EveryColorFormat(TextureFormat format) => ConformanceFixture.Run(fixture =>
+    {
+        GraphicsDevice device = fixture.Device;
+        const FormatSupport Needed = FormatSupport.CopySource | FormatSupport.CopyDestination;
+        FormatSupport support = device.GetFormatSupport(format);
+        output.WriteLine($"{format}: {support}");
+        var description = new TextureDescription
+        {
+            Format = format,
+            Width = 8,
+            Height = 6,
+            MipLevels = 2,
+            ArrayLayers = 3,
+            Usage = TextureUsage.CopySource | TextureUsage.CopyDestination,
+            DebugName = "copy only",
+        };
+        Result<TextureHandle> created = device.CreateTexture(description);
+        if ((support & Needed) != Needed)
+        {
+            AssertUnsupported(created, format, Needed & ~support);
+            return;
+        }
+
+        TextureHandle source = created.Value;
+        TextureHandle destination = device.CreateTexture(description with { DebugName = "copy only destination" }).Value;
+        int texel = TexelSize(format);
+        var region = new TextureRegion(1, 1, 3, 2);
+        byte[] written = new byte[region.Width * region.Height * texel];
+        for (int i = 0; i < written.Length; i++)
+        {
+            written[i] = (byte)((i * 53) + 7 + (int)format);
+        }
+
+        BufferHandle readback = device.CreateBuffer(new BufferDescription { Size = Pitch * region.Height, Usage = BufferUsage.CopyDestination, Memory = MemoryIntent.Readback, DebugName = "readback" }).Value;
+        Assert.True(device.WriteTexture(new TextureWrite { Target = new TextureLocation(source, 1, 2), Region = region }, written).IsSuccess);
+        Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
+        commands.CopyTextureToTexture(new TextureCopy
+        {
+            Source = new TextureLocation(source, 1, 2),
+            SourceRegion = region,
+            Destination = new TextureLocation(destination, 1, 1),
+            DestinationX = 0,
+            DestinationY = 1,
+        });
+        var copied = new TextureRegion(0, 1, region.Width, region.Height);
+        commands.CopyTextureToBuffer(new TextureBufferCopy { Texture = new TextureLocation(destination, 1, 1), Region = copied, Buffer = readback, BytesPerRow = Pitch });
+        Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
+        Assert.True(device.WaitIdle().IsSuccess);
+
+        byte[] read = new byte[Pitch * region.Height];
+        Assert.True(device.TryReadBuffer(readback, 0, read));
+        for (int row = 0; row < region.Height; row++)
+        {
+            int length = region.Width * texel;
+            Assert.Equal(written.AsSpan(row * length, length), read.AsSpan(row * Pitch, length));
+        }
+
+        device.Destroy(readback);
+        device.Destroy(destination);
+        device.Destroy(source);
+    });
+
+    // Each usage alone (the copy-only ones, which get no default view, too), then multisampling with the format's target usage: created when GetFormatSupport has everything
     // the usage needs (docs/design/graphics.md section 5), refused as Unsupported naming what is missing when it hasn't.
     [Theory]
     [MemberData(nameof(Formats))]
@@ -181,7 +267,10 @@ public sealed class FormatTests(ITestOutputHelper output)
         TextureUsage.Sampled => FormatSupport.Sampled,
         TextureUsage.Storage => FormatSupport.Storage,
         TextureUsage.ColorTarget => FormatSupport.ColorTarget,
-        _ => FormatSupport.DepthStencilTarget,
+        TextureUsage.DepthStencilTarget => FormatSupport.DepthStencilTarget,
+        TextureUsage.CopySource => FormatSupport.CopySource,
+        TextureUsage.CopyDestination => FormatSupport.CopyDestination,
+        _ => FormatSupport.CopySource | FormatSupport.CopyDestination,
     };
 
     private static void AssertUnsupported(Result<TextureHandle> created, TextureFormat format, FormatSupport missing)

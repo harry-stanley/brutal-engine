@@ -6,7 +6,10 @@ namespace BrutalEngine.Graphics;
 /// <remarks>
 /// A texture description needs at least one flag. Whether the device supports a usage for a format is negotiated per
 /// format, through <see cref="FormatSupport"/> (docs/design/graphics.md section 5). Backends map each flag to their
-/// native usage by name, never by casting.
+/// native usage by name, never by casting. Views can be made only of a texture with <see cref="Sampled"/>,
+/// <see cref="Storage"/>, <see cref="ColorTarget"/> or <see cref="DepthStencilTarget"/>: a copy-only texture
+/// (<see cref="CopySource"/> and/or <see cref="CopyDestination"/> alone) has no default view, and
+/// <see cref="GraphicsDevice.GetDefaultView"/> and <see cref="GraphicsDevice.CreateTextureView"/> refuse it.
 /// </remarks>
 [Flags]
 public enum TextureUsage
