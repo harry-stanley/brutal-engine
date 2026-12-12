@@ -30,9 +30,10 @@ check docs "docs page named like the conformance suite" "docs/tests/BrutalEngine
 # Fast tier: no path can affect native interop, NativeAOT or GPU tests.
 check fast "README is packed into every package" "docs/06-ci-cd-and-release.md${nl}README.md"
 check fast "NOTICE is packed into every package" "NOTICE.txt"
-# These three used Core paths until Core joined the full tier (the smoke harness uses it); World keeps their intent.
-check fast "markdown inside a project" "src/BrutalEngine.World/README.md"
-check fast "docs plus code" "docs/a.md${nl}src/BrutalEngine.World/EcsWorld.cs"
+# These three used Core, then World paths, until each joined the full tier (the smoke harness uses them); the
+# analyzers keep their intent.
+check fast "markdown inside a project" "src/BrutalEngine.Analyzers/README.md"
+check fast "docs plus code" "docs/a.md${nl}src/BrutalEngine.Analyzers/DiscardedStatusResultAnalyzer.cs"
 check fast "Core tests only (the harness doesn't use them)" "tests/BrutalEngine.Core.Tests/Memory/HeapAllocatorTests.cs"
 check fast "analyzers" "src/BrutalEngine.Analyzers/DiscardedStatusResultAnalyzer.cs"
 check fast "other workflows" ".github/workflows/codeql.yml${nl}.github/dependabot.yml"
@@ -40,8 +41,8 @@ check fast "other workflows" ".github/workflows/codeql.yml${nl}.github/dependabo
 # scripts are full tier (below), and the tier job runs their self-tests.
 check fast "release workflow" ".github/workflows/release.yml"
 check fast "lock file outside the smoke harness" "tests/BrutalEngine.Core.Tests/packages.lock.json"
-check fast "ECS world (no native code)" "src/BrutalEngine.World/EcsWorld.cs"
-check fast "ECS world tests" "tests/BrutalEngine.World.Tests/EntityTests.cs"
+check fast "ECS world tests (the harness doesn't use them)" "tests/BrutalEngine.World.Tests/EntityTests.cs"
+check fast "World generator tests" "tests/BrutalEngine.Generators.Tests/Systems/SystemGeneratorTests.cs"
 check fast "shared test utilities" "tests/TestUtilities/FakeGraphicsBackend.cs"
 # Build-time tools aren't shipped, so they are fast tier; the cook job builds and tests them in every build tier.
 check fast "cook tool" "tools/BrutalEngine.Cook/Program.cs"
@@ -76,6 +77,13 @@ check full "one native path among docs" "docs/a.md${nl}src/BrutalEngine.Graphics
 check full "sample code" "samples/HelloWindow/Program.cs"
 check full "sample README (no docs carve-out for samples)" "samples/HelloWindow/README.md"
 check full "sample next to docs" "docs/a.md${nl}samples/HelloWindow/HelloWindow.csproj"
+# The vulkan-smoke job runs SpriteStress on every OS, as it runs HelloWindow.
+check full "SpriteStress sample" "samples/SpriteStress/SpriteStressGame.cs"
+check full "SpriteStress shader next to docs" "docs/a.md${nl}samples/SpriteStress/Shaders/sprite.slang"
+# The smoke harness's world scenarios run the ECS world and its generated systems.
+check full "ECS world (the smoke harness's world scenarios)" "src/BrutalEngine.World/EcsWorld.cs"
+check full "World source generators" "src/BrutalEngine.Generators/Systems/SystemGenerator.cs"
+check full "World README next to docs" "docs/a.md${nl}src/BrutalEngine.World/README.md"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures tier rule check(s) failed."
