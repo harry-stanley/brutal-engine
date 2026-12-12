@@ -454,6 +454,26 @@ jobs:
           set -e
           echo "exit code: $code"
           test "$code" -eq 2
+      # The debug overlay's deterministic frame (docs/design/debug-overlay.md section 8): drawn into an offscreen sRGB
+      # target with validation, read back and compared with the GPU tests' golden image, under the JIT and NativeAOT. Its
+      # platform is the real SDL one: the offscreen driver on Linux, a desktop window on Windows. A mismatch exits 1 and
+      # writes expected, actual and diff PNGs into golden-diffs/overlay-offscreen next to the program, uploaded below.
+      - name: Run overlay-offscreen (JIT)
+        id: overlay-jit
+        run: dotnet run --project tests/BrutalEngine.Aot.Smoke -c Release --no-build -- overlay-offscreen
+      - name: Run overlay-offscreen (NativeAOT)
+        id: overlay-aot
+        run: ./artifacts/aot/BrutalEngine.Aot.Smoke overlay-offscreen
+      - name: Upload overlay-offscreen golden-image diffs
+        if: failure() && (steps.overlay-jit.outcome == 'failure' || steps.overlay-aot.outcome == 'failure')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: overlay-offscreen-diffs-${{ matrix.os }}
+          path: |
+            tests/BrutalEngine.Aot.Smoke/bin/Release/net11.0/golden-diffs/
+            artifacts/aot/golden-diffs/
+          if-no-files-found: ignore
+          retention-days: 14
 
       # HelloWindow (samples/HelloWindow), a game on the Runtime host, reuses this job's Vulkan setup and NativeAOT
       # toolchain. Linux presents headless (SDL's offscreen driver, through VK_EXT_headless_surface). No Windows driver

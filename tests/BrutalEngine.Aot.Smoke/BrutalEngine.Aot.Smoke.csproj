@@ -22,6 +22,21 @@
     <PackageReference Include="Ahwoo.Brutal.Vulkan.Abstractions" />
     <ProjectReference Include="../../src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.World/BrutalEngine.World.csproj" />
+    <!-- The overlay-offscreen scenario: the debug overlay on the real SDL platform. -->
+    <ProjectReference Include="../../src/BrutalEngine.DebugOverlay/BrutalEngine.DebugOverlay.csproj" />
+    <ProjectReference Include="../../src/BrutalEngine.Platform.Sdl3/BrutalEngine.Platform.Sdl3.csproj" />
+  </ItemGroup>
+
+  <!--
+    overlay-offscreen compares its frame with the debug overlay GPU tests' golden image, embedded from there, using
+    TestUtilities' PNG codec and image diff. Those three files are compiled in rather than referencing TestUtilities, which
+    brings the Runtime and the fake backends into the NativeAOT executable; ci-tier.sh gives changes to them the full tier.
+  -->
+  <ItemGroup>
+    <Compile Include="../TestUtilities/Png.cs" Link="TestUtilities/Png.cs" />
+    <Compile Include="../TestUtilities/ImageDiff.cs" Link="TestUtilities/ImageDiff.cs" />
+    <Compile Include="../TestUtilities/ImageDiffResult.cs" Link="TestUtilities/ImageDiffResult.cs" />
+    <EmbeddedResource Include="../BrutalEngine.DebugOverlay.Tests/Gpu/Golden/frame-srgb.png" LogicalName="Golden/frame-srgb.png" />
   </ItemGroup>
 
   <!--

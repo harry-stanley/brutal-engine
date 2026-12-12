@@ -18,10 +18,17 @@ readonly FULL_TIER_PATHS='^(src/BrutalEngine\.(Core|Platform|Graphics|Audio|Runt
 # Documentation only. README.md and NOTICE.txt are not here: every package includes them (src/Directory.Build.props).
 readonly DOCS_TIER_PATHS='^(docs/|(CHANGELOG|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY)\.md$|\.github/(ISSUE_TEMPLATE/|pull_request_template\.md$|CODEOWNERS$))'
 
+# The debug overlay's tests hold Gpu-trait tests, which only the vulkan-smoke job runs, and the golden images the smoke
+# harness's overlay-offscreen scenario embeds; the harness also compiles these three files of TestUtilities (the PNG
+# codec and the image diff) into its NativeAOT executable. The rest of TestUtilities stays fast tier.
+readonly OVERLAY_FULL_TIER_PATHS='^(tests/BrutalEngine\.DebugOverlay\.Tests/|tests/TestUtilities/(Png|ImageDiff|ImageDiffResult)\.cs$)'
+
 paths=$(cat)
 if [ -z "$paths" ]; then
   echo full
 elif grep -Eq "$FULL_TIER_PATHS" <<< "$paths"; then
+  echo full
+elif grep -Eq "$OVERLAY_FULL_TIER_PATHS" <<< "$paths"; then
   echo full
 elif ! grep -Evq "$DOCS_TIER_PATHS" <<< "$paths"; then
   echo docs
