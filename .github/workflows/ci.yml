@@ -43,7 +43,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            .github/workflows
           persist-credentials: false
       - name: Self-test the tier rules
         run: bash .github/scripts/ci-tier-test.sh
@@ -59,6 +61,11 @@ jobs:
         run: bash .github/scripts/release-check-test.sh
       - name: Self-test the release notes
         run: bash .github/scripts/release-notes-test.sh
+      # release.yml never runs from a pull request: a shell syntax error in one of its steps fails here instead.
+      - name: Check the workflows' run blocks with bash -n
+        run: |
+          bash .github/scripts/workflow-scripts-check-test.sh
+          bash .github/scripts/workflow-scripts-check.sh .github/workflows/release.yml .github/workflows/ci.yml
       - name: Select tier
         id: select
         env:
