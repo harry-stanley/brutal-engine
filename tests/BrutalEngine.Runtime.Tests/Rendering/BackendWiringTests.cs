@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan;
 using BrutalEngine.Platform.Sdl3;
@@ -85,6 +86,71 @@ public sealed class BackendWiringTests
         Assert.Equal((0, 1), (sdlCreates, backendCreates));
         _ = Assert.Single(harness.Journal, entry => entry == "platform");
         Assert.Equal(0, liveSdlRuns);
+    }
+
+    // The game's request, whether the run installs the debug overlay (a development build, as tests run), and what the
+    // device must be asked for: the union of the two.
+    [Theory]
+    [InlineData(GraphicsFeatures.SamplerAnisotropy | GraphicsFeatures.TextureCompressionAstc, false, GraphicsFeatures.SamplerAnisotropy | GraphicsFeatures.TextureCompressionAstc)] // settings only
+    [InlineData(GraphicsFeatures.SamplerAnisotropy, true, GraphicsFeatures.SamplerAnisotropy | GraphicsFeatures.TimestampQueries)] // with the overlay
+    [InlineData(GraphicsFeatures.TimestampQueries, true, GraphicsFeatures.TimestampQueries)] // both ask for timestamps
+    [InlineData(GraphicsFeatures.None, true, GraphicsFeatures.TimestampQueries)] // the overlay only
+    [InlineData(GraphicsFeatures.None, false, GraphicsFeatures.None)] // the default
+    public void OptionalFeatures_PassedToDevice(GraphicsFeatures requested, bool overlay, GraphicsFeatures expected)
+    {
+        using GraphicsHarness harness = new();
+        EngineOptions options = harness.Options(o => o with
+        {
+            DebugOverlay = overlay,
+            Graphics = requested == GraphicsFeatures.None ? new GraphicsSettings() : new GraphicsSettings { OptionalFeatures = requested },
+        });
+
+        (HostRunResult result, _) = harness.Execute(new GraphicsGame(harness), options);
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        BackendDeviceRequest request = harness.Backend.LastDevice!.Request;
+        Assert.Equal((expected, GraphicsFeatures.None), (request.OptionalFeatures, request.RequiredFeatures));
+    }
+
+    [Fact]
+    public void OptionalFeature_Unsupported_RunContinues()
+    {
+        // The fake adapter has no optional features (FakeBackendScript.DefaultCapabilities).
+        using GraphicsHarness harness = new();
+        EngineOptions options = harness.Options(o => o with
+        {
+            FrameLimit = 3,
+            DebugOverlay = false,
+            Graphics = new GraphicsSettings { OptionalFeatures = GraphicsFeatures.TimestampQueries },
+        });
+
+        (HostRunResult result, _) = harness.Execute(new GraphicsGame(harness), options);
+
+        // Asked for, not enabled, and the run reached its frames; the game reads what the device has.
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.Equal(3, result.FramesRun);
+        Assert.Equal(GraphicsFeatures.TimestampQueries, harness.Backend.LastDevice!.Request.OptionalFeatures);
+        Assert.Equal(GraphicsFeatures.None, harness.Context!.Graphics!.Capabilities.Features);
+    }
+
+    [Fact]
+    public void OptionalFeatures_NotAMember_CrashesAtDeviceStep()
+    {
+        using GraphicsHarness harness = new();
+        EngineOptions options = harness.Options(o => o with
+        {
+            DebugOverlay = false,
+            Graphics = new GraphicsSettings { OptionalFeatures = GraphicsFeatures.SamplerAnisotropy | (GraphicsFeatures)(1L << 40) },
+            CrashReports = new CrashReportOptions { Enabled = false, ShowMessageBox = false },
+        });
+
+        (HostRunResult result, _) = harness.Execute(new GraphicsGame(harness), options);
+
+        Assert.Equal(HostExitCode.Crashed, result.ExitCode);
+        ArgumentOutOfRangeException thrown = Assert.IsType<ArgumentOutOfRangeException>(result.CrashException);
+        Assert.Contains("GraphicsDeviceOptions.OptionalFeatures has flags that aren't GraphicsFeatures members.", thrown.Message, StringComparison.Ordinal);
+        Assert.Null(harness.Backend.LastDevice);
+        Assert.DoesNotContain(harness.Journal, entry => entry.StartsWith("initialize", StringComparison.Ordinal));
     }
 
     private static Result<(IGraphicsBackend Backend, string? LoaderPath)> Backend(GraphicsHarness harness, string? loaderPath) =>

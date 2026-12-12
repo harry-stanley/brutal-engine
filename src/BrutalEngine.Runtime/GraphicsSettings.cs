@@ -36,4 +36,18 @@ public sealed record GraphicsSettings
     /// </summary>
     /// <remarks>The host loads it once for the process and passes the same library to the platform.</remarks>
     public string? VulkanLoaderPath { get; init; }
+
+    /// <summary>
+    /// The optional GPU features the game asks for. Default <see cref="GraphicsFeatures.None"/>. The host requests them
+    /// as the device's <see cref="GraphicsDeviceOptions.OptionalFeatures"/>, together with
+    /// <see cref="GraphicsFeatures.TimestampQueries"/> when it installs the debug overlay.
+    /// </summary>
+    /// <remarks>
+    /// A requested feature the adapter lacks is not enabled, and never fails the run: read
+    /// <see cref="GraphicsDevice.Capabilities"/> (<see cref="EngineContext.Graphics"/>) for the features the device has.
+    /// Flags that aren't <see cref="GraphicsFeatures"/> members are refused when the device is created:
+    /// <see cref="GraphicsDevice.Create(Graphics.Backend.IGraphicsBackend, GraphicsDeviceOptions)"/> throws
+    /// <see cref="System.ArgumentOutOfRangeException"/> at the host's GraphicsDevice step, which ends the run as a crash.
+    /// </remarks>
+    public GraphicsFeatures OptionalFeatures { get; init; }
 }
