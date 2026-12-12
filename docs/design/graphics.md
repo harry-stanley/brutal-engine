@@ -825,7 +825,7 @@ Every backend must pass `tests/BrutalEngine.Graphics.Conformance` (ADR-0002; doc
 - **Readback with tolerance:** rendered results are copied to `Readback` buffers and compared with expected pixels or golden images by a per-channel threshold plus a maximum differing-pixel ratio (docs/05 "Golden image"). References are produced on lavapipe; real GPUs may use a slightly wider tolerance, and any test that needs more than the default says why.
 - **No skipping on capabilities:** a test whose feature is missing asserts the documented unsupported behaviour (`Result` is `Unsupported`, `TryGetPassTimings` is `false`) instead of skipping.
 
-Test categories (C1 starts them; each later graphics issue adds its cases):
+Test categories (the suite covers each of them; a later graphics issue adds its cases to the category they belong to):
 
 | Category | Covers |
 |----------|--------|
@@ -839,7 +839,7 @@ Test categories (C1 starts them; each later graphics issue adds its cases):
 | Swapchain | headless (Linux lavapipe) and windowed (Windows lavapipe); macOS (MoltenVK) is best-effort and unverified, not run in CI ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)); resize, minimise, out-of-date, suboptimal, surface lost (the last three forced at an acquire and at a present by a test-local decorator of the backend device, which replaces the backend's status and otherwise forwards every call, so the real front end and backend handle it: this is docs/05's "mock surface layer"; the fault seam forces only device loss. A minimise is a window decorator reporting `WindowState.Minimized`, since `IWindow` has no minimise call) |
 | Timestamps | results arrive without waiting, or the unsupported path |
 | Device lost | loss forced at fence wait, submit, acquire, present and resource creation; event raised once; `Recover` recreates swapchains and calls owners; every old handle stale |
-| Misuse | every exception documented in this note |
+| Misuse | every exception documented in this note (its numbered sections and the backend interface), each mapped by a checklist to the row that asserts it |
 | Allocation | 1,000 steady-state frames of a representative scene allocate 0 managed bytes |
 
 ## The backend interface
