@@ -13,6 +13,7 @@ using BrutalEngine.TestUtilities;
 using BrutalEngine.World.Transforms;
 using SpriteStress.Components;
 using SpriteStress.Rendering;
+using SpriteStress.Tests.Benchmark;
 using Xunit;
 
 namespace SpriteStress.Tests.Rendering;
@@ -395,21 +396,51 @@ public sealed class SpriteRendererTests
         Assert.DoesNotContain(rig.Backend.LastDevice!.Calls, call => creations.Contains(call.Operation));
     }
 
-    [Fact]
-    public void Game_DeviceLost_StaysSteady()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Game_DeviceLost_StaysSteady(int framesInFlight)
     {
-        // A loss in the game's 20th frame: the host recovers the device, and the renderer's first draws on the new device,
-        // which make its upload rings, are marked as not steady again, so the steady frames still allocate nothing.
-        FakeGraphicsBackend backend = new(new FakeBackendScript { RecordCalls = false });
-        using HeadlessHost host = SceneRuns.Host(backend);
-        LossProbe probe = new(backend, 20);
+        // A loss in the game's 20th frame. The renderer's first draw in each frame slot makes the slot's upload ring, after
+        // the start and again on the recovered device, so it marks exactly those frames as not steady: framesInFlight each
+        // time, and no ring lands in a steady frame.
+        (HostRunResult run, int marked) = RunGame(framesInFlight, frame: 20, script: null);
 
-        HostRunResult result = host.Run(new ProbedModules(new SpriteStressGame(new SampleOptions { Sprites = 1_000 }), probe), 120 + 200);
+        Assert.Equal(0, run.SteadyStateAllocatedBytes);
+        Assert.Equal(2 * framesInFlight, marked);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Game_SurfaceLostAmongFirstDraws_LaterSlotsStillMarked(int framesInFlight)
+    {
+        // The game's second frame acquires no image (the surface is lost), so its slot draws for the first time only a
+        // round later; the slots after it still get their first draw marked, and no ring lands in a steady frame.
+        static void SurfaceLost(FakeBackendScript script) => script.SwapchainStatusNext(FakeBackendOperation.AcquireImage, SwapchainStatus.SurfaceLost, -1000000000);
+        (HostRunResult run, int marked) = RunGame(framesInFlight, frame: 1, script: SurfaceLost);
+
+        Assert.Equal(0, run.SteadyStateAllocatedBytes);
+        Assert.Equal(framesInFlight, marked);
+    }
+
+    // The game (1,000 sprites) for 200 frames after the splash, with a probe that scripts the backend at the end of a
+    // frame; the run's result and the frames the renderer marked as not steady.
+    private static (HostRunResult Result, int Marked) RunGame(int framesInFlight, int frame, Action<FakeBackendScript>? script)
+    {
+        FakeGraphicsBackend backend = new(new FakeBackendScript { RecordCalls = false });
+        using HeadlessHost host = BenchmarkRuns.Host(backend, new SampleOptions { Sprites = 1_000 }, framesInFlight);
+        LossProbe probe = new(backend, frame, script);
+
+        ProbedModules game = new(new SpriteStressGame(new SampleOptions { Sprites = 1_000 }), probe);
+
+        HostRunResult result = host.Run(game, 120 + 200);
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.True(probe.Lost);
         Assert.True(result.SteadyStateFrames >= 190, $"{result.SteadyStateFrames} steady-state frames");
-        Assert.Equal(0, result.SteadyStateAllocatedBytes);
+        return (result, game.Renderer!.MarkedFrames);
     }
 
     private static ulong[] Created(FakeBackendDevice device, FakeBackendOperation operation) =>

@@ -42,9 +42,9 @@ namespace SpriteStress.Rendering;
 /// <para>
 /// Main thread only, as the host calls it. Start-up allocates; <c>Extract</c> and <c>Record</c> allocate nothing, except
 /// the exceptions, the failed allocation's log line, and the device's first transient allocation in each frame slot, which
-/// makes the slot's upload ring: the renderer marks the frames of its first draws, as many as the frames in flight, as
-/// not steady (<see cref="EngineContext.MarkFrameNonSteady"/>). Without a graphics device (<c>--no-graphics</c>) it does
-/// nothing.
+/// makes the slot's upload ring: the renderer marks the frame of its first draw in each frame slot, after start-up and
+/// again after a device loss, as not steady (<see cref="EngineContext.MarkFrameNonSteady"/>). Without a graphics device
+/// (<c>--no-graphics</c>) it does nothing.
 /// </para>
 /// </remarks>
 /// <param name="capacity">The most sprites the world will hold: the staging memory's size, in instances; at least 1.</param>
@@ -75,7 +75,7 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
     private Query? _query;
     private SpriteInstance* _staging;
     private int _count;
-    private int _framesDrawn;
+    private int _ringSlots;
     private SceneBounds _view;
     private DebugLabel _label;
     private LogCategory _log;
@@ -90,6 +90,9 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
 
     /// <summary>The colour each frame's pass clears to: a dark blue, opaque.</summary>
     public static ColorValue ClearColor => new(0.0625f, 0.0625f, 0.125f, 1f);
+
+    /// <summary>The frames the renderer has marked as not steady (its first draw in each frame slot); for tests.</summary>
+    internal int MarkedFrames { get; private set; }
 
     /// <summary>The instances the last <c>Extract</c> staged, in query order.</summary>
     /// <remarks>Sound: the staging memory holds the capacity's instances, and <c>Extract</c> keeps the count within it.</remarks>
@@ -174,12 +177,18 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
             pass.SetVertexBuffer(0, instances.Buffer, instances.Offset);
             pass.Draw(new DrawArguments(VertexCount, _count));
 
-            // The first draw in each frame slot makes the slot's upload ring, which allocates: load-time work, so the
-            // host leaves those frames out of its steady-state count.
-            if (_framesDrawn < (_context?.Options.Graphics.FramesInFlight ?? 0))
+            // The first draw in each frame slot, since the start or the last loss, makes the slot's upload ring, which
+            // allocates: load-time work, so the host leaves that frame out of its steady-state count. A frame that drew
+            // nothing (no image, no sprites) made no ring, so its slot waits for its own first draw.
+            if (_context is { } context)
             {
-                _framesDrawn++;
-                _context!.MarkFrameNonSteady();
+                int frameSlot = 1 << (int)(_device!.FrameNumber % context.Options.Graphics.FramesInFlight);
+                if ((_ringSlots & frameSlot) == 0)
+                {
+                    _ringSlots |= frameSlot;
+                    context.MarkFrameNonSteady();
+                    MarkedFrames++;
+                }
             }
         }
 
@@ -189,12 +198,13 @@ internal sealed unsafe class SpriteRenderer(int capacity) : EngineModule(new Mod
     /// <summary>Drops every handle without a device call: the device's recovery discards the objects.</summary>
     /// <param name="device">The renderer's device, which is lost.</param>
     /// <remarks>
-    /// The recovered device makes new upload rings, so the renderer's next draws mark their frames as not steady again.
+    /// The recovered device makes new upload rings, so the renderer's next first draw in each frame slot marks its frame
+    /// as not steady again.
     /// </remarks>
     public void OnDeviceLost(GraphicsDevice device)
     {
         DropHandles();
-        _framesDrawn = 0;
+        _ringSlots = 0;
     }
 
     /// <summary>Makes every object again on the recreated device and queues the texture's upload for the next frame.</summary>
