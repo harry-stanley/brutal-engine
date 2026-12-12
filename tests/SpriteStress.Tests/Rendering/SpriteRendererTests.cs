@@ -360,6 +360,41 @@ public sealed class SpriteRendererTests
         Assert.Equal(new ColorTargetState(TextureFormat.Bgra8UnormSrgb, BlendState.AlphaBlending), Assert.Single(description.ColorTargets.ToArray()));
     }
 
+    [Theory]
+    [InlineData(FakeBackendOperation.CreateGraphicsPipeline)]
+    [InlineData(FakeBackendOperation.CreateDevice)]
+    public void DeviceLost_RecoveryFails_ReleasesCleanly(FakeBackendOperation operation)
+    {
+        // A recovery that fails part-way (the renderer's pipelines) or before any owner runs (the backend device): the
+        // renderer's handles went with the lost device, so neither the rollback nor the release destroys anything stale,
+        // and the rig's leak checks at its disposal find nothing.
+        using SpriteRig rig = new(Sprites);
+        Spawn(rig);
+        rig.LoseDevice();
+        rig.Script.FailNext(operation, new EngineError(ErrorKind.OutOfMemory, "scripted failure"));
+
+        Assert.True(rig.Device.Recover().IsFailure);
+
+        rig.Renderer.Release();
+    }
+
+    [Fact]
+    public void Release_Unregisters()
+    {
+        using SpriteRig rig = new(Sprites);
+        rig.Renderer.Release();
+
+        rig.LoseAndRecover();
+
+        // A released renderer makes nothing on the recovered device (and the rig's leak checks find nothing).
+        FakeBackendOperation[] creations =
+        [
+            FakeBackendOperation.CreateShaderModule, FakeBackendOperation.CreateBindGroupLayout, FakeBackendOperation.CreatePipelineLayout,
+            FakeBackendOperation.CreateSampler, FakeBackendOperation.CreateTexture, FakeBackendOperation.CreateBindGroup, FakeBackendOperation.CreateGraphicsPipeline,
+        ];
+        Assert.DoesNotContain(rig.Backend.LastDevice!.Calls, call => creations.Contains(call.Operation));
+    }
+
     [Fact]
     public void Game_DeviceLost_StaysSteady()
     {

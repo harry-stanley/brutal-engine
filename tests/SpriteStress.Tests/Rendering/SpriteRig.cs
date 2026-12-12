@@ -151,12 +151,21 @@ internal sealed class SpriteRig : IDisposable
     /// </summary>
     public void LoseAndRecover()
     {
+        LoseDevice();
+        Result recovered = Device.Recover();
+        Assert.True(recovered.IsSuccess, recovered.ToString());
+    }
+
+    /// <summary>
+    /// Loses the device as a driver would, without recovering it; the rig forgets its targets, which go with the old
+    /// device (so <see cref="Dispose"/> doesn't destroy them).
+    /// </summary>
+    public void LoseDevice()
+    {
         Script.FailNext(FakeBackendOperation.BeginFrame, new EngineError(ErrorKind.Unavailable, "scripted loss", -4));
         _ = Device.BeginFrame(out CommandList commands);
         Assert.Equal(FrameStatus.DeviceLost, Device.SubmitFrame(commands));
         _targets.Clear();
-        Result recovered = Device.Recover();
-        Assert.True(recovered.IsSuccess, recovered.ToString());
     }
 
     /// <summary>The commands of the last plan the fake executed, with no new blocks.</summary>
