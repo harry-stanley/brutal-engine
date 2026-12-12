@@ -17,8 +17,9 @@
     -->
     <PublishDocumentationFiles>false</PublishDocumentationFiles>
     <!--
-      JIT runs compile each method fully optimised at its first call, so the runtime compiles nothing after the warm-up
-      frames and the steady-state count measures the engine. With tiered compilation on, tier-up work lands on the frame
+      JIT runs keep the framework's precompiled (ReadyToRun) code, CoreLib's included, and never recompile it; code
+      without precompiled code, the engine's and the sample's, is compiled fully optimised at its first call. So the
+      runtime compiles nothing after the warm-up frames and the steady-state count measures the engine. With tiered compilation on, tier-up work lands on the frame
       thread in steady frames at times set by the background compiler, and two runtime-internal allocations were measured
       there: a 24 B statics box CoreLib sets up for RuntimeTypeCache's method-instantiation table (during an on-stack
       replacement compile), and 12,336 B when the runtime's shared cast cache grows to 512 entries. NativeAOT builds
