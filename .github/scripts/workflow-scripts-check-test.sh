@@ -239,6 +239,57 @@ step_shape $'        run: |\n\n      - run: echo next' "a block scalar with no c
 step_shape '        { run: echo flow }' "a step line that isn't key: value fails" "isn't a key: value pair"
 step_shape $'      -\n        run: echo nested' "a step whose keys start on the next line fails" "first key isn't on its - line"
 step_shape $'        run: |\n\t  echo tab' "a tab-indented line fails" "indented with a tab"
+step_shape $'        run: echo a\n          - b' "a plain run: value continued by a more-indented - line fails" \
+  "a plain run: value over several lines"
+
+# Flow-style (inline) jobs and steps fail loudly instead of passing with no run block read.
+check_workflow flow-steps << 'YAML'
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps: [{run: "echo 'x"}]
+YAML
+fails_with "a flow sequence on steps: fails" "only a block sequence of steps is supported"
+check_workflow flow-steps-next-line << 'YAML'
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      [ {run: "echo 'x"} ]
+YAML
+fails_with "a flow sequence on the line after steps: fails" "a line under steps: that isn't a - item"
+check_workflow flow-job << 'YAML'
+jobs:
+  build: {runs-on: ubuntu-24.04, steps: [{run: "echo 'x"}]}
+YAML
+fails_with "a flow mapping job fails" "only a block mapping job is supported"
+check_workflow flow-jobs << 'YAML'
+jobs: {build: {runs-on: ubuntu-24.04, steps: [{run: "echo 'x"}]}}
+YAML
+fails_with "a flow mapping on jobs: fails" "only a block mapping of jobs is supported"
+
+# A plain value ends at a comment, as GitHub reads it: this step runs echo "issue, which doesn't parse.
+check_workflow comment << 'YAML'
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Issue
+        run: echo "issue #5"
+YAML
+fails_with "a plain run: value is checked without its comment" "step 'Issue' (run: at line 6) fails bash -n"
+
+# Workflow commands need %, CR and LF escaped in the message.
+check_workflow percent << 'YAML'
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Coverage 100%
+        run: echo "unterminated
+YAML
+fails_with "a % in the message is escaped as %25" "step 'Coverage 100%25' (run: at line 6)"
+
 check_workflow default-shell << 'YAML'
 defaults:
   run:

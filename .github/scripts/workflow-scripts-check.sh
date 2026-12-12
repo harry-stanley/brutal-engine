@@ -11,7 +11,8 @@
 # GitHub replaces each ${{ ... }} expression before bash sees the script, so each is replaced by a placeholder word
 # first, in place: quotes around the expression stay as GitHub leaves them. The YAML is read line by line (no PyYAML on
 # the runners): run: as literal (|) or folded (>) block scalars, or as a plain one-line value, in the steps of the jobs
-# under the top-level jobs: key. Steps with a shell other than bash, and every other YAML shape of a run: value, fail.
+# under the top-level jobs: key. Steps with a shell other than bash, flow-style (inline) jobs: and steps, and every
+# other YAML shape of a run: value fail. A plain value ends at a comment (whitespace and #), as in YAML.
 set -euo pipefail
 
 if [ "$#" -eq 0 ]; then
@@ -26,6 +27,11 @@ KEY = re.compile(r"([A-Za-z0-9_.-]+|\"[^\"]*\"|'[^']*'):(?:[ \t]+(.*))?$")
 BLOCK_HEADER = re.compile(r"([|>])[+-]?(?:[ \t]+#.*)?$")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
 PLACEHOLDER = "GITHUB_EXPRESSION"
+
+
+def annotation(text):
+    """Text escaped for a workflow command's message: %, CR and LF."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 class Shape(Exception):
@@ -125,6 +131,7 @@ def extract(path, text):
         key = unquote(match.group(1)) if match else None
         value = (match.group(2) or "").strip() if match else body
         is_block = bool(match and value[:1] in ("|", ">"))
+        inline = bool(match and value and not value.startswith("#"))
         if is_block:
             if not BLOCK_HEADER.match(value):
                 raise Shape(number, f"the block scalar header '{value}' (indentation indicators aren't supported)")
@@ -135,6 +142,8 @@ def extract(path, text):
         if indent == 0:
             finish_step()
             in_jobs = key == "jobs" and not item
+            if in_jobs and inline:
+                raise Shape(number, f"jobs: {value}: only a block mapping of jobs is supported")
             has_jobs = has_jobs or in_jobs
             job = None
             continue
@@ -144,6 +153,8 @@ def extract(path, text):
             job_indent = indent
         if indent == job_indent and not item and key:
             finish_step()
+            if inline:
+                raise Shape(number, f"job {key}: {value}: only a block mapping job is supported")
             job, child_indent, steps_indent, item_indent, step_index = key, None, None, None, 0
             continue
         if indent <= job_indent or job is None:
@@ -160,7 +171,11 @@ def extract(path, text):
             finish_step()
             steps_indent = indent if key == "steps" else None
             item_indent = None
+            if key == "steps" and inline:
+                raise Shape(number, f"steps: {value}: only a block sequence of steps is supported")
             continue
+        if steps_indent is not None and not item and (step is None or indent < step["key_indent"]):
+            raise Shape(number, f"a line under steps: that isn't a - item: {body}")
         if step is None or key_indent != step["key_indent"]:
             continue
         if not match:
@@ -170,11 +185,11 @@ def extract(path, text):
         elif key == "run":
             if is_block:
                 script = fold(content) if value[0] == ">" else content
-            elif not value or value[0] in "\"'&*![{|>%@`":
+            elif not (value := re.split(r"(?:^|\s)#", value, maxsplit=1)[0].strip()) or value[0] in "\"'&*![{|>%@`":
                 raise Shape(number, f"run: {value or '(empty)'}: only block scalars and plain one-line values are supported")
             else:
                 following = next((l for l in lines[index:] if l.strip() and not l.strip().startswith("#")), "")
-                if len(following) - len(following.lstrip(" ")) > key_indent and not following.lstrip(" ").startswith("- "):
+                if len(following) - len(following.lstrip(" ")) > key_indent:
                     raise Shape(number, "a plain run: value over several lines: use a block scalar (| or >)")
                 script = [(value, number)]
             step["run"] = (number, script)
@@ -190,12 +205,14 @@ def check(path, scratch):
         with open(path, encoding="utf-8") as file:
             text = file.read()
     except (OSError, UnicodeDecodeError) as error:
-        print(f"::error::{path}: can't read the workflow: {error}", file=sys.stderr)
+        message = f"{path}: can't read the workflow: {error}"
+        print(f"::error::{annotation(message)}", file=sys.stderr)
         return 1
     try:
         blocks = extract(path, text)
     except Shape as error:
-        print(f"::error::{path}:{error.line}: {error} (workflow-scripts-check.sh can't read this shape)", file=sys.stderr)
+        message = f"{path}:{error.line}: {error} (workflow-scripts-check.sh can't read this shape)"
+        print(f"::error::{annotation(message)}", file=sys.stderr)
         return 1
     failures = 0
     for job, step, run_line, script in blocks:
@@ -214,8 +231,8 @@ def check(path, scratch):
             else:
                 messages.append(message.replace(file_name + ": ", "block ").replace(file_name, "block"))
         detail = "; ".join(messages) or f"exit {result.returncode}"
-        print(f"::error::{path}: job '{job}', step '{step}' (run: at line {run_line}) fails bash -n: {detail}",
-              file=sys.stderr)
+        message = f"{path}: job '{job}', step '{step}' (run: at line {run_line}) fails bash -n: {detail}"
+        print(f"::error::{annotation(message)}", file=sys.stderr)
     if failures == 0:
         print(f"ok    {path}: {len(blocks)} run blocks pass bash -n")
     return failures
