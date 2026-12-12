@@ -110,7 +110,7 @@ public sealed class RenderPathTests
             },
         };
 
-        (HostRunResult result, _) = harness.Execute(game, harness.Options(o => o with { FrameLimit = 2, Graphics = new GraphicsSettings { PresentMode = PresentMode.Mailbox } }));
+        (HostRunResult result, _) = harness.Execute(game, harness.Options(o => o with { FrameLimit = 2, Graphics = new GraphicsSettings { PresentMode = PresentMode.Mailbox }, DebugOverlay = false }));
 
         Assert.Equal(HostExitCode.Success, result.ExitCode);
         Assert.Equal(PresentMode.Mailbox, presentMode);

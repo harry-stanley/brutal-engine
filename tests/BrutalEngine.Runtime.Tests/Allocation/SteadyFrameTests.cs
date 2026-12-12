@@ -20,6 +20,9 @@ namespace BrutalEngine.Runtime.Tests.Allocation;
 /// <see cref="Big"/> bytes in each frame the row expects left out, so a total of exactly <see cref="Small"/> per counted
 /// frame shows which frames were left out, not only how many.
 /// </remarks>
+// Runs alone: the rows measure what the engine allocates on its own frame thread, and other hosts running on other
+// threads of the same process (a test-runner artefact, not a game) can put bytes into a measured frame.
+[Collection(nameof(OverlayModule.OverlaySteadyRunsAlone))]
 public sealed class SteadyFrameTests
 {
     private const int Frames = 6;

@@ -119,6 +119,14 @@ public sealed record EngineOptions
     public bool? LeakCheck { get; init; }
 
     /// <summary>
+    /// Whether the host installs the debug overlay (frame timings and the log over the game). Default
+    /// <see langword="true"/>. It takes effect only in development builds (<see cref="RuntimeFeatures.IsDevelopmentBuild"/>)
+    /// with a window and a graphics device, so never under <see cref="HeadlessMode.NoSurface"/>; a release build contains
+    /// no overlay code.
+    /// </summary>
+    public bool DebugOverlay { get; init; } = true;
+
+    /// <summary>
     /// The engine allocator, for the world and the graphics device. Default <see langword="null"/>: a heap allocator.
     /// </summary>
     /// <remarks>

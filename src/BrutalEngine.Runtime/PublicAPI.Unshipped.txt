@@ -44,6 +44,8 @@ BrutalEngine.Runtime.EngineOptions.ContentDirectory.get -> string?
 BrutalEngine.Runtime.EngineOptions.ContentDirectory.init -> void
 BrutalEngine.Runtime.EngineOptions.CrashReports.get -> BrutalEngine.Runtime.CrashReportOptions!
 BrutalEngine.Runtime.EngineOptions.CrashReports.init -> void
+BrutalEngine.Runtime.EngineOptions.DebugOverlay.get -> bool
+BrutalEngine.Runtime.EngineOptions.DebugOverlay.init -> void
 BrutalEngine.Runtime.EngineOptions.EngineOptions() -> void
 BrutalEngine.Runtime.EngineOptions.Equals(BrutalEngine.Runtime.EngineOptions? other) -> bool
 BrutalEngine.Runtime.EngineOptions.FrameLimit.get -> int?

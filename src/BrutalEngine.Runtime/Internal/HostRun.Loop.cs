@@ -157,13 +157,14 @@ internal sealed partial class HostRun
     }
 
     // One rendered frame: the device's frame begins, the modules extract and prepare, the swapchain image is acquired
-    // (after Prepare: only Record needs it), the modules record into it in start order, and the frame is submitted, also
-    // without an image; on a lost device too, whose frame calls are no-ops. A lost surface makes the host destroy and
-    // recreate the swapchain after the submit, unless the device is lost (recovery gives it a new surface); a failed
-    // recreation is fatal (a Running failure) unless a minimised main window cancelled it. Allocates nothing unless it
-    // recreates the swapchain: the device's recreation (Recreated, or Skipped after a recreation) or the host's (a lost
-    // surface) makes the frame non-steady. In a splash frame only the splash's current logo records, into an acquired
-    // image; after the submit the splash learns whether the frame presented, and a logo that can't record is fatal.
+    // (after Prepare: only Record needs it), the modules record into it in start order, then the debug overlay, and the
+    // frame is submitted, also without an image; on a lost device too, whose frame calls are no-ops. A lost surface
+    // makes the host destroy and recreate the swapchain after the submit, unless the device is lost (recovery gives it
+    // a new surface); a failed recreation is fatal (a Running failure) unless a minimised main window cancelled it.
+    // Allocates nothing unless it recreates the swapchain: the device's recreation (Recreated, or Skipped after a
+    // recreation) or the host's (a lost surface) makes the frame non-steady. In a splash frame only the splash's
+    // current logo records, into an acquired image; after the submit the splash learns whether the frame presented, and
+    // a logo that can't record is fatal.
     private HostFailure? Render(GraphicsDevice graphics, ModuleRegistry modules, in FrameContext frame)
     {
         bool splash = frame.Phase == HostPhase.Splash;
@@ -186,6 +187,13 @@ internal sealed partial class HostRun
         {
             RenderTarget target = new(status, image);
             modules.Record(in frame, commands, in target);
+
+            // The overlay records after every other module, so it draws on top; never over the splash. The switch is read
+            // here too, so release builds keep no call into the overlay's module.
+            if (RuntimeFeatures.IsDevelopmentBuild && _overlay is { } overlay)
+            {
+                overlay.RecordLast(in frame, commands, in target);
+            }
         }
 
         bool presented = graphics.SubmitFrame(commands) == FrameStatus.Ready && hasImage;

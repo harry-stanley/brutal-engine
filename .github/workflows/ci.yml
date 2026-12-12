@@ -493,7 +493,41 @@ jobs:
       - name: Publish HelloWindow (NativeAOT, ${{ matrix.rid }})
         run: >-
           dotnet publish samples/HelloWindow -c Release -r ${{ matrix.rid }} -o artifacts/hello-window/${{ matrix.rid }}
-          ${AOT_CC:+"-p:CppCompilerAndLinker=$AOT_CC"}
+          -p:IlcGenerateMapFile=true ${AOT_CC:+"-p:CppCompilerAndLinker=$AOT_CC"}
+      # Release turns the development-build switch off, so NativeAOT drops every type in namespace BrutalEngine.DebugOverlay
+      # (docs/design/runtime.md section 9); the map names symbols BrutalEngine_DebugOverlay_BrutalEngine_DebugOverlay_<type>.
+      - name: Check HelloWindow's release map has no debug overlay type
+        run: |
+          set -euo pipefail
+          map=$(find samples/HelloWindow/obj/Release -path '*/${{ matrix.rid }}/native/HelloWindow.map.xml')
+          test -s "$map"
+          if grep -q 'BrutalEngine_DebugOverlay_BrutalEngine_DebugOverlay_' "$map"; then
+            echo "::error::The release NativeAOT map names debug overlay types:"
+            grep -o 'BrutalEngine_DebugOverlay_BrutalEngine_DebugOverlay_[A-Za-z0-9_]*' "$map" | sort -u | head -20 || true
+            exit 1
+          fi
+          echo "No debug overlay type in $map."
+      # The check must be able to see them: the switch forced on (the props file's documented override, imported after
+      # samples/Directory.Build.targets) names them. Linux only, for time.
+      - name: Check a switch-on HelloWindow map has debug overlay types (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          targets=$RUNNER_TEMP/development-build-on.targets
+          cat > "$targets" <<'EOF'
+          <Project>
+            <ItemGroup>
+              <RuntimeHostConfigurationOption Remove="BrutalEngine.Runtime.DevelopmentBuild" />
+              <RuntimeHostConfigurationOption Include="BrutalEngine.Runtime.DevelopmentBuild" Value="true" Trim="true" />
+            </ItemGroup>
+          </Project>
+          EOF
+          dotnet publish samples/HelloWindow -c Release -r ${{ matrix.rid }} -o "$RUNNER_TEMP/hello-window-on" \
+            -p:IlcGenerateMapFile=true "-p:CustomAfterDirectoryBuildTargets=$targets" ${AOT_CC:+"-p:CppCompilerAndLinker=$AOT_CC"}
+          map=$(find samples/HelloWindow/obj/Release -path '*/${{ matrix.rid }}/native/HelloWindow.map.xml')
+          count=$(grep -c 'BrutalEngine_DebugOverlay_BrutalEngine_DebugOverlay_Overlay' "$map" || true)
+          echo "Debug overlay symbols in the switch-on map: $count"
+          test "$count" -gt 0
       # BRUTAL LICENSE 1.0, 2.1, 2.3 and 4.0: its licence, a credit with its copyright line, NOTICE.txt and each
       # package's third-party licences ship with the product (samples/Directory.Build.targets).
       - name: Check HelloWindow ships BRUTAL's LICENSE.txt, CREDITS.txt, NOTICE.txt and LICENSES/

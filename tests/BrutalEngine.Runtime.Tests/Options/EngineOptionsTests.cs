@@ -28,6 +28,7 @@ public sealed class EngineOptionsTests
         Assert.Null(options.UserDataDirectory);
         Assert.Null(options.ContentDirectory);
         Assert.Null(options.LeakCheck);
+        Assert.True(options.DebugOverlay);
         Assert.Null(options.Allocator);
 
         // The nested records start at their own types' defaults.
@@ -103,7 +104,6 @@ public sealed class EngineOptionsTests
     [Fact]
     public void Properties_AreTheNotesWithoutLaterOnes()
     {
-        // DebugOverlay arrives with the issue that adds its type.
         string[] names =
         [
             .. typeof(EngineOptions)
@@ -115,7 +115,7 @@ public sealed class EngineOptionsTests
         Assert.Equal(
             [
                 "Allocator", "Application", "ApplicationVersion", "Backends", "CommandLine", "ContentDirectory", "CrashReports",
-                "FrameLimit", "Graphics", "Headless", "LeakCheck", "Logging", "Loop", "Organization", "Splash", "UserDataDirectory",
+                "DebugOverlay", "FrameLimit", "Graphics", "Headless", "LeakCheck", "Logging", "Loop", "Organization", "Splash", "UserDataDirectory",
                 "Window", "World",
             ],
             names);

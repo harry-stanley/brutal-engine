@@ -371,6 +371,7 @@
         "type": "Project",
         "dependencies": {
           "BrutalEngine.Core": "[1.0.0, )",
+          "BrutalEngine.DebugOverlay": "[1.0.0, )",
           "BrutalEngine.Graphics": "[1.0.0, )",
           "BrutalEngine.Graphics.Vulkan": "[1.0.0, )",
           "BrutalEngine.Platform": "[1.0.0, )",
