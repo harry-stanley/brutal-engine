@@ -63,6 +63,8 @@ CI's `vulkan-smoke` job runs the sample headless on Linux (`--headless --frames 
 windowed on Windows (`--frames 5000 --exercise-resize --validation --require-cpu`), with the JIT and as NativeAOT. Each
 run fails unless both lines show a splash, at least one scene frame and 0 steady-state bytes, and validation messages
 fail it with exit code 2. CI also checks the published output's licence files and that it holds no XML doc files.
+The JIT build runs with tiered compilation off, as every sample does, because tier-up work would otherwise make the
+runtime allocate on the frame thread during steady frames ([testing strategy](../../docs/05-testing-strategy.md#allocation-tests)).
 
 ## Credits
 
