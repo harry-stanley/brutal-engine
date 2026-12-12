@@ -63,6 +63,18 @@ check full "SDL3 platform backend tests (Gpu trait)" "tests/BrutalEngine.Platfor
 check full "Vulkan backend tests (Gpu trait)" "tests/BrutalEngine.Graphics.Vulkan.Tests/LoaderSetupTests.cs"
 check full "graphics conformance suite" "tests/BrutalEngine.Graphics.Conformance/Device/DeviceTests.cs"
 check full "graphics conformance suite's project and lock file" "tests/BrutalEngine.Graphics.Conformance/BrutalEngine.Graphics.Conformance.csproj${nl}tests/BrutalEngine.Graphics.Conformance/packages.lock.json"
+# The debug overlay's tests hold Gpu-trait tests and the smoke harness's golden image; the harness compiles three
+# TestUtilities files. The rest of TestUtilities, and TestUtilities' own tests, stay fast.
+check full "debug overlay GPU tests (Gpu trait)" "tests/BrutalEngine.DebugOverlay.Tests/Gpu/OverlayGpuTests.cs"
+check full "debug overlay golden image (embedded by the smoke harness)" "tests/BrutalEngine.DebugOverlay.Tests/Gpu/Golden/frame-srgb.png"
+check full "debug overlay tests' project and lock file" "tests/BrutalEngine.DebugOverlay.Tests/BrutalEngine.DebugOverlay.Tests.csproj${nl}tests/BrutalEngine.DebugOverlay.Tests/packages.lock.json"
+check full "debug overlay CPU tests (same project)" "tests/BrutalEngine.DebugOverlay.Tests/Input/KeyMapTests.cs"
+check full "PNG codec (compiled into the smoke harness)" "tests/TestUtilities/Png.cs"
+check full "image diff (compiled into the smoke harness)" "tests/TestUtilities/ImageDiff.cs${nl}docs/a.md"
+check full "image diff result (compiled into the smoke harness)" "tests/TestUtilities/ImageDiffResult.cs"
+check fast "image diff's own tests" "tests/TestUtilities.Tests/ImageDiffTests.cs"
+check fast "TestUtilities file named like the image diff" "tests/TestUtilities/ImageDiffs.cs"
+check fast "docs page named like the overlay tests" "docs/a.md${nl}docs/tests/BrutalEngine.DebugOverlay.Tests/Gpu.md${nl}src/BrutalEngine.Analyzers/DiscardedStatusResultAnalyzer.cs"
 check full "CI workflow" ".github/workflows/ci.yml"
 check full "pinned natives" "natives/macos-vulkan/pins.env"
 check full "composite action" ".github/actions/setup-software-vulkan/action.yml"

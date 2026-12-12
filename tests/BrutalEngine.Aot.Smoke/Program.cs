@@ -12,7 +12,8 @@ namespace BrutalEngine.Aot.Smoke;
 /// <remarks>
 /// Usage: <c>BrutalEngine.Aot.Smoke vulkan-offscreen [options]</c> or <c>BrutalEngine.Aot.Smoke graphics-vulkan
 /// [--vulkan-loader &lt;path&gt;]</c> or <c>BrutalEngine.Aot.Smoke graphics-device</c> or <c>BrutalEngine.Aot.Smoke world</c>
-/// or <c>BrutalEngine.Aot.Smoke generated-system-first-run</c>; the options are listed in the usage text.
+/// or <c>BrutalEngine.Aot.Smoke generated-system-first-run</c> or <c>BrutalEngine.Aot.Smoke overlay-offscreen</c>; the
+/// options are listed in the usage text.
 /// Exit codes are listed in <see cref="ExitCode"/>.
 /// </remarks>
 internal static class Program
@@ -34,6 +35,9 @@ internal static class Program
           run a world with generated components and systems for 60 frames, then check its sums and leaks; no options
         Usage: BrutalEngine.Aot.Smoke generated-system-first-run
           run a schedule, add a generated system, and check its first run allocates no managed bytes; no options
+        Usage: BrutalEngine.Aot.Smoke overlay-offscreen
+          draw the debug overlay's deterministic frame offscreen with validation and compare it with its golden image;
+          no options
         """;
 
     private static int Main(string[] args)
@@ -52,7 +56,7 @@ internal static class Program
         SmokeOptions? options = null;
         string? loaderPath = null;
         // The scenarios that take no options.
-        string? plain = args.Length > 0 && args[0] is GraphicsDeviceScenario.Name or WorldScenario.Name or GeneratedSystemFirstRunScenario.Name
+        string? plain = args.Length > 0 && args[0] is GraphicsDeviceScenario.Name or WorldScenario.Name or GeneratedSystemFirstRunScenario.Name or OverlayOffscreenScenario.Name
             ? args[0]
             : null;
         string error = $"{plain} takes no options.";
@@ -71,6 +75,7 @@ internal static class Program
         {
             ExitCode result = plain == WorldScenario.Name ? WorldScenario.Run()
                 : plain == GeneratedSystemFirstRunScenario.Name ? GeneratedSystemFirstRunScenario.Run()
+                : plain == OverlayOffscreenScenario.Name ? OverlayOffscreenScenario.Run()
                 : plain is not null ? GraphicsDeviceScenario.Run()
                 : options is null ? GraphicsVulkanScenario.Run(loaderPath) : VulkanOffscreenScenario.Run(options);
             Console.WriteLine(result == ExitCode.Pass ? "PASS" : $"FAIL ({result})");
@@ -89,7 +94,7 @@ internal static class Program
         error = string.Empty;
         if (args.Length == 0 || args[0] != "vulkan-offscreen")
         {
-            error = "Expected the scenario name 'vulkan-offscreen', 'graphics-vulkan', 'graphics-device', 'world' or 'generated-system-first-run'.";
+            error = "Expected the scenario name 'vulkan-offscreen', 'graphics-vulkan', 'graphics-device', 'world', 'generated-system-first-run' or 'overlay-offscreen'.";
             return false;
         }
 
@@ -170,7 +175,7 @@ internal enum ExitCode
     /// <summary>Everything worked and validation reported nothing.</summary>
     Pass = 0,
 
-    /// <summary>Rendering completed but the read-back pixels were wrong.</summary>
+    /// <summary>Rendering completed but the read-back pixels were wrong (for overlay-offscreen: didn't match the golden image).</summary>
     PixelMismatch = 1,
 
     /// <summary>The Khronos validation layer reported at least one error or warning.</summary>
