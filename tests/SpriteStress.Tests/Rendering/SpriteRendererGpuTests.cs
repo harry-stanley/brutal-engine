@@ -48,34 +48,45 @@ public sealed class SpriteRendererGpuTests(ITestOutputHelper output)
         Result<GraphicsDevice> created = GraphicsDevice.Create(backend.Value, new GraphicsDeviceOptions { Logger = logger, Allocator = memory, Validation = true, ApplicationName = "SpriteStress.Tests" });
         Assert.True(created.IsSuccess, created.ToString());
         GraphicsDevice device = created.Value;
-        output.WriteLine($"Adapter: {device.Adapter.Name}");
-        using (EcsWorld world = new(new WorldOptions { Allocator = memory }))
-        {
-            foreach ((Matrix3x2 matrix, uint rgba) in _sprites)
-            {
-                _ = world.Spawn(new WorldTransform2D { Matrix = matrix }, new SpriteTint { Rgba = rgba });
-            }
 
-            SpriteRenderer renderer = new(_sprites.Length);
-            try
+        // Disposed whatever happens: a failed assertion must not leave a live VkDevice, which on NVIDIA Linux can crash
+        // the test host at exit and hide the failure.
+        try
+        {
+            output.WriteLine($"Adapter: {device.Adapter.Name}");
+            using (EcsWorld world = new(new WorldOptions { Allocator = memory }))
             {
-                Assert.True(renderer.Initialize(device, world, memory, new SceneBounds(Size, Size), logger.CreateCategory(SpriteRenderer.ModuleName)).IsSuccess);
-                foreach (TextureFormat format in (TextureFormat[])[TextureFormat.Rgba8Unorm, TextureFormat.Rgba8UnormSrgb, TextureFormat.Bgra8Unorm, TextureFormat.Bgra8UnormSrgb])
+                foreach ((Matrix3x2 matrix, uint rgba) in _sprites)
                 {
-                    AssertSprites(format, Render(device, renderer, format));
+                    _ = world.Spawn(new WorldTransform2D { Matrix = matrix }, new SpriteTint { Rgba = rgba });
+                }
+
+                SpriteRenderer renderer = new(_sprites.Length);
+                try
+                {
+                    Assert.True(renderer.Initialize(device, world, memory, new SceneBounds(Size, Size), logger.CreateCategory(SpriteRenderer.ModuleName)).IsSuccess);
+                    foreach (TextureFormat format in (TextureFormat[])[TextureFormat.Rgba8Unorm, TextureFormat.Rgba8UnormSrgb, TextureFormat.Bgra8Unorm, TextureFormat.Bgra8UnormSrgb])
+                    {
+                        AssertSprites(format, Render(device, renderer, format));
+                    }
+                }
+                finally
+                {
+                    renderer.Release();
                 }
             }
-            finally
-            {
-                renderer.Release();
-            }
+
+            GraphicsStatistics statistics = device.Statistics;
+            Assert.True(statistics.ValidationErrors == 0 && statistics.ValidationWarnings == 0, statistics.ToString());
+            device.ThrowIfLeaks();
+        }
+        finally
+        {
+            device.Dispose();
         }
 
-        GraphicsStatistics statistics = device.Statistics;
-        Assert.True(statistics.ValidationErrors == 0 && statistics.ValidationWarnings == 0, statistics.ToString());
-        device.ThrowIfLeaks();
-        device.Dispose();
         memory.ThrowIfLeaks();
+
         Assert.DoesNotContain(log, entry => entry.Level >= LogLevel.Warning);
     }
 
