@@ -45,7 +45,7 @@ public sealed class OverlayGpuTests(OverlayGpuFixture fixture, ITestOutputHelper
     public void DeterministicFrame_MatchesGolden(TextureFormat format) => fixture.Run(output, adapter =>
     {
         (byte[] pixels, _) = Render(adapter, GoldenTarget.Full(format));
-        Compare(adapter, GoldenTarget.IsSrgb(format) ? "frame-srgb.png" : "frame-unorm.png", pixels, $"{nameof(DeterministicFrame_MatchesGolden)}-{format}");
+        Compare(adapter, GoldenTarget.IsSrgb(format) ? "frame-srgb.png" : "frame-unorm.png", pixels, _frameSize, $"{nameof(DeterministicFrame_MatchesGolden)}-{format}");
     });
 
     [Fact]
@@ -89,7 +89,7 @@ public sealed class OverlayGpuTests(OverlayGpuFixture fixture, ITestOutputHelper
     [Fact]
     public void Scissor_CutsTextAtClipEdge() => fixture.Run(output, adapter =>
     {
-        byte[] reference = Golden("frame-unorm.png");
+        byte[] reference = Golden("frame-unorm.png", _frameSize);
 
         (byte[] pixels, _) = Render(adapter, GoldenTarget.Full(TextureFormat.Rgba8Unorm));
 
@@ -106,7 +106,8 @@ public sealed class OverlayGpuTests(OverlayGpuFixture fixture, ITestOutputHelper
     });
 
     // The overlay is given the texture's top-left 600 x 300 pixels of a 960 x 440 window: every pixel right of or below
-    // that keeps the clear colour, exactly.
+    // that keeps the clear colour, exactly, and the target itself matches Golden/small-target.png, the panels at their
+    // full size cut at the target's edges.
     [Fact]
     public void SmallTarget_ClipsToTarget() => fixture.Run(output, adapter =>
     {
@@ -122,7 +123,18 @@ public sealed class OverlayGpuTests(OverlayGpuFixture fixture, ITestOutputHelper
                 AssertPixel(pixels, x, y, GoldenTarget.Background, 0);
             }
         }
+
+        byte[] inside = new byte[SmallWidth * SmallHeight * 4];
+        for (int y = 0; y < SmallHeight; y++)
+        {
+            pixels.AsSpan(y * GoldenFrame.Width * 4, SmallWidth * 4).CopyTo(inside.AsSpan(y * SmallWidth * 4));
+        }
+
+        Compare(adapter, "small-target.png", inside, new Size(SmallWidth, SmallHeight), nameof(SmallTarget_ClipsToTarget));
     });
+
+    // The golden frame's size: the window's.
+    private static readonly Size _frameSize = new(GoldenFrame.Width, GoldenFrame.Height);
 
     // Smaller than the window on both sides, and cutting through both panels.
     private const int SmallWidth = 600;
@@ -168,9 +180,8 @@ public sealed class OverlayGpuTests(OverlayGpuFixture fixture, ITestOutputHelper
         Assert.True(equal, $"pixel ({x}, {y}) is ({pixel[0]}, {pixel[1]}, {pixel[2]}, {pixel[3]}), expected ({expected.R}, {expected.G}, {expected.B}, 255) within {tolerance}");
     }
 
-    private void Compare(GpuAdapter adapter, string golden, byte[] actual, string name)
+    private void Compare(GpuAdapter adapter, string golden, byte[] actual, Size size, string name)
     {
-        var size = new Size(GoldenFrame.Width, GoldenFrame.Height);
         string? regenerate = Environment.GetEnvironmentVariable(RegenerateVariable);
         if (!string.IsNullOrEmpty(regenerate))
         {
@@ -182,7 +193,7 @@ public sealed class OverlayGpuTests(OverlayGpuFixture fixture, ITestOutputHelper
             Assert.Fail($"{RegenerateVariable} is set: wrote {adapter}'s frame as {golden} into {regenerate} instead of comparing.");
         }
 
-        byte[] reference = Golden(golden);
+        byte[] reference = Golden(golden, size);
         ImageDiffResult result = adapter.Tolerance.Compare(size, reference, actual);
         output.WriteLine($"{adapter}, {golden}: {result}");
         string? written = result.WriteImagesOnFailure($"{name}-{adapter.Info.Index}");
@@ -201,15 +212,15 @@ public sealed class OverlayGpuTests(OverlayGpuFixture fixture, ITestOutputHelper
         return largest;
     }
 
-    // A reference image's pixels, which must be GoldenFrame's size.
-    private static byte[] Golden(string name)
+    // A reference image's pixels, which must be of the given size.
+    private static byte[] Golden(string name, Size expected)
     {
         using Stream? stream = typeof(OverlayGpuTests).Assembly.GetManifestResourceStream($"Gpu/Golden/{name}");
         Assert.True(stream is not null, $"The reference Gpu/Golden/{name} isn't embedded.");
         using var memory = new MemoryStream();
         stream.CopyTo(memory);
         byte[] reference = Png.Decode(memory.ToArray(), out Size size);
-        Assert.Equal(new Size(GoldenFrame.Width, GoldenFrame.Height), size);
+        Assert.Equal(expected, size);
         return reference;
     }
 }
