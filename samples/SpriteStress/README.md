@@ -132,8 +132,10 @@ The shader, `Shaders/sprite.slang`, makes each sprite's quad from the vertex ind
 centred on the sprite's origin, placed by its world matrix and projected from the view (the window's content size, the
 scene's bounds) onto the swapchain image. It colours the quad with the tint times a small white disc texture made at
 start-up and uploaded once, alpha-blended over what's below. On an sRGB swapchain the tint is decoded to linear first.
-The renderer makes one pipeline per swapchain format at start-up. After changing the shader, cook it again and commit the
-SPIR-V with it:
+The renderer makes one pipeline per swapchain format at start-up. It owns GPU objects of the device, so when the device
+is lost and the host recovers it, the renderer makes every object again (the texture, uploaded again, the sampler, the
+pipelines and the bind group among them) and the next frame draws again. After changing the shader, cook it again and
+commit the SPIR-V with it:
 
 ```sh
 dotnet run --project tools/BrutalEngine.Cook -c Release -- shader --manifest samples/SpriteStress/Shaders/shaders.cook.json

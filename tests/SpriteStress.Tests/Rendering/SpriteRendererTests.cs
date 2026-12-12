@@ -13,6 +13,7 @@ using BrutalEngine.TestUtilities;
 using BrutalEngine.World.Transforms;
 using SpriteStress.Components;
 using SpriteStress.Rendering;
+using SpriteStress.Tests.Benchmark;
 using Xunit;
 
 namespace SpriteStress.Tests.Rendering;
@@ -310,6 +311,140 @@ public sealed class SpriteRendererTests
         byte[] push = commands.Skip(pass).First(c => c.Kind == CommandKind.PushConstants).Bytes;
         Assert.Equal(Push(320f, 200f, false)[..24], push[..24]);
     }
+
+    [Fact]
+    public void DeviceLost_Recreated()
+    {
+        using SpriteRig rig = new(Sprites);
+        Spawn(rig);
+        _ = rig.Run();
+
+        rig.LoseAndRecover();
+
+        // On the new backend device: both shader modules, both layouts, the sampler, the texture, its bind group and a
+        // pipeline per swapchain format.
+        FakeBackendDevice fresh = rig.Backend.LastDevice!;
+        FakeBackendOperation[] creations =
+        [
+            FakeBackendOperation.CreateShaderModule, FakeBackendOperation.CreateBindGroupLayout, FakeBackendOperation.CreatePipelineLayout,
+            FakeBackendOperation.CreateSampler, FakeBackendOperation.CreateTexture, FakeBackendOperation.CreateBindGroup, FakeBackendOperation.CreateGraphicsPipeline,
+        ];
+        Assert.Equal([2, 1, 1, 1, 1, 1, 4], creations.Select(operation => fresh.Calls.Count(call => call.Operation == operation)));
+
+        // The next frame draws again, with the new bind group and one of the new pipelines, and uploads the texture again:
+        // its 16 x 16 RGBA texels are the frame's only upload.
+        SpriteRig.Frame frame = rig.Run();
+
+        Assert.Equal(new DrawArguments(6, Sprites), frame.Single<DrawArguments>(CommandKind.Draw));
+        Assert.Equal(Created(fresh, FakeBackendOperation.CreateBindGroup).Single(), frame.Single<SetBindGroupCommand>(CommandKind.SetBindGroup).BindGroup);
+        Assert.Contains(frame.Single<SetPipelineCommand>(CommandKind.SetPipeline).Pipeline, Created(fresh, FakeBackendOperation.CreateGraphicsPipeline));
+        Assert.Equal(16 * 16 * 4, rig.Device.Statistics.UploadBytesLastFrame);
+    }
+
+    [Fact]
+    public void Pipeline_ReadsInstancesInTheirLayout()
+    {
+        // The layout the shader's InstanceInput declares, at SpriteInstance's offsets: a swapped pair of matrix rows draws
+        // this sample's square, symmetric sprites the same, so only this row sees it.
+        using SpriteRig rig = new(1);
+
+        GraphicsPipelineDescription description = rig.Renderer.Pipeline(TextureFormat.Bgra8UnormSrgb);
+
+        VertexBufferLayout layout = Assert.Single(description.VertexBuffers.ToArray());
+        Assert.Equal((32, VertexStepMode.Instance), (layout.Stride, layout.StepMode));
+        VertexAttribute[] expected =
+        [
+            new(0, VertexFormat.Float32x2, 0), new(1, VertexFormat.Float32x2, 8), new(2, VertexFormat.Float32x2, 16), new(3, VertexFormat.Unorm8x4, 24),
+        ];
+        Assert.Equal(expected, layout.Attributes.ToArray());
+        Assert.Equal((0, 24, 28), ((int)Marshal.OffsetOf<SpriteInstance>("World"), (int)Marshal.OffsetOf<SpriteInstance>("Rgba"), (int)Marshal.OffsetOf<SpriteInstance>("Reserved")));
+        Assert.Equal(new ColorTargetState(TextureFormat.Bgra8UnormSrgb, BlendState.AlphaBlending), Assert.Single(description.ColorTargets.ToArray()));
+    }
+
+    [Theory]
+    [InlineData(FakeBackendOperation.CreateGraphicsPipeline)]
+    [InlineData(FakeBackendOperation.CreateDevice)]
+    public void DeviceLost_RecoveryFails_ReleasesCleanly(FakeBackendOperation operation)
+    {
+        // A recovery that fails part-way (the renderer's pipelines) or before any owner runs (the backend device): the
+        // renderer's handles went with the lost device, so neither the rollback nor the release destroys anything stale,
+        // and the rig's leak checks at its disposal find nothing.
+        using SpriteRig rig = new(Sprites);
+        Spawn(rig);
+        rig.LoseDevice();
+        rig.Script.FailNext(operation, new EngineError(ErrorKind.OutOfMemory, "scripted failure"));
+
+        Assert.True(rig.Device.Recover().IsFailure);
+
+        rig.Renderer.Release();
+    }
+
+    [Fact]
+    public void Release_Unregisters()
+    {
+        using SpriteRig rig = new(Sprites);
+        rig.Renderer.Release();
+
+        rig.LoseAndRecover();
+
+        // A released renderer makes nothing on the recovered device (and the rig's leak checks find nothing).
+        FakeBackendOperation[] creations =
+        [
+            FakeBackendOperation.CreateShaderModule, FakeBackendOperation.CreateBindGroupLayout, FakeBackendOperation.CreatePipelineLayout,
+            FakeBackendOperation.CreateSampler, FakeBackendOperation.CreateTexture, FakeBackendOperation.CreateBindGroup, FakeBackendOperation.CreateGraphicsPipeline,
+        ];
+        Assert.DoesNotContain(rig.Backend.LastDevice!.Calls, call => creations.Contains(call.Operation));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Game_DeviceLost_StaysSteady(int framesInFlight)
+    {
+        // A loss in the game's 20th frame. The renderer's first draw in each frame slot makes the slot's upload ring, after
+        // the start and again on the recovered device, so it marks exactly those frames as not steady: framesInFlight each
+        // time, and no ring lands in a steady frame.
+        (HostRunResult run, int marked) = RunGame(framesInFlight, frame: 20, script: null);
+
+        Assert.Equal(0, run.SteadyStateAllocatedBytes);
+        Assert.Equal(2 * framesInFlight, marked);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Game_SurfaceLostAmongFirstDraws_LaterSlotsStillMarked(int framesInFlight)
+    {
+        // The game's second frame acquires no image (the surface is lost), so its slot draws for the first time only a
+        // round later; the slots after it still get their first draw marked, and no ring lands in a steady frame.
+        static void SurfaceLost(FakeBackendScript script) => script.SwapchainStatusNext(FakeBackendOperation.AcquireImage, SwapchainStatus.SurfaceLost, -1000000000);
+        (HostRunResult run, int marked) = RunGame(framesInFlight, frame: 1, script: SurfaceLost);
+
+        Assert.Equal(0, run.SteadyStateAllocatedBytes);
+        Assert.Equal(framesInFlight, marked);
+    }
+
+    // The game (1,000 sprites) for 200 frames after the splash, with a probe that scripts the backend at the end of a
+    // frame; the run's result and the frames the renderer marked as not steady.
+    private static (HostRunResult Result, int Marked) RunGame(int framesInFlight, int frame, Action<FakeBackendScript>? script)
+    {
+        FakeGraphicsBackend backend = new(new FakeBackendScript { RecordCalls = false });
+        using HeadlessHost host = BenchmarkRuns.Host(backend, new SampleOptions { Sprites = 1_000 }, framesInFlight);
+        LossProbe probe = new(backend, frame, script);
+
+        ProbedModules game = new(new SpriteStressGame(new SampleOptions { Sprites = 1_000 }), probe);
+
+        HostRunResult result = host.Run(game, 120 + 200);
+
+        Assert.Equal(HostExitCode.Success, result.ExitCode);
+        Assert.True(probe.Lost);
+        Assert.True(result.SteadyStateFrames >= 190, $"{result.SteadyStateFrames} steady-state frames");
+        return (result, game.Renderer!.MarkedFrames);
+    }
+
+    private static ulong[] Created(FakeBackendDevice device, FakeBackendOperation operation) =>
+        [.. device.Calls.Where(call => call.Operation == operation).Select(call => call.Id)];
 
     private static void Spawn(SpriteRig rig)
     {
