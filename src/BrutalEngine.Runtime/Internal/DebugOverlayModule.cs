@@ -25,7 +25,8 @@ namespace BrutalEngine.Runtime.Internal;
 /// it holds, the device's tick buffer grown by a read with more passes than any before, and a frame slot's upload ring
 /// created by the overlay's first draws in it (each frame is then marked non-steady, except a tick buffer growth past
 /// 64 passes); the one log line when a frame fills the pass buffer; and the log line of the first failed record of each
-/// error kind.
+/// error kind. Overlays on several threads of one process (as in a test process running hosts in parallel) contend on
+/// the process-wide ImGui lock, and a contended entry allocates on the waiting thread; a game's single host doesn't.
 /// </para>
 /// </remarks>
 internal sealed class DebugOverlayModule : EngineModule
