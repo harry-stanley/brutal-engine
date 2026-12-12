@@ -60,15 +60,34 @@ internal static class OverlayOffscreenScenario
     /// <see cref="ExitCode.SetupFailure"/>, also for a window of another size or scale and for any other log record at
     /// <see cref="LogLevel.Warning"/> or above.
     /// </returns>
+    /// <remarks>
+    /// The log's records at <see cref="LogLevel.Warning"/> or above are printed after the run, also when it throws, so the
+    /// validation and driver messages that led to a setup failure come before the harness's <c>FAIL (setup)</c> line.
+    /// </remarks>
     public static ExitCode Run()
     {
         MemoryLogSink sink = new(256, 65536);
         ExitCode result;
-        using (Logger logger = new(new LoggerOptions { Sinks = [sink] }))
+        (int Validation, int Warnings) logged;
+        try
         {
+            // Disposed before the records are read, so the device's teardown messages are in.
+            using Logger logger = new(new LoggerOptions { Sinks = [sink] });
             result = RunPlatform(logger);
         }
+        finally
+        {
+            logged = PrintWarnings(sink);
+        }
 
+        return logged.Validation != 0 ? ExitCode.ValidationMessages
+            : result == ExitCode.Pass && (logged.Warnings != 0 || sink.DroppedCount != 0) ? ExitCode.SetupFailure
+            : result;
+    }
+
+    // Prints every record at Warning or above, then a summary; returns the validation messages and the other warnings.
+    private static (int Validation, int Warnings) PrintWarnings(MemoryLogSink sink)
+    {
         var records = new MemoryLogRecord[sink.CapacityEntries];
         int count = sink.CopyTo(records, new byte[sink.CapacityBytes]);
         int validation = 0;
@@ -84,9 +103,7 @@ internal static class OverlayOffscreenScenario
         }
 
         Console.WriteLine($"Log: {validation} validation messages, {warnings} other warnings or errors, {sink.DroppedCount} dropped.");
-        return validation != 0 ? ExitCode.ValidationMessages
-            : result == ExitCode.Pass && (warnings != 0 || sink.DroppedCount != 0) ? ExitCode.SetupFailure
-            : result;
+        return (validation, warnings);
     }
 
     private static ExitCode RunPlatform(Logger logger)

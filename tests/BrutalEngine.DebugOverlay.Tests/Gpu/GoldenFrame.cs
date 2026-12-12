@@ -48,13 +48,14 @@ internal static class GoldenFrame
     // The clock moves 250 ms between lines, from ManualTimeProvider.Start (2026-01-01 00:00:00 UTC).
     private static readonly TimeSpan _lineStep = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>Draws the frame on <paramref name="device"/> and reads it back.</summary> <param name="device">The
-    /// device; owned by the calling thread.</param> <param name="platform">The overlay's platform.</param>
+    /// <summary>Draws the frame on <paramref name="device"/> and reads it back.</summary>
+    /// <param name="device">The device; owned by the calling thread.</param>
+    /// <param name="platform">The overlay's platform.</param>
     /// <param name="window">The overlay's window: <see cref="Width"/> x <see cref="Height"/> pixels at scale 1.</param>
-    /// <param name="logger">The overlay's own logger (not the log tail's).</param> <param name="allocator">The
-    /// overlay's allocator.</param> <param name="target">The texture's format, the part of it the overlay is given, and
-    /// its clear colour.</param> <returns>The whole texture's pixels, <see cref="Width"/> x <see cref="Height"/>, and
-    /// the last frame's stats.</returns>
+    /// <param name="logger">The overlay's own logger (not the log tail's).</param>
+    /// <param name="allocator">The overlay's allocator.</param>
+    /// <param name="target">The texture's format, the part of it the overlay is given, and its clear colour.</param>
+    /// <returns>The whole texture's pixels, <see cref="Width"/> x <see cref="Height"/>, and the last frame's stats.</returns>
     public static (byte[] Pixels, OverlayRecordStats Stats) Render(
         GraphicsDevice device, IPlatform platform, IWindow window, Logger logger, INativeAllocator allocator, in GoldenTarget target)
     {
