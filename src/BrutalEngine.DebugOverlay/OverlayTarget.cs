@@ -21,8 +21,10 @@ namespace BrutalEngine.DebugOverlay;
 /// <para>
 /// <see cref="Overlay.Record"/> checks the size and the format, and throws <see cref="ArgumentOutOfRangeException"/> for a
 /// width or height below 1 or a format that isn't a defined member other than <see cref="TextureFormat.Undefined"/>. It
-/// doesn't check that the size and the format are the view's own: a smaller size clips the overlay's scissors and
-/// viewport to it, and a format the view doesn't have makes the pass's <c>SetPipeline</c> throw.
+/// doesn't check that the size and the format are the view's own: a smaller size clamps the overlay's scissors to it,
+/// and a format the view doesn't have makes the pass's <c>SetPipeline</c> throw. The size doesn't set the viewport,
+/// which covers ImGui's display (the window's pixel size): a target smaller than the window cuts the panels at its edge
+/// instead of scaling them down.
 /// </para>
 /// <para>A plain value: immutable and safe to use from any thread. No member allocates, except the generated <c>ToString</c>.</para>
 /// </remarks>
