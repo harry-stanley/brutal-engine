@@ -1,7 +1,9 @@
 using System;
+using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
 using BrutalEngine.Runtime;
 using BrutalEngine.TestUtilities;
+using SpriteStress.Benchmark;
 using SpriteStress.Systems;
 using Xunit;
 
@@ -19,6 +21,26 @@ public sealed class SpriteStressGameTests
 
         Assert.Equal(("BrutalEngine", "SpriteStress"), (engine.Organization, engine.Application));
         Assert.Equal(["--frames", "60", "--no-graphics"], engine.CommandLine);
+    }
+
+    [Fact]
+    public void BenchmarkMode_RequestsTimestamps()
+    {
+        SampleOptions options = new() { Benchmark = new BenchmarkOptions() };
+
+        EngineOptions engine = SpriteStressGame.CreateEngineOptions(options);
+
+        // Only the optional features differ from the engine's defaults.
+        Assert.Equal(new GraphicsSettings { OptionalFeatures = GraphicsFeatures.TimestampQueries }, engine.Graphics);
+    }
+
+    [Fact]
+    public void PlainRun_RequestsNoFeatures()
+    {
+        EngineOptions engine = SpriteStressGame.CreateEngineOptions(new SampleOptions());
+
+        Assert.Equal(new GraphicsSettings(), engine.Graphics);
+        Assert.Equal(GraphicsFeatures.None, engine.Graphics.OptionalFeatures);
     }
 
     [Fact]

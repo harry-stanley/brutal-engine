@@ -1,5 +1,6 @@
 using System;
 using BrutalEngine.Core;
+using BrutalEngine.Graphics;
 using BrutalEngine.Runtime;
 using BrutalEngine.World;
 using SpriteStress.Rendering;
@@ -15,7 +16,11 @@ namespace SpriteStress;
 /// <param name="options">The sample's options.</param>
 internal sealed class SpriteStressGame(SampleOptions options) : Game
 {
-    /// <summary>The host's options for a run of the sample: its names and the engine's share of the command line.</summary>
+    /// <summary>
+    /// The host's options for a run of the sample: its names and the engine's share of the command line, and with
+    /// <see cref="SampleOptions.Benchmark"/> the optional <see cref="GraphicsFeatures.TimestampQueries"/>, so the
+    /// benchmark can read GPU times (a plain run doesn't pay for the queries).
+    /// </summary>
     /// <param name="options">The sample's options.</param>
     /// <returns>New options; everything else keeps the engine's defaults. Allocates.</returns>
     public static EngineOptions CreateEngineOptions(SampleOptions options) => new()
@@ -23,6 +28,7 @@ internal sealed class SpriteStressGame(SampleOptions options) : Game
         Organization = "BrutalEngine",
         Application = "SpriteStress",
         CommandLine = options.EngineArguments,
+        Graphics = new GraphicsSettings { OptionalFeatures = options.Benchmark is null ? GraphicsFeatures.None : GraphicsFeatures.TimestampQueries },
     };
 
     /// <summary>Adds the <see cref="SpriteRenderer"/>, sized for <see cref="SampleOptions.Sprites"/> sprites.</summary>

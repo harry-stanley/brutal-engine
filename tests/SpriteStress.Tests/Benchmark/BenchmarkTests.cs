@@ -1,10 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics;
+using BrutalEngine.Graphics.Backend;
+using BrutalEngine.Platform;
 using BrutalEngine.Runtime;
 using BrutalEngine.TestUtilities;
 using SpriteStress.Benchmark;
@@ -128,6 +131,34 @@ public sealed class BenchmarkTests
         {
             File.Delete(path);
         }
+    }
+
+    // The sample's own engine options on a fake adapter that has timestamp queries but, like a real one, enables an
+    // optional feature only when the device asks for it. The debug overlay, which asks for timestamps itself, is off.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SampleOptions_TimestampsOnlyWhenBenchmarking(bool benchmark)
+    {
+        FakeGraphicsBackend fake = BenchmarkRuns.Backend(timestamps: true);
+        NegotiatingBackend backend = new(fake);
+        SampleOptions options = new() { Sprites = 1_000, Seed = 3, Benchmark = benchmark ? new BenchmarkOptions { Warmup = 3, Frames = 30 } : null };
+        EngineOptions engine = Program.CreateEngineOptions(options);
+        using HeadlessHost host = new(new HeadlessHostOptions
+        {
+            Engine = engine with { Headless = HeadlessMode.Offscreen, Logging = new LoggingOptions { File = false }, DebugOverlay = false },
+            Graphics = backend,
+        });
+
+        Outcome outcome = BenchmarkRuns.Run(host, new CompletingGame(new SpriteStressGame(options), fake), new BenchmarkOptions { Warmup = 3, Frames = 30 }, sprites: 1_000);
+
+        // The scene's one labelled pass reads the fake's default ticks, 1,000 of 1 ns each, in every measured frame.
+        Assert.Equal((0, ""), (outcome.ExitCode, outcome.Error));
+        Assert.Equal(benchmark ? GraphicsFeatures.TimestampQueries : GraphicsFeatures.None, backend.Requested);
+        string gpu = benchmark ? " gpu_ms median=0.001 p99=0.001 " : " gpu_ms median=unavailable p99=unavailable ";
+        Assert.Contains(gpu, outcome.Output, StringComparison.Ordinal);
+        Assert.Equal(30, outcome.Module.Samples.Count);
+        Assert.Equal(benchmark ? 30 : 0, Enumerable.Range(0, 30).Count(i => !double.IsNaN(outcome.Module.Samples[i].GpuMilliseconds)));
     }
 
     // Frames in flight; the measured frames (0-based) whose GPU work the fake never completes in time, comma-separated.
@@ -269,7 +300,8 @@ public sealed class BenchmarkTests
     [InlineData(true)]
     public void Clean_Exit0(bool graphics)
     {
-        // The real scene: 1,000 sprites, with the fake backend (timestamps on, no labelled pass yet) or without graphics.
+        // The real scene: 1,000 sprites, with the fake backend (timestamps on; SampleOptions_TimestampsOnlyWhenBenchmarking
+        // covers the GPU times) or without graphics.
         FakeGraphicsBackend? backend = graphics ? BenchmarkRuns.Backend(timestamps: true) : null;
         SampleOptions options = new() { Sprites = 1_000, Seed = 3 };
         using HeadlessHost host = BenchmarkRuns.Host(backend, options);
@@ -370,4 +402,59 @@ public sealed class BenchmarkTests
     }
 
     private static string Invariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The fake backend, with the feature negotiation of a real one: each device enables only the features its adapter
+    /// offers (the script's capabilities when this was made) that the request requires or asks for. Records the request.
+    /// </summary>
+    private sealed class NegotiatingBackend(FakeGraphicsBackend inner) : IGraphicsBackend
+    {
+        private readonly GraphicsCapabilities _offered = inner.Script.Capabilities;
+
+        public GraphicsFeatures? Requested { get; private set; }
+
+        public string Name => inner.Name;
+
+        public Result<IReadOnlyList<GraphicsAdapterInfo>> EnumerateAdapters(BackendDeviceRequest request) => inner.EnumerateAdapters(request);
+
+        public Result<IBackendDevice> CreateDevice(BackendDeviceRequest request, int adapterIndex, BackendObjectTable objects)
+        {
+            Requested = request.OptionalFeatures;
+            inner.Script.Capabilities = _offered with { Features = _offered.Features & (request.RequiredFeatures | request.OptionalFeatures) };
+            return inner.CreateDevice(request, adapterIndex, objects);
+        }
+    }
+
+    /// <summary>A game, plus a module that makes the fake GPU finish every submitted frame at the frame's end.</summary>
+    private sealed class CompletingGame(IGame game, FakeGraphicsBackend backend) : IGame
+    {
+        public void ConfigureModules(ModuleRegistry modules)
+        {
+            game.ConfigureModules(modules);
+            modules.Add(new Completer(backend));
+        }
+
+        public Result Initialize(EngineContext context) => game.Initialize(context);
+
+        public void Shutdown(EngineContext context) => game.Shutdown(context);
+    }
+
+    private sealed class Completer(FakeGraphicsBackend backend) : EngineModule(new ModuleInfo { Name = "Tests.Completer" })
+    {
+        private int _framesInFlight;
+
+        public override Result Start(EngineContext context)
+        {
+            _framesInFlight = context.Options.Graphics.FramesInFlight;
+            return Result.Success;
+        }
+
+        public override void EndFrame(in FrameContext frame)
+        {
+            for (int slot = 0; slot < _framesInFlight; slot++)
+            {
+                backend.LastDevice!.CompleteFrame(slot);
+            }
+        }
+    }
 }
