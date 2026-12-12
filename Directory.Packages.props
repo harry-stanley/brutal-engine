@@ -37,6 +37,8 @@
 
   <!-- Testing (tests/) -->
   <ItemGroup>
+    <!-- tests/BrutalEngine.Benchmarks only (docs/design/world.md, section 12). -->
+    <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageVersion Include="CsCheck" Version="5.0.2" />
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
     <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
