@@ -42,6 +42,7 @@ public sealed class EngineOptionsTests
         Assert.Equal(PresentMode.Fifo, options.Graphics.PresentMode);
         Assert.Equal(2, options.Graphics.FramesInFlight);
         Assert.Null(options.Graphics.VulkanLoaderPath);
+        Assert.Equal(GraphicsFeatures.None, options.Graphics.OptionalFeatures);
 
         Assert.NotNull(options.Logging);
         Assert.Equal(LogLevel.Information, options.Logging.MinimumLevel);

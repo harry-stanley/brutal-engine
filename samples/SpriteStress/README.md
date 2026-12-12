@@ -83,8 +83,9 @@ Each measured frame gets these times, in milliseconds:
 - `gpu_ms`: the GPU time of the frame's labelled passes, with timestamp queries. The benchmark reads it without waiting,
   at the start of each later frame, until the device reuses the frame's slot. A frame whose GPU work hadn't finished by
   then, or that has no labelled pass, has none. Only a frame's first 64 labelled passes are summed. The scene's one
-  labelled pass is `SpriteStress.Sprites` ([Rendering](#rendering)), so this is its GPU time. The host doesn't enable
-  timestamp queries on its device yet, so a real run reports it unavailable.
+  labelled pass is `SpriteStress.Sprites` ([Rendering](#rendering)), so this is its GPU time. `--benchmark` asks the
+  host for timestamp queries as an optional graphics feature (a plain run doesn't); on a GPU whose graphics queue has no
+  timestamps, the device doesn't enable them and the column is unavailable.
 
 The report has the median and the 99th percentile of each, by the nearest-rank rule: of `n` values in ascending order, the
 `p`-th percentile is the one at rank `ceil(p * n / 100)`, so the median of an even count is the lower middle value. A
@@ -94,7 +95,7 @@ measurement for the whole run (the bytes and the steady frames it covers, as in 
 It prints one line:
 
 ```text
-spritestress: sprites=100000 frames=1000 present=fifo cpu_ms median=1.234 p99=2.345 sim_ms median=1.000 p99=1.500 render_ms median=0.234 p99=0.845 gpu_ms median=unavailable p99=unavailable steady_alloc_bytes=0
+spritestress: sprites=100000 frames=1000 present=fifo cpu_ms median=1.234 p99=2.345 sim_ms median=1.000 p99=1.500 render_ms median=0.234 p99=0.845 gpu_ms median=0.456 p99=0.567 steady_alloc_bytes=0
 ```
 
 and with `--report` writes one JSON object with these members, in this order:

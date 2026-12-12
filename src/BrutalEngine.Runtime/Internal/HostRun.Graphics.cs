@@ -77,7 +77,8 @@ internal sealed partial class HostRun
 
     // GraphicsDevice: the device on the engine allocator (made first, so its tracking check runs after the device is
     // disposed), with the main window as its compatible window, then the window's swapchain. The config file's adapter
-    // and validation degrade the step instead of failing it (CreateGraphicsDevice, HostRun.Steps.cs).
+    // and validation degrade the step instead of failing it (CreateGraphicsDevice, HostRun.Steps.cs). The optional
+    // features are the game's, plus timestamp queries for the debug overlay.
     private Result CreateDevice()
     {
         GraphicsSettings settings = _options.Graphics;
@@ -90,7 +91,7 @@ internal sealed partial class HostRun
             Adapter = settings.Adapter,
             Validation = settings.Validation ?? RuntimeFeatures.IsDevelopmentBuild,
             FramesInFlight = settings.FramesInFlight,
-            OptionalFeatures = OverlayRequested ? GraphicsFeatures.TimestampQueries : GraphicsFeatures.None,
+            OptionalFeatures = settings.OptionalFeatures | (OverlayRequested ? GraphicsFeatures.TimestampQueries : GraphicsFeatures.None),
             ApplicationName = _options.Application,
         });
         if (!created.TryGetValue(out GraphicsDevice? device))

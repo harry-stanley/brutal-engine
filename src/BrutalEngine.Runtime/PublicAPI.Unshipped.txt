@@ -116,6 +116,8 @@ BrutalEngine.Runtime.GraphicsSettings.Equals(BrutalEngine.Runtime.GraphicsSettin
 BrutalEngine.Runtime.GraphicsSettings.FramesInFlight.get -> int
 BrutalEngine.Runtime.GraphicsSettings.FramesInFlight.init -> void
 BrutalEngine.Runtime.GraphicsSettings.GraphicsSettings() -> void
+BrutalEngine.Runtime.GraphicsSettings.OptionalFeatures.get -> BrutalEngine.Graphics.GraphicsFeatures
+BrutalEngine.Runtime.GraphicsSettings.OptionalFeatures.init -> void
 BrutalEngine.Runtime.GraphicsSettings.PresentMode.get -> BrutalEngine.Graphics.PresentMode
 BrutalEngine.Runtime.GraphicsSettings.PresentMode.init -> void
 BrutalEngine.Runtime.GraphicsSettings.Validation.get -> bool?

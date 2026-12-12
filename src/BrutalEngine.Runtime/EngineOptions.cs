@@ -16,7 +16,8 @@ namespace BrutalEngine.Runtime;
 /// <see cref="System.ArgumentOutOfRangeException"/> for a range) naming the property that breaks its rule: a name
 /// that doesn't match its pattern, a directory or loader path that isn't fully qualified
 /// (<see cref="System.IO.Path.IsPathFullyQualified(string)"/>), a <see cref="FrameLimit"/> below 1, a
-/// <see cref="GraphicsSettings.FramesInFlight"/> outside 1 to 3, a <see cref="LoggingOptions.MinimumLevel"/> that
+/// <see cref="GraphicsSettings.FramesInFlight"/> outside 1 to 3, a <see cref="GraphicsSettings.OptionalFeatures"/>
+/// flag that isn't a <see cref="BrutalEngine.Graphics.GraphicsFeatures"/> member, a <see cref="LoggingOptions.MinimumLevel"/> that
 /// isn't a defined level, a <see cref="LoggingOptions.MemoryTailEntries"/> below 1 or
 /// <see cref="LoggingOptions.MemoryTailBytes"/> below 64, a <see langword="null"/> <see cref="CommandLine"/> or
 /// <see cref="LoggingOptions.AdditionalSinks"/> entry, a <see langword="null"/> nested settings object,

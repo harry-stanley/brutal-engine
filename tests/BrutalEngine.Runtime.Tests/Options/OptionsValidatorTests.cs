@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Logging.Sinks;
+using BrutalEngine.Graphics;
 using BrutalEngine.Runtime.Internal;
 using Xunit;
 
@@ -141,6 +142,16 @@ public sealed class OptionsValidatorTests
                 $"FramesInFlight {frames}", Base with { Graphics = new GraphicsSettings { FramesInFlight = frames } }, range, "EngineOptions.Graphics.FramesInFlight");
         }
 
+        // GraphicsFeatures is a long: the first bit past the last member, a high bit beside a member, and the sign bit.
+        foreach (long flags in (long[])[1L << 4, (1L << 40) | (long)GraphicsFeatures.SamplerAnisotropy, long.MinValue])
+        {
+            yield return new(
+                $"OptionalFeatures {flags}",
+                Base with { Graphics = new GraphicsSettings { OptionalFeatures = (GraphicsFeatures)flags } },
+                range,
+                "EngineOptions.Graphics.OptionalFeatures");
+        }
+
         yield return new("Window null", Base with { Window = null! }, argument, "EngineOptions.Window");
         yield return new("Graphics null", Base with { Graphics = null! }, argument, "EngineOptions.Graphics");
         yield return new("Loop null", Base with { Loop = null! }, argument, "EngineOptions.Loop");
@@ -226,6 +237,12 @@ public sealed class OptionsValidatorTests
         {
             yield return new($"FramesInFlight {frames}", Base with { Graphics = new GraphicsSettings { FramesInFlight = frames } });
         }
+
+        // The last member alone, and every member together, read from the enum at test time: a member added to
+        // GraphicsFeatures but not to the validator's mask (which mirrors GraphicsDeviceOptions') fails here.
+        yield return new("OptionalFeatures last member", Base with { Graphics = new GraphicsSettings { OptionalFeatures = GraphicsFeatures.TextureCompressionAstc } });
+        GraphicsFeatures every = Enum.GetValues<GraphicsFeatures>().Aggregate(GraphicsFeatures.None, (all, feature) => all | feature);
+        yield return new("OptionalFeatures every member", Base with { Graphics = new GraphicsSettings { OptionalFeatures = every } });
 
         foreach (LogLevel level in Enum.GetValues<LogLevel>())
         {
