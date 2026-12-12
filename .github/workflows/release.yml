@@ -343,5 +343,5 @@ jobs:
       - name: Dry run
         if: needs.check.outputs.dry_run == 'true'
         run: |
-          echo "Dry run: no release created. A release run would create ${TAG:-the tag's release} (pre-release: $PRERELEASE)" \
+          echo "Dry run: no release created. A release run would create ${TAG:-the release for the tag} (pre-release: $PRERELEASE)" \
             "with this body, the four sample archives and release-notes-$LABEL.md." | tee -a "$GITHUB_STEP_SUMMARY"
