@@ -55,6 +55,10 @@ jobs:
         run: bash .github/scripts/check-packages-test.sh
       - name: Self-test the shader manifest finder
         run: bash .github/scripts/find-shader-manifests-test.sh
+      - name: Self-test the release check
+        run: bash .github/scripts/release-check-test.sh
+      - name: Self-test the release notes
+        run: bash .github/scripts/release-notes-test.sh
       - name: Select tier
         id: select
         env:

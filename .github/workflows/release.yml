@@ -1,0 +1,347 @@
+name: Release
+
+# docs/06-ci-cd-and-release.md, "release.yml". A v* tag pushed on main releases its commit: the check job, then the
+# packages and the NativeAOT sample builds, then one job that creates the GitHub Release with the sample archives and
+# the notes from CHANGELOG.md. Packages stay workflow artifacts: nothing goes to nuget.org or the release until the
+# package names are cleared. A manual run with dry_run (the default) runs everything but creating the release, from
+# main or a tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run every job, but don't create the release.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
+
+jobs:
+  check:
+    name: Check the tag, main and CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read # release-check.sh reads the commit's check runs
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+      dry_run: ${{ steps.check.outputs.dry_run }}
+      # The archives' names: the tag, or dry-run for a dry run from main.
+      label: ${{ steps.check.outputs.tag || 'dry-run' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Self-test the release check
+        run: bash .github/scripts/release-check-test.sh
+      # A tag push is never a dry run; a manual run is one unless dry_run is unticked.
+      - name: Check the tag, main and CI
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$DRY_RUN" = true ]; then
+            args+=(--dry-run)
+            echo "Dry run: every job runs, but the release isn't created."
+          fi
+          bash .github/scripts/release-check.sh "${args[@]}" "$REPO" "$REF" "$SHA" > "$RUNNER_TEMP/release-check.txt"
+          cat "$RUNNER_TEMP/release-check.txt"
+          {
+            cat "$RUNNER_TEMP/release-check.txt"
+            echo "dry_run=$DRY_RUN"
+          } >> "$GITHUB_OUTPUT"
+
+  # The notes come from the tagged commit's ## [Unreleased] section (ADR-0016): all of it as the release-notes-<tag>.md
+  # asset, and as the release body, cut to GitHub's 125,000 characters when longer. A job of its own, so a dry run
+  # still builds everything when the notes are what's wrong.
+  notes:
+    name: Release notes
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Sparse checkout keeps the root's files, CHANGELOG.md among them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Self-test the release notes
+        run: bash .github/scripts/release-notes-test.sh
+      - name: Take the notes from CHANGELOG.md
+        env:
+          LABEL: ${{ needs.check.outputs.label }}
+          LINK: ${{ github.server_url }}/${{ github.repository }}/blob/${{ needs.check.outputs.tag || github.sha }}/CHANGELOG.md
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/notes
+          bash .github/scripts/release-notes.sh CHANGELOG.md > "artifacts/notes/release-notes-$LABEL.md"
+          # 1,000 under GitHub's 125,000: its own counting (of newlines, for example) is unproven before the first tag.
+          bash .github/scripts/release-notes.sh CHANGELOG.md 124000 "$LABEL" "$LINK" > artifacts/notes/release-body.md
+          wc -m artifacts/notes/*
+          cat artifacts/notes/release-body.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: artifacts/notes/
+          if-no-files-found: error
+
+  pack:
+    name: Build, test and pack
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # MinVer derives versions from tags and history
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: ./.github/actions/dotnet-restore
+      - name: Build (Release)
+        run: dotnet build BrutalEngine.slnx -c Release --no-restore
+      # No Vulkan driver here: CI ran the Gpu-trait tests on software Vulkan for this tree, in the commit's own run or,
+      # when the merge check skipped them on main, in the merged PR's run of the same tree.
+      - name: Test
+        run: dotnet test --solution BrutalEngine.slnx -c Release --no-build -- --filter-not-trait "Category=Gpu"
+      - name: Pack (with package validation)
+        run: dotnet pack BrutalEngine.slnx -c Release --no-build -o artifacts/packages
+      # The ship gate (ADR-0016): exactly the libraries whose milestone is released were packed.
+      - name: Check the packed set
+        run: bash .github/scripts/check-packages.sh artifacts/packages .
+      # MinVer takes the version from the tag on the commit; a dry run from main has MinVer's untagged version.
+      - name: Check the package version
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VERSION" ]; then
+            echo "Dry run from main: the packages have MinVer's version."
+            ls artifacts/packages
+            exit 0
+          fi
+          status=0
+          for package in artifacts/packages/*.nupkg; do
+            file=$(basename "$package")
+            case $file in
+              *."$VERSION".nupkg) echo "$file" ;;
+              *)
+                echo "::error::$file isn't version $VERSION: MinVer must take the version from the tag."
+                status=1
+                ;;
+            esac
+          done
+          exit "$status"
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: artifacts/packages/
+          if-no-files-found: error
+          retention-days: 90
+
+  # The sample games, published as ci.yml's vulkan-smoke job publishes HelloWindow, with the same checks of the
+  # output, and zipped for the release.
+  publish:
+    name: Publish ${{ matrix.sample }} (NativeAOT, ${{ matrix.rid }})
+    needs: check
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [HelloWindow, SpriteStress]
+        rid: [linux-x64, win-x64]
+        include:
+          - rid: linux-x64
+            os: ubuntu-24.04
+          - rid: win-x64
+            os: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      SAMPLE: ${{ matrix.sample }}
+      RID: ${{ matrix.rid }}
+      ARCHIVE: ${{ matrix.sample }}-${{ needs.check.outputs.label }}-${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # MinVer versions the engine assemblies the sample is built from
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: ./.github/actions/dotnet-restore
+        with:
+          project: samples/${{ matrix.sample }}
+      # As in ci.yml: the runner image has versioned clang but no plain `clang`, which NativeAOT invokes by default.
+      - name: Find NativeAOT toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          cc=$(compgen -c clang | grep -xE 'clang(-[0-9]+)?' | sort -uV | tail -n1 || true)
+          if [ -z "$cc" ] || ! dpkg -s zlib1g-dev > /dev/null 2>&1; then
+            echo "::warning::The runner image has no clang or zlib1g-dev; installing them."
+            sudo apt-get update -q
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends clang zlib1g-dev
+            cc=clang
+          fi
+          echo "NativeAOT compiler and linker: $cc ($(command -v "$cc"))"
+          echo "AOT_CC=$cc" >> "$GITHUB_ENV"
+      - name: Publish ${{ matrix.sample }} (NativeAOT, ${{ matrix.rid }})
+        run: >-
+          dotnet publish "samples/$SAMPLE" -c Release -r "$RID" -o "artifacts/release/$ARCHIVE"
+          ${AOT_CC:+"-p:CppCompilerAndLinker=$AOT_CC"}
+      # BRUTAL LICENSE 1.0, 2.1, 2.3 and 4.0: its licence, a credit with its copyright line, NOTICE.txt and each
+      # package's third-party licences ship with the product (samples/Directory.Build.targets).
+      - name: Check ${{ matrix.sample }} ships BRUTAL's LICENSE.txt, CREDITS.txt, NOTICE.txt and LICENSES/
+        run: |
+          set -euo pipefail
+          out=artifacts/release/$ARCHIVE
+          test -s "$out/LICENSE.txt"
+          test -s "$out/NOTICE.txt"
+          grep -F "BRUTAL game development framework is Copyright (c) 2024 Ahwoo Limited." "$out/CREDITS.txt"
+          find "$out/LICENSES" -type f -size +0 | sort | tee "$RUNNER_TEMP/licences.txt"
+          test -s "$RUNNER_TEMP/licences.txt"
+      # Samples generate XML docs only so IDE0005 runs in the build (samples/Directory.Build.props); none ship.
+      - name: Check ${{ matrix.sample }} ships no XML doc files
+        run: |
+          set -euo pipefail
+          out=artifacts/release/$ARCHIVE
+          test -d "$out"
+          find "$out" -type f -iname '*.xml' | sort > "$RUNNER_TEMP/xml.txt"
+          if [ -s "$RUNNER_TEMP/xml.txt" ]; then
+            echo "::error::The $SAMPLE publish output contains XML doc files:"
+            cat "$RUNNER_TEMP/xml.txt"
+            exit 1
+          fi
+          echo "No *.xml files in $out ($(find "$out" -type f | wc -l) files)."
+      # The archive holds the publish output, licence files included, in a folder of the archive's name, deflated.
+      # zipfile records each file's Unix mode, so unzip restores the Linux executable's. The archive is then read back:
+      # exactly the published files, byte for byte, the executable among them, and on Linux still executable.
+      - name: Zip ${{ matrix.sample }} (${{ matrix.rid }})
+        working-directory: artifacts/release
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            python=python
+            executable=$SAMPLE.exe
+          else
+            python=python3
+            executable=$SAMPLE
+          fi
+          "$python" - "$ARCHIVE" "$executable" "$RUNNER_OS" << 'EOF'
+          import os, sys, zipfile
+          name, executable, runner_os = sys.argv[1:]
+          published = {}
+          for folder, _, files in os.walk(name):
+              for file in files:
+                  path = os.path.join(folder, file)
+                  published[path.replace(os.sep, "/")] = path
+          with zipfile.ZipFile(name + ".zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+              for entry in sorted(published):
+                  archive.write(published[entry], entry)
+          with zipfile.ZipFile(name + ".zip") as archive:
+              entries = {info.filename: info for info in archive.infolist()}
+              if set(entries) != set(published):
+                  missing = sorted(set(published) - set(entries))
+                  extra = sorted(set(entries) - set(published))
+                  sys.exit(f"::error::{name}.zip doesn't hold exactly the published files: missing {missing}, extra {extra}")
+              for entry, path in published.items():
+                  with open(path, "rb") as file:
+                      if archive.read(entry) != file.read():
+                          sys.exit(f"::error::{entry} differs from the published file in {name}.zip")
+              main = entries.get(f"{name}/{executable}")
+              if main is None:
+                  sys.exit(f"::error::{name}.zip has no {name}/{executable}")
+              if runner_os != "Windows" and not (main.external_attr >> 16) & 0o111:
+                  sys.exit(f"::error::{name}/{executable} isn't executable in {name}.zip")
+          print(f"{name}.zip: {len(entries)} files, {os.path.getsize(name + '.zip')} bytes")
+          EOF
+      - name: Upload ${{ matrix.sample }} (${{ matrix.rid }})
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-${{ matrix.sample }}-${{ matrix.rid }}
+          path: artifacts/release/${{ env.ARCHIVE }}.zip
+          if-no-files-found: error
+
+  # The only job that can write: it creates the release. A dry run runs every step but the last.
+  release:
+    name: Create the GitHub Release
+    needs: [check, notes, pack, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # creates the release
+      actions: read # downloads this run's artifacts
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ needs.check.outputs.tag }}
+      LABEL: ${{ needs.check.outputs.label }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+    steps:
+      - name: Download the notes and the sample archives
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --repo "$REPO" --name release-notes --dir release/notes
+          gh run download "$RUN_ID" --repo "$REPO" --pattern 'sample-*' --dir release/samples
+          find release -type f | sort
+      - name: Check the assets
+        run: |
+          set -euo pipefail
+          test -s release/notes/release-body.md
+          test -s "release/notes/release-notes-$LABEL.md"
+          expected=$(for sample in HelloWindow SpriteStress; do
+            for rid in linux-x64 win-x64; do
+              echo "$sample-$LABEL-$rid.zip"
+            done
+          done | LC_ALL=C sort)
+          actual=$(find release/samples -type f -printf '%f\n' | LC_ALL=C sort)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::The sample archives aren't the four expected."
+            printf 'Expected:\n%s\nDownloaded:\n%s\n' "$expected" "$actual"
+            exit 1
+          fi
+          echo "Assets:"
+          printf '  %s\n' $expected "release-notes-$LABEL.md"
+      - name: Create the release
+        if: needs.check.outputs.dry_run != 'true'
+        run: |
+          set -euo pipefail
+          flags=(--verify-tag --title "$TAG" --notes-file release/notes/release-body.md)
+          if [ "$PRERELEASE" = true ]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" --repo "$REPO" "${flags[@]}" release/samples/*/*.zip "release/notes/release-notes-$TAG.md"
+      - name: Dry run
+        if: needs.check.outputs.dry_run == 'true'
+        run: |
+          echo "Dry run: no release created. A release run would create ${TAG:-the tag's release} (pre-release: $PRERELEASE)" \
+            "with this body, the four sample archives and release-notes-$LABEL.md." | tee -a "$GITHUB_STEP_SUMMARY"
