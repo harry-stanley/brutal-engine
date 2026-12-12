@@ -380,6 +380,10 @@ jobs:
       # A world with generated components and a generated system: 100,000 entities, 60 frames, sums and leaks checked.
       - name: Run world (JIT)
         run: dotnet run --project tests/BrutalEngine.Aot.Smoke -c Release --no-build -- world
+      # A generated system's first scheduled run allocates nothing: exit 6 when it did. NativeAOT is where it can (the
+      # first interface call to a new receiver type resolves a dispatch cell); the JIT run keeps the two in step.
+      - name: Run generated-system-first-run (JIT)
+        run: dotnet run --project tests/BrutalEngine.Aot.Smoke -c Release --no-build -- generated-system-first-run
       - name: Negative test (JIT, injected validation error must exit 2)
         run: |
           set +e
@@ -440,6 +444,8 @@ jobs:
         run: ./artifacts/aot/BrutalEngine.Aot.Smoke graphics-device
       - name: Run world (NativeAOT)
         run: ./artifacts/aot/BrutalEngine.Aot.Smoke world
+      - name: Run generated-system-first-run (NativeAOT)
+        run: ./artifacts/aot/BrutalEngine.Aot.Smoke generated-system-first-run
       - name: Negative test (NativeAOT, injected validation error must exit 2)
         run: |
           set +e
