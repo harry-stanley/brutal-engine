@@ -750,7 +750,8 @@ jobs:
           # args is split into words on purpose.
           "$OUT/SpriteStress" $args --report "$out/report-$RID.json" | tee "$out/run-$RID.log"
           line=$(tr -d '\r' < "$out/run-$RID.log" | grep -E '^spritestress: sprites=100000 frames=300 .* steady_alloc_bytes=0$')
-          jq -e '.sprites == 100000 and .frames == 300 and .steady_alloc_bytes == 0' "$out/report-$RID.json"
+          jq -e '.sprites == 100000 and .frames == 300 and .steady_alloc_bytes == 0 and .steady_frames > 0' \
+            "$out/report-$RID.json"
           echo "SpriteStress benchmark ($RID): $line" >> "$GITHUB_STEP_SUMMARY"
       # Also after a failed run, for whatever it wrote.
       - name: Upload the benchmark report (${{ matrix.rid }})
