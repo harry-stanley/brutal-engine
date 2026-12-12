@@ -69,6 +69,9 @@ public class CommandBufferBenchmarks : WorldBenchmark
         }
     }
 
+    /// <summary>The number of entities alive in the suite's world.</summary>
+    internal int WorldEntityCount => _world!.EntityCount;
+
     /// <summary>Despawns in spawn order.</summary>
     [Benchmark(Baseline = true)]
     public void SpawnDespawnInOrder()

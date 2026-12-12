@@ -63,13 +63,25 @@ internal sealed class PercentileColumn : IColumn
     public string GetValue(Summary summary, BenchmarkCase benchmarkCase, SummaryStyle style)
     {
         Statistics? statistics = summary[benchmarkCase]?.ResultStatistics;
-        if (statistics is null)
+        return Format(statistics is null ? null : ValueOf(statistics), style);
+    }
+
+    /// <summary>The cell text for a percentile of <paramref name="nanoseconds"/> in <paramref name="style"/>.</summary>
+    /// <param name="nanoseconds">The percentile; <see langword="null"/> when the benchmark has no statistics.</param>
+    /// <param name="style">The summary's style: its time unit, whether the unit is printed in each cell, and its culture.</param>
+    /// <returns>
+    /// <c>NA</c> for <see langword="null"/>; otherwise the value with three decimals, in the style's time unit with that
+    /// unit's abbreviation unless the style prints units in the header only, or in nanoseconds with <c>ns</c> when the
+    /// style has no time unit.
+    /// </returns>
+    internal static string Format(double? nanoseconds, SummaryStyle style)
+    {
+        if (nanoseconds is not double value)
         {
             return "NA";
         }
 
-        double nanoseconds = ValueOf(statistics);
-        double inUnit = style.TimeUnit is null ? nanoseconds : nanoseconds / style.TimeUnit.BaseUnits;
+        double inUnit = style.TimeUnit is null ? value : value / style.TimeUnit.BaseUnits;
         string unit = style.TimeUnit is null ? " ns" : (style.PrintUnitsInContent ? " " + style.TimeUnit.Abbreviation : string.Empty);
         return inUnit.ToString("N3", style.CultureInfo) + unit;
     }

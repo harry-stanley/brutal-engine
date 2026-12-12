@@ -52,6 +52,12 @@ public class ChangeFilterBenchmarks : WorldBenchmark
     /// <summary>The sum of the positions the last <see cref="WriteThenIterateChanged"/> read.</summary>
     internal float LastSum { get; private set; }
 
+    /// <summary>The chunks the filtered query yielded in the last <see cref="WriteThenIterateChanged"/>.</summary>
+    internal int LastChunkCount { get; private set; }
+
+    /// <summary>The entities each operation writes, each in a chunk of its own.</summary>
+    internal int WrittenCount => _written.Length;
+
     /// <summary>
     /// Writes one position in every tenth chunk, then sums the positions in the chunks the query yields (kept in
     /// <see cref="LastSum"/>, so the loop can't be removed).
@@ -65,8 +71,10 @@ public class ChangeFilterBenchmarks : WorldBenchmark
         }
 
         float sum = 0;
+        int chunks = 0;
         foreach (ChunkView chunk in _changed!)
         {
+            chunks++;
             ReadOnlySpan<Position> positions = chunk.Read<Position>();
             for (int i = 0; i < positions.Length; i++)
             {
@@ -75,5 +83,6 @@ public class ChangeFilterBenchmarks : WorldBenchmark
         }
 
         LastSum = sum;
+        LastChunkCount = chunks;
     }
 }
