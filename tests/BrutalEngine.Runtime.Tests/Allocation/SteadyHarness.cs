@@ -40,6 +40,7 @@ internal sealed class SteadyHarness(bool graphics) : IDisposable
             Logging = new LoggingOptions { File = false }, // the fake platform deletes its folder at dispose, while a log file is open
             Backends = new HostBackends { CreatePlatform = CreatePlatform, Graphics = graphics ? Backend : null },
             Splash = new SplashOptions { Enabled = false }, // these rows aren't about the splash (Splash/ tests it)
+            DebugOverlay = false, // these rows aren't about the overlay, and overlays on parallel test threads contend on its process-wide lock
         };
         HostRun run = new(game, options, (platformOptions, _) => CreatePlatform(platformOptions), _ => throw new InvalidOperationException("The default graphics backend isn't used."));
         HostRunResult result = run.Run();
