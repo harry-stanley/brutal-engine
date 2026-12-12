@@ -7,8 +7,9 @@ namespace HelloWindow.Tests;
 
 /// <summary>
 /// Pins the runtime configuration the sample's build writes (samples/Directory.Build.props): tiered compilation is off,
-/// so a JIT run compiles each method fully optimised at its first call and the runtime does no compilation or cache
-/// growth on the frame thread during steady frames (docs/05-testing-strategy.md, "Allocation tests").
+/// so a JIT run keeps the framework's precompiled (ReadyToRun) code, CoreLib's included, without recompiling it, and
+/// compiles the engine's and the sample's code fully optimised at its first call. The runtime then does no compilation
+/// or cache growth on the frame thread during steady frames (docs/05-testing-strategy.md, "Allocation tests").
 /// </summary>
 public sealed class RuntimeConfigTests
 {
