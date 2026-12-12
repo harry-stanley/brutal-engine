@@ -7,9 +7,11 @@ namespace BrutalEngine.Runtime;
 /// <summary>Build-time feature switches of the runtime (docs/design/runtime.md section 9).</summary>
 /// <remarks>
 /// The switches are <see cref="AppContext"/> switches, each read once, when the class is first used, and kept in a
-/// <see langword="static"/> <see langword="readonly"/> field: a switch can't change once the process has started, and
-/// reading one takes a process-wide lock in <see cref="AppContext"/>, whose first contended entry allocates. Every
-/// later read returns the stored value. Thread-safe; a read allocates nothing and takes no lock.
+/// <see langword="static"/> <see langword="readonly"/> field. The runtime config sets them before any managed code
+/// runs, so that read sees them; a later <see cref="AppContext.SetSwitch"/> call, made after the class was first used,
+/// isn't seen. Reading a switch takes a process-wide lock in <see cref="AppContext"/>, whose first contended entry
+/// allocates, so every later read returns the stored value instead. Thread-safe; a read allocates nothing and takes no
+/// lock.
 /// </remarks>
 public static class RuntimeFeatures
 {
