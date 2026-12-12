@@ -53,7 +53,9 @@ public sealed partial class Overlay
     /// <para>
     /// <b>The pass</b> has one colour attachment, <see cref="OverlayTarget.View"/> with <see cref="LoadOp.Load"/> and
     /// <see cref="StoreOp.Store"/>, and the device's label <c>DebugOverlay</c>, so it gets a GPU timing like any labelled
-    /// pass. It sets the pipeline, the viewport over the whole target, the vertex and index memory, and the push
+    /// pass. It sets the pipeline, the viewport over ImGui's display in framebuffer pixels (origin 0, 0, size
+    /// <c>DisplaySize x FramebufferScale</c>, whatever the target's size, so a smaller target cuts the panels at its edge
+    /// instead of scaling them down), the vertex and index memory, and the push
     /// constants: <c>Scale = (2 / DisplaySize.X, -2 / DisplaySize.Y)</c> and
     /// <c>Translate = (-1 - DisplayPos.X x Scale.X, 1 - DisplayPos.Y x Scale.Y)</c>, which map ImGui's y-down display
     /// rectangle onto the render interface's y-up clip space, and <c>DecodeSrgb</c>, 1 on a
