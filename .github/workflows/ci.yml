@@ -254,6 +254,15 @@ jobs:
           path: TestResults/
           if-no-files-found: warn
           retention-days: 14
+      # The world benchmarks through BenchmarkDotNet itself, in its Dry job (one cold invocation each, except the
+      # command-buffer suite's fixed 220 frames), so a suite BenchmarkDotNet rejects or a benchmark that throws fails
+      # here. The Test step already ran each one under the smoke test on both OSes. Timings on shared runners mean
+      # nothing and aren't checked (docs/design/world.md, section 12).
+      - name: Run the world benchmarks once (BenchmarkDotNet dry job)
+        if: runner.os == 'Linux'
+        run: >-
+          dotnet run --project tests/BrutalEngine.Benchmarks -c Release --no-build --
+          bench --filter '*' --job dry --artifacts "$RUNNER_TEMP/benchmarks"
 
   # The cook tool and the built-in shaders (ADR-0012): the only job that builds BrutalEngine.Tools.slnx and restores
   # the Slang native. It re-cooks every shader that a committed shaders.cook.json lists and fails if the code differs
