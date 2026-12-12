@@ -579,6 +579,106 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # SpriteStress (samples/SpriteStress), the M1 benchmark scene, runs like HelloWindow: headless on Linux, windowed in
+      # the runner's desktop session on Windows. --benchmark measures 300 frames of 1,000 sprites after its 120 warm-up
+      # frames, with validation, on lavapipe (--gpu type:cpu, the engine option HelloWindow's --require-cpu stands for;
+      # SpriteStress has no alias). It exits 0 only when the run completed, no validation message came (2) and the
+      # steady-state frames allocated nothing (4). Each run step also checks the summary line it prints
+      # (SPRITE_STRESS_SUMMARY: the run's counts, every CPU time a number, so the frames rendered, and
+      # steady_alloc_bytes=0) and the JSON report. gpu_ms may be a number or unavailable: the benchmark doesn't request
+      # timestamp queries yet. The line ends in CRLF on Windows (TextWriter.WriteLine), so the check drops CRs first.
+      - name: Choose SpriteStress's arguments
+        run: |
+          args="--sprites 1000 --frames 300 --benchmark --validation --gpu type:cpu"
+          if [ "$RUNNER_OS" != Windows ]; then
+            args="--headless $args"
+          fi
+          times='median=[0-9]+\.[0-9]{3} p99=[0-9]+\.[0-9]{3}'
+          summary="^spritestress: sprites=1000 frames=300 present=[a-z-]+ cpu_ms $times sim_ms $times render_ms $times"
+          summary="$summary gpu_ms median=[0-9a-z.]+ p99=[0-9a-z.]+ steady_alloc_bytes=0\$"
+          echo "SpriteStress arguments: $args"
+          echo "Summary line pattern: $summary"
+          {
+            echo "SPRITE_STRESS_ARGS=$args"
+            echo "SPRITE_STRESS_SUMMARY=$summary"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/sprite-stress"
+      - name: Build SpriteStress
+        run: dotnet build samples/SpriteStress -c Release
+      # SPRITE_STRESS_ARGS is split into words on purpose. --report needs a fully qualified path: RUNNER_TEMP is one on
+      # both OSes (D:\a\_temp on Windows, which bash leaves as it is).
+      - name: Run SpriteStress (JIT)
+        run: |
+          set -euo pipefail
+          out=$RUNNER_TEMP/sprite-stress
+          dotnet run --project samples/SpriteStress -c Release --no-build -- $SPRITE_STRESS_ARGS \
+            --report "$out/report-jit.json" | tee "$out/run-jit.log"
+          tr -d '\r' < "$out/run-jit.log" | grep -E "$SPRITE_STRESS_SUMMARY"
+          jq -e '.sprites == 1000 and .frames == 300 and .steady_alloc_bytes == 0 and .steady_frames > 0' \
+            "$out/report-jit.json"
+      - name: Negative test (SpriteStress JIT, bad option must exit 64)
+        run: |
+          set +e
+          dotnet run --project samples/SpriteStress -c Release --no-build -- --sprites 0
+          usage=$?
+          set -e
+          echo "exit code: bad option $usage"
+          test "$usage" -eq 64
+      - name: Publish SpriteStress (NativeAOT, ${{ matrix.rid }})
+        run: >-
+          dotnet publish samples/SpriteStress -c Release -r ${{ matrix.rid }} -o artifacts/sprite-stress/${{ matrix.rid }}
+          ${AOT_CC:+"-p:CppCompilerAndLinker=$AOT_CC"}
+      # The same checks of the publish output as HelloWindow's above and release.yml's.
+      - name: Check SpriteStress ships BRUTAL's LICENSE.txt, CREDITS.txt, NOTICE.txt and LICENSES/
+        env:
+          OUT: artifacts/sprite-stress/${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          test -s "$OUT/LICENSE.txt"
+          test -s "$OUT/NOTICE.txt"
+          grep -F "BRUTAL game development framework is Copyright (c) 2024 Ahwoo Limited." "$OUT/CREDITS.txt"
+          find "$OUT/LICENSES" -type f -size +0 | sort | tee "$RUNNER_TEMP/sprite-stress-licences.txt"
+          test -s "$RUNNER_TEMP/sprite-stress-licences.txt"
+      - name: Check SpriteStress ships no XML doc files
+        env:
+          OUT: artifacts/sprite-stress/${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          test -d "$OUT"
+          find "$OUT" -type f -iname '*.xml' | sort > "$RUNNER_TEMP/sprite-stress-xml.txt"
+          if [ -s "$RUNNER_TEMP/sprite-stress-xml.txt" ]; then
+            echo "::error::The SpriteStress publish output contains XML doc files:"
+            cat "$RUNNER_TEMP/sprite-stress-xml.txt"
+            exit 1
+          fi
+          echo "No *.xml files in $OUT ($(find "$OUT" -type f | wc -l) files)."
+      - name: Run SpriteStress (NativeAOT)
+        env:
+          OUT: artifacts/sprite-stress/${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          out=$RUNNER_TEMP/sprite-stress
+          "$OUT/SpriteStress" $SPRITE_STRESS_ARGS --report "$out/report-aot.json" | tee "$out/run-aot.log"
+          tr -d '\r' < "$out/run-aot.log" | grep -E "$SPRITE_STRESS_SUMMARY"
+          jq -e '.sprites == 1000 and .frames == 300 and .steady_alloc_bytes == 0 and .steady_frames > 0' \
+            "$out/report-aot.json"
+      - name: Upload SpriteStress (NativeAOT, ${{ matrix.rid }})
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sprite-stress-${{ matrix.rid }}
+          path: artifacts/sprite-stress/${{ matrix.rid }}/
+          if-no-files-found: error
+          retention-days: 14
+      # The JIT and NativeAOT reports and logs; also after a failed run, for whatever it wrote.
+      - name: Upload SpriteStress's benchmark reports (${{ matrix.rid }})
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sprite-stress-reports-${{ matrix.rid }}
+          path: ${{ runner.temp }}/sprite-stress/
+          if-no-files-found: warn
+          retention-days: 14
+
   # Single required status check for branch protection (its name is also CI_PASSED_JOB in ci-merge-check.sh). Passes
   # only if the tier was selected and every other job passed. A job may be skipped only where its tier skips it on
   # purpose: everything in the docs and verified tiers, and format, build-test and cook in the smoke-delta tier.
