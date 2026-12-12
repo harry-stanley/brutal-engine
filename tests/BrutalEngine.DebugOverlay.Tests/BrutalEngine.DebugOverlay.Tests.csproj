@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     The overlay runs ImGui on the CPU, so these tests run against the real native library on every CI OS, with the fake
-    graphics backend and the fake platform: no display and no Vulkan (docs/design/debug-overlay.md section 8).
+    graphics backend and the fake platform: no display and no Vulkan (docs/design/debug-overlay.md section 8). The
+    exception is Gpu/, whose tests carry the Gpu trait and draw on real Vulkan devices in the vulkan-smoke job.
   -->
   <!--
     Background (concurrent) garbage collection off, so the allocation tests (Allocation/) measure exactly. When a
@@ -19,5 +20,17 @@
     <ProjectReference Include="../../src/BrutalEngine.DebugOverlay/BrutalEngine.DebugOverlay.csproj" />
     <!-- The fake graphics backend, for a real device without a GPU, and the fake platform and windows. -->
     <ProjectReference Include="../TestUtilities/TestUtilities.csproj" />
+    <!--
+      The real device of the GPU tests (Gpu/), which only the vulkan-smoke job runs: build-and-test excludes the Gpu trait.
+    -->
+    <ProjectReference Include="../../src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
+  </ItemGroup>
+
+  <!--
+    The GPU tests' golden images, produced on lavapipe, embedded as "Gpu/Golden/<file name>". The NativeAOT smoke harness
+    embeds frame-srgb.png from here too (tests/BrutalEngine.Aot.Smoke).
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Gpu/Golden/*.png" LogicalName="Gpu/Golden/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
