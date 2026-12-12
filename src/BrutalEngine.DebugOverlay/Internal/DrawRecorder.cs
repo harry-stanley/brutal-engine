@@ -65,7 +65,7 @@ internal static class DrawRecorder
             Label = gpu.PassLabel,
         });
         pass.SetPipeline(pipeline);
-        pass.SetViewport(new Viewport(0, 0, target.Width, target.Height));
+        pass.SetViewport(DisplayViewport(drawData));
         pass.SetVertexBuffer(0, vertices.Buffer, vertices.Offset);
         pass.SetIndexBuffer(indices.Buffer, IndexFormat.Uint16, indices.Offset);
         pass.PushConstants(Project(drawData, target.Format));
@@ -87,6 +87,11 @@ internal static class DrawRecorder
             indices = indices[listIndices.Length..];
         }
     }
+
+    // ImGui's display in framebuffer pixels, from the origin: the projection maps the whole display onto the viewport, so
+    // the panels draw at 1:1 whatever the target's size, and rasterisation cuts them at the target's edge.
+    private static Viewport DisplayViewport(ImDrawDataPtr drawData) =>
+        new(0, 0, drawData.DisplaySize.X * drawData.FramebufferScale.X, drawData.DisplaySize.Y * drawData.FramebufferScale.Y);
 
     // The y-up projection of ImGui's display rectangle, and the sRGB flag of the target's format.
     private static Projection Project(ImDrawDataPtr drawData, TextureFormat format)

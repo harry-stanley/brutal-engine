@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Brutal.Numerics;
 using BrutalEngine.Graphics;
 using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Platform;
@@ -249,10 +250,61 @@ public sealed class RecordTests
         Assert.Equal((rig.Backend.LastFake.Objects.GetId(target.View), LoadOp.Load, StoreOp.Store), (attachment.View, attachment.Load, attachment.Store));
         Assert.Equal(1, recorded.Count(CommandKind.EndRenderPass));
 
-        // The whole target is the viewport, and one pipeline draws (the pass refuses one of another format).
-        Assert.Equal(new Viewport(0, 0, 1024, 512), Assert.Single(recorded.Of<Viewport>(CommandKind.SetViewport)));
+        // The viewport is the 1280 x 720 display, not the target, and one pipeline draws (the pass refuses one of another
+        // format).
+        Assert.Equal(new Viewport(0, 0, 1280, 720), Assert.Single(recorded.Of<Viewport>(CommandKind.SetViewport)));
         Assert.Single(recorded.Of<SetPipelineCommand>(CommandKind.SetPipeline));
         Assert.True(recorded.Stats.Vertices > 0);
+    }
+
+    [Fact]
+    public void Record_TargetSmallerThanWindow_ViewportCoversDisplay()
+    {
+        using var rig = new RecordRig();
+        rig.Host.FakeWindow.ChangePixelSize(new WindowSize(960, 440));
+        OverlayTarget target = rig.Target(TextureFormat.Rgba8Unorm, 600, 300);
+        rig.Layout(RecordRig.Windows(2));
+
+        RecordRig.Recorded recorded = rig.Record(target);
+
+        // The projection maps the whole display onto the viewport, so a viewport of the display's size draws the panels at
+        // 1:1; the target only cuts them.
+        Assert.Equal(new Viewport(0, 0, 960, 440), Assert.Single(recorded.Of<Viewport>(CommandKind.SetViewport)));
+    }
+
+    [Theory]
+    [InlineData("window display scale 2")]
+    [InlineData("draw data scale 2 by 3, display offset")]
+    public void Record_FramebufferScale_ViewportScaled(string row)
+    {
+        using var rig = new RecordRig();
+        OverlayTarget target = rig.Target(TextureFormat.Rgba8Unorm, 640, 480);
+        Viewport expected;
+        if (row == "window display scale 2")
+        {
+            // A 480 x 220 display at a framebuffer scale of 2.
+            rig.Host.FakeWindow.ChangePixelSize(new WindowSize(960, 440));
+            rig.Host.FakeWindow.ChangeDisplayScale(2f);
+            rig.Layout(RecordRig.Windows(1));
+            Assert.Equal((new float2(480, 220), new float2(2, 2)), (rig.Read()!.DisplaySize, rig.Read()!.FramebufferScale));
+            expected = new Viewport(0, 0, 960, 440);
+        }
+        else
+        {
+            // Different scales per axis catch swapped axes; the display's position moves the projection, not the viewport.
+            rig.Layout(RecordRig.Windows(1));
+            rig.Change(data =>
+            {
+                data.DisplayPos = new float2(5, 8);
+                data.DisplaySize = new float2(300, 100);
+                data.FramebufferScale = new float2(2, 3);
+            });
+            expected = new Viewport(0, 0, 600, 300);
+        }
+
+        RecordRig.Recorded recorded = rig.Record(target);
+
+        Assert.Equal(expected, Assert.Single(recorded.Of<Viewport>(CommandKind.SetViewport)));
     }
 
     // Default stats, no pipeline or texture made (the target is the only texture), and no pass or draw recorded.
