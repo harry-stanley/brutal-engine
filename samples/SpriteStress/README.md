@@ -5,21 +5,23 @@ moving and bouncing inside the view. It is the M1 stress test for the world, its
 ([roadmap, M1](../../docs/09-roadmap.md)): the budget is 100,000 moving sprites at 60 FPS. It references only the engine,
 no BRUTAL package directly, and runs with the JIT and as NativeAOT.
 
-The sprites aren't drawn yet: the instanced sprite path comes in a later change. Until then a windowed run shows the
-host's splash, then frames the scene doesn't draw into. `--benchmark` measures a run and reports its frame times
-([Benchmark](#benchmark)).
+A windowed run shows the host's splash, then the scene, every sprite in one instanced draw ([Rendering](#rendering)).
+`--benchmark` measures a run and reports its frame times ([Benchmark](#benchmark)).
 
 The code is a handful of small types:
 
 - `Program`: takes the sample's own options out of the command line (`SampleOptions`), hands the rest to the host through
   `EngineOptions.CommandLine`, and runs `GameHost.Execute` with the game it builds.
-- `SpriteStressGame`: on initialisation, spawns the scene and adds `MoveSprites` to the world's `FixedUpdate` schedule.
+- `SpriteStressGame`: adds the `SpriteRenderer` module, sized for the sprite count; on initialisation, spawns the scene
+  and adds `MoveSprites` to the world's `FixedUpdate` schedule.
 - `SceneSpawner`: one entity per sprite, with a `LocalTransform2D` (a position inside the view, no rotation, unit
   scale), the matching `WorldTransform2D`, a `Velocity2D` (a random direction at 40 to 160 units per second) and a
   `SpriteTint` (an opaque colour).
 - `MoveSprites`: moves each sprite by its velocity times the fixed step, and on each axis mirrors a sprite that crossed an
   edge back inside (clamped into the view) and turns its velocity inwards. The world's own `TransformSystem` then writes
   every `WorldTransform2D` in `PostUpdate`.
+- `Rendering/`: the sprite renderer. `SpriteRenderer` is a frame module that draws the scene; `SpriteInstance` is one
+  sprite as the shader reads it; `SpriteShaders` loads the cooked shader embedded in the assembly.
 - `Benchmark/`: the benchmark mode. `BenchmarkModule` records a `FrameSample` per measured frame into a
   `FrameSampleRing`; after the run `BenchmarkReport` summarises them (`Percentiles`, `ColumnStats`), prints and writes the
   report and picks the exit code. `BenchmarkGame` adds the module to the game's run.
@@ -80,8 +82,9 @@ Each measured frame gets these times, in milliseconds:
 - `cpu_ms`: `sim_ms` plus `render_ms`, when the frame has a render time.
 - `gpu_ms`: the GPU time of the frame's labelled passes, with timestamp queries. The benchmark reads it without waiting,
   at the start of each later frame, until the device reuses the frame's slot. A frame whose GPU work hadn't finished by
-  then, or that has no labelled pass, has none. Only a frame's first 64 labelled passes are summed. The scene draws
-  nothing yet, so it is unavailable for now.
+  then, or that has no labelled pass, has none. Only a frame's first 64 labelled passes are summed. The scene's one
+  labelled pass is `SpriteStress.Sprites` ([Rendering](#rendering)), so this is its GPU time. The host doesn't enable
+  timestamp queries on its device yet, so a real run reports it unavailable.
 
 The report has the median and the 99th percentile of each, by the nearest-rank rule: of `n` values in ascending order, the
 `p`-th percentile is the one at rank `ceil(p * n / 100)`, so the median of an even count is the lower middle value. A
@@ -110,6 +113,34 @@ keeps that code, with no report; so does a run that ended with graphics validati
 before its last measured frame (the window closed), a report file that can't be written, and steady frames that allocated
 exit with 4; the last prints and writes the report first, and its error line names the bytes.
 
+## Rendering
+
+`SpriteRenderer` is the simple instanced path the M1 roadmap names; batching, sorting, atlases and materials are M2's.
+Each frame:
+
+- `Extract`, the only phase that reads the world, copies every entity's `WorldTransform2D` and `SpriteTint` into the
+  renderer's staging memory as 32-byte `SpriteInstance`s: the world matrix's three rows, the packed tint and 4 reserved
+  bytes. The staging memory comes from the engine allocator (`EngineOptions.Allocator`, or a heap allocator) and is sized
+  at start-up for `--sprites`; a world with more sprites throws.
+- `Record` allocates `32 * n` bytes of per-frame transient vertex memory, copies the instances in, and records one render
+  pass over the swapchain image, labelled `SpriteStress.Sprites`, that clears it to a dark blue and makes one draw of 6
+  vertices and `n` instances. 250,000 sprites (the `--sprites` maximum) need 8,000,000 bytes, inside the device's default
+  8 MiB upload ring per frame. A frame without a swapchain image (minimised, skipped) records nothing; a failed transient
+  allocation leaves the pass with no draw and logs a warning.
+
+The shader, `Shaders/sprite.slang`, makes each sprite's quad from the vertex index: 8 view units square at unit scale,
+centred on the sprite's origin, placed by its world matrix and projected from the view (the window's content size, the
+scene's bounds) onto the swapchain image. It colours the quad with the tint times a small white disc texture made at
+start-up and uploaded once, alpha-blended over what's below. On an sRGB swapchain the tint is decoded to linear first.
+The renderer makes one pipeline per swapchain format at start-up. After changing the shader, cook it again and commit the
+SPIR-V with it:
+
+```sh
+dotnet run --project tools/BrutalEngine.Cook -c Release -- shader --manifest samples/SpriteStress/Shaders/shaders.cook.json
+```
+
+CI's `cook` job cooks the manifest again and fails on any difference.
+
 ## Determinism
 
 The scene is a function of the seed, the sprite count, the view's size and the number of fixed steps run. The spawner
@@ -122,6 +153,8 @@ many fixed steps as the time it took allows, so two such runs can end in differe
 
 The scene allocates no managed memory in its steady frames: the host's exit line (`0 managed bytes allocated over N
 steady-state frames`) reports it, and the tests check it for 1,000 frames of 10,000 sprites on the headless host, with and
-without a graphics device. That holds for the NativeAOT executable too, with and without graphics. Without graphics the
+without a graphics device. The first draw in each frame slot makes that slot's transient memory ring, which allocates,
+so the renderer marks those frames as not steady. That holds for the NativeAOT executable too, with and without
+graphics. Without graphics the
 first fixed step, and so the first `MoveSprites` run, falls in a steady frame, and a system's first run allocates
 nothing ([world design](../../docs/design/world.md#7-schedules), "Running a system").

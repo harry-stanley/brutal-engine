@@ -37,4 +37,13 @@
   <ItemGroup>
     <InternalsVisibleTo Include="SpriteStress.Tests" />
   </ItemGroup>
+
+  <!--
+    The sprite shader's SPIR-V, cooked from Shaders/sprite.slang by brutal-cook (docs/design/cook.md, ADR-0012) and
+    committed; CI's cook job re-cooks Shaders/shaders.cook.json and fails on any byte difference. SpriteShaders loads
+    them by these names.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders/*.spv" LogicalName="SpriteStress.Shaders.%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
