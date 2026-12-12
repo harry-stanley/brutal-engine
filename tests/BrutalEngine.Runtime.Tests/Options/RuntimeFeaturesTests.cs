@@ -30,6 +30,53 @@ public sealed class RuntimeFeaturesTests
         Assert.Null(property.SetMethod);
     }
 
+    [Fact]
+    public void IsDevelopmentBuild_RepeatedReads_ReadTheSwitchOnce()
+    {
+        // Every rendered frame reads the property. Reading the switch takes AppContext's process-wide lock, and a
+        // contended entry allocates on the frame thread, so only the first read may reach the switch. The other rows that
+        // call IsEnabled are in this class, which xUnit runs one row at a time, so nothing else moves the count.
+        _ = RuntimeFeatures.IsDevelopmentBuild;
+        int before = RuntimeFeatures.SwitchReads;
+
+        for (int i = 0; i < 1_000; i++)
+        {
+            Assert.True(RuntimeFeatures.IsDevelopmentBuild);
+        }
+
+        Assert.Equal(before, RuntimeFeatures.SwitchReads);
+    }
+
+    [Fact]
+    public void IsDevelopmentBuild_RepeatedReads_AllocateNothing()
+    {
+        _ = RuntimeFeatures.IsDevelopmentBuild;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        bool all = true;
+        for (int i = 0; i < 1_000; i++)
+        {
+            all &= RuntimeFeatures.IsDevelopmentBuild;
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(all);
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void IsEnabled_EachCall_CountsOneSwitchRead()
+    {
+        // The count the read-once row relies on moves with every switch read.
+        const string name = "BrutalEngine.Runtime.Tests.Probe.Counted";
+        int before = RuntimeFeatures.SwitchReads;
+
+        _ = RuntimeFeatures.IsEnabled(name);
+        _ = RuntimeFeatures.IsEnabled(name);
+
+        Assert.Equal(before + 2, RuntimeFeatures.SwitchReads);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

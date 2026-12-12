@@ -1,12 +1,15 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 
 namespace BrutalEngine.Runtime;
 
 /// <summary>Build-time feature switches of the runtime (docs/design/runtime.md section 9).</summary>
 /// <remarks>
-/// The switches are <see cref="AppContext"/> switches, read on each call; nothing is cached, so the class holds no
-/// state. Thread-safe, and reading a switch allocates nothing.
+/// The switches are <see cref="AppContext"/> switches, each read once, when the class is first used, and kept in a
+/// <see langword="static"/> <see langword="readonly"/> field: a switch can't change once the process has started, and
+/// reading one takes a process-wide lock in <see cref="AppContext"/>, whose first contended entry allocates. Every
+/// later read returns the stored value. Thread-safe; a read allocates nothing and takes no lock.
 /// </remarks>
 public static class RuntimeFeatures
 {
@@ -31,10 +34,25 @@ public static class RuntimeFeatures
     /// </para>
     /// </remarks>
     [FeatureSwitchDefinition(DevelopmentBuildSwitch)]
-    public static bool IsDevelopmentBuild => IsEnabled(DevelopmentBuildSwitch);
+    public static bool IsDevelopmentBuild => _isDevelopmentBuild;
+
+    // Read once. The host reads IsDevelopmentBuild in every frame, and AppContext.TryGetSwitch takes a process-wide
+    // monitor: frame threads of parallel hosts contending on it made a steady frame allocate the 40-byte lock the runtime
+    // creates when it inflates a monitor. A bool is primitive, so the static-state rule allows the field.
+    private static readonly bool _isDevelopmentBuild = IsEnabled(DevelopmentBuildSwitch);
 
     /// <summary>Reads an <see cref="AppContext"/> switch that is on unless it is set to <see langword="false"/>.</summary>
     /// <param name="switchName">The switch's name.</param>
     /// <returns><see langword="false"/> if the switch is set to <see langword="false"/>; otherwise <see langword="true"/>.</returns>
-    internal static bool IsEnabled(string switchName) => !AppContext.TryGetSwitch(switchName, out bool enabled) || enabled;
+    internal static bool IsEnabled(string switchName)
+    {
+        _ = Interlocked.Increment(ref _switchReads);
+        return !AppContext.TryGetSwitch(switchName, out bool enabled) || enabled;
+    }
+
+    /// <summary>The number of switch reads (<see cref="IsEnabled"/> calls) in this process so far; for tests.</summary>
+    internal static int SwitchReads => Volatile.Read(ref _switchReads);
+
+    // Counts IsEnabled calls: a primitive, so the static-state rule allows it.
+    private static int _switchReads;
 }
