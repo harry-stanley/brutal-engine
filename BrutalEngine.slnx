@@ -19,6 +19,7 @@
     <Project Path="tests/BrutalEngine.Analyzers.Tests/BrutalEngine.Analyzers.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Aot.Smoke/BrutalEngine.Aot.Smoke.csproj" />
     <Project Path="tests/BrutalEngine.Architecture.Tests/BrutalEngine.Architecture.Tests.csproj" />
+    <Project Path="tests/BrutalEngine.Benchmarks/BrutalEngine.Benchmarks.csproj" />
     <Project Path="tests/BrutalEngine.Core.Tests/BrutalEngine.Core.Tests.csproj" />
     <Project Path="tests/BrutalEngine.DebugOverlay.Tests/BrutalEngine.DebugOverlay.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Generators.Tests/BrutalEngine.Generators.Tests.csproj" />
