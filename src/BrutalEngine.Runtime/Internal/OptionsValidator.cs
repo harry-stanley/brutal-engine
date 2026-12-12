@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Graphics;
 using BrutalEngine.Runtime.Splash;
 
 namespace BrutalEngine.Runtime.Internal;
@@ -24,6 +25,11 @@ internal static class OptionsValidator
     private const int MinCrashReports = 1;
     private const int MaxCrashReports = 1000;
 
+    // Every GraphicsFeatures member, as GraphicsDeviceOptions' own mask (private to Graphics): a member added there needs
+    // adding here (OptionsValidatorTests' "every member" row fails until it is).
+    private const GraphicsFeatures AllFeatures = GraphicsFeatures.SamplerAnisotropy | GraphicsFeatures.TimestampQueries
+        | GraphicsFeatures.TextureCompressionBC | GraphicsFeatures.TextureCompressionAstc;
+
     // The BRUTAL logo's shortest duration, its legibility floor (SplashTimeline.MinimumSeconds).
     private static TimeSpan MinBrutalLogoDuration => TimeSpan.FromSeconds(SplashTimeline.MinimumSeconds);
 
@@ -43,7 +49,8 @@ internal static class OptionsValidator
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="EngineOptions.FrameLimit"/> is set and below 1; <see cref="GraphicsSettings.FramesInFlight"/> is
-    /// outside 1 to 3; <see cref="LoggingOptions.MinimumLevel"/> isn't a defined <see cref="LogLevel"/>,
+    /// outside 1 to 3; <see cref="GraphicsSettings.OptionalFeatures"/> has a flag that isn't a
+    /// <see cref="GraphicsFeatures"/> member; <see cref="LoggingOptions.MinimumLevel"/> isn't a defined <see cref="LogLevel"/>,
     /// <see cref="LoggingOptions.MemoryTailEntries"/> is below 1 or <see cref="LoggingOptions.MemoryTailBytes"/> below 64;
     /// or <see cref="EngineOptions.Loop"/> breaks a rule of the <see cref="FixedStepClock"/>
     /// constructor, checked at a timestamp frequency of <see cref="TimeSpan.TicksPerSecond"/> (the clock's exception,
@@ -75,6 +82,11 @@ internal static class OptionsValidator
         }
 
         ValidateFullPath(graphics.VulkanLoaderPath, "EngineOptions.Graphics.VulkanLoaderPath", parameter);
+        if ((graphics.OptionalFeatures & ~AllFeatures) != GraphicsFeatures.None)
+        {
+            throw new ArgumentOutOfRangeException(
+                parameter, (long)graphics.OptionalFeatures, "EngineOptions.Graphics.OptionalFeatures has flags that aren't GraphicsFeatures members.");
+        }
 
         // The clock's own rules, so the two can't drift apart. At 100 ns per timestamp tick its "at least one fixed step"
         // rule is exact; the host's clock checks again at the platform's frequency. The clock's parameter is named

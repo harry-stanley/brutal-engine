@@ -6,7 +6,9 @@ namespace BrutalEngine.Runtime;
 /// <remarks>
 /// The record only describes the settings; the host validates them with the rest of <see cref="EngineOptions"/>
 /// (<see cref="FramesInFlight"/> outside 1 to 3 throws <see cref="System.ArgumentOutOfRangeException"/>, a
-/// <see cref="VulkanLoaderPath"/> that isn't fully qualified throws <see cref="System.ArgumentException"/>). Equality
+/// <see cref="VulkanLoaderPath"/> that isn't fully qualified throws <see cref="System.ArgumentException"/>, and
+/// <see cref="OptionalFeatures"/> with a flag that isn't a <see cref="GraphicsFeatures"/> member throws
+/// <see cref="System.ArgumentOutOfRangeException"/>). Equality
 /// compares every property. An immutable record, safe to share between threads. Creating one allocates; reading it
 /// doesn't.
 /// </remarks>
@@ -45,9 +47,8 @@ public sealed record GraphicsSettings
     /// <remarks>
     /// A requested feature the adapter lacks is not enabled, and never fails the run: read
     /// <see cref="GraphicsDevice.Capabilities"/> (<see cref="EngineContext.Graphics"/>) for the features the device has.
-    /// Flags that aren't <see cref="GraphicsFeatures"/> members are refused when the device is created:
-    /// <see cref="GraphicsDevice.Create(Graphics.Backend.IGraphicsBackend, GraphicsDeviceOptions)"/> throws
-    /// <see cref="System.ArgumentOutOfRangeException"/> at the host's GraphicsDevice step, which ends the run as a crash.
+    /// A flag that isn't a <see cref="GraphicsFeatures"/> member is rejected with the rest of the options, before
+    /// anything starts (<see cref="System.ArgumentOutOfRangeException"/>).
     /// </remarks>
     public GraphicsFeatures OptionalFeatures { get; init; }
 }

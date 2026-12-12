@@ -134,23 +134,39 @@ public sealed class BackendWiringTests
     }
 
     [Fact]
-    public void OptionalFeatures_NotAMember_CrashesAtDeviceStep()
+    public void OptionalFeatures_NotAMember_ThrowsBeforeAnyBackend()
     {
+        // The default backends, so both factories would be called if the run got that far.
         using GraphicsHarness harness = new();
+        int sdlCreates = 0;
+        int backendCreates = 0;
+        int liveSdlRuns = 0;
         EngineOptions options = harness.Options(o => o with
         {
-            DebugOverlay = false,
             Graphics = new GraphicsSettings { OptionalFeatures = GraphicsFeatures.SamplerAnisotropy | (GraphicsFeatures)(1L << 40) },
-            CrashReports = new CrashReportOptions { Enabled = false, ShowMessageBox = false },
+            Backends = new HostBackends(),
         });
 
-        (HostRunResult result, _) = harness.Execute(new GraphicsGame(harness), options);
+        ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(() => GameHost.Execute(
+            new GraphicsGame(harness),
+            options,
+            ref liveSdlRuns,
+            (platformOptions, _) =>
+            {
+                sdlCreates++;
+                return harness.CreatePlatform(platformOptions);
+            },
+            _ =>
+            {
+                backendCreates++;
+                return Backend(harness, null);
+            }));
 
-        Assert.Equal(HostExitCode.Crashed, result.ExitCode);
-        ArgumentOutOfRangeException thrown = Assert.IsType<ArgumentOutOfRangeException>(result.CrashException);
-        Assert.Contains("GraphicsDeviceOptions.OptionalFeatures has flags that aren't GraphicsFeatures members.", thrown.Message, StringComparison.Ordinal);
+        Assert.Equal("options", thrown.ParamName);
+        Assert.Contains("EngineOptions.Graphics.OptionalFeatures", thrown.Message, StringComparison.Ordinal);
+        Assert.Equal((0, 0, 0), (sdlCreates, backendCreates, liveSdlRuns));
+        Assert.Empty(harness.Journal);
         Assert.Null(harness.Backend.LastDevice);
-        Assert.DoesNotContain(harness.Journal, entry => entry.StartsWith("initialize", StringComparison.Ordinal));
     }
 
     private static Result<(IGraphicsBackend Backend, string? LoaderPath)> Backend(GraphicsHarness harness, string? loaderPath) =>
