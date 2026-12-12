@@ -593,6 +593,23 @@ The M1 World API has no expected runtime failures besides lookups, which use `bo
   - 0 bytes allocated per operation in steady state.
 
   Run them on a quiet machine with `dotnet run --project tests/BrutalEngine.Benchmarks -c Release -- bench --filter '*'` (BenchmarkDotNet's options follow `bench`). The program always runs BenchmarkDotNet in its own process (`--inProcess`): the default toolchain generates and builds a project inside the build output, where the repository's build settings (warnings as errors, locked restores) apply to it. So measurements use the project's garbage-collector settings, background collection off, as its tests do. The same executable is an xUnit test project: `BenchmarkSmokeTests` runs every benchmark once after a warm-up, checks that the measured run allocates 0 managed bytes and that the cleanup leaves no native allocation in a `TrackingAllocator`, and runs in every `dotnet test`; CI's Linux build job also runs the suites once through BenchmarkDotNet's `Dry` job. They run on the reference machine (Ryzen 9 5950X, `docs/spikes/README.md:9`) and the numbers go in the PR. Min-spec results stay unverified until a min-spec machine exists ([docs/09 open question Q7](../09-roadmap.md#open-questions-to-resolve-during-milestones)). CI doesn't gate on timings.
+
+  Reference-machine results, 2026-12-12: AMD Ryzen 9 5950X, CachyOS (Linux 7.3.8-1-cachyos), .NET SDK 11.0.100, runtime 11.0.0, BenchmarkDotNet 0.15.8 in-process, commit `d63d0c6`, one suite per run on an otherwise idle machine. Every benchmark allocated 0 B.
+
+  | Benchmark | Mean | P99 | ADR-0006 target |
+  |-----------|-----:|----:|-----------------|
+  | 1M x 2, `HandWrittenChunkLoop` | 803 µs | 813 µs | < 1 ms: met here, min-spec unverified |
+  | 1M x 2, `GeneratedSystem` (with `Schedule.Run`) | 1,826 µs | 1,831 µs | < 1 ms: **missed** |
+  | 100k + 100k via buffer, `SpawnDespawnInOrder` | 8.15 ms | 28.09 ms | < 5 ms: **missed** (median 6.70 ms; the first 12 frames took 24-29 ms) |
+  | 100k + 100k via buffer, `SpawnDespawnShuffled` | 11.96 ms | 12.95 ms | < 5 ms: **missed** |
+  | 100k + 100k direct, `SpawnDespawn` | 7.24 ms | 7.24 ms | none (comparison) |
+  | 100k add + remove, `AddRemoveComponent` | 9.59 ms | 9.60 ms | none |
+  | `WriteThenIterateChanged` (38 of about 370 chunks) | 252 µs | 252 µs | none |
+  | `PropagateSmallRoots` (10,000) | 182 µs | 182 µs | none |
+  | `PropagateLargeRoots` (100,000) | 1,832 µs | 1,834 µs | none |
+  | `PropagateHierarchy` (10,000 nodes) | 777 µs | 784 µs | none |
+
+  Each missed target is a finding for a follow-up issue. The design's batched spawn and sorted despawn playback (section 6) don't meet the 5 ms budget in either order yet.
 - **Mutation self-checks** per issue, for example: swap-remove without updating the moved entity's record; stamping `Changed` on `Read`; skipping retirement at `uint.MaxValue`; dropping the despawn sort's row order; ignoring `After` constraints.
 
 ## 13. Issue split
@@ -629,7 +646,7 @@ Ordering notes: W1 needs the Core threading types; W6 owns access enforcement, s
 | Scenes and prefabs; generated serialisers | M2, by maintainer decision (section 9) |
 | Generated queries and registration, AOT-safe | Section 9 |
 | Ergonomic layer: typed handle with `Get<T>`/`Set<T>`/`Add<T>`, query `foreach` over ref spans | `EntityRef` (section 2); chunk `foreach` with spans (section 5) |
-| Targets: 1M x 2 iterate under 1 ms on min-spec, 100k spawn+despawn under 5 ms, 0 B | Benchmarks on the reference machine (section 12); min-spec unverified |
+| Targets: 1M x 2 iterate under 1 ms on min-spec, 100k spawn+despawn under 5 ms, 0 B | Measured on the reference machine (section 12): the chunk loop and 0 B are met; the generated system and command-buffer playback miss. Min-spec unverified |
 
 The decided option (A: an in-house archetype ECS with hierarchy) is kept. One part of its implementation basis deviates as listed (no `Brutal.Memory` / `Brutal.Collections`); `JobScheduler` use and events are phased past M1, both by maintainer decision. No other ADR-0006 decision changes.
 
