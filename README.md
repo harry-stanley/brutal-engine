@@ -2,7 +2,7 @@
 
 An open-source, production-grade 2D game engine for C#, running on Windows and Linux. macOS is a best-effort target that isn't tested yet ([ADR-0015](docs/adr/0015-tested-platforms-windows-linux.md)). Built on the [BRUTAL framework](https://github.com/ahwootech/BRUTAL) and .NET 11.
 
-> **Status: planning.** No code yet. The engineering plan lives in [docs/](docs/README.md).
+> **Status: M1 (0.2) complete.** The core runtime and renderer are on `main`: the SDL3 platform layer, the render interface with its Vulkan 1.3 backend, the archetype ECS, the Runtime host and the debug overlay, with the HelloWindow and SpriteStress samples. No package is on NuGet yet. M2 (2D essentials) is next. The engineering plan lives in [docs/](docs/README.md), and the [roadmap](docs/09-roadmap.md) records what each milestone verified.
 
 ## At a glance
 

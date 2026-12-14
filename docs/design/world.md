@@ -599,9 +599,9 @@ The M1 World API has no expected runtime failures besides lookups, which use `bo
   | Benchmark | Mean | P99 | ADR-0006 target |
   |-----------|-----:|----:|-----------------|
   | 1M x 2, `HandWrittenChunkLoop` | 803 µs | 813 µs | < 1 ms: met here, min-spec unverified |
-  | 1M x 2, `GeneratedSystem` (with `Schedule.Run`) | 1,826 µs | 1,831 µs | < 1 ms: **missed** |
-  | 100k + 100k via buffer, `SpawnDespawnInOrder` | 8.15 ms | 28.09 ms | < 5 ms: **missed** (median 6.70 ms; the first 12 frames took 24-29 ms) |
-  | 100k + 100k via buffer, `SpawnDespawnShuffled` | 11.96 ms | 12.95 ms | < 5 ms: **missed** |
+  | 1M x 2, `GeneratedSystem` (with `Schedule.Run`) | 1,826 µs | 1,831 µs | < 1 ms: **missed**, a deviation for 0.2 ([#654](https://github.com/harry-stanley/brutal-engine/issues/654)) |
+  | 100k + 100k via buffer, `SpawnDespawnInOrder` | 8.15 ms | 28.09 ms | < 5 ms: **missed**, a deviation for 0.2 ([#655](https://github.com/harry-stanley/brutal-engine/issues/655); median 6.70 ms; the first 12 frames took 24-29 ms) |
+  | 100k + 100k via buffer, `SpawnDespawnShuffled` | 11.96 ms | 12.95 ms | < 5 ms: **missed**, a deviation for 0.2 ([#655](https://github.com/harry-stanley/brutal-engine/issues/655)) |
   | 100k + 100k direct, `SpawnDespawn` | 7.24 ms | 7.24 ms | none (comparison) |
   | 100k add + remove, `AddRemoveComponent` | 9.59 ms | 9.60 ms | none |
   | `WriteThenIterateChanged` (38 of about 370 chunks) | 252 µs | 252 µs | none |
@@ -609,7 +609,7 @@ The M1 World API has no expected runtime failures besides lookups, which use `bo
   | `PropagateLargeRoots` (100,000) | 1,832 µs | 1,834 µs | none |
   | `PropagateHierarchy` (10,000 nodes) | 777 µs | 784 µs | none |
 
-  Each missed target is a finding for a follow-up issue. The design's batched spawn and sorted despawn playback (section 6) don't meet the 5 ms budget in either order yet.
+  Decision (maintainer, 2026-12-14): the missed targets are deviations for 0.2, recorded in the [roadmap's M1 close-out](../09-roadmap.md#m1-core-runtime-and-renderer-02), and their follow-ups, #654 and #655, move to M2. The design's batched spawn and sorted despawn playback (section 6) don't meet the 5 ms budget in either order yet.
 - **Mutation self-checks** per issue, for example: swap-remove without updating the moved entity's record; stamping `Changed` on `Read`; skipping retirement at `uint.MaxValue`; dropping the despawn sort's row order; ignoring `After` constraints.
 
 ## 13. Issue split
@@ -646,7 +646,7 @@ Ordering notes: W1 needs the Core threading types; W6 owns access enforcement, s
 | Scenes and prefabs; generated serialisers | M2, by maintainer decision (section 9) |
 | Generated queries and registration, AOT-safe | Section 9 |
 | Ergonomic layer: typed handle with `Get<T>`/`Set<T>`/`Add<T>`, query `foreach` over ref spans | `EntityRef` (section 2); chunk `foreach` with spans (section 5) |
-| Targets: 1M x 2 iterate under 1 ms on min-spec, 100k spawn+despawn under 5 ms, 0 B | Measured on the reference machine (section 12): the chunk loop and 0 B are met; the generated system and command-buffer playback miss. Min-spec unverified |
+| Targets: 1M x 2 iterate under 1 ms on min-spec, 100k spawn+despawn under 5 ms, 0 B | Measured on the reference machine (section 12): the chunk loop and 0 B are met; the generated system and command-buffer playback miss, deviations for 0.2 that move to M2 (#654, #655). Min-spec unverified |
 
 The decided option (A: an in-house archetype ECS with hierarchy) is kept. One part of its implementation basis deviates as listed (no `Brutal.Memory` / `Brutal.Collections`); `JobScheduler` use and events are phased past M1, both by maintainer decision. No other ADR-0006 decision changes.
 
