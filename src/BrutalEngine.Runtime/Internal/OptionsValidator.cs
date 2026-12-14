@@ -30,6 +30,11 @@ internal static class OptionsValidator
     private const GraphicsFeatures AllFeatures = GraphicsFeatures.SamplerAnisotropy | GraphicsFeatures.TimestampQueries
         | GraphicsFeatures.TextureCompressionBC | GraphicsFeatures.TextureCompressionAstc;
 
+    // PresentMode's members run from Fifo (0) to this one without gaps. A range check rather than Enum.IsDefined, which
+    // rebuilds a weakly held runtime cache after a collection: a member added past it needs this updating
+    // (OptionsValidatorTests' row per member fails until it is).
+    private const PresentMode LastPresentMode = PresentMode.Immediate;
+
     // The BRUTAL logo's shortest duration, its legibility floor (SplashTimeline.MinimumSeconds).
     private static TimeSpan MinBrutalLogoDuration => TimeSpan.FromSeconds(SplashTimeline.MinimumSeconds);
 
@@ -49,7 +54,8 @@ internal static class OptionsValidator
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="EngineOptions.FrameLimit"/> is set and below 1; <see cref="GraphicsSettings.FramesInFlight"/> is
-    /// outside 1 to 3; <see cref="GraphicsSettings.OptionalFeatures"/> has a flag that isn't a
+    /// outside 1 to 3; <see cref="GraphicsSettings.PresentMode"/> isn't a defined <see cref="PresentMode"/>;
+    /// <see cref="GraphicsSettings.OptionalFeatures"/> has a flag that isn't a
     /// <see cref="GraphicsFeatures"/> member; <see cref="LoggingOptions.MinimumLevel"/> isn't a defined <see cref="LogLevel"/>,
     /// <see cref="LoggingOptions.MemoryTailEntries"/> is below 1 or <see cref="LoggingOptions.MemoryTailBytes"/> below 64;
     /// or <see cref="EngineOptions.Loop"/> breaks a rule of the <see cref="FixedStepClock"/>
@@ -79,6 +85,11 @@ internal static class OptionsValidator
         if (graphics.FramesInFlight is < MinFramesInFlight or > MaxFramesInFlight)
         {
             throw new ArgumentOutOfRangeException(parameter, graphics.FramesInFlight, "EngineOptions.Graphics.FramesInFlight must be from 1 to 3.");
+        }
+
+        if (graphics.PresentMode is < PresentMode.Fifo or > LastPresentMode)
+        {
+            throw new ArgumentOutOfRangeException(parameter, graphics.PresentMode, "EngineOptions.Graphics.PresentMode must be a defined PresentMode.");
         }
 
         ValidateFullPath(graphics.VulkanLoaderPath, "EngineOptions.Graphics.VulkanLoaderPath", parameter);
