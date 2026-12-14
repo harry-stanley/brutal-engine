@@ -9,6 +9,12 @@ Changes for the milestone after the next release go in the *Next* section below 
 
 ## [Unreleased]
 
+## Next: 0.4.0 (not in the next release)
+
+Changes merged for M3, which ship in 0.4.0, not 0.3.0.
+
+## [0.2.0] - 2026-12-14
+
 ### Breaking
 
 - The engine targets .NET 11 (`net11.0`) instead of .NET 10 ([ADR-0014](docs/adr/0014-dotnet-11.md), superseding ADR-0001). `global.json` pins SDK 11.0.100 (`rollForward: latestPatch`). Migration: games and tools that reference BrutalEngine projects or packages target `net11.0` and build with the .NET 11 SDK. BRUTAL's `net10.0` packages are used unchanged; NativeAOT builds use the 11.0.0 compiler packs.
@@ -305,10 +311,6 @@ Changes for the milestone after the next release go in the *Next* section below 
 - `BrutalEngine.Runtime`: `RuntimeFeatures.IsDevelopmentBuild` now reads its switch once and keeps the value, instead of reading it on every call. The host reads it in every frame, and an `AppContext` switch read takes a process-wide lock: when the frame threads of several hosts in one process (parallel tests) contended on it, the runtime inflated the lock and a steady frame allocated 40 bytes. The property is still the `[FeatureSwitchDefinition]` that release builds trim on.
 - `BrutalEngine.Runtime`: a `GraphicsSettings.PresentMode` that isn't a defined `PresentMode` member is now rejected with the other options: `Run` throws `ArgumentOutOfRangeException` naming `EngineOptions.Graphics.PresentMode` before anything starts. Before, it was first noticed by `GraphicsDevice.CreateSwapchain`, after the platform, the window and the graphics device had started, and a run that creates no swapchain never noticed it ([runtime design](docs/design/runtime.md#1-entry-points)).
 
-## Next: 0.3.0 (not in the next release)
-
-Changes merged for M2, which ship in 0.3.0, not 0.2.0.
-
 ## [0.1.0-alpha] - 2026-11-26
 
 ### Added
@@ -328,5 +330,6 @@ Changes merged for M2, which ship in 0.3.0, not 0.2.0.
 - `BrutalEngine.Core.Logging.Sinks.RotatingFileLogSink`: writes log lines to `engine.log` in a directory the host provides. Each run starts a fresh file, files rotate by size (default 10 MiB), at most `MaxFiles` are kept (default 5), and entries at or above `FlushLevel` (default `Warning`) are flushed as soon as they're written. It's thread-safe and never throws on I/O failure: it faults permanently, reports the error in `Fault` and counts dropped entries in `DroppedCount`. Steady-state writes allocate nothing.
 - `samples/HelloWindow` shows the official BRUTAL logo for at least 2.0 s (the first 120 frames when headless) before the scene, as BRUTAL's licence requires. The logo is drawn unaltered except for scaling, with no shaders: it is composited on the CPU and blitted, or copied at 1:1. A surface that can't show it is a setup failure, never a silent skip. The published output ships BRUTAL's `LICENSE.txt` and `NOTICE.txt`, each BRUTAL package's third-party licences in `LICENSES/`, and a generated `CREDITS.txt` with BRUTAL's and BrutalEngine's copyright lines. CI checks them, plus that the scene ran after the splash.
 
-[Unreleased]: https://github.com/harry-stanley/brutal-engine/compare/v0.1.0-alpha...HEAD
+[Unreleased]: https://github.com/harry-stanley/brutal-engine/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/harry-stanley/brutal-engine/compare/v0.1.0-alpha...v0.2.0
 [0.1.0-alpha]: https://github.com/harry-stanley/brutal-engine/releases/tag/v0.1.0-alpha
