@@ -152,6 +152,13 @@ public sealed class OptionsValidatorTests
                 "EngineOptions.Graphics.OptionalFeatures");
         }
 
+        // PresentMode is an int: the first value past the last member, a negative value, and both extremes.
+        foreach (int mode in (int[])[4, -1, int.MinValue, int.MaxValue])
+        {
+            yield return new(
+                $"PresentMode {mode}", Base with { Graphics = new GraphicsSettings { PresentMode = (PresentMode)mode } }, range, "EngineOptions.Graphics.PresentMode");
+        }
+
         yield return new("Window null", Base with { Window = null! }, argument, "EngineOptions.Window");
         yield return new("Graphics null", Base with { Graphics = null! }, argument, "EngineOptions.Graphics");
         yield return new("Loop null", Base with { Loop = null! }, argument, "EngineOptions.Loop");
@@ -243,6 +250,13 @@ public sealed class OptionsValidatorTests
         yield return new("OptionalFeatures last member", Base with { Graphics = new GraphicsSettings { OptionalFeatures = GraphicsFeatures.TextureCompressionAstc } });
         GraphicsFeatures every = Enum.GetValues<GraphicsFeatures>().Aggregate(GraphicsFeatures.None, (all, feature) => all | feature);
         yield return new("OptionalFeatures every member", Base with { Graphics = new GraphicsSettings { OptionalFeatures = every } });
+
+        // Every member, read from the enum at test time: a member added to PresentMode but not to the validator's
+        // range fails here.
+        foreach (PresentMode mode in Enum.GetValues<PresentMode>())
+        {
+            yield return new($"PresentMode {mode}", Base with { Graphics = new GraphicsSettings { PresentMode = mode } });
+        }
 
         foreach (LogLevel level in Enum.GetValues<LogLevel>())
         {

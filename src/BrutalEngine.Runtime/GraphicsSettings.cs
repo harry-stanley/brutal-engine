@@ -6,9 +6,10 @@ namespace BrutalEngine.Runtime;
 /// <remarks>
 /// The record only describes the settings; the host validates them with the rest of <see cref="EngineOptions"/>
 /// (<see cref="FramesInFlight"/> outside 1 to 3 throws <see cref="System.ArgumentOutOfRangeException"/>, a
-/// <see cref="VulkanLoaderPath"/> that isn't fully qualified throws <see cref="System.ArgumentException"/>, and
-/// <see cref="OptionalFeatures"/> with a flag that isn't a <see cref="GraphicsFeatures"/> member throws
-/// <see cref="System.ArgumentOutOfRangeException"/>). Equality
+/// <see cref="PresentMode"/> that isn't a defined <see cref="BrutalEngine.Graphics.PresentMode"/> member throws
+/// <see cref="System.ArgumentOutOfRangeException"/>, a <see cref="VulkanLoaderPath"/> that isn't fully qualified throws
+/// <see cref="System.ArgumentException"/>, and <see cref="OptionalFeatures"/> with a flag that isn't a
+/// <see cref="GraphicsFeatures"/> member throws <see cref="System.ArgumentOutOfRangeException"/>). Equality
 /// compares every property. An immutable record, safe to share between threads. Creating one allocates; reading it
 /// doesn't.
 /// </remarks>

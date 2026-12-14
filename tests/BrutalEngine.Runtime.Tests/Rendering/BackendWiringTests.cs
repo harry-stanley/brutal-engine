@@ -169,6 +169,42 @@ public sealed class BackendWiringTests
         Assert.Null(harness.Backend.LastDevice);
     }
 
+    [Fact]
+    public void PresentMode_NotAMember_ThrowsBeforeAnyBackend()
+    {
+        // The default backends, so both factories would be called if the run got that far.
+        using GraphicsHarness harness = new();
+        int sdlCreates = 0;
+        int backendCreates = 0;
+        int liveSdlRuns = 0;
+        EngineOptions options = harness.Options(o => o with
+        {
+            Graphics = new GraphicsSettings { PresentMode = (PresentMode)4 },
+            Backends = new HostBackends(),
+        });
+
+        ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(() => GameHost.Execute(
+            new GraphicsGame(harness),
+            options,
+            ref liveSdlRuns,
+            (platformOptions, _) =>
+            {
+                sdlCreates++;
+                return harness.CreatePlatform(platformOptions);
+            },
+            _ =>
+            {
+                backendCreates++;
+                return Backend(harness, null);
+            }));
+
+        Assert.Equal("options", thrown.ParamName);
+        Assert.Contains("EngineOptions.Graphics.PresentMode", thrown.Message, StringComparison.Ordinal);
+        Assert.Equal((0, 0, 0), (sdlCreates, backendCreates, liveSdlRuns));
+        Assert.Empty(harness.Journal);
+        Assert.Null(harness.Backend.LastDevice);
+    }
+
     private static Result<(IGraphicsBackend Backend, string? LoaderPath)> Backend(GraphicsHarness harness, string? loaderPath) =>
         (harness.Options().Backends.Graphics!, loaderPath);
 }
