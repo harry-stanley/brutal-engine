@@ -24,10 +24,10 @@
   <!--
     The ship gate (ADR-0016): the milestone the next release ships. A library packs only when its csproj's
     BrutalEngineMilestone is at most this (src/Directory.Build.targets). The PR that follows each release tag raises it
-    by one: 1 until v0.2.0 is tagged, then 2.
+    by one: 2 since v0.2.0, then 3 once v0.3.0 is tagged.
   -->
   <PropertyGroup>
-    <BrutalEngineReleaseMilestone>1</BrutalEngineReleaseMilestone>
+    <BrutalEngineReleaseMilestone>2</BrutalEngineReleaseMilestone>
   </PropertyGroup>
 
   <!-- Shipped engine libraries: one project = one NuGet package (docs/04-repo-layout.md). -->
@@ -50,11 +50,11 @@
     <EnablePackageValidation>true</EnablePackageValidation>
 
     <!--
-      Versions come from git tags (vX.Y.Z). Untagged commits are 0.2.0-alpha.0.N until v0.2.0.
-      MinVer raises an untagged commit's version to this minimum when it is lower (after v0.1.0-alpha it would be 0.1.0-alpha.N).
+      Versions come from git tags (vX.Y.Z). Untagged commits are 0.3.0-alpha.0.N until v0.3.0.
+      MinVer raises an untagged commit's version to this minimum when it is lower (after v0.2.0 it would be 0.2.1-alpha.0.N).
     -->
     <MinVerTagPrefix>v</MinVerTagPrefix>
-    <MinVerMinimumMajorMinor>0.2</MinVerMinimumMajorMinor>
+    <MinVerMinimumMajorMinor>0.3</MinVerMinimumMajorMinor>
   </PropertyGroup>
 
   <ItemGroup>
