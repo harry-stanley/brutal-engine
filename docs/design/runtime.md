@@ -656,9 +656,9 @@ Order: the Runtime issues share one project and its `PublicAPI.Unshipped.txt`, s
 
 ## Not verified
 
-- The note is design only; nothing in it has run. The splash rules it keeps were verified by M0 (`samples/HelloWindow/README.md`); its drawing path is new and is proven by R3e's GPU test.
-- `[FeatureSwitchDefinition]` removing the overlay branch under NativeAOT is the documented .NET behaviour, not yet observed here: R5 checks it.
-- `VulkanBackend.Create`, `VulkanBackendOptions` and the shutdown and device-loss behaviour cited from `docs/design/graphics-vulkan.md` are from #79, still in review; if that note changes, the names here follow it.
+- The note was written before the code, and M1 implemented it (#357 to #381, #410, #639). The splash rules it keeps were verified by M0 (`samples/HelloWindow/README.md`) and now run on the host, in HelloWindow (#383) and SpriteStress; its drawing path is proven by R3e's GPU test (#378). The host's GPU paths ran on a real GPU (RTX 2070 SUPER) under Linux only; under Windows they run in CI, on lavapipe.
+- `[FeatureSwitchDefinition]` removing the overlay branch under NativeAOT is observed: CI's Vulkan smoke job fails on Windows and Linux if HelloWindow's release NativeAOT map names a `BrutalEngine.DebugOverlay` type (R5, #410).
+- `VulkanBackend.Create` and `VulkanBackendOptions` are the backend's public entry point as merged (#122); the shutdown and device-loss behaviour is cited from `docs/design/graphics-vulkan.md`, where its "Not verified" section says what ran.
 - The time from queueing a present to its display isn't observable through the render interface; the splash's margin for it is one frame (section 5).
-- That zlib's end-of-stream check (Adler-32) is reached by reading `ZLibStream` to its end is zlib's documented behaviour; R3c's corrupted-checksum test proves it.
-- Windows and Linux are the tested targets in M1. macOS keeps its code paths (the main-thread rule, the bundled loader) but is unverified.
+- That zlib's end-of-stream check (Adler-32) is reached by reading `ZLibStream` to its end is zlib's documented behaviour; R3c's corrupted-checksum rows in `PngDecoderTests` prove it (#376).
+- Windows and Linux are the tested targets in M1. macOS keeps its code paths (the main-thread rule, the bundled loader) but is unverified: nothing ran there.

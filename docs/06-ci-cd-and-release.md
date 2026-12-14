@@ -13,7 +13,7 @@ macOS isn't in CI ([ADR-0015](adr/0015-tested-platforms-windows-linux.md)): Wind
 
 ### Self-hosted runners
 
-**Not set up.** Decision (maintainer, 2026-11-26): M1 has no self-hosted runner. Graphics conformance runs on software Vulkan in CI, and real-GPU conformance runs locally on the reference machine (RTX 2070 SUPER) for each graphics PR, with the results recorded in the PR. This is revisited at the close of M1. The plan below is the later target.
+**Not set up.** Decision (maintainer, 2026-11-26): M1 has no self-hosted runner. Graphics conformance runs on software Vulkan in CI, and real-GPU conformance runs locally on the reference machine (RTX 2070 SUPER) for each graphics PR, with the results recorded in the PR. Decision (maintainer, 2026-12-14), at M1's close: still none for 0.2. The nightly job stays on software Vulkan, and the reference machine is a dual-boot development PC that can't serve as an always-on runner. This is revisited at M4 (Visuals), when GPU-heavy rendering work starts. The plan below is the later target.
 
 The maintainer's hardware will be registered as self-hosted runners with labels `self-hosted, gpu, <os>, <gpu-vendor>`:
 
@@ -105,7 +105,7 @@ Caches unused for 7 days expire. The nightly full-tier run on `main` restores al
 Decision (maintainer, 2026-11-27): there is no separate `nightly.yml`. The slow suites below run as `ci.yml` jobs that run only on `schedule` and `workflow_dispatch` events, starting with the SpriteStress benchmark (item 7 of `ci.yml`).
 
 - Everything in CI with all samples AOT-published.
-- Self-hosted real-GPU conformance and golden suites on Windows and Linux, once the [self-hosted runners](#self-hosted-runners) exist (not in M1).
+- Self-hosted real-GPU conformance and golden suites on Windows and Linux, once the [self-hosted runners](#self-hosted-runners) exist (none for 0.2; revisited at M4).
 - Benchmarks (results stored in a `benchmarks` data branch and compared against a baseline. A regression above 10% opens an issue).
 - Fuzzing (time-boxed per target, with the corpus cached).
 - Soak tests on self-hosted machines.
