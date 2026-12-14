@@ -1,0 +1,6 @@
+2026-12-12T06:14:08.399Z INFO [Graphics.Vulkan] Vulkan loader: BRUTAL's search (system)
+2026-12-12T06:14:08.513Z INFO [Graphics.Vulkan] Vulkan adapter: GraphicsAdapterInfo { Index = 0, Name = NVIDIA GeForce RTX 2070 SUPER, Type = Discrete, Driver = NvidiaProprietary, ApiVersion = Vulkan 1.4.357, RejectionReasons = [] }
+2026-12-12T06:14:08.513Z INFO [Graphics.Vulkan] Vulkan adapter: GraphicsAdapterInfo { Index = 1, Name = llvmpipe (LLVM 23.1.5, 256 bits), Type = Cpu, Driver = MesaLlvmpipe, ApiVersion = Vulkan 1.4.363, RejectionReasons = [] }
+2026-12-12T06:14:11.805Z INFO [Runtime] splash: 32787 frames over 2.02 s, scene: 1122 frames
+2026-12-12T06:14:11.805Z INFO [Runtime] 0 managed bytes allocated over 33905 steady-state frames.
+spritestress: sprites=100000 frames=1000 present=immediate cpu_ms median=0.818 p99=3.023 sim_ms median=0.006 p99=2.191 render_ms median=0.812 p99=0.867 gpu_ms median=0.227 p99=0.272 steady_alloc_bytes=0

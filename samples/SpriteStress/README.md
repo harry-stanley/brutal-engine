@@ -114,6 +114,35 @@ keeps that code, with no report; so does a run that ended with graphics validati
 before its last measured frame (the window closed), a report file that can't be written, and steady frames that allocated
 exit with 4; the last prints and writes the report first, and its error line names the bytes.
 
+## Results
+
+The M1 gate ([#388](https://github.com/harry-stanley/brutal-engine/issues/388)) on the reference machine (RTX 2070
+SUPER): a NativeAOT Release build of commit `dc3abcb`, windowed at the default 1280x720, validation off, run with
+`--benchmark --sprites 100000 --warmup 120 --frames 1000 --present-mode immediate`. The targets: `cpu_ms` at most
+8.3 ms, at the median and the p99, and 0 managed bytes in steady frames. Times are in milliseconds, median / p99,
+rounded from the reports in [results/m1](results/m1/); the machine, driver, display mode and the commands (report directory elided) are in
+[results/m1/linux-x64.md](results/m1/linux-x64.md).
+
+| OS | `cpu_ms` | `sim_ms` | `render_ms` | `gpu_ms` | `steady_alloc_bytes` | 8.3 ms CPU | 0 bytes |
+|----|----------|----------|-------------|----------|----------------------|------------|---------|
+| Linux (CachyOS, NVIDIA 620.85.02) | 0.818 / 3.023 | 0.006 / 2.191 | 0.812 / 0.867 | 0.227 / 0.272 | 0 over 33,905 steady frames | PASS | PASS |
+| Windows 11 | not run (deviation for 0.2, [#656](https://github.com/harry-stanley/brutal-engine/issues/656)) | | | | | | |
+
+All 1,000 measured frames have a GPU time. With validation on (`--validation`, 300 measured frames, the same options
+otherwise) the Linux run exited with 0 and reported no validation message: `cpu_ms` 0.925 / 3.078, `gpu_ms` 0.244 /
+0.283, 0 bytes over 11,960 steady frames ([report](results/m1/report-linux-x64-validation.json)).
+
+`sim_ms`'s median and p99 are far apart because of the fixed step ([Benchmark](#benchmark)): it counts `FixedUpdate`,
+where `MoveSprites` runs, only in frames that ran a fixed step (60 per second by default), and under `immediate` most
+frames run none. By the log's timestamps the scene's 1,122 frames took under 1.4 s, so at most 84 of them ran a step.
+Half of the measured frames took at least the 0.818 ms `cpu_ms` median, so the 1,000 lasted at least 0.4 s, about 24
+fixed steps' worth: more than the 10 frames above the p99's rank (990). The median, 0.006 ms, is a frame that ran no
+step, and the p99, 2.191 ms, is consistent with frames that ran one.
+
+Not verified: Windows 11 (above); the min-spec budget of the [roadmap](../../docs/09-roadmap.md) (60 FPS on a min-spec
+machine, which the project doesn't have); any GPU other than the RTX 2070 SUPER, other drivers and other present modes;
+macOS (best-effort, [ADR-0015](../../docs/adr/0015-tested-platforms-windows-linux.md)).
+
 ## Rendering
 
 `SpriteRenderer` is the simple instanced path the M1 roadmap names; batching, sorting, atlases and materials are M2's.
