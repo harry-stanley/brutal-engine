@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "sprites": 100000,
+  "warmup": 120,
+  "frames": 300,
+  "present_mode": "immediate",
+  "cpu_ms": {
+    "median": 0.924704,
+    "p99": 3.077684
+  },
+  "sim_ms": {
+    "median": 0.0057,
+    "p99": 2.1551
+  },
+  "render_ms": {
+    "median": 0.918915,
+    "p99": 0.933675
+  },
+  "gpu_ms": {
+    "median": 0.243776,
+    "p99": 0.283072
+  },
+  "gpu_frames": 300,
+  "steady_alloc_bytes": 0,
+  "steady_frames": 11960
+}
