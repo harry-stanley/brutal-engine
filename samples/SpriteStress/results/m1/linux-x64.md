@@ -10,7 +10,7 @@ reference machine on 2026-12-12. The summary and the pass or miss against the ta
 | Build | NativeAOT, Release: `dotnet publish samples/SpriteStress -c Release -r linux-x64` |
 | CPU | AMD Ryzen 9 5950X |
 | GPU | NVIDIA GeForce RTX 2070 SUPER |
-| Driver | NVIDIA proprietary 620.85.02 (Vulkan 1.4.357) |
+| Driver | NVIDIA 620.85.02: the NVIDIA open kernel module, and the Vulkan driver the log names `NvidiaProprietary` (Vulkan 1.4.357) |
 | OS and kernel | CachyOS (Arch Linux), Linux 7.3.8-1-cachyos |
 | Desktop | KDE Plasma, Wayland session |
 | Display mode | HDMI-A-1 at 2560x1440, 144 Hz |
@@ -38,7 +38,9 @@ Exit 0, with no warning or error in the log and no "Graphics validation reported
 requested on the command line, where a missing validation layer fails device creation (only a config file's validation
 falls back to a device without it), and `VkLayer_khronos_validation` is installed.
 
-`<dir>` stands for the absolute directory the reports went to (`--report` takes a fully qualified path).
+`<dir>` stands for the absolute directory the reports went to (`--report` takes a fully qualified path), elided here.
+The validation run's `--report` is inferred rather than recorded: the run's notes give the command without it, but the
+sample writes a report only with `--report`, and the committed report matches that run's console line.
 
 ## Quiet machine
 

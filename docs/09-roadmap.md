@@ -61,7 +61,7 @@ M0 sets no benchmark budgets, so that item doesn't apply.
 - `BrutalEngine.DebugOverlay`: ImGui with our SDL3 platform backend and a renderer on our render interface. Frame-timing and log panels.
 - TestUtilities (moved from M0): the in-memory VFS lands with Platform, image diff with the graphics conformance suite, and the headless host stub with Runtime.
 
-**Sample:** `SpriteStress`, a benchmark scene. **Budget:** 100k moving sprites at 60 FPS on min-spec (the renderer here is a simple instanced path, finalised in M2). Gated on the reference machine (Linux, RTX 2070 SUPER, NativeAOT): 100k sprites at a CPU median of 0.818 ms and p99 of 3.023 ms against the 8.3 ms target, GPU p99 0.272 ms, 0 managed bytes ([results](../samples/SpriteStress/README.md#results)); min-spec and Windows are not verified in 0.2 ([#656](https://github.com/harry-stanley/brutal-engine/issues/656)).
+**Sample:** `SpriteStress`, a benchmark scene. **Budget:** 100k moving sprites at 60 FPS on min-spec (the renderer here is a simple instanced path, finalised in M2). Gated on the reference machine (Linux, RTX 2070 SUPER, NativeAOT): 100k sprites at a CPU median of 0.818 ms and p99 of 3.023 ms against the 8.3 ms target, GPU p99 0.272 ms, 0 managed bytes ([results](../samples/SpriteStress/README.md#results)); min-spec is not verified, nor is Windows ([#656](https://github.com/harry-stanley/brutal-engine/issues/656)), in 0.2.
 
 ---
 

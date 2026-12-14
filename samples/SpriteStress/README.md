@@ -120,7 +120,7 @@ The M1 gate ([#388](https://github.com/harry-stanley/brutal-engine/issues/388)) 
 SUPER): a NativeAOT Release build of commit `dc3abcb`, windowed at the default 1280x720, validation off, run with
 `--benchmark --sprites 100000 --warmup 120 --frames 1000 --present-mode immediate`. The targets: `cpu_ms` at most
 8.3 ms, at the median and the p99, and 0 managed bytes in steady frames. Times are in milliseconds, median / p99,
-rounded from the reports in [results/m1](results/m1/); the machine, driver, display mode and exact commands are in
+rounded from the reports in [results/m1](results/m1/); the machine, driver, display mode and the commands (report directory elided) are in
 [results/m1/linux-x64.md](results/m1/linux-x64.md).
 
 | OS | `cpu_ms` | `sim_ms` | `render_ms` | `gpu_ms` | `steady_alloc_bytes` | 8.3 ms CPU | 0 bytes |
