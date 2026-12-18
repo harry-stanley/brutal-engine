@@ -48,7 +48,7 @@ brutal-engine/
 │
 ├── tools/
 │   ├── BrutalEngine.Cook/            # `brutal-cook` dotnet tool: importers, cooker, pack writer
-│   ├── BrutalEngine.Importers/       # importer library shared by the cooker and dev-mode runtime
+│   ├── BrutalEngine.Importers/       # importer library: the cooker's, and a game's Debug-only reference that hands the host an IAssetImporter through EngineOptions.AssetImporterFactory
 │   └── BrutalEngine.Editor/          # the editor (a minimal editor ships before 1.0)
 │
 ├── tests/
