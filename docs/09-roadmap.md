@@ -106,7 +106,7 @@ Not verified in 0.2, as planned: min-spec budgets, any GPU but the RTX 2070 SUPE
 - Serialisation: field metadata and JSON and binary serialisers from the generator; scenes and prefabs with overrides, sub-scenes, versions and migrations; asset and entity references.
 - Scripting: a per-entity script layer, attribute-registered systems, per-call exception isolation in development.
 - A hostable engine: start, tick and stop, several runs and worlds per process, a caller-owned window and device.
-- Reloading game code in development.
+- Reloading game code in development ([ADR-0021](adr/0021-reload-game-code.md)).
 - The UI core.
 - A testing package for games: headless host, scenes, input replay, image comparison.
 

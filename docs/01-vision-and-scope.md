@@ -21,7 +21,7 @@ BrutalEngine aims to be friendly to people making their first game and to give e
 - 3D rendering. The render interface must not block it later, but no 3D features are planned.
 - Mobile, web and consoles. The platform layer stays portable (no Windows/Linux/macOS assumptions above it), but no work is scheduled.
 - Visual scripting or an embedded scripting language. Gameplay code is C#.
-- Hot reload of C# code. The architecture keeps it possible (see [Architecture, hot-reload readiness](03-architecture.md#321-hot-reload-readiness)), but it is not a v1 feature. Asset hot reload *is* a v1 feature.
+- Hot reload of C# code *while a game keeps running*, beyond the IDE's own edit-and-continue. Game code is reloaded between play sessions in development ([ADR-0021](adr/0021-reload-game-code.md)); release builds never load code. Asset hot reload *is* a v1 feature.
 
 ## Quality bar
 

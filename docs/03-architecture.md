@@ -240,12 +240,13 @@ Delivered last (M7) because it touches everything. Layers:
 
 ## 3.21 Hot-reload readiness
 
-C# hot reload isn't in v1, but these rules keep it possible:
+Game code is reloaded in development: the editor reloads it on every Play ([ADR-0021](adr/0021-reload-game-code.md)). These rules are requirements, not just readiness:
 
 - No static mutable state in engine assemblies that holds references to game types. Registries are instance-owned by the host.
 - Game types (components, systems) are registered through generated registration code into a registry that can be cleared and rebuilt.
 - Component data lives in unmanaged memory keyed by stable type ids (hashed full type names plus a schema version), so data can survive a reload of the game assembly and be migrated when its layout changes.
 - Game code is loadable from a separate assembly. In development the host can load it into a collectible `AssemblyLoadContext`. In NativeAOT release builds it is linked statically.
+- No engine type keeps a game type alive across a reload through a static field, an event subscription or a cached delegate; native callbacks into game code go through engine-owned trampolines that are reset on reload. Engine tests load, run and unload a game assembly repeatedly and fail if its load context isn't collected.
 
 ## 3.22 NativeAOT and trimming rules
 
