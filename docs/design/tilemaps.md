@@ -361,3 +361,291 @@ public sealed class AutoTiler : IDisposable                   // the creating th
 - **Deterministic results.** `Resolve` looks the mask up in a 256-entry table built at creation. Several rules with one mask are variants, chosen by the cell: FNV-1a (32-bit, the renderer's region-key hash) over the 8 bytes of the cell's `X` and `Y` as little-endian `int`s, modulo the variant count, in rule order, so a re-tiled cell always gets the same variant on every machine. A mask with no rule falls back to its edge bits alone (`mask & 0x55`), then to the model's full mask (255 for `Blob47`, `0x55` for `Edge4`), then to the first rule; such masks are counted in `Unmatched` once at creation, so a designer sees an incomplete set.
 - **Where rules run.** Never in the importers: Tiled stores the tiles its terrain brush painted and LDtk exports its auto-layer tiles already generated ([pipeline section 3](asset-pipeline.md#3-importers): "Auto-tiling rules are the Tilemaps module's runtime feature, not the importer's"), so loaded maps draw what the designer saw. Rules run at runtime for edits: `Paint` makes each given cell a member, `Erase` empties it, and both then re-resolve every member cell among the given cells and their eight neighbours, computing masks as if the given cells already held their new values; `Retile` re-resolves every member cell in an area (after a bulk edit or a procedural fill). Each appends its changes, in row-major order of the affected cells, to `changes` and writes nothing; the caller applies them with `Apply` (and its `inverse` for undo, section 4). A cell whose tile is already right produces no change.
 - **How a runtime edit re-tiles its neighbours:** painting one cell changes at most that cell and its 8 neighbours, so a brush stroke of `n` cells costs at most `9n` mask computations, and the result doesn't depend on the order of `cells`: masks are computed against the final membership. The scratch (the affected cells' set and their pending values) is unmanaged and reused, so painting allocates nothing once it has grown.
+
+## 7. The cooked format
+
+The importers' output ([pipeline section 3](asset-pipeline.md#3-importers), "Output (both)": the map size, tile size, layers in order, cells as tileset-and-tile ids with flip bits, chunked as this note specifies, tilesets with their texture ids, properties and objects) is the `TMAP` payload below, the kind the asset database reserves for Tilemaps ([asset note, section 1](assets.md#1-identity)). Tiled tilesets and LDtk level files aren't assets of their own (the pipeline reads them as dependencies of the map, [pipeline section 1](asset-pipeline.md#creating-missing-meta-files)), so a map's tilesets travel inside its payload. The asset pipeline leaves the layout to this note and prefers a writer type the owning module exposes ([pipeline section 3](asset-pipeline.md#3-importers)). **Decision: no public writer in M2.** The importer library writes the payload from the tables below, as it writes the renderer's atlases ([2D renderer section 5](rendering2d.md#5-atlases-and-sprite-regions)): a public writer would be semver-stable API for one internal consumer, and a writer can't be shared any other way, because another assembly can only use public types. One layout still has one definition: the tables here, a reference writer in Tilemaps' tests, and the importers' golden outputs, which Tilemaps' loader reads in section 13's fixture tests.
+
+- **Outputs and dependencies.** A Tiled map is one `TMAP` (its tilesets, layers and objects). An LDtk project is a world `TMAP` (output `""`: its tilesets, its levels' list and positions, and its layer definitions as layers without chunks) plus one level `TMAP` per level (output `level-<iid>`: that level's layers, objects and properties) ([pipeline section 3](asset-pipeline.md#3-importers)). Every `TMAP` lists the textures of its tilesets as dependencies; a level lists its world in `TilesetSource` and as a dependency, and uses the world's tilesets; the world doesn't list its levels, so there is no cycle. So loading a level loads world, textures and level in that order, through the database's dependency walk ([asset note, section 3](assets.md#3-the-database)).
+
+**The payload** (kind `TMAP`, version 1), little-endian; sections follow the header in the order of the table, each an array of fixed-size records, so every offset is a sum of counts and sizes:
+
+| Offset | Size | Field | Rule |
+|-------:|-----:|-------|------|
+| 0 | 2 | Version | `u16`, 1 (above: `Unsupported`; 0: `InvalidData`) |
+| 2 | 2 | Flags | bit 0: an LDtk world; other bits 0 |
+| 4 | 1 | Orientation | `u8`: 0 orthogonal; 1 isometric, 2 staggered, 3 hexagonal are reserved for M5 (`Unsupported`); above 3 `InvalidData` |
+| 5 | 2 | StaggerAxis, StaggerIndex | `u8` each, 0 (reserved for M5) |
+| 7 | 1 | ChunkShift | `u8`, 5: chunks of 32 x 32 cells |
+| 8 | 4 | TileWidth, TileHeight | `u16` each, 1..4,096 texels: the grid |
+| 12 | 2 | HexSideLength | `u16`, 0 (reserved for M5) |
+| 14 | 2 | Reserved | 0 |
+| 16 | 4 | BackgroundColor | `u32` `0xRRGGBBAA`; 0: none |
+| 20 | 8 | ParallaxOriginX, ParallaxOriginY | `f32` each, finite, texels |
+| 28 | 4 | Reserved | 0 |
+| 32 | 16 | TilesetSource | an LDtk level: its world's `AssetId` (canonical bytes), and then `TilesetCount` is 0; otherwise all zero |
+| 48 | 48 | Counts | `u32` each, in this order: Tilesets 0..256, TileInfos 0..1,048,576, WangSets 0..4,096, WangTiles 0..1,048,576, Frames 0..1,048,576, Layers 0..4,096, Chunks 0..262,144, Levels 0..4,096, Objects 0..2,097,152, Points 0..16,777,216, Properties 0..4,194,304, StringBytes 0..67,108,864 |
+| 96 | 8 | MapPropertyFirst, MapPropertyCount | `u32` each: the map's properties |
+| 104 | 8 | Reserved | 0 |
+| 112 | 80 x Tilesets | Tilesets | table below |
+| then | 40 x TileInfos | TileInfos | per tile with metadata: Tile `u32`; Class (string ref); PropertyFirst, PropertyCount; FrameFirst, FrameCount (0, or 1..1,024); ObjectFirst, ObjectCount (collision shapes, 0..256); reserved `u32` 0 |
+| then | 32 x WangSets | WangSets | Name (string ref); Type `u8` (0 corner, 1 edge, 2 mixed); ColorCount `u8` 1..254; reserved `u16` 0; WangTileFirst, WangTileCount; PropertyFirst, PropertyCount; reserved `u32` 0 |
+| then | 12 x WangTiles | WangTiles | Tile `u32`; 8 colours `u8` (0..ColorCount, Tiled's order: top, top-right, right, bottom-right, bottom, bottom-left, left, top-left) |
+| then | 8 x Frames | Frames | Tile `u32`; DurationMs `u32`, 1..86,400,000 |
+| then | 80 x Layers | Layers | table below |
+| then | 4,112 x Chunks | Chunks | ChunkX `i32`, ChunkY `i32` (-32,768..32,767); 8 reserved bytes 0; 1,024 cells `u32`, row-major |
+| then | 64 x Levels | Levels | the level's `AssetId` (its `level-<iid>` output id); Name, Iid (string refs); WorldX, WorldY `i32` texels; Width, Height `u32` texels, 1..; Depth `i32`; BackgroundColor `u32`; PropertyFirst, PropertyCount |
+| then | 64 x Objects | Objects | section 8's table |
+| then | 8 x Points | Points | X, Y `f32`, finite, texels relative to their object |
+| then | 32 x Properties | Properties | section 8's table |
+| then | StringBytes | Strings | UTF-8; the payload ends exactly here |
+
+A **string ref** is an offset `u32` into the strings and a length `u32` (0..65,536 bytes; names 1 or more), inside the table and valid UTF-8. Every *First*/*Count* pair is a `u32` pair naming a range of the table it refers to, inside that table.
+
+| Tileset offset | Size | Field | Rule |
+|-------:|-----:|-------|------|
+| 0 | 16 | Texture | `AssetId`, non-zero, listed in the dependencies |
+| 16 | 8 | Name | string ref, 1.. bytes |
+| 24 | 4 | TileCount | `u32`, 1..65,536 |
+| 28 | 4 | Columns | `u32`, 1..TileCount |
+| 32 | 4 | TileWidth, TileHeight | `u16` each, 1..4,096 texels |
+| 36 | 4 | Margin, Spacing | `u16` each, 0..4,096 texels |
+| 40 | 8 | OffsetX, OffsetY | `i32` each, -65,536..65,536 texels |
+| 48 | 8 | TileInfoFirst, TileInfoCount | the tileset's TileInfos, tiles ascending and unique |
+| 56 | 8 | WangSetFirst, WangSetCount | |
+| 64 | 8 | PropertyFirst, PropertyCount | |
+| 72 | 8 | Reserved | 0 |
+
+| Layer offset | Size | Field | Rule |
+|-------:|-----:|-------|------|
+| 0 | 16 | Name, Class | string refs; the name 1.. bytes |
+| 16 | 1 | Kind | `u8`: 0 tiles, 1 IntGrid, 2 objects |
+| 17 | 1 | Flags | bit 0 visible, bit 1 bounded, bit 2 y-sort, bit 3 has a render layer, bit 4 has an order; bits 5-7 0 |
+| 18 | 2 | RenderLayer, Reserved | `u8` 0..63 (0 without bit 3); `u8` 0 |
+| 20 | 4 | Order, Reserved | `i16` (0 without bit 4); `u16` 0 |
+| 24 | 8 | OffsetX, OffsetY | `f32` each, finite, texels |
+| 32 | 8 | ParallaxX, ParallaxY | `f32` each, finite |
+| 40 | 4 | Opacity | `f32`, 0..1 |
+| 44 | 4 | Tint | `u32` `0xRRGGBBAA`; `0xFFFFFFFF`: none |
+| 48 | 16 | BoundsX, BoundsY, BoundsWidth, BoundsHeight | `i32`, `i32`, `u32`, `u32` cells: bounded, sides 1..16,384 and at most 16,777,216 cells; unbounded, all 0 |
+| 64 | 8 | First, Count | tiles and IntGrid: the layer's chunks, sorted by (ChunkY, ChunkX), unique; objects: its objects |
+| 72 | 8 | PropertyFirst, PropertyCount | |
+
+**Cells** are `u32`. In a tiles layer, 0 is empty; otherwise bits 0-15 are the local tile id, bits 16-24 the tileset index plus 1 (1..256), bit 25 `FlipX` (Tiled's horizontal), bit 26 `FlipY`, bit 27 `Diagonal`, and bits 28-31 are 0 (bit 28 is reserved for Tiled's hexagonal 120° rotation, section 10). That is `TileCell.RawValue`. In an IntGrid layer a cell is its value, 0..65,535 (LDtk's IntGrid values; 0 empty). Chunks hold only cells inside the layer's bounds when it is bounded, and the importer writes no chunk whose cells are all 0.
+
+**The loader checks**, in order, and fails with `InvalidData` naming the field and, for a record, its index: the length at least 112; version, flags and orientation; the reserved header fields and `ChunkShift`; tile sizes; each count against its range; the exact total `112 + 80 Ts + 40 Ti + 32 Ws + 12 Wt + 8 F + 80 L + 4,112 C + 64 Lv + 64 O + 8 P + 32 Pr + S`; then every table in order: every string ref and range in bounds, every reserved field 0, every float finite; each tileset's texture listed in `context.Dependencies`, `Rgba8UnormSrgb`, and big enough for its grid; tile infos ascending, unique and below `TileCount`; frames and Wang tiles naming tiles below their tileset's `TileCount`; Wang colours at most `ColorCount`; each layer's kind, flags and bounds, and its chunks or objects range matching its kind; chunks sorted, unique, in the coordinate range and, when bounded, overlapping the bounds with every cell outside them 0; every cell valid for its layer's kind (a tileset index at most `TilesetCount`, or the world's for a level; a tile below that tileset's `TileCount`; bits 28-31 0; `Diagonal` only on square tiles); then section 8's object, point and property rules; each owner's properties sorted by name (ordinal, as `string.CompareOrdinal`, equal names in source order); a level's `TilesetSource` listed and loaded as a world `TMAP`. A world payload with chunks, or a level payload with tilesets, is `InvalidData`. A valid payload this version can't use (an orientation above 0) is `Unsupported`, as the loader contract asks ([asset note, section 4](assets.md#4-the-loader-contract-and-the-import-seam)).
+
+```csharp
+namespace BrutalEngine.Tilemaps;
+
+public sealed class TilemapAsset                               // immutable; any thread
+{
+    public TileOrientation Orientation { get; }
+    public int TileWidth { get; }                              // texels
+    public int TileHeight { get; }
+    public uint BackgroundColor { get; }                       // 0xRRGGBBAA; 0: none
+    public Vector2 ParallaxOrigin { get; }                     // texels
+    public bool IsWorld { get; }                               // an LDtk world: levels, no cells
+    public int TilesetCount { get; }                           // a level: its world's
+    public Tileset GetTileset(int index);
+    public int LayerCount { get; }
+    public TileLayerDefinition GetLayer(int index);
+    public bool TryFindLayer(ReadOnlySpan<char> name, TileLayerKind kind, out int index);
+    public ReadOnlySpan<TileObject> Objects { get; }           // every object, layers' and collision shapes, in payload order
+    public ReadOnlySpan<TileObject> GetObjects(int layer);     // a slice of Objects; empty unless the layer's kind is Objects
+    public int LevelCount { get; }
+    public ref readonly TilemapLevel GetLevel(int index);
+    public TileProperties Properties { get; }
+    public ReadOnlySpan<byte> ContentHash { get; }             // SHA-256 of the payload, 32 bytes
+}
+
+public sealed class TileLayerDefinition                        // immutable; any thread
+{
+    public string Name { get; }
+    public string Class { get; }
+    public TileLayerKind Kind { get; }
+    public bool IsBounded { get; }
+    public TileRect Bounds { get; }
+    public TileLayerStyle Style { get; }
+    public TileProperties Properties { get; }
+    public int StoredChunks { get; }
+}
+
+public sealed class TilemapLoader : IAssetLoader<TilemapAsset> // stateless; thread-safe
+{
+    public TilemapLoader();
+    public AssetKind Kind { get; }                             // TMAP
+    public AssetLoaderTraits Traits { get; }                   // Worker, Bytes
+    public Result<TilemapAsset> Load(in AssetLoadContext context);
+    public void Release(TilemapAsset asset, AssetReleaseReason reason);   // no-op: it owns no native object
+}
+```
+
+- **The loader** runs on a database worker ([asset note, section 4](assets.md#4-the-loader-contract-and-the-import-seam)): it makes no device call and keeps no shared state, so several workers may run it at once. It copies the chunk cells into one managed `uint[]` per layer (load-time work), decodes names once, hashes the payload, and takes its tilesets' `TextureAsset`s from `context.GetDependency<TextureAsset>` (a level takes the world's `Tileset` objects from `GetDependency<TilemapAsset>`). The game or host registers it (`assets.RegisterLoader(new TilemapLoader())`), as for the renderer's and Input's loaders ([asset note, section 4](assets.md#4-the-loader-contract-and-the-import-seam)). `Tilemap.FromAsset` then copies an asset's cells into the map's chunks at the map's `ChunkSize` (load-time work, unmanaged); objects, levels and properties stay in the asset, which is immutable and shared by every map built from it.
+- **Hot reload with handles kept valid.** The database swaps a re-imported map behind the same handle, and reloads a map when one of its textures (or a level's world) is swapped or recreated after a device loss, because a dependant is loaded again whenever a dependency changes ([asset note, section 7](assets.md#7-development-mode)). A runtime `Tilemap` is the game's mutable copy, so it follows by one of two rules, which the extractor applies itself (section 9) and a code-first game applies after `Reloaded`: when the new version's `ContentHash` equals the one the map was built from and every tileset keeps its `TileCount` and tile size, `Rebind(asset)` swaps in the new tileset objects (current textures) through `ReplaceTileset` and makes the new version its `Source`, keeping every cell and edit; otherwise the map is rebuilt from the new version and edits made at runtime are discarded, logged at `Information`. So a device loss or an edited tileset image never loses edits, and an edited map file shows its new content.
+- **A version mismatch** is `Unsupported` for a version above 1 and `InvalidData` for 0, as every engine payload ([2D renderer section 5](rendering2d.md#5-atlases-and-sprite-regions)); the asset becomes `Failed`, and a hot reload that fails keeps the old version ([asset note, section 7](assets.md#7-development-mode)). Payload version 2 is reserved for a layout change; M5's orientations need none (section 10). Raising it is the importer's `Version` change in the same commit, as the pipeline's golden-output tests force ([pipeline section 2](asset-pipeline.md#2-the-importer-library)).
+
+### A worked example
+
+A 2 x 2 Tiled map of 16 x 16 tiles, one tileset `ground` (2 tiles in one row of a 32 x 16 texture whose id is `0f8fad5b-d9cb-469f-a165-70867728950e`) and one visible tile layer `floor` with tile 1 of that tileset, flipped horizontally, at cell (1, 0); no properties, objects or levels. 4,395 bytes: the header, one tileset, one layer, one chunk and 11 string bytes. The chunk's 4,096 cell bytes are all zero except cell 1 at `0x124`, so the dump elides them:
+
+```text
+0000  01 00 00 00 00 00 00 05 10 00 10 00 00 00 00 00
+0010  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0020  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0030  01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0040  00 00 00 00 01 00 00 00 01 00 00 00 00 00 00 00
+0050  00 00 00 00 00 00 00 00 00 00 00 00 0b 00 00 00
+0060  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0070  0f 8f ad 5b d9 cb 46 9f a1 65 70 86 77 28 95 0e
+0080  00 00 00 00 06 00 00 00 02 00 00 00 02 00 00 00
+0090  10 00 10 00 00 00 00 00 00 00 00 00 00 00 00 00
+00a0  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00b0  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00c0  06 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00
+00d0  00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00e0  00 00 80 3f 00 00 80 3f 00 00 80 3f ff ff ff ff
+00f0  00 00 00 00 00 00 00 00 02 00 00 00 02 00 00 00
+0100  00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00
+0110  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0120  00 00 00 00 01 00 01 02 00 00 00 00 00 00 00 00
+0130  (zero up to 111f)
+1120  67 72 6f 75 6e 64 66 6c 6f 6f 72
+```
+
+The cell is `0x02010001`: tile 1, tileset index 0 (stored as 1), `FlipX`. At `PixelsPerUnit` 1 it covers `(16, 0, 16, 16)` in layer space; its pivot is `(24, 16)`, so its instance (section 5) is `Transform = Translate(24, 16)`, `Quad = (-8, -16, 16, 16)` (mirroring about the centred pivot leaves it in place), `Flags = FlipX` and `Uv = (0.5, 0, 0.5, 1)`.
+
+## 8. Object layers and per-map data
+
+```csharp
+namespace BrutalEngine.Tilemaps;
+
+public readonly struct TileObject                              // immutable; any thread; valid while its asset is
+{
+    public int Id { get; }                                     // Tiled's object id; LDtk: 1-based in its layer
+    public int Layer { get; }                                  // its layer's index; -1: a tile's collision shape
+    public string Name { get; }
+    public string Class { get; }                               // Tiled's class; LDtk's entity identifier
+    public TileObjectShape Shape { get; }
+    public Vector2 Position { get; }                           // texels in layer space (below)
+    public Vector2 Size { get; }                               // texels; 0 for points, polygons and polylines
+    public float Rotation { get; }                             // radians, clockwise on screen, about Position
+    public bool Visible { get; }
+    public TileCell Tile { get; }                              // Tile shapes; else Empty
+    public ReadOnlySpan<Vector2> Points { get; }               // polygons 3..4,096, polylines 2..4,096; texels from Position
+    public TileProperties Properties { get; }
+}
+
+public readonly struct TileProperty                            // immutable; any thread
+{
+    public string Name { get; }
+    public TilePropertyType Type { get; }
+    public bool GetBool();                                     // each getter: InvalidOperationException for another type
+    public int GetInt();
+    public double GetFloat();
+    public string GetString();                                 // decoded at load: no allocation
+    public uint GetColor();                                    // 0xRRGGBBAA
+    public AssetId GetFile();                                  // none: a file that isn't an asset
+    public int GetObject();                                    // an index into the asset's Objects; -1: none
+    public TileCoord GetPoint();                               // LDtk points, in cells
+    public TileCell GetTile();                                 // LDtk tile fields
+}
+
+public readonly struct TileProperties                          // a view of one owner's properties
+{
+    public int Count { get; }
+    public TileProperty this[int index] { get; }
+    public bool TryFind(ReadOnlySpan<char> name, out TileProperty property);    // the first of that name
+    public int FindAll(ReadOnlySpan<char> name, out int first);                 // array fields: their count
+}
+
+public readonly struct TilemapLevel                            // immutable; any thread
+{
+    public AssetRef<TilemapAsset> Map { get; }                 // the level's own TMAP
+    public string Name { get; }
+    public string Iid { get; }
+    public Vector2 WorldPosition { get; }                      // texels
+    public Vector2 Size { get; }                               // texels
+    public int Depth { get; }
+    public uint BackgroundColor { get; }
+    public TileProperties Properties { get; }
+}
+```
+
+| Object offset | Size | Field | Rule |
+|-------:|-----:|-------|------|
+| 0 | 4 | Id | `u32` |
+| 4 | 16 | Name, Class | string refs |
+| 20 | 1 | Shape | `u8`: 0 rectangle, 1 point, 2 ellipse, 3 polygon, 4 polyline, 5 tile |
+| 21 | 1 | Flags | bit 0 visible; others 0 |
+| 22 | 2 | Reserved | 0 |
+| 24 | 20 | X, Y, Width, Height, Rotation | `f32` each, finite; sizes >= 0; rotation in radians |
+| 44 | 4 | Cell | shape 5: a non-empty tile cell; else 0 |
+| 48 | 8 | PointFirst, PointCount | polygons 3..4,096, polylines 2..4,096, others 0 |
+| 56 | 8 | PropertyFirst, PropertyCount | 0..256 properties |
+
+| Property offset | Size | Field | Rule |
+|-------:|-----:|-------|------|
+| 0 | 8 | Name | string ref, 1.. bytes |
+| 8 | 1 | Type | `u8`, a `TilePropertyType` (0..8) |
+| 9 | 7 | Reserved | 0 |
+| 16 | 16 | Value | bool: `u8` 0 or 1; int: `i32`; float: `f64`, finite; string: a string ref; colour: `u32`; file: an `AssetId` (zero: none); object: `u32` index or `0xFFFFFFFF`; point: two `i32`; tile: a cell; the rest 0 |
+
+- **What M2 gives the game** is typed records: the game reads a map's objects and spawns its own entities from them, by `Class` and properties (a spawn point, a door with a `target` object reference, an enemy with a `speed`). Prefab instancing from objects waits for the M3 scene serialisers ([ADR-0022](../adr/0022-text-scenes.md)): a later "object to prefab" rule is additive, because a `TileObject` already carries everything a prefab instance would be made from.
+- **Positions** are the source's, in texels of layer space: Tiled's `x`, `y` (the top-left of rectangles and ellipses, the point itself, the first vertex's origin for polygons and polylines, and the bottom-left of tile objects, Tiled's default alignment for orthogonal maps), with `rotation` turned from degrees into radians by the importer (`degrees * (π / 180)` in `f32`, an exact-arithmetic operation the pipeline allows, [pipeline section 2](asset-pipeline.md#2-the-importer-library)); LDtk entities have their pivot applied so `Position` is the top-left, like a Tiled rectangle. `Tilemap.GetCellBounds` and the layer transform convert them to world space like cells.
+- **Properties** are the seven types the pipeline imports from Tiled (bool, int, float, string, colour, file as an asset id, object reference, [pipeline section 3](asset-pipeline.md#3-importers)) plus LDtk's point and tile fields; LDtk's multi-line and enum fields are strings, and an array field is consecutive properties with one name, in order (`FindAll`). An object reference is an index into the same payload's objects; LDtk references to an entity in another level are stored as the target's iid in a string property. Maps, tilesets, tiles, Wang sets, layers, objects and levels all carry properties, so `TileProperties` is the one reader. `TryFind` and `FindAll` are binary searches over names sorted at cook time, comparing with `ReadOnlySpan<char>`; no allocation.
+- **Per-map data**: the map's properties, background colour and parallax origin; an LDtk world's levels with their positions, sizes, depths and their own `TMAP` ids, which a game loads as it moves (`AssetRef<TilemapAsset>`), and whose layers and objects the level payload holds.
+
+## 9. World integration
+
+```csharp
+namespace BrutalEngine.Tilemaps.Extract;
+
+[Component]
+public partial struct Tilemap2D                                // 32 bytes; serialised in scenes (ADR-0022)
+{
+    public AssetRef<TilemapAsset> Map;
+    public RenderLayer Layer;                                  // for layers whose style sets none
+    public short Order;                                        // base order: layer i draws at Order + i
+    public uint Color;                                         // 0xRRGGBBAA, multiplies every layer; 0 is read as white
+    public MaterialHandle Material;
+}
+
+public sealed record TilemapExtractorOptions
+{
+    public required EcsWorld World { get; init; }
+    public required AssetDatabase Assets { get; init; }
+    public required Renderer2D Renderer { get; init; }
+    public TilemapStorage Storage { get; init; } = new();     // every map this extractor builds
+    public int MaxResidentChunks { get; init; } = 512;       // per map
+    public int MaxRebuildsPerFrame { get; init; }            // per map; 0: no limit
+}
+
+public sealed class TilemapExtractor : IDisposable            // one per world; the world's owner thread
+{
+    public TilemapExtractor(TilemapExtractorOptions options);
+    public EcsWorld World { get; }
+    public int Unresolved { get; }                            // maps the last Sync couldn't resolve
+    public bool LoadTimeWork { get; }                         // the last Sync or Extract built, rebuilt or logged
+    public TimeSpan AnimationTime { get; set; }
+    public Vector2 ParallaxReference { get; set; }           // world units; usually the main camera's position
+    public void AdvanceAnimation(TimeSpan delta);
+    public void Sync();                                       // builds, rebinds and disposes runtime maps
+    public bool TryGetMap(Entity entity, [NotNullWhen(true)] out Tilemap? map);
+    public bool TryGetLayerTransform(Entity entity, int layer, out Matrix3x2 transform);   // as last drawn
+    public int Extract(FramePacket2D packet, ReadOnlySpan<Rect2D> visibleBounds, float alpha);   // appends
+    public void Dispose();
+}
+```
+
+- **The components.** A map entity has `LocalTransform2D`, `WorldTransform2D` ([world note, section 8](world.md#8-hierarchy-and-transforms)) and `Tilemap2D`, an unmanaged component with an asset reference ([world note, section 3](world.md#3-components-and-the-registry); [asset note, section 1](assets.md#references-from-scenes-and-code)). It may also have the renderer's `InterpolatedTransform2D`, and then gets `TransformHistory2D` from the renderer's attach system like any sprite ([2D renderer section 7](rendering2d.md#7-world-extract-culling-and-interpolation)). Tilemaps adds no component of its own beyond `Tilemap2D` and no system, so it needs no World change.
+- **Runtime maps.** `Sync` runs one query (`Read<Tilemap2D>`, [world note, section 5](world.md#5-queries)) and keeps one `Tilemap` and one `TilemapRenderer` per entity: a new entity, or one whose `Map` changed, gets them built from the asset (`Tilemap.FromAsset`, load-time work: `LoadTimeWork` is set); an entity no longer matched (destroyed, or the component removed) has them disposed; a map whose asset object changed (`TryGet` returns another object than the one it was built from) is rebound or rebuilt by section 7's rule. It resolves through `AssetDatabase.TryGet(reference, out asset)` and holds no reference: the scene's load group keeps the map loaded, as the sprite extractor does ([2D renderer section 7](rendering2d.md#7-world-extract-culling-and-interpolation)). An unresolved map (missing, failed or still loading) has no runtime map, is counted in `Unresolved`, and in development builds is warned about once per reference from a set sized at construction, as the sprite extractor warns. `Extract` calls `Sync` first, so a game only calls it itself to edit a map before the first `Extract` of a frame (`TryGetMap` in `Update` of the first frame after a spawn).
+- **How a map's origin follows `WorldTransform2D`.** `Extract` runs a second query (`Read<WorldTransform2D>`, `Read<Tilemap2D>`, `OptionalRead<TransformHistory2D>`) and draws each runtime map with `TilemapDraw2D.Transform` set to the entity's world matrix, interpolated by `alpha` exactly as sprites are when the history is `Written` ([2D renderer section 7](rendering2d.md#7-world-extract-culling-and-interpolation)), and `Layer`, `Order`, `Color`, `Material` from the component, `PickId = entity.RawValue` and `ParallaxReference` from the extractor. `TransformSystem` runs last in `PostUpdate` ([world note, section 8](world.md#8-hierarchy-and-transforms)), before `Extract` in the frame ([runtime note, section 4](runtime.md#4-the-frame-loop)), so a moved map draws at its new place in the same frame. A map scaled or rotated by its transform draws scaled or rotated, with section 5's seam caveat.
+- **The extract into the renderer** is section 5's `Draw` per map: retained draws and, for y-sorted layers, sprites, appended to the frame's packet after the sprite extractor has filled it. Several worlds (the editor's edit and play worlds) each have their own extractor, runtime maps and packet ([2D renderer, Several worlds](rendering2d.md#several-worlds)): nothing is shared but the immutable assets.
+- **Queries a game runs** are its own: `TryGetMap(entity, ...)` then `GetTile`, `GetValue` and the edit calls; `TryGetLayerTransform` and `LayerToCell` for "which cell is under this point". The extractor makes no structural change, so it needs no command buffer.
+- **What a text scene saves** ([ADR-0022](../adr/0022-text-scenes.md)): the map entity's components, `Tilemap2D` among them, through the M3 generator's serialisers like any unmanaged component with an `AssetRef<T>` field (stored as the id's text, [asset note, section 1](assets.md#references-from-scenes-and-code)), so Tilemaps needs nothing from them. **Tile data is always an asset, never scene data:** a map cooked from Tiled or LDtk, and later a map painted in the editor, which the editor saves as its own map file (Editor needs). The runtime `Tilemap` is play state: edits made while a game runs aren't saved by a scene, and a game that wants them in a save file records them with `TileChangeList` (section 4).
+
+## 10. Later orientations and collision
+
+- **Orientations (M5).** The format reserves `Orientation` (1-3), `StaggerAxis`, `StaggerIndex` and `HexSideLength` in the header, and bit 28 of a cell for Tiled's hexagonal 120° rotation (section 7); an M2 loader returns `Unsupported` for a non-zero orientation instead of misreading it, and the importers reject such maps with `BEC2601` until then ([pipeline section 3](asset-pipeline.md#3-importers)). The API names its grid only through `TileOrientation` (new members are additive), `LayerToCell` and `GetCellBounds` (whose results become orientation-aware), and the renderer's instance building (internal), so isometric, staggered and hexagonal maps add behaviour and enum members without changing a signature or the payload's version. Chunks stay square in cell coordinates in every orientation, so storage, editing and dirty tracking don't change.
+- **Collision (M5).** Generation into Physics2D goes through the listed `Tilemaps -> Physics2D` edge and reads only public data: each tile's collision shapes (`TileDefinition.Collision`, tile texels), each cell's tile and `TileTransform` (to flip and transpose the shapes as section 5 does the image), the tile and grid sizes and `PixelsPerUnit`, the layer's draw transform (offset; parallax layers don't collide), LDtk IntGrid values for layers used as collision masks, and `GetChunkVersion` to regenerate only changed chunks. Shapes are stored in format version 1 now (section 2), so M5 needs no format change; merging them into optimal polygons is that milestone's note.
