@@ -9,11 +9,11 @@ Versions marked *(verified)* were checked against the published NuGet packages o
 | Item | Choice | Why |
 |------|--------|-----|
 | Runtime | .NET 11 (`net11.0`) | Supported until 2028-11-14, the same day as .NET 10 LTS. BRUTAL's `net10.0` packages run on it. [ADR-0014](adr/0014-dotnet-11.md), superseding [ADR-0001](adr/0001-dotnet-10-lts.md) |
-| SDK | .NET 11 SDK, pinned in `global.json` (`11.0.100`, `rollForward: patch`, [ADR-0018](adr/0018-pin-sdk-patch.md)). Dependabot proposes SDK bumps, each a PR that also regenerates the lock files | Reproducible builds: CI and contributors use the exact pinned SDK when it's installed, so a new SDK patch release can't change the implicit package versions that the locked restore checks. A missing SDK gives a clear error instead of a silent drift |
+| SDK | .NET 11 SDK, pinned in `global.json` (`11.0.101`, `rollForward: patch`, [ADR-0018](adr/0018-pin-sdk-patch.md)). Dependabot proposes SDK bumps, each a PR that also regenerates the lock files | Reproducible builds: CI and contributors use the exact pinned SDK when it's installed, so a new SDK patch release can't change the implicit package versions that the locked restore checks. A missing SDK gives a clear error instead of a silent drift |
 | Language | C# 15 (the .NET 11 default) | `unsafe`, function pointers, `ref struct`, generic math and `field` keyword all available |
 | Release publishing | NativeAOT, trimmed | Fast startup, no JIT, single native executable. JIT for development. [ADR-0007](adr/0007-nativeaot-release.md) |
 
-Development machines need the .NET 11 SDK in the pinned `11.0.1xx` feature band (11.0.100 or a later patch) and the Vulkan SDK for validation layers (1.4.363 installed on the maintainer's machine).
+Development machines need the exact .NET SDK that `global.json` pins (11.0.101): with only a later patch installed, the SDK rolls forward to it and a locked restore fails with NU1004 ([ADR-0018](adr/0018-pin-sdk-patch.md)). They also need the Vulkan SDK for validation layers (1.4.363 installed on the maintainer's machine).
 
 ## BRUTAL packages used
 
