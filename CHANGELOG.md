@@ -21,6 +21,10 @@ Changes for the milestone after the next release go in the *Next* section below 
 
 - Rendering2D: the new `BrutalEngine.Rendering2D` package, starting with the rectangle values the 2D renderer shares: `Rect2D` (y-down float rectangle with `Contains`, `Intersects` and `Transform`, which returns the bounds of a transformed rectangle) and `TexelRect` (whole texels).
 
+### Added
+
+- `BrutalEngine.Input`, the input package, starting with action ids: `ActionKind` (button, 1D axis, 2D axis), the untyped `ActionId` (8 bytes; `default` identifies no action) and the typed `ButtonAction`, `Axis1DAction` and `Axis2DAction`, each wrapping an `ActionId` of its kind. All are immutable values that allocate nothing except in `ToString`. Only the library itself creates non-default ids ([input design](docs/design/input.md)).
+
 ### Changed
 
 - Docs: every subsystem now names its extension points and supports four levels of control: use, configure, extend, replace ([ADR-0019](docs/adr/0019-levels-of-control.md)).
