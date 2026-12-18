@@ -6,7 +6,7 @@ A BrutalEngine game project is a folder that the editor opens and that .NET buil
 
 Today a game starts by building `EngineOptions` in code and calling `GameHost.Execute(game, options)` (`samples/HelloWindow/Program.cs:23`, `samples/SpriteStress/Program.cs:38`); the runtime note defines that host, its options and the player's `user://engine.json` ([runtime note, section 1](runtime.md#1-entry-points)). Nothing in `src`, `tests`, `samples` or `tools` mentions `brutal.project.json` or `GameProject` yet, and there is no `templates/` folder. `GameProject` is a layer over `GameHost`, not a replacement: everything it does, a game can do in code ([ADR-0019](../adr/0019-levels-of-control.md), decision 1, and the [Levels of control](#levels-of-control) section).
 
-Related notes own the formats this note only places: the asset database and asset ids (#282, open), `.meta` sidecars, importers and the cooker (#283, open), publishing and the `dotnet new brutalgame` template (#292, open), input maps (#280, open), and the text scene format (M3, [ADR-0022](../adr/0022-text-scenes.md)). Where this note depends on one of them, it names the dependency; it never redefines their formats.
+Related notes own the formats this note only places: the asset database and asset ids ([asset database note](assets.md)), `.meta` sidecars, importers and the cooker (#283, open), publishing and the `dotnet new brutalgame` template (#292, open), input maps (#280, open), and the text scene format (M3, [ADR-0022](../adr/0022-text-scenes.md)). Where this note depends on one of them, it names the dependency; it never redefines their formats.
 
 Merging this note approves the project layout, the version 1 schema of `brutal.project.json` and the `GameProject` API; the code issues are drafted from the [Issue split](#issue-split).
 
@@ -38,14 +38,14 @@ MyGame/
 | `Scripts/` | no: any folder outside the reserved ones holds game code | template | the user (IDE) | yes |
 | `Editor/` | no | the user, or the editor when the first extension is added | the user (IDE) | yes |
 | `Tests/` | no | template | the user (IDE) | yes |
-| `Assets/` | no: a project without assets is valid | template | the user and external tools (sources); the editor (scenes, prefabs, authored data); the editor and `brutal-cook` (`.meta`, per #283, open) | yes |
+| `Assets/` | no: a project without assets is valid | template | the user and external tools (sources); the editor (scenes, prefabs, authored data); the editor, `brutal-cook` (per #283, open) and the development runtime (`.meta`, [asset database note, section 7](assets.md#7-development-mode)) | yes |
 | `.brutal/` | no | its first writer | the editor and `brutal-cook`, each in its own subfolder | never |
 | `.gitignore`, `.gitattributes` | no | template | the user | yes |
 
 - **Reserved names.** `Editor/`, `Tests/`, `.brutal/`, `bin/` and `obj/` at the project root are never part of the game assembly. Runtime's MSBuild props (the file that already carries the development-build switch, `src/BrutalEngine.Runtime/build/BrutalEngine.Runtime.props:19-21`) add `Editor/**`, `Tests/**` and `.brutal/**` to `DefaultItemExcludes` for a project that has `brutal.project.json` beside it, so the template's csproj stays two lines long and `Scripts/` isn't special: game code can live in any other folder, `Assets/` included.
-- **Input maps as additional files.** For the same projects, the props list every `Assets/**/*.inputmap.json` as an `AdditionalFiles` item, so the source generator can emit typed action ids from them (per #280, open: the generator reads each `*.inputmap.json` the game project lists as an additional file). A project that adds input maps elsewhere lists them itself.
+- **Input maps as additional files.** For the same projects, the props list every `*.inputmap.json` under the assets folder as an `AdditionalFiles` item, so the source generator can emit typed action ids from them (per #280, open: the generator reads each `*.inputmap.json` the game project lists as an additional file). The assets folder is one MSBuild setting, `$(BrutalEngineAssetsDirectory)`, which the Assets package's props already use to add the `.meta` files as `AdditionalFiles` ([asset database note, references from scenes and code](assets.md#references-from-scenes-and-code)); its default becomes `Assets/` (a [follow-up](#follow-ups)), and every props item and tool that needs the folder reads that property, so they can't diverge. A project that keeps input maps elsewhere lists them itself.
 - **`.brutal/` subfolders.** `.brutal/editor/` (window layout, selection, thumbnails), `.brutal/autosave/` (the editor's crash recovery, [Architecture 3.24](../03-architecture.md#324-the-editor)), `.brutal/cook/` (the cooker's incremental cache when the editor runs it; #283's `--cache` option), `.brutal/logs/` (the editor's logs). Everything in `.brutal/` can be deleted with the editor closed: it is rebuilt, and only unrecovered autosaves are lost. A tool that needs a new subfolder adds it to this list in its own note.
-- **No solution file at the root.** A folder holding both a project and a solution file makes `dotnet build` with no argument ambiguous (MSB1011, from MSBuild's documentation; not run for this note), so the template writes none: `dotnet run`, `dotnet build` and `dotnet publish` work from the root, and tests run with `dotnet test Tests`. IDEs open the csproj, or the folder.
+- **No solution file at the root.** For a folder holding a solution file and a single project file with the same name, the solution is built by a plain `dotnet build`; MSB1011 is raised only when the one project and the one solution have different names, or when there are several project files and no solution ([MSB1011](https://learn.microsoft.com/visualstudio/msbuild/errors/msb1011), from Microsoft's documentation; not run for this note). So a same-named `MyGame.slnx` listing the three projects would make a plain `dotnet build` build the `Editor/` and `Tests/` projects too, slowing the inner loop and failing the game's build on a broken test, and a project renamed without its solution would hit MSB1011. The template therefore writes none: `dotnet run`, `dotnet build` and `dotnet publish` from the root act on the game alone, and tests run with `dotnet test Tests`. IDEs open the csproj, or the folder; a user who wants a solution adds one with a different name in a folder of its own.
 
 ### Finding the project root
 
@@ -53,7 +53,7 @@ The project root is the folder holding `brutal.project.json`. `GameProject` neve
 
 | Order | Source | Development build | Release build |
 |-------|--------|-------------------|---------------|
-| 1 | `--project <dir>` on the command line, fully qualified | yes | no: the option doesn't exist, and the host reports it as unknown (exit 64) |
+| 1 | `--project <dir>` on the command line, fully qualified | yes | no: rejected as a usage error (exit 64) before the file is read ([section 4](#4-gameprojectrun), step 1) |
 | 2 | `GameProjectOptions.ProjectDirectory` (code, fully qualified) | yes | yes |
 | 3 | The build's project directory: Runtime's props add `[assembly: AssemblyMetadata("BrutalEngine.ProjectDirectory", "$(MSBuildProjectDirectory)")]` to a project that has `brutal.project.json` beside it, in every configuration but `Release`. `GameProject` reads it from the game type's assembly, and uses it only when that directory exists | yes | no: never compiled in, so no developer path ships in a release build |
 | 4 | `AppContext.BaseDirectory`, the folder holding the executable | yes | yes |
@@ -77,7 +77,7 @@ Version 1, the M2 format. Keys are camelCase; groups are nested objects. A key t
 | `formatVersion` | integer | required | 1 to this engine's `ProjectFile.CurrentFormatVersion` (versions below) | |
 | `name` | string | required | `[A-Za-z0-9 ._-]{1,64}`, the rule of `EngineOptions.Application` (`src/BrutalEngine.Runtime/EngineOptions.cs:48`) | `Application`; the default window title; with `organization`, the player's user data folder |
 | `organization` | string | required | the same rule (`src/BrutalEngine.Runtime/EngineOptions.cs:42`) | `Organization` |
-| `version` | string or null | null | 1 to 64 characters, none a control character | `ApplicationVersion`; null: the game assembly's informational version, as today |
+| `version` | string or null | null | 1 to 64 characters, none a control character | `ApplicationVersion`; null: `CreateEngineOptions` leaves it null and `GameProject` (or the editor) fills it with the informational version of the game type's assembly, because the runtime's default, the entry assembly's (`src/BrutalEngine.Runtime/EngineOptions.cs:50-54`), is the editor inside the editor |
 | `engineVersion` | string | required | a SemVer 2.0 version, e.g. `"0.3.0"` | the engine-version check below |
 | `window.title` | string or null | null | 1 to 256 characters, none a control character | `Window.Title`; null: `name` |
 | `window.size` | string | `"1280x720"` | `"<w>x<h>"`, each side 1 to 16384: the token `engine.json` and `--size` take | `Window.ContentSize` |
@@ -151,7 +151,7 @@ public static class ProjectFile
 - **Format version.** `formatVersion` grows by one whenever the schema changes: a key added, removed, renamed or given a new rule. Unknown keys are errors, so a file written by a newer engine always fails with the version message, never with a confusing key error.
 - **Older files** are migrated in memory on every read, one version step at a time (version 1 to 2 adds `startScene: null`). `GameProject` and the development runtime never write the file; the editor shows "this project was saved by an older engine" and writes the migrated form on the next save. A migrated read is logged at `Information` once per run.
 - **Newer files** (`formatVersion` above `CurrentFormatVersion`) fail with `InvalidData`: "brutal.project.json has format version 3; this engine (0.4.0) reads up to version 2. Open the project with a newer editor, or update the BrutalEngine package." A `formatVersion` below 1 or not an integer is an ordinary bad value.
-- **Engine version.** `engineVersion` is the version of the engine that last saved the project; the launcher uses it to open the project with that editor version ([ADR-0020](../adr/0020-editor-before-1-0.md), decision 4). At run time it is compared with the running engine's version, the informational version of `BrutalEngine.Runtime` (from MinVer, `src/Directory.Build.props:56-57`), by SemVer precedence on major and minor only, because patch releases never change a format ([Versioning](../06-ci-cd-and-release.md#versioning)):
+- **Engine version.** `engineVersion` is the version of the engine that last saved the project; the launcher uses it to open the project with that editor version ([ADR-0020](../adr/0020-editor-before-1-0.md), decision 4). At run time it is compared with the running engine's version, the informational version of `BrutalEngine.Runtime` (from MinVer, `src/Directory.Build.props:56-57`), by SemVer precedence on major and minor only. **Rule set here:** no patch release changes a project, scene or asset format; a release that changes one raises at least the minor version. [Versioning](../06-ci-cd-and-release.md#versioning) doesn't say this yet (it allows breaking changes between minors during 0.y), so recording the rule there is a [follow-up](#follow-ups). On that basis the check ignores the patch number:
   - **newer** than the running engine: the run fails before anything starts ([section 6](#6-failure-modes)), because the project's scenes, assets and settings may use formats this engine can't read;
   - **older:** the run continues and logs at `Information`; the editor offers its upgrade step, which rewrites `engineVersion`;
   - **equal**, or differing only in patch or pre-release: nothing.
@@ -180,14 +180,14 @@ The editor's Project Settings window edits every key except `formatVersion` (the
 | Editor extensions and tests | `Editor/`, `Tests/` | C# projects | the user (IDE) | yes |
 | Project settings | `brutal.project.json` | JSON, this note | the editor, or by hand | yes |
 | Source assets: images, Aseprite files, audio, fonts, Tiled and LDtk maps | `Assets/` | their tools' own formats | external tools | yes (Git LFS optional, below) |
-| `.meta` sidecars | next to each source, `<file>.meta` | JSON: the asset's id and importer settings (#283, open) | the editor on import; `brutal-cook` creates missing ones (#283, open) | yes |
+| `.meta` sidecars | next to each source, `<file>.meta` | JSON: the asset's id and importer settings (#283, open) | the editor on import; `brutal-cook` (#283, open) and the development runtime ([asset database note, section 7](assets.md#7-development-mode)) create missing ones with default settings | yes |
 | Scenes and prefabs | `Assets/` | JSON with a fixed layout ([ADR-0022](../adr/0022-text-scenes.md)); the format is M3's | the editor; code or by hand | yes |
 | Input maps and other authored data (materials, UI layouts, animation, localisation tables) | `Assets/` | JSON, each its own note's (input maps: `*.inputmap.json`, listed as `AdditionalFiles` for the generator, per #280, open) | the editor's windows; by hand | yes |
 | Caches: cook, thumbnails, layout, autosave, logs | `.brutal/` | binary or JSON | the editor, `brutal-cook` | never |
 | Build output | `bin/`, `obj/` | .NET | `dotnet build` | never |
 | Published game | the publish folder (#292, open) | a NativeAOT executable, natives, cooked packs, licence files, `brutal.project.json` | `dotnet publish`, or the editor's Build and Run | never |
 
-Assets reference each other by id, never by path (per #282, open), so moving a file with its sidecar breaks nothing. The project file references assets by `res://` path instead, because it isn't an asset and is meant to be read and edited by hand; the editor rewrites those paths when it moves the asset they name.
+Assets reference each other by id, and a moved file keeps its id ([asset database note, section 1](assets.md#1-identity)), so moving a file with its sidecar breaks nothing. The project file references assets by `res://` path instead, because it isn't an asset and is meant to be read and edited by hand; the database finds an id by source path in development and release builds alike ([asset database note, references from scenes and code](assets.md#references-from-scenes-and-code)), and the editor rewrites those paths when it moves the asset they name.
 
 ### `.gitignore` and `.gitattributes`
 
@@ -251,16 +251,16 @@ A project's `Program.cs` is one line: `return GameProject.Run<MyGame>(args);`, w
 
 **What `Execute` does,** in order, before the host starts:
 
-1. Checks its arguments (`ArgumentNullException`, and `ArgumentException` for a `ProjectDirectory` that isn't fully qualified or an `Arguments` entry that is null), then, in a development build, takes `--project <dir>` out of `Arguments`. It may appear once, its value is the next argument, and the value must be fully qualified; a break is a usage error: one line naming the argument and the host's usage text with `--project` added, on standard error, and `HostExitCode.Usage` (64). The rest of `Arguments` becomes `EngineOptions.CommandLine` unchanged.
+1. Checks its arguments (`ArgumentNullException`, and `ArgumentException` for a `ProjectDirectory` that isn't fully qualified or an `Arguments` entry that is null), then, in a development build, takes `--project <dir>` out of `Arguments`. It may appear once, its value is the next argument, and the value must be fully qualified; a break is a usage error: one line naming the argument and the host's usage text with `--project` added, on standard error, and `HostExitCode.Usage` (64). In a release build, step 1 rejects any `--project` argument the same way ("--project: not available in release builds"), before the project file is read, so the exit code is 64 whether or not the file is there. The `--project` usage errors show no message box, as the host's own usage errors don't (`src/BrutalEngine.Runtime/GameHost.cs:208-217`). The rest of `Arguments` becomes `EngineOptions.CommandLine` unchanged.
 2. Finds the project root ([section 1](#finding-the-project-root)) and calls `ProjectFile.Load`, then checks `engineVersion`. A failure ends the run here ([section 6](#6-failure-modes)).
-3. Builds the options: `CreateEngineOptions(rest, contentDirectory)`, where `contentDirectory` is `<root>/Assets` in a development build when that folder exists, and null otherwise (`res://` is then the executable's folder, `src/BrutalEngine.Runtime/EngineOptions.cs:86`, where a published build's cooked content is). Then `Configure`, if set: it receives those options and returns the ones to run with; a null return throws `InvalidOperationException`, and its own exceptions propagate unchanged, because nothing has started.
+3. Builds the options: `CreateEngineOptions(rest, contentDirectory)`, where `contentDirectory` is the assets folder, `<root>/Assets` by default (`$(BrutalEngineAssetsDirectory)`, which the props record beside the project directory in the same development-only `AssemblyMetadata` item), in a development build when that folder exists, and null otherwise (`res://` is then the executable's folder, `src/BrutalEngine.Runtime/EngineOptions.cs:86`, where a published build's cooked content is). Then `Configure`, if set: it receives those options and returns the ones to run with; a null return throws `InvalidOperationException`, and its own exceptions propagate unchanged, because nothing has started.
 4. Runs `GameHost.Execute` with a wrapper game around `game` that forwards `ConfigureModules`, `Initialize` and `Shutdown`. Its `Initialize` first logs the messages kept from step 2 (a migrated file, an older `engineVersion`), then calls the game's, then, once scenes exist (format version 2, M3), loads `startScene` and waits for it before the first `Running` frame, so the game's `Initialize` can register what the scene needs (systems, loaders) first. A start scene that fails to load fails the `GameInitialize` step (exit 3).
 
 Thread and ownership rules are `GameHost`'s: the calling thread is the run's main thread ([runtime note, section 10](runtime.md#10-threading)), `game` isn't owned, and `GameProject` keeps no state between runs (no static fields).
 
 ### Under `dotnet run`
 
-A Debug build is a development build: the root comes from the build's project directory, `res://` is `Assets/`, the debug overlay and graphics validation follow their development defaults ([runtime note, section 9](runtime.md#9-the-debug-overlay)), and the asset database runs in development mode, importing sources in-process and reloading changed files (per #282, open). The development importer can't come from Runtime, which never references tool assemblies ([Architecture 3.1](../03-architecture.md#31-layering)): it reaches the asset database through the Debug-only importer reference the template adds (#292, open), wired by the runtime revision, with no line in `Program.cs`.
+A Debug build is a development build: the root comes from the build's project directory, `res://` is `Assets/`, the debug overlay and graphics validation follow their development defaults ([runtime note, section 9](runtime.md#9-the-debug-overlay)), and the asset database runs in development mode, importing sources in-process and reloading changed files ([asset database note, section 7](assets.md#7-development-mode)). The development importer can't come from Runtime, which never references tool assemblies ([Architecture 3.1](../03-architecture.md#31-layering)): it comes from the game's Debug-only importer reference, which the template adds (#292, open), and the asset pipeline note (#283, open) designs how the project hands it to the host ([asset database note, default wiring](assets.md#default-wiring)), with no line in `Program.cs`.
 
 ### Inside the editor
 
@@ -268,7 +268,7 @@ The editor doesn't call `Main` or `GameProject.Run`. It reads the project with `
 
 ### Published builds
 
-A Release build has `IsDevelopmentBuild` false, so it ignores rules 1 and 3 of [section 1](#finding-the-project-root) and reads `brutal.project.json` from the executable's folder with the same `Utf8JsonReader` code as everywhere else, which NativeAOT supports without reflection. `ContentDirectory` stays null, so `res://` is the executable's folder, where the publish targets put the cooked packs (#292, open; mounting packs under `res://` is #282's, open). No source asset, sidecar or importer is read. The publish targets (#292) copy the project file unchanged; its editor-only keys (`build.targets`) are read and validated, and ignored.
+A Release build has `IsDevelopmentBuild` false, so it ignores rules 1 and 3 of [section 1](#finding-the-project-root) and reads `brutal.project.json` from the executable's folder with the same `Utf8JsonReader` code as everywhere else, which NativeAOT supports without reflection. `ContentDirectory` stays null, so `res://` is the executable's folder, where the publish targets put the cooked packs (#292, open); the host mounts them under `res://` as the asset database note's default wiring describes ([packs under `res://`](assets.md#packs-under-res), [default wiring](assets.md#default-wiring)). No source asset, sidecar or importer is read. The publish targets (#292) copy the project file unchanged; its editor-only keys (`build.targets`) are read and validated, and ignored.
 
 ### Replacing it with `GameHost`
 
@@ -280,9 +280,9 @@ A Release build has `IsDevelopmentBuild` false, so it ignores rules 1 and 3 of [
 The runtime revision (a separate issue, which owns the Runtime's internals) provides:
 
 - `HostStep.Project = 5`, before `Configure` (`src/BrutalEngine.Runtime/HostStep.cs:18`, `:21`; the values are spaced for insertions), naming failures of steps 1 and 2 above in `HostRunResult.Failure`.
-- The host's fatal-error path for a failure before any platform exists (the runtime note's message-box rule, [section 2](runtime.md#2-lifecycle)), used by `GameProject` with `GameProjectOptions.ShowFatalError`: no box when the `CI` environment variable is set or the arguments hold `--headless` or `--no-graphics`.
+- A fatal-error report for a failure before any `EngineOptions` or logger exists. The host already reports fatal failures with no live platform (`src/BrutalEngine.Runtime/Internal/FatalErrorReporter.cs:15-20`; the runtime note's message-box rule, [section 2](runtime.md#2-lifecycle)), but its reporter takes the run's `EngineOptions` and titles the box "<Application> failed to start", and a project file that couldn't be read gives neither. `GameProject` needs that path without options: the message on standard error, then a box through `GameProjectOptions.ShowFatalError` (null: `SdlPlatform.TryShowFatalError`), titled "<name> failed to start" when the file was read (an engine-version failure) and "<assembly> failed to start" otherwise, where `<assembly>` is the simple name of the game type's assembly. No box when the `CI` environment variable is set or the arguments hold `--headless` or `--no-graphics`, as the reporter's rule has it.
 - The usage text with `--project` added when the run comes through `GameProject` in a development build.
-- The default modules (Input, Audio, Assets) and the reserved steps 80 and 90 ([runtime note, section 2](runtime.md#2-lifecycle)), with the default Input module taking its map from `ProjectSettings.DefaultInputMap` and the Assets module its development importer from the template's Debug-only reference.
+- The default modules (Input, Audio, Assets) and the reserved steps 80 and 90 ([runtime note, section 2](runtime.md#2-lifecycle); for Assets, the [asset database note's default wiring](assets.md#default-wiring)), with the default Input module taking its map from `ProjectSettings.DefaultInputMap`.
 
 ## 5. Assemblies
 
@@ -298,12 +298,12 @@ The runtime revision (a separate issue, which owns the Runtime's internals) prov
 
 ## 6. Failure modes
 
-A failure in steps 1 and 2 of [section 4](#4-gameprojectrun) ends the run before the host starts, with `HostRunResult.Failure` naming `HostStep.Project`; it writes its message to standard error and shows it in a message box by the rule in [What it needs from the Runtime](#what-it-needs-from-the-runtime). A start scene that fails is the host's `GameInitialize` step, reported as the host reports it. The exit codes are the host's (`src/BrutalEngine.Runtime/HostExitCode.cs:22`, `:30`).
+A failure in steps 1 and 2 of [section 4](#4-gameprojectrun) ends the run before the host starts, with `HostRunResult.Failure` naming `HostStep.Project`; it writes its message to standard error and, except for the usage errors (exit 64), which show no box, shows it in a message box by the rule in [What it needs from the Runtime](#what-it-needs-from-the-runtime). A start scene that fails is the host's `GameInitialize` step, reported as the host reports it. The exit codes are the host's (`src/BrutalEngine.Runtime/HostExitCode.cs:22`, `:30`).
 
 | Failure | Result | Message (example) |
 |---------|--------|-------------------|
-| `--project` missing its value, repeated, or not fully qualified (development builds) | exit 64, usage on standard error | `--project: "game" is not a fully qualified directory` |
-| `--project` in a release build | exit 64 (the host's unknown option) | the host's |
+| `--project` missing its value, repeated, or not fully qualified (development builds) | exit 64, usage on standard error, no box | `--project: "game" is not a fully qualified directory` |
+| `--project` in a release build | exit 64 in step 1, before the file is read, no box | `--project: not available in release builds` |
 | No `brutal.project.json` at the chosen root | exit 3 | `brutal.project.json not found in /home/me/MyGame (the build's project directory). Pass --project <dir>, or call GameHost for a game without a project file.` |
 | The file can't be read | exit 3 | `brutal.project.json can't be read: <the I/O error>` |
 | Invalid JSON, a bad key or value, a missing required key, a file over 1 MiB | exit 3 | `brutal.project.json(4,11): error: "window.size" must be ...` |
@@ -383,15 +383,16 @@ P1 to P4 share Runtime's `PublicAPI.Unshipped.txt` and run one at a time. The te
 
 Edits to other documents this note needs, each for its owner (this PR changes no other file):
 
-- Architecture 3.13 and the platform note's `res://` row: "the game's `assets/` folder" becomes `Assets/`; the asset and asset pipeline notes (#282, #283) and the publishing note (#292) use `Assets/` too.
-- The runtime revision: `HostStep.Project`, the pre-platform fatal-error path, `--project` in the usage text, the default Input module reading `DefaultInputMap` (section 4).
-- The publishing note (#292): copy `brutal.project.json` into the publish output; the template's `Program.cs`, game class, csproj, `.gitignore` and `.gitattributes` as this note gives them; no solution file at the root.
+- Architecture 3.13, the platform note's `res://` row and the [asset database note](assets.md#references-from-scenes-and-code): "the game's `assets/` folder" becomes `Assets/`, and `$(BrutalEngineAssetsDirectory)`, which the asset database note introduces with the default `assets/`, defaults to `Assets/` and is named as the one setting for the assets folder: the Assets package's `.meta` items, Runtime's input-map items and development `res://` root, and the cooker all read it. The asset pipeline note (#283) and the publishing note (#292) use it too.
+- docs/06 "Versioning": record the patch-release rule this note sets (no patch release changes a project, scene or asset format), which the `engineVersion` check relies on.
+- The runtime revision: `HostStep.Project`, a fatal-error report that needs no `EngineOptions` or logger, `--project` in the usage text, the default Input module reading `DefaultInputMap` (section 4).
+- The publishing note (#292): copy `brutal.project.json` into the publish output; the template's `Program.cs`, game class, csproj, `.gitignore` and `.gitattributes` as this note gives them; no solution file at the root (section 1 gives the reason).
 - The asset pipeline note (#283): whether `brutal-cook` loads a project's `Editor/` assembly for custom importers; until it does, custom importers can't run in the cooker.
 - The M3 serialisation and script notes: attach the generated registration code to the game type passed to `GameProject.Run<TGame>`, without a change to `Program.cs`.
 
 ## Not verified
 
 - The note was written before any code; no project, template or `GameProject` exists, and nothing here ran.
-- MSBuild behaviour it relies on is cited from Microsoft's documentation, not observed: `DefaultItemExcludes`, `AdditionalFiles` and `AssemblyMetadata` items added from a props file, and MSB1011 for a folder with both a project and a solution. P4's MSBuild tests are the first to observe them.
+- MSBuild behaviour it relies on is cited from Microsoft's documentation, not observed: `DefaultItemExcludes`, `AdditionalFiles` and `AssemblyMetadata` items added from a props file, and when MSB1011 is raised for a folder with project and solution files. P4's MSBuild tests are the first to observe them.
 - .NET API behaviour it relies on is from .NET's documentation, not checked here: `Utf8JsonReader`'s token byte offsets for error positions, and its rejection of invalid UTF-8.
 - Windows and Linux are the tested targets ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)); nothing here claims anything about macOS.
