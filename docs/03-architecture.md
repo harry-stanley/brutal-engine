@@ -11,8 +11,9 @@ Dependencies point downwards only. A module may depend on modules in lower layer
  │ L5  Runtime host      BrutalEngine.Runtime  (app lifecycle, main loop,   │
  │                       module registry, splash/credits, config)           │
  ├──────────────────────────────────────────────────────────────────────────┤
- │ L4  Gameplay features Physics2D · Animation · UI · Particles · Networking│
- │                       Tilemaps · Lighting/PostFx (Rendering2D extensions) │
+ │ L4  Gameplay features Physics2D · Animation · UI · UI core · Particles · │
+ │                       Networking · Tilemaps ·                            │
+ │                       Lighting/PostFx (Rendering2D extensions) ·         │
  │                       Scripting                                          │
  ├──────────────────────────────────────────────────────────────────────────┤
  │ L3  Engine services   World (ECS + hierarchy + scenes) · Rendering2D     │
@@ -212,6 +213,8 @@ Chunked tile layers (renders only visible chunks, rebuilds only dirty chunks), t
 - **State machines:** parameters, transitions, blend trees (1D), and events back to gameplay.
 
 ## 3.17 In-game UI (`BrutalEngine.UI`)
+
+Built on the engine's UI core, which the editor also uses with its own widget library ([ADR-0024](adr/0024-ui-core.md)).
 
 - Retained element tree with a **flexbox-subset layout engine**, styles/themes (as assets), and widgets (label, image, button, toggle, slider, text field, scroll view, list, grid, panel, modal).
 - **Gamepad and keyboard navigation** with explicit and spatial focus, plus mouse and touch.

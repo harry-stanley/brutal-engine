@@ -107,7 +107,7 @@ Not verified in 0.2, as planned: min-spec budgets, any GPU but the RTX 2070 SUPE
 - Scripting: a per-entity script layer, attribute-registered systems, per-call exception isolation in development ([ADR-0023](adr/0023-script-layer.md)).
 - A hostable engine: start, tick and stop, several runs and worlds per process, a caller-owned window and device.
 - Reloading game code in development ([ADR-0021](adr/0021-reload-game-code.md)).
-- The UI core.
+- The UI core ([ADR-0024](adr/0024-ui-core.md)).
 - A testing package for games: headless host, scenes, input replay, image comparison.
 
 **Sample:** sample game 1 moved to scenes and scripts, and a sample that drives the engine without `GameHost`.
@@ -135,7 +135,7 @@ The minimal editor ([ADR-0020](adr/0020-editor-before-1-0.md)):
 - `Animation`: sprite-sheet clips, property curves, skeletal 2D runtime (our format), state machines.
 - `UI`: retained tree, flexbox-subset layout, themes, widgets, gamepad navigation, data binding, IME text fields.
 - Localisation: `LString` everywhere, language switching, pseudo-localisation tests. Spike S8 (complex-script shaping) result implemented or documented.
-- Game UI widgets on the UI core.
+- Game UI widgets on the UI core ([ADR-0024](adr/0024-ui-core.md)).
 - Each subsystem's editor panel (colliders, animation, the UI designer).
 
 **Sample game 2:** a physics-driven game with skeletal characters, full UI menus and settings, two languages.
@@ -191,3 +191,4 @@ C# hot reload in development, FMOD audio plugin, additional render backends (Met
 | Q5 | Ahwoo's view on the "BrutalEngine" name and NuGet IDs (R9). The maintainer accepts the name for now | Revisit before 1.0 |
 | Q6 | macOS hardware: no Mac available. S3 showed GitHub's macos-15 runner can run MoltenVK (paravirtual Metal) for correctness tests, and CI did in M0. [ADR-0015](adr/0015-tested-platforms-windows-linux.md) took macOS out of CI, because nobody can debug a macOS-only failure without a Mac. A real Mac (Mac mini or rented cloud Mac) is still needed for real GPU families, performance, windowed presentation, and `.app` signing/notarisation | Before the first release that claims macOS support (end of M2) |
 | Q7 | Min-spec hardware for performance budgets (e.g. an integrated-GPU laptop). Until then, budgets are measured on the reference machine only | Before M8 |
+| Q8 | The editor's visual design reference: which existing editors and tools set the look the design system aims for | M4 |
