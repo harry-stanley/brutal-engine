@@ -49,7 +49,7 @@ brutal-engine/
 ├── tools/
 │   ├── BrutalEngine.Cook/            # `brutal-cook` dotnet tool: importers, cooker, pack writer
 │   ├── BrutalEngine.Importers/       # importer library shared by the cooker and dev-mode runtime
-│   └── BrutalEngine.Editor/          # post-v1
+│   └── BrutalEngine.Editor/          # the editor (a minimal editor ships before 1.0)
 │
 ├── tests/
 │   ├── BrutalEngine.Core.Tests/      # one unit-test project per src project (mirrors names)

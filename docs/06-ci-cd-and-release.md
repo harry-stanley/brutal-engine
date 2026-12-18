@@ -13,7 +13,7 @@ macOS isn't in CI ([ADR-0015](adr/0015-tested-platforms-windows-linux.md)): Wind
 
 ### Self-hosted runners
 
-**Not set up.** Decision (maintainer, 2026-11-26): M1 has no self-hosted runner. Graphics conformance runs on software Vulkan in CI, and real-GPU conformance runs locally on the reference machine (RTX 2070 SUPER) for each graphics PR, with the results recorded in the PR. Decision (maintainer, 2026-12-14), at M1's close: still none for 0.2. The nightly job stays on software Vulkan, and the reference machine is a dual-boot development PC that can't serve as an always-on runner. This is revisited at M4 (Visuals), when GPU-heavy rendering work starts. The plan below is the later target.
+**Not set up.** Decision (maintainer, 2026-11-26): M1 has no self-hosted runner. Graphics conformance runs on software Vulkan in CI, and real-GPU conformance runs locally on the reference machine (RTX 2070 SUPER) for each graphics PR, with the results recorded in the PR. Decision (maintainer, 2026-12-14), at M1's close: still none for 0.2. The nightly job stays on software Vulkan, and the reference machine is a dual-boot development PC that can't serve as an always-on runner. This is revisited at M4 [now M6] (Visuals), when GPU-heavy rendering work starts. The plan below is the later target.
 
 The maintainer's hardware will be registered as self-hosted runners with labels `self-hosted, gpu, <os>, <gpu-vendor>`:
 
@@ -105,7 +105,7 @@ Caches unused for 7 days expire. The nightly full-tier run on `main` restores al
 Decision (maintainer, 2026-11-27): there is no separate `nightly.yml`. The slow suites below run as `ci.yml` jobs that run only on `schedule` and `workflow_dispatch` events, starting with the SpriteStress benchmark (item 7 of `ci.yml`).
 
 - Everything in CI with all samples AOT-published.
-- Self-hosted real-GPU conformance and golden suites on Windows and Linux, once the [self-hosted runners](#self-hosted-runners) exist (none for 0.2; revisited at M4).
+- Self-hosted real-GPU conformance and golden suites on Windows and Linux, once the [self-hosted runners](#self-hosted-runners) exist (none for 0.2; revisited at M6).
 - Benchmarks (results stored in a `benchmarks` data branch and compared against a baseline. A regression above 10% opens an issue).
 - Fuzzing (time-boxed per target, with the corpus cached).
 - Soak tests on self-hosted machines.
@@ -128,7 +128,7 @@ Pushing a `v*` tag on `main` releases the tagged commit. Tags are pushed by the 
 
 **Dry run:** a manual run (`workflow_dispatch`, from `main` or a tag) has a `dry_run` input, on by default. A dry run makes every check and build, and the release job downloads and checks the assets, but creates no release. A run from `main` has no tag: its archives and notes asset are named `dry-run` and its packages keep MinVer's untagged version. A manual run with `dry_run` off releases only from a tag.
 
-Not done yet: publishing packages to nuget.org (planned with **NuGet trusted publishing**, GitHub OIDC with no long-lived API key, or else an API key held in a protected `release` environment that needs manual approval) and attaching packages and symbols to the release wait until Ahwoo has cleared the name and the package IDs ([licensing obligations](01-vision-and-scope.md#licensing-obligations)); the docs site (`docs.yml`) is M6 work.
+Not done yet: publishing packages to nuget.org (planned with **NuGet trusted publishing**, GitHub OIDC with no long-lived API key, or else an API key held in a protected `release` environment that needs manual approval) and attaching packages and symbols to the release wait until Ahwoo has cleared the name and the package IDs ([licensing obligations](01-vision-and-scope.md#licensing-obligations)); the docs site (`docs.yml`) is M8 work.
 
 **Ship gate** ([ADR-0016](adr/0016-trunk-based-milestones.md), implemented by #254): every engine library's csproj sets `BrutalEngineMilestone`, the milestone that first ships it, and `src/Directory.Build.props` sets `BrutalEngineReleaseMilestone`, the milestone the next release ships. A library packs only when `BrutalEngineMilestone <= BrutalEngineReleaseMilestone`, and a CI step after Pack, `.github/scripts/check-packages.sh`, fails when the packed set differs from the set of projects the rule selects. Until a library of a later milestone exists, no real project takes the gate's exclusion branch, so a second step, "Check the ship gate excludes a later milestone", evaluates `IsPackable` with both properties pinned (releases 1 and 2, each with its own milestone and the next) and fails unless only the later milestone is excluded; pinning keeps it independent of the value the props file releases. Libraries of a later milestone are still built and tested on every PR and are in the source tree at the tag, but the release's packages, notes and assets don't include them. The notes for a tag (step 2) come from the `## [Unreleased]` section of the tagged commit: the version's own heading is added by the PR that follows the tag (see *Versioning*).
 
@@ -138,7 +138,7 @@ Builds the docfx site on every PR (broken links and missing API docs fail it), a
 
 ## Versioning
 
-- **Semantic Versioning 2.0.** During milestones M0 to M5, versions are `0.y.z`. Breaking changes are allowed between minors and must be listed under "Breaking" in the changelog with migration notes. **1.0.0** is released at the end of M6, and after that breaking changes go only into major versions, after at least one minor release with `[Obsolete]` warnings.
+- **Semantic Versioning 2.0.** During milestones M0 to M7, versions are `0.y.z`. Breaking changes are allowed between minors and must be listed under "Breaking" in the changelog with migration notes. **1.0.0** is released at the end of M8, and after that breaking changes go only into major versions, after at least one minor release with `[Obsolete]` warnings.
 - **Releases are tags on `main`.** Milestone M*n* is released as `v0.(n+1).0`, tagged on `main` (see `release.yml`). Work for the next milestone merges to `main` before that tag, and the ship gate keeps it out of the release ([ADR-0016](adr/0016-trunk-based-milestones.md)).
 - Pre-releases: a tag with a pre-release part, such as `v0.2.0-rc.1`, on `main` like any release (`release.yml` releases only commits on `main`), when needed. Its GitHub Release is marked as a pre-release.
 - `CHANGELOG.md` follows *Keep a Changelog*. A PR for the milestone being released next adds its entry to the `Unreleased` section; a PR for the milestone after that adds it to the Next section directly below (`## Next: 0.4.0 (not in the next release)` until `v0.3.0`) ([ADR-0016](adr/0016-trunk-based-milestones.md)).

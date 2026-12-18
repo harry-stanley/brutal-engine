@@ -22,3 +22,4 @@ One file per decision that is expensive to reverse. See the [ADR process](../08-
 | [0016](0016-trunk-based-milestones.md) | Develop milestones on trunk and gate what each release ships | Accepted |
 | [0018](0018-pin-sdk-patch.md) | Pin the .NET SDK patch (`rollForward: patch`) | Accepted |
 | [0019](0019-levels-of-control.md) | Levels of control and extension points | Accepted |
+| [0020](0020-editor-before-1-0.md) | A minimal editor before 1.0, with play inside the editor | Accepted |
