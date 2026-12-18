@@ -268,7 +268,7 @@ Each `unsafe` block's comment states one of these arguments:
 
 `Mono` is the pixel-font mode: exact pixel output with no anti-aliasing. Its glyphs are drawn at whole-pixel positions (section 6) and sampled with nearest filtering by Rendering2D (#293). Pixel fonts are sized at multiples of their design size; that is the game's choice, not enforced. **Embedded bitmap strikes:** in bitmap mode `FT_LOAD_NO_BITMAP` is not set, so FreeType uses a strike whose size equals `p` when the font has one; a bitmap-only font is set with `FT_Select_Size` to the strike whose `y_ppem` (26.6) equals `p` × 64, and a size it lacks leaves those glyphs non-resident and flagged `Missing` (layout still uses the nearest strike's metrics, scaled). A bitmap whose `pixel_mode` isn't `MONO` or `GRAY` (colour strikes) is refused: the glyph is `Missing`.
 
-**SDF mode.** Glyphs load with `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` at the SDF raster size and render with `FT_RENDER_MODE_SDF` (`freetype/freetype.h:3796`), FreeType's `sdf` module: 8-bit values where 128 is the outline and `128 * (distance / spread + 1)` clamps to 0-255 (`freetype/ftdriver.h:824-834`). `spread` is a **library-wide** property, so before rendering an SDF glyph Text sets `FT_Property_Set(library, "sdf", "spread", &spread)` to the font's `SdfSpread` whenever it differs from the value last set. The probe found the module accepts 2 to 32 and rejects 0, 1, 33 and 64 with `Invalid_Argument`; `FontOptions` validates the same range (the importer's draft range of 1-32 in #283 must start at 2). **Raster size versus displayed size:** an SDF glyph is rendered once at a raster size and scaled when drawn. The raster size is the font's smallest baked size at or above the displayed pixel size (largest if none), and baked sizes serve as SDF raster sizes only for an SDF payload (a font whose cooked payload was baked in SDF mode); every other font, including one baked in bitmap mode, uses `SdfRasterSize`, so one atlas entry serves every displayed size. Bitmap-only fonts in SDF mode leave every glyph `Missing`.
+**SDF mode.** Glyphs load with `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` at the SDF raster size and render with `FT_RENDER_MODE_SDF` (`freetype/freetype.h:3796`), FreeType's `sdf` module: 8-bit values where 128 is the outline and `128 * (distance / spread + 1)` clamps to 0-255 (`freetype/ftdriver.h:824-834`). `spread` is a **library-wide** property, so before rendering an SDF glyph Text sets `FT_Property_Set(library, "sdf", "spread", &spread)` to the font's `SdfSpread` whenever it differs from the value last set. The probe found the module accepts 2 to 32 and rejects 0, 1, 33 and 64 with `Invalid_Argument`; `FontOptions` and `FontBakeOptions` validate the same range, as does the asset pipeline note's `sdfSpread` setting. **Raster size versus displayed size:** an SDF glyph is rendered once at a raster size and scaled when drawn. The raster size is the font's smallest baked size at or above the displayed pixel size (largest if none), and baked sizes serve as SDF raster sizes only for an SDF payload (a font whose cooked payload was baked in SDF mode); every other font, including one baked in bitmap mode, uses `SdfRasterSize`, so one atlas entry serves every displayed size. Bitmap-only fonts in SDF mode leave every glyph `Missing`.
 
 **Metrics and units.** FreeType reports glyph metrics and advances in 26.6 fixed point (1/64 pixel) at the size set; face metrics through `FT_Size_Metrics` (ascender, descender, height, 26.6). Text converts to content units once, when a glyph's metrics enter the cache: bitmap mode divides pixels by `RasterScale`; SDF mode multiplies unhinted raster-size pixels by `Size / rasterSize`. Atlas bearings and regions stay in texels (section 5); `PositionedGlyph.Scale` converts them (section 6).
 
@@ -554,7 +554,7 @@ public sealed class FontLoader : IAssetLoader<Font>                // owner thre
 
 - **Loading** ([loader contract](assets.md#4-the-loader-contract-and-the-import-seam)): `OwnerThread`, because FreeType faces are created by the system's thread (section 2); the database reads and checks the bytes on a worker and calls `Load` in `ProcessCompletions` or `LoadNow`. `Load` reads the payload, loads the face (a copy into the system's allocator), and adds the pinned pages and their glyphs to the mode's atlas. A font has no dependencies. The host or game registers the loader: `assets.RegisterLoader(new FontLoader(text))`. **The database's owner thread must be the `TextSystem`'s owner thread** (both are the main thread in a host): the database calls `OwnerThread` loaders on its own owner thread, and every `TextSystem` member checks its own. If they differ, each `Load` throws `WrongThreadException` from that check, which the database turns into a `Failed` asset (`ErrorKind.Unspecified` with the exception's message, logged at `Error` with the stack, as the loader contract says); `Release` would throw the same way, so a host must not pair them.
 - **Hot reload.** A reimported font is a new `Font` (new `FontId`) swapped in by the database, and the old one is released with `Replaced` and disposed: its cache entries go, its pinned pages free. Code that reads the font through its handle each frame (the assets note's rule) lays out with the new one at its next layout; a layout made with the old one draws nothing for its glyphs (they are no longer resolvable) until laid out again.
-- **The baking entry point** (#283's font importer calls it):
+- **The baking entry point** (the asset pipeline note's font importer calls it):
 
 ```csharp
 public static class FontBaker
@@ -569,9 +569,9 @@ public sealed record FontBakeOptions
     public required IReadOnlyList<CodePointRange> Characters { get; init; }
     public FontRenderMode Mode { get; init; }
     public FontHinting Hinting { get; init; }
-    public int SdfSpread { get; init; } = 8;
-    public int PageSize { get; init; } = 1024;
-    public int MaxPages { get; init; } = 16;
+    public int SdfSpread { get; init; } = 8;                       // 2 to 32; SDF mode only
+    public int PageSize { get; init; } = 1024;                     // a power of two, 256 to 4,096
+    public int MaxPages { get; init; } = 16;                       // 1 to 16
 }
 
 public readonly record struct CodePointRange(int First, int Last); // inclusive
@@ -579,11 +579,11 @@ public readonly record struct CodePointRange(int First, int Last); // inclusive
 public sealed record FontBakeOutput
 {
     public required byte[] Payload { get; init; }                  // the FONT payload above
-    public required IReadOnlyList<int> MissingCodePoints { get; init; }   // ascending; for #283's warning
+    public required IReadOnlyList<int> MissingCodePoints { get; init; }   // ascending; the importer's BEC2401 warning
 }
 ```
 
-`Bake` creates its own FreeType library through an internal `TextSystem` on the calling thread and disposes it before returning, so the cooker calls it from any number of workers at once with no shared state; it needs no GPU. It is **deterministic**: sizes ascending, code points ascending within each size, the skyline packer of section 5 fed in that order (glyph order, not area order), so equal inputs and the same FreeType binary give equal bytes. Characters the font lacks are skipped and listed. Glyphs that don't fit `MaxPages` fail the bake with `Unsupported` ("16 pages of 1024 texels hold 3,210 of 4,000 glyphs"). This note defines the payload and its writer; the asset pipeline note's draft (#283, in review) has the importer pack with the sprite-atlas packer and write the pages as separate `atlas-<n>` `TXTR` sub-assets. This note keeps the pages inside the `FONT` payload and the packing in Text instead: pages are CPU data that join Text's atlas (section 5), and a `TXTR` loads straight into a GPU texture, which would put a Graphics object behind a Text type. The importer's `hinting` setting also needs `mono` for pixel fonts, and its `sdfSpread` range starts at 2 (section 4). #283 adopts these or reports back.
+`Bake` creates its own FreeType library through an internal `TextSystem` on the calling thread and disposes it before returning, so the cooker calls it from any number of workers at once with no shared state; it needs no GPU. It is **deterministic**: sizes ascending, code points ascending within each size, the skyline packer of section 5 fed in that order (glyph order, not area order), so equal inputs and the same FreeType binary give equal bytes. Characters the font lacks are skipped and listed. Glyphs that don't fit `MaxPages` fail the bake with `Unsupported` ("16 pages of 1024 texels hold 3,210 of 4,000 glyphs"). This note defines the payload and its writer. The [asset pipeline note's font importer](asset-pipeline.md#3-importers) (its Fonts paragraph, `docs/design/asset-pipeline.md:418`) is one call to `FontBaker.Bake`: it maps its settings onto `FontBakeOptions` (`sizes`, `mode`, `characters`, `sdfSpread` 2-32 with default 8 in SDF mode, `hinting` with `mono` in bitmap mode, `pageSize` 256-4,096 with default 1,024) and keeps `MaxPages` at 16; it reports `MissingCodePoints` as `BEC2401` and a bake that doesn't fit 16 pages as `BEC2402`. The pages live inside the `FONT` payload and are no sub-assets of their own, because they are CPU data that join Text's atlas (section 5), whereas a `TXTR` loads straight into a GPU texture.
 
 ## 10. Host integration, threading, ownership and allocation
 
@@ -655,7 +655,7 @@ Mutation self-checks, for example: read `FT_Long` fields as `int` (the Linux lay
 Every design note names what each level of control offers ([ADR-0019](../adr/0019-levels-of-control.md); [docs/08](../08-workflow.md), rule 2). For text:
 
 - **Use.** Fonts as assets (`AssetRef<Font>`, picked in the editor), text drawn by Rendering2D's text API (#293) and the UI's labels and fields (M3); rich-text markup in strings. Defaults throughout.
-- **Configure.** `TextSystemOptions` (atlas page size and count, cache size, font size limit); the font importer's settings (sizes, mode, spread, hinting, characters; #283) and `FontOptions` for code-loaded fonts; `TextLayoutOptions` per text (fallback chain, size, mode, wrapping, alignment, line spacing, tab size, colour).
+- **Configure.** `TextSystemOptions` (atlas page size and count, cache size, font size limit); the font importer's settings (sizes, mode, spread, hinting, characters, page size; the asset pipeline note) and `FontOptions` for code-loaded fonts; `TextLayoutOptions` per text (fallback chain, size, mode, wrapping, alignment, line spacing, tab size, colour).
 - **Extend.** These are the level-3 extension points: public API under semver, documented with their contracts, covered by section 13's tests.
   - **Inline icons:** `IInlineIconSource` (section 7). Called during layout, possibly every frame, on the layout's thread; it must not allocate (ADR-0019 decision 6) and must return the same answer for the same name within a frame.
   - **Font sources:** `LoadFont` takes bytes from anywhere (the VFS, generated data, the network), so custom font sources need no interface.
@@ -667,7 +667,7 @@ Every design note names what each level of control offers ([ADR-0019](../adr/001
 What the editor needs from Text ([ADR-0020](../adr/0020-editor-before-1-0.md); [docs/08](../08-workflow.md), rule 2):
 
 - **Crisp text at every scale.** Editor UI uses bitmap mode with `RasterScale` set to each window's `DisplayScale`, so glyphs are rasterised for that window's pixels and again when it moves to a monitor with another scale (section 4); SDF stays for scalable game text. On mixed-DPI monitors both scales' glyphs coexist in the atlas.
-- **Font assets by GUID.** Font fields are `AssetRef<Font>` (section 9), saved as the GUID; the inspector shows the font's family, style, format and baked sizes, and the importer settings (#283). An edited font file is reimported and swapped while the game plays (hot reload, section 9).
+- **Font assets by GUID.** Font fields are `AssetRef<Font>` (section 9), saved as the GUID; the inspector shows the font's family, style, format and baked sizes, and the importer settings (the asset pipeline note). An edited font file is reimported and swapped while the game plays (hot reload, section 9).
 - **Text in several worlds.** The editor creates one `TextSystem` for its lifetime on its main thread and shares it, its fonts and its atlases with every world, play session and window it hosts; one Rendering2D mirror per device serves them all. Atlas eviction is by frame, so a world that stops drawing lets its glyphs age out.
 - **Text editing in the editor's own UI** (the UI core, M3): the queries of section 6 and the IME display rules, with no Text change.
 - **Game-code reload** ([ADR-0021](../adr/0021-reload-game-code.md)): Text holds no game type across calls (an icon source is used during one layout and not kept), so it has nothing to clear before a reload.
@@ -732,7 +732,7 @@ The rows come to about 15,300 counted lines. T11's committed binary table and T1
 
 | They say | This note | Why |
 |----------|-----------|-----|
-| "The cooker pre-bakes glyph atlases for declared sizes" (3.12) | Baked pages travel inside the `FONT` payload, packed by Text | Pages are CPU data that join Text's atlas; see section 9 on #283's draft |
+| "The cooker pre-bakes glyph atlases for declared sizes" (3.12) | Baked pages travel inside the `FONT` payload, packed by Text | Pages are CPU data that join Text's atlas; the asset pipeline note's font importer calls `FontBaker` (section 9) |
 | Bitmap "(pixel fonts, exact pixel output)" and SDF "with outlines and shadows" (3.12) | Both modes; outlines and shadows are drawn by #293 | Drawing is Rendering2D's (the contract above) |
 | Layout "kerning" (3.12) | `kern`-table kerning only in M2 | The pinned FreeType has GPOS kerning off (probe, section 6) |
 | Native calls only in backend projects, "`Text` internals" (docs/07) | All FreeType calls are in internal types of Text | As stated |
