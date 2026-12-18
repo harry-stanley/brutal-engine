@@ -66,6 +66,7 @@ public interface IAudioEngine : IDisposable    // owner thread for every member 
     void GetPlaybackDevices(List<AudioDeviceInfo> destination);   // allocates
     Result SelectDevice(string? name);          // null: the system default
     bool DrainRetired(TimeSpan timeout);        // blocks until retired objects are disposed (section 4)
+    void HaltOutput();                          // silence from the next block on; collects nothing (below)
 }
 
 public sealed class AudioEngine : IAudioEngine
@@ -94,6 +95,7 @@ public sealed record AudioEngineOptions
 - `Create` throws only for misuse (null options, values out of range: `ArgumentOutOfRangeException` naming the option). A device that won't open is not misuse: the engine starts silent (section 7) and `DeviceStatus` says so. `Create` and `Dispose` allocate; nothing else does in a steady frame (section 4).
 - **The voice and setter calls return false** for a voice that has finished, was rejected, or is `default`; they never throw for it, because a voice ends on the audio thread whenever its sound ends, which the game can't predict. A voice from another engine is either unknown (false) or, if its slot and generation happen to match, treated as this engine's: handles carry no engine identity ([handles](handles.md#rules)). A `NaN` or out-of-range value throws `ArgumentOutOfRangeException` (`ArgumentException` for `NaN`) before anything is queued.
 - **Ranges:** voice and bus volume 0..4 linear (+12 dB), scope volume 0..1, pan -1..1, pitch 0.25..4, fade 0..60 s.
+- **`HaltOutput`** is for a host's crash path ([runtime note, section 6](runtime.md#6-crash-reports)): the device gets silence from the next block on, as after an audio-thread fault (section 4), and the engine disposes, collects and drains nothing, so no effect or stream source code runs; it is idempotent, never throws for a halted or faulted engine, and nothing plays on that engine again (only `Dispose` follows, or the process exits).
 
 ### Handles, time and formats
 
@@ -270,8 +272,11 @@ public readonly record struct AudioStatistics
     public float PeakCallbackLoad { get; init; }       // render time over buffer time, worst since the last Update
     public long NonFiniteSamples { get; init; }        // replaced by 0 before output
     public long SilentFrames { get; init; }            // mixed with no device
+    public long DeviceOpenAttempts { get; init; }      // OpenDevice calls, failed ones included (section 7)
 }
 ```
+
+`DeviceOpenAttempts` counts every `OpenDevice` call the engine makes (at `Create`, on a reopen and on each retry in silent mode), so a host can mark the frame of a failed retry non-steady: a failed open allocates its error message (section 9) but leaves `DeviceChanges` unchanged.
 
 `VoiceFinished` carries the reason; `StreamFailed`, `DeviceLost` and `EffectFailed` carry an `EngineError`; `EffectFailed` names the bus in its message. Events come from the owner thread's own checks and from two bounded rings, one written by the audio thread and one by the stream worker (section 4); a full ring drops the event and counts it, but voice completion never depends on either ring.
 
@@ -674,15 +679,15 @@ Each project's issues share its `PublicAPI.Unshipped.txt`, so they run one at a 
 | AU26 feat(audio): apply setups and custom effects | AU25, AU9 | `IAudioEffect` 39 (3 D); `SetBusEffect`, `ApplySetup`, `Setup`, the retire path 72 (3 L); rules 120 (5 R: bypass on a throw, kept voices and bus identity, custom names, preparation, slots) | 231 | 7 | 231 | 469 |
 | AU27 feat(audio): stream sources through a worker | AU26 | `IAudioStreamSource` 39 (3 D); `AudioStreamStart` 35 (V); the stream ring and worker 96 (4 L); rules 72 (3 R: start threshold, underruns, the end and failures) | 242 | 16 | 315 (1.3x) | 573 |
 | AU28 feat(audio): play cooked streams | AU27, AU11 | `Play(IAudioStreamSource)`, `OpenStream` 48 (2 L); `ASTM` rules 120 (5 R: version, codec, channels and rate, lengths, the stream limit); length accounting 48 (2 R: truncation, the expected end) | 216 | 2 | 281 (1.3x) | 499 |
-| AU29 feat(audio): run without a device and follow device changes | AU28 | `AudioDeviceStatus` 23 (E3); `DeviceStatus`, `GetPlaybackDevices` 26 (2 D); the silent clock, device open and fallback, polling, `SelectDevice` 96 (4 L); rules 96 (4 R: the 100 ms cap, retry every 2 s, the events, the kept rate) | 241 | 7 | 241 | 489 |
-| AU30 feat(audio): enforce the audio-thread rules | AU29 | the guard, the allocation counter, exception capture 72 (3 L); `DrainRetired` 24 (L); rules 72 (3 R: guarded entry points, the fault path, retired objects) | 168 | 1 | 269 (1.6x) | 438 |
+| AU29 feat(audio): run without a device and follow device changes | AU28 | `AudioDeviceStatus` 23 (E3); `DeviceStatus`, `GetPlaybackDevices`, `AudioStatistics.DeviceOpenAttempts` 39 (3 D); the silent clock, device open and fallback, polling, `SelectDevice` 96 (4 L); rules 96 (4 R: the 100 ms cap, retry every 2 s, the events, the kept rate) | 254 | 9 | 254 | 517 |
+| AU30 feat(audio): enforce the audio-thread rules | AU29 | the guard, the allocation counter, exception capture 72 (3 L); `DrainRetired`, `HaltOutput` 48 (2 L); rules 72 (3 R: guarded entry points, the fault path, retired objects) | 192 | 2 | 307 (1.6x) | 501 |
 | AS1 feat(audio-sdl3): add the backend and its SDL lifetime | AU10 | project scaffolding and the CI tier case 35; `SdlAudioBackend.Create`, `Dispose` 48 (2 L); `SdlAudioBackendOptions` 26 (2 D); the status helper 72 (3 L); rules 96 (4 R: the driver hint, subsystem reference and `SDL_Quit`, `MIX_Init` and quit, undo on failure) | 277 | 14 | 277 | 568 |
 | AS2 feat(audio-sdl3): open the default device and pull the mixer | AS1, AU10 | `OpenDevice`, the callback, its handle, `Start` 96 (4 L); rules 120 (5 R: the preferred rate, the buffer hint, block rounding and chunks, failed puts, the exception path) | 216 | 0 | 216 | 432 |
 | AS3 feat(audio-sdl3): follow device changes | AS2 | `Poll`, `GetPlaybackDevices` 48 (2 L); rules 96 (4 R: format change, removed device, no device, names) | 144 | 0 | 144 | 288 |
 | AS4 feat(audio-sdl3): decode Ogg Vorbis streams | AS1, AU11 | `CreateDecoder`, `Decode`, `Dispose` 72 (3 L); rules 216 (9 R: stream ownership, loop properties, start frame, negative statuses, bytes to frames, the end-total check (a truncated stream fails with `Loops` 0, `Loops` *n* and `Loops` -1), requests split at pass ends, one loop at a time, the lazy pass check (a stream with zeroed bytes in its loop section, and a loop section shorter than one call broken inside it, fail on their first short pass; an intact one never does, a call that ends exactly on a pass end included; intact `Loops` 1 and `Loops` 3 reach their exact expected totals)) | 288 | 0 | 288 | 576 |
 | AS5 test(aot): smoke-test audio streaming | AS4, AS2, AU28 | the `audio-stream` scenario in `tests/BrutalEngine.Aot.Smoke` and its CI lines (tests only, about 220) | 0 | 0 | 220 | 220 |
 
-The rows come to about 16,400 counted lines: Audio about 14,300, Audio.Sdl3 about 2,100. Rows below 400 are kept where merging two would pass 650: AU3 (with AU2, 843), AU11 (with AU10, 904), AU20 (with AU21, 821), the three DSP rows (each its own reference buffers) and AS3 (the only part a real device must verify); AS5 is tests only. Outside this split: the Runtime's step 80, its default Audio module and options (the runtime note's revision, blocked by AU29 and AS2), the asset loaders (#282's A33, blocked by AU3 and AU28), the audio importer and its one-shot decode smoke entries (#283), and a debug-overlay audio panel (reads `Statistics`, `GetLevels` and voice states).
+The rows come to about 16,500 counted lines: Audio about 14,400, Audio.Sdl3 about 2,100. Rows below 400 are kept where merging two would pass 650: AU3 (with AU2, 843), AU11 (with AU10, 904), AU20 (with AU21, 821), the three DSP rows (each its own reference buffers) and AS3 (the only part a real device must verify); AS5 is tests only. Outside this split: the Runtime's step 80, its default Audio module and options (the runtime note's revision, blocked by AU29 and AS2), the asset loaders (#282's A33, blocked by AU3 and AU28), the audio importer and its one-shot decode smoke entries (#283), the mixer setup importer (the pipeline note's P51, blocked by AU9), and a debug-overlay audio panel (reads `Statistics`, `GetLevels` and voice states).
 
 ## Levels of control
 

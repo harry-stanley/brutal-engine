@@ -86,7 +86,7 @@ Version 1, the M2 format. Keys are camelCase; groups are nested objects. A key t
 | `graphics.presentMode` | string | `"fifo"` | `"fifo"`, `"fifo-relaxed"`, `"mailbox"`, `"immediate"`, the `engine.json` tokens (`src/BrutalEngine.Runtime/Internal/Config/ConfigKeys.cs:73-76`) | `Graphics.PresentMode` |
 | `graphics.framesInFlight` | integer | 2 | 1 to 3 | `Graphics.FramesInFlight` |
 | `loop.fixedUpdateRate` | integer | 60 | 1 to 1000 (`src/BrutalEngine.Runtime/FrameLoopOptions.cs:12-13`) | `Loop.FixedUpdateRate` |
-| `input.defaultMap` | string or null | null | a `res://` path (`VfsPath.TryParse` succeeds and the scheme is `res`) | the input map the default Input module loads (#280, open: "the project file names the default map; its key is the project-file issue's") |
+| `input.defaultMap` | string or null | null | a `res://` path (`VfsPath.TryParse` succeeds and the scheme is `res`) | `Input.MapPath`: the input map the default Input module loads (below) |
 | `build.targets` | array of strings | `["win-x64", "linux-x64"]` | 1 to 3 unique RIDs from `win-x64`, `linux-x64`, `osx-arm64` | the editor's Build window; nothing at run time |
 
 The defaults are `EngineOptions`' own (`src/BrutalEngine.Platform/WindowOptions.cs:39`, `:49`, `:52`; `src/BrutalEngine.Runtime/GraphicsSettings.cs:31`, `:34`), so an absent key changes nothing. Offering `osx-arm64` as a build target claims nothing about it: macOS is best-effort and unverified ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)), and the Build window says so.
@@ -108,7 +108,9 @@ A complete file, as the canonical writer lays it out (defaults omitted):
 }
 ```
 
-Version 1 has no start scene: scenes arrive in M3 ([Roadmap, M3](../09-roadmap.md#m3-editor-foundations-04)). Version 2 adds `startScene` (string or null, default null; a `res://` path to a scene asset) with them, as the first migration (below). Render and physics layers, listed for the project file in early plans, have no owning note yet; each is added by its owner's note as a new format version, never as an unversioned key.
+Version 1 has no start scene: scenes arrive in M3 ([Roadmap, M3](../09-roadmap.md#m3-editor-foundations-04)). Version 2 adds `startScene` (string or null, default null; a `res://` path to a scene asset) with them, as the first migration (below).
+
+**Decision (recorded with #704): two more keys wait for version 2.** `renderLayers`, the [2D renderer note's](rendering2d.md#1-public-types) layer names (an array of 1 to 64 unique names, default `["Default"]`), and `audio.mixerSetup` (string or null, default null; a `res://` path to a `*.audiomixer.json` file, which sets `Audio.MixerSetup`, [runtime note, options](runtime.md#options)) arrive in M3 with `startScene`, in the same format version and the same migration, so the file changes format once. M2 games name their render layers in code and set the mixer setup from their game type's `Configure` hook ([publishing note, section 9](publishing.md#9-the-template)). Physics layers, listed for the project file in early plans, have no owning note yet; their owner adds them as a new format version, never as an unversioned key.
 
 ```csharp
 namespace BrutalEngine.Runtime;
@@ -137,7 +139,7 @@ public static class ProjectFile
 }
 ```
 
-`ProjectSettings` reuses the options records it fills (`WindowOptions`, `GraphicsSettings`, `FrameLoopOptions`), so it has no parallel types to keep in step. `CreateEngineOptions` returns `EngineOptions` with `Organization`, `Application`, `ApplicationVersion`, `Window` (its `Title` left at the record's default when the file has none, so the host uses `Application`), `Graphics`, `Loop`, `CommandLine` and `ContentDirectory` set, and every other option at its default. `DefaultInputMap` reaches the default Input module through the runtime revision ([section 4](#what-it-needs-from-the-runtime)).
+`ProjectSettings` reuses the options records it fills (`WindowOptions`, `GraphicsSettings`, `FrameLoopOptions`), so it has no parallel types to keep in step. `CreateEngineOptions` returns `EngineOptions` with `Organization`, `Application`, `ApplicationVersion`, `Window` (its `Title` left at the record's default when the file has none, so the host uses `Application`), `Graphics`, `Loop`, `CommandLine` and `ContentDirectory` set, and every other option at its default, except one: when the file names a map, it also sets `Input = new InputModuleOptions { MapPath = DefaultInputMap }`, so the default Input module loads it ([runtime note, options](runtime.md#options); [section 4](#what-it-needs-from-the-runtime)).
 
 ### Reading and writing
 
@@ -149,7 +151,7 @@ public static class ProjectFile
 ### Versions and migration
 
 - **Format version.** `formatVersion` grows by one whenever the schema changes: a key added, removed, renamed or given a new rule. Unknown keys are errors, so a file written by a newer engine always fails with the version message, never with a confusing key error.
-- **Older files** are migrated in memory on every read, one version step at a time (version 1 to 2 adds `startScene: null`). `GameProject` and the development runtime never write the file; the editor shows "this project was saved by an older engine" and writes the migrated form on the next save. A migrated read is logged at `Information` once per run.
+- **Older files** are migrated in memory on every read, one version step at a time (version 1 to 2 adds `startScene`, `renderLayers` and `audio.mixerSetup` at their defaults). `GameProject` and the development runtime never write the file; the editor shows "this project was saved by an older engine" and writes the migrated form on the next save. A migrated read is logged at `Information` once per run.
 - **Newer files** (`formatVersion` above `CurrentFormatVersion`) fail with `InvalidData`: "brutal.project.json has format version 3; this engine (0.4.0) reads up to version 2. Open the project with a newer editor, or update the BrutalEngine package." A `formatVersion` below 1 or not an integer is an ordinary bad value.
 - **Engine version.** `engineVersion` is the version of the engine that last saved the project; the launcher uses it to open the project with that editor version ([ADR-0020](../adr/0020-editor-before-1-0.md), decision 4). At run time it is compared with the running engine's version, the informational version of `BrutalEngine.Runtime` (from MinVer, `src/Directory.Build.props:56-57`), by SemVer precedence on major and minor only. **Rule set here:** no patch release changes a project, scene or asset format; a release that changes one raises at least the minor version. [Versioning](../06-ci-cd-and-release.md#versioning) doesn't say this yet (it allows breaking changes between minors during 0.y), so recording the rule there is a [follow-up](#follow-ups). On that basis the check ignores the patch number:
   - **newer** than the running engine: the run fails before anything starts ([section 6](#6-failure-modes)), because the project's scenes, assets and settings may use formats this engine can't read;
@@ -362,8 +364,8 @@ Sizes are counted from measured files on `main`:
 | P1 feat(runtime): read the project file's identity and version | `ProjectSettings`, `ProjectFile.Load` and `Parse`, the file-level rules, `formatVersion`, `name`, `organization`, `version`, `engineVersion` with SemVer precedence: 7 keys | this note | 224 | 350 | 27 + 5 | 455 | ~840 |
 | P2 feat(runtime): read the project file's settings | `window.*`, `graphics.*`, `loop.fixedUpdateRate`: 7 keys | P1 | 224 | 350 | 0 | 455 | ~805 |
 | P3 feat(runtime): write the project file canonically | `input.defaultMap` and `build.targets` (2 keys) and `ProjectFile.Write`: 14 key rules and 4 layout rules (indentation and line ends, omitted defaults, omitted empty groups, the no-key check), 18 rules | P2 | 228 | 343 | 1 | 458 | ~800 |
-| P4 feat(runtime): run a project with GameProject | `GameProject`, `GameProjectOptions`, `CreateEngineOptions`, `HostStep.Project`: 4 root rules, 4 `--project` rules (missing value, repeated, not fully qualified, rejected in release builds), the missing-file message, 2 engine-version rules, the null `configure`, the content directory, 2 wrapper rules, 3 failure-reporting rules, 9 option mappings, 4 props items (excludes, input-map `AdditionalFiles`, project directory, assets directory): 32 rules | P3; the runtime revision for the default modules and the fatal-error path | 291 | 432 | 4 + 17 + 1 + 1 | 582 | ~1035 |
-| P5 feat(runtime): load the start scene (M3) | Format version 2: `startScene` (1 key), the 1-to-2 migration and loading after `Initialize` (1 key and 3 rules) | P4; the scene format (M3) | 91 | 141 | 2 | 185 | ~330 |
+| P4 feat(runtime): run a project with GameProject | `GameProject`, `GameProjectOptions`, `CreateEngineOptions`, 4 root rules, 4 `--project` rules (missing value, repeated, not fully qualified, rejected in release builds), the missing-file message, 2 engine-version rules, the null `configure`, the content directory, 2 wrapper rules, 3 failure-reporting rules, 9 option mappings, 4 props items (excludes, input-map `AdditionalFiles`, project directory, assets directory): 32 rules | P3; the runtime revision for the default modules and the fatal-error path (its RM1 adds `HostStep.Project`) | 291 | 432 | 4 + 17 + 1 | 582 | ~1034 |
+| P5 feat(runtime): load the start scene and read the version 2 keys (M3) | Format version 2: `startScene`, `renderLayers` and `audio.mixerSetup` (3 keys), the 1-to-2 migration and loading after `Initialize` (1 key and 3 rules) | P4; the scene format (M3) | 155 | 241 | 6 | 315 | ~562 |
 
 P1 to P4 share Runtime's `PublicAPI.Unshipped.txt` and run one at a time. The template's files (#292) follow P4.
 
