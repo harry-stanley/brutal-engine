@@ -256,6 +256,8 @@ public sealed class InputService
     public void PopContext(InputContextId expectedTop);
     public bool IsContextActive(InputContextId context);
     public int ContextDepth { get; }
+    public InputContextId GetContextAt(int depth);         // 0: the bottom; Editor needs
+    public string GetName(InputContextId context);
     public bool WantsTextInput { get; }
     public ReadOnlySpan<byte> Text { get; }                // this frame's committed UTF-8 text, when the top context is TextEntry
     public long TruncatedTextCount { get; }
@@ -403,7 +405,7 @@ input.PopContext(menu);                // InvalidOperationException unless menu 
 
 Consumption is **by binding, not by press**: while a menu that binds `Space` is above gameplay, gameplay never sees `Space`, even when the menu's action is idle. That keeps the rule static and testable.
 
-**Text entry.** `Text` holds the frame's committed text only while the top context is `TextEntry`; editing (cursor, selection, IME composition) belongs to M3's UI text fields. `WantsTextInput` tells the host to start OS text input (section 2).
+**Text entry.** `Text` holds the frame's committed text only while the top context is `TextEntry`; editing (cursor, selection, IME composition) belongs to the UI core's text fields, and so does UI focus navigation (M3, `docs/adr/0024-ui-core.md:42-44`); the UI core reads Input's actions and raw state rather than redoing sampling. `WantsTextInput` tells the host to start OS text input (section 2).
 
 **Held controls across a change.** When a push or pop makes a control **newly visible** to a context while the control is held (the `Escape` that closed the menu, the click that opened it), that context ignores the control until it is released, so it never triggers there on the way in. Where visibility doesn't change, a held control keeps working: pushing a pass-through HUD context doesn't stop a held move key. Where a control becomes hidden, the action loses it, and a button that only that control held reports a release edge at the next `BeginFrame`.
 
@@ -824,6 +826,7 @@ All pure, in `tests/BrutalEngine.Input.Tests`, on Windows and Linux CI. Batches 
 - **Replay determinism:** record a scripted run, replay it on a fresh service, and compare every read the determinism claim lists, in every frame and step, bit for bit; the same for a recording started mid-session, after mouse motion, with the window unfocused, a key (bound by keycode, after a layout change) and a mouse button held, half a wheel notch accumulated and a context pushed; a recording whose frames carry captures and a reserved key; a replaying service created with other options is rejected; a committed version-1 recording fixture keeps replaying identically, so a format change can't slip in.
 - **Gamepads** (with PG1-PG4 and I28-I31): synthetic gamepad events through the same buffer cover hot-plug, assignment, focus and stick deadzones; Platform.Sdl3's translation is table-tested over synthetic `SdlEvent`s. A **real gamepad** (connection, button and axis directions, rumble, background events, SDL's id rule) is unverified until a device is available, and is listed as not verified in those PRs.
 - **Manual** (release QA): keyboard layouts (AZERTY scancodes, keycode shortcuts), relative mouse mode deltas, focus loss with keys held on Windows and Linux desktops.
+- **Generator** (I35): snapshot tests of the emitted class for a map with every action kind, and one test per diagnostic.
 - **Architecture:** `BrutalEngine.Input` joins `tests/BrutalEngine.Architecture.Tests` (layering, binding surface, static state).
 
 Mutation self-checks, for example: deliver edges to every step instead of the first; drop the pending carry over zero-step frames; give a masked control's release an edge after `Rebase`; release only from the input window; let modifiers consume; skip the newly-visible mask; skip the trailer hash check.
@@ -863,7 +866,7 @@ In the Scope column each term is its lines, then its unit in parentheses; Src is
 | I13 feat(input): evaluate button actions in the frame view | I12 | `InputView` 117 (9 D); `InputViewKind` 19 (E2); `Frame`, `FrameCount` 26 (2 D); the control-to-actions index 27 (L); rules 104 (4 R: edges, largest magnitude, `PressThreshold`, modifiers) | 293 | 15 | 293 | 601 |
 | I14 feat(input): evaluate composites, processors, repeats and focus | I13 | rules 260 (10 R: three composites, four processors, key repeats, wheel steps, release on focus gain and restore); `MarkBatchesSkipped` 27 (L) | 287 | 1 | 287 | 575 |
 | I15 feat(input): latch edges for fixed steps | I14 | `BeginFixedStep` 27 (L); `Fixed`, `FixedStepCount` 26 (2 D); latching rules 78 (3 R); `Rebase` 27 (L); its rules 130 (5 R); plus the reference-model property tests and the allocation test | 288 | 4 | 288 | 580 |
-| I16 feat(input): stack input contexts | I15 | `InputContextId` 105 (ID); `GetContext`, `PushContext`, `PopContext` 81 (3 L); `IsContextActive`, `ContextDepth` 26 (2 D); rules 52 (2 R: the initial stack, contexts across `SetMap`) | 264 | 7 | 264 | 535 |
+| I16 feat(input): stack input contexts | I15 | `InputContextId` 105 (ID); `GetContext`, `PushContext`, `PopContext` 81 (3 L); `IsContextActive`, `ContextDepth`, `GetContextAt`, `GetName(InputContextId)` 52 (4 D); rules 52 (2 R: the initial stack, contexts across `SetMap`) | 290 | 9 | 290 | 589 |
 | I17 feat(input): consume controls and enter text | I16 | visibility rules 208 (8 R: section 4's visibility walk); `Text`, `TruncatedTextCount`, `WantsTextInput` 39 (3 D); the `TextInput` row 26 (R) | 273 | 3 | 273 | 549 |
 | I18 feat(input): add rebind requests | I17 | `BindingSlot` 35 (V); `RebindRequest` 78 (6 D); `RebindDevices` 23 (E3); `RebindKeyMode` 19 (E2); `RebindState` 27 (E4); `RebindResolution` 23 (E3) | 205 | 27 | 205 | 437 |
 | I19 feat(input): listen for rebinds | I18 | `StartRebind` 27 (L); `RebindOperation` 52 (4 D) and `Cancel`, `Apply` 54 (2 L); rules 104 (4 R: actions idle, the held-at-start mask, what completes it, cancel and excluded controls) | 237 | 8 | 237 | 482 |
@@ -878,6 +881,7 @@ In the Scope column each term is its lines, then its unit in parentheses; Src is
 | I32 feat(input): apply the debug overlay's capture | I26 | `InputCapture` 35 (V); the `BeginFrame` overload 27 (L); `InputCapture.None`, `Capture`, `ReplayFrame.Capture` 39 (3 D); rules 130 (5 R: keyboard capture, mouse capture, the reserved key and its text, text input left to the overlay, recording the capture) | 231 | 22 | 231 | 484 |
 | I33 feat(input): add custom input processors | I32 | `IInputProcessor` 39 (3 D); `ProcessorKind.Custom` 4; `InputProcessor.Custom`, `Name` 26 (2 D); `InputOptions.CustomProcessors` 13 (D); rules 130 (5 R: the name grammar, the JSON form, lookup with the unregistered warning, evaluation order with the built-ins, the exception rule) | 212 | 8 | 212 | 432 |
 | I34 feat(input): add custom controls | I33 | `ControlKind.Custom` 4; `InputControl.ForCustom` 13 (D); `SetCustomControl` 27 (L); rules 156 (6 R: the text form, what a custom control binds to, clamping and the limit, applying before the batch, no focus, capture or mask, recording and replaying the values) | 200 | 3 | 200 | 403 |
+| I35 feat(generators): generate typed input action ids | I9 | the incremental generator and its emitter 54 (2 L); rules 156 (6 R: reading each map's names and kinds without Input's assembly, map names to class names, action names to property names, name collisions, invalid or newer maps, the emitted class) | 210 | 0 | 210 | 420 |
 | PG1 feat(platform): add gamepad ids and enums | this note (the 0.2.0 freeze has lifted) | `GamepadId` 25 (W); `GamepadButton` 115 (E26); `GamepadAxis` 35 (E6); `GamepadType` 59 (E12) | 234 | 49 | 234 | 517 |
 | PG2 feat(platform): add gamepad event kinds and payloads | PG1 | `GamepadDeviceData`, `GamepadButtonData`, `GamepadAxisData` 105 (3 V); six `PlatformEventKind` members 24; three factories 81 (3 L); three views 39 (3 D) | 249 | 21 | 249 | 519 |
 | PG3 feat(platform): open and rumble gamepads | PG2 | `GamepadRumble` 35 (V); `GamepadInfo` 78 (6 D); `IPlatform.Gamepads`, `RumbleGamepad` 54 (2 L); Platform.Sdl3's gamepad init 26 (R) and open and close 27 (L) | 220 | 13 | 220 | 453 |
@@ -891,7 +895,7 @@ Rows below 400 are kept where merging two would pass 600: I6 (with I7, 813), I23
 
 ## Levels of control
 
-What each level of control ([ADR-0019](../adr/0019-levels-of-control.md)) offers for input:
+What each level of control ([ADR-0019](../adr/0019-levels-of-control.md)) offers for input. Every design note has this section and the next (`docs/08-workflow.md:11`).
 
 | Level | Offers | Through |
 |-------|--------|---------|
@@ -916,6 +920,33 @@ sealed class ResponseCurve : IInputProcessor    // game code; in the map: { "kin
     }
 }
 ```
+
+## Editor needs
+
+What the editor needs from input ([ADR-0020](../adr/0020-editor-before-1-0.md)): data it saves, inspects or edits live, and how input behaves inside a host it doesn't own.
+
+- **Game-view focus and routing.** Play runs in the editor's process, and the editor owns the windows and the loop (`docs/adr/0020-editor-before-1-0.md:63-65`); the Game view is a panel, not an OS window, and the editor routes input to it only while it has focus (`docs/adr/0020-editor-before-1-0.md:77`). So the editor's host builds the game's batch itself, in a `PlatformEventBuffer` through Platform's public factories, under a `WindowId` of its own for the Game view (`WindowId`'s constructor is public, `src/BrutalEngine.Platform/PublicAPI.Unshipped.txt:652`, and so is `PlatformEventHeader`'s, `:247`), passes it as step 2's batch of section 8, and sets `InputOptions.Window` to that id:
+  - while the Game view has focus, the host copies the editor window's key, text, mouse and gamepad events, with mouse positions and deltas converted to the Game view's own coordinates, except the events an editor shortcut consumed: editor shortcuts never reach the game;
+  - releases are always copied, so a press that began in the game ends there;
+  - focus moving to or from the Game view adds `WindowFocusGained` or `WindowFocusLost` for its id, and hovering adds `WindowMouseEntered` or `WindowMouseLeft`, so section 2's rules release held controls and ignore presses while another panel has focus;
+  - the game's `WantsTextInput` starts text input on the editor window while the Game view has focus.
+  Input needs nothing more than sections 2 and 8 define; the routing is the editor host's, and the game-facing window (relative mouse mode, cursors) the hostable engine's (M3).
+- **Action maps as text data.** Input maps are editor-authored assets under ADR-0022's rules (`docs/adr/0022-text-scenes.md:52-53`). `ToJson` writes the fixed layout (`docs/adr/0022-text-scenes.md:42-44`): declaration order, fixed formatting, no timestamps or editor state, so saving an unchanged map changes no bytes. Actions and contexts are identified by their unique names, never by position. Bindings are ordered (ties go to the lower index, section 1) and user bindings key them by index (section 5), so the editor edits a binding in place, appends new ones, and warns that deleting or moving one changes which binding the players' saved overrides apply to. Versions (`docs/adr/0022-text-scenes.md:46-48`): every map states its `version`; `FromJson` migrates older ones, and the editor offers to re-save whenever a file's bytes differ from `ToJson`'s; a newer one is refused (`Unsupported`). The editor validates while editing with `FromJson` (a `Result` naming the place and the rule), and a map saved during play hot-reloads through `SetMap`, which keeps ids valid.
+- **Generated action ids for code.** A source generator in `BrutalEngine.Generators` reads each `*.inputmap.json` the game project lists as an additional file and emits, per map, a sealed class named after the map (`player` gives `PlayerActions`) with one typed id per action (`jump` gives `Jump`, `ui.submit` gives `UiSubmit`), resolved once in its constructor. Code names actions without strings, and a renamed action breaks the build rather than failing at run time. Two names that give the same identifier, an invalid map and a newer map version are generator errors (new `BE2xxx` diagnostics, added to docs/07's table by I35). The class is game code, so it reloads with the game (ADR-0021).
+
+```csharp
+public sealed partial class PlayerActions       // generated from player.inputmap.json
+{
+    public PlayerActions(InputService input);   // resolves every name once; ArgumentException as GetButton
+    public ButtonAction Jump { get; }
+    public Axis2DAction Move { get; }
+    public Axis1DAction Zoom { get; }
+}
+```
+
+- **Live inspection.** A later editor version's input panel reads the raw state (`IsKeyDown`, `Mouse`, `GamepadChanges`), every action through the views, `Capture`, and the context stack through `ContextDepth`, `GetContextAt` and `GetName(InputContextId)`: main-thread reads that allocate nothing.
+- **Recording and replay.** The editor records a play session with `InputRecorder` and replays it in the Game view with `InputReplayer` (section 7), taking the step counts from the recording; the game testing package replays the same files headless (`docs/09-roadmap.md:111`).
+- **Several runs per process.** Each play session creates its own service and drops it at Stop, as every registry that holds game types is rebuilt (`docs/adr/0021-reload-game-code.md:46-49`): ids from another run fail as foreign (the token, section 1), and the game's `IInputProcessor`s are held only while play runs, so the game's load context can unload. Input's only static state is the token counter, a primitive.
 
 ## Consistency with Architecture 3.10 and the platform note
 
