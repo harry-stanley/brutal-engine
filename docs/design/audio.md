@@ -449,3 +449,107 @@ public readonly record struct AudioStreamStart(long StartFrame, int Loops, long 
 **Underruns:** when the ring holds fewer frames than a block needs, the audio thread plays what it has, then silence for the rest of the block, counts `StreamUnderruns`, and raises one `StreamUnderrun` event per run of starved blocks. It never waits for the worker.
 
 **Truncation and corruption** (the second check carried from ADR-0017's review). SDL_mixer's decoders report a decode error and the end of the data the same way: stb_vorbis treats any frame it can't decode as the end (`src/decoder_stb_vorbis.c:227-230` at SDL_mixer `release-3.2.4`), and `MIX_DecodeAudio` stops at the first failed decode (`src/SDL_mixer.c:3181-3197`), so a file cut or broken after its headers ends early with a short count. The engine therefore judges the end against the payload's `FrameCount`: the expected total is `FrameCount - StartFrame` plus `Loops x (FrameCount - LoopStart)`. A decoder that ends before it fails the voice with `InvalidData` ("stream ended after X of Y frames"), and `StreamFailed`; with `Loops` -1, any end is a failure. A decoder that runs past the expected total is stopped there. Corruption that still decodes (a flipped bit inside an audio packet) can play as noise and can't be detected by the decoder; the pack's entry checksum (#282) is the defence. Garbage and headers cut short are refused when the decoder is created (ADR-0017's measurement) and fail the voice the same way.
+
+## 6. Audio.Sdl3
+
+```csharp
+namespace BrutalEngine.Audio.Sdl3;
+
+public static class SdlAudioBackend
+{
+    public static Result<IAudioBackend> Create(SdlAudioBackendOptions options);   // owner thread
+}
+
+public sealed record SdlAudioBackendOptions
+{
+    public required Logger Logger { get; init; }
+    public string? Driver { get; init; }        // sets the SDL_AUDIO_DRIVER hint before the subsystem starts
+}
+```
+
+That is the backend's whole public surface; the device, decoders and the status helper are internal, and no SDL type appears in a public signature.
+
+**Lifetime.** `Create`, on the thread that will own the engine:
+
+1. `MIX_Init` (`Brutal.Sdl.Mixer/Generated/SdlMixer.PInvoke.gen.cs:21`). SDL_mixer counts `MIX_Init` and `MIX_Quit` calls, so the audio importer in the same development-build process (ADR-0017) is unaffected (`src/SDL_mixer.c:687-723`). A failure fails `Create` with `Native`.
+2. If `Driver` is set, `SDL_SetHint` for `Sdl.Constants.HintAudioDriver` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:11814`; `Brutal.Sdl/Generated/Sdl.Constants.gen.cs:133`). An `SDL_AUDIO_DRIVER` environment variable wins over the hint, as the platform's video hint does ([platform note section 3](platform.md#3-headless-mode)), so CI's `dummy` driver applies whatever the options say.
+3. `SDL_InitSubSystem(SdlInitFlags.Audio)` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:11938`; `Brutal.Sdl/Generated/Enums/SdlInitFlags.gen.cs:10`). SDL counts subsystem references, so this works before, after or without the platform's `SDL_Init(SdlInitFlags.Video)` (`src/BrutalEngine.Platform.Sdl3/SdlVideoSession.cs:245`). A failure doesn't fail `Create`: the backend keeps its decoders, and every `OpenDevice` returns `Unavailable` with SDL's message, so the engine runs silent but streams still decode (section 7). The driver in use is read with `SDL_GetCurrentAudioDriver` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3408`) and logged at `Information`.
+
+`Dispose` undoes exactly the steps that ran, in reverse: the open device first (the engine has already disposed it), `SDL_QuitSubSystem(SdlInitFlags.Audio)` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:11948`), `SDL_ResetHint` for a hint it set (`:11829`), then BRUTAL's `SdlMixer.Quit` (`Brutal.Sdl.Mixer/Manual/Libraries/SdlMixer.Init.cs:5`, which calls `MIX_Quit` and clears BRUTAL's SDL_mixer callback handles; the engine registers no SDL_mixer callbacks), and finally `SDL_Quit` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:11968`) only when `SDL_WasInit(0)` (`:11958`) reports no subsystem left. That is the platform's rule from the other side (`src/BrutalEngine.Platform.Sdl3/SdlVideoSession.cs:186-189`; its stop already leaves another module's subsystem running, `src/BrutalEngine.Platform.Sdl3/SdlVideoSession.cs:19-21`), so either can stop first and SDL stops once, with the last. The recommended order in a host is still: platform, then audio, and audio stopped before the platform (section 8).
+
+**The default device and its format.** `OpenDevice` with no name reads the default device's preferred format with `SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, ...)` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3456`). The binding has no named constant for the default device, so Audio.Sdl3 declares `0xFFFFFFFF`, SDL's value (`include/SDL3/SDL_audio.h:385`). It opens `SDL_OpenAudioDeviceStream` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3950`) on that id with an `SdlAudioSpec` (`Brutal.Sdl/Generated/Sdl.Structs.gen.cs:65-70`) of `SdlAudioFormat.F32` (`Brutal.Sdl/Generated/Enums/SdlAudioFormat.gen.cs:20`), 2 channels and the engine's rate, so the stream's input is exactly what the mixer writes and SDL converts to the hardware. A `BufferFrames` request sets `Sdl.Constants.HintAudioDeviceSampleFrames` (`Brutal.Sdl/Generated/Sdl.Constants.gen.cs:127`) just before the open and resets it after. `SDL_GetAudioStreamDevice` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3606`) gives the logical device id the device then polls. A null stream fails `OpenDevice` with `Unavailable` and SDL's message.
+
+**The get-callback.** The stream is opened with the callback directly, so no separate `SDL_SetAudioStreamGetCallback` call is needed:
+
+```csharp
+internal sealed unsafe class SdlAudioDevice : IAudioDevice
+{
+    private GCHandle _self;                     // GCHandle.Alloc(this); its IntPtr is SDL's userdata
+    private SdlAudioStream _stream;
+    private float* _scratch;                    // 8,192 frames of stereo f32, from the engine's allocator
+
+    // Sound: SDL passes back the userdata given to SDL_OpenAudioDeviceStream; the handle is freed only after
+    // SDL_DestroyAudioStream has returned, so no callback can see a freed handle.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnAudio(void* userdata, SdlAudioStream stream, int additional, int total);
+    public AudioFormat Format { get; }
+    // ... IAudioDevice
+}
+```
+
+- The function pointer `&OnAudio` matches the binding's `delegate* unmanaged[Cdecl]<void*, SdlAudioStream, int, int, void>` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3954`); `[UnmanagedCallersOnly]` and a `GCHandle` need no reflection and no static state, so the path is NativeAOT-clean and reload-safe.
+- `OnAudio` turns `additional` bytes into frames, rounds up to whole 256-frame blocks, renders them into the scratch buffer in chunks of at most 8,192 frames and hands each chunk to `SDL_PutAudioStreamData` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3752`). SDL calls it with the stream's lock held, so the put needs no locking of ours, and nothing else in the engine touches the stream while it runs. A `false` from the put is counted (it can't be logged on the audio thread) and the device reports it at the next `Poll`. Everything is inside a `try`/`catch` (section 4): an exception never crosses into SDL.
+- `Start` calls `SDL_ResumeAudioStreamDevice` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3864`): the stream opens paused. `Dispose` calls `SDL_DestroyAudioStream` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3940`), which also closes the logical device and returns after any running callback, then frees the handle and the scratch buffer.
+
+**Status checks.** Audio.Sdl3 has its own internal helper, shaped like the platform's `SdlCheck` (`src/BrutalEngine.Platform.Sdl3/SdlCheck.cs:15`): `Check(byte status, string call)`, `NotNull(nint pointer, string call)` and `Count(int frames, string call)` for SDL_mixer's negative counts, each turning a failure into `EngineError.Native` with `SDL_GetError`'s text (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:2134`). Every SDL and SDL_mixer status goes through it; teardown calls that return nothing are the exceptions listed above.
+
+**Decoding Ogg Vorbis** (`CreateDecoder`, on the stream worker; ADR-0017's track path, because the decoder API can't seek or loop):
+
+1. `MIX_CreateMixer` (`Brutal.Sdl.Mixer/Generated/SdlMixer.PInvoke.gen.cs:76`) with an f32 spec at the stream's rate and channels: a headless mixer, never a device.
+2. `MIX_CreateTrack` (`:283`), then `SDL_IOFromConstMem` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:2916`) over the engine's block, and `MIX_SetTrackIOStream` (`Brutal.Sdl.Mixer/Generated/SdlMixer.PInvoke.gen.cs:343`) with `closeio` true.
+3. A properties set (`SDL_CreateProperties`, `SDL_SetNumberProperty`, `SDL_DestroyProperties`, `Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:2167`, `:2266`, `:2447`) with `PropPlayLoopsNumber` and `PropPlayLoopStartFrameNumber` (`Brutal.Sdl.Mixer/Generated/SdlMixer.Constants.gen.cs:36-37`) and `PropPlayStartFrameNumber` (`Brutal.Sdl.Mixer/Generated/SdlMixer.Constants.gen.cs:41`) for `AudioStreamStart`, passed to `MIX_PlayTrack` (`Brutal.Sdl.Mixer/Generated/SdlMixer.PInvoke.gen.cs:558`) and destroyed after it.
+4. `Decode` calls `MIX_Generate` (`:993`) into the destination; a negative count is a failure, a short count the decoder's end. `Dispose` destroys the track and the mixer (`MIX_DestroyTrack` `:293`, `MIX_DestroyMixer` `:86`).
+
+**Stream ownership on failure** (the first check carried from ADR-0017's review). For `MIX_CreateAudioDecoder_IO` (`Brutal.Sdl.Mixer/Generated/SdlMixer.PInvoke.gen.cs:1018`; used only by the importer) the header documents it: with `closeio` true a failed call closes the stream before it returns (`include/SDL3_mixer/SDL_mixer.h:3256-3258` at `release-3.2.4`). For `MIX_SetTrackIOStream` the header says nothing, but SDL_mixer's source closes the stream on every failure path when `closeio` is true: a bad track, an audio it can't load, and a failure inside the track set-up (`src/SDL_mixer.c:1749-1777`, `src/SDL_mixer.c:1677-1679`). So the rule for both: **after passing a stream with `closeio` true, the caller never closes it, whatever the result.** AS4 pins it with a test that passes a counting stream (`SDL_OpenIO`, `Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:2936`) and expects exactly one close after a refused stream, and none from our code.
+
+**BRUTAL's log category.** Every generated wrapper traces on BRUTAL's `Sdl` or `SdlMixer` category (`Brutal.Sdl/Sdl.cs:151`, `Brutal.Sdl.Mixer/SdlMixer.cs:23`). BRUTAL's `LogSystem` is process-global and Platform.Sdl3 owns its bridge ([platform note section 10](platform.md#10-native-status-checks-and-the-brutal-log-bridge)), so Audio.Sdl3 installs none: with a platform running, those lines reach the engine logger at the bridge's levels; without one, `Trace` returns at its first check (`Brutal.Logging/LogCategory.cs:122`). With the bridge on and trace off it returns at the next (`Brutal.Logging/LogCategory.cs:128`), allocation-free, which matters because `SDL_PutAudioStreamData`'s wrapper traces on the audio thread; AS5's allocation check measures it. Audio.Sdl3's own messages go to `SdlAudioBackendOptions.Logger`.
+
+**NativeAOT.** No reflection, `[UnmanagedCallersOnly]` callbacks only, both projects `IsAotCompatible`; BRUTAL declares no `IsAotCompatible`, so AS5 adds an `audio-stream` scenario to `tests/BrutalEngine.Aot.Smoke`: an Ogg Vorbis stream with a loop, decoded through Audio.Sdl3 and mixed under the `dummy` driver, with allocation checks on the decode loop and the callback. The importer's one-shot decode entries per format are #283's.
+
+## 7. Device change and loss
+
+**The approach: SDL's migration plus polling, no Platform events.** A logical device opened on the default device follows the system default: when the default changes, SDL moves it to the new device, and when its device disappears it stays on an internal "zombie" device that keeps consuming audio at the device's pace until a new default arrives (`src/audio/SDL_audio.c:782-798`, `src/audio/SDL_audio.c:2442-2531` at SDL `release-3.4.x`). So with the default device the engine never reopens anything, and the callback keeps running through a removal. SDL also reports these changes as events (`AudioDeviceAdded`, `AudioDeviceRemoved`, `AudioDeviceFormatChanged`, `Brutal.Sdl/Generated/Enums/SdlEventType.gen.cs:106-108`), but the platform's pump ignores them (`src/BrutalEngine.Platform.Sdl3/SdlEventTranslator.cs:14-15`), and Audio.Sdl3 can't reference Platform (same layer, no edge). Polling needs neither, works without a platform, and costs one or two SDL calls every 500 ms on the owner thread, so this note asks no Platform change.
+
+`IAudioDevice.Poll`, from `Update` at most every 500 ms (by `TimeProvider`):
+
+| Case | Detected by | Engine does | Game sees |
+|------|-------------|-------------|-----------|
+| Default device changed (headphones plugged in) | `SDL_GetAudioDeviceFormat` on the logical id reports a new rate or channel count (`FormatChanged`) | nothing: the mixer keeps its rate and the SDL stream converts | `DeviceChanged`, `DeviceChanges` + 1 |
+| Default device changed, same format | not detected | nothing | nothing; sound moves with the default |
+| Every output device removed | `SDL_GetAudioPlaybackDevices` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3421`, freed with `SDL_free` `:41`) returns none (`Lost`) | keeps the stream; SDL's zombie device keeps the callback running, so voices keep their timing | `DeviceLost`; `DeviceRestored` when a device is back |
+| A device chosen by name was removed | its physical id is missing from the list (`Lost`) | disposes the device and opens the default device with the same renderer | `DeviceChanged`, then sound on the default |
+| Opening fails (no driver, no device, a failed reopen) | `OpenDevice`'s `Result` | runs `Silent`: renders on the owner thread at real-time pace, retries `OpenDevice` every 2 s | `DeviceLost` with the error once; `DeviceRestored` on success |
+
+- **Reopening never loses voices:** voices, buses and streams live in the engine, not the device, so a new device just starts calling the same `Render`. Before the new device starts, the old one is disposed (its last callback has returned), so `Render` never has two callers.
+- **Silent mode** keeps everything the game observes the same as with a device: `Update` renders the frames the clock says have passed since the last `Update` (at most 100 ms; a longer gap, such as a debugger break, is skipped and counted in `SilentFrames`) into a scratch block and discards them, so voices finish, events fire and streams advance on time. `Create` with a null backend runs silent from the start; the headless host and tests use it.
+- **Device choice by name** (`DeviceName`, `SelectDevice`): the first device whose name matches exactly (ordinal), from `SDL_GetAudioDeviceName` (`Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:3443`); SDL instance ids don't persist across runs, names do. No match opens the default device and logs a `Warning`; `SelectDevice` returns `NotFound` in that case and keeps the current device.
+
+## 8. Host integration
+
+Audio has no loop of its own: a host creates it, calls `Update` once per frame on the owner thread, and disposes it. The Runtime does that by default from M2. **What Audio needs from the Runtime** (for the runtime note's revision):
+
+1. **Step 80 (`HostStep` value reserved at `docs/design/runtime.md:154`):** after `GraphicsDevice` (70) and before the asset database (90), so loaders can create clips and every module finds audio ready. It creates the backend through a `HostBackends` audio factory (null: `SdlAudioBackend.Create` with the host's logger and the options' driver), then `AudioEngine.Create`. A backend failure, or an engine whose device didn't open, is **degradable**: a `Warning` "Audio device unavailable (continuing without audio)", a `HostFailure` for the step in `Degradations`, and the run continues with a silent engine (a null backend), so `EngineContext.Audio` is never null and game code needs no checks. `NoSurface` runs and the headless host default to a silent engine.
+2. **Per frame:** `Update` from the default Audio module's `EndFrame`. The runtime's frame hooks run on every loop path, the minimised wait (`docs/design/runtime.md:316`) and the end of every frame (`docs/design/runtime.md:335`), so commands issued by this frame's schedules reach the mixer the same frame and device polls never stop. The module's other hooks do nothing.
+3. **Order at shutdown:** the reverse of start: modules stop, the asset database is disposed (it disposes its clips), then the audio engine, then the backend, then the graphics device, window and platform. The engine must be disposed before the platform, because the platform's teardown is where SDL may stop (section 6).
+4. **Context and options:** `EngineContext.Audio` (`IAudioEngine`) and an `EngineOptions` audio record carrying `AudioEngineOptions`' values (the setup file, voice limits, device name, buffer frames) plus a silent switch, and the project's mixer setup file loaded at start-up (Editor needs).
+5. **Replace and remove** (ADR-0019): `HostBackends` takes an audio backend factory (level 4) or a whole `IAudioEngine` factory (FMOD after 1.0); removing the default Audio module leaves the game to call `Update` itself.
+
+**Without the Runtime** (a test, a tool, a level-4 host), the same calls:
+
+```csharp
+Result<IAudioBackend> backend = SdlAudioBackend.Create(new SdlAudioBackendOptions { Logger = logger });
+using AudioEngine audio = AudioEngine.Create(backend.GetValueOrDefault(null), new AudioEngineOptions { Logger = logger });
+// each frame, on this thread:
+audio.Update();
+// at the end: dispose audio (the using), then the backend if it was created
+```
