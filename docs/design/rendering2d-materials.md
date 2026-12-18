@@ -182,3 +182,163 @@ Their fields are the materials' parameters by name (`softness`, `dilate`, `outli
 - **Bitmap text** (`text_bitmap`) samples the page with the material's own **nearest** sampler at set 1, binding 5, whatever the renderer's `SpriteFilter` is, and outputs `colour × coverage`. A shadow instance (below) outputs `ShadowColor × coverage`.
 - **SDF text** (`text_sdf`) samples with a **linear** sampler. A texel `v` (0..1) is a signed distance of `d = (255v - 128) / 128 × spread` raster pixels, positive inside: FreeType's SDF output subtracts 128 to give the distance, "positive and negative results corresponding to the inside and the outside" (FreeType 2.14.3, `freetype.h`, `FT_Render_Mode`), with `spread` the font's (text note, section 4). With `e` the glyph's raster size in pixels per em and `t` the screen-space scale `0.5 × (length(ddx(p)) + length(ddy(p)))` of the texel position `p = uv × PageSize` (raster pixels per screen pixel): `D = d + Dilate × e`, `w = max(t, Softness × e)`, face coverage `cf = saturate(D / w + 0.5)`, outline coverage `co = saturate((D + O) / w + 0.5)` with `O = min(OutlineWidth × e, spread - 1)`, and the output `lerp(outlineColour, colour, cf) × co` (premultiplied). A shadow instance outputs `ShadowColour × saturate((D + O) / max(t, ShadowSoftness × e) + 0.5)`. So edges stay one screen pixel wide at any size, from the screen-space derivatives.
 - **The material word.** For text materials `MaterialData` carries: bits 0-5 the glyph's SDF spread (2-32; 0 in bitmap mode), bits 6-15 its raster size in pixels (1..1,023; 0 in bitmap mode), bit 16 set on a shadow instance, bits 17-31 zero. A custom material used for text receives the same word; on sprites it receives the sprite's `MaterialData` unchanged.
+
+## 3. Custom materials
+
+**What a game authors** is a Slang fragment shader and a material that names it (section 4). **Custom materials replace the fragment stage only in M2:** the vertex stage is always `material_vertex`, so the instance layout, the push constants, culling, sorting and pixel-perfect snapping stay the 2D renderer note's, and a custom material can't break them. Custom vertex stages (per-material vertex data, deformation) wait for a need and an additive option. The shader must import nothing from the engine, because the shader importer's only search path is the assets folder ([asset pipeline note, section 3](asset-pipeline.md#3-importers)); it declares the interface itself:
+
+```slang
+struct MaterialVaryings2D
+{
+    [[vk::location(0)]] float2 uv;
+    [[vk::location(1)]] float4 color;                    // linear, premultiplied
+    [[vk::location(2)]] float2 local;
+    [[vk::location(3)]] nointerpolation uint materialData;
+};
+
+struct MaterialParameters2D { float4 values[16]; };       // slot i is parameter i (section 1)
+
+[[vk::binding(0, 0)]] Texture2D spriteTexture;            // the sprite's texture, from the renderer
+[[vk::binding(0, 1)]] ConstantBuffer<MaterialParameters2D> parameters;
+[[vk::binding(1, 1)]] Texture2D noise;                    // material textures at bindings 1-4, by name
+[[vk::binding(5, 1)]] SamplerState materialSampler;
+
+float4 dissolve(MaterialVaryings2D input) : SV_Target     // the entry point the material names
+{
+    float n = noise.Sample(materialSampler, input.local).r;
+    float4 texel = spriteTexture.Sample(materialSampler, input.uv);
+    return n < parameters.values[0].x ? float4(0, 0, 0, 0) : texel * input.color;
+}
+```
+
+Its `.slang.meta` lists the entry point with stage `fragment` (the shader importer's `entryPoints` setting). A committed fixture shader of this shape is the GPU tests' custom material (section 11).
+
+**From reflection to layouts.** A material is created from a `Shader2D` (the `SHDR` payload's reflection tables) and checked against these rules; the first broken one fails with `InvalidData` naming the shader, the binding or entry point, and the rule:
+
+1. The named entry point exists and its stage is `Fragment`. Other entry points in the payload are ignored.
+2. Set 0 declares at most binding 0 as `SampledTexture` and binding 1 as `Sampler`, each with `Count` 1: the renderer's group. Nothing else may be in set 0.
+3. Set 1 declares at most: binding 0 `UniformBuffer` (the parameter block), bindings 1-4 `SampledTexture`, binding 5 `Sampler`, each with `Count` 1. No binding is in a set above 1.
+4. `PushConstantSize` is 0: a custom fragment reads per-draw values from its varyings and parameters, not from the renderer's push constants.
+5. A material with parameters has set 1, binding 0; one with a texture entry names a set-1 texture binding (by its reflected name, ordinal), each binding at most once.
+
+The material's **group-1 layout** is exactly the reflected set-1 bindings, each visible to `Fragment`; its **pipeline layout** is `[the renderer's group-0 layout, that layout]` with the renderer's 64-byte range for `Vertex | Fragment`, so the renderer's frame groups and push constants fit it as they fit the sprite pipeline. A reflected texture binding with no texture entry is bound to the renderer's `WhiteTexture`. The material owns, from creation: the group-1 layout, a 256-byte `Uniform | CopyDestination` buffer when binding 0 is declared, a sampler (`Filter`, clamp to edge) when binding 5 is declared, and a persistent group-1 bind group, rebuilt by `SetTexture`.
+
+**The block layout is a convention the loader can't check.** The `SHDR` payload's binding table carries a uniform buffer's set, binding and name, but not its size or members ([asset pipeline note, section 3](asset-pipeline.md#3-importers), the binding entry), so the parameter block is fixed at 16 `float4` slots and the parameters' names, types and ranges come from the material, not from the shader. The parameter names the inspector shows are therefore the material's; texture slot names are the shader's. A later `SHDR` version that reflects members would let the loader check the block (Not verified, follow-ups).
+
+**Reflection format.** Materials accept `SHDR` payload version 1, either matrix layout (the vertex stage owns every matrix); a newer version is the shader loader's `Unsupported` (section 4).
+
+**Pipelines per target format** are made on **first use**: the first `Record` that draws a material into a pass of a given format makes its pipeline layout (once) and a pipeline for that format (`material_vertex` and the material's fragment, instance layout as section 2, the material's blend, sRGB target), and sets the renderer's `LoadTimeWork`. Views target only `Rgba8UnormSrgb` and `Bgra8UnormSrgb` ([2D renderer note, section 10](rendering2d.md#10-gpu-resources-and-device-loss)), so a material has at most two pipelines. Blends map to `BlendState.PremultipliedAlpha`, no blend (`Opaque`), and `Additive` as `(One, One)` for colour and alpha, built with `BlendState`'s constructor: Graphics' `Additive` preset weights colour by the source alpha (`src/BrutalEngine.Graphics/BlendState.cs:34-36`), which would count alpha twice on premultiplied colour. The pipeline layout is made at first use too, not at creation, so that a material loaded during device recovery never holds the renderer's old group-0 layout (section 8).
+
+**Hot reload.** A re-imported shader or material is a new object swapped in by the database (section 4). Its dependants reload with it ([asset database note, section 4](assets.md#4-the-loader-contract-and-the-import-seam)); the new material has a new handle, and the extractor reads it through its `AssetRef<Material>` every frame, so sprites switch at the next extract. A packet a game keeps across frames holds the old handle, which is stale after the swap; the game refills it after the database's `Reloaded` event, the 2D renderer note's rule for device loss. Parameters set at run time on an asset material are lost with the swap; the editor writes them to the source first (Editor needs).
+
+## 4. Material assets
+
+### The source file (`.material.json`)
+
+```json
+{
+  "version": 1,
+  "shader": "shaders/dissolve.slang",
+  "entryPoint": "dissolve",
+  "blend": "premultiplied",
+  "filter": "linear",
+  "parameters": [ { "name": "amount", "type": "float", "value": [0.5], "min": 0, "max": 1 } ],
+  "textures": [ { "name": "noise", "path": "textures/noise.png" } ]
+}
+```
+
+- `version` 1; `shader` a path relative to the file's folder that ends in `.slang`, or a built-in name, `builtin:bitmap-text` or `builtin:sdf-text`; `entryPoint` for a `.slang` shader only (1..64 ASCII identifier characters); `blend` `premultiplied` (the default), `additive` or `opaque`; `filter` `nearest` or `linear` (the default), custom shaders only; `parameters` 0..16 objects with `name`, `type` (`float`, `float2`, `float4`, `color`, `int`), `value` (an array of as many numbers as the type uses; colours four numbers in 0..1), `min` and `max` (required for custom shaders; colours none); `textures` 0..4 objects with `name` and `path` (ending in `.png` or `.tga`), custom shaders only. A built-in shader takes only its parameter names (section 1) with their types, any subset, the rest at their defaults, and its ranges when `min` and `max` are omitted. Unknown properties, duplicate names and a `value` outside `min..max` are errors. JSON is read with the pipeline's rules (`Utf8JsonReader`, `MaxDepth`, no comments or trailing commas).
+- **`MaterialPayload.ParseSource`** reads that form; **`MaterialPayload.Write`** writes the cooked payload below. Both are pure and allocate their results:
+
+```csharp
+public static class MaterialPayload                          // any thread, concurrently
+{
+    public static Result<MaterialSourceDocument> ParseSource(ReadOnlySpan<byte> json);   // InvalidData naming the property
+    public static byte[] Write(MaterialPayloadContent content);                         // ArgumentException for a rule below
+}
+
+public sealed record MaterialSourceDocument
+{
+    public required string Shader { get; init; }             // the path or built-in name as written
+    public string EntryPoint { get; init; } = "";
+    public MaterialBlend Blend { get; init; }
+    public Filter Filter { get; init; } = Filter.Linear;
+    public IReadOnlyList<MaterialParameter2D> Parameters { get; init; } = [];
+    public IReadOnlyList<MaterialTextureEntry> Textures { get; init; } = [];   // Name and Path
+}
+
+public sealed record MaterialPayloadContent
+{
+    public required MaterialKind Kind { get; init; }
+    public AssetId Shader { get; init; }                     // Custom: the SHDR asset; built-in kinds: none
+    public string EntryPoint { get; init; } = "";
+    public MaterialBlend Blend { get; init; }
+    public Filter Filter { get; init; } = Filter.Linear;
+    public IReadOnlyList<MaterialParameter2D> Parameters { get; init; } = [];
+    public IReadOnlyList<MaterialTextureEntry> Textures { get; init; } = [];   // Name and Id
+}
+```
+
+**The `material` importer** (in `tools/BrutalEngine.Importers`, internal like the other built-in importers): extension `.material.json` (the longest suffix wins over `.json`), output `""`: `MATL`, settings none, sidecars created automatically. It follows the input-map importer's pattern ([asset pipeline note, section 3](asset-pipeline.md#3-importers)): `ReadSource`, `MaterialPayload.ParseSource` (its failure is `BEC2801` with the message), then each path through `ResolveAsset` (recorded; `NotFound`, or a path with another extension, is `BEC2802`), an unknown built-in name or a parameter a built-in doesn't have is `BEC2803`, and the output is `MaterialPayload.Write`'s bytes with the shader and textures as its dependencies. Importers referencing Rendering2D is a downward edge (L6 to L3), so `EngineLayers` needs no row. The asset pipeline note's importer table and diagnostics table list this importer and the range.
+
+### The cooked payload (`MATL`)
+
+Rendering2D declares the kind `MATL` for materials, as the asset database note asks modules with loaders to declare theirs ([assets note, section 1](assets.md#1-identity)). Payload version 1, little-endian:
+
+| Offset | Size | Field | Rule |
+|-------:|-----:|-------|------|
+| 0 | 2 | Version | `u16`, 1 (above: `Unsupported`; 0: `InvalidData`) |
+| 2 | 1 | Kind | 0 custom, 1 bitmap text, 2 SDF text |
+| 3 | 1 | Blend | 0 premultiplied alpha, 1 additive, 2 opaque |
+| 4 | 1 | Filter | 0 nearest, 1 linear; 1 for built-in kinds, which ignore it |
+| 5 | 1 | ParameterCount | 0..16 |
+| 6 | 1 | TextureCount | 0..4; 0 for built-in kinds |
+| 7 | 1 | Reserved | 0 |
+| 8 | 16 | Shader | custom: the `SHDR` asset's id (canonical bytes), non-zero; built-in kinds: all zero |
+| 24 | 2 | EntryPointLength | `u16`: custom 1..64, built-in kinds 0; the name starts the string table |
+| 26 | 2 | Reserved | 0 |
+| 28 | 4 | StringBytes | `u32` |
+| 32 | 32 x ParameterCount | Parameters | NameOffset `u32`, NameLength `u8` (1..64), Type `u8` (0-4), reserved `u16` 0, Value 4 x `f32`, Min `f32`, Max `f32` |
+| then | 24 x TextureCount | Textures | NameOffset `u32`, NameLength `u8` (1..64), 3 reserved bytes 0, the `TXTR` asset's id (16 canonical bytes, non-zero) |
+| then | StringBytes | Strings | UTF-8 names: the entry point, then parameter names, then texture names; the payload ends exactly here |
+
+The loader checks, in order, and fails with `InvalidData` naming the field: the length at least 32; version; kind, blend and filter values; both counts; reserved bytes; the shader id against the kind; the entry point's length against the kind; the exact total `32 + 32P + 24T + S`; each parameter's name (inside the strings, valid UTF-8, the name rule, unique), type, values (finite; the components the type doesn't use 0; `Int` whole; each used component inside `Min..Max`; `Min <= Max`; colours in 0..1 with `Min` 0 and `Max` 1), and a built-in kind's names and types; each texture's name (as for parameters) and id (non-zero, unique, listed in `context.Dependencies`); and the shader id listed in `context.Dependencies`.
+
+A worked example: the dissolve material above, with the shader `5d6a0c3e-1f2b-4c8d-9e7a-0b1c2d3e4f50` and the texture `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d`; 107 bytes:
+
+```text
+0000  01 00 00 00 01 01 01 00 5d 6a 0c 3e 1f 2b 4c 8d
+0010  9e 7a 0b 1c 2d 3e 4f 50 08 00 00 00 13 00 00 00
+0020  08 00 00 00 06 00 00 00 00 00 00 3f 00 00 00 00
+0030  00 00 00 00 00 00 00 00 00 00 00 00 00 00 80 3f
+0040  0e 00 00 00 05 00 00 00 a1 b2 c3 d4 e5 f6 4a 7b
+0050  8c 9d 0e 1f 2a 3b 4c 5d 64 69 73 73 6f 6c 76 65
+0060  61 6d 6f 75 6e 74 6e 6f 69 73 65
+```
+
+### Loaders
+
+```csharp
+public sealed class ShaderLoader : IAssetLoader<Shader2D>        // the database's owner thread
+{
+    public ShaderLoader(MaterialSet2D materials);                // doesn't own the set
+    public AssetKind Kind { get; }                               // SHDR, computed on each read
+    public AssetLoaderTraits Traits { get; }                     // OwnerThread, Bytes, RecreateOnDeviceLoss
+    public Result<Shader2D> Load(in AssetLoadContext context);
+    public void Release(Shader2D asset, AssetReleaseReason reason);   // destroys its modules, except with DeviceLost
+}
+
+public sealed class MaterialLoader : IAssetLoader<Material>      // the database's owner thread
+{
+    public MaterialLoader(MaterialSet2D materials);
+    public AssetKind Kind { get; }                               // MATL
+    public AssetLoaderTraits Traits { get; }                     // OwnerThread, Bytes, RecreateOnDeviceLoss
+    public Result<Material> Load(in AssetLoadContext context);
+    public void Release(Material asset, AssetReleaseReason reason);   // frees its handle; GPU objects except with DeviceLost
+}
+```
+
+- **`ShaderLoader`** owns the shader loader the asset pipeline note leaves to the 2D renderer's material system ([its section 3](asset-pipeline.md#3-importers)): `Load` reads the `SHDR` payload with every rule of that note's table (first failure `InvalidData` naming the field, a newer version `Unsupported`) and creates one shader module per entry point with `ShaderCodeFormat.SpirV`, as `CreateShader` does. A shader has no dependencies.
+- **`MaterialLoader`** reads the `MATL` payload, takes the shader with `context.GetDependency<Shader2D>(id)` and each texture's view with `context.GetDependency<TextureAsset>(id).View`, and calls `CreateMaterial`. **A missing dependency** never reaches `Load`: a dependency that fails fails the material with the dependency's error kind ([asset database note, section 11](assets.md#11-failure-modes)), and the cooker reports an unresolvable path as `BEC2802`; a sprite whose material is `Failed` draws with the built-in sprite material and is counted as unresolved (the 2D renderer note, section 7).
+- Both are `OwnerThread` loaders, because they call the device ([assets note, section 4](assets.md#4-the-loader-contract-and-the-import-seam)): **the database's owner thread must be the renderer's**, as the text note requires for fonts. Registration: `assets.RegisterLoader(new ShaderLoader(materials))` and `new MaterialLoader(materials)`.
+- **Scenes reference materials** as `AssetRef<Material>` in `SpriteRenderer2D.Material` ([2D renderer note, section 7](rendering2d.md#7-world-extract-culling-and-interpolation)), saved as the GUID; the extractor resolves them with `AssetDatabase.TryGet` through its per-run cache, and `MaterialData` comes from the component. Code-created materials reach sprites through packets (`Sprite2D.Material`).
