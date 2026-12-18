@@ -39,7 +39,7 @@ public static class GameHost
 
 A game's `Main` is one line: `return GameHost.Run<MyGame>(new EngineOptions { Organization = "Acme", Application = "Rocket", CommandLine = args });`.
 
-- **Why `GameHost` and not `BrutalEngine.Run`** (docs/03, `docs/03-architecture.md:42`): a type named `BrutalEngine` in `BrutalEngine.Runtime` hides the root namespace for every file in that namespace, so `BrutalEngine.Core.Logger` there fails with CS0426 ("The type name 'Core' does not exist in the type 'BrutalEngine'"; observed with a scratch compile on .NET SDK 10.0.404). It is the same kind of clash that named `EcsWorld` in the world note.
+- **Why `GameHost` and not `BrutalEngine.Run`** (docs/03, [Architecture 3.2](../03-architecture.md#32-application-host-and-main-loop)): a type named `BrutalEngine` in `BrutalEngine.Runtime` hides the root namespace for every file in that namespace, so `BrutalEngine.Core.Logger` there fails with CS0426 ("The type name 'Core' does not exist in the type 'BrutalEngine'"; observed with a scratch compile on .NET SDK 10.0.404). It is the same kind of clash that named `EcsWorld` in the world note.
 - `Run` and `Execute` throw only for misuse found before anything starts: null or invalid options (`ArgumentException`), or a second host with the default SDL platform already running in the process (`InvalidOperationException`; SDL allows one platform per process, [platform note section 1](platform.md#the-platform-root)). `GameHost` counts those runs in a `static int`, which the static-state rule allows. Everything after that, including exceptions from game code, ends in a `HostRunResult`.
 - `Execute` is the same code path with the detail tests need. The headless host (section 8) returns it too.
 
@@ -143,7 +143,7 @@ public readonly record struct HostFailure(HostStep Step, EngineError Error);
 
 ## 2. Lifecycle
 
-The order follows docs/03 (`docs/03-architecture.md:47-50`). Each step that can fail expectedly reports an `EngineError` ([errors](errors.md)) wrapped in a `HostFailure` naming the step:
+The order follows docs/03 ([Architecture 3.2](../03-architecture.md#lifecycle)). Each step that can fail expectedly reports an `EngineError` ([errors](errors.md)) wrapped in a `HostFailure` naming the step:
 
 ```csharp
 public enum HostStep
@@ -176,7 +176,7 @@ public enum HostStep
 | `Teardown` | Splash resources, the world (`EcsWorld.Dispose`), the swapchain, the device, the window, the platform, in that order | none | |
 | `LeakCheck` | `GraphicsDevice.ThrowIfLeaks()` after the swapchain is destroyed and before the device's `Dispose`; `TrackingAllocator.ThrowIfLeaks()` once everything given the wrapper is disposed: after the device, or right after the world without a surface (the "Leak check" bullet below) | leaks: logged at `Error`, exit 4 | when `LeakCheck` |
 
-- **Fatal vs degradable** follows docs/03: "Audio is degradable. Graphics is fatal." (`docs/03-architecture.md:53`). A fatal failure is logged at `Critical`, shown in a message box with its user-facing message (the rule below), and ends the run with exit 3 before `Running`, or 4 from it. The code follows the phase, not the step: a `Running` failure during the splash (a failed `Recover()` or swapchain recreation) exits 3, because the game hasn't started. A degradable failure is logged at `Warning`, recorded in `EngineContext.Degradations`, and the run continues without that service.
+- **Fatal vs degradable** follows docs/03: "Audio is degradable. Graphics is fatal." ([Architecture 3.2](../03-architecture.md#lifecycle)). A fatal failure is logged at `Critical`, shown in a message box with its user-facing message (the rule below), and ends the run with exit 3 before `Running`, or 4 from it. The code follows the phase, not the step: a `Running` failure during the splash (a failed `Recover()` or swapchain recreation) exits 3, because the game hasn't started. A degradable failure is logged at `Warning`, recorded in `EngineContext.Degradations`, and the run continues without that service.
 - **Which message box.** No box when the platform is headless, when the `CI` environment variable is set, or (for crashes) when `CrashReportOptions.ShowMessageBox` is false. Otherwise a live platform, default or custom, always gets `IPlatform.ShowMessageBox` with `MessageBoxKind.Error`. When there is no live platform (it never started, or it is already disposed), the host calls `HostBackends.ShowFatalError` if set; if it is null and the default SDL platform was requested, `SdlPlatform.TryShowFatalError` (`docs/design/platform.md:469`); with a custom platform and no `ShowFatalError`, nothing. The headless host sets `ShowFatalError` to its recorder, so tests never open a real dialog. `ShowFatalError` returns false when it showed no box, as `TryShowFatalError` does, and shouldn't throw; the host treats a throw like false. A box that fails is logged and ignored.
 - **Partial teardown.** A failure at any step undoes exactly the steps that completed, in reverse: modules that started are stopped, the world is disposed, the device is disposed before the window and the window before the platform (the surface rule of `docs/design/platform.md`, [section 4](platform.md#4-vulkan-surface-source)), and the logger last. A step that never ran is never undone. After a `TimedOut` device loss the GPU steps are abandoned instead of undone (section 4).
 - **Reserved steps.** The audio device and the asset database are absent in M1. Their steps are numbered 80 and 90, between `GraphicsDevice` and `Modules`, so they will start in the docs/03 order without renumbering `HostStep` (its values are spaced for that) and their services will be ready before any module starts. Audio will be degradable ("continuing without audio"), the asset database fatal.
@@ -297,10 +297,10 @@ public readonly record struct FrameTiming(int Steps, float Alpha, TimeSpan Delta
 ```
 
 - **State:** a `baseline` timestamp (`startTimestamp` at construction) and an `accumulator`, both `long`. The accumulator counts timestamp ticks multiplied by the rate, so one fixed step is exactly `timestampFrequency` units and 60 steps per second need no rounded 1/60 s. `maxTicks = MaxFrameDelta` in timestamp ticks, rounded down.
-- **`Advance(t)`**, exactly: `elapsed = t - baseline`; `baseline = t`; `Clamped = elapsed > maxTicks`; `used = min(elapsed, maxTicks)`; `accumulator += used * FixedUpdateRate`; `Steps = accumulator / timestampFrequency` (integer division); `accumulator -= Steps * timestampFrequency` (the remainder is kept for the next frame); `Alpha = accumulator / timestampFrequency` as a `float` in `[0, 1)`, the interpolation factor between the last two fixed states (docs/03, `docs/03-architecture.md:58-70`); `Delta = used` as a `TimeSpan`. `FrameCount` grows by 1, `StepCount` by `Steps`, and `SpiralCount` by 1 when `Clamped`. There is no special first call: an `Advance` at the baseline's own timestamp returns 0 steps because no time has passed.
+- **`Advance(t)`**, exactly: `elapsed = t - baseline`; `baseline = t`; `Clamped = elapsed > maxTicks`; `used = min(elapsed, maxTicks)`; `accumulator += used * FixedUpdateRate`; `Steps = accumulator / timestampFrequency` (integer division); `accumulator -= Steps * timestampFrequency` (the remainder is kept for the next frame); `Alpha = accumulator / timestampFrequency` as a `float` in `[0, 1)`, the interpolation factor between the last two fixed states (docs/03, [Architecture 3.2](../03-architecture.md#frame-loop-fixed-step-simulation-variable-rate-rendering)); `Delta = used` as a `TimeSpan`. `FrameCount` grows by 1, `StepCount` by `Steps`, and `SpiralCount` by 1 when `Clamped`. There is no special first call: an `Advance` at the baseline's own timestamp returns 0 steps because no time has passed.
 - **`Rebase(t)`** sets `baseline = t` and `accumulator = 0`, and changes no counter. The time before `t` is never simulated, and the next `Advance` measures from `t`.
 - **The property R2 tests:** over the `Advance` calls since construction or the last `Rebase`, with `used_i` as above, `StepCount` grew by exactly `floor(sum(used_i) * FixedUpdateRate / timestampFrequency)` and the accumulator holds the remainder, `sum(used_i) * FixedUpdateRate mod timestampFrequency`. So steps never drift, however the time is split into frames.
-- **Spiral-of-death protection:** clamping each frame's delta to `MaxFrameDelta` before it is accumulated caps one frame at exactly `floor((maxTicks * rate + frequency - 1) / frequency)` steps, because the accumulator holds less than one step before the frame adds at most `maxTicks * rate`: 15 at the defaults. `SpiralCount`, the number of clamped frames, is what the overlay shows (`docs/03-architecture.md:74`).
+- **Spiral-of-death protection:** clamping each frame's delta to `MaxFrameDelta` before it is accumulated caps one frame at exactly `floor((maxTicks * rate + frequency - 1) / frequency)` steps, because the accumulator holds less than one step before the frame adds at most `maxTicks * rate`: 15 at the defaults. `SpiralCount`, the number of clamped frames, is what the overlay shows ([Architecture 3.2](../03-architecture.md#frame-loop-fixed-step-simulation-variable-rate-rendering)).
 - **Misuse:** a `t` before the baseline throws `ArgumentOutOfRangeException` (from `Advance` and `Rebase`); options outside the ranges above (including `MaxFrameDelta` shorter than one step, `maxTicks * rate < timestampFrequency`) and a non-positive frequency throw from the constructor, which also rejects values for which `maxTicks * rate + timestampFrequency` would overflow a `long`.
 - **Injected clock:** the host reads `IPlatform.Clock.GetTimestamp()` (the BCL `TimeProvider`, [platform note section 7](platform.md#7-clock)), so tests drive the whole loop with scripted timestamps.
 - Not thread-safe (the loop owns it); `Advance` and `Rebase` allocate nothing.
@@ -338,7 +338,7 @@ while not exit requested and FrameLimit not reached:
 
 - **Phases.** The loop starts in `Splash`: events are pumped and frames presented, but no schedule runs and no module renders, because the game isn't initialised. The host rebases the frame clock just before the first loop frame, so set-up time isn't in the first `Delta`. When the splash completes (section 5), the host calls `IGame.Initialize` between two frames, builds the three schedules (so no `Build` allocates inside a measured frame), rebases the clock (initialisation time is not simulated), and switches to `Running`. A run without a splash (`NoSurface`, or the splash disabled) goes straight to `Running`.
 - **Schedules.** `FixedUpdate` runs `Steps` times with the fixed delta, then `Update` and `PostUpdate` once with the frame's delta (`EcsWorld.RunSchedule(ScheduleLabel, TimeSpan)`, [world note section 7](world.md#7-schedules)). docs/03's pseudo-code has no `PostUpdate`; it runs here because the world note pins its transform system there.
-- **Extract, prepare, record** are separate module phases from day one (`docs/03-architecture.md:58-70`); `Extract` is the only one that reads the world, so rendering can move to its own thread later without API changes.
+- **Extract, prepare, record** are separate module phases from day one ([Architecture 3.2](../03-architecture.md#frame-loop-fixed-step-simulation-variable-rate-rendering)); `Extract` is the only one that reads the world, so rendering can move to its own thread later without API changes.
 
 ```csharp
 public readonly struct FrameContext
@@ -363,7 +363,7 @@ public readonly record struct RenderTarget(AcquireStatus Status, SwapchainImage 
 
 ## 5. The splash
 
-The BRUTAL logo is shown before gameplay, unaltered except for scaling, for long enough to be legible (BRUTAL `LICENSE.txt:23-28`; docs/03, `docs/03-architecture.md:256`). The M0 sample proved the rules; Runtime promotes its types instead of reinventing them.
+The BRUTAL logo is shown before gameplay, unaltered except for scaling, for long enough to be legible (BRUTAL `LICENSE.txt:23-28`; docs/03, [Architecture 3.23](../03-architecture.md#323-brutal-licence-compliance-features)). The M0 sample proved the rules; Runtime promotes its types instead of reinventing them.
 
 ```csharp
 public sealed record SplashOptions
@@ -439,15 +439,15 @@ The BRUTAL logo is 712x168, 8-bit RGBA, non-interlaced and `IDAT`-only, so it is
 | BRUTAL LICENSE 2.2: the logo, before gameplay, unaltered but for scaling, legible, no less prominent than other logos (BRUTAL `LICENSE.txt:23-28`) | [The splash](#5-the-splash): drawn before `IGame.Initialize`, embedded byte for byte, scaled only, at least 2.0 s on screen between its own presents (gaps and set-up never counted), game logos capped. Turning it off is logged |
 | BRUTAL LICENSE 2.3: `NOTICE.txt` alongside the product (`LICENSE.txt:30-31`) | Every engine package already carries `NOTICE.txt` (`src/Directory.Build.props:51-52`). Copying it next to a game's executable is the publish step's job, M2 (`docs/06-ci-cd-and-release.md:129`); in M1 the samples do it with their own target (`samples/HelloWindow/HelloWindow.csproj:36-122`) |
 | BRUTAL LICENSE 1.0: the copyright and permission notice in all copies (`LICENSE.txt:12-13`) | BRUTAL's packages carry `LICENSE.txt`; copied into game output by the M2 publish step, by the samples' target in M1 |
-| BRUTAL LICENSE 2.1: the copyright notice in the credits (`LICENSE.txt:20-21`) | The credits API (`docs/03-architecture.md:257`), not in M1: it lands in Runtime with M5's UI, which can show a credits screen. `CREDITS.txt` generation moves from HelloWindow into the M2 publish step |
-| BRUTAL LICENSE 4.0: third-party licences in `LICENSES/` (`LICENSE.txt:41-43`) | The M2 publish step (`docs/03-architecture.md:258`); the samples' target in M1 |
+| BRUTAL LICENSE 2.1: the copyright notice in the credits (`LICENSE.txt:20-21`) | The credits API ([Architecture 3.23](../03-architecture.md#323-brutal-licence-compliance-features)), not in M1: it lands in Runtime with M5's UI, which can show a credits screen. `CREDITS.txt` generation moves from HelloWindow into the M2 publish step |
+| BRUTAL LICENSE 4.0: third-party licences in `LICENSES/` (`LICENSE.txt:41-43`) | The M2 publish step ([Architecture 3.23](../03-architecture.md#323-brutal-licence-compliance-features)); the samples' target in M1 |
 | docs/03 3.23: splash module, credits API, publish copies and a test | Splash: [this section](#5-the-splash) and [testing](#11-testing). Credits: M5. Publish copies and their test: M2 |
 
 No engine package is published to NuGet in M1, so every M1 product is a sample built in this repository, and the samples' targets meet 1.0, 2.1, 2.3 and 4.0 until the M2 publish step replaces them.
 
 ## 6. Crash reports
 
-docs/03 (`docs/03-architecture.md:108`): an unhandled exception is caught at the host boundary, a crash report is written to the user data directory, an OS message box is shown, and the process exits non-zero.
+docs/03 ([Architecture 3.5](../03-architecture.md#35-error-handling)): an unhandled exception is caught at the host boundary, a crash report is written to the user data directory, an OS message box is shown, and the process exits non-zero.
 
 ```csharp
 public sealed record CrashReportOptions
@@ -555,7 +555,7 @@ public sealed class ManualTimeProvider : TimeProvider
 
 ## 9. The debug overlay
 
-The overlay (ImGui, `BrutalEngine.DebugOverlay`, an L4 host: `tests/BrutalEngine.Architecture.Tests/EngineLayers.cs:40`) is "compiled out of release builds by default" (`docs/03-architecture.md:234`).
+The overlay (ImGui, `BrutalEngine.DebugOverlay`, an L4 host: `tests/BrutalEngine.Architecture.Tests/EngineLayers.cs:40`) is "compiled out of release builds by default" ([Architecture 3.20](../03-architecture.md#320-diagnostics)).
 
 ```csharp
 public static class RuntimeFeatures
@@ -574,7 +574,7 @@ public static class RuntimeFeatures
 ## 10. Threading
 
 - **The main thread is the one that calls `Run` or `Execute`.** The host captures Core's `ThreadAffinity` there ([platform note section 9](platform.md#9-threading)); on macOS the platform also requires it to be the process's main thread and fails start-up otherwise. Every `IGame` and `IEngineModule` callback, every frame hook and every schedule runs on it.
-- Every `EngineContext` and `ModuleRegistry` member checks the thread and throws `WrongThreadException` naming the API (docs/03, `docs/03-architecture.md:87`), in every build, as Platform, Graphics and World do. The exception is `RequestExit`, which any thread may call (a volatile flag the loop reads once per frame).
+- Every `EngineContext` and `ModuleRegistry` member checks the thread and throws `WrongThreadException` naming the API (docs/03, [Architecture 3.2](../03-architecture.md#threading-model)), in every build, as Platform, Graphics and World do. The exception is `RequestExit`, which any thread may call (a volatile flag the loop reads once per frame).
 - `FixedStepClock` is not thread-safe (owned by the loop). `EngineOptions` and its records, `SplashLogo` and `HostRunResult` are immutable and thread-safe. The crash handler for other threads (section 6) reads only cached start-up data, the thread-safe `MemoryLogSink`, the frame-timing ring (a torn read there costs one wrong number in a report), and the run's step, phase and frame count, which the main thread writes without synchronisation: single-word reads, each read once, so at worst the report's `Step`, `Phase` or `Frame` line is stale, never torn.
 - **No static mutable state** beyond `GameHost`'s `static int` run count (section 1): the host's state lives in a per-run instance, and `RuntimeFeatures` reads its switch through `AppContext`, as the static-state rule requires ([architecture tests](architecture-tests.md#rules)).
 
