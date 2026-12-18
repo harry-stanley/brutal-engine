@@ -342,3 +342,181 @@ public sealed class MaterialLoader : IAssetLoader<Material>      // the database
 - **`MaterialLoader`** reads the `MATL` payload, takes the shader with `context.GetDependency<Shader2D>(id)` and each texture's view with `context.GetDependency<TextureAsset>(id).View`, and calls `CreateMaterial`. **A missing dependency** never reaches `Load`: a dependency that fails fails the material with the dependency's error kind ([asset database note, section 11](assets.md#11-failure-modes)), and the cooker reports an unresolvable path as `BEC2802`; a sprite whose material is `Failed` draws with the built-in sprite material and is counted as unresolved (the 2D renderer note, section 7).
 - Both are `OwnerThread` loaders, because they call the device ([assets note, section 4](assets.md#4-the-loader-contract-and-the-import-seam)): **the database's owner thread must be the renderer's**, as the text note requires for fonts. Registration: `assets.RegisterLoader(new ShaderLoader(materials))` and `new MaterialLoader(materials)`.
 - **Scenes reference materials** as `AssetRef<Material>` in `SpriteRenderer2D.Material` ([2D renderer note, section 7](rendering2d.md#7-world-extract-culling-and-interpolation)), saved as the GUID; the extractor resolves them with `AssetDatabase.TryGet` through its per-run cache, and `MaterialData` comes from the component. Code-created materials reach sprites through packets (`Sprite2D.Material`).
+
+## 5. Debug shapes
+
+```csharp
+namespace BrutalEngine.Rendering2D.Shapes;
+
+public sealed record ShapeRenderer2DOptions
+{
+    public required Renderer2D Renderer { get; init; }       // its device and owner thread; not owned
+    public INativeAllocator? Allocator { get; init; }        // null: the renderer's; not owned
+    public int InitialCapacity { get; init; } = 256;         // shapes, 1..MaxShapes
+    public int MaxShapes { get; init; } = 65_536;            // 1..1,048,576
+}
+
+public sealed class ShapeRenderer2D : IRenderHook2D, IDisposable    // owner thread
+{
+    public static Result<ShapeRenderer2D> Create(ShapeRenderer2DOptions options);
+    public int Count { get; }
+    public ShapeRenderer2DStatistics Statistics { get; }
+    public void Clear();
+    public void Line(Vector2 from, Vector2 to, in ShapeStyle2D style);
+    public void Rect(in Rect2D rect, in ShapeStyle2D style);
+    public void RoundedRect(in ShapeRect2D rect, in ShapeStyle2D style);
+    public void Circle(Vector2 center, float radius, in ShapeStyle2D style);
+    public void Polygon(ReadOnlySpan<Vector2> points, in ShapeStyle2D style);    // 3..64 points; Filled: convex
+    public void Polyline(ReadOnlySpan<Vector2> points, in ShapeStyle2D style);   // 2..64 points; outlined segments
+    public void Grid(in ShapeGrid2D grid, in ShapeStyle2D style);                // lines across each view's bounds
+    public int Pick(in ShapePick2D query, Span<ShapeHit2D> hits);                  // topmost first; returns the matches
+    public void Record(in RenderHookContext2D context);
+    public void Dispose();
+}
+
+public readonly record struct ShapeStyle2D
+{
+    public uint Color { get; init; }                          // 0xRRGGBBAA, sRGB, straight alpha
+    public ShapeFill Fill { get; init; }
+    public float Thickness { get; init; }                     // lines and outlines; 0 is read as 1
+    public ShapeUnits Units { get; init; }                    // what Thickness and Feather measure
+    public ShapeSpace Space { get; init; }                    // what positions and sizes measure
+    public LineCap Cap { get; init; }
+    public float Feather { get; init; }                       // extra edge softness, >= 0, in Units: soft shadows
+    public ulong PickId { get; init; }                        // 0: not pickable
+}
+
+public readonly record struct ShapeRect2D(Rect2D Rect, float Rotation, float CornerRadius);   // radians, clockwise; >= 0
+public readonly record struct ShapeGrid2D(Vector2 Origin, Vector2 Spacing, int MaxLines);    // world units; MaxLines per axis 1..1,024
+public readonly record struct ShapeHit2D(ulong PickId, int Index);                           // Index: the shape's add order
+public readonly record struct ShapePick2D(CameraView2D View, Vector2 Pixel, float Tolerance);   // the pass's view and pixel; pixels >= 0
+
+public readonly record struct ShapeRenderer2DStatistics
+{
+    public int Shapes { get; init; }
+    public int Instances { get; init; }                       // written by the last Record, over its views
+    public int PolygonVertices { get; init; }
+}
+
+public enum ShapeFill { Outline = 0, Filled }
+public enum ShapeUnits { Pixels = 0, World }
+public enum ShapeSpace { World = 0, Pixels }
+public enum LineCap { Butt = 0, Round }
+```
+
+- **Immediate mode over a hook.** A game or tool calls `Clear` and then adds shapes each frame (or keeps them for many frames); the renderer draws them where it is registered as a render hook ([2D renderer note, section 9](rendering2d.md#the-render-pass-extension-point)): `AfterLayer` of a layer draws them over that layer's sprites and under the next layer's, `AfterLayers` over every layer, `Overlay` in the final target at full resolution, after the pixel-perfect upscale. **Which views:** every view whose `Hooks` hold it, so the editor's gizmo shapes appear only in its Scene view. Shapes added are stored in unmanaged memory from the allocator (positions in their own space), growing by doubling up to `MaxShapes`, past which an add throws `InvalidOperationException` naming the option; polygon points go into a second store of up to 65,536 points, with the same rule. Invalid input (non-finite values, a negative radius, thickness or feather, a point count out of range, a filled polygon that isn't convex) throws `ArgumentException` naming the argument.
+- **Spaces and units.** `ShapeSpace.World` positions are world units, drawn through the pass's view; `ShapeSpace.Pixels` positions are the pass's pixels with a top-left origin (the final target's at `Overlay`; the virtual target's at the other points in pixel-perfect views, as the hook context's `View` describes). `ShapeUnits.Pixels` thicknesses stay the same number of pixels at every zoom (gizmos, selection outlines, grid lines); `ShapeUnits.World` thicknesses scale with the view. At `Record` each shape is transformed into the pass's pixels by `View.WorldToPixels` (a world thickness times that matrix's scale, which the 2D renderer note's camera modes keep uniform), so the GPU works in pixels only, and the vertex stage maps pixels to clip space with the push constant `PixelsToWorld × WorldToClip`. Crisp one-pixel lines lie on pixel centres (`x + 0.5`); `Grid` places its lines that way.
+- **Anti-aliasing: analytic coverage in the fragment shader.** Each shape is one instance drawn as a quad enclosing it plus 1 pixel (and its feather); the fragment computes the signed distance `s` in pixels from the pixel centre to the shape's edge, and coverage `saturate(0.5 - s / max(1, f))` with `f` the feather in pixels, so every edge has one pixel of anti-aliasing at any zoom, without multisampling or a geometry fringe. Distances: a line is a box (`Butt`) or a capsule (`Round`) around its segment, half the thickness wide; a rectangle is a rounded box (corner radius 0 for `Rect`); a circle is its radius; a filled convex polygon is the largest signed distance to its edge lines (exact inside and along edges; at outside corners slightly sharper than true); an outline is `|s| - thickness / 2`. Polylines and polygon outlines are separate segments, so translucent outlines overlap at their joints (round caps make joints look continuous); joins are a later addition.
+- **The instance**, 48 bytes at instance rate, written into a transient allocation at `Record`, the colour as the 2D renderer note writes it:
+
+| Offset | Format | Location | Content |
+|-------:|--------|---------:|---------|
+| 0 | `Float32x4` | 0 | line: both end points; rectangle: centre and half size; circle: centre, radius, 0; polygon: its bounding box, min then max |
+| 16 | `Float32x4` | 1 | rectangle: cosine and sine of the rotation, corner radius, 0; otherwise 0 |
+| 32 | `Float32x2` | 2 | half the thickness in pixels (0 for filled shapes), feather in pixels |
+| 40 | `Uint32` | 3 | bits 0-3 the kind (0 line, 1 rectangle, 2 circle, 3 polygon), bit 4 round caps, bits 8-15 the polygon's point count, bits 16-31 its first point |
+| 44 | `Unorm8x4` | 4 | `Color`, read in memory order as (A, B, G, R) |
+
+  Polygon points are `float2` pixels in a second transient allocation (`TransientUsage.Storage`), bound as a `ReadOnlyStorageBuffer` at group 0, binding 0, in a frame bind group. The pipeline layout is that group and 32 bytes of push constants for `Vertex` (the 24-byte matrix and 8 reserved bytes).
+- **`Record`** (called by the renderer inside the pass) skips everything when `Count` is 0; otherwise it transforms and writes the instances of the shapes whose pixel bounds touch the pass's area (`Grid` adds its lines here, below), allocates the two transient blocks, opens a debug group through the context (counted, as the hook contract requires), sets its pipeline for `TargetFormat`, its frame group, vertex buffer and push constants, issues one `Draw(new DrawArguments(6, n, 0, 0))`, and closes the group. Instances keep add order, so later shapes draw over earlier ones. A failed transient allocation (`OutOfMemory`, or `Unavailable` on a lost device) draws nothing this frame and is counted; the renderer sets its own state again after the hook.
+- **Cost in Release builds.** The same code runs in every build: nothing is compiled out, because shapes serve tools and games, not only debugging. Unused, the renderer costs nothing per frame; used, each shape costs one 48-byte instance per view it is drawn in, the CPU transform, and its covered pixels, in one draw call per hook point. A game that wants debug drawing gone from Release wraps its own calls in `#if DEBUG`.
+
+### Gizmos, selection and grids
+
+What the editor draws in its Scene view's `Overlay` hook ([ADR-0020](../adr/0020-editor-before-1-0.md)); the editor's gizmo behaviour (dragging, snapping, undo) is its own (M4):
+
+- **Gizmo shapes** are built from the primitives in `Pixels` units: a move handle is a `Line` with `Round` caps and a filled triangle `Polygon` for its arrowhead, a rotate handle a `Circle` outline, a scale handle a filled `Rect`, each with its own `PickId`.
+- **Selection outlines** are `Polygon` outlines through the four corners of the selected sprite's transformed quad, `Pixels` units, so they stay one or two pixels thick at any zoom.
+- **Grid lines** are `Grid`: lines every `Spacing` world units through `Origin`, across the view's `VisibleBounds`; when an axis would have more than `MaxLines` lines, the spacing doubles until it doesn't, so the grid stays readable when zoomed out and its cost stays bounded.
+- **Picking a gizmo handle.** `Pick` takes the same `CameraView2D` the Scene view's `Overlay` hook draws with (`Camera2D.ComputeView` for that view) and a pixel in that target (`ShapePick2D`), measures each pickable shape's pixel distance with the shader's distance functions, and writes the hits within `Tolerance` pixels (a filled shape counts from its edge outward, an outline from either side of its stroke) topmost first, that is in reverse add order, returning how many matched. It runs on the CPU, needs no readback and allocates nothing. The editor tries gizmos first, then the 2D renderer's sprite `Pick`.
+
+## 6. Text drawing
+
+```csharp
+namespace BrutalEngine.Rendering2D.Text;
+
+public sealed record TextRenderer2DOptions
+{
+    public required Renderer2D Renderer { get; init; }       // not owned
+    public required MaterialSet2D Materials { get; init; }   // not owned; the renderer's set
+    public required TextSystem Text { get; init; }           // not owned; outlives this renderer
+    public SpriteIconSource2D? Icons { get; init; }          // resolves inline icons; null: icons draw nothing
+    public int MaxGlyphsPerCall { get; init; } = 4096;       // the resolve scratch, 1..65,536: longer text resolves in chunks
+}
+
+public sealed class TextRenderer2D : IDisposable              // owner thread: the renderer's and the TextSystem's
+{
+    public static Result<TextRenderer2D> Create(TextRenderer2DOptions options);
+    public TextSystem Text { get; }
+    public TextRenderer2DStatistics Statistics { get; }
+    public void AddText(FramePacket2D packet, TextLayout layout, in TextDraw2D draw);
+    public void AddSelection(FramePacket2D packet, ReadOnlySpan<TextRect> rects, in TextDraw2D draw);   // from GetSelectionRects
+    public void AddCaret(FramePacket2D packet, CaretPosition caret, in TextDraw2D draw);                // from GetCaret
+    public Result Upload();                                    // once per frame, after the frame's Add calls, before Record
+    public void Dispose();
+}
+
+public readonly record struct TextDraw2D
+{
+    public Matrix3x2 Transform { get; init; }                 // layout space (content units, y-down) to world
+    public RenderLayer Layer { get; init; }
+    public short Order { get; init; }
+    public uint Color { get; init; }                          // multiplies every glyph's colour; 0 is read as white
+    public MaterialHandle Material { get; init; }             // default: the set's BitmapText or SdfText by the glyphs' mode
+    public ulong PickId { get; init; }
+}
+
+public readonly record struct TextRenderer2DStatistics
+{
+    public int Glyphs { get; init; }                          // entries added since the last Upload, shadows included
+    public int Icons { get; init; }
+    public int UnresolvedIcons { get; init; }
+    public int PageTextures { get; init; }                    // live mirror textures
+    public long UploadBytes { get; init; }                    // written by the last Upload
+    public bool LoadTimeWork { get; init; }                   // a page texture was made since the last Upload: non-steady
+}
+
+public sealed class SpriteIconSource2D : IInlineIconSource    // one thread at a time
+{
+    public SpriteIconSource2D(AssetDatabase assets);          // not owned
+    public int Count { get; }
+    public void Add(in SpriteIcon2D icon);                    // load time; allocates; ArgumentException for a bad or duplicate name
+    public bool TryGetIcon(ReadOnlySpan<char> name, out InlineIcon icon);   // Text calls it during Layout
+    public bool TryGetSprite(uint id, out SpriteAtlas? atlas, out int region);   // false while the atlas or region doesn't resolve
+}
+
+public readonly record struct SpriteIcon2D
+{
+    public string Name { get; init; }                         // Text's icon name rule: 1..64 of [A-Za-z0-9_.-]
+    public AssetRef<SpriteAtlas> Atlas { get; init; }
+    public SpriteRegionKey Region { get; init; }
+    public float AspectRatio { get; init; }                   // width / height, > 0; 0 is read as 1
+}
+```
+
+**One frame of text** (owner thread, inside the frame the Runtime opens before `Extract`, `docs/design/runtime.md:326-327`): `TextSystem.BeginFrame` in the module's `BeginFrame` (the text note's section 10); layout and `AddText` (and `AddSelection`, `AddCaret`) in `Extract`, where the packets are filled; `Upload` in `Prepare`; `Renderer2D.Record` in `Record`. `AddText` appends packet entries and never touches pages' texels, `Upload` writes them, and the renderer draws: so every page a frame draws is uploaded before its passes.
+
+- **`AddText`** walks `layout.Glyphs` in chunks of at most `MaxGlyphsPerCall`, resolving each chunk with its mode's atlas (`TextSystem.BitmapAtlas` or `SdfAtlas`, `GlyphAtlas.Resolve`, into scratch sized at `Create`); every glyph a frame resolved stays resident until the next `BeginFrame` (the text note, section 5), so chunks never evict each other's pages. Each resident glyph becomes one `Sprite2D`: `Transform` the draw's (snapped, below), `Quad` the text note's glyph quad in layout units (`Origin + (BearingX, -BearingY) × Scale`, size `Region × Scale`, section 6 there), `Uv` its region over `PageSize`, `Texture` the page mirror's view, `Color` the glyph's `TextColor` times `draw.Color` per channel (`(a × b + 127) / 255`), `Material` the draw's (or the default for the mode; a built-in text material of the other mode is `ArgumentException`), `MaterialData` the word of section 2, and the draw's layer, order and pick id. Non-resident glyphs (missing, overflowed) draw nothing; underlines (`layout.Underlines`) are `WhiteTexture` quads in their colour with the built-in sprite material.
+- **Shadows.** When the material's shadow colour has alpha above 0, `AddText` first appends every glyph's shadow instance (bit 16 set, the quad offset by `ShadowOffset`: em units times the glyph's size for SDF, content units for bitmap), then the faces, so in packet order every shadow precedes every face. Within one layer and order, the 2D renderer's key keeps packet order for equal slots, so in `Submission` and `YSort` layers and for text on one atlas page shadows never cover faces; in a `Batched` layer, text spread over two pages sorts by page, and a shadow on one page can cover a neighbouring face on another. Text with shadows therefore belongs in a `Submission` layer (UI) or on one page (a cooked font's baked sizes).
+- **Per-glyph rich text.** Colours come from each glyph's `Color` (the rich-text spans), sizes from each glyph's `Scale` and raster size, so a mixed-size line draws in one material with one word per glyph.
+- **`AddSelection` and `AddCaret`** give the UI core its highlights: `AddSelection` draws the rectangles the caller got from `TextLayout.GetSelectionRects` into its own span, as `WhiteTexture` quads in `draw.Color`; `AddCaret` draws a caret from `TextLayout.GetCaret` as a quad one content unit wide at the caret's top and height (the text note's caret and selection queries, section 6). Both go through `draw.Transform` like the text, so they line up with it.
+- **Sorting with sprites.** Glyph entries are packet entries: they sort by the draw's `Layer` and `Order` against sprites, group by material and page in `Batched` layers, and are culled per view like sprites (section 7).
+
+### The glyph-page mirror
+
+The text note's mirror contract, implemented as written ([text note, section 5](text.md#5-dynamic-atlases), `docs/design/text.md:323`): one mirror per atlas, one `R8Unorm` texture (`Sampled | CopyDestination`, the page size, one mip) per page slot in use, made the first time `AddText` uses the page (load-time work: `LoadTimeWork`). **`Upload`** then, for each slot of both atlases: a slot no longer in use has its texture destroyed; a slot in use whose texture is new, or that was out of use since its last upload, or whose `Version` the mirror hasn't seen since a device recreation, is written whole; otherwise `TryTakeDirtyRegion` gives the region to write. Each write is one `WriteTexture` of that region straight from `AtlasPage.Texels` (row pitch `PageSize`), which copies into the upload ring at once ([graphics note, section 6](graphics.md#6-uploads-transient-data-and-readback)), so the `Texels` span is read immediately, as the contract asks. An evicted page needs no rule of its own: Text resets it, marks the whole page dirty and raises its `Version` (the text note, section 5), so the next `Upload` writes it whole through the dirty region, and glyphs drawn from it later are resolved again by `AddText` first. Pinned pages of cooked fonts, which arrive inside the `FONT` payload (the text note, section 9), are slots like any other: written whole when their font loads and destroyed when it is disposed. A failed write (`OutOfMemory`, `Unavailable`) is returned; the page keeps its old texels and is written whole at the next `Upload`. This renderer is the atlas's only consumer of dirty regions; a second `TextRenderer2D` over the same `TextSystem` on another device would take regions from the first, so `Create` refuses one when the system already has a mirror (`InvalidOperationException`).
+
+### Exact pixels (the camera rule)
+
+The text note leaves this rule to Rendering2D ([text note, section 6](text.md#6-layout), `docs/design/text.md:397`). **Bitmap text draws each texel on one pixel** when all of these hold:
+
+1. The layout's `RasterScale` equals the pass's pixels per world unit: `Zoom` in a `Screen` view (so `Zoom = DisplayScale` and `RasterScale = DisplayScale` for UI), or `PixelsPerUnit × Zoom` virtual pixels in a `PixelPerfect` view.
+2. The camera has no rotation and `draw.Transform` is a translation.
+3. That translation lands on whole pixels: `AddText` rounds a translation-only bitmap draw to the grid of `1 / RasterScale` world units (`round(t × r) / r`, halves away from zero, `r = 1 / Scale`); a `PixelPerfect` view also snaps each entry's translation (the 2D renderer note, section 2); in a `Screen` view the camera's `Position × Zoom` must be whole, which `Camera2D.Default` is.
+4. The material samples with nearest filtering, which the bitmap text material always does.
+
+Glyph origins are already whole pixels in bitmap mode (the text note, section 6), so the quads land on the pixel grid. Under HD camera modes or rotation, bitmap text is resampled and isn't exact; SDF text is the mode for those.
+
+### Inline icons
+
+`SpriteIconSource2D` is Rendering2D's `IInlineIconSource` (the text note, section 7). `Add` registers a name with an atlas reference, a region key and an aspect ratio; ids are 1-based indices in add order. The names are kept sorted, so `TryGetIcon` is a binary search with an ordinal comparison that allocates nothing and gives the same answer for the same name whenever it is called, as the text note requires; its `AspectRatio` comes from the registration, not the atlas, so layout doesn't depend on loading. Icon ids are only meaningful to the source that issued them, so a layout drawn with `AddText` is laid out with the renderer's source as its `TextLayoutOptions.Icons`. At `AddText`, an icon glyph (the U+FFFC's glyph, flagged `GlyphFlags.Icon`) has its id go through `TryGetSprite` (`AssetDatabase.TryGet` of the atlas, then `TryFindRegion`), and the icon becomes a sprite of that region stretched to the glyph's box (`Origin.X`, `Origin.Y - IconSize.Y`, `IconSize`) with the built-in sprite material, coloured by `draw.Color` alone (icons keep their own colours). An icon that doesn't resolve is counted in `UnresolvedIcons`; in development builds (`AssetDatabase.IsDevelopmentMode`) it draws the renderer's `PlaceholderTexture` over its box, as an unresolved sprite does, and in release builds nothing. `Add` while a layout runs on another thread is a data race: icons are registered at load time.
