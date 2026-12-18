@@ -10,6 +10,7 @@
     <Project Path="src/BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
     <Project Path="src/BrutalEngine.Platform.Sdl3/BrutalEngine.Platform.Sdl3.csproj" />
     <Project Path="src/BrutalEngine.Runtime/BrutalEngine.Runtime.csproj" />
+    <Project Path="src/BrutalEngine.Text/BrutalEngine.Text.csproj" />
     <Project Path="src/BrutalEngine.World/BrutalEngine.World.csproj" />
   </Folder>
   <Folder Name="/samples/">

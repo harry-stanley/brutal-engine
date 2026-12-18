@@ -144,6 +144,11 @@
         "resolved": "2026.10.3",
         "contentHash": "yKXxY9jG/IElufFYobNh3ePj+s6TXY8ks5LZ8ClIjtB+mrV2Oy8gN1/XF+elb3r43nziTIPwFeYcHsPTxCdHow=="
       },
+      "Ahwoo.BRUTAL.ZLib": {
+        "type": "Transitive",
+        "resolved": "2026.10.2",
+        "contentHash": "9DEO2pufrUrSy2fy7vWvpxuzQzuKvJtLxgrhSIHpdYXsbHYwkgmXq2PKyFikp/CVWSaZAKgg6L9tJekOi5MFGw=="
+      },
       "CommunityToolkit.HighPerformance": {
         "type": "Transitive",
         "resolved": "8.4.2",
@@ -385,10 +390,27 @@
           "BrutalEngine.World": "[1.0.0, )"
         }
       },
+      "brutalengine.text": {
+        "type": "Project",
+        "dependencies": {
+          "Ahwoo.Brutal.FreeType": "[2026.10.2, )",
+          "BrutalEngine.Core": "[1.0.0, )"
+        }
+      },
       "brutalengine.world": {
         "type": "Project",
         "dependencies": {
           "BrutalEngine.Core": "[1.0.0, )"
+        }
+      },
+      "Ahwoo.BRUTAL.FreeType": {
+        "type": "CentralTransitive",
+        "requested": "[2026.10.2, )",
+        "resolved": "2026.10.2",
+        "contentHash": "QCEzHp+De3y83CAPghyHv99eM2Pu9jCpXlhjZTd9SYJRVHCcQNDBifFxdHAdMWaYcNoP51LfHXfZDUDv7/EklA==",
+        "dependencies": {
+          "Ahwoo.BRUTAL.Core": "2026.10.4",
+          "Ahwoo.BRUTAL.ZLib": "2026.10.2"
         }
       },
       "Ahwoo.BRUTAL.ImGui": {

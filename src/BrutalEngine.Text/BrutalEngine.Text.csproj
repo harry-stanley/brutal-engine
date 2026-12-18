@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>BrutalEngine text: FreeType font loading, glyph atlases and text layout.</Description>
+    <PackageTags>gamedev;game-engine;2d;brutal;text;fonts;freetype</PackageTags>
+    <BrutalEngineMilestone>2</BrutalEngineMilestone>
+  </PropertyGroup>
+
+  <!--
+    BRUTAL's FreeType package ships the natives only (no C# bindings): Text declares its own imports
+    (docs/design/text.md section 2).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+    <PackageReference Include="Ahwoo.Brutal.FreeType" />
+  </ItemGroup>
+</Project>
