@@ -20,6 +20,7 @@ These documents are the engineering plan. They are the reference for every pull 
 | 10 | [Risks](10-risks.md) | Known risks, mitigations and the spikes that retire them |
 | - | [Architecture decision records](adr/README.md) | One file per decision, with its context and consequences |
 | - | [Spike results](spikes/README.md) | What the M0 spikes proved, with links to their code |
+| - | [Manual QA checklist](qa-checklist.md) | The hand checks on real hardware that gate each release |
 
 ## Status
 
