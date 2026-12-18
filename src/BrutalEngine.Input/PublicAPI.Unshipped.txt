@@ -1,0 +1,5 @@
+#nullable enable
+BrutalEngine.Input.ActionKind
+BrutalEngine.Input.ActionKind.Axis1D = 1 -> BrutalEngine.Input.ActionKind
+BrutalEngine.Input.ActionKind.Axis2D = 2 -> BrutalEngine.Input.ActionKind
+BrutalEngine.Input.ActionKind.Button = 0 -> BrutalEngine.Input.ActionKind

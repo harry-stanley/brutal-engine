@@ -365,6 +365,12 @@
           "BrutalEngine.Graphics": "[1.0.0, )"
         }
       },
+      "brutalengine.input": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Core": "[1.0.0, )"
+        }
+      },
       "brutalengine.platform": {
         "type": "Project",
         "dependencies": {
