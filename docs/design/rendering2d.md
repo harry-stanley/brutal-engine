@@ -110,7 +110,7 @@ public enum LayerSortMode { Batched = 0, Submission, YSort }
 [Flags] public enum SpriteFlags : byte { None = 0, FlipX = 1, FlipY = 2 }
 ```
 
-- Values: immutable, any thread, no allocation. `RenderLayer` is one byte in a sprite. Layer names are project data (the project note, #684): the renderer knows only ids. `MaterialHandle` is 4 bytes; #293 adds its creation and everything else, and the built-in material is `default`, so this note's API needs nothing from #293.
+- Values: immutable, any thread, no allocation. `RenderLayer` is one byte in a sprite. **Layer names** are project data: `brutal.project.json` gains `renderLayers`, an array of 1 to 64 unique names (`[A-Za-z0-9 ._-]{1,32}`, the index is the id, default `["Default"]`), in the project file's next format version, because owners add their keys that way (`docs/design/project.md:111`; [project note](project.md)). The editor's layer pickers read it; the renderer knows only ids, so a game without a project file names its layers in code. `MaterialHandle` is 4 bytes; #293 adds its creation and everything else, and the built-in material is `default`, so this note's API needs nothing from #293.
 
 ## 2. Cameras
 
@@ -686,7 +686,7 @@ public readonly record struct PickHit2D(ulong PickId, int PacketIndex, RenderLay
   `Pick` writes the topmost `hits.Length` hits and returns how many entries matched; it allocates nothing.
 - **Gizmos and selection** draw through an `Overlay` hook on the Scene view only (section 9); what they draw is #293's.
 - **A host the renderer doesn't own.** The editor creates one renderer for its lifetime and calls `Prepare` and `Record` from its own loop with one `SwapchainFrame2D` per window; nothing in Rendering2D refers to `GameHost`.
-- **Inspected and saved data.** `Camera2D`, `SpriteRenderer2D` and `InterpolatedTransform2D` are unmanaged components with asset references, so scenes save them ([ADR-0022](../adr/0022-text-scenes.md)) and the inspector edits them; layer names are project data (#684).
+- **Inspected and saved data.** `Camera2D`, `SpriteRenderer2D` and `InterpolatedTransform2D` are unmanaged components with asset references, so scenes save them ([ADR-0022](../adr/0022-text-scenes.md)) and the inspector edits them; layer names are project data (section 1).
 - **Game-code reload.** Hooks and materials the game made are game types: the editor clears the hooks and releases those materials before game code reloads ([ADR-0021](../adr/0021-reload-game-code.md)).
 
 ## What the UI core needs
@@ -759,7 +759,7 @@ In the Scope column each term is its lines, then its unit in parentheses; Src is
 | R26 feat(rendering2d): interpolate between fixed steps | R25 | `InterpolatedTransform2D` 13 (D); `SystemName` 13 (D); `Configure`, `Run` 48 (2 L); rules: the interpolation, 0, 1 and 2 steps per frame 48 (2 R) | 122 | 5 | 1.5 × 122 | 183 | 310 |
 | R27 test(rendering2d): add golden-image tests and the 100,000-sprite benchmark | R15, R22, R23, R25 | the `BrutalEngine.Rendering2D.Golden` project 35 (S) | 35 | 0 | 2.0 × 0 + G 80 + G 80 + G 80 + G 80 + G 80 + G 80 + B 119 + B 119 | 718 | 753 |
 
-Rows below 400 are kept where merging two would pass 800: R20, the atlas loader (with R19, 853; it is also the first row that needs the asset database, A16), and R26, interpolation (with R25, 1,062). The rows come to about 16,400 counted lines, every row under the ~800-line PR cap. R17 adds the `Rendering2D -> Assets` edge (`SpriteAtlas` holds `TextureAsset` pages) and R25 the `Rendering2D -> World` edge, each to `EngineLayers`, its edge table and the project's references. R11's shader joins the cook job's re-cook check through its committed `shaders.cook.json`. Moving SpriteStress onto Rendering2D is a samples issue after R13, not counted here. Each issue's CHANGELOG entry goes under `## [Unreleased]`.
+Rows below 400 are kept where merging two would pass 800: R20, the atlas loader (with R19, 853; it is also the first row that needs the asset database, A16), and R26, interpolation (with R25, 1,062). The rows come to about 16,400 counted lines, every row under the ~800-line PR cap. R17 adds the `Rendering2D -> Assets` edge (`SpriteAtlas` holds `TextureAsset` pages) and R25 the `Rendering2D -> World` edge, each to `EngineLayers`, its edge table and the project's references. R11's shader joins the cook job's re-cook check through its committed `shaders.cook.json`. Moving SpriteStress onto Rendering2D is a samples issue after R13, not counted here. The `renderLayers` project key (section 1) is a project-file issue, blocked by R2, under the project note's migration rule. Each issue's CHANGELOG entry goes under `## [Unreleased]`.
 
 ## Consistency with docs/03, ADR-0012 and the graphics note
 
