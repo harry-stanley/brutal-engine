@@ -553,3 +553,182 @@ using AudioEngine audio = AudioEngine.Create(backend.GetValueOrDefault(null), ne
 audio.Update();
 // at the end: dispose audio (the using), then the backend if it was created
 ```
+
+## 9. Memory and ownership
+
+| Object | Owner | Disposed by, when | Memory |
+|--------|-------|-------------------|--------|
+| `AudioEngine` | its creator (the Runtime) | owner thread, after every module and the asset database | native: voices, fade slots, bus buffers, rings, effect state, stream rings and encoded blocks, from `AudioEngineOptions.Allocator` |
+| `IAudioBackend` | its creator; borrowed by the engine | owner thread, after the engine | SDL's and SDL_mixer's own |
+| `IAudioDevice` | the engine | the engine (device change, `Dispose`) | the scratch buffer, from the engine's allocator |
+| `AudioClip` | its creator (Assets' loader) | any thread; PCM freed at the last reference (section 1) | native, from the allocator given to `Load` or `Create` |
+| `IAudioStreamSource` | the engine after `Play`; the creator before | the stream worker after the voice ends | the source's own; the engine's for `OpenStream` |
+| `IAudioEffect` | the engine after `ApplySetup` or `SetBusEffect` | owner thread, after the audio thread retires it | the effect's own (allocate in `Prepare`) |
+| Handles, options, settings, events | values | | none |
+
+- **Disposal order inside `AudioEngine.Dispose`:** dispose the device (no `Render` call after it returns), stop and join the stream worker, dispose every live source and decoder, release every voice's clip reference, dispose every effect, free the engine's native memory. Clips outlive the engine safely; the engine never disposes a clip.
+- **Leak checks:** every test wraps the engine's allocator, and the clips', in a `TrackingAllocator` and calls `ThrowIfLeaks` after `Dispose` ([memory](memory.md#rules)). The audio thread never calls an allocator, so `TrackingAllocator`'s lock is never taken there (section 4's guard checks it).
+- **Allocation:** steady frames allocate no managed memory in `Update`, `Play` on a clip, the setters, the bus and scope calls, `Events`, `Statistics` and `GetLevels`. These allocate and belong to load time (the runtime's `MarkFrameNonSteady`): `Create`, `ApplySetup`, `SetBusEffect` of a new kind, `CreateScope`, `OpenStream`, `Play` on a stream (its ring), the first frame that grows the staging buffer, `GetPlaybackDevices`, `SelectDevice`, the `Update` that handles a device change, and failure messages.
+
+## 10. Failure modes
+
+| Failure | Result |
+|---------|--------|
+| Bad options, out-of-range or NaN arguments, a stale bus or scope, a wrong thread, `Play` with a disposed clip | exceptions: `ArgumentException` family, `StaleHandleException`, `WrongThreadException`, `ObjectDisposedException` |
+| A finished, rejected or unknown voice handle | `false` from the call, `Finished` or `None` from `GetState` |
+| No audio driver, no device, a device that won't open | `Create` still succeeds, `Silent`, `DeviceLost` with the error; the Runtime logs "continuing without audio" |
+| `MIX_Init` fails | `SdlAudioBackend.Create` returns `Native` |
+| Corrupt or unsupported clip payload | `AudioClip.Load` returns `InvalidData` or `Unsupported` naming the field |
+| Corrupt or unsupported stream payload, a codec the backend lacks | the voice ends `Failed`, `StreamFailed` with the error |
+| A stream truncated or broken mid-file | `StreamFailed` with `InvalidData` "ended after X of Y frames" (section 5) |
+| A stream source that throws or fails | `StreamFailed`; the voice ends `Failed` |
+| A stream the worker can't keep fed | silence for the gap, `StreamUnderrun`, `StreamUnderruns` |
+| Too many voices or streams | stealing by priority, or `Rejected` |
+| Invalid mixer setup from data | `ApplySetup` and `FromJson` return `InvalidData`; the current setup stays |
+| An unknown custom effect name | `Warning` once; the slot passes audio through |
+| A custom effect that throws | bypassed from then on, `EffectFailed` |
+| Any other exception on the audio thread | silence, then `InvalidOperationException` from the next `Update` (a crash in a host) |
+| An engine call from the audio thread (development builds) | `InvalidOperationException` from the next `Update` naming the API |
+| Device format change, removal, all devices gone | section 7's table |
+| `DrainRetired` times out | `false`; the host reports the game load context as likely held |
+
+## 11. Testing
+
+| Area | Tests (`tests/BrutalEngine.Audio.Tests` unless noted) |
+|------|------|
+| Values and clips (AU1-AU3) | Every range and rule of section 1; `ACLP`: every field's failure, a payload one byte short and one long, version 0 and 2, non-finite floats, nothing allocated for a bad header; clip disposal while a voice plays frees the PCM at the right `Update` and never on the audio thread (a counting allocator records the thread) |
+| Setup (AU6-AU9) | Each validation rule; `ToJson` then `FromJson` round-trips (CsCheck over random valid setups); the fixed layout: an unchanged setup writes identical bytes; built-ins added when missing |
+| Mixer reference buffers (AU15-AU25) | Rendered through `OfflineAudioBackend` into memory and compared per feature (below) |
+| Properties (CsCheck) | Random command sequences: every output sample finite and within [-1, 1]; voice gains and pans within their ranges; `left^2 + right^2 = 1` for mono pans; live voices never above `MaxVoices`; a stolen voice's priority never above the thief's; the same sequence renders the same bytes twice |
+| Scheduling | A DC clip started at frame *t* has its first non-zero output at exactly *t*, also mid-block and across render calls of odd sizes; stops at a frame; late starts skip; loops have no gap |
+| Threads and queues (AU12, AU30) | Ring property tests against a queue model; a full ring keeps commands staged and none is lost; the guard fires for an effect that calls `Play`; an effect that throws is bypassed; an engine exception surfaces at `Update` |
+| Allocation | 1,000 `Update`s with clip plays, setters and spatial voices allocate 0 managed bytes on the owner thread; 10,000 renders allocate 0 on the render thread after the first |
+| Stress (AU30) | 256 voices (`MaxVoices` 256), every frame 64 random plays, stops and parameter changes, a render thread pulling 10,000 blocks at once: `CallbackAllocatedBytes` 0, no guard hit, no non-finite sample, every voice accounted for at the end, leak-free |
+| Streams (AU27, AU28) | A test source: start threshold, underrun counting and silence, the end, a failing and a throwing source, `MaxStreams`; `ASTM` header rules; a fake decoder that ends early fails with "ended after X of Y", one that runs long is cut; loop arithmetic for 0, n and -1 |
+| Devices in the engine (AU29) | A fake backend: `FormatChanged`, `Lost` on a named device falling back to the default, a failing open running silent and retrying every 2 s on a manual `TimeProvider`, silent mode advancing voices on time, the 100 ms cap |
+| Reload (AU30) | A test game assembly in a collectible load context adds a custom effect and plays a custom source; stop the scope, re-apply the setup without it, `DrainRetired`, unload: the context is collected, repeatedly ([ADR-0021](../adr/0021-reload-game-code.md)) |
+| Native boundary (`tests/BrutalEngine.Audio.Sdl3.Tests`, AS1-AS4, CI on Windows and Linux with `SDL_AUDIO_DRIVER=dummy`) | Create and dispose 10 times in one process, with and without a running platform, in both orders, `SDL_WasInit(0)` 0 at the end; open the default device and see `Render` called (`HintAudioDummyTimescale`, `Brutal.Sdl/Generated/Sdl.Constants.gen.cs:134`, speeds the dummy driver up); the `disk` driver captures a rendered clip to a file (`HintAudioDiskOutputFile`, `Brutal.Sdl/Generated/Sdl.Constants.gen.cs:131`) that matches the offline render; Vorbis: a looped stream equals the one-shot decode then the loop section, a start frame, a file cut after its headers fails with `InvalidData`, a flipped-byte file's behaviour recorded, the counting-stream ownership test |
+| NativeAOT (AS5) | The `audio-stream` smoke scenario, JIT and NativeAOT, on Linux and Windows CI, with its allocation checks |
+
+**Reference buffers and tolerances.** Gain, pan, mixing, scheduling, fades and loops are checked exactly, against expected values computed in the test (a DC or ramp clip makes every expected sample a closed-form number). The resampler and filters are compared with a double-precision implementation in the test, within 1e-6 absolute. Reverb, compressor and limiter are compared with committed reference buffers (raw f32 files under the test project, generated once from the reviewed implementation), within 1e-5 absolute, because their coefficients use `MathF` functions whose last bit may differ between the Windows and Linux runtimes; the limiter also asserts the ceiling exactly. A test needing a wider tolerance says why in a comment, as for golden images ([testing strategy](../05-testing-strategy.md#gpu-testing-without-gpus)).
+
+**The real-device checklist** (manual, on the reference machine under Linux and under Windows 11; CI's `dummy` driver plays nothing): a clip and a stream are heard on the default device; plugging and unplugging headphones moves sound without a restart, and `DeviceChanged` appears when the format differs; removing every device keeps the game running and sound returns with a device; a named device removed falls back to the default; `BufferFrames` 256 and 2,048 both play cleanly; sleep and resume. It joins docs/05's release-candidate item "audio device switch".
+
+The CI tier: `src/BrutalEngine.Audio*` already selects the full tier (`.github/scripts/ci-tier.sh:16`), but `tests/BrutalEngine.Audio.Sdl3.Tests/` isn't in its test-path list; AS1 adds it there with a case in `ci-tier-test.sh`, as for the other backends' test projects.
+
+## 12. Issue split
+
+Every row is counted the same way, in units measured on `main` at this note's base: source with every XML doc section, `PublicAPI.Unshipped.txt` lines (one per type and member, two for a get-and-init property, eight for a record struct's generated members plus two per positional field), and tests at 1x the source, or 1.3x and 1.6x for mixer and DSP rows, whose reference buffers and property tests run longer.
+
+| Unit | Lines | Measured |
+|------|------:|----------|
+| E*n*: an enum of *n* members | 11 + 4*n* | `src/BrutalEngine.Platform/MouseButton.cs`: 35 lines for 6 members |
+| V: a record struct of up to 4 fields | 35 | `src/BrutalEngine.Platform/MouseWheelData.cs`: 35 |
+| D: a data member (property, factory, small method) | 13 | `src/BrutalEngine.Platform/Vfs/VfsPath.cs`: 188 for 14 members |
+| L: a member with an algorithm or I/O behind it | 24 | `src/BrutalEngine.Platform/Vfs/VirtualFileSystem.cs`: 291 for 12 members |
+| R: one validation, format or behaviour rule | 24 | `src/BrutalEngine.Platform/Vfs/VfsPathParser.cs`: 307 for 13 rules; `src/BrutalEngine.Graphics/Validation/CopyValidator.cs`: 565 for 29 checks (19.5 each) |
+| T: an internal DTO property | 5 | `src/BrutalEngine.Core/Logging/LogCategoryState.cs`: 21 for 4 members |
+| Project scaffolding | 35 | `src/BrutalEngine.Platform/BrutalEngine.Platform.csproj`: 11 and `tests/BrutalEngine.Platform.Tests/BrutalEngine.Platform.Tests.csproj`: 17, plus the solution, the Architecture.Tests reference and CHANGELOG, about 7 |
+
+Each project's issues share its `PublicAPI.Unshipped.txt`, so they run one at a time in this order; Audio.Sdl3's run beside Audio's once their blockers land. Counted is Src + API + Tests.
+
+| Issue | Blocked by | Scope: lines (unit) | Src | API | Tests | Counted |
+|-------|------------|---------------------|----:|----:|------:|--------:|
+| AU1 feat(audio): add the Audio project and its value types | this note | project scaffolding 35; `AudioFormat` 35 (V); `AudioSampleFormat` 19 (E2); `AudioTime` 35 (V); `AddSeconds`, `ToSeconds`, `Immediate` 39 (3 D); `AudioCodec` 15 (E1); `AudioCodecs` 19 (E2) | 197 | 33 | 197 | 427 |
+| AU2 feat(audio): add audio clips from samples | AU1 | `AudioClip` properties 104 (8 D); `Create` 24 (L); `Dispose` and the voice reference count 48 (2 L); rules 48 (2 R: format ranges, finite samples) | 224 | 10 | 224 | 458 |
+| AU3 feat(audio): load cooked clips | AU2 | `Load` 24 (L); `ACLP` rules 168 (7 R: version, sample format, channels, rate, frame count and exact length, loop start, finite samples) | 192 | 1 | 192 | 385 |
+| AU4 feat(audio): add voice, bus and scope handles | AU1 | `AudioVoice`, `AudioBus`, `AudioScope` 105 (3 V); `AudioVoiceState` 35 (E6); `AudioFinishReason` 39 (E7) | 179 | 45 | 179 | 403 |
+| AU5 feat(audio): add play options | AU4 | `AudioPlayOptions` 169 (13 D); rules 72 (3 R: volume, pitch and pan ranges; loops and frames; fades) | 241 | 26 | 241 | 508 |
+| AU6 feat(audio): add effect settings | AU1 | `FilterSettings`, `LimiterSettings` 70 (2 V); `ReverbSettings`, `CompressorSettings` 96 (2 V, 2 D); rules 96 (4 R: the four kinds' ranges) | 262 | 52 | 262 | 576 |
+| AU7 feat(audio): add the effect settings union | AU6 | `AudioEffectKind` 35 (E6); `AudioEffectSettings` factories and payloads 156 (12 D); rules 48 (2 R: the wrong payload, the custom name grammar) | 239 | 21 | 239 | 499 |
+| AU8 feat(audio): add the mixer setup | AU7 | `AudioBusSetup` 91 (7 D); `AudioMixerSetup` 39 (3 D); rules 144 (6 R: name grammar, unique names, built-ins kept, parents and cycles, 64 buses, 4 effects) | 274 | 37 | 274 | 585 |
+| AU9 feat(audio): read and write mixer setup JSON | AU8 | `FromJson`, `ToJson` 48 (2 L); DTO properties 60 (12 T); the source-generated context 35 (V); rules 96 (4 R: versions, unknown properties, fixed layout, number format) | 239 | 2 | 239 | 480 |
+| AU10 feat(audio): add the backend contract | AU1 | `IAudioBackend`, `IAudioDevice`, `IAudioRenderer` 143 (11 D); `AudioDeviceRequest`, `AudioDeviceInfo` 70 (2 V); `AudioDevicePoll` 23 (E3) | 236 | 41 | 236 | 513 |
+| AU11 feat(audio): add the offline backend and the decoder contract | AU10 | `OfflineAudioBackend` 39 (3 D); `Render` 24 (L); `IAudioDecoder` 13 (D); `AudioDecoderRequest` 48 (V, D: five fields); rules 48 (2 R: one device at a time, whole frames) | 172 | 19 | 172 | 363 |
+| AU12 feat(audio): add the command and event rings | AU1 | the internal single-producer rings 144 (6 L); rules 72 (3 R: power-of-two capacity, full behaviour, publication order) | 216 | 0 | 281 (1.3x) | 497 |
+| AU13 feat(audio): create and dispose the engine | AU4, AU10, AU12 | `AudioEngineOptions` 130 (10 D); `IAudioEngine` shell, `AudioEngine.Create`, `Dispose` 48 (2 L); rules 96 (4 R: option ranges, thread checks, owned versus borrowed objects, disposal order) | 274 | 24 | 274 | 572 |
+| AU14 feat(audio): play and control clip voices | AU13, AU5, AU3 | `Play`, two `Stop`s, `SetPaused`, `SetVolume`, `SetPitch`, `SetPan`, `SetPosition` 192 (8 L); `IsPlaying`, `GetState` 26 (2 D); rules 48 (2 R: finished handles, staging growth) | 266 | 10 | 266 | 542 |
+| AU15 feat(audio): mix voices with sample-accurate scheduling | AU14 | the block renderer and fade slots 96 (4 L); rules 144 (6 R: start at a frame, late starts, stop at a frame, the declick, parameter ramps, clip loops) | 240 | 0 | 312 (1.3x) | 552 |
+| AU16 feat(audio): resample voices and steal by priority | AU15 | the Hermite resampler 48 (2 L); resampler rules 96 (4 R: fixed-point step, edges and loops, the copy path, pitch range); stealing rules 96 (4 R: priority, oldest on ties, rejection, the fade slot) | 240 | 0 | 312 (1.3x) | 552 |
+| AU17 feat(audio): route voices through buses | AU16, AU8 | `GetBus`, `TryGetBus`, `Master` 39 (3 D); the bus graph 24 (L); rules 120 (5 R: evaluation order, solo, mono constant power, stereo balance, bus balance) | 183 | 3 | 238 (1.3x) | 424 |
+| AU18 feat(audio): control buses and read their levels | AU17 | `SetBusVolume`, `SetBusPan`, `SetBusMute`, `SetBusSolo`, `GetLevels` 120 (5 L); `AudioLevels` 35 (V); rules 48 (2 R: mute ramp, level publication) | 203 | 19 | 264 (1.3x) | 486 |
+| AU19 feat(audio): attenuate and pan voices by position | AU18 | `AudioSpatial` 35 (V); `AudioRolloff` 23 (E3); `ListenerPosition` 13 (D); the spatial update 24 (L); rules 96 (4 R: linear, inverse, none, pan from the listener) | 191 | 18 | 248 (1.3x) | 457 |
+| AU20 feat(audio): report voice events | AU15 | `AudioEvent` 48 (V, D: five fields); `AudioEventKind` 39 (E7); `Events` 13 (D); rules 48 (2 R: the voice-done array, dropped events) | 148 | 23 | 148 | 319 |
+| AU21 feat(audio): publish statistics | AU20 | `AudioStatistics` 182 (14 D); `Statistics` 13 (D); rules 24 (R: the sequence lock) | 219 | 16 | 219 | 454 |
+| AU22 feat(audio): group voices in scopes | AU17 | `DefaultScope` 13 (D); `CreateScope`, `DestroyScope`, `SetScopePaused`, `SetScopeVolume`, `StopScope` 120 (5 L); rules 72 (3 R: paused positions, volume ramps, `MaxScopes`) | 205 | 6 | 205 | 416 |
+| AU23 feat(audio): add low-pass and high-pass filters | AU17, AU7 | the biquad 48 (2 L); rules 96 (4 R: cookbook coefficients, cutoff clamp, denormals, parameter changes) | 144 | 0 | 230 (1.6x) | 374 |
+| AU24 feat(audio): add the reverb | AU23 | the comb, all-pass and processing 72 (3 L); rules 72 (3 R: tunings scaled to the rate, parameter mapping, width) | 144 | 0 | 230 (1.6x) | 374 |
+| AU25 feat(audio): add the compressor and limiter | AU23 | detector, gain computer, smoothing, lookahead 96 (4 L); rules 96 (4 R: linked detector, attack and release, ceiling guarantee, the default master limiter) | 192 | 0 | 307 (1.6x) | 499 |
+| AU26 feat(audio): apply setups and custom effects | AU25, AU9 | `IAudioEffect` 39 (3 D); `SetBusEffect`, `ApplySetup`, `Setup`, the retire path 72 (3 L); rules 120 (5 R: bypass on a throw, kept voices and bus identity, custom names, preparation, slots) | 231 | 7 | 231 | 469 |
+| AU27 feat(audio): stream sources through a worker | AU26 | `IAudioStreamSource` 39 (3 D); `AudioStreamStart` 35 (V); the stream ring and worker 96 (4 L); rules 72 (3 R: start threshold, underruns, the end and failures) | 242 | 16 | 315 (1.3x) | 573 |
+| AU28 feat(audio): play cooked streams | AU27, AU11 | `Play(IAudioStreamSource)`, `OpenStream` 48 (2 L); `ASTM` rules 120 (5 R: version, codec, channels and rate, lengths, the stream limit); length accounting 48 (2 R: truncation, the expected end) | 216 | 2 | 281 (1.3x) | 499 |
+| AU29 feat(audio): run without a device and follow device changes | AU28 | `AudioDeviceStatus` 23 (E3); `DeviceStatus`, `GetPlaybackDevices` 26 (2 D); the silent clock, device open and fallback, polling, `SelectDevice` 96 (4 L); rules 96 (4 R: the 100 ms cap, retry every 2 s, the events, the kept rate) | 241 | 7 | 241 | 489 |
+| AU30 feat(audio): enforce the audio-thread rules | AU29 | the guard, the allocation counter, exception capture 72 (3 L); `DrainRetired` 24 (L); rules 72 (3 R: guarded entry points, the fault path, retired objects) | 168 | 1 | 269 (1.6x) | 438 |
+| AS1 feat(audio-sdl3): add the backend and its SDL lifetime | AU10 | project scaffolding and the CI tier case 35; `SdlAudioBackend.Create`, `Dispose` 48 (2 L); `SdlAudioBackendOptions` 26 (2 D); the status helper 72 (3 L); rules 96 (4 R: the driver hint, subsystem reference and `SDL_Quit`, `MIX_Init` and quit, undo on failure) | 277 | 14 | 277 | 568 |
+| AS2 feat(audio-sdl3): open the default device and pull the mixer | AS1, AU10 | `OpenDevice`, the callback, its handle, `Start` 96 (4 L); rules 120 (5 R: the preferred rate, the buffer hint, block rounding and chunks, failed puts, the exception path) | 216 | 0 | 216 | 432 |
+| AS3 feat(audio-sdl3): follow device changes | AS2 | `Poll`, `GetPlaybackDevices` 48 (2 L); rules 96 (4 R: format change, removed device, no device, names) | 144 | 0 | 144 | 288 |
+| AS4 feat(audio-sdl3): decode Ogg Vorbis streams | AS1, AU11 | `CreateDecoder`, `Decode`, `Dispose` 72 (3 L); rules 120 (5 R: stream ownership, loop properties, start frame, negative statuses, short counts) | 192 | 0 | 192 | 384 |
+| AS5 test(aot): smoke-test audio streaming | AS4, AS2, AU28 | the `audio-stream` scenario in `tests/BrutalEngine.Aot.Smoke` and its CI lines (tests only, about 220) | 0 | 0 | 220 | 220 |
+
+The rows come to about 16,100 counted lines: Audio about 14,200, Audio.Sdl3 about 1,900. Rows below 400 are kept where merging two would pass 650: AU3 (with AU2, 843), AU11 (with AU10, 876), AU20 (with AU21, 773), the three DSP rows (each its own reference buffers), AS3 (the only part a real device must verify) and AS4. Outside this split: the Runtime's step 80, its default Audio module and options (the runtime note's revision, blocked by AU29 and AS2), the asset loaders (#282's A33, blocked by AU3 and AU28), the audio importer and its one-shot decode smoke entries (#283), and a debug-overlay audio panel (reads `Statistics`, `GetLevels` and voice states).
+
+## Levels of control
+
+What each level of control ([ADR-0019](../adr/0019-levels-of-control.md)) offers for audio.
+
+| Level | Offers | Through |
+|-------|--------|---------|
+| Use | Sound with no setup: the Runtime starts the engine and the default module; scripts and systems call `Play` with a clip from an `AssetRef<AudioClip>`, music streams on the `music` bus | `EngineContext.Audio`, `Play`, `OpenStream` (sections 1 and 8) |
+| Configure | The bus graph, bus volumes and effects as the project's mixer setup file or `ApplySetup`; voice and stream limits, the sample rate, the buffer size; the output device by name, changed at run time from a settings menu | `AudioMixerSetup`, `AudioEngineOptions`, `GetPlaybackDevices`, `SelectDevice` |
+| Extend | Custom DSP effects on any bus; custom streaming sources (procedural music, a network voice stream, another codec decoded in managed code) | `IAudioEffect`, `IAudioStreamSource` |
+| Replace | Another device backend (a different audio API, an offline renderer); another `IAudioEngine` altogether (ADR-0004's FMOD path); no Runtime at all (section 8's calls) | `IAudioBackend`, `IAudioEngine`, `HostBackends` (section 8) |
+
+**Stable extension points** (ADR-0019, decision 3): `IAudioEffect`, `IAudioStreamSource`, `IAudioBackend` with `IAudioDevice`, `IAudioRenderer` and `IAudioDecoder`, and `IAudioEngine`. Each is public API with the contract in sections 1, 2, 4 and 5, tests (section 11) and the example below. `AudioEngine`, `AudioClip` and the setup records are sealed: used, not subclassed.
+
+- **`IAudioEffect`** is called on the audio thread with an interleaved stereo block of at most 256 frames; it must not allocate, lock, block, call the engine or throw (decision 6: an extension called on the hot path keeps the hot-path rules), and must allocate everything in `Prepare`. A setup names it as `Custom(name)` and `ApplySetup`'s `customEffects` maps the name to a factory; the factories aren't kept after the call. An unknown name is a `Warning` and a pass-through slot, so an edited setup never stops play.
+- **`IAudioStreamSource`** runs on the stream worker and may allocate and block; it must produce looped sequences as section 5 says, and report its end with a short count.
+
+```csharp
+sealed class Bitcrush : IAudioEffect             // game code; in the setup: { "kind": "custom", "name": "game.bitcrush" }
+{
+    private float _step = 1f / 16f;
+    public void Prepare(AudioFormat format, int maxBlockFrames) { }
+    public void Process(Span<float> block) { for (int i = 0; i < block.Length; i++) block[i] = MathF.Round(block[i] / _step) * _step; }
+    public void Reset() { }
+    public void Dispose() { }
+}
+```
+
+## Editor needs
+
+What the editor needs from audio ([ADR-0020](../adr/0020-editor-before-1-0.md)): data it saves, inspects or edits live, and how audio behaves inside a host it doesn't own.
+
+- **One engine, several worlds.** The editor owns one `AudioEngine` (one device) for its whole session and gives each world a scope: the play world's voices go to a play scope, the editor's previews to a preview scope, and the edit world plays nothing, because no game systems run in edit mode. Pausing play, or the Game view losing focus, calls `SetScopePaused(play, true)`: voices hold their sample position, streams stay buffered, and resume continues sample-accurately. Stop calls `StopScope(play)` then `DestroyScope(play)`. Scopes are independent of buses, so a preview isn't affected by the game's bus mutes.
+- **Clip preview outside play mode.** The Assets panel plays a clip, or the first seconds of a stream, in the preview scope with `Play` and stops it with `Stop`; the clip comes from the editor's own asset database. `GetLevels(Master)` drives a meter. A waveform view renders a clip through `OfflineAudioBackend` with a separate engine, never touching the device.
+- **The mixer setup as text data.** The project keeps its bus graph in a `*.audiomixer.json` file under ADR-0022's rules ([ADR-0022](../adr/0022-text-scenes.md)): `ToJson` writes a fixed layout (a format version, buses in declaration order, one object per bus with fields in declaration order, effects in chain order, numbers in invariant shortest round-trip form, fixed indentation, no timestamps or editor state), so saving an unchanged setup changes no bytes. Buses are identified by their unique names, never by position. The editor's mixer panel (a later editor version) edits it live: `ApplySetup` swaps the graph at a block boundary, keeps every voice and every bus handle whose name survives, and moves voices on a removed bus to `master`.
+- **A host the engine doesn't own.** The engine has no loop and no window; it needs only `Update` once per frame on its owner thread, which the editor's host calls from its own loop. A host that stops calling it (a paused editor loop) loses nothing: commands stay staged, voices keep playing on the audio thread, finished voices keep their slots and events wait for the next `Update`; only the device polls pause. Engines can be created and disposed several times in one process (tests do it), and the backend's SDL lifetime doesn't depend on the platform's (section 6).
+- **Game-code reload** ([ADR-0021](../adr/0021-reload-game-code.md)). The engine holds no game-assembly types except the custom effects and stream sources a game hands it, and no delegates or callbacks into game code: events are polled, and `ApplySetup` drops its factories at once. Before the game's load context unloads, the editor stops the play scope (its sources retire), re-applies the project's setup without the game's custom effects (they retire), and calls `DrainRetired`; a `false` names the audio engine as the likely holder in the editor's unload report. AU30's test loads, plays and unloads a game assembly repeatedly and fails if the context isn't collected.
+- **Inspection.** The editor's later audio panel and the debug overlay's voice list read `Statistics`, `GetLevels`, `GetState` and `Events`: owner-thread reads that allocate nothing.
+
+## Consistency with ADR-0004, ADR-0017 and Architecture 3.11
+
+| They say | This note | Why |
+|----------|-----------|-----|
+| "reopening the default device on change" (3.11) | SDL3 migrates a default logical device itself; the engine reopens only a named device that disappeared | Section 7: SDL's own mechanism, cited from its source |
+| State back "the same way", through a lock-free queue (3.11) | Voice completion through per-slot words; other events through a ring | Completion must not be lost when a ring is full |
+| Stale handles throw (3.5) | Voice handles return false; bus and scope handles throw | Voices end asynchronously, by the sound's own length |
+| Thread checks "asserted in debug builds" (3.2) | Owner-thread checks in every build; the audio-thread guard in development builds | As Platform, Graphics, World and Runtime |
+| "debug builds instrument it" (docs/05) | The callback's allocation counter in every build, the guard in development builds | The counter costs two thread-local reads per callback |
+| ADR-0017 leaves to this note: sample format, short/long threshold, long non-Vorbis sources, CI re-cooks, stream ownership on failure, mid-stream truncation | `Int16` by default; 10 s; cooked to PCM with a warning; no re-cook comparison; the caller never closes after `closeio`; judged against the cooked frame count | Sections 1 and 5 |
+
+Nothing here deviates from an ADR. ADR-0004's `IAudioEngine` is the engine abstraction, SDL3 audio streams are the device layer, and the mixer is ours; ADR-0017's decoder-only use of SDL3_mixer, its track path and its lifetime rules are followed as written.
+
+## Not verified
+
+- The note is design only; no audio code exists yet. ADR-0017's prototype measured the decode and stream paths on Linux and Windows with the `dummy` driver.
+- SDL behaviour cited from SDL's source or documentation, not observed: default-device migration and the zombie device (section 7), that `SDL_GetAudioDeviceFormat` on a logical id reports the migrated device's format, the `SDL_AUDIO_DRIVER` hint taking effect when the audio subsystem starts after video, the dummy and disk drivers' timescale hints, and the callback running with the stream lock held. AS2 and AS3 verify what the `dummy` and `disk` drivers can show; migration and removal need a real device (section 11's checklist), and the reference machine's audio output hasn't been confirmed yet.
+- SDL_mixer behaviour from its `release-3.2.4` source: stream closing on `MIX_SetTrackIOStream` failures, the refcounted `MIX_Init`, and decode errors ending as a short count. AS4's tests pin each one.
+- What a flipped byte inside a Vorbis audio packet does (silence, an early end or noise) wasn't run; AS4 records it.
+- The cost of 256 voices with Hermite resampling and the DSP set on the reference machine, garbage-collection pauses on the audio thread, and real-device latency: measured by AU30's stress test and later benchmarks, not here.
+- Windows and Linux are the tested targets; macOS keeps its code paths but nothing ran there ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)).
+- The asset loaders (#282) and the importer (#283) aren't merged; this note fixes only what they call and read.
