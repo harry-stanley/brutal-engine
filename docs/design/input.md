@@ -56,7 +56,8 @@ public enum ControlKind : byte
     MouseWheel,         // Code: AxisComponent; wheel amount since the last read
     MouseWheelStep,     // Code: 0 X+, 1 X-, 2 Y+, 3 Y-; one press and release per whole notch
     MousePosition,      // Code: AxisComponent; window coordinates
-    // Appended by the gamepad issue (section 6): GamepadButton, GamepadAxis, GamepadHalfAxis
+    // 8-10 are appended by the gamepad issue (section 6): GamepadButton, GamepadAxis, GamepadHalfAxis
+    Custom = 11,        // Code: 0-63; a value the game sets (Levels of control)
 }
 
 public enum AxisComponent : byte { X = 0, Y }
@@ -74,6 +75,7 @@ public readonly record struct InputControl
     public static InputControl ForMouseWheel(AxisComponent component);
     public static InputControl ForMouseWheelStep(AxisComponent component, bool negative);
     public static InputControl ForMousePosition(AxisComponent component);
+    public static InputControl ForCustom(int index);       // 0..63
     public static bool TryParse(ReadOnlySpan<char> text, out InputControl control);
     public override string ToString();       // the text form below; allocates
 }
@@ -92,6 +94,7 @@ public readonly record struct InputControl
 | `MouseButton` | `mouse:<MouseButton member name>` | `mouse:Left`, `mouse:X1` |
 | `MouseDelta`, `MouseWheel`, `MousePosition` | `mouse-delta:X`, `mouse-wheel:Y`, `mouse-position:X` | |
 | `MouseWheelStep` | `mouse-wheel:Y+`, `mouse-wheel:Y-` (and `X+`, `X-`) | |
+| `Custom` | `custom:<index>`, decimal 0-63 without leading zeros | `custom:0`, `custom:12` |
 
 Member names match `Enum.GetNames<T>()` exactly, ignoring case (never `Enum.TryParse`, which accepts numbers and comma lists); `Unknown` and `None` are rejected, and `ToString` writes the declared casing. A `keycode:` character must be one Unicode scalar that `Keycode.IsCharacter` accepts; ASCII upper-case letters fold to lower case, because SDL reports letter keys as lower-case code points (`docs/design/platform.md:250`). `TryParse` allocates nothing; it runs at load time.
 
@@ -119,23 +122,31 @@ public sealed record InputBinding
     public IReadOnlyList<InputProcessor> Processors { get; init; } = [];
 }
 
-public enum ProcessorKind : byte { None = 0, Deadzone, Scale, Invert, Normalize }
+public enum ProcessorKind : byte { None = 0, Deadzone, Scale, Invert, Normalize, Custom }
 
 public readonly record struct InputProcessor
 {
     public ProcessorKind Kind { get; }
     public float X { get; }      // Deadzone: lower bound; Scale: x factor; Invert: 1 inverts X
     public float Y { get; }      // Deadzone: upper bound; Scale: y factor; Invert: 1 inverts Y
+    public string? Name { get; } // Custom: the registered processor's name; null for the others
     public static InputProcessor Deadzone(float lower, float upper);
     public static InputProcessor Scale(float x, float y);
     public static InputProcessor Invert(bool x, bool y);
     public static InputProcessor Normalize();
+    public static InputProcessor Custom(string name, float x, float y);
+}
+
+public interface IInputProcessor  // extension point (Levels of control): main thread; pure, allocation-free, never throws
+{
+    float Process(float value, float x, float y);       // scalar bindings and actions; x, y: the map's arguments
+    Vector2 Process(Vector2 value, float x, float y);   // vector bindings and actions
 }
 ```
 
 **2D convention.** Every 2D value uses window coordinates' directions, +X right and **+Y down**: mouse positions and deltas (`docs/design/platform.md:244`), SDL's stick axes (section 6), and so `Axis2D` composites too (`Down - Up`). The wheel is the exception: `MouseWheel` and `MouseWheelStep` keep Platform's direction, +Y away from the user and +X right (`docs/design/platform.md:222`), so `mouse-wheel:Y+` is a notch scrolled away. Nothing is flipped behind the game's back; a y-up game inverts once with `Invert(false, true)` on the action.
 
-**Values.** A button-like control reads 0 or 1. `MouseDelta` and `MouseWheel` read the amount accumulated since the view's last sample (section 3); `MousePosition` reads the last position. A binding's value is its control's value (a scalar), or its composite's (a scalar for `Axis1D`, a `Vector2` otherwise); it is 0 when any modifier isn't held; then its own processors run in order. An action takes the value of the binding with the **largest magnitude** (ties: the lower index), so a key and a stick bound to one action never add up to double speed, and then runs its own processors. A button is pressed while that magnitude is at least `PressThreshold`; `GetMagnitude` reads it.
+**Values.** A button-like control reads 0 or 1. `MouseDelta` and `MouseWheel` read the amount accumulated since the view's last sample (section 3); `MousePosition` reads the last position; `Custom` reads the last value the game set (Levels of control). A binding's value is its control's value (a scalar), or its composite's (a scalar for `Axis1D`, a `Vector2` otherwise); it is 0 when any modifier isn't held; then its own processors run in order. An action takes the value of the binding with the **largest magnitude** (ties: the lower index), so a key and a stick bound to one action never add up to double speed, and then runs its own processors. A button is pressed while that magnitude is at least `PressThreshold`; `GetMagnitude` reads it.
 
 **Processors**, exactly (`m` is `|v|` for a scalar, the length for a vector):
 
@@ -145,6 +156,7 @@ public readonly record struct InputProcessor
 | `Scale(x, y)` | `v * x` | `(v.X * x, v.Y * y)` | finite |
 | `Invert(x, y)` | `-v` when `x` | negate the chosen components | |
 | `Normalize()` | clamp to `[-1, 1]` | `v / m` when `m > 1`, else unchanged (diagonal keys give length 1; a stick inside the circle keeps its magnitude) | |
+| `Custom(name, x, y)` | the registered `IInputProcessor`'s `Process(v, x, y)` | the same, vector overload | name in the action-name grammar; `x`, `y` finite |
 
 The arithmetic is IEEE single precision in this order, with `MathF.Sqrt` for lengths, so it is deterministic (section 7). Factories throw `ArgumentOutOfRangeException` outside the valid arguments.
 
@@ -192,7 +204,7 @@ public sealed class InputMap                                         // immutabl
 
 - Names follow the grammar; action names are unique across the whole map (so `GetButton("jump")` is unambiguous), context names among contexts. Limits: 64 contexts, 4,096 actions, 16 bindings per action, 4 modifiers per binding, 8 processors per list.
 - **By action kind:** a `Button` takes simple button-like or analog bindings (pressed at `PressThreshold`), never `MouseDelta`, `MouseWheel` or `MousePosition`; an `Axis1D` takes simple bindings or `Axis1D` composites; an `Axis2D` takes `Axis2D` or `Vector2` composites only. `KeyRepeat` is valid on buttons only.
-- **Composites:** each part of the kind exactly once and no other; `Axis1D` and `Axis2D` parts button-like; `Vector2` parts not button-like and all delta or all level. `Control` is default exactly when `Composite` isn't `None`.
+- **Composites:** each part of the kind exactly once and no other; `Axis1D` and `Axis2D` parts button-like; `Vector2` parts not button-like and all delta or all level (`Custom` controls are level controls). `Control` is default exactly when `Composite` isn't `None`.
 - **Controls and processors:** kinds and codes defined and in range (`Scancode.Unknown`, `Keycode` 0 and `MouseButton.None` rejected); modifiers button-like; processor kinds defined and not `None`, arguments valid.
 
 `InputMap` and the definition records are immutable and thread-safe, so an asset loader may build a map on a worker thread (section 9). Building a map allocates (tables, the canonical JSON and its hash); it never runs in a frame.
@@ -211,6 +223,7 @@ public sealed record InputOptions
     public IPlatform? Platform { get; init; }              // for rumble only (section 6); null: rumble is Unavailable
     public GamepadAssignment GamepadAssignment { get; init; } = GamepadAssignment.FirstFreePlayer;
     public bool GamepadsWhileUnfocused { get; init; }      // section 6
+    public IReadOnlyDictionary<string, IInputProcessor> CustomProcessors { get; init; } = ReadOnlyDictionary<string, IInputProcessor>.Empty;
 }
 
 public sealed class InputService
@@ -265,6 +278,7 @@ public sealed class InputService
     public Result Rumble(int player, GamepadRumble rumble);
 
     public InputRecorder StartRecording(InputRecorderOptions options);   // section 7
+    public void SetCustomControl(int index, float value);  // Levels of control: applied at the next BeginFrame
 }
 
 public sealed class InputView                              // what systems read
@@ -577,7 +591,7 @@ public sealed class InputReplayer
     public static Result<InputReplayer> Create(InputService input, InputRecording recording);
     public bool IsFinished { get; }
     public long FrameIndex { get; }
-    public ReplayFrame NextFrame();            // InvalidOperationException when finished
+    public ReplayFrame NextFrame();            // applies the frame's custom control values first; InvalidOperationException when finished
 }
 
 public readonly ref struct ReplayFrame
@@ -589,7 +603,7 @@ public readonly ref struct ReplayFrame
 }
 ```
 
-**What is recorded:** from `StartRecording` on, at each `BeginFrame`, the batch's events of the kinds Input applies (section 2's table: keys, text, mouse, focus, restore, mouse enter and leave, gamepad kinds once they exist), `frameDelta`, the capture passed with it (section 8) and whether `MarkBatchesSkipped` came before it; and, when the next `BeginFrame` comes, how many `BeginFixedStep` calls the frame made. `StartRecording` stores the **start state** and then calls `Rebase()` (section 3): the map's `ContentHash`; the options replay depends on (`Players`, `TextCapacityBytes`, `GamepadAssignment`, `GamepadsWhileUnfocused`); the user bindings; the context stack and the keyboard-and-mouse player; the device state (focus, `IsInWindow`, the mouse position, each held key with the keycode stored at its press, the held mouse buttons); and each tracked gamepad's player, buttons and axes. Pending edges, sums, wheel-step remainders and the views aren't stored: `Rebase` clears them, and the masks it sets follow from the stored state. `StartRecording` while a rebind operation is listening or completed is an `InvalidOperationException`, because the operation's masks aren't recorded. Recording appends into the buffer allocated at the start, so a recorded frame allocates nothing; when the buffer is full, or a frame makes more than 65,535 fixed steps, recording stops and `IsTruncated` is set. `Stop` closes the last frame with its step count. One recorder at a time (`InvalidOperationException`).
+**What is recorded:** from `StartRecording` on, at each `BeginFrame`, the batch's events of the kinds Input applies (section 2's table: keys, text, mouse, focus, restore, mouse enter and leave, gamepad kinds once they exist), `frameDelta`, the capture passed with it (section 8), the custom control values applied at its start, and whether `MarkBatchesSkipped` came before it; and, when the next `BeginFrame` comes, how many `BeginFixedStep` calls the frame made. `StartRecording` stores the **start state** and then calls `Rebase()` (section 3): the map's `ContentHash`; the options replay depends on (`Players`, `TextCapacityBytes`, `GamepadAssignment`, `GamepadsWhileUnfocused`); the user bindings; the context stack and the keyboard-and-mouse player; the device state (focus, `IsInWindow`, the mouse position, each held key with the keycode stored at its press, the held mouse buttons); and each tracked gamepad's player, buttons and axes. Pending edges, sums, wheel-step remainders and the views aren't stored: `Rebase` clears them, and the masks it sets follow from the stored state. `StartRecording` while a rebind operation is listening or completed is an `InvalidOperationException`, because the operation's masks aren't recorded. Recording appends into the buffer allocated at the start, so a recorded frame allocates nothing; when the buffer is full, or a frame makes more than 65,535 fixed steps, recording stops and `IsTruncated` is set. `Stop` closes the last frame with its step count. One recorder at a time (`InvalidOperationException`).
 
 **The file format**, version 1, little-endian, floats as IEEE bits:
 
@@ -598,7 +612,7 @@ public readonly ref struct ReplayFrame
 | Header, 64 bytes | 0: ASCII `BEINPREC`; 8: `u16` format version (1); 10: `u16` flags (0); 12: `u32` start-block length `S`; 16: 32-byte map `ContentHash`; 48: `u64` frame count; 56: 8 bytes reserved (0) |
 | Start block, `S` bytes, packed in this order | `u8` context count, then each context's name as `u8` length + UTF-8; `u32` length + the user bindings as section 5's JSON; `u8` player count; `u8` the keyboard-and-mouse player; `u8` `GamepadAssignment`; `u8` flags (bit 0 focused, bit 1 in window, bit 2 `GamepadsWhileUnfocused`; the others 0); `u32` `TextCapacityBytes`; `f32` mouse x, y; `u16` held-key count, then 8 bytes each (`u16` scancode, `u16` 0, `u32` the keycode stored at its press); `u8` held mouse buttons as `MouseButtons` bits (`src/BrutalEngine.Platform/PublicAPI.Unshipped.txt:175-181`); `u8` gamepad count (at most 16), then 40 bytes each (`u32` gamepad id, `u8` player or 255 for none, 3 bytes 0, `u32` held buttons as bits 0-25, `u32` 0, 6 `f32` axes); zero padding to a multiple of 8. Until the gamepad issues land the gamepad count is 0, so the format doesn't change then |
 | Each frame | A 24-byte frame header: 0 `u32` event count `E` (at most 65,536); 4 `u16` fixed steps; 6 `u16` flags (bit 0: batches were skipped before this frame; bits 1-3: the capture's `Keyboard`, `Mouse`, `TextInput`; the other bits 0); 8 `u32` text bytes `T` (at most 1 MiB); 12 `u16` the capture's `ReservedKey` scancode (0: none); 14 `u16` 0; 16 `i64` frame delta in `TimeSpan` ticks. Then `E` 40-byte event records, `T` bytes of UTF-8 text, and zero padding to a multiple of 8 |
-| Event record, 40 bytes | 0: `u16` `PlatformEventKind`; 2: `u16` 0; 4: `u32` window: 0 for the input window or no window, 1 for any other; 8: `i64` timestamp (kept for diagnostics; Input doesn't use it); 16-39: payload, zero unless listed. Keys: 16 `u16` scancode, 18 `u16` modifiers, 20 `u32` keycode, 24 `u8` repeat. Text: 16 `u32` offset into the frame's text, 20 `u32` length. Motion: 16-28 `f32` x, y, delta x, delta y; 32 `u8` buttons. Buttons: 16 `u8` button, 17 `u8` clicks, 20-24 `f32` x, y. Wheel: 16-28 `f32` x, y, mouse x, mouse y. Gamepads: 16 `u32` id, 20 `u8` button or axis, 24 `f32` value |
+| Event record, 40 bytes | 0: `u16` `PlatformEventKind`; 2: `u16` 0; 4: `u32` window: 0 for the input window or no window, 1 for any other; 8: `i64` timestamp (kept for diagnostics; Input doesn't use it); 16-39: payload, zero unless listed. Keys: 16 `u16` scancode, 18 `u16` modifiers, 20 `u32` keycode, 24 `u8` repeat. Text: 16 `u32` offset into the frame's text, 20 `u32` length. Motion: 16-28 `f32` x, y, delta x, delta y; 32 `u8` buttons. Buttons: 16 `u8` button, 17 `u8` clicks, 20-24 `f32` x, y. Wheel: 16-28 `f32` x, y, mouse x, mouse y. Gamepads: 16 `u32` id, 20 `u8` button or axis, 24 `f32` value. A custom control value is Input's own record, kind 65535, window 0, timestamp 0: 16 `u16` index, 20 `f32` value; a frame's custom records come before its platform events |
 | Trailer, 32 bytes | SHA-256 of everything before it |
 
 `Read` checks, before allocating anything it sizes from the data: the length (at least header plus trailer), the magic, the version (2 or above: `Unsupported`, "recorded by a newer engine"; 0: `InvalidData`), the trailer hash, then every length against the bytes left, every count against the limits above, the frame count against the frames present, kinds against the recorded set, enum values and flag bits, text ranges inside their frame and valid UTF-8, and names against the map grammar. Any failure is `InvalidData` naming the offset.
@@ -741,7 +755,7 @@ An input map is a JSON asset; `InputMap.FromJson` reads it and `InputMap.ToJson`
 }
 ```
 
-- **Mapping:** each JSON object is the record of section 1 with camel-case names (`passThrough`, `pressThreshold`, `keyRepeat`, `textEntry`, `blocksLowerContexts`); `kind` values `button`, `axis1d`, `axis2d`; composites name their parts (`negative`/`positive`, `up`/`down`/`left`/`right`, `x`/`y`); processors are `{ "kind": "deadzone", "lower", "upper" }`, `{ "kind": "scale", "x", "y" }`, `{ "kind": "invert", "x": bool, "y": bool }`, `{ "kind": "normalize" }`; controls use the text form of section 1.
+- **Mapping:** each JSON object is the record of section 1 with camel-case names (`passThrough`, `pressThreshold`, `keyRepeat`, `textEntry`, `blocksLowerContexts`); `kind` values `button`, `axis1d`, `axis2d`; composites name their parts (`negative`/`positive`, `up`/`down`/`left`/`right`, `x`/`y`); processors are `{ "kind": "deadzone", "lower", "upper" }`, `{ "kind": "scale", "x", "y" }`, `{ "kind": "invert", "x": bool, "y": bool }`, `{ "kind": "normalize" }`, `{ "kind": "custom", "name", "x", "y" }`; controls use the text form of section 1.
 - **Reading** uses source-generated `System.Text.Json` into internal DTOs, then `InputMap.Create`'s validation. `version` 1 only (higher: `Unsupported`; missing or lower: `InvalidData`); unknown properties are `InvalidData` (a typo in a binding must not silently do nothing); at most 1 MiB. `FromJson` is pure and thread-safe.
 - **Cooked form** is the canonical JSON: maps are a few KiB and load once, so a binary format would add a second reader for no gain. The cooker validates source maps with `FromJson` and writes `ToJson`'s bytes; that importer is the asset pipeline note's (#283) to register.
 
@@ -779,7 +793,7 @@ Input's earlier issues don't reference Assets, so they don't wait for it.
 
 **Ownership.** Runtime's default module, or the game that replaces it, owns the service; the game owns the map it passes; `InputMap` is shared and immutable, so one map can serve several services. Input never owns the `IPlatform`, the `VirtualFileSystem` or the batch it is given. A recorder and a replayer belong to their service and stop being usable when another starts.
 
-**Allocation.** Steady-state frames allocate **nothing**: `BeginFrame` over every event kind, `BeginFixedStep`, `Rebase`, `MarkBatchesSkipped`, every view read, `PushContext`/`PopContext` (visibility arrays are sized at `SetMap`), `Text`, `Mouse`, `IsKeyDown`, `GamepadChanges`, `Rumble` on success, recording within capacity, and `NextFrame`. These allocate, and never belong in a measured frame (Runtime's `MarkFrameNonSteady`): constructing the service; `SetMap`; name lookups that fail (the exception); building, parsing and writing maps; `StartRebind` and its completion (the conflict list) and `Apply`; `SetBinding`, `ResetBinding(s)`; user-bindings load, save, `GetUserBindings` and `ApplyUserBindings`; `StartRecording`, `ToRecording`, `ToBytes`, `Read` and `InputReplayer.Create`; and failures (their messages). Device state for the 16 trackable gamepads is allocated with the service, so hot-plug allocates nothing in Input (the platform's `Gamepads` snapshot does).
+**Allocation.** Steady-state frames allocate **nothing**: `BeginFrame` over every event kind, `BeginFixedStep`, `Rebase`, `MarkBatchesSkipped`, every view read, `PushContext`/`PopContext` (visibility arrays are sized at `SetMap`), `Text`, `Mouse`, `IsKeyDown`, `GamepadChanges`, `SetCustomControl`, `Rumble` on success, recording within capacity, and `NextFrame`. These allocate, and never belong in a measured frame (Runtime's `MarkFrameNonSteady`): constructing the service; `SetMap`; name lookups that fail (the exception); building, parsing and writing maps; `StartRebind` and its completion (the conflict list) and `Apply`; `SetBinding`, `ResetBinding(s)`; user-bindings load, save, `GetUserBindings` and `ApplyUserBindings`; `StartRecording`, `ToRecording`, `ToBytes`, `Read` and `InputReplayer.Create`; and failures (their messages). Device state for the 16 trackable gamepads is allocated with the service, so hot-plug allocates nothing in Input (the platform's `Gamepads` snapshot does).
 
 **Failure modes.**
 
@@ -792,8 +806,11 @@ Input's earlier issues don't reference Assets, so they don't wait for it.
 | Recorder buffer full | Recording stops, `IsTruncated` set; never an exception in a frame |
 | More text in a frame than `TextCapacityBytes` | Cut at a code-point boundary, counted in `TruncatedTextCount` |
 | Rumble without a pad, platform or support | `NotFound`, `Unavailable`, `Unsupported` |
+| A map naming a custom processor the service doesn't have | Valid: `Warning` logged once per name at construction or `SetMap`; the processor passes values through unchanged |
+| An exception from a game's `IInputProcessor` | Propagates out of `BeginFrame` or `Rebase`: a bug in game code, under the host's crash rule |
 | Wrong thread | `WrongThreadException` |
-| Default or foreign ids; unknown names; a name reused with another kind in `SetMap`; invalid arguments | `ArgumentException`, `InvalidOperationException` (`SetMap`) |
+| Default or foreign ids; unknown names; a name reused with another kind in `SetMap`; invalid arguments (a NaN or out-of-range custom control) | `ArgumentException`, `ArgumentOutOfRangeException`, `InvalidOperationException` (`SetMap`) |
+| More than 256 `SetCustomControl` calls between two `BeginFrame`s | `InvalidOperationException` |
 | Context misuse (push twice, pop the wrong top, deeper than 16); a second rebind or recorder; recording or replay while a rebind is listening or completed; `Apply` outside `Completed`; `NextFrame` after the end | `InvalidOperationException` |
 
 ## 11. Testing
@@ -801,6 +818,7 @@ Input's earlier issues don't reference Assets, so they don't wait for it.
 All pure, in `tests/BrutalEngine.Input.Tests`, on Windows and Linux CI. Batches are built without SDL through Platform's public buffer and factories (section 7's citations), and the clock is never read.
 
 - **Unit tests** for every rule: id resolution, staleness across `SetMap` and the kind-change exception; control text forms (every kind, case folding, every rejection: numbers, comma lists, `Unknown`, `None`, upper-case keycode letters folded); every validation rule of `InputMap.Create` with a row each side of every limit; each processor's formula at and around its bounds; composites (both keys of an axis held give 0, diagonals, modifiers); sampling (repeats, focus loss releasing in order, releases from other windows, default-window events, keycode release after a layout change, wheel notches from fractional amounts); skipped batches (a key and a button held, a minimise batch carrying their releases and `WindowFocusLost` never passed in, then a batch with `WindowRestored`: both read up after it with one release edge each and no press; the same with only `WindowFocusGained`; `MarkBatchesSkipped` releasing before the next batch's first event; a key held through the restore needs a new press); contexts (consumption by binding, modifiers not consuming, `TextEntry` blocking keys except its own, `BlocksLowerContexts`, newly visible held controls masked, pass-through HUD keeping a held key, a covered action's release edge, pending fixed edges delivered after covering, misuse); rebinding (each state change, the held-at-start mask, the consumed completing press, cancel and excluded controls, each resolution including `Swap` with several conflicts, illegal controls); user-bindings JSON (round trip, each version rule, a foreign map, every skipped-entry kind, size limits); recording format (round trip, every `Read` rejection, the hash and map checks); the overlay's `InputCapture` (a captured key press, mouse press, motion, wheel notch and text each reach no action, rebind or `Text` while raw state sees them; their releases in a later uncaptured batch make no edge; a press before capture released during it releases the action; the reserved key and the text right after it never reach the game, the text after another key does; capture applies to its own batch only; `Capture` reads what was passed).
+- **Extension points:** custom processors (registered and unregistered names and the warning, evaluation in order with the built-ins, scalar and vector overloads with the map's arguments, the example below, a processor that allocates failing the allocation test); custom controls (the text form, each binding kind, clamping, NaN, the 256 limit, values applied in call order before the batch's events, untouched by focus, capture and `Rebase`, recorded and replayed).
 - **Property tests (CsCheck)** against a reference model written separately in the test project: random per-frame event lists and step counts (zero steps over-sampled, press and release in one frame over-sampled); after every step, the fixed view's press count equals the model's edges since the previous step, every edge reaches exactly one step, the sum of fixed deltas equals the sum of frame deltas, and the frame view equals the model per frame. Random context stacks and bindings: an action sees a control exactly when the model's top-down walk says so. Random `Rebase` calls, over-sampled while controls are held and between `BeginFrame` and the frame's steps: no edge from before the call reaches any view after it, a masked control makes no edge until it is released and pressed again, and every level after the call equals the model's with the masked controls removed. Random `Axis2D` inputs through `Normalize` never exceed length 1.
 - **Allocation tests** (`GC.GetAllocatedBytesForCurrentThread`, background GC off in the project as Core does): 1,000 frames that each carry **every** event kind Input applies, read through each kind's payload, plus `BeginFixedStep`, every view read, a push and a pop, and recording, allocate 0 bytes; also under the Windows dynamic coverage CI runs.
 - **Replay determinism:** record a scripted run, replay it on a fresh service, and compare every read the determinism claim lists, in every frame and step, bit for bit; the same for a recording started mid-session, after mouse motion, with the window unfocused, a key (bound by keycode, after a layout change) and a mouse button held, half a wheel notch accumulated and a context pushed; a recording whose frames carry captures and a reserved key; a replaying service created with other options is rejected; a committed version-1 recording fixture keeps replaying identically, so a format change can't slip in.
@@ -858,6 +876,8 @@ In the Scope column each term is its lines, then its unit in parentheses; Src is
 | I26 feat(input): replay input | I25 | `InputReplayer.Create`, `NextFrame` 54 (2 L); `IsFinished`, `FrameIndex` 26 (2 D); `ReplayFrame` 39 (3 D); rules 104 (4 R: hash and options checks, restoring the state, window mapping, the determinism tests and committed fixture) | 223 | 9 | 223 | 455 |
 | I27 feat(input): load input maps through the asset database | I26 (same project); #282 merged and the Assets loader contract on `main` | `InputMapLoader` 108 (4 L: the constructor and about three contract members); the `Input -> Assets` edge in `EngineLayers` and [architecture tests](architecture-tests.md#the-layer-map) 3 | 111 | 5 | 108 | 224 |
 | I32 feat(input): apply the debug overlay's capture | I26 | `InputCapture` 35 (V); the `BeginFrame` overload 27 (L); `InputCapture.None`, `Capture`, `ReplayFrame.Capture` 39 (3 D); rules 130 (5 R: keyboard capture, mouse capture, the reserved key and its text, text input left to the overlay, recording the capture) | 231 | 22 | 231 | 484 |
+| I33 feat(input): add custom input processors | I32 | `IInputProcessor` 39 (3 D); `ProcessorKind.Custom` 4; `InputProcessor.Custom`, `Name` 26 (2 D); `InputOptions.CustomProcessors` 13 (D); rules 130 (5 R: the name grammar, the JSON form, lookup with the unregistered warning, evaluation order with the built-ins, the exception rule) | 212 | 8 | 212 | 432 |
+| I34 feat(input): add custom controls | I33 | `ControlKind.Custom` 4; `InputControl.ForCustom` 13 (D); `SetCustomControl` 27 (L); rules 156 (6 R: the text form, what a custom control binds to, clamping and the limit, applying before the batch, no focus, capture or mask, recording and replaying the values) | 200 | 3 | 200 | 403 |
 | PG1 feat(platform): add gamepad ids and enums | this note (the 0.2.0 freeze has lifted) | `GamepadId` 25 (W); `GamepadButton` 115 (E26); `GamepadAxis` 35 (E6); `GamepadType` 59 (E12) | 234 | 49 | 234 | 517 |
 | PG2 feat(platform): add gamepad event kinds and payloads | PG1 | `GamepadDeviceData`, `GamepadButtonData`, `GamepadAxisData` 105 (3 V); six `PlatformEventKind` members 24; three factories 81 (3 L); three views 39 (3 D) | 249 | 21 | 249 | 519 |
 | PG3 feat(platform): open and rumble gamepads | PG2 | `GamepadRumble` 35 (V); `GamepadInfo` 78 (6 D); `IPlatform.Gamepads`, `RumbleGamepad` 54 (2 L); Platform.Sdl3's gamepad init 26 (R) and open and close 27 (L) | 220 | 13 | 220 | 453 |
@@ -868,6 +888,34 @@ In the Scope column each term is its lines, then its unit in parentheses; Src is
 | I31 feat(input): rumble gamepads | I30; PG3 | `InputOptions.Platform` 13 (D); `Rumble` 27 (L); its failures 26 (R) | 66 | 2 | 66 | 134 |
 
 Rows below 400 are kept where merging two would pass 600: I6 (with I7, 813), I23 and I24 (writing and reading the format, 737 together) and PG4 (with PG3, 845). I27 waits on #282's contract, so it stays apart from the JSON work; I31 is the only part that needs a real device to verify, so it is kept apart too. The rows come to about 16,500 counted lines: Input about 14,600, Platform's gamepad work about 1,900. Each Input issue's CHANGELOG entry goes under `## [Unreleased]`.
+
+## Levels of control
+
+What each level of control ([ADR-0019](../adr/0019-levels-of-control.md)) offers for input:
+
+| Level | Offers | Through |
+|-------|--------|---------|
+| Use | Input with no setup: Runtime's default module loads the project's action map and the player's saved bindings and applies the overlay's capture; scripts and systems read actions through views | `EngineContext.Input`, `InputView` (sections 1 and 8) |
+| Configure | The action map (actions, bindings, composites, contexts, `Deadzone`, `Scale`, `Invert`, `Normalize`), written as JSON or edited in the editor; rebinding at runtime with user bindings saved to `user://`; the service's options (players, initial contexts, text capacity, gamepad assignment) | `*.inputmap.json` (section 9), `StartRebind` and `UserBindingsFile` (section 5), `InputModuleOptions.Configure` (section 8) |
+| Extend | Custom processors (response curves, smoothing); custom controls that a game's own device code feeds (a MIDI or serial controller, a network-driven pad, a gesture recogniser), bound and rebound like any control | `IInputProcessor`, `SetCustomControl` (section 1) |
+| Replace | Remove the default module and drive an `InputService` from the game's own module or host, or swap Input for the game's own system over `Platform.Events`; Input also works as a library with no host at all | `EngineOptions.Input = null`, section 8's calls |
+
+**Stable extension points** (`docs/adr/0019-levels-of-control.md:61-63`): `IInputProcessor` and `SetCustomControl`, each public API under semver with the contract below, tests (section 11) and the example here. Everything else is used, not subclassed: `InputService`, the views and the definition records are sealed, and the file formats are versioned data. A new kind of OS device reaches Input as Platform events, through a level-4 platform backend that emits the existing kinds.
+
+- **`IInputProcessor`.** Registered by name in `InputOptions.CustomProcessors` (names in the action-name grammar) and named in the map as `Custom(name, x, y)`. Called on the main thread inside `BeginFrame` and `Rebase`, wherever the built-in processors run; it must not allocate or keep state between calls (`docs/adr/0019-levels-of-control.md:68-69`), and must be a pure function of its arguments, or replays diverge (section 7). A map naming a processor the service doesn't have is still valid data, so an edited map never stops play: a `Warning` is logged once and values pass through unchanged.
+- **Custom controls.** `SetCustomControl(index, value)` on the main thread between two `BeginFrame` calls; the value is clamped to [-1, 1] and applied, in call order, at the start of the next `BeginFrame`, before that batch's events. They are level controls (a `Button` binding is pressed at its threshold), untouched by focus, capture and `Rebase`'s masks (analog levels aren't masked, section 3), and recorded (section 7).
+
+```csharp
+sealed class ResponseCurve : IInputProcessor    // game code; in the map: { "kind": "custom", "name": "game.curve", "x": 0.3 }
+{
+    public float Process(float value, float x, float y) => x * value + (1 - x) * value * value * value;
+    public Vector2 Process(Vector2 value, float x, float y)
+    {
+        float m = value.Length();
+        return m == 0 ? value : value * (Process(m, x, y) / m);
+    }
+}
+```
 
 ## Consistency with Architecture 3.10 and the platform note
 
