@@ -155,7 +155,7 @@ Adding a backend means implementing `BrutalEngine.Graphics` and passing the same
 - **Shapes and debug draw:** lines, rectangles, circles and polygons (anti-aliased), used by debug overlays and tools.
 - **Render layers and targets:** per-layer render targets for effects, render-to-texture, screen capture.
 - **Text:** see 3.12.
-- **Lighting and post-processing (M4):** point, spot and global 2D lights. Normal maps for sprites. Shadow casting from occluder polygons (shadow-map-per-light or ray-marched 1D shadow maps, chosen in M4 after benchmarking both). The post chain (bloom, colour grading LUT, vignette, chromatic aberration, CRT/scanline presets for pixel art) runs on the frame graph.
+- **Lighting and post-processing (M6):** point, spot and global 2D lights. Normal maps for sprites. Shadow casting from occluder polygons (shadow-map-per-light or ray-marched 1D shadow maps, chosen in M6 after benchmarking both). The post chain (bloom, colour grading LUT, vignette, chromatic aberration, CRT/scanline presets for pixel art) runs on the frame graph.
 
 ## 3.10 Input (`BrutalEngine.Input`)
 
@@ -192,7 +192,7 @@ Adding a backend means implementing `BrutalEngine.Graphics` and passing the same
 
 ## 3.14 Tilemaps (`BrutalEngine.Tilemaps`)
 
-Chunked tile layers (renders only visible chunks, rebuilds only dirty chunks), tile sets with per-tile metadata, animated tiles, auto-tiling rules, collision shape generation into Physics2D (merged into optimal polygons), and Tiled/LDtk import through the cooker. Isometric and hexagonal orientations are on the M2 list, but can slip to M3 if needed without blocking M2's exit criteria.
+Chunked tile layers (renders only visible chunks, rebuilds only dirty chunks), tile sets with per-tile metadata, animated tiles, auto-tiling rules, collision shape generation into Physics2D (merged into optimal polygons), and Tiled/LDtk import through the cooker. Isometric and hexagonal orientations are on the M2 list, but can slip to M5 if needed without blocking M2's exit criteria.
 
 ## 3.15 Physics (`BrutalEngine.Physics2D`)
 
@@ -206,7 +206,7 @@ Chunked tile layers (renders only visible chunks, rebuilds only dirty chunks), t
 
 - **Sprite-sheet animation:** clips (frames, durations, events), imported from Aseprite tags and atlases.
 - **Property animation:** curves animating component fields (position, colour, scale) via source-generated accessors.
-- **Skeletal 2D:** bones, slots, attachments, mesh deformation and skinning (done on the GPU when supported), IK constraints and blending/layers. The runtime format is our own. Importers for authoring tools are chosen in M3 (open question Q3 in the [Roadmap](09-roadmap.md)). Spine's official runtimes may only be used by holders of a Spine Editor licence, and it is unclear how that applies to an importer or a reimplemented runtime. Spine support therefore needs a licence review before any work starts.
+- **Skeletal 2D:** bones, slots, attachments, mesh deformation and skinning (done on the GPU when supported), IK constraints and blending/layers. The runtime format is our own. Importers for authoring tools are chosen in M5 (open question Q3 in the [Roadmap](09-roadmap.md)). Spine's official runtimes may only be used by holders of a Spine Editor licence, and it is unclear how that applies to an importer or a reimplemented runtime. Spine support therefore needs a licence review before any work starts.
 - **State machines:** parameters, transitions, blend trees (1D), and events back to gameplay.
 
 ## 3.17 In-game UI (`BrutalEngine.UI`)
@@ -220,11 +220,11 @@ Chunked tile layers (renders only visible chunks, rebuilds only dirty chunks), t
 
 ## 3.18 Particles (`BrutalEngine.Particles`)
 
-CPU particle systems first (emitters, modules for spawn, lifetime, velocity, forces, colour/size over life, collision against Physics2D, sub-emitters), simulated in jobs with SoA storage and rendered as batched sprites. A GPU compute path for very large counts is added in M4 only if the benchmark targets need it, with the same asset format.
+CPU particle systems first (emitters, modules for spawn, lifetime, velocity, forces, colour/size over life, collision against Physics2D, sub-emitters), simulated in jobs with SoA storage and rendered as batched sprites. A GPU compute path for very large counts is added in M6 only if the benchmark targets need it, with the same asset format.
 
 ## 3.19 Networking (`BrutalEngine.Networking`)
 
-Delivered last (M5) because it touches everything. Layers:
+Delivered last (M7) because it touches everything. Layers:
 
 1. **Transport** (reliable/unreliable channels, connection management, encryption, NAT considerations). Spike S7 chooses between `Ahwoo.Brutal.RakNet` (mature, but upstream unmaintained, so security risk) and an in-house UDP transport on `System.Net.Sockets` with a well-specified reliability layer. The choice is recorded as an ADR.
 2. **Replication:** server-authoritative entity replication with interest management, delta compression, snapshot interpolation for remote entities, and client-side prediction with reconciliation for the local player, built on the fixed-step loop and input replay.

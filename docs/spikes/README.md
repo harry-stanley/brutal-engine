@@ -18,7 +18,7 @@ Local runs used the reference machine (Windows 11, Ryzen 9 5950X, RTX 2070 SUPER
 | S4 Slang offline compilation | **Pass** | ADR-0002 (Slang) confirmed. ShaderC stays as the fallback |
 | S5 ECS prototype | **Partial**: 1 target missed under stress | ADR-0006 stands. Design changes recorded for M1 |
 | S6 audio decoding (research) | Recommendation | Decide in an ADR at the start of M2 |
-| S8 text shaping (research) | Recommendation | Decide in an ADR at the start of M3 |
+| S8 text shaping (research) | Recommendation | Decide in an ADR at the start of M3 [now M5] |
 
 ---
 

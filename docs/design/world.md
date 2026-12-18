@@ -694,7 +694,7 @@ Every recommendation in S5's `DESIGN-NOTES.md`, with this note's decision.
 | Wrap-safe tick comparison (`DESIGN-NOTES.md:102`) | Adopted, changed | Plus periodic clamping, so ages stay under 2³¹ ticks (section 5) |
 | Stamp every column when a row moves into another chunk (`DESIGN-NOTES.md:103`) | Adopted | Coarse but correct: chunk-level consumers must see rows that arrived in a chunk (section 4) |
 | Separate structural `Added` version (`DESIGN-NOTES.md:104`) | Adopted | Consumers must tell new rows from modified ones, for example to create a physics body only once (section 5) |
-| Optional per-row dirty bitset for sparse updates (`DESIGN-NOTES.md:105`) | Deferred | Its consumer is networking replication (M5); chunk granularity serves M1 |
+| Optional per-row dirty bitset for sparse updates (`DESIGN-NOTES.md:105`) | Deferred | Its consumer is networking replication (M7); chunk granularity serves M1 |
 | `Parent` component, `Children` in a slab outside chunks (`DESIGN-NOTES.md:109`) | Adopted | Variable-length lists in chunks would break fixed row sizes (section 8) |
 | Hierarchy changes as structural commands (`DESIGN-NOTES.md:110`) | Adopted | Direct and buffered forms (section 8) |
 | Depth-ordered propagation skipping unchanged chunks, or cascade queries (`DESIGN-NOTES.md:112-113`) | Adopted, changed | Chunk skipping for roots; descendants are walked depth-first and recomputed every run in M1, pending the benchmark (section 8) |

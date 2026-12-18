@@ -16,7 +16,7 @@ These documents are the engineering plan. They are the reference for every pull 
 | 6 | [CI/CD and release](06-ci-cd-and-release.md) | Workflows, runners, packaging, signing, versioning |
 | 7 | [Coding standards](07-coding-standards.md) | C# rules, API design, native interop rules, docs |
 | 8 | [Development workflow](08-workflow.md) | Branches, PRs, reviews, definition of done |
-| 9 | [Roadmap](09-roadmap.md) | Milestones M0 to M6 with exit criteria |
+| 9 | [Roadmap](09-roadmap.md) | Milestones M0 to M8 with exit criteria |
 | 10 | [Risks](10-risks.md) | Known risks, mitigations and the spikes that retire them |
 | - | [Architecture decision records](adr/README.md) | One file per decision, with its context and consequences |
 | - | [Spike results](spikes/README.md) | What the M0 spikes proved, with links to their code |

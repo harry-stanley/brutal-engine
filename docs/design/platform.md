@@ -610,7 +610,7 @@ The design follows 3.7 except for the points below. None of them touches an ADR.
 | 3.7 says | This note | Why |
 |----------|-----------|-----|
 | Events in "a value-type ring buffer" | A fixed per-pump buffer of value-type events, cleared each pump; overflow is deferred in SDL's queue | Every consumer reads the frame's events in the same frame on the main thread, so nothing needs a ring's history; deferring loses nothing, where a ring overwrites |
-| Text input with IME composition; gamepads; touch and pen; drag-and-drop files | Committed text only; the rest isn't translated in M1 | Out of M1's scope by this issue. Gamepads and drops need a variable-length payload buffer like text's; composition UI belongs with UI text fields (M3) |
+| Text input with IME composition; gamepads; touch and pen; drag-and-drop files | Committed text only; the rest isn't translated in M1 | Out of M1's scope by this issue. Gamepads and drops need a variable-length payload buffer like text's; composition UI belongs with UI text fields (M5) |
 | Power and suspend events | Not in M1 | No M1 consumer; SDL's background events are mobile-only |
 | Vsync mode | In Graphics (the swapchain's present mode) | Presentation is the render interface's (`docs/design/graphics.md`, #54) |
 | Thread checks "asserted in debug builds" (3.2) | Checked in every build | [Section 9](#9-threading) |
