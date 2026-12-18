@@ -204,9 +204,9 @@ The test audio is generated, not third-party: a 1.0 s stereo 44100 Hz tone writt
 - **Streaming with a loop:** the Ogg file through a headless `MIX_CreateMixer`, one track over a memory stream (`MIX_SetTrackIOStream`) and `MIX_Generate` in 1024-frame chunks on a worker thread, played with `loops = 1` from frame 22050. The output is the one-shot decode bit for bit, then the decode from frame 22050 bit for bit (66150 frames). `MIX_Generate` returned a short count where the track ended, then 0.
 - **Allocation:** 0 managed bytes per `MIX_DecodeAudio` and per `MIX_Generate` call after warm-up, with BRUTAL's trace logging off.
 - **Lifetime:** decoders fail before `MIX_Init` ("Mixer not initialized"). Neither `MIX_Init`, decoding nor the headless mixer needs or starts SDL's audio subsystem; a decode with the subsystem started gives the same bytes.
-- **Failure paths:** garbage and a half-length Ogg file are both refused when the decoder is created ("Audio data is in unknown/unsupported/corrupt format").
+- **Failure paths:** garbage, and the Ogg file cut inside its header pages (its first 3,960 of 7,921 bytes; the only audio page starts at byte 4,291), are both refused when the decoder is created ("Audio data is in unknown/unsupported/corrupt format"). Data truncated or corrupt after the headers (mid-stream) wasn't tried.
 
-**Not run:** macOS ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)); real audio output (the dummy driver plays nothing); resampling; infinite loops, seeking and concurrent use of one decoder; long files and native leak tracking.
+**Not run:** macOS ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)); real audio output (the dummy driver plays nothing); resampling; infinite loops, seeking and concurrent use of one decoder; data truncated or corrupt after its headers (mid-stream); long files and native leak tracking.
 
 ## S8: complex-script text shaping (research, nothing executed)
 

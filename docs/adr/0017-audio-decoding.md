@@ -54,7 +54,7 @@ The API level `Audio.Sdl3` uses. Facts marked *measured* come from the prototype
 - **One-shot decodes** (the cooker, and dev-mode raw assets under [ADR-0005](0005-offline-asset-cooking.md)): `SDL_IOFromConstMem`, `MIX_CreateAudioDecoder_IO` with `closeio` true, `MIX_GetAudioDecoderFormat`, then `MIX_DecodeAudio` with the wanted spec until it returns 0. A negative return is an error.
 - **Seeking.** The decoder API can't seek, so seeking and looping use the track path: the play properties for loops (*measured*), `MIX_SetTrackPlaybackPosition` for a seek (not run).
 - **Threads.** Decoders and headless mixers worked on threads other than the main thread, with SDL not initialised at all (*measured*). Each decoder and headless mixer is used by one thread at a time; concurrent use of one object wasn't tested, and isn't allowed.
-- **Errors.** Creating a decoder from unknown, corrupt or truncated data returns null, with the reason in `SDL_GetError` (*measured*: garbage and a half-length Ogg file are both refused at creation). `Audio.Sdl3` maps every null or negative status to a `Result` failure ([Errors](../design/errors.md)).
+- **Errors.** Creating a decoder from data it can't parse returns null, with the reason in `SDL_GetError` (*measured*: garbage, and an Ogg file cut inside its header pages, are refused at creation; the cut kept the file's first 3,960 of 7,921 bytes, and its only audio page starts at byte 4,291). Data that is truncated or corrupt after the headers (mid-stream, the likely case for a damaged pack entry) wasn't tried: whether it is refused at creation, fails as a negative `MIX_DecodeAudio` or `MIX_Generate` return, or ends as a short count that the stream rule above takes for the end of the stream is for #281 to find out and handle. `Audio.Sdl3` maps every null or negative status to a `Result` failure ([Errors](../design/errors.md)).
 
 ### What the prototype measured
 
@@ -67,7 +67,7 @@ Spike S6 ran a throwaway probe on `spike/s6-audio-decoding` (generated test tone
 - **Allocation.** 0 managed bytes per `MIX_DecodeAudio` call and per `MIX_Generate` call after warm-up (`GC.GetAllocatedBytesForCurrentThread` over 44 and 68 calls), with BRUTAL's trace level off. The calls that take or return managed strings (`MIX_GetAudioDecoder`, `SDL_SetNumberProperty`'s property name, `SDL_GetError`) were not measured: they are on setup and error paths only.
 - **NativeAOT:** 0 trim and AOT warnings on linux-x64 and win-x64, and the native libraries resolved from beside the executable.
 
-**Not run:** macOS (best-effort and not in CI, [ADR-0015](0015-tested-platforms-windows-linux.md)); real audio output (the dummy driver plays nothing); resampling (every decode asked for the file's own rate); `loops = -1`, seeking, concurrent use of one decoder, files longer than a second, and native memory leak tracking.
+**Not run:** macOS (best-effort and not in CI, [ADR-0015](0015-tested-platforms-windows-linux.md)); real audio output (the dummy driver plays nothing); resampling (every decode asked for the file's own rate); `loops = -1`, seeking, concurrent use of one decoder, data truncated or corrupt after its headers (mid-stream), files longer than a second, and native memory leak tracking.
 
 ## Consequences
 
