@@ -328,3 +328,124 @@ public sealed class OfflineAudioBackend : IAudioBackend  // the caller pulls fra
 - **Format negotiation:** the engine asks for a rate (`AudioEngineOptions.SampleRate`, or null for the device's preferred one) and always 2 channels of 32-bit float; the device reports what `Render` must produce, and the backend converts to the hardware's format and channel layout. `Render` is the pull callback: the device calls it with a buffer of whole frames and plays what it returns.
 - **Decoder services:** `CreateDecoder` turns encoded bytes the engine keeps alive into frames at `Format`, honouring `Start` (start frame, loops, loop start). `Data` stays valid until the decoder's `Dispose` returns. A decoder that reaches its end returns a short count, then 0. Whether the end came early is the engine's to judge (section 5), because only the cooked payload knows the expected length.
 - `OfflineAudioBackend.Render` throws `InvalidOperationException` with no device open, and `ArgumentException` for a span that isn't whole frames.
+
+## 3. The mixer
+
+### Format, blocks and time
+
+- **Format:** interleaved 32-bit float stereo at the engine's rate: `SampleRate` if set, otherwise the device's preferred rate from `IAudioDevice.Format` when it is within 22,050..192,000 Hz, otherwise 48,000. The rate is fixed for the engine's life; a device that changes format later is converted by the backend (section 7).
+- **Blocks:** the mixer renders 256-frame blocks (5.3 ms at 48 kHz). `Render(span)` renders whole blocks into the span; a span that isn't a multiple of 256 frames keeps the rest of the last block for the next call, so block boundaries never depend on the device's request sizes.
+- **Time:** `AudioTime` counts frames since `Create`. The audio thread publishes the frame at the start of its next block after each block; `Update` reads it into `Time`. `Time` plus the device's `BufferFrames` plus one block is the earliest frame a command from this frame can reach.
+
+### Voices, scheduling and stealing
+
+- **Pool:** `MaxVoices` voice slots plus `max(8, MaxVoices / 4)` fade slots, all allocated at `Create`. A voice is a struct in native memory: source, position (32.32 fixed point), step, gains and their ramps, filter state, state and generation.
+- **Sample-accurate starts and stops.** A command applies at the start of the first block the audio thread renders after taking it. A `StartAt` or stop frame inside a block splits that voice's rendering at the exact frame; the first frame of a clip played at frame *t* is output frame *t*. A start that is already in the past starts at the block's first frame and skips the late frames of a clip, so it stays aligned with the timeline (a stream can't skip; it starts late), and `LateStarts` counts it.
+- **Ramps:** volume, pan, pitch and scope or bus volume changes ramp linearly over one block; pause, resume and every stop ramp over 5 ms (240 frames at 48 kHz) to avoid clicks; `FadeInSeconds` and a stop's `fadeSeconds` ramp linearly in gain, never shorter than 5 ms.
+- **Loops:** a clip voice with `Loops` jumps from the clip's end to `LoopStartFrame` (the play option, or the clip's own) `Loops` times, or forever for -1, without a gap: the resampler reads across the joint.
+- **Stealing** happens on the owner thread at `Play`, when every voice slot is live (`MaxStreams` applies the same rule among streaming voices): the candidate is the live voice with the lowest `Priority`, the earliest-started among equals. If its priority is lower than or equal to the new voice's, it is stolen: its state moves to a fade slot for a 5 ms fade-out (`Stolen`), and the new voice takes its slot. Otherwise the new voice is rejected: `Play` returns a handle whose state is already `Finished` with `Rejected`, and `VoicesRejected` counts it. Rejection isn't a failure `Result`: running out of voices is the pool's normal policy, and a game that cares reads the state. With no free fade slot the stolen voice is cut without a fade.
+
+### Resampling
+
+Each voice steps through its source at `step = sourceRate / mixRate x pitch`, in 32.32 fixed point so positions are exact and the same on every OS. Samples are interpolated with the 4-point, third-order Hermite polynomial (Niemitalo's "x-form"): for the fraction *x* and samples *y-1..y2*, `c1 = (y1 - y-1) / 2`, `c2 = y-1 - 2.5 y0 + 2 y1 - y2 / 2`, `c3 = (y2 - y-1) / 2 + 1.5 (y0 - y1)`, output `((c3 x + c2) x + c1) x + y0`. Samples before the start and after the end are 0, except across a loop joint, where they come from the loop. A step of exactly 1.0 copies samples. Downsampling (a step above 1) has no anti-alias filter, so high pitches alias; that is accepted for game sound effects and noted for the reviewer of AU16. Pitch 0.25..4 and source rates 8,000..192,000 Hz bound the step to [0.01, 35].
+
+### Bus graph and evaluation order
+
+- Each voice mixes into its bus's stereo buffer. `ApplySetup` computes an evaluation order once: children before parents, ties in declaration order; `master` last.
+- Per block, each bus in order: run its effects in slot order, apply its volume and pan (ramped), apply mute and solo, measure its levels, then add it into its parent. `master` then runs its effects, its volume, the non-finite guard (a NaN or infinity becomes 0 and is counted) and a final clamp to [-1, 1].
+- **Solo:** if any bus is soloed, a bus is audible only when it is soloed, or an ancestor or descendant of a soloed bus. Effects run on muted buses, so a reverb tail continues correctly when the bus is unmuted.
+
+### Gain and pan law
+
+- A voice's gain is `Volume x fade x spatial gain x scope volume`, ramped as above.
+- **Mono sources** pan with the constant-power law: `left = cos(theta)`, `right = sin(theta)`, `theta = (pan + 1) x pi / 4`, so the centre is -3 dB per side and `left^2 + right^2 = 1` everywhere.
+- **Stereo sources and buses** pan with a balance law: `left x (pan <= 0 ? 1 : 1 - pan)`, `right x (pan >= 0 ? 1 : 1 + pan)`; the centre is unity.
+
+### The DSP set
+
+| Effect | Algorithm | Parameters (range, default) |
+|--------|-----------|-----------------------------|
+| Low-pass, high-pass | RBJ Audio EQ Cookbook biquad, transposed direct form II, per channel; state values below 1e-30 are flushed to 0 each block | cutoff 10..20,000 Hz, clamped at run time to 0.45 x rate (1,000); Q 0.1..10 (0.7071) |
+| Reverb | Freeverb (Jezar, public domain): 8 parallel low-pass comb filters (1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 samples) and 4 series all-pass filters (556, 441, 341, 225; feedback 0.5) per channel, the right channel 23 samples longer, all scaled by rate / 44,100; input gain 0.015 | room size 0..1 (0.5, feedback 0.7 + 0.28 x size); damping 0..1 (0.5, scaled 0.4); wet 0..1 (0.33, scaled 3, so 0.33 is unity); dry 0..1 (0.5, scaled 2, so 0.5 is unity); width 0..1 (1) |
+| Compressor | feed-forward, a stereo-linked peak detector on `max(abs(L), abs(R))`, hard knee, gain reduction smoothed in dB with one-pole attack and release (`exp(-1 / (time x rate))`) | threshold -60..0 dB (-18); ratio 1..20 (4); attack 0.1..100 ms (10); release 10..2,000 ms (100); makeup 0..24 dB (0) |
+| Limiter | 1 ms lookahead delay; the gain drops at once to `ceiling / peak` over the lookahead window and recovers with one-pole release, so no output sample exceeds the ceiling | ceiling -12..0 dBFS (-1); release 10..1,000 ms (100) |
+
+`AudioMixerSetup.Default` puts a limiter at its defaults on `master`. Parameter changes through `SetBusEffect` of the same kind take effect at the next block (filters recompute coefficients, so a sweep each frame is smooth at block resolution); a change of kind replaces the effect, and the old one is retired (section 4). Each built-in effect's state is allocated at `ApplySetup` or `SetBusEffect`, on the owner thread.
+
+### 2D spatialisation
+
+For a voice with `Spatial`, `Update` computes its gain and pan on the owner thread from `ListenerPosition` and the voice's position (`SetPosition` updates it), and queues them only when they change. With `d` the distance and `min`, `max` the settings:
+
+- `Linear`: 1 up to `min`, 0 from `max`, `1 - (d - min) / (max - min)` between.
+- `Inverse`: `(min / d - min / max) / (1 - min / max)` between `min` and `max` (1 below, 0 beyond): the inverse-distance curve, shifted so it reaches 0 at `max` instead of cutting off.
+- `None`: 1 everywhere; the voice only pans.
+- **Pan** is `clamp((position.X - listener.X) / max, -1, 1)` in world units, so a sound pans fully at the edge of its audible range; vertical offset only attenuates. There is no Doppler.
+
+## 4. Threads and queues
+
+| Thread | Runs | Rules |
+|--------|------|-------|
+| Owner (the thread that called `Create`; the main thread in a host) | every `IAudioEngine` member, `Update`, stealing, spatial updates, disposal of everything the other threads retire | checked with Core's `ThreadAffinity` in every build: `WrongThreadException` naming the API |
+| Audio (the device's thread; the caller of `OfflineAudioBackend.Render`; the owner thread itself while `Silent`) | `IAudioRenderer.Render`: commands, voices, resampling, buses, effects, events | never allocates, locks, blocks or throws; reads only memory allocated before |
+| Stream worker (one thread per engine, `BrutalEngine.Audio streams`, above-normal priority, started at the first stream) | `IAudioStreamSource.Start`, `Read` and `Dispose`; reading `ASTM` payloads; decoders | may allocate and block; never touches a voice or bus |
+
+**Command queue** (owner to audio). Every engine call that changes mixing writes a 64-byte unmanaged command (kind, voice slot and generation, a frame, eight parameter words) into an owner-thread staging buffer. `Update` copies the staged commands into a single-producer single-consumer ring of `CommandCapacity` slots in native memory and publishes them with one release write of the ring's write index, so a frame's commands reach the mixer together. When the ring is full, the rest stay staged for the next `Update`: nothing is dropped, they arrive later. The staging buffer starts at `CommandCapacity` and doubles when a frame queues more (an allocation on the owner thread, logged once at `Warning`). Clips, sources and effects that a command refers to are stored in an owner-thread object table first; the command carries the table index, and the ring's release write publishes the table entry with it.
+
+**Back to the game** (audio to owner):
+
+- **Voice completion** is a per-slot word (state, generation, finish reason) the audio thread writes with release semantics and `Update` scans (at most `MaxVoices` reads), so completion can't be lost.
+- **Events** (`StreamUnderrun`, `EffectFailed`, `StreamFailed` from the worker) go through a ring of `2 x MaxVoices + 64` slots; when full, the audio thread drops the event and counts it in `DroppedEvents`.
+- **Time, statistics and levels** are written each block under a sequence counter (odd while writing); `Update` retries a torn read at most 4 times and otherwise keeps the previous snapshot, so the audio thread never waits for it.
+- **Retired objects** (an effect replaced by `ApplySetup` or `SetBusEffect`, a finished stream's ring, a disposed clip's last voice) are handed back through the same mechanisms and disposed by `Update` on the owner thread. `DrainRetired` calls the same collection in a loop with 1 ms sleeps until nothing retired is left or the timeout passes; it returns false on timeout. A host calls it before unloading game code (Editor needs).
+
+**What runs on the audio thread:** the mixer, `IAudioEffect.Process` and `Reset`, `Volatile` and `Interlocked` operations, `Stopwatch.GetTimestamp`, `GC.GetAllocatedBytesForCurrentThread`, and in Audio.Sdl3 one `SDL_PutAudioStreamData` per chunk (section 6). Everything it reads was allocated on the owner thread: voices, bus buffers, effect state, rings and the object table.
+
+**How the rule is enforced:**
+
+1. **Allocation counter, every build:** `Render` reads `GC.GetAllocatedBytesForCurrentThread` at entry and exit and adds the difference to `CallbackAllocatedBytes`. Development builds log an `Error` the first time it becomes non-zero. The first callback on a new native thread attaches it to the runtime and is excluded.
+2. **The audio-thread guard, development builds:** `Render` sets a thread-static `bool` (a primitive, as the static-state rule allows) for its duration. Every public `AudioEngine` member, the engine's allocator calls, the staging buffer, the stream worker's entry points and `AudioClip.Dispose` call the guard; a call on the audio thread records the API's name (a constant string, no allocation) and the next `Update` throws `InvalidOperationException` naming it. That catches a custom effect that calls back into the engine, or allocates through it, where the lock inside `TrackingAllocator` would otherwise block the audio thread.
+3. **Exceptions:** `Render` catches everything. An `IAudioEffect.Process` that throws is bypassed from then on, with an `EffectFailed` event. Any other exception is an engine bug: the device gets silence from then on, the exception is kept in a field, and the next `Update` throws `InvalidOperationException` with it as the inner exception, which reaches the host's crash boundary.
+4. **Tests:** section 11's allocation test and the 256-voice churn stress test assert zero callback allocation and no guard hit.
+
+Lock freedom on the audio path is by construction: the rings and published words above are the only shared state, and no engine code it calls takes a lock. Managed code on the audio thread still stops for a garbage collection started elsewhere; the engine's zero-allocation frames keep those rare, and a GC pause longer than the device buffer is an audible glitch that the statistics don't see (Not verified).
+
+## 5. Streaming
+
+**The contract** a decoder or a game's own source implements:
+
+```csharp
+namespace BrutalEngine.Audio;
+
+public interface IAudioStreamSource : IDisposable   // the stream worker calls every member, one call at a time
+{
+    AudioFormat Format { get; }                      // valid after a successful Start: 1 or 2 channels, 8,000..192,000 Hz
+    Result Start(in AudioStreamStart start);         // once, before the first Read; may block and allocate
+    Result<int> Read(Span<float> destination);      // interleaved frames; fewer than requested only at the end
+}
+
+public readonly record struct AudioStreamStart(long StartFrame, int Loops, long LoopStartFrame);   // LoopStartFrame -1: the source's own
+```
+
+- A source produces the whole looped sequence itself: after `Start` with `Loops` *n*, `Read` returns the frames from `StartFrame` to the end, then *n* times from the loop start to the end (forever for -1), and reports the end with a short count only after the last pass. `Read` returning a failure, or throwing, ends the voice with `Failed` and a `StreamFailed` event carrying the error (an exception becomes `ErrorKind.Unspecified` with its message; the worker may allocate).
+- **Disposal:** `Play` takes ownership. The worker disposes the source once the voice has finished and the audio thread no longer reads its ring; a rejected voice's source is disposed by `Play` itself. A source never passed to `Play` is its creator's to dispose.
+
+**The cooked stream payload** (kind `ASTM`, payload version 1), written by the importer (#283); `OpenStream` reads it on the worker. Assets serves it uncompressed from a seekable `Stream` (#282).
+
+| Offset | Size | Field | Rule (failure) |
+|-------:|-----:|-------|----------------|
+| 0 | 2 | Version | `u16`, 1 (above: `Unsupported`; 0: `InvalidData`) |
+| 2 | 1 | Codec | `u8`, 1 Ogg Vorbis (`Unsupported`; also when the backend's `Codecs` lacks it) |
+| 3 | 1 | Channels | `u8`, 1 or 2 (`Unsupported`) |
+| 4 | 4 | SampleRate | `u32`, 8,000..192,000 (`Unsupported`) |
+| 8 | 8 | FrameCount | `u64`, at least 1: the decoded length, which the importer measures with a full decode at cook time (`InvalidData`) |
+| 16 | 8 | LoopStart | `u64`, less than FrameCount (`InvalidData`) |
+| 24 | 8 | EncodedLength | `u64`, 1..128 MiB, and the payload ends exactly after it (`InvalidData`) |
+| 32 | EncodedLength | Encoded | the Ogg Vorbis file's bytes |
+
+**`OpenStream(Stream)`** returns an engine-owned source at once and touches the stream only on the worker: its `Start` reads the header and the encoded bytes into one native block from the engine's allocator, disposes the `Stream`, checks the header against `Start`'s frames, and calls the backend's `CreateDecoder` with the block. Reading the whole encoded file (a few MB for minutes of Vorbis) means the decoder never waits for I/O, and it is the in-memory path ADR-0017 measured (`SDL_IOFromConstMem`). The block is freed after the decoder's `Dispose`.
+
+**Rings and the worker's schedule.** Each streaming voice gets a ring of 16,384 frames at the source's rate and channel count (128 KiB for stereo; 341 ms at 48 kHz), allocated by the owner thread at `Play`. The worker wakes every 10 ms, or at once when `Play` or a stop signals it, and for each stream in turn: runs `Start` if needed, then reads into the ring in chunks of at most 4,096 frames while at least 1,024 frames are free. A stream voice becomes audible once its ring holds 4,096 frames or its source has ended, which delays its start (a late start, counted); `StartPaused` lets the game buffer first and start it sample-accurately later. A paused stream's ring stays full and the worker stops reading it.
+
+**Underruns:** when the ring holds fewer frames than a block needs, the audio thread plays what it has, then silence for the rest of the block, counts `StreamUnderruns`, and raises one `StreamUnderrun` event per run of starved blocks. It never waits for the worker.
+
+**Truncation and corruption** (the second check carried from ADR-0017's review). SDL_mixer's decoders report a decode error and the end of the data the same way: stb_vorbis treats any frame it can't decode as the end (`src/decoder_stb_vorbis.c:227-230` at SDL_mixer `release-3.2.4`), and `MIX_DecodeAudio` stops at the first failed decode (`src/SDL_mixer.c:3181-3197`), so a file cut or broken after its headers ends early with a short count. The engine therefore judges the end against the payload's `FrameCount`: the expected total is `FrameCount - StartFrame` plus `Loops x (FrameCount - LoopStart)`. A decoder that ends before it fails the voice with `InvalidData` ("stream ended after X of Y frames"), and `StreamFailed`; with `Loops` -1, any end is a failure. A decoder that runs past the expected total is stopped there. Corruption that still decodes (a flipped bit inside an audio packet) can play as noise and can't be detected by the decoder; the pack's entry checksum (#282) is the defence. Garbage and headers cut short are refused when the decoder is created (ADR-0017's measurement) and fail the voice the same way.
