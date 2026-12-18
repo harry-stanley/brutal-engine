@@ -221,3 +221,143 @@ public sealed class TileLayer
 ```
 
   A chunk's span is valid until the next edit of the layer, and its version goes up by one with each edit that changes one of its cells. Chunks are never freed while the layer lives, so slots stay stable.
+
+## 4. Editing and dirty rebuilds
+
+```csharp
+namespace BrutalEngine.Tilemaps;
+
+public sealed class TileLayer
+{
+    public void Apply(ReadOnlySpan<TileChange> changes, TileChangeList? inverse = null);         // in order
+    public void ApplyReverse(ReadOnlySpan<TileChange> changes, TileChangeList? inverse = null);  // last to first
+    public void SetTile(TileCoord cell, TileCell value);                     // one change, no inverse
+    public void SetValue(TileCoord cell, int value);                         // IntGrid: 0..65,535
+    public void Fill(in TileRect area, TileCell value, TileChangeList? inverse = null);   // row-major
+}
+
+public sealed class TileChangeList : IDisposable              // the creating thread; unmanaged, grows by doubling
+{
+    public TileChangeList(INativeAllocator? allocator = null); // null: a HeapAllocator; not owned
+    public int Count { get; }
+    public ReadOnlySpan<TileChange> Changes { get; }           // valid until the next change to the list
+    public void Add(TileCoord cell, TileCell value);
+    public void Clear();
+    public void Dispose();
+}
+```
+
+- **Edits are commands.** A change is a cell and its new value; `Apply` writes a span of them in order, and when `inverse` is given appends, for each change, the cell and the value it replaced. Applying that inverse with `ApplyReverse` (last to first) restores every cell, including cells a span wrote twice, and its own `inverse` argument records the redo. That is the whole undo model: the editor keeps its own stacks of change lists (Editor needs), a game can record a level's edits for a save file, and an auto-tiling brush (section 6) produces its changes into a list first, so one undo step reverts a painted cell and the neighbours it re-tiled. `SetTile` and `SetValue` are one-change shorthands. Values are validated before anything is written: a cell out of range, a tileset index the map doesn't have, a tile at or above its tileset's `TileCount`, a `Diagonal` on non-square tiles, or a tile cell written to an `IntGrid` layer (and the reverse) throws, naming the layer, the change's index and the field, and leaves the layer unchanged.
+- **What marks a chunk dirty.** Each stored chunk has a version; a change that writes a value different from the cell's current one stores it and adds one to its chunk's version and to the layer's `Version`. A change that writes the value already there changes no version (it is still recorded in `inverse`, so undo stays symmetric). Style changes (`Style`) dirty nothing: offset, parallax, opacity and tint live in the draw (section 5). There is no "clear dirty" call: each renderer remembers the version it built every chunk at, so several renderers of one map (the editor's Scene view and a minimap) never disagree about what is dirty.
+- **When rebuilds run.** Edits happen in game code (systems in `Update`, scripts, editor tools) at any time on the map's thread. Rebuilds run in the renderer's draw (section 5), which the host calls in its `Extract` phase (section 11), so an edit made before `Extract` is drawn in the same frame and one made after it in the next. Only resident, visible chunks are rebuilt; an invisible chunk whose version moved is rebuilt when it next becomes visible.
+- **The per-frame rebuild budget** (`TilemapRendererOptions.MaxRebuildsPerFrame`) is off by default (0, no limit), because a chunk rebuild is bounded (at most `ChunkSize`² cells, section 5) and an editor stroke must show at once. A game that edits many chunks per frame can cap it: rebuilds then run in chunk order (layer, then chunk row, then column) up to the cap, a chunk over the cap keeps drawing its previous contents and is rebuilt in a later frame, and a chunk that has never been built isn't drawn until it is (counted in `TilemapRendererStatistics.Deferred`).
+- **Zero managed allocation in steady state.** `Apply`, `ApplyReverse`, `SetTile`, `SetValue`, `Fill` and `TileChangeList.Add` allocate no managed bytes: chunks, the chunk table and change lists are unmanaged and grow by doubling. Allocating a new chunk or growing a table is unmanaged work, not counted as load-time work; an allocation test runs 1,000 frames of edits and rebuilds at 0 bytes (section 13).
+- **Flood fill and brushes** need nothing more: a flood fill is a walk over `GetTile` that collects its changes into a `TileChangeList` and applies them once; a stamp is a list of changes. The editor's tools are built that way on the public API (Editor needs).
+
+## 5. Rendering and animated tiles
+
+```csharp
+namespace BrutalEngine.Tilemaps.Rendering;
+
+public sealed record TilemapRendererOptions
+{
+    public required Renderer2D Renderer { get; init; }       // not owned; creates the retained batches
+    public required Tilemap Map { get; init; }               // not owned; outlives the renderer; the same thread
+    public int MaxResidentChunks { get; init; } = 512;       // retained batches kept, 1..65,536
+    public int MaxRebuildsPerFrame { get; init; }            // 0: no limit (section 4)
+    public INativeAllocator? Allocator { get; init; }        // scratch; null: a HeapAllocator; not owned
+}
+
+public readonly record struct TilemapDraw2D
+{
+    public Matrix3x2 Transform { get; init; }                // map space to world; default is read as the identity
+    public RenderLayer Layer { get; init; }                  // for layers whose style sets none
+    public short Order { get; init; }                        // the base order: layer i draws at Order + i
+    public uint Color { get; init; }                         // multiplies every layer; 0 is read as white
+    public MaterialHandle Material { get; init; }
+    public ulong PickId { get; init; }
+    public Vector2 ParallaxReference { get; init; }          // world point parallax is measured from: the camera's position
+}
+
+public sealed class TilemapRenderer : IDisposable            // the renderer's owner thread; owned by its creator
+{
+    public TilemapRenderer(TilemapRendererOptions options);
+    public Tilemap Map { get; }
+    public TimeSpan AnimationTime { get; set; }               // >= 0
+    public void AdvanceAnimation(TimeSpan delta);             // delta >= 0
+    public int Draw(FramePacket2D packet, in TilemapDraw2D draw, ReadOnlySpan<Rect2D> visibleBounds);  // entries added
+    public Matrix3x2 GetLayerTransform(int layer);            // layer space to world, as last drawn
+    public void InvalidateAll();                              // rebuild every resident chunk at its next draw
+    public TilemapRendererStatistics Statistics { get; }
+    public void Dispose();
+}
+
+public readonly record struct TilemapRendererStatistics      // the last Draw
+{
+    public int VisibleChunks { get; init; }                  // chunk and tileset pairs drawn
+    public int Resident { get; init; }                       // retained batches holding a chunk
+    public int Rebuilt { get; init; }
+    public int Deferred { get; init; }                       // over MaxRebuildsPerFrame
+    public int Skipped { get; init; }                        // visible, but over MaxResidentChunks
+    public int AnimatedWritten { get; init; }                // instances rewritten for animation
+    public int SortedSprites { get; init; }                  // y-sorted layers' cells added as sprites
+    public bool LoadTimeWork { get; init; }                  // created a retained batch or grew scratch: mark non-steady
+}
+```
+
+- **The renderer and its map** live on one thread, the renderer's owner thread (the constructor throws `InvalidOperationException` when the map belongs to another), and a `TilemapRenderer` is disposed before its `Renderer2D`, which disposes the retained batches it created ([2D renderer section 11](rendering2d.md#11-threading-ownership-and-allocation)).
+- **Chunks as retained batches.** Each visible chunk of a `Tiles` layer is drawn as one retained batch per tileset its cells use ([2D renderer section 8](rendering2d.md#8-retained-batches-for-tilemaps)), because a retained draw has one texture for all its instances and a tileset is one texture. Instances are the chunk's non-empty cells of that tileset in row-major order (Tiled's default `right-down` render order), in layer space, so overlapping tiles larger than the grid overlap as in Tiled; tiles of different tilesets in one layer draw tileset by tileset, which only matters for oversized tiles of two tilesets overlapping in one layer (use two layers). Every batch has `Capacity` `ChunkSize`², so an edit never outgrows it. `IntGrid` and `Objects` layers draw nothing.
+- **One tile instance**, a `Sprite2D` handed to `SetInstances` in batch space ([2D renderer section 3](rendering2d.md#3-sprites-and-sort-keys)): with `w`, `h` the tileset's tile size in world units and the cell's bottom-left corner at `(x0, y1)`, the tile covers `target = (x0 + ox, y1 + oy - h, w, h)` (`ox`, `oy` the tileset's offset in world units): tiles larger than the grid extend up and to the right, anchored at the cell's bottom-left, as Tiled draws them (Tiled, "TMX Map Format": "Larger tiles will extend at the top and right (anchored to the bottom left)", https://doc.mapeditor.org/en/stable/reference/tmx-map-format/). The pivot `p` is the bottom centre of `target`. With `F` the flips and `D` the transpose `(x, y) -> (y, x)`, the instance is `Transform = D * Translate(p)` (`D` only for `Diagonal`), `Quad = F(D(target - p))`, `Flags = F`, `Uv = GetUv(tile)`, white, `MaterialData` 0. Because the renderer applies the quad, then the flips, then `Transform` (`Q * F * Transform`, [2D renderer section 4](rendering2d.md#4-batching-and-the-instanced-path)), the tile lands exactly on `target` whatever its flags, and its image is transformed by the flips and then the transpose. Tiled applies the diagonal flip first and then the horizontal and vertical flips (Tiled, "Global Tile IDs"); since a transpose turns a horizontal flip into a vertical one, `F` takes Tiled's vertical bit as `FlipX` and its horizontal bit as `FlipY` when `Diagonal` is set, and the bits unchanged otherwise. A row of section 13 checks all eight combinations against hand-computed corners.
+- **The draw.** For each tile layer, `Draw` adds one `AddRetained` per visible chunk and tileset ([2D renderer section 7](rendering2d.md#7-world-extract-culling-and-interpolation)) with `Texture` the tileset texture's current `View`, `Transform = Translate(offset + shift) * draw.Transform`, where `offset` is the layer's offset in world units and `shift = (r - o) * (1 - parallax)` per axis (`r` the draw's `ParallaxReference` taken into map space, `o` the map's parallax origin, Tiled's formula, "Layers: Parallax Scrolling Factor", https://doc.mapeditor.org/en/stable/manual/layers/), the layer's render layer and order (section 3), `Color` the layer's colour times the draw's, and the draw's material and pick id. Every chunk of a layer shares that transform, which is what keeps edges exact (section 3); in `PixelPerfect` views the renderer snaps the draw's translation ([2D renderer section 2](rendering2d.md#2-cameras)), so the whole layer moves by whole virtual pixels and tile edges stay on the pixel grid.
+- **Visible-chunk selection per camera.** `visibleBounds` are the world rectangles of the views that will draw the packet (each view's `CameraView2D.VisibleBounds`, [2D renderer section 2](rendering2d.md#2-cameras)). For each layer, `Draw` maps every rectangle into layer space through the inverse of its transform, grows the result by one cell (so a tile larger than the grid at the edge isn't cut, and a view resized between `Extract` and `Record` loses nothing), and visits the chunks it covers in row-major order, each once per frame even when two views overlap; when the covered chunk area is larger than the layer's stored chunk count (an editor zoomed far out), it walks the stored chunks instead. Unstored chunks cost nothing. The renderer then culls each retained draw again per view by its bounds ([2D renderer section 8](rendering2d.md#8-retained-batches-for-tilemaps)), so one packet still serves every camera. With no rectangles nothing is drawn.
+- **Residency.** A chunk gets a retained batch the first time it is visible, from the renderer's pool, and keeps it while the pool has room, so revisiting an area costs nothing. A chunk that isn't visible keeps its batch until a newly visible chunk needs one and the pool is at `MaxResidentChunks`; then the least recently visible chunk gives its batch up (no allocation: the batch is refilled with `SetInstances`). Creating a batch allocates ([2D renderer section 11](rendering2d.md#11-threading-ownership-and-allocation)) and sets `LoadTimeWork`, so steady frames only reuse. If more chunk and tileset pairs are visible in one frame than `MaxResidentChunks` (an editor view of a whole large map), those past the limit aren't drawn, are counted in `Skipped`, and the first such frame logs one `Warning` naming the option. Memory is about `MaxResidentChunks x ChunkSize² x 48` bytes of GPU buffers and as much again of the batches' CPU copies: 24 MiB each at the defaults, reached only when the pool is full.
+- **Rebuilding** a chunk is one `SetInstances` per tileset batch, built in a scratch buffer of `ChunkSize²` sprites (unmanaged, made at construction), so it allocates nothing; the renderer uploads only the batches' dirty ranges at its next `Record` ([2D renderer section 8](rendering2d.md#8-retained-batches-for-tilemaps)). A chunk is rebuilt when its version differs from the one it was built at, when it becomes resident, after `InvalidateAll`, and after a style change of `YSort`; a resized tileset texture reaches it as new chunk versions (section 3). Device loss needs nothing here: the renderer re-uploads every retained batch from its CPU copy ([2D renderer section 10](rendering2d.md#10-gpu-resources-and-device-loss)).
+- **Seams at pixel-perfect integer scales.** With nearest sampling (the renderer's default sprite filter) and whole-number scales, a tile samples only texel centres inside its own rectangle, so neighbouring tiles in the tileset never bleed in and shared edges are exact (section 3). Rotated or fractionally scaled maps, and `Filter.Linear`, can sample up to half a texel outside a tile, which a tileset without spacing shows as seams: unlike atlases, tileset images get no padding or extrusion from the packer ([2D renderer section 5](rendering2d.md#5-atlases-and-sprite-regions)), so such a game gives its tilesets one or two texels of spacing with extruded edges (Tiled reads them through `margin` and `spacing`). Tilemaps never insets UVs, as the renderer never does. The golden tests of section 13 show both cases.
+- **Animated tiles: decision, instances rewritten, not chunks rebuilt and not a shader.** When a rebuild writes an animated cell it records the instance's index and tile in the chunk's animation list (unmanaged). Each `Draw` computes every animated tile's current frame once; for each visible resident chunk whose list has a tile that changed frame since the chunk last drew, it rewrites just those instances' `Uv` with `SetInstance` (counted in `AnimatedWritten`), and the renderer uploads the dirty range. Against the budget: a frame change rewrites 48 bytes per visible animated cell, so a 1080p view entirely of water (8,160 cells at 16 texels) uploads 392 KB on the frames where the animation advances, well inside the 8 MiB ring ([2D renderer section 4](rendering2d.md#4-batching-and-the-instanced-path)); rebuilding whole chunks instead would rewrite every cell, and a frame-picking shader needs a material, which Tilemaps doesn't create (#293's materials could replace this later without an API change, through `MaterialData`). Invisible chunks aren't touched; one that becomes visible again rewrites its animated instances on that draw.
+- **The animation clock** is the renderer's `AnimationTime`, which only `AdvanceAnimation` and its setter move: the host advances it by the frame's `Delta` (section 11), a paused game simply stops advancing it, and a replay or golden test sets it. A tile's frame is a pure function of the time: `t = (AnimationTime.Ticks / TimeSpan.TicksPerMillisecond) % total` with `total` the sum of the tile's frame durations, then the first frame whose running sum of durations exceeds `t`, all in 64-bit integers. Every cell with the same animated tile shows the same frame, as in Tiled, and the same sequence of times gives the same frames on every machine (determinism; section 13's property test). Animation is visual only: game logic that needs a tile's state reads the map, not the animation.
+- **Y-sorted layers.** A layer whose style has `YSort` is not retained: each `Draw` adds its visible cells as sprites with `FramePacket2D.Append`, built exactly as the instances above with `Transform` multiplied by the layer's draw transform, so each sprite's pivot is its tile's bottom centre (its feet) and a `YSort` render layer sorts it against characters by that y ([2D renderer section 3](rendering2d.md#3-sprites-and-sort-keys); the game sets the render layer's sort mode with `SetLayerSort`). This answers the renderer note's open point ([2D renderer section 8](rendering2d.md#8-retained-batches-for-tilemaps): tiles that y-sort one by one "are emitted as sprites, not retained (#291 decides which)"): only layers that ask for it, because each of their visible cells costs a packet entry every frame. Animation frames are picked as above.
+- **Picking.** `PickId` is copied to every retained draw and y-sorted sprite, so the renderer's `Pick` reports which map is under a pixel ([2D renderer, Editor needs](rendering2d.md#editor-needs)); the cell is Tilemaps' own lookup: `GetLayerTransform(layer)`, inverted, maps a world point into layer space, and `Tilemap.LayerToCell` gives the cell. The editor's pixel to world step is the camera's `PixelsToWorld` (Editor needs).
+
+## 6. Auto-tiling
+
+```csharp
+namespace BrutalEngine.Tilemaps;
+
+public readonly record struct AutoTileRule(int Tile, byte Mask);    // mask bits: N, NE, E, SE, S, SW, W, NW (bit 0 is N)
+
+public sealed record AutoTileRuleSetOptions
+{
+    public required string Name { get; init; }
+    public required AutoTileModel Model { get; init; }
+    public required int Tileset { get; init; }                // the map's tileset index the rules' tiles belong to
+    public required IReadOnlyList<AutoTileRule> Rules { get; init; }   // 1..256; masks valid for the model
+}
+
+public sealed class AutoTileRuleSet                           // immutable; any thread
+{
+    public static AutoTileRuleSet Create(AutoTileRuleSetOptions options);           // ArgumentException naming the field
+    public static Result<AutoTileRuleSet> FromWangSet(Tileset tileset, int tilesetIndex, int wangSet);
+    public string Name { get; }
+    public AutoTileModel Model { get; }
+    public int Tileset { get; }
+    public bool IsMember(TileCell cell);                      // the cell shows one of the set's tiles
+    public TileCell Resolve(byte mask, TileCoord cell);       // the tile for a neighbour mask; no allocation
+    public int Unmatched { get; }                             // never changes: masks with no rule of their own
+}
+
+public sealed class AutoTiler : IDisposable                   // the creating thread; scratch grows by doubling
+{
+    public AutoTiler(AutoTileRuleSet rules, INativeAllocator? allocator = null);
+    public AutoTileRuleSet Rules { get; }
+    public void Paint(TileLayer layer, ReadOnlySpan<TileCoord> cells, TileChangeList changes);
+    public void Erase(TileLayer layer, ReadOnlySpan<TileCoord> cells, TileChangeList changes);
+    public void Retile(TileLayer layer, in TileRect area, TileChangeList changes);
+    public void Dispose();
+}
+```
+
+- **The M2 rule model** (decision): one neighbour-mask model in two sizes, covering the 4-neighbour and 8-neighbour (47-tile blob) sets. A cell is in the terrain when its tile is one of the set's tiles (`IsMember`); its mask has a bit for each neighbour in the terrain, in the order N, NE, E, SE, S, SW, W, NW. `Edge4` uses only the four edge bits (16 tiles); `Blob47` uses all eight with corner cleaning, so a corner bit counts only when both edges beside it are set, which leaves the 47 distinct masks of the blob set. Cells outside a bounded layer count as not in the terrain.
+- **Tiled Wang sets** are the rule-set asset: they are cooked with the map's tilesets (section 7), so a designer authors them once in Tiled and the runtime re-tiles edits with the same data. `FromWangSet` turns one into a rule set: an `edge` set with one colour becomes `Edge4` and a `mixed` set with one colour `Blob47`, each Wang tile's mask being the positions whose colour is 1 (Tiled's order, top, top-right, right, bottom-right, bottom, bottom-left, left, top-left, "TMX Map Format", wangtile, which is the bit order above). `corner` sets and sets with two or more colours (transitions between terrains) are cooked unchanged but return `Unsupported` in M2: their data needs no format change for a later version to use it. Code-built sets (`Create`) serve LDtk maps, whose auto-layer rules aren't reproduced at runtime, and code-first games.
+- **Deterministic results.** `Resolve` looks the mask up in a 256-entry table built at creation. Several rules with one mask are variants, chosen by the cell: FNV-1a (32-bit, the renderer's region-key hash) over the 8 bytes of the cell's `X` and `Y` as little-endian `int`s, modulo the variant count, in rule order, so a re-tiled cell always gets the same variant on every machine. A mask with no rule falls back to its edge bits alone (`mask & 0x55`), then to the model's full mask (255 for `Blob47`, `0x55` for `Edge4`), then to the first rule; such masks are counted in `Unmatched` once at creation, so a designer sees an incomplete set.
+- **Where rules run.** Never in the importers: Tiled stores the tiles its terrain brush painted and LDtk exports its auto-layer tiles already generated ([pipeline section 3](asset-pipeline.md#3-importers): "Auto-tiling rules are the Tilemaps module's runtime feature, not the importer's"), so loaded maps draw what the designer saw. Rules run at runtime for edits: `Paint` makes each given cell a member, `Erase` empties it, and both then re-resolve every member cell among the given cells and their eight neighbours, computing masks as if the given cells already held their new values; `Retile` re-resolves every member cell in an area (after a bulk edit or a procedural fill). Each appends its changes, in row-major order of the affected cells, to `changes` and writes nothing; the caller applies them with `Apply` (and its `inverse` for undo, section 4). A cell whose tile is already right produces no change.
+- **How a runtime edit re-tiles its neighbours:** painting one cell changes at most that cell and its 8 neighbours, so a brush stroke of `n` cells costs at most `9n` mask computations, and the result doesn't depend on the order of `cells`: masks are computed against the final membership. The scratch (the affected cells' set and their pending values) is unmanaged and reused, so painting allocates nothing once it has grown.
