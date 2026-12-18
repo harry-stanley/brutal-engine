@@ -1,0 +1,9 @@
+#nullable enable
+BrutalEngine.Audio.AudioCodec
+BrutalEngine.Audio.AudioCodec.Vorbis = 1 -> BrutalEngine.Audio.AudioCodec
+BrutalEngine.Audio.AudioCodecs
+BrutalEngine.Audio.AudioCodecs.None = 0 -> BrutalEngine.Audio.AudioCodecs
+BrutalEngine.Audio.AudioCodecs.Vorbis = 1 -> BrutalEngine.Audio.AudioCodecs
+BrutalEngine.Audio.AudioSampleFormat
+BrutalEngine.Audio.AudioSampleFormat.Float32 = 2 -> BrutalEngine.Audio.AudioSampleFormat
+BrutalEngine.Audio.AudioSampleFormat.Int16 = 1 -> BrutalEngine.Audio.AudioSampleFormat
