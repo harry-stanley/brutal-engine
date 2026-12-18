@@ -8,7 +8,7 @@
 ## Flow for every change
 
 1. **Issue first.** Every piece of work has a GitHub issue. Milestone issues are created from the [Roadmap](09-roadmap.md) at the start of each milestone, using the milestone and area labels (`area:graphics`, `area:audio` and so on).
-2. **Design before code for new subsystems or public API.** The PR's first commit adds or updates `docs/design/<subsystem>.md`, or an ADR when a decision is being made or changed. For larger subsystems the design doc can go in its own PR, merged before implementation starts.
+2. **Design before code for new subsystems or public API.** The PR's first commit adds or updates `docs/design/<subsystem>.md`, or an ADR when a decision is being made or changed. For larger subsystems the design doc can go in its own PR, merged before implementation starts. Every design note has a "Levels of control" section naming what each level offers for the subsystem and its extension points ([ADR-0019](adr/0019-levels-of-control.md)).
 3. **Branch** from up-to-date `main`: `<type>/<area>-<short-description>`, e.g. `feat/graphics-swapchain`, `fix/audio-device-switch`, `docs/initial-plan`. One feature per branch.
 4. **Implement with tests in the same PR**, as a series of small, focused commits (see [Coding standards: Commits](07-coding-standards.md#commits)). Each commit builds and passes the tests on its own. Bug fixes start with the failing test.
 5. **Local verification before pushing, for every commit:** `dotnet build` (zero warnings), `dotnet test` (all green), `dotnet format --verify-no-changes`. Run the GPU smoke (`dotnet run --project tests/BrutalEngine.Aot.Smoke -c Release -- vulkan-offscreen`) when the change touches graphics or native code. CI confirms local results; it isn't the place to find them.

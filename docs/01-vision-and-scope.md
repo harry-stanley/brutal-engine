@@ -4,6 +4,8 @@
 
 BrutalEngine is a public, open-source 2D game engine for C# developers. It is distributed as NuGet packages. A game is an ordinary .NET application that references the engine libraries. The engine sits on top of the BRUTAL framework, which provides interop, memory, collections, maths, concurrency, logging, localisation and native bindings (Vulkan, SDL3, Box2D, FreeType, ImGui and others). BRUTAL deliberately has no renderer, scene model or editor. BrutalEngine provides them.
 
+BrutalEngine aims to be friendly to people making their first game and to give experienced developers the power to change how the engine works when their game needs it. Beginners work in the editor and write simple C# scripts; experienced developers can configure, extend or replace parts of the engine through supported extension points ([ADR-0019](adr/0019-levels-of-control.md)).
+
 ## Goals
 
 1. **Production grade.** Stable, fully tested and deployable in shipped commercial games. No hacks, shortcuts or placeholder features presented as finished.
@@ -12,6 +14,7 @@ BrutalEngine is a public, open-source 2D game engine for C# developers. It is di
 4. **Performance by design.** Zero managed allocations per frame in steady state. Data-oriented internals. Measurable budgets enforced by tests.
 5. **Code-first.** Everything the future editor does goes through the same public runtime API. The editor is a client of the engine, not a fork.
 6. **Shippable output.** One command turns a game project into a signed, self-contained build for each platform (NativeAOT by default).
+7. **Levels of control.** Every subsystem supports four levels of use: use the defaults, configure, extend through named extension points, and replace whole parts. Each level is documented and tested ([ADR-0019](adr/0019-levels-of-control.md)).
 
 ## Non-goals (for v1)
 

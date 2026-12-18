@@ -17,6 +17,7 @@
 ## Public API design
 
 - **Every public member is intentional.** New public API is added to `PublicAPI.Unshipped.txt`, and the reviewer checks that file first. `internal` is the default, and `InternalsVisibleTo` is allowed only for the matching test project.
+- **Extension points are deliberate.** Each is listed in its design note's "Levels of control" section, documented with its contract (threading, allocation, ownership, when it is called), tested, and shown in a sample or documented example ([ADR-0019](adr/0019-levels-of-control.md)). Everything else stays sealed or internal.
 - **XML docs on every public member:** summary, parameters, return value, exceptions thrown, thread-safety, ownership (who disposes) and allocation behaviour where relevant.
 - **Naming** follows the .NET Framework Design Guidelines. Abbreviations are avoided except well-known ones (`Gpu`, `Ui`, `Id`, `Vfs`).
 - **No native types in public signatures** above the backend layer (see [Architecture 3.1](03-architecture.md#31-layering)).
