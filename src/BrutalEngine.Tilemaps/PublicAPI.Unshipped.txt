@@ -1,0 +1,6 @@
+#nullable enable
+BrutalEngine.Tilemaps.TileTransform
+BrutalEngine.Tilemaps.TileTransform.Diagonal = 4 -> BrutalEngine.Tilemaps.TileTransform
+BrutalEngine.Tilemaps.TileTransform.FlipX = 1 -> BrutalEngine.Tilemaps.TileTransform
+BrutalEngine.Tilemaps.TileTransform.FlipY = 2 -> BrutalEngine.Tilemaps.TileTransform
+BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransform

@@ -14,6 +14,7 @@
     <Project Path="src/BrutalEngine.Rendering2D/BrutalEngine.Rendering2D.csproj" />
     <Project Path="src/BrutalEngine.Runtime/BrutalEngine.Runtime.csproj" />
     <Project Path="src/BrutalEngine.Text/BrutalEngine.Text.csproj" />
+    <Project Path="src/BrutalEngine.Tilemaps/BrutalEngine.Tilemaps.csproj" />
     <Project Path="src/BrutalEngine.World/BrutalEngine.World.csproj" />
   </Folder>
   <Folder Name="/samples/">
@@ -39,6 +40,7 @@
     <Project Path="tests/BrutalEngine.Rendering2D.Tests/BrutalEngine.Rendering2D.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Runtime.Tests/BrutalEngine.Runtime.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Text.Tests/BrutalEngine.Text.Tests.csproj" />
+    <Project Path="tests/BrutalEngine.Tilemaps.Tests/BrutalEngine.Tilemaps.Tests.csproj" />
     <Project Path="tests/BrutalEngine.World.Tests/BrutalEngine.World.Tests.csproj" />
     <Project Path="tests/HelloWindow.Tests/HelloWindow.Tests.csproj" />
     <Project Path="tests/SpriteStress.Tests/SpriteStress.Tests.csproj" />
