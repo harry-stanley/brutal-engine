@@ -176,7 +176,7 @@ The minimal editor ([ADR-0020](adr/0020-editor-before-1-0.md)):
 
 ## After 1.0 (not scheduled)
 
-C# hot reload in development, FMOD audio plugin, additional render backends (Metal, D3D12, or SDL_GPU), GPU particles if not done, more platforms, 3D.
+C# hot reload while a game keeps running (development builds already reload game code between play sessions, [ADR-0021](adr/0021-reload-game-code.md)), FMOD audio plugin, additional render backends (Metal, D3D12, or SDL_GPU), GPU particles if not done, more platforms, 3D.
 
 ---
 
