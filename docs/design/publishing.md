@@ -224,3 +224,122 @@ The `BrutalEngine.Natives.MoltenVK` package, `natives.yml` and the `.app` bundle
 
 No archive is made for it with `BrutalEngineArchive=auto`, signing doesn't run, and no CI job publishes it. The manual and the template's README say: "macOS: not supported in 0.3. `dotnet publish -r osx-arm64` produces a folder that can't run yet; nothing on macOS is tested." The editor's Build window shows the same sentence next to the `osx-arm64` target ([project note, schema](project.md#schema)). Nothing here claims anything about macOS.
 
+## 8. The `BrutalEngine` meta-package
+
+M2 creates it: the template needs one package to reference, and docs/03 already says games reference it ([Architecture 3.1](../03-architecture.md#31-layering), "Backends are chosen in the runtime host").
+
+- **The project:** `src/BrutalEngine/BrutalEngine.csproj`, package id `BrutalEngine`, `<BrutalEngineMilestone>2</BrutalEngineMilestone>` (ADR-0016's rule for M2 projects; it never sets `IsPackable` or `BrutalEngineReleaseMilestone`). It has no source files. It still builds an empty `BrutalEngine.dll`, because the architecture tests load every `src/` project's assembly by name (`tests/BrutalEngine.Architecture.Tests/EngineModules.cs:22`), but packs without it (`IncludeBuildOutput` false), so the package is dependencies only. It is an L5 host: its edge to Runtime, in the same layer, is the listed one (the layer map rows above), and its references to lower layers are ordinary downward references the layering rule allows.
+- **What it references:** `BrutalEngine.Runtime`, which brings the default backends (Platform.Sdl3 and Graphics.Vulkan today, `src/BrutalEngine.Runtime/BrutalEngine.Runtime.csproj:12`, `:15`; Audio.Sdl3, Input and Assets once the runtime revision adds the default modules), World and the debug overlay (`:18`); and the M2 libraries a game uses directly: `BrutalEngine.Rendering2D`, `BrutalEngine.Text` and `BrutalEngine.Tilemaps`, each added by the issue that creates it or by the meta-package issue if it lands later. **Never** `BrutalEngine.Importers`, `BrutalEngine.Importers.Shaders` or the cooker: a game adds Importers in Debug only (section 9), and the meta-package's own test asserts its dependency list (LT-META). The csproj lists them as `ProjectReference`s, which `dotnet pack` turns into package dependencies.
+- **Swapping a backend** (docs/03 3.1): backends are created by the host from `EngineOptions.Backends` ([runtime note, section 1](runtime.md#1-entry-points)); a game that wants another platform or graphics backend references its package and sets the backend in code. The default backend's natives are still in the output, because Runtime references them; a game that never creates the default adds its native packages to `BrutalEngineExcludedPackage` (level 4). A game that wants none of the defaults references the modules it needs instead of the meta-package ([Repository layout](../04-repo-layout.md), "Advanced users can reference individual modules").
+
+## 9. The template
+
+**The package:** `BrutalEngine.Templates`, from `templates/BrutalEngine.Templates/BrutalEngine.Templates.csproj`, a packaging project with `PackageType` `Template`, `IncludeContentInPack` true, `IncludeBuildOutput` false and `ContentTargetFolders` `content` ([Microsoft: .NET templates for authors, "Template packages"](https://learn.microsoft.com/dotnet/core/tools/custom-templates#template-packages)), `<BrutalEngineMilestone>2</BrutalEngineMilestone>`, and no compiled sources (`content/**` is excluded from `Compile`). It is versioned in lockstep with the engine (MinVer, [ADR-0010](../adr/0010-monorepo-lockstep-packages.md)). The template's files say `0.0.0-template` wherever the engine version goes; the package's csproj copies `content/` to `obj/` and replaces that token with `$(PackageVersion)` before packing, so an installed template always references the engine version it shipped with.
+
+```text
+templates/BrutalEngine.Templates/
+  BrutalEngine.Templates.csproj
+  README.md                                    the package's readme
+  content/brutalgame/
+    .template.config/template.json
+    MyGame.csproj  Program.cs  brutal.project.json  README.md  .gitignore  .gitattributes
+    Scripts/MyGame.cs
+    Assets/Sprites/player.png  Assets/Sprites/player.png.meta
+```
+
+**`template.json`:** `identity` `BrutalEngine.Game`, `shortName` `brutalgame`, `name` "BrutalEngine game", `classifications` `["Game", "BrutalEngine"]`, `tags` `{ "language": "C#", "type": "project" }`, `sourceName` `MyGame`, `preferNameDirectory` true, `guids` listing the template sidecar's id (so every instantiation gets new asset ids), and a `restore` post action. Options:
+
+| Option | Type | Default | Effect |
+|--------|------|---------|--------|
+| `-n, --name` | text | the output folder's name | The project, assembly and game type name. The type name uses the template engine's `safe_name` form (characters not valid in an identifier become `_`); `brutal.project.json`'s `name` uses a `replace` form that turns characters outside `[A-Za-z0-9 ._-]` into `-` |
+| `--organization` | text | `MyStudio` | `brutal.project.json`'s `organization`, with the same `replace` form |
+| `--style` | choice: `pixel`, `hd` | `pixel` | `pixel`: `window.size` `640x360` and the game's camera `CameraScaling.PixelPerfect` with a 640 x 360 reference size; `hd`: the default window size (the key omitted) and `CameraScaling.HdLetterbox` at 1280 x 720 (2D renderer note, #688, open: its `CameraScaling` values) |
+| `--skip-restore` | bool | `false` | The standard switch for the restore post action |
+
+A name or organization longer than 64 characters after the form still fails at run time with the project file's own message ([project note, failure modes](project.md#6-failure-modes)); the template engine has no length check.
+
+### Generated files
+
+The project note's layout ([section 1](project.md#1-layout)), with these files. **`MyGame.csproj`** (the project note asks for a short csproj: no item lists for folders, which Runtime's props handle; the Debug-only importer reference is the asset pipeline note's, [section 7](asset-pipeline.md#7-packaging)):
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="BrutalEngine.Runtime" />
+    <PackageReference Include="BrutalEngine" Version="0.0.0-template" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <PackageReference Include="BrutalEngine.Importers" Version="0.0.0-template" />
+  </ItemGroup>
+</Project>
+```
+
+**`Program.cs`**, one line, with the hook the asset pipeline note needs to hand the host its importer:
+
+```csharp
+return GameProject.Run<MyGame>(args, MyGame.Configure);
+```
+
+**`Scripts/MyGame.cs`:**
+
+```csharp
+#if DEBUG
+using BrutalEngine.Importers;
+#endif
+
+/// <summary>The game. Add systems, scripts and assets; see README.md.</summary>
+public sealed class MyGame : Game
+{
+    /// <summary>Engine options on top of brutal.project.json. Debug builds import assets from Assets/ as they change.</summary>
+    public static EngineOptions Configure(EngineOptions options) =>
+#if DEBUG
+        options with { AssetImporterFactory = static (logger, assetsDirectory) => DevelopmentImporter.Create(logger, assetsDirectory) };
+#else
+        options;
+#endif
+}
+```
+
+The game type is in the global namespace, so the one line in `Program.cs` names it without a `using`. The project note writes `Program.cs` as `return GameProject.Run<MyGame>(args);` and says the importer reaches the host "with no line in `Program.cs`"; the asset pipeline note, merged later, has the game set `AssetImporterFactory` in an `EngineOptions` `with` expression from Debug-only code ([Handing the importer to the host](asset-pipeline.md#handing-the-importer-to-the-host)), and the only place a `GameProject` game changes its options is the `configure` argument. So `Program.cs` keeps one line and passes `MyGame.Configure`; the `#if DEBUG` code lives in the game's file, where a beginner can leave it alone. `DevelopmentImporter.Create(logger, assetsDirectory)` is the asset pipeline note's signature with its optional third argument left out. Which members the game file draws with (a sprite from `res://Sprites/player.png` through the default Assets and Rendering2D modules, in the camera `--style` picks) is written by the template issue against the merged 2D renderer and runtime revision APIs; this note fixes what the game does: show the sprite centred, and nothing else.
+
+**`brutal.project.json`** (`--style pixel`; with `hd` the `window` group is left out, as the canonical writer omits defaults, [project note, schema](project.md#schema)):
+
+```json
+{
+  "formatVersion": 1,
+  "name": "MyGame",
+  "organization": "MyStudio",
+  "engineVersion": "0.0.0-template",
+  "window": {
+    "size": "640x360"
+  }
+}
+```
+
+The other files:
+
+- **`Assets/Sprites/player.png`**: a 16 x 16 sprite drawn for the template and committed under the engine's MIT licence, and **`player.png.meta`**, the `image` importer's sidecar with one `TXTR` asset, written by `brutal-cook meta` and committed byte for byte ([asset pipeline section 1](asset-pipeline.md#1-meta-files)), its id listed in `guids`.
+- **`.gitignore` and `.gitattributes`** exactly as the project note gives them ([`.gitignore` and `.gitattributes`](project.md#gitignore-and-gitattributes)); a test compares the bytes.
+- **`README.md`**: how to run (`dotnet run`), publish (`dotnet publish -c Release -r win-x64` or `linux-x64`) and test; the runtime requirements (section 5); the macOS sentence (section 7); and the licence duties: "Your published game includes BRUTAL's licence, its NOTICE.txt and the credits file the build generates. BRUTAL's licence requires its logo before gameplay (the engine's splash shows it) and its copyright notice in your credits. Keep these unless you have Ahwoo's written permission; see BrutalEngine's docs/01, Licensing obligations." This file is an addition to the project note's layout (a [follow-up](#follow-ups) records it there).
+- **No `Tests/` folder in M2.** The project note has the template create `Tests/` with a project that references the testing package, which is M3's ([its section 5](project.md#5-assemblies)); the template adds it when that package exists. **No solution file** at the root (the project note's rule) and **no `Editor/` folder** (the editor or the user adds one).
+
+**Wiring the M2 services.** The template targets the Runtime's built-in default modules (Input, Audio, Assets) and `AssetImporterFactory`, which the runtime revision adds ([project note, what it needs from the Runtime](project.md#what-it-needs-from-the-runtime); [asset database note, default wiring](assets.md#default-wiring)). Its issue is blocked by them and waits; it never generates game-side wrapper modules for missing defaults, because every generated project would then need migrating when the defaults land.
+
+## 10. The ship gate for `tools/` and `templates/`
+
+The gate selects packages from `src/*/*.csproj` only today: the architecture tests list `src/` projects (`tests/BrutalEngine.Architecture.Tests/Repository.cs:48-58`), `check-packages.sh` reads the release milestone from `src/Directory.Build.props` (`.github/scripts/check-packages.sh:36`) and expects only `src/*/*.csproj` (`.github/scripts/check-packages.sh:70`), and nothing outside `src/` can pack, because the root props make every project unpackable (`Directory.Build.props:33`) and tools say so again (`tools/Directory.Build.props:11`). The meta-package is under `src/` and needs nothing new. For the three tool projects (the asset pipeline note's rule, [section 7](asset-pipeline.md#7-packaging), adopted unchanged) and the template package:
+
+- **One gate, shared.** The `IsPackable` comparison and the `BrutalEngineCheckMilestone` target (`src/Directory.Build.targets:19-23`, `src/Directory.Build.targets:29`) move unchanged into `src/BrutalEngine.ShipGate.targets`, which `src/Directory.Build.targets` imports for every non-Roslyn project as now, `templates/Directory.Build.targets` (new) imports for every project, and `tools/Directory.Build.targets` (new) imports only for a project that declares `BrutalEngineMilestone`. A tool without a milestone stays unpackable (the build-time-only tools, the editor until its milestone); declaring one is how a tool opts into packing.
+- **Where tools and templates read the release milestone** (the asset pipeline note's open question): from `src/Directory.Build.props`, which stays its only place, as ADR-0016 decision 3 says. `tools/Directory.Build.props` and `templates/Directory.Build.props` (new) set `BrutalEngineReleaseMilestone` with one property function over that file's text, the same single `<BrutalEngineReleaseMilestone>` element `check-packages.sh` reads, and the shared target's validation fails a malformed value as it does for `src/`. Moving the value to the root props would be simpler but changes ADR-0016's decision text, which needs a new ADR; it isn't proposed here.
+- **`ShipGateRule`** reads `Repository.ShippedProjects()`: the engine projects, every `tools/*/*.csproj` that mentions `BrutalEngineMilestone`, and every `templates/*/*.csproj`, each held to the same rule (one integer milestone, set once and unconditionally; never `IsPackable` or `BrutalEngineReleaseMilestone`). A template project without a milestone is a violation; a tool without one is skipped (it doesn't pack).
+- **`check-packages.sh`** expects, besides the `src/` set: each tool project with a milestone at most the release, by package id, plus `<id>.<rid>` for each runtime identifier in its `ToolPackageRuntimeIdentifiers` when it sets `PackAsTool` (RID-specific tool packages, [Answers](#answers-to-the-asset-pipeline-note)); and each template project likewise. Its self-test gains cases for each (a tool with and without a milestone, RID-specific ids, a template, a template of a later milestone).
+- **Packing.** The Linux build job packs `BrutalEngine.slnx`, which gains the template project and the meta-package, as now (`.github/workflows/ci.yml:209`); the `cook` job, the only one that restores the tools ([CI/CD, item 6](../06-ci-cd-and-release.md#ciyml-every-pr-and-every-push-to-main-plus-nightly)), packs `BrutalEngine.Tools.slnx` and uploads `tool-packages`; the packed-set check moves to a step that downloads both artifacts and checks their union. `release.yml` does the same.
+- **Forcing the exclusion branch.** The step "Check the ship gate excludes a later milestone" (`.github/workflows/ci.yml:217`) evaluates `IsPackable` on Core with both properties pinned; it gains the same four probes on `tools/BrutalEngine.Cook/BrutalEngine.Cook.csproj` and on the template project, so the branch is exercised for each folder before any project there has a later milestone. A global `-p:` property wins over the value read from the file, so the probes pin it the same way.
+
