@@ -17,6 +17,12 @@ public enum HostStep
     /// <summary>No step: the default value.</summary>
     None = 0,
 
+    /// <summary>
+    /// Before the host starts and before any <see cref="EngineOptions"/> exist: for failures such as a project file that
+    /// can't be found or read. The host's own steps never report it.
+    /// </summary>
+    Project = 5,
+
     /// <summary>Validates the options and parses the command line. A usage error fails it (exit code 64).</summary>
     Configure = 10,
 
