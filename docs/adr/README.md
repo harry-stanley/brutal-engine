@@ -16,7 +16,7 @@ One file per decision that is expensive to reverse. See the [ADR process](../08-
 | [0010](0010-monorepo-lockstep-packages.md) | Monorepo with lockstep-versioned NuGet packages | Accepted; amended by [0016](0016-trunk-based-milestones.md) |
 | [0011](0011-brutal-objectpool-dependency.md) | Accept BRUTAL's .NET 11 `Microsoft.Extensions.ObjectPool` dependency, pinned to GA | Accepted; amended by [0015](0015-tested-platforms-windows-linux.md); errata in [0014](0014-dotnet-11.md#errata-for-adr-0011) |
 | [0012](0012-m1-shader-cooking.md) | M1 shaders: a Slang-only cook command and committed SPIR-V | Accepted |
-| [0013](0013-imgui-without-brutal-backends.md) | ImGui overlay on `Ahwoo.Brutal.ImGui` only, with our own backends | Accepted |
+| [0013](0013-imgui-without-brutal-backends.md) | ImGui overlay on `Ahwoo.Brutal.ImGui` only, with our own backends | Accepted; the editor isn't built on ImGui: [0024](0024-ui-core.md) |
 | [0014](0014-dotnet-11.md) | Target .NET 11 | Accepted; the SDK roll-forward policy is superseded by [0018](0018-pin-sdk-patch.md) |
 | [0015](0015-tested-platforms-windows-linux.md) | Windows and Linux are the tested targets; macOS is best-effort and leaves CI | Accepted |
 | [0016](0016-trunk-based-milestones.md) | Develop milestones on trunk and gate what each release ships | Accepted |
@@ -26,3 +26,4 @@ One file per decision that is expensive to reverse. See the [ADR process](../08-
 | [0021](0021-reload-game-code.md) | Reloading game code in development | Accepted |
 | [0022](0022-text-scenes.md) | Text scenes and prefabs | Accepted |
 | [0023](0023-script-layer.md) | A per-entity script layer over the ECS | Accepted |
+| [0024](0024-ui-core.md) | One UI core for games and the editor | Accepted |
