@@ -117,7 +117,7 @@ Decided in [ADR-0006](adr/0006-world-model.md), which also records the trade-off
 - systems registered into named schedules (`FixedUpdate`, `Update`, `PostUpdate` and so on) with explicit ordering and read/write declarations, which lets the scheduler run non-conflicting systems in parallel on the job system,
 - structural changes (spawn, despawn, add/remove component) during iteration queued in command buffers and applied at sync points,
 - `Parent`/`Children` relationships plus transform propagation as a built-in system,
-- scenes and prefabs as serialised entity templates (JSON in development, binary when cooked),
+- scenes and prefabs as serialised entity templates: JSON files in the project, binary when cooked ([ADR-0022](adr/0022-text-scenes.md)),
 - queries and serialisers emitted by the source generator: no reflection, AOT-safe.
 
 The in-game UI keeps its own retained tree (section 3.15), because UI is naturally hierarchical and benefits from a node model. UI elements can reference entities and vice versa.
