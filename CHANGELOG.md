@@ -12,6 +12,7 @@ Changes for the milestone after the next release go in the *Next* section below 
 ### Changed
 
 - Docs: every subsystem now names its extension points and supports four levels of control: use, configure, extend, replace ([ADR-0019](docs/adr/0019-levels-of-control.md)).
+- Roadmap: a minimal editor ships before 1.0, with play inside the editor; two milestones are added (M3 editor foundations, M4 minimal editor) and the later ones are renumbered M5 to M8 ([ADR-0020](docs/adr/0020-editor-before-1-0.md)).
 
 ### Security
 
