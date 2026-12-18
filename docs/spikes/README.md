@@ -1,6 +1,6 @@
-# M0 spike results
+# Spike results
 
-The spikes from the [Roadmap](../09-roadmap.md) and [Risks](../10-risks.md), run on 2026-11-25. The code is throwaway and lives only on spike branches, never on `main`:
+The spikes from the [Roadmap](../09-roadmap.md) and [Risks](../10-risks.md). M0's ran on 2026-11-25; S6 (2026-11-27) and S1 on Arch Linux (2026-11-30) ran later, and their rows and sections give their dates. The code is throwaway and lives only on spike branches, never on `main`:
 
 - [`spike/m0-local-spikes`](https://github.com/harry-stanley/brutal-engine/tree/spike/m0-local-spikes/spikes): S1/S2 (Windows), S4, S5, S6/S8. Each folder holds the full raw report.
 - [`spike/s3-software-vulkan`](https://github.com/harry-stanley/brutal-engine/tree/spike/s3-software-vulkan/spikes/s3): S3 on GitHub's Linux and Windows runners.

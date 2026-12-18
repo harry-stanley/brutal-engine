@@ -15,7 +15,7 @@ brutal-engine/
 ├── .gitignore
 ├── LICENSE                           # MIT (engine)
 ├── NOTICE.txt                        # BRUTAL notice (required, redistributed)
-├── THIRD-PARTY-NOTICES.md            # everything else we redistribute (MoltenVK, Vulkan loader …)
+├── THIRD-PARTY-NOTICES.md            # the repository's list of third-party code; what ships is each package's LICENSES/
 ├── README.md  CONTRIBUTING.md  SECURITY.md  CODE_OF_CONDUCT.md  CHANGELOG.md
 │
 ├── src/                              # shipped engine libraries (one folder = one NuGet package)
@@ -48,7 +48,7 @@ brutal-engine/
 │
 ├── tools/
 │   ├── BrutalEngine.Cook/            # `brutal-cook` dotnet tool: importers, cooker, pack writer
-│   ├── BrutalEngine.Importers/       # importer library shared by the cooker and dev-mode runtime
+│   ├── BrutalEngine.Importers/       # importer library: the cooker's, and a game's Debug-only reference that hands the host an IAssetImporter through EngineOptions.AssetImporterFactory
 │   └── BrutalEngine.Editor/          # the editor (a minimal editor ships before 1.0)
 │
 ├── tests/
@@ -67,7 +67,7 @@ brutal-engine/
 │   ├── HelloWindow/  HelloSprites/  …
 │   └── Games/                        # complete small games used as release gates
 │
-├── templates/                        # `dotnet new brutalgame` template package
+├── templates/                        # BrutalEngine.Templates/: the `dotnet new brutalgame` template package
 ├── docs/                             # this plan, ADRs, then the manual (docfx)
 └── .github/
     ├── workflows/                    # ci.yml, nightly.yml, release.yml, natives.yml, docs.yml
@@ -78,7 +78,7 @@ brutal-engine/
 
 - One `src/` folder is one NuGet package, with the `BrutalEngine.*` package ID equal to the root namespace.
 - **All packages version in lockstep** (same version number, released together). Users never solve a compatibility matrix between engine packages.
-- macOS Vulkan natives are shipped in `BrutalEngine.Natives.MoltenVK` (osx-arm64 only), referenced by `BrutalEngine.Graphics.Vulkan` for that RID.
+- macOS Vulkan natives would ship in `BrutalEngine.Natives.MoltenVK` (osx-arm64 only), referenced by `BrutalEngine.Graphics.Vulkan` for that RID. Deferred until a Mac or macOS CI exists ([ADR-0015](adr/0015-tested-platforms-windows-linux.md); [publishing note, section 7](design/publishing.md#7-macos-in-m2)).
 - The `BrutalEngine` meta-package is what games normally reference. Advanced users can reference individual modules.
 
 ## Shared build settings

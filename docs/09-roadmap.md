@@ -87,7 +87,7 @@ Not verified in 0.2, as planned: min-spec budgets, any GPU but the RTX 2070 SUPE
 
 - `Rendering2D`: cameras (pixel-perfect and HD), sprite batching and sorting, atlases, materials, debug shapes, render layers/targets.
 - `Input`: action maps, contexts, gamepads, rebinding, fixed-step latching, record/replay.
-- `Audio` + `Audio.Sdl3`: mixer, buses, DSP basics, streaming music (decoder per spike S6), device change handling.
+- `Audio` + `Audio.Sdl3`: mixer, buses, DSP basics, streaming music (decoders per [ADR-0017](adr/0017-audio-decoding.md)), device change handling.
 - `Assets` + `brutal-cook`: GUIDs and `.meta`, importers (images, Aseprite, fonts, audio, shaders, tilemaps), incremental deterministic cooking, packs, async runtime loading, dev-mode hot reload.
 - `Text`: FreeType bitmap + SDF, dynamic atlases, layout, rich text.
 - `Tilemaps`: chunked rendering, Tiled/LDtk import, auto-tiling.

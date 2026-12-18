@@ -111,7 +111,7 @@ public enum LayerSortMode { Batched = 0, Submission, YSort }
 [Flags] public enum SpriteFlags : byte { None = 0, FlipX = 1, FlipY = 2 }
 ```
 
-- Values: immutable, any thread, no allocation. `RenderLayer` is one byte in a sprite. **Layer names** are project data: `brutal.project.json` gains `renderLayers`, an array of 1 to 64 unique names (`[A-Za-z0-9 ._-]{1,32}`, the index is the id, default `["Default"]`), in the project file's next format version, because owners add their keys that way (`docs/design/project.md:111`; [project note](project.md)). The editor's layer pickers read it; the renderer knows only ids, so a game without a project file names its layers in code. `MaterialHandle` is 4 bytes; #293 adds its creation and everything else, and the built-in material is `default`, so this note's API needs nothing from #293.
+- Values: immutable, any thread, no allocation. `RenderLayer` is one byte in a sprite. **Layer names** are project data: `brutal.project.json` gains `renderLayers`, an array of 1 to 64 unique names (`[A-Za-z0-9 ._-]{1,32}`, the index is the id, default `["Default"]`), arriving in M3 with the project file's format version 2 and `startScene` (`docs/design/project.md:114`; [project note, schema](project.md#schema)), so M2 games name their layers in code. The editor's layer pickers read it; the renderer knows only ids, so a game without a project file names its layers in code too. `MaterialHandle` is 4 bytes; #293 adds its creation and everything else, and the built-in material is `default`, so this note's API needs nothing from #293.
 
 ## 2. Cameras
 

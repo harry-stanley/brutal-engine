@@ -49,12 +49,12 @@ The host can also be driven from outside: the editor, and advanced users, start 
 
 ```
 Boot ─► Configure (options, CLI args, config file) ─► Platform init ─► Graphics device ─►
-Audio device ─► Asset database ─► Modules (in dependency order) ─► Splash (BRUTAL logo) ─►
+Audio device ─► Asset database ─► World ─► Modules (in dependency order) ─► Splash (BRUTAL logo) ─►
 Game.Initialize ─► [ Frame loop ] ─► Game.Shutdown ─► Modules shutdown (reverse order) ─►
 Leak check (debug) ─► Exit code
 ```
 
-Every step reports failure as a typed error with a user-facing message, for example "No Vulkan 1.3 GPU found", "Vulkan loader missing" or "Audio device unavailable (continuing without audio)". Failures are classified as fatal or degradable. Audio is degradable. Graphics is fatal.
+The world is created after the asset database and before any module starts, so modules and the game can register systems into it. From M2 the host installs three default modules, Assets, Audio and Input, which start before the game's own modules; each can be configured, replaced or turned off ([runtime note, default modules](design/runtime.md#13-default-modules)). Every step reports failure as a typed error with a user-facing message, for example "No Vulkan 1.3 GPU found", "Vulkan loader missing" or "Audio device unavailable (continuing without audio)". Failures are classified as fatal or degradable. Audio is degradable. Graphics is fatal.
 
 ### Frame loop: fixed-step simulation, variable-rate rendering
 
@@ -186,8 +186,8 @@ Adding a backend means implementing `BrutalEngine.Graphics` and passing the same
 
 ## 3.13 Assets (`BrutalEngine.Assets`, tool `BrutalEngine.Cook`)
 
-- **Source assets** live in the game's `assets/` folder. Each has a sidecar `.meta` JSON with a stable **asset GUID** and importer settings. References between assets use GUIDs, so renames and moves never break them.
-- **Importers** (cook-time, in the cooker): images (PNG, TGA, Aseprite `.ase/.aseprite`), atlases, fonts (TTF/OTF), audio (WAV, Ogg, FLAC → cooked formats), shaders (Slang → SPIR-V + reflection), tilemaps (Tiled `.tmj/.tmx`, LDtk), animations, input maps, localisation tables, scenes and prefabs.
+- **Source assets** live in the game's `Assets/` folder, the one MSBuild setting `$(BrutalEngineAssetsDirectory)` (default `Assets/`) that the editor, the development runtime and the cooker all read. Each has a sidecar `.meta` JSON with a stable **asset GUID** and importer settings. References between assets use GUIDs, so renames and moves never break them.
+- **Importers** (a library, `BrutalEngine.Importers`, that the cooker, the development runtime and the editor share): images (PNG, TGA, Aseprite `.ase/.aseprite`), atlases, fonts (TTF/OTF), audio (WAV, Ogg, FLAC, MP3 → cooked formats), shaders (Slang → SPIR-V + reflection), tilemaps (Tiled `.tmj/.tmx`, LDtk), animations, input maps, localisation tables, scenes and prefabs.
 - **Cooker CLI** (`brutal-cook`, a dotnet tool): incremental (content-hash plus importer-version cache), parallel, deterministic (byte-identical output for identical input, tested), produces **versioned binary packs** with a table of contents, per-asset compression and a dependency graph. Errors are reported in a machine-readable format for CI and the future editor.
 - **Runtime asset database:** async loading with priorities, reference counting by handle, dependency loading, load groups (for scenes and levels), memory budgets, and unload on zero refs at safe points.
 - **Development mode:** loads source assets directly, using the cooker's importers in-process, and watches files. Changed assets are re-imported and **hot-swapped** in place (handles stay valid, dependants are notified). The release build contains no importer code.
