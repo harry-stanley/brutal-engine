@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>BrutalEngine assets: stable 128-bit asset ids, the identity every asset and asset reference uses.</Description>
+    <PackageTags>gamedev;game-engine;2d;brutal;assets</PackageTags>
+    <BrutalEngineMilestone>2</BrutalEngineMilestone>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+  </ItemGroup>
+</Project>
