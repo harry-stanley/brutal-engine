@@ -1,0 +1,20 @@
+#nullable enable
+BrutalEngine.Rendering2D.TexelRect
+BrutalEngine.Rendering2D.TexelRect.Deconstruct(out int X, out int Y, out int Width, out int Height) -> void
+BrutalEngine.Rendering2D.TexelRect.Equals(BrutalEngine.Rendering2D.TexelRect other) -> bool
+BrutalEngine.Rendering2D.TexelRect.Height.get -> int
+BrutalEngine.Rendering2D.TexelRect.Height.init -> void
+BrutalEngine.Rendering2D.TexelRect.IsEmpty.get -> bool
+BrutalEngine.Rendering2D.TexelRect.TexelRect() -> void
+BrutalEngine.Rendering2D.TexelRect.TexelRect(int X, int Y, int Width, int Height) -> void
+BrutalEngine.Rendering2D.TexelRect.Width.get -> int
+BrutalEngine.Rendering2D.TexelRect.Width.init -> void
+BrutalEngine.Rendering2D.TexelRect.X.get -> int
+BrutalEngine.Rendering2D.TexelRect.X.init -> void
+BrutalEngine.Rendering2D.TexelRect.Y.get -> int
+BrutalEngine.Rendering2D.TexelRect.Y.init -> void
+override BrutalEngine.Rendering2D.TexelRect.GetHashCode() -> int
+static BrutalEngine.Rendering2D.TexelRect.operator !=(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool
+static BrutalEngine.Rendering2D.TexelRect.operator ==(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool
+~override BrutalEngine.Rendering2D.TexelRect.Equals(object obj) -> bool
+~override BrutalEngine.Rendering2D.TexelRect.ToString() -> string
