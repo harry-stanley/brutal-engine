@@ -326,6 +326,12 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "brutalengine.assets": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Core": "[1.0.0, )"
+        }
+      },
       "brutalengine.core": {
         "type": "Project"
       },

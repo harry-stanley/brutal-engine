@@ -1,0 +1,13 @@
+#nullable enable
+BrutalEngine.Assets.AssetId
+BrutalEngine.Assets.AssetId.AssetId() -> void
+BrutalEngine.Assets.AssetId.Equals(BrutalEngine.Assets.AssetId other) -> bool
+BrutalEngine.Assets.AssetId.IsNone.get -> bool
+BrutalEngine.Assets.AssetId.ToGuid() -> System.Guid
+override BrutalEngine.Assets.AssetId.Equals(object? obj) -> bool
+override BrutalEngine.Assets.AssetId.GetHashCode() -> int
+override BrutalEngine.Assets.AssetId.ToString() -> string!
+static BrutalEngine.Assets.AssetId.FromGuid(System.Guid value) -> BrutalEngine.Assets.AssetId
+static BrutalEngine.Assets.AssetId.NewId() -> BrutalEngine.Assets.AssetId
+static BrutalEngine.Assets.AssetId.operator !=(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
+static BrutalEngine.Assets.AssetId.operator ==(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
