@@ -13,6 +13,10 @@ Changes for the milestone after the next release go in the *Next* section below 
 
 - Docs: every subsystem now names its extension points and supports four levels of control: use, configure, extend, replace ([ADR-0019](docs/adr/0019-levels-of-control.md)).
 
+### Security
+
+- The .NET SDK moves to 11.0.101 and the runtime to 11.0.1, a security release. NativeAOT builds now use the 11.0.1 compiler packs, so published games carry the patched runtime. Building the repository needs SDK 11.0.101 exactly ([ADR-0018](docs/adr/0018-pin-sdk-patch.md)).
+
 ## Next: 0.4.0 (not in the next release)
 
 Changes merged for M3, which ship in 0.4.0, not 0.3.0.
