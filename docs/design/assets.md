@@ -745,9 +745,47 @@ All in `tests/BrutalEngine.Assets.Tests` on Windows and Linux CI, without a GPU 
 - **Fuzz targets** (SharpFuzz, nightly, docs/05's fuzz tier, `docs/05-testing-strategy.md:19`): `AssetPack.Open` plus every `ReadContent`, and the table of contents alone; the corpus is seeded from the reference writer's outputs and the cooker's fixtures. Crashes become regression rows.
 - **GPU:** the texture loader against the graphics conformance device on lavapipe in CI and the RTX 2070 SUPER locally (each PR says where it ran): upload and read back texels, and device-loss recovery through the device's fault-injection seam, recreating and reloading dependants, including a dependant held on a worker during `Recover`, which is re-queued and ends `Loaded` against the recreated texture.
 - **Cook-to-load round trips** with #283's cooker (ADR-0005): cook fixture sources, mount the pack, load every asset, and compare with a development-mode import of the same sources, byte for byte.
+- **Extension points:** a game-defined kind (`levl`, as in Levels of control) registered, loaded on a worker, reloaded after a source change, refused by `UnregisterLoader` while loaded, unregistered after its unload and registered again; an `AssetPackFileSystem` over a custom `IFileSystem` fallback.
 - **Architecture:** `BrutalEngine.Assets` joins `tests/BrutalEngine.Architecture.Tests` (layering, binding surface, static state, the ship gate).
 
 Mutation self-checks, for example: compare ids as signed bytes; skip the `DataOffset` alignment rule; accept a decompressed stream longer than `Length`; unload at `Release` instead of at the safe point; skip reloading dependants.
+
+## Levels of control
+
+Every design note names what each level of control offers ([ADR-0019](../adr/0019-levels-of-control.md); docs/08 rule 2, `docs/08-workflow.md:11`). For assets:
+
+- **Use.** The Runtime's default database (section 3, Default wiring). Games set `AssetRef<T>` fields in the editor and load by reference, by `GameAssets` constant or by `res://` path (section 1), hold handles, and read objects with `TryGet`. Hot reload in development needs nothing from them.
+- **Configure.** `AssetDatabaseOptions` through the Runtime's options hook: workers, the in-flight and per-asset bounds, budgets per kind and the development options (sections 3, 5, 7 and 8); groups for levels; the packs the publish step writes (#283).
+- **Extend.** These are level-3 extension points: public API under semver, documented with their contracts, and covered by section 12's tests and the example below.
+  - **Custom loaders and asset kinds:** `IAssetLoader<T>`, registered with `RegisterLoader` and removed with `UnregisterLoader` (sections 3 and 4). A game-defined kind has a lower-case letter in its code (section 1), so it never collides with an engine kind. The contract is section 4's: the thread from the traits, the bytes or stream given, `Release` on the owner thread with its reason, allocation allowed. Loaders run when assets load and unload, never once per frame, so ADR-0019's hot-path rule (decision 6) doesn't bind them, and section 4 says they may allocate. Engine modules register their kinds the same way (section 4).
+  - **Importers:** `IAssetImporter`, the source-import seam (section 4). Which importers exist, user importers and how they're found are the asset pipeline note's (#283).
+  - **Notifications:** `Reloaded`, `Imported` and `CatalogueChanged` for tools and caches (section 7, Editor events).
+  - **Where bytes come from:** the database reads through the VFS, so any `IFileSystem` mounted at `res://` (Platform's extension point) serves packs and sources; `AssetPackFileSystem` takes a fallback of any kind.
+- **Replace.** Turn the default off and create the database yourself (the module in section 3), or drive the engine without `GameHost` with the same calls. Use `AssetPack` and `AssetPackFileSystem` without a database, or skip Assets and read files through the VFS. Every test in section 12 creates and drives a database without a host, so this level is tested by construction.
+
+A game-defined kind, registered at start-up with `context.Assets.RegisterLoader(new LevelLoader())`:
+
+```csharp
+public sealed class LevelData { public required string Name { get; init; } }
+
+public sealed class LevelLoader : IAssetLoader<LevelData>          // stateless, so thread-safe on workers
+{
+    public AssetKind Kind => AssetKind.FromCode("levl");             // a lower-case letter: a game kind
+    public AssetLoaderTraits Traits => default;                      // Worker, Bytes
+    public Result<LevelData> Load(in AssetLoadContext context) => new LevelData { Name = Encoding.UTF8.GetString(context.Data) };
+    public void Release(LevelData asset, AssetReleaseReason reason) { }   // owns nothing
+}
+```
+
+## Editor needs
+
+What the editor needs from the database ([ADR-0020](../adr/0020-editor-before-1-0.md); docs/08 rule 2):
+
+- **Asset identity in the Project panel.** The panel lists `GetCatalogue` and keeps up with `CatalogueChanged`: added, created, moved, removed and re-kinded assets, each by id with its source path. Ids never change on a move, so selections and references survive renames. Import errors come from `Imported` (section 7, Editor events); the import settings the inspector shows are #283's.
+- **Drag-and-drop references.** An `AssetRef<T>` field's metadata (from the generator, M3) names `T`; the picker and a drop check `CanLoad<T>(id)` and write the id, which the scene saves as its GUID text (section 1). A missing reference shows as missing and keeps its id until the asset returns.
+- **Hot reload while playing.** Play runs in the editor's process on the same database, so an edited texture is reimported and swapped while the game plays: handles stay valid, dependants reload, `Reloaded` fires, and a failed reimport keeps the old version (section 7). Nothing pauses play.
+- **Several worlds sharing one database.** The editor creates one database for its lifetime and hands it to every world and run it hosts (section 3, Default wiring, point 8): the edit world, each play world, preview views. Each scene instance holds its references through its own group (section 1), so Stop disposes the play world's groups and releases only the play world's references; assets the edit world also uses stay loaded with the same handles. The editor calls `ProcessCompletions` once per editor frame, not once per world, and device recovery happens once for all of them.
+- **Game-code reload.** Before game code reloads the editor releases assets of game-defined kinds, lets `ProcessCompletions` unload them, unregisters the game's loaders and registers the new ones after the reload ([ADR-0021](../adr/0021-reload-game-code.md)). Scenes hold ids, not handles, so they resolve again afterwards.
 
 ## 13. Issue split
 
@@ -762,6 +800,9 @@ Every row is counted the same way: source with every XML doc section, in units m
 | `V`: a positional record struct of up to 4 fields | 35 | `src/BrutalEngine.Platform/MouseWheelData.cs`: 35 |
 | `E`*n*: an enum of *n* members | 11 + 4*n* | `src/BrutalEngine.Platform/MouseButton.cs`: 35 for 6 members |
 | `ID`: a value struct with equality, hash, `ToString` and operators | 105 | `src/BrutalEngine.World/Entity.cs`: 105 |
+| `GP`: a generator's incremental pipeline | 53 | `src/BrutalEngine.Generators/ComponentGenerator.cs`: 53 |
+| `GM`: a generator's model and its checks | 177 | `src/BrutalEngine.Generators/ComponentModel.cs`: 177 |
+| `GE`: a generator's emitter | 72 | `src/BrutalEngine.Generators/ComponentEmitter.cs`: 72 |
 | `S`: project scaffolding | 35 | `src/BrutalEngine.Platform/BrutalEngine.Platform.csproj`: 11 and `tests/BrutalEngine.Platform.Tests/BrutalEngine.Platform.Tests.csproj`: 17, plus `PublicAPI.Shipped.txt`, the solution line, the Architecture.Tests reference and CHANGELOG, about 7 |
 
 | Tests | Ratio or lines | Measured on `main` |
@@ -770,6 +811,7 @@ Every row is counted the same way: source with every XML doc section, in units m
 | Checks | 1.6 × src | `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.cs` 390, `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.Textures.cs` 273 and `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.Writes.cs` 258, for `src/BrutalEngine.Graphics/Validation/CopyValidator.cs`'s 565 |
 | Stateful services | 1.5 × src | `tests/BrutalEngine.Platform.Tests/Vfs/VirtualFileSystemTests.cs` 438, for `src/BrutalEngine.Platform/Vfs/VirtualFileSystem.cs`'s 291 |
 | File systems | 2.3 × src | `tests/BrutalEngine.Platform.Tests/Vfs/InMemoryFileSystemTests.cs` 786, for `src/BrutalEngine.Platform/Vfs/InMemoryFileSystem.cs`'s 346 |
+| Generators | 1.8 × src | `tests/BrutalEngine.Generators.Tests/ComponentGeneratorTests.cs` 363 and `tests/BrutalEngine.Generators.Tests/ComponentDiagnosticTests.cs` 181, for the 302 of `src/BrutalEngine.Generators/ComponentGenerator.cs`, `src/BrutalEngine.Generators/ComponentModel.cs` and `src/BrutalEngine.Generators/ComponentEmitter.cs` |
 | `M`: a reference-model property test | 358 | `tests/BrutalEngine.Platform.Tests/Vfs/VirtualFileSystemModelTests.cs` |
 | `K`: a concurrency test class | 156 | `tests/BrutalEngine.Platform.Tests/Vfs/VirtualFileSystemConcurrencyTests.cs` |
 | `P`: a round-trip property test class | 204 | `tests/BrutalEngine.Platform.Tests/Vfs/VfsPathPropertyTests.cs` |
@@ -813,8 +855,14 @@ In the Scope column each term is its lines, then its unit in parentheses; Src is
 | A32 feat(assets): recreate textures after device loss | A31 | `OnDeviceLost`, `OnDeviceRecreated` 48 (2 L); rules 72 (3 R: recreation order with dependants, data failures against device failures, dependants in flight during `Recover`) | 120 | 0 | 1.5 × 120 | 180 | 300 |
 | A33 feat(assets): load audio clips and streams | A21; #281 merged and Audio's clip and stream APIs on `main` | `AudioClipLoader` 87 (3 D + 2 L); `AudioStreamAsset` 13 (D); `AudioStreamLoader` 87 (3 D + 2 L) | 187 | 14 | 1.5 × 187 | 280 | 481 |
 | A34 test(assets): fuzz the pack reader | A10 | the fuzz project 35 (S); SharpFuzz targets for `AssetPack.Open` with every `ReadContent`, and the table of contents alone 48 (2 L); the corpus seeding 24 (L); the nightly job 24 (L) | 131 | 0 | 1.5 × 96 | 144 | 275 |
+| A35 feat(assets): add asset references | A24 | `AssetRef<T>` 105 (ID); `Load` and `TryGet` by reference 48 (2 L); the group's `Load` by reference 24 (L); rules 48 (2 R: a none reference passed to `Load`, a reference whose kind produces another type) | 225 | 13 | 1.6 × 225 | 360 | 598 |
+| A36 feat(assets): look up paths, query the catalogue and remove loaders | A27 | `Load` by path 24 (L); `TryResolve` over pack paths 24 (L); `TryGetSourcePath`, `CatalogueCount` 26 (2 D); `GetCatalogue`, `CanLoad` 48 (2 L); `UnregisterLoader`, `HasLoader` 37 (L + D); rules 96 (4 R: a path names the first declared asset, pack entries without a path, unregistering while an asset of the kind has a handle, registering a kind again) | 255 | 7 | 1.5 × 255 | 382 | 644 |
+| A37 feat(assets): raise import and catalogue events | A29, A36 | `Imported`, `CatalogueChanged` 26 (2 D); `AssetImportedEventArgs` 65 (5 D); `AssetCatalogueChangedEventArgs` 65 (5 D); `AssetCatalogueChange` 31 (E5); rules 72 (3 R: the order within a call, nothing raised for `Create`'s scan or stale imports, the handler rules) | 259 | 20 | 1.5 × 259 | 388 | 667 |
+| A38 feat(assets): create missing sidecars in development mode | A37; #283's `CreateMeta` in `BrutalEngine.Importers` for the end-to-end row | `CreateMeta` 13 (D); calls from the scan and from the change handling 48 (2 L); rules 72 (3 R: `Unsupported` files ignored, other failures retried at the next change, `MetaCreated` raised) | 133 | 1 | 1.5 × 133 | 200 | 334 |
+| A39 feat(generators): read asset sidecars into a model | A35 | the pipeline 53 (GP); the model 177 (GM); identifiers from path segments 24 (R); an unreadable `.meta` 20 (C) | 274 | 0 | 1.8 × 274 | 493 | 767 |
+| A40 feat(generators): emit typed asset constants | A39 | the emitter 72 (GE); rules 72 (3 R: clashes and extension suffixes, multi-asset sidecars, the kind-to-type table); a remaining clash 20 (C); the Assets package's `buildTransitive` props 13 (D) | 177 | 0 | 1.8 × 177 | 319 | 496 |
 
-Rows below 400 are kept where merging two would pass 600: A15 (with A16, 950), A17 and A18 (719 together), and A31 and A32 (678; recovery is verified through the device's fault-injection seam on lavapipe and the RTX 2070 SUPER, so it stays a separate review). A34 adds SharpFuzz, which isn't in `Directory.Packages.props` yet (a new dependency needs the maintainer's approval), and a nightly job, so it stays apart too. The rows come to about 16,900 counted lines. The `Rendering2D -> Assets`, `Text -> Assets` and `Input -> Assets` edges are added by those modules' first loader issues (Input's is the input note's `InputMapLoader` issue), each blocked by A14 and A16. The Release check of section 7 is part of the M2 sample game's issue, blocked by #283's packaging. Each issue's CHANGELOG entry goes under `## [Unreleased]`.
+Rows below 400 are kept where merging two would pass 600: A15 (with A16, 950), A17 and A18 (719 together), A31 and A32 (678; recovery is verified through the device's fault-injection seam on lavapipe and the RTX 2070 SUPER, so it stays a separate review), and A38 (with A37, 1,001). A34 adds SharpFuzz, which isn't in `Directory.Packages.props` yet (a new dependency needs the maintainer's approval), and a nightly job, so it stays apart too. The rows come to about 20,400 counted lines. A39 and A40 change `BrutalEngine.Generators` and its tests (the generator list that `PackLayoutTests` pins, section 1). The Runtime's default wiring (section 3) is a Runtime issue drafted from the runtime note's revision, blocked by A16, A31, A33 and A36; it isn't in this split. The `Rendering2D -> Assets`, `Text -> Assets` and `Input -> Assets` edges are added by those modules' first loader issues (Input's is the input note's `InputMapLoader` issue), each blocked by A14 and A16. The Release check of section 7 is part of the M2 sample game's issue, blocked by #283's packaging. Each issue's CHANGELOG entry goes under `## [Unreleased]`.
 
 ## Consistency with ADR-0005 and Architecture 3.13
 
