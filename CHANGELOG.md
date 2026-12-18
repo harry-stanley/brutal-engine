@@ -25,6 +25,7 @@ Changes for the milestone after the next release go in the *Next* section below 
 
 - `BrutalEngine.Input`, the input package, starting with action ids: `ActionKind` (button, 1D axis, 2D axis), the untyped `ActionId` (8 bytes; `default` identifies no action) and the typed `ButtonAction`, `Axis1DAction` and `Axis2DAction`, each wrapping an `ActionId` of its kind. All are immutable values that allocate nothing except in `ToString`. Only the library itself creates non-default ids ([input design](docs/design/input.md)).
 - `BrutalEngine.Audio`, the audio library (no audio engine or backend yet), with its value types. `AudioTime` is a point on the mixer's timeline in frames, ordered by frame, with `Immediate` (frame 0, the default), `AddSeconds` (rounds to the nearest frame, a half frame away from zero) and `ToSeconds`, for sample rates from 8,000 to 192,000 Hz; a result below frame 0 or past `long.MaxValue` throws `ArgumentOutOfRangeException`. `AudioFormat` holds a sample rate and channel count, `AudioSampleFormat` is `Int16` or `Float32`, `AudioCodec` is `Vorbis`, and `AudioCodecs` is its flag set. No member allocates, except `ToString`. An architecture test keeps Audio, like Core, Platform, Graphics and World, free of `Ahwoo.Brutal.Strings` and `Microsoft.Extensions.ObjectPool` ([audio design](docs/design/audio.md#1-public-types)).
+- Tilemaps: the new `BrutalEngine.Tilemaps` package starts with tile grid values: cell coordinates (`TileCoord`), cell rectangles (`TileRect`) and tile flips (`TileTransform`).
 
 ### Changed
 
