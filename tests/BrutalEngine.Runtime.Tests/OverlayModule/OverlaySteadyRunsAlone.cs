@@ -7,7 +7,7 @@ namespace BrutalEngine.Runtime.Tests.OverlayModule;
 /// parallel. Every overlay takes the process-wide ImGui lock (<c>ImGuiSerialisation.Lock</c> in BrutalEngine.DebugOverlay)
 /// around its ImGui calls, and a contended entry allocates on the waiting thread; windowed host runs on other test threads
 /// each install an overlay in development builds, so in parallel they would put those bytes into a measured frame (run in
-/// parallel on four loaded CPUs, these rows read 120 to 312 bytes in a few percent of runs). The host's other steady rows
+/// parallel on four loaded CPUs, these rows intermittently read 120 to 312 bytes). The host's other steady rows
 /// turn the overlay off and run in parallel.
 /// </summary>
 [CollectionDefinition(nameof(OverlaySteadyRunsAlone), DisableParallelization = true)]
