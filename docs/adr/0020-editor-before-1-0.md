@@ -12,8 +12,8 @@
   ([Roadmap](../09-roadmap.md#after-10-not-scheduled)).
 - **The editor is a client of the public API** ("Everything the future editor does goes through the same public
   runtime API. The editor is a client of the engine, not a fork", [Vision, goal 5](../01-vision-and-scope.md#goals)).
-  1.0 freezes that API under semver (docs/09, M6). An editor built after 1.0 would find its missing runtime
-  capabilities only when the API can no longer change without a major version.
+  1.0 freezes that API under semver (docs/09, M6 [now M8]). An editor built after 1.0 would find its missing
+  runtime capabilities only when the API can no longer change without a major version.
 - **The editor is how beginners reach the engine.** Beginners write simple C#; the editor handles scenes, assets,
   settings, play and publishing. Code-only use stays first-class: every project is a plain .NET application.
 - **The runtime isn't built for an editor yet.** `GameHost` owns `Main` and the whole loop
