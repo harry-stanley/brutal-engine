@@ -1,5 +1,15 @@
 #nullable enable
+BrutalEngine.Input.ActionId
+BrutalEngine.Input.ActionId.ActionId() -> void
+BrutalEngine.Input.ActionId.Equals(BrutalEngine.Input.ActionId other) -> bool
+BrutalEngine.Input.ActionId.IsDefault.get -> bool
+BrutalEngine.Input.ActionId.Kind.get -> BrutalEngine.Input.ActionKind
 BrutalEngine.Input.ActionKind
 BrutalEngine.Input.ActionKind.Axis1D = 1 -> BrutalEngine.Input.ActionKind
 BrutalEngine.Input.ActionKind.Axis2D = 2 -> BrutalEngine.Input.ActionKind
 BrutalEngine.Input.ActionKind.Button = 0 -> BrutalEngine.Input.ActionKind
+override BrutalEngine.Input.ActionId.GetHashCode() -> int
+static BrutalEngine.Input.ActionId.operator !=(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
+static BrutalEngine.Input.ActionId.operator ==(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
+~override BrutalEngine.Input.ActionId.Equals(object obj) -> bool
+~override BrutalEngine.Input.ActionId.ToString() -> string
