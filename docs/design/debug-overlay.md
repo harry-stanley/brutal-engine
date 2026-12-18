@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`BrutalEngine.DebugOverlay` is M1's development overlay: Dear ImGui driven by our own input backend and drawn by our own renderer on the render interface, with a frame-timing panel and a log panel (`docs/09-roadmap.md:61`; [Architecture 3.20](../03-architecture.md#320-diagnostics)). It is compiled out of release builds by default (`docs/03-architecture.md:234`): the Runtime host installs it only in development builds ([runtime note section 9](runtime.md#9-the-debug-overlay)).
+`BrutalEngine.DebugOverlay` is M1's development overlay: Dear ImGui driven by our own input backend and drawn by our own renderer on the render interface, with a frame-timing panel and a log panel (`docs/09-roadmap.md:61`; [Architecture 3.20](../03-architecture.md#320-diagnostics)). It is compiled out of release builds by default ([Architecture 3.20](../03-architecture.md#320-diagnostics)): the Runtime host installs it only in development builds ([runtime note section 9](runtime.md#9-the-debug-overlay)).
 
 This note is the API sketch for the overlay's code issues (section 9). Signatures are the contract; XML docs, `PublicAPI.Unshipped.txt` entries, argument validation and tests follow the usual rules ([Coding standards](../07-coding-standards.md#public-api-design)). It references, and doesn't redefine, the [platform note](platform.md) (events, windows, clipboard, cursors), the [render interface note](graphics.md) (frames, transient memory, pipelines, device loss), the [Vulkan backend note](graphics-vulkan.md) (clip-space convention), the [world note](world.md) (system timings), the [logging note](logging.md) (`MemoryLogSink`) and the [runtime note](runtime.md) (the frame loop and the hook).
 
