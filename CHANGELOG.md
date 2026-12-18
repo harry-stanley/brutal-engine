@@ -13,6 +13,10 @@ Changes for the milestone after the next release go in the *Next* section below 
 
 - Assets: a new `BrutalEngine.Assets` library, starting with `AssetId`, the stable 128-bit identity of an asset. It's a GUID kept as the 16 bytes of its text form, in order, so ids read, write and sort the same way whatever .NET's GUID memory layout is ([design note](docs/design/assets.md#1-identity)).
 
+### Added
+
+- `BrutalEngine.Text`, the text package, with no public API yet. It depends on `Ahwoo.Brutal.FreeType` 2026.10.2, which brings the FreeType 2.14.3 native library with libpng and zlib, and declares its own FreeType imports, since BRUTAL ships none ([text design](docs/design/text.md#2-freetype-interop)).
+
 ### Changed
 
 - Docs: every subsystem now names its extension points and supports four levels of control: use, configure, extend, replace ([ADR-0019](docs/adr/0019-levels-of-control.md)).
