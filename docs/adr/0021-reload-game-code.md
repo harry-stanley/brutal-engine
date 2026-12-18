@@ -17,9 +17,9 @@
   nothing references its types, instances or delegates any more. Anything that keeps such a reference (a static field
   in a shared assembly, an event subscription, a cached delegate, a thread, a native callback) keeps the old code
   alive.
-- **Two kinds of reload are possible.** Edit-and-continue patches method bodies in place (limited edits, debugger
-  driven). Reloading the assembly replaces the code completely, for any edit, at a cost: running state must be
-  rebuilt from data.
+- **Two kinds of reload are possible.** Edit-and-continue (.NET Hot Reload) patches the running code in place, with
+  or without a debugger attached, but rejects some edits. Reloading the assembly replaces the code completely, for
+  any edit, at a cost: running state must be rebuilt from data.
 - **Release builds are NativeAOT** ([ADR-0007](0007-nativeaot-release.md)) and can't load assemblies at all, so
   reload is a development feature only.
 
@@ -32,7 +32,8 @@
 2. **Reload only when code changed.** Pros: faster Play. Cons: static state survives between play sessions, a classic
    source of confusing bugs, and needs a documented reset rule.
 3. **Edit-and-continue only, no assembly reload.** Pros: keeps state while playing. Cons: many edits are rejected
-   (new types, changed signatures, new fields), so the editor would still need restarts.
+   (interface changes, new virtual or abstract members, changed base types), so the editor would still need
+   restarts.
 
 ## Decision
 
