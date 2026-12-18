@@ -8,8 +8,8 @@
 
 - **Game UI is planned** as a retained element tree with a flexbox-subset layout, themes, widgets, gamepad navigation,
   IME text fields, data binding and rendering through Rendering2D ([Architecture 3.17](../03-architecture.md#317-in-game-ui-brutalengineui)).
-- **The editor needs a UI** (ADR-0020), and it must look professional and high quality. The roadmap's "ImGui-based
-  editor" ([Roadmap, after 1.0](../09-roadmap.md#after-10-not-scheduled)) is rejected for that reason.
+- **The editor needs a UI** (ADR-0020), and it must look professional and high quality. The roadmap's former
+  "ImGui-based editor" (quoted in [ADR-0020](0020-editor-before-1-0.md)'s Context) is rejected for that reason.
 - **The game runs inside the editor** (ADR-0020) and draws through the editor's GPU device into a viewport, so a UI
   drawn by the engine's own renderer shares the device naturally.
 - **ImGui already powers the debug overlay** ([ADR-0013](0013-imgui-without-brutal-backends.md)), in development
@@ -63,6 +63,6 @@ Decision (maintainer, 2026-12-18): option 1.
 - Rendering2D (M2) must render into any target and draw the core's primitives efficiently.
 - New risk: the UI core's scope (it is a UI framework); a spike early in M3 sizes it, with accessibility and IME
   scoped explicitly.
-- docs/03 3.17 and the layer map are updated; the roadmap's "ImGui-based editor" wording goes.
+- docs/03 3.17 and the layer map are updated; the roadmap's "ImGui-based editor" wording is already gone (ADR-0020).
 - Revisit if the core can't meet both the game frame rules and the editor's needs; option 2 (separate editor
   foundations) is the fallback.
