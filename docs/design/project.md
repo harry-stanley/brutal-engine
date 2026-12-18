@@ -382,7 +382,7 @@ Sizes are counted from measured files on `main`:
 | P5 feat(runtime): load the start scene and read the version 2 keys (M3) | Format version 2: `startScene`, `renderLayers` and `audio.mixerSetup` (3 keys), the 1-to-2 migration and loading after `Initialize` (1 key and 3 rules) | P4; the scene format (M3) | 155 | 241 | 6 | 315 | ~562 |
 | P6 feat(runtime): add the game type's options hook | `IConfigureEngine`, `Game`'s explicit identity implementation, `Run<TGame>`'s constraint: 3 rules (the hook before `configure`, its null return, the identity default); the NativeAOT smoke scenario `generic-static-configure` in `tests/BrutalEngine.Aot.Smoke` (a game type whose hook sets `FrameLimit` runs through `GameProject.Run<T>` and exits after that frame), counted like the 112-line `GeneratedSystemFirstRunScenario.cs` | P4 | 27 | 41 | 3 | 55 + 112 = 167 | ~211 |
 
-P6 is the publishing note's options hook. It is a row of its own, not part of P4 as that note first asked, because P4 with it would pass both PR gates (291 + 27 = 318 logic lines, and about 1,250 in total). P1 to P4 and P6 share Runtime's `PublicAPI.Unshipped.txt` and run one at a time. The template's files (the publishing note's PB8) follow P6.
+P6 is the publishing note's options hook. It is a row of its own, not part of P4 as that note first asked, because P4 with it would exceed both PR gates (291 + 27 = 318 logic lines over 300, and about 1,250 lines over 1,200 in total). P1 to P4 and P6 share Runtime's `PublicAPI.Unshipped.txt` and run one at a time. The template's files (the publishing note's PB8) follow P6.
 
 ## Consistency with the ADRs and the runtime note
 
