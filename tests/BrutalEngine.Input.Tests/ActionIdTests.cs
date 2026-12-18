@@ -146,7 +146,7 @@ public sealed class ActionIdTests
         Assert.NotEqual(0, checksum);
     }
 
-    // Calls every ActionId member except ToString, folding each result into the checksum.
+    // Calls every ActionId and typed id member except ToString, folding each result into the checksum.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static long Exercise(object boxed, int rounds)
     {
@@ -161,8 +161,29 @@ public sealed class ActionIdTests
             checksum += id == other ? 1 : 0;
             checksum += id != other ? 1 : 0;
             checksum += id.Equals(boxed) ? 1 : 0;
+
+            checksum += TypedMembers(new ActionId((ushort)i, (uint)i + 1, ActionKind.Button), other, boxed);
         }
 
+        return checksum;
+    }
+
+    // Calls every member of the three typed ids except ToString. button is a Button id, axis an Axis1D id.
+    private static long TypedMembers(ActionId button, ActionId axis, object boxed)
+    {
+        ActionId axis2D = new(axis.Slot, axis.Token, ActionKind.Axis2D);
+        ButtonAction b = new(button);
+        ButtonAction b2 = new(button);
+        Axis1DAction a1 = new(axis);
+        Axis1DAction a12 = new(axis);
+        Axis2DAction a2 = new(axis2D);
+        Axis2DAction a22 = new(axis2D);
+
+        long checksum = b.Id.Token + a1.Id.Token + a2.Id.Token;
+        checksum += b.GetHashCode() + a1.GetHashCode() + a2.GetHashCode();
+        checksum += (b.Equals(b2) ? 1 : 0) + (b == b2 ? 1 : 0) + (b != b2 ? 1 : 0) + (b.Equals(boxed) ? 1 : 0);
+        checksum += (a1.Equals(a12) ? 1 : 0) + (a1 == a12 ? 1 : 0) + (a1 != a12 ? 1 : 0) + (a1.Equals(boxed) ? 1 : 0);
+        checksum += (a2.Equals(a22) ? 1 : 0) + (a2 == a22 ? 1 : 0) + (a2 != a22 ? 1 : 0) + (a2.Equals(boxed) ? 1 : 0);
         return checksum;
     }
 }

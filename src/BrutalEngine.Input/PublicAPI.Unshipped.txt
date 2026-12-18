@@ -8,8 +8,35 @@ BrutalEngine.Input.ActionKind
 BrutalEngine.Input.ActionKind.Axis1D = 1 -> BrutalEngine.Input.ActionKind
 BrutalEngine.Input.ActionKind.Axis2D = 2 -> BrutalEngine.Input.ActionKind
 BrutalEngine.Input.ActionKind.Button = 0 -> BrutalEngine.Input.ActionKind
+BrutalEngine.Input.Axis1DAction
+BrutalEngine.Input.Axis1DAction.Axis1DAction() -> void
+BrutalEngine.Input.Axis1DAction.Equals(BrutalEngine.Input.Axis1DAction other) -> bool
+BrutalEngine.Input.Axis1DAction.Id.get -> BrutalEngine.Input.ActionId
+BrutalEngine.Input.Axis2DAction
+BrutalEngine.Input.Axis2DAction.Axis2DAction() -> void
+BrutalEngine.Input.Axis2DAction.Equals(BrutalEngine.Input.Axis2DAction other) -> bool
+BrutalEngine.Input.Axis2DAction.Id.get -> BrutalEngine.Input.ActionId
+BrutalEngine.Input.ButtonAction
+BrutalEngine.Input.ButtonAction.ButtonAction() -> void
+BrutalEngine.Input.ButtonAction.Equals(BrutalEngine.Input.ButtonAction other) -> bool
+BrutalEngine.Input.ButtonAction.Id.get -> BrutalEngine.Input.ActionId
 override BrutalEngine.Input.ActionId.GetHashCode() -> int
+override BrutalEngine.Input.Axis1DAction.GetHashCode() -> int
+override BrutalEngine.Input.Axis2DAction.GetHashCode() -> int
+override BrutalEngine.Input.ButtonAction.GetHashCode() -> int
 static BrutalEngine.Input.ActionId.operator !=(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.ActionId.operator ==(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
+static BrutalEngine.Input.Axis1DAction.operator !=(BrutalEngine.Input.Axis1DAction left, BrutalEngine.Input.Axis1DAction right) -> bool
+static BrutalEngine.Input.Axis1DAction.operator ==(BrutalEngine.Input.Axis1DAction left, BrutalEngine.Input.Axis1DAction right) -> bool
+static BrutalEngine.Input.Axis2DAction.operator !=(BrutalEngine.Input.Axis2DAction left, BrutalEngine.Input.Axis2DAction right) -> bool
+static BrutalEngine.Input.Axis2DAction.operator ==(BrutalEngine.Input.Axis2DAction left, BrutalEngine.Input.Axis2DAction right) -> bool
+static BrutalEngine.Input.ButtonAction.operator !=(BrutalEngine.Input.ButtonAction left, BrutalEngine.Input.ButtonAction right) -> bool
+static BrutalEngine.Input.ButtonAction.operator ==(BrutalEngine.Input.ButtonAction left, BrutalEngine.Input.ButtonAction right) -> bool
 ~override BrutalEngine.Input.ActionId.Equals(object obj) -> bool
 ~override BrutalEngine.Input.ActionId.ToString() -> string
+~override BrutalEngine.Input.Axis1DAction.Equals(object obj) -> bool
+~override BrutalEngine.Input.Axis1DAction.ToString() -> string
+~override BrutalEngine.Input.Axis2DAction.Equals(object obj) -> bool
+~override BrutalEngine.Input.Axis2DAction.ToString() -> string
+~override BrutalEngine.Input.ButtonAction.Equals(object obj) -> bool
+~override BrutalEngine.Input.ButtonAction.ToString() -> string
