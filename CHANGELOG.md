@@ -15,6 +15,7 @@ Changes for the milestone after the next release go in the *Next* section below 
 - Roadmap: a minimal editor ships before 1.0, with play inside the editor; two milestones are added (M3 editor foundations, M4 minimal editor) and the later ones are renumbered M5 to M8 ([ADR-0020](docs/adr/0020-editor-before-1-0.md)).
 - Docs: game code is reloaded in development builds and the editor, between play sessions; release builds are unchanged ([ADR-0021](docs/adr/0021-reload-game-code.md)).
 - Docs: scenes and prefabs are JSON files in projects, with a fixed layout for clean diffs and merges, and binary only when cooked ([ADR-0022](docs/adr/0022-text-scenes.md)).
+- Docs: gameplay can be written as per-entity C# scripts over the ECS, with systems as the fast path ([ADR-0023](docs/adr/0023-script-layer.md)).
 
 ### Security
 

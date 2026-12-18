@@ -104,7 +104,7 @@ Not verified in 0.2, as planned: min-spec budgets, any GPU but the RTX 2070 SUPE
 ## M3: Editor foundations (0.4)
 
 - Serialisation: field metadata and JSON and binary serialisers from the generator; scenes and prefabs with overrides, sub-scenes, versions and migrations; asset and entity references ([ADR-0022](adr/0022-text-scenes.md)).
-- Scripting: a per-entity script layer, attribute-registered systems, per-call exception isolation in development.
+- Scripting: a per-entity script layer, attribute-registered systems, per-call exception isolation in development ([ADR-0023](adr/0023-script-layer.md)).
 - A hostable engine: start, tick and stop, several runs and worlds per process, a caller-owned window and device.
 - Reloading game code in development ([ADR-0021](adr/0021-reload-game-code.md)).
 - The UI core.

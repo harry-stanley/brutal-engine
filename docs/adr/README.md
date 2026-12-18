@@ -25,3 +25,4 @@ One file per decision that is expensive to reverse. See the [ADR process](../08-
 | [0020](0020-editor-before-1-0.md) | A minimal editor before 1.0, with play inside the editor | Accepted |
 | [0021](0021-reload-game-code.md) | Reloading game code in development | Accepted |
 | [0022](0022-text-scenes.md) | Text scenes and prefabs | Accepted |
+| [0023](0023-script-layer.md) | A per-entity script layer over the ECS | Accepted |
