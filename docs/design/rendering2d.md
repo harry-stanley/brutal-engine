@@ -523,3 +523,267 @@ public readonly record struct RetainedDraw2D
 - **Culling** is per view, by `Rect2D.Transform(LocalBounds, Transform)` against `VisibleBounds`; a culled draw isn't recorded or uploaded.
 - **What Tilemaps consumes:** one retained batch per chunk, created at load (allocates), edited with `SetInstance`, drawn with `AddRetained` each frame from its extract, texture from the tileset's atlas page (`SpriteAtlas.GetPage`), and `Pick` for chunk-level picking (the tile under the pointer is Tilemaps' own lookup). Animated tiles are #291's choice: rewriting instances (`SetInstance`), or #293's `MaterialData`. Nothing in this section changes for #291.
 
+## 9. Host integration
+
+The calls per frame, each on the owner thread, and the Runtime's frame phases they belong to (`IFrameModule`, `docs/design/runtime.md:231-238`):
+
+| Phase | Calls | Notes |
+|-------|-------|-------|
+| `Extract` | for each world: `packet.Clear()`, `extractor.Extract(packet, frame.Timing.Alpha)`; then the game's own `Add`s | "The only phase that reads the world" (`docs/design/runtime.md:234`) |
+| `Prepare` | `renderer.Prepare(views)` | CPU only; no device call |
+| `Record` | `renderer.Record(commands, images)` | only with an image, or with render-texture views (below) |
+| `EndFrame` | read `renderer.Statistics`; `MarkFrameNonSteady()` when `LoadTimeWork` | |
+
+- **Order against other modules.** Rendering2D records in its module's start order; the debug overlay is recorded after every module (`docs/design/runtime.md:269`), so it draws on top. A module that draws into a render texture another module's view samples starts before it (`DependsOn`).
+- **Swapchain statuses** (`RenderTarget(AcquireStatus, SwapchainImage)`, `docs/design/runtime.md:352`): with `Acquired` or `Recreated` the module passes `new SwapchainFrame2D(context.Swapchain, target.Image)`; with `Minimised` or `Skipped` it passes none, and render-texture views still draw. Minimised iterations run no `Extract`, `Prepare` or `Record` (`docs/design/runtime.md:360`), so the renderer does nothing then. `Record` returns `Unavailable` on a lost device (encoders record nothing then, `docs/design/graphics.md:772`) and `OutOfMemory` when an instance allocation failed (that view draws nothing this frame); the module logs it, and the host's loss handling follows.
+- **The game-side module** until the Runtime installs a 2D renderer by default (the roadmap's M2 defaults are Input, Audio and Assets, `docs/09-roadmap.md:95`):
+
+```csharp
+public sealed class Game2DRenderModule(FramePacket2D packet, SpriteExtractor extractor) : EngineModule(new ModuleInfo { Name = "Game.Renderer2D" })
+{
+    private Renderer2D? _renderer;
+    private RenderView2D[] _views = [];
+    private LogCategory _log;
+
+    public override Result Start(EngineContext context)
+    {
+        _log = context.Logger.CreateCategory("Game.Renderer2D");
+        Result<Renderer2D> created = Renderer2D.Create(new Renderer2DOptions { Device = context.Graphics!, Logger = context.Logger });
+        if (!created.TryGetValue(out _renderer)) return created.Error;
+        _views = [new RenderView2D { Camera = Camera2D.Default, Target = RenderTarget2D.Swapchain(context.Swapchain), Packet = packet }];
+        return Result.Success;
+    }
+
+    public override void Extract(in FrameContext frame) { packet.Clear(); extractor.Extract(packet, frame.Timing.Alpha); }
+    public override void Prepare(in FrameContext frame) => _renderer!.Prepare(_views);
+    public override void Record(in FrameContext frame, CommandList commands, in RenderTarget target)
+    {
+        bool image = target.Status is AcquireStatus.Acquired or AcquireStatus.Recreated;
+        SwapchainFrame2D swapchainFrame = new(frame.Engine.Swapchain, target.Image);
+        if (_renderer!.Record(commands, image ? new ReadOnlySpan<SwapchainFrame2D>(in swapchainFrame) : default).TryGetError(out EngineError error))
+        {
+            _log.Warning($"2D frame not drawn: {error.Message}");   // allocates only on a failure
+        }
+    }
+
+    public override void EndFrame(in FrameContext frame) { if (_renderer!.Statistics.LoadTimeWork) frame.Engine.MarkFrameNonSteady(); }
+    public override void Stop(EngineContext context) => _renderer?.Dispose();
+}
+```
+
+- Once the Runtime gains a default 2D module (a Runtime issue drafted from the runtime note's revision, after this note's GPU rows), it makes these same calls with its own packet and views, and the game configures it through the Runtime's options hook; this module remains the way to replace it. A host the renderer doesn't own (the editor) makes the same calls in its own loop.
+
+### The render-pass extension point
+
+```csharp
+public interface IRenderHook2D
+{
+    void Record(in RenderHookContext2D context);         // owner thread, inside Record
+}
+
+public enum RenderHookPoint { BeforeLayers = 0, AfterLayer, AfterLayers, Overlay }
+
+public sealed class RenderHooks2D                        // owner thread; set up at load time
+{
+    public RenderHooks2D();
+    public int Count { get; }
+    public void Add(IRenderHook2D hook, RenderHookPoint point, RenderLayer layer = default);   // layer: AfterLayer only
+    public void Remove(IRenderHook2D hook);              // every registration of it
+    public void Clear();
+}
+
+public readonly ref struct RenderHookContext2D
+{
+    public CommandList Commands { get; }
+    public RenderPassEncoder Pass { get; }               // the view's open pass
+    public RenderHookPoint Point { get; }
+    public RenderLayer Layer { get; }                    // AfterLayer: the layer just drawn
+    public TextureFormat TargetFormat { get; }           // the pass's attachment format, for the hook's pipelines
+    public CameraView2D View { get; }                    // the virtual target's at the first three points in PixelPerfect
+    public FramePacket2D Packet { get; }
+    public long FrameNumber { get; }
+}
+```
+
+- **A level-3 extension point** ([ADR-0019](../adr/0019-levels-of-control.md)): a game or the editor adds its own drawing at a defined point of a view's frame: `BeforeLayers` (after the clear), `AfterLayer` (after the last batch of one layer, which closes the batch there), `AfterLayers`, and `Overlay`, in the final target at its full resolution (after the upscale in PixelPerfect: the editor's gizmo and selection pass, #293's shapes). Hooks of one point run in `Add` order. A view's `Hooks` names its set, so the editor's gizmo hook runs only in the Scene view.
+- **The contract.** The hook records into the open pass with its own pipelines (made for `TargetFormat`), bind groups (frame groups for per-frame data), viewport and scissor, and may allocate transient memory through `Commands`; it must not end the pass (the renderer's next encoder call then throws `InvalidOperationException`) or begin another. After it returns, the renderer sets its own pipeline, bind group, vertex buffer, viewport and scissor again before its next draw. It is called every frame, so it must allocate nothing in steady frames (ADR-0019, decision 6). An exception propagates out of `Record`; the frame is still submitted by the host. Hooks are game types: a host clears them (`Clear`) before game code reloads ([ADR-0021](../adr/0021-reload-game-code.md)). Effects that need their own passes and intermediate targets (post-processing) are M6's work on the frame graph.
+
+## 10. GPU resources and device loss
+
+**What `Create` makes** (all destroyed by `Dispose`): the sprite shader's two modules (`src/BrutalEngine.Rendering2D/Shaders/sprite2d.slang`, its `shaders.cook.json` and SPIR-V committed beside it and embedded, re-cooked by CI's cook job, `.github/workflows/ci.yml:267-269`), one bind group layout (texture, sampler), one pipeline layout (that group, 64 bytes of push constants), a nearest and a linear clamp-to-edge sampler, the 1 x 1 white texture, and pipelines for each sRGB target format (`Rgba8UnormSrgb`, `Bgra8UnormSrgb`): the sprite pipeline (premultiplied alpha) and the opaque pipeline (no blend: upscale and clear quads). Formats are baked into pipelines (`docs/design/graphics.md:566`), and those are the only formats a view may target (section 6), so no pipeline is ever made on first use by this note; #293's materials make theirs on first use of a format. Render textures, retained batches' buffers and capture buffers are made by their calls.
+
+- **Device loss.** `Create` registers an internal `IGpuResourceOwner` (`docs/design/graphics.md:765-769`) with `RegisterOwner` (`docs/design/graphics.md:749`), as the graphics note expects of "the sprite renderer" (`docs/design/graphics.md:782`); `Dispose` disposes the registration. `OnDeviceLost` drops every handle without a device call: the objects above, every render texture's texture, every retained batch's buffer, and pending captures (`Lost`). `OnDeviceRecreated` makes them again in creation order: the objects of `Create`, each render texture at its size (`Version` + 1, contents undefined until a view clears it), each retained batch's buffer, re-uploaded whole from its CPU copy at the next `Record`. The first failure is returned and `Recover` treats it as fatal (`docs/design/graphics.md:774`).
+- **The asset database's owner** recreates textures and reloads the atlases that depend on them ([asset note, section 9](assets.md#9-gpu-resources-and-audio)). The renderer holds no texture of an asset across frames (sprites carry views in packets, bind groups are per frame), so the two owners' order doesn't matter. Packets filled before the loss hold stale views; the extract refills them every frame from the reloaded assets, and a game that keeps a packet across frames refills it after the database's `Reloaded` event with `DeviceRecreated`. A stale view reaching `Record` throws the device's `StaleHandleException`.
+
+## 11. Threading, ownership and allocation
+
+**Threads.** `Renderer2D` and everything it creates (`RenderTexture2D`, `RetainedBatch2D`, `ScreenCapture2D`, `RenderHooks2D`) are owner-thread only, the device's thread: every member checks `ThreadAffinity` in every build and throws `WrongThreadException` naming the API, as Graphics does. A `FramePacket2D` belongs to the thread that created it (checked the same way), the main thread in a host, where the extract runs. No Rendering2D type starts a thread in M2.
+
+| Type | Threads | Ownership | Allocation |
+|------|---------|-----------|------------|
+| `Camera2D`, `CameraView2D`, `Rect2D`, `TexelRect`, `RenderLayer`, `MaterialHandle`, `Sprite2D`, `SpriteRegion`, `SpriteRegionKey`, `SpriteTag`, `RenderView2D`, `RenderTarget2D`, `RetainedDraw2D`, `SwapchainFrame2D`, `PickHit2D`, `Renderer2DStatistics`, `CameraFollowSettings`, the enums | any (values) | values | none; `ComputeView` and `Follow` allocate nothing |
+| Options records | any (immutable) | the caller's | at creation |
+| `Renderer2D` | owner thread | the caller of `Create`; it owns its GPU objects and scratch | below |
+| `RenderTexture2D`, `RetainedBatch2D`, `ScreenCapture2D` | owner thread | the caller of the creating call; disposing the renderer disposes them | creation, `Resize` |
+| `FramePacket2D` | its creating thread | the caller | creation and unmanaged growth |
+| `SpriteAtlas`, `SpriteAtlasLoader` | any (immutable; thread-safe) | the asset database's | at load |
+| `SpriteExtractor`, `TransformHistorySystem` | the world's owner thread | the caller; the schedule holds the system | creation |
+| `RenderHooks2D`, hooks | owner thread | the caller's; the view only names them | `Add` |
+
+**Zero managed bytes per steady frame at 100,000 sprites.** These allocate nothing (a test measures each across 1,000 frames): `Prepare`, `Record` (after the first frame in each frame slot), `Pick`, `Statistics`, `ComputeView`, `FramePacket2D.Clear`, `Add`, `Append` and `AddRetained` within capacity, `SpriteExtractor.Extract`, `TransformHistorySystem.Run`, `RetainedBatch2D.SetInstance` and `SetInstances` (they copy into memory reserved at creation), `SpriteAtlas` lookups, `SpriteRegionKey.FromName`, `ScreenCapture2D.TryRead`, every hook context member. **These allocate** and belong to load time: `Create`, `CreateRenderTexture`, `Resize`, `CreateRetainedBatch`, `RequestCapture`, the extractor's and packet's construction, atlas loads, `RenderHooks2D.Add`, and inside `Record` the device's first transient allocation in each frame slot (it makes the slot's upload ring, as SpriteStress found, `samples/SpriteStress/Rendering/SpriteRenderer.cs:43-47`), a new size of virtual target, and a frame bind-group pool's growth; `Record` reports those in `LoadTimeWork`. Packet and planner growth is unmanaged only.
+
+**Unmanaged memory** (packets, the planner's keys, indices and texture tables, retained batches' CPU copies) comes from the given `INativeAllocator`; tests pass a `TrackingAllocator` and call `ThrowIfLeaks()` after disposing.
+
+## 12. Failure modes
+
+| Failure | Result |
+|---------|--------|
+| The device can't create an object; push constants under 64 bytes; a lost device at creation | `Create`, `CreateRenderTexture`, `Resize`, `CreateRetainedBatch`, `RequestCapture`: `Unsupported`, `OutOfMemory`, `Unavailable`; all or nothing |
+| An instance allocation fails in `Record` | `OutOfMemory`: that view draws nothing this frame; the rest record |
+| The device is lost during a frame | `Record` returns `Unavailable`; recovery recreates everything (section 10); a failed recreation is returned to `Recover` (fatal) |
+| An atlas payload breaks a rule of section 5 | The loader's `InvalidData` naming the field; a newer version `Unsupported`; the asset is `Failed` |
+| A sprite's atlas, texture or region doesn't resolve (missing, failed, still loading, no such key) | The extractor skips it and counts `Unresolved`; nothing throws. The editor shows the reference as missing |
+| More than `MaxInstancesPerFrame` drawn, more than `MaxViews` views, a packet past `MaxCapacity` | `InvalidOperationException` naming the option |
+| An invalid camera; a viewport outside 0..1; a render texture of another renderer; a `Unorm` swapchain | `ArgumentException` naming the view and field; `InvalidOperationException` for the swapchain format |
+| `Record` without a `Prepare` in the open frame, twice in a frame, or with a stale `CommandList` | `InvalidOperationException` (the device's own checks for the list) |
+| A stale texture view in a packet or draw | The device's `StaleHandleException` at the bind group |
+| Wrong thread; use after `Dispose`; a region index out of range | `WrongThreadException`; `ObjectDisposedException`; `ArgumentOutOfRangeException` |
+
+## 13. Testing
+
+In `tests/BrutalEngine.Rendering2D.Tests` and `tests/BrutalEngine.Rendering2D.Golden` (`docs/04-repo-layout.md:58`), on Windows and Linux CI.
+
+- **Pure unit and property tests** (no GPU): `ComputeView` for every mode against hand-computed matrices and rectangles, including odd remainders, `n = 0`, 200 % pixel sizes, limits smaller and larger than the view, snapping and the smoothing offset; `Follow` against its formula; `Rect2D.Transform`; the key layout field by field; the planner's order against a reference sort written separately (CsCheck: random packets, layers and modes; ties keep packet order; the result is the same for every run); batch cutting (a texture change, a material change, a retained draw, a hook, never a layer change alone); culling at each edge; instance bytes against section 4's table; atlas payloads: every check of section 5 with one row per field and each side of every limit, and the worked example's 108 bytes as a fixture; `SpriteRegionKey` against published FNV-1a vectors; interpolation for 0, 1 and 2 steps per frame and a teleport.
+- **Growth rows**: a packet and the per-frame texture table each grown well past their initial capacity in one frame, every entry checked.
+- **Allocation tests** (`GC.GetAllocatedBytesForCurrentThread`, background GC off in the project): 1,000 steady frames of extract, prepare and record at 100,000 sprites over the conformance device allocate 0 bytes; `LoadTimeWork` is set exactly on the frames section 11 names.
+- **GPU tests** (`[Trait("Category", "Gpu")]`, lavapipe in CI, the RTX 2070 SUPER locally, recorded in each PR): one draw per batch and instance data read back; device loss through the device's fault seam, after which render textures, retained batches and the next frame draw again; captures (`Pending` then `Ready`, row padding removed, `Lost` after a loss). Each test project keeps at least one test without the trait, because the build-test job runs none of them and a project with nothing to run fails there (`.github/scripts/gpu-tests.sh:16-17`).
+- **Golden images** in `tests/BrutalEngine.Rendering2D.Golden`, compared with TestUtilities' `ImageDiff` (`tests/TestUtilities/ImageDiff.cs:24`) as the conformance suite's golden tests do (`tests/BrutalEngine.Graphics.Conformance/Passes/GoldenTests.cs:10-21`): references produced on lavapipe, real GPUs at the wider `ImageDiff.RealGpu` tolerance (docs/05's rule, `docs/05-testing-strategy.md:35`): each camera mode with letterbox bars, pixel-perfect at scales 1 to 3 and below 1, flips and pivots, layer and y-sort order, premultiplied blending over each other and in sRGB, split-screen views, a render texture drawn as a sprite, a retained batch, the overlay hook.
+- **The benchmark**: 100,000 moving sprites from four atlases through the extractor, on the reference machine, against the budget (CPU frame at most 8.3 ms, 0 managed bytes over 1,000 frames), beside SpriteStress's numbers.
+
+Mutation self-checks, for example: drop the order field's bias, sort unstably, skip the batch break on a texture change, round snapping towards zero, forget to re-prepare a resized view.
+
+## Levels of control
+
+What each level offers ([ADR-0019](../adr/0019-levels-of-control.md); docs/08 rule 2, `docs/08-workflow.md:11`):
+
+- **Use.** `SpriteRenderer2D` components with atlas references set in the editor, a camera, and the 2D module (the game's own until the Runtime installs one, section 9).
+- **Configure.** `Renderer2DOptions` (instance budget, views, the sprite filter); each layer's sort mode (`SetLayerSort`); cameras: scaling mode, reference size, zoom, limits, pixel-perfect and smoothing; views: viewports, layers, clear and order; packet capacities; the extractor's pixels per unit.
+- **Extend.** These are level-3 extension points, public API under semver, documented and tested (section 13): **render hooks** (`IRenderHook2D`, section 9); **custom materials** through `MaterialHandle` and `MaterialData` (#293); **your own extraction**: any code fills a `FramePacket2D`, with or without a world, and retained batches for static content (section 8); **picking data** through `PickId`.
+- **Replace.** Skip `SpriteExtractor` and fill packets yourself, or skip Rendering2D and draw with the render interface in your own frame module, as SpriteStress does. The renderer takes a device, not a host, and every test drives it without `GameHost`, so this level is tested by construction.
+
+## Editor needs
+
+What the editor needs from the 2D renderer ([ADR-0020](../adr/0020-editor-before-1-0.md); docs/08 rule 2):
+
+- **Render-to-texture views.** The Scene and Game views are `RenderTexture2D`s drawn by views and shown in panels, resized with the panel, at the panel's pixel size (section 6).
+- **Several worlds.** The edit world and the play world each fill their own packet (section 7, Several worlds); the Scene view draws the edit world's with the editor's camera, and the Game view the play world's with the game's cameras.
+- **Picking.** `Pick` returns the entries under a pixel, front to back, with the `PickId` the extractor sets to the entity, so a click in the Scene view selects an entity without a GPU readback. It tests the quad, not alpha:
+
+```csharp
+public readonly record struct PickHit2D(ulong PickId, int PacketIndex, RenderLayer Layer);
+```
+
+  `Pick` writes the topmost `hits.Length` hits and returns how many entries matched; it allocates nothing.
+- **Gizmos and selection** draw through an `Overlay` hook on the Scene view only (section 9); what they draw is #293's.
+- **A host the renderer doesn't own.** The editor creates one renderer for its lifetime and calls `Prepare` and `Record` from its own loop with one `SwapchainFrame2D` per window; nothing in Rendering2D refers to `GameHost`.
+- **Inspected and saved data.** `Camera2D`, `SpriteRenderer2D` and `InterpolatedTransform2D` are unmanaged components with asset references, so scenes save them ([ADR-0022](../adr/0022-text-scenes.md)) and the inspector edits them; layer names are project data (#684).
+- **Game-code reload.** Hooks and materials the game made are game types: the editor clears the hooks and releases those materials before game code reloads ([ADR-0021](../adr/0021-reload-game-code.md)).
+
+## What the UI core needs
+
+The UI core draws through Rendering2D from M3 ([ADR-0024](../adr/0024-ui-core.md): "Rendering2D (M2) must render into any target and draw the core's primitives efficiently"). Requirements only; the UI core's note designs its side:
+
+- **Clipping:** a clip rectangle per draw, as scissor. Not in M2's API: the sort key's 10 reserved bits (section 3) hold a clip id, and a clip change breaks a batch; that is an additive change.
+- **Painter's order** within a layer: `LayerSortMode.Submission`.
+- **Screen-space views** in content units at any DPI: `CameraScaling.Screen` with `Zoom` set to the window's display scale (section 2).
+- **Any target:** windows and render textures (section 6); several OS windows through several `SwapchainFrame2D`s.
+- **Solid quads and images:** `WhiteTexture` with a colour, atlas regions; nine-slice data in `SpriteRegion.NineSlice`. Anti-aliased rounded shapes, borders, shadows and text are #293's.
+- **No managed allocation** in steady frames (ADR-0024, decision 3): every per-frame call here meets it.
+
+## 14. Issue split
+
+Every row is counted the same way: source with every XML doc section, in units measured on `main`; one `PublicAPI.Unshipped.txt` line per public type and member, compiler-generated record members included; tests at the measured ratio of the row's closest analogue on `main`, plus any fixed part the row names. Project scaffolding has no tests of its own.
+
+| Unit | Lines | Measured on `main` |
+|------|------:|--------------------|
+| `D`: a data member (property, factory, small method) | 13 | `src/BrutalEngine.Platform/Vfs/VfsPath.cs`: 188 for 14 members |
+| `L`: a member with an algorithm or a device call behind it | 24 | `src/BrutalEngine.Platform/Vfs/VirtualFileSystem.cs`: 291 for 12 members |
+| `R`: one behaviour or format rule | 24 | `src/BrutalEngine.Platform/Vfs/VfsPathParser.cs`: 307 for its 13 failure kinds |
+| `C`: one checked field or limit, with its message | 20 | `src/BrutalEngine.Graphics/Validation/CopyValidator.cs`: 565 for 29 checks |
+| `V`: a positional record struct of up to 4 fields | 35 | `src/BrutalEngine.Platform/MouseWheelData.cs`: 35 |
+| `E`*n*: an enum of *n* members | 11 + 4*n* | `src/BrutalEngine.Platform/MouseButton.cs`: 35 for 6 members |
+| `ID`: a value struct with equality, hash, `ToString` and operators | 105 | `src/BrutalEngine.World/Entity.cs`: 105 |
+| `S`: project scaffolding | 35 | `src/BrutalEngine.Platform/BrutalEngine.Platform.csproj`: 11 and `tests/BrutalEngine.Platform.Tests/BrutalEngine.Platform.Tests.csproj`: 17, plus `PublicAPI.Shipped.txt`, the solution line, the Architecture.Tests reference and CHANGELOG, about 7 |
+| `SH`: a shader with its manifest and loader | 129 | `samples/SpriteStress/Shaders/sprite.slang`: 80, `samples/SpriteStress/Shaders/shaders.cook.json`: 13 and `samples/SpriteStress/Rendering/SpriteShaders.cs`: 36 |
+
+| Tests | Ratio or lines | Measured on `main` |
+|-------|---------------:|--------------------|
+| Values and parsing | 1.6 × src | `tests/BrutalEngine.Platform.Tests/Vfs/VfsPathTests.cs` 597 and `tests/BrutalEngine.Platform.Tests/Vfs/VfsPathPropertyTests.cs` 204, for the 495 of `src/BrutalEngine.Platform/Vfs/VfsPath.cs` and `src/BrutalEngine.Platform/Vfs/VfsPathParser.cs` |
+| Checks | 1.6 × src | `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.cs` 390, `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.Textures.cs` 273 and `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.Writes.cs` 258, for `src/BrutalEngine.Graphics/Validation/CopyValidator.cs`'s 565 |
+| Stateful services | 1.5 × src | `tests/BrutalEngine.Platform.Tests/Vfs/VirtualFileSystemTests.cs` 438, for `src/BrutalEngine.Platform/Vfs/VirtualFileSystem.cs`'s 291 |
+| GPU renderers | 2.0 × src | `tests/SpriteStress.Tests/Rendering/SpriteRendererTests.cs` 465, `tests/SpriteStress.Tests/Rendering/SpriteRendererGpuTests.cs` 145, `tests/SpriteStress.Tests/Rendering/SpriteRig.cs` 280 and `tests/SpriteStress.Tests/Rendering/LossProbe.cs` 59, for the 481 of `samples/SpriteStress/Rendering/SpriteRenderer.cs`, `samples/SpriteStress/Rendering/SpriteInstance.cs` and `samples/SpriteStress/Rendering/SpriteShaders.cs` |
+| `P`: a property test class | 204 | `tests/BrutalEngine.Platform.Tests/Vfs/VfsPathPropertyTests.cs` |
+| `M`: a reference-model property test | 358 | `tests/BrutalEngine.Platform.Tests/Vfs/VirtualFileSystemModelTests.cs` |
+| `G`: a golden-image test class | 80 | `tests/BrutalEngine.Graphics.Conformance/Passes/GoldenTests.cs` |
+| `B`: a benchmark class | 119 | `tests/BrutalEngine.Benchmarks/TransformBenchmarks.cs` |
+
+In the Scope column each term is its lines, then its unit in parentheses; Src is their sum; "Tests from" is the row's ratio times its source without scaffolding, plus any fixed part; Counted is Src + API + Tests. The rows share one project and one `PublicAPI.Unshipped.txt`, so they run one at a time in this order unless their blockers allow otherwise. Every M1 dependency (the device, frame graph, transient memory, conformance device and image diff, World's queries and schedules, the Runtime's frame modules) is on `main`, so no row waits for M1 work.
+
+| Issue | Blocked by | Scope: lines (unit) | Src | API | Tests from | Tests | Counted |
+|-------|------------|---------------------|----:|----:|------------|------:|--------:|
+| R1 feat(rendering2d): add the Rendering2D project with rectangles | this note | project scaffolding 35 (S); `Rect2D` 35 (V); `MaxX`, `MaxY`, `IsEmpty`, `FromMinMax` 52 (4 D); `Contains`, `Intersects`, `Transform` 72 (3 L); `TexelRect` with `IsEmpty` 35 (V) | 229 | 42 | 1.6 × 194 | 310 | 581 |
+| R2 feat(rendering2d): add layers, material handles and sprite flags | R1 | `RenderLayer` 105 (ID); `MaterialHandle` 105 (ID); `LayerSortMode` 23 (E3); `SpriteFlags` 23 (E3) | 256 | 25 | 1.6 × 256 | 410 | 691 |
+| R3 feat(rendering2d): add camera and camera view types | R1 | `Camera2D`'s eight fields and `Default` 117 (9 D); `CameraScaling` 31 (E5); `CameraView2D` 130 (10 D) | 278 | 45 | 1.6 × 278 | 445 | 768 |
+| R4 feat(rendering2d): compute screen and HD camera views | R3 | `ComputeView` 24 (L); rules: the rounded area, Screen, HdLetterbox, HdCrop, HdExpand, validation 144 (6 R) | 168 | 1 | 1.6 × 168 + P 204 | 473 | 642 |
+| R5 feat(rendering2d): add pixel-perfect views, limits and camera following | R4 | rules: the integer scale, the fraction below 1, snapping, the sub-pixel offset, limits 120 (5 R); `CameraFollowSettings.Follow` 24 (L); `CameraFollowSettings` 35 (V) | 179 | 16 | 1.6 × 179 | 286 | 481 |
+| R6 feat(rendering2d): add sprites and packet options | R2 | `Sprite2D`'s fields 143 (11 D); `FramePacket2DOptions` 52 (4 D); their validation 24 (R) | 219 | 30 | 1.6 × 219 | 350 | 599 |
+| R7 feat(rendering2d): add frame packets | R6 | `FramePacket2D`'s constructor, `Name`, `Count`, `Capacity`, `Sprites`, `RetainedCount`, `Clear`, `Add`, `Dispose` 117 (9 D); `Append` 24 (L); rules: growth up to `MaxCapacity`, the owner-thread check 48 (2 R) | 189 | 10 | 1.5 × 189 | 284 | 483 |
+| R8 feat(rendering2d): build and sort sprite keys | R7 | key building 24 (L); rules: the layer and order bias, texture and material slots, the y bits 72 (3 R); the radix sort 24 (L); the per-frame slot table 24 (L) | 144 | 0 | 1.6 × 144 + M 358 | 588 | 732 |
+| R9 feat(rendering2d): cull sprites and plan batches | R8, R5 | culling 24 (L); batch cutting 24 (L); rules: breaks on a texture, a material, a retained draw and a hook 96 (4 R); instance writing 24 (L); snapping 24 (R) | 192 | 0 | 1.6 × 192 | 307 | 499 |
+| R10 feat(rendering2d): create and dispose the 2D renderer | R9 | `Renderer2DOptions` 78 (6 D); their validation 24 (R); `Create`, `Dispose` 48 (2 L); `Device` 13 (D) | 163 | 22 | 2.0 × 163 | 326 | 511 |
+| R11 feat(rendering2d): add the sprite shader, pipelines and device-loss recovery | R10 | `sprite2d.slang`, its manifest and its loader 129 (SH); layouts, samplers, pipelines and the white texture 24 (L); `WhiteTexture` 13 (D); `OnDeviceLost`, `OnDeviceRecreated` 48 (2 L); rules: recreation order, the first failure returned 48 (2 R) | 262 | 1 | 2.0 × 262 | 524 | 787 |
+| R12 feat(rendering2d): add views and targets | R10 | `RenderView2D` 117 (9 D); `RenderTarget2D` 78 (6 D); `SwapchainFrame2D` 35 (V) | 230 | 47 | 1.6 × 230 | 368 | 645 |
+| R13 feat(rendering2d): prepare and record views | R9, R11, R12 | `Prepare`, `Record` 48 (2 L); rules: view order, clears, skipped and re-prepared swapchain views, the sRGB swapchain rule 96 (4 R); `GetLayerSort`, `SetLayerSort` 26 (2 D) | 170 | 4 | 2.0 × 170 | 340 | 514 |
+| R14 feat(rendering2d): report statistics and pick sprites | R13 | `Renderer2DStatistics` 130 (10 D); `Statistics` 13 (D); `LoadTimeWork` 24 (R); `Pick` 24 (L); `PickHit2D` 35 (V); rules: front to back, the topmost hits kept 48 (2 R) | 274 | 42 | 1.6 × 274 | 438 | 754 |
+| R15 feat(rendering2d): add render textures and pixel-perfect upscaling | R13 | `RenderTexture2DOptions` 39 (3 D); `RenderTexture2D` 91 (7 D); `CreateRenderTexture`, `Resize` 48 (2 L); the upscale pass 24 (L); rules: a failed `Resize` keeps the texture, the virtual target's size 48 (2 R) | 250 | 23 | 2.0 × 250 | 500 | 773 |
+| R16 feat(rendering2d): add sprite region keys and tags | R1 | `SpriteRegionKey` 105 (ID); `FromName` 24 (L); `SpriteTag` 35 (V); `SpriteTagDirection` 27 (E4) | 191 | 28 | 1.6 × 191 | 306 | 525 |
+| R17 feat(rendering2d): add sprite atlases and regions | R16, R6; the asset note's A30 | `SpriteRegion` 143 (11 D); `SpriteAtlas`'s members 117 (9 D); `CreateSprite` 24 (L) | 284 | 40 | 1.6 × 284 | 454 | 778 |
+| R18 feat(rendering2d): read atlas headers and pages | R17 | the reader 24 (L); checks: the length, version, flags, three counts, the total, reserved bytes; each page listed as a dependency, its format, its size 220 (11 C) | 244 | 0 | 1.6 × 244 | 390 | 634 |
+| R19 feat(rendering2d): check atlas regions and tags | R18 | checks: each region's page, rectangle, trimmed rectangle, source size, pivot, slice, name bounds and UTF-8, unique names, key; each tag's name, range, direction 240 (12 C) | 240 | 0 | 1.6 × 240 | 384 | 624 |
+| R20 feat(rendering2d): load sprite atlases | R19; the asset note's A14 and A16 | `SpriteAtlasLoader` 65 (5 D); the key index sorted at load 24 (R) | 89 | 6 | 1.5 × 89 | 134 | 229 |
+| R21 feat(rendering2d): add retained draws to packets | R7, R9 | `RetainedDraw2D` 91 (7 D); `AddRetained` 24 (L); `RetainedBatch2DOptions` 26 (2 D); the retained key 24 (R) | 165 | 35 | 1.6 × 165 | 264 | 464 |
+| R22 feat(rendering2d): draw retained batches | R21, R13 | `RetainedBatch2D`'s members 78 (6 D); `SetInstances` 24 (L); `CreateRetainedBatch` 24 (L); recording 24 (L); rules: dirty-range uploads, culling by bounds 48 (2 R) | 198 | 9 | 2.0 × 198 | 396 | 603 |
+| R23 feat(rendering2d): add render hooks | R13 | `IRenderHook2D` 13 (D); `RenderHookPoint` 27 (E4); `RenderHooks2D` 65 (5 D); `RenderHookContext2D` 104 (8 D); recording at the four points 24 (L); rules: state set again after a hook, the batch break after a layer 48 (2 R) | 281 | 21 | 1.6 × 281 | 450 | 752 |
+| R24 feat(rendering2d): capture targets without blocking | R13 | `Width`, `Height`, `State`, `Dispose` 52 (4 D); `TryRead` 24 (L); `CaptureState` 23 (E3); `RequestCapture` 24 (L); rules: swapchain targets recorded again, row padding 48 (2 R) | 171 | 10 | 2.0 × 171 | 342 | 523 |
+| R25 feat(rendering2d): extract sprites from a world | R17, R7; the asset note's A35 | `SpriteRenderer2D` 104 (8 D); `SpriteExtractorOptions` 39 (3 D); `SpriteExtractor`'s constructor, `World`, `Unresolved`, `Dispose` 52 (4 D); `Extract` 24 (L); rules: resolution and its cache, whole-texture pivots, unresolved sprites 72 (3 R) | 291 | 25 | 1.5 × 291 | 436 | 752 |
+| R26 feat(rendering2d): interpolate between fixed steps | R25 | `InterpolatedTransform2D` 13 (D); `SystemName` 13 (D); `Configure`, `Run` 48 (2 L); rules: the interpolation, 0, 1 and 2 steps per frame 48 (2 R) | 122 | 5 | 1.5 × 122 | 183 | 310 |
+| R27 test(rendering2d): add golden-image tests and the 100,000-sprite benchmark | R15, R22, R23, R25 | the `BrutalEngine.Rendering2D.Golden` project 35 (S) | 35 | 0 | 2.0 × 0 + G 80 + G 80 + G 80 + G 80 + G 80 + G 80 + B 119 + B 119 | 718 | 753 |
+
+Rows below 400 are kept where merging two would pass 800: R20, the atlas loader (with R19, 853; it is also the first row that needs the asset database, A16), and R26, interpolation (with R25, 1,062). The rows come to about 16,400 counted lines, every row under the ~800-line PR cap. R17 adds the `Rendering2D -> Assets` edge (`SpriteAtlas` holds `TextureAsset` pages) and R25 the `Rendering2D -> World` edge, each to `EngineLayers`, its edge table and the project's references. R11's shader joins the cook job's re-cook check through its committed `shaders.cook.json`. Moving SpriteStress onto Rendering2D is a samples issue after R13, not counted here. Each issue's CHANGELOG entry goes under `## [Unreleased]`.
+
+## Consistency with docs/03, ADR-0012 and the graphics note
+
+| They say | This note | Why |
+|----------|-----------|-----|
+| "Large scenes are culled per camera in a job" (3.9) | Culled per view on the main thread in M2 | No job system exists yet; section 7 gives the measurement, and workers can take it later behind the same API |
+| "100,000 sprites at 60 FPS on minimum-spec hardware" (3.9) | Measured on the reference machine | The maintainer's budget decision (Purpose); there is no min-spec machine |
+| `renderer.Extract(world, alpha)`, `Prepare()`, `Submit()` (3.2) | `SpriteExtractor.Extract(packet, alpha)`, `Prepare(views)`, `Record(commands, images)` | The renderer's core takes no world (the world-edge decision); the host submits the frame |
+| "Atlases are produced by the cooker" (3.9) | The `ATLS` payload here, written by #283's importers | Payload ownership follows the asset notes |
+
+Every ADR-0012 rule holds: the sprite shader is committed Slang and SPIR-V, re-cooked by CI, with a C#-declared layout. Every graphics-note contract is used as written: transient memory, frame bind groups, transient textures, owners and recovery. Nothing deviates from an ADR, and no Graphics, World or Runtime change is needed.
+
+**Layer edges this note needs**, each added to `EngineLayers` and to the [architecture tests](architecture-tests.md#the-layer-map) table by the first code PR that needs it:
+
+| Edge | Reason | Added by |
+|------|--------|----------|
+| Rendering2D → Assets | the atlas loader (`ATLS`), `SpriteAtlas`'s pages and the components' asset references (sections 5, 7) | R17 |
+| Rendering2D → World | the components and the extractor (section 7) | R25 |
+
+**Contracts with the other notes.** #293 defines `MaterialHandle`'s creation, `MaterialData`'s meaning, custom pipelines on first use of a format, shapes and text drawing, all through this note's keys, batches, views, hooks and owner, changing none. #290's Text references no Graphics type; its glyph pages are mirrored and drawn by #293. #291 draws tile chunks as retained batches (section 8).
+
+## Not verified
+
+- The note is design only; nothing in it has run. The worked atlas example was produced and checked by a scratch reader and writer written from section 5, outside the repository.
+- The Vulkan rules cited (instance-rate fetch from `firstInstance`, sRGB blending) are taken from the specification, not observed here; the GPU tests of section 13 observe them on lavapipe and the RTX 2070 SUPER.
+- The cost of sorting and planning 100,000 sprites is estimated, not measured; R27's benchmark measures it.
+- Aseprite's tag directions and slice data are from its file format document (`docs/ase-file-specs.md` in the Aseprite repository); #283's importer reads them.
