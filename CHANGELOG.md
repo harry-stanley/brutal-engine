@@ -9,6 +9,10 @@ Changes for the milestone after the next release go in the *Next* section below 
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: every subsystem now names its extension points and supports four levels of control: use, configure, extend, replace ([ADR-0019](docs/adr/0019-levels-of-control.md)).
+
 ## Next: 0.4.0 (not in the next release)
 
 Changes merged for M3, which ship in 0.4.0, not 0.3.0.
