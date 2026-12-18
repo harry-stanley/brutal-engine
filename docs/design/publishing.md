@@ -242,8 +242,9 @@ templates/BrutalEngine.Templates/
   README.md                                    the package's readme
   content/brutalgame/
     .template.config/template.json
-    MyGame.csproj  Program.cs  brutal.project.json  README.md  .gitignore  .gitattributes
-    Scripts/MyGame.cs
+    MyGame.csproj  brutal.project.json  README.md  .gitignore  .gitattributes
+    Program.cs                                 one line: return GameProject.Run<MyGame>(args);
+    Scripts/MyGame.cs                          the game; implements IConfigureEngine for the Debug-only importer
     Assets/Sprites/player.png  Assets/Sprites/player.png.meta
 ```
 
@@ -281,10 +282,10 @@ The project note's layout ([section 1](project.md#1-layout)), with these files. 
 </Project>
 ```
 
-**`Program.cs`**, one line, with the hook the asset pipeline note needs to hand the host its importer:
+**`Program.cs`**, one line, exactly as the project note gives it ([section 4](project.md#4-gameprojectrun)):
 
 ```csharp
-return GameProject.Run<MyGame>(args, MyGame.Configure);
+return GameProject.Run<MyGame>(args);
 ```
 
 **`Scripts/MyGame.cs`:**
@@ -295,10 +296,10 @@ using BrutalEngine.Importers;
 #endif
 
 /// <summary>The game. Add systems, scripts and assets; see README.md.</summary>
-public sealed class MyGame : Game
+public sealed class MyGame : Game, IConfigureEngine
 {
     /// <summary>Engine options on top of brutal.project.json. Debug builds import assets from Assets/ as they change.</summary>
-    public static EngineOptions Configure(EngineOptions options) =>
+    static EngineOptions IConfigureEngine.Configure(EngineOptions options) =>
 #if DEBUG
         options with { AssetImporterFactory = static (logger, assetsDirectory) => DevelopmentImporter.Create(logger, assetsDirectory) };
 #else
@@ -307,7 +308,33 @@ public sealed class MyGame : Game
 }
 ```
 
-The game type is in the global namespace, so the one line in `Program.cs` names it without a `using`. The project note writes `Program.cs` as `return GameProject.Run<MyGame>(args);` and says the importer reaches the host "with no line in `Program.cs`"; the asset pipeline note, merged later, has the game set `AssetImporterFactory` in an `EngineOptions` `with` expression from Debug-only code ([Handing the importer to the host](asset-pipeline.md#handing-the-importer-to-the-host)), and the only place a `GameProject` game changes its options is the `configure` argument. So `Program.cs` keeps one line and passes `MyGame.Configure`; the `#if DEBUG` code lives in the game's file, where a beginner can leave it alone. `DevelopmentImporter.Create(logger, assetsDirectory)` is the asset pipeline note's signature with its optional third argument left out. Which members the game file draws with (a sprite from `res://Sprites/player.png` through the default Assets and Rendering2D modules, in the camera `--style` picks) is written by the template issue against the merged 2D renderer and runtime revision APIs; this note fixes what the game does: show the sprite centred, and nothing else.
+**The options hook.** The asset pipeline note has the game set `AssetImporterFactory` in an `EngineOptions` `with` expression from Debug-only code ([Handing the importer to the host](asset-pipeline.md#handing-the-importer-to-the-host)), and the project note promises that `Program.cs` stays one line and that the importer reaches the host "with no line in `Program.cs`" ([under `dotnet run`](project.md#under-dotnet-run)). The game type named in `Main` is the one static link a project has (the project note's reason for `Run<TGame>`), so the hook goes on that type, as a static abstract interface member that `GameProject.Run<TGame>` calls through its type argument: no reflection, no instance, no line in `Program.cs`. The sketch below is what the project note's P4 implements (a [follow-up](#follow-ups)).
+
+```csharp
+namespace BrutalEngine.Runtime;
+
+public interface IConfigureEngine                         // implemented by a game type; stateless
+{
+    static abstract EngineOptions Configure(EngineOptions options);   // returns the options to run with; never null
+}
+
+public abstract class Game : IGame, IConfigureEngine     // the existing base class gains the default
+{
+    static EngineOptions IConfigureEngine.Configure(EngineOptions options) => options;
+}
+
+public static class GameProject
+{
+    public static int Run<TGame>(string[] args) where TGame : IGame, IConfigureEngine, new();
+    public static int Run<TGame>(string[] args, Func<EngineOptions, EngineOptions> configure) where TGame : IGame, IConfigureEngine, new();
+}
+```
+
+- **Optional for a game.** `Game` implements the member explicitly as the identity, so a type deriving from `Game` that does nothing gets the options unchanged. A game that wants the hook lists `IConfigureEngine` again in its own base list and implements the member explicitly, as the template's `MyGame` does; listing the interface again is C#'s interface re-implementation, which maps the member to the derived type's implementation for that type ([C# specification, interface re-implementation](https://learn.microsoft.com/dotnet/csharp/language-reference/language-specification/interfaces#1967-interface-re-implementation)); a static member implements a static abstract interface member by the same rules as an instance member does ([C# 11 feature specification: static abstract members in interfaces](https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-11.0/static-abstracts-in-interfaces)). A game that implements `IGame` without deriving from `Game` implements `Configure` itself to use `GameProject` (one line, `=> options`); `GameHost` doesn't need it.
+- **Why `static abstract` works under NativeAOT.** A call to a static abstract interface member through a constrained type parameter (`TGame.Configure(options)`) is bound to the type argument's implementation, with no runtime lookup by name ([C# reference: static abstract and virtual members](https://learn.microsoft.com/dotnet/csharp/language-reference/keywords/interface#static-abstract-and-virtual-members)); NativeAOT compiles every generic instantiation ahead of time ([Native AOT deployment overview](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)), so `Run<MyGame>` is compiled with `MyGame`'s implementation, and Microsoft's NativeAOT guidance for game engines names static abstract interface members as a pattern to prefer ([Microsoft GDK: NativeAOT for gaming](https://learn.microsoft.com/gaming/gdk/docs/gdk-dev/pc-dev/tutorials/get-started-with-custom-engine/native-aot-for-gaming)). `static abstract`, not a `static virtual` member with a default body in the interface: the default lives in `Game`, so every call site resolves to a concrete method, and a .NET 9 NativeAOT miscompilation of `static virtual` calls through a type parameter ([dotnet/runtime#110932](https://github.com/dotnet/runtime/issues/110932), closed as fixed) stays irrelevant. Cited, not observed: P4's NativeAOT smoke scenario `generic-static-configure` (section 12) is the first to run it.
+- **Order.** `Execute`'s step 3 ([project note, section 4](project.md#4-gameprojectrun)) applies `TGame.Configure`, then the `configure` argument, to the options built from the project file; so the precedence list becomes: `EngineOptions` defaults, `brutal.project.json`, `TGame.Configure`, then the `configure` argument, then `user://engine.json`, then the command line. A null return throws `InvalidOperationException` before anything starts, as a null from `configure` does. `GameProject.Execute(IGame, GameProjectOptions)` takes an instance, not a type argument, so it doesn't call the hook; its caller (the editor, or a level-4 host) sets `Configure` in `GameProjectOptions` instead, and the editor calls the game type's hook itself, as it finds the game type ([project note, inside the editor](project.md#inside-the-editor)).
+
+The game type is in the global namespace, so the one line in `Program.cs` names it without a `using`. `DevelopmentImporter.Create(logger, assetsDirectory)` is the asset pipeline note's signature with its optional third argument left out. Which members the game file draws with (a sprite from `res://Sprites/player.png` through the default Assets and Rendering2D modules, in the camera `--style` picks) is written by the template issue against the merged 2D renderer and runtime revision APIs; this note fixes what the game does: show the sprite centred, and nothing else.
 
 **`brutal.project.json`** (`--style pixel`; with `hd` the `window` group is left out, as the canonical writer omits defaults, [project note, schema](project.md#schema)):
 
@@ -381,9 +408,10 @@ The extension points are the public properties, items and target names above. Th
 | MSBuild targets (LT rows) | `tests/BrutalEngine.Publish.Tests` (new), trait `Category=Publish`: each row writes a scratch project in a temporary folder that references `src/BrutalEngine.Runtime` and runs `dotnet msbuild` (evaluation, `-getItem`, `-getProperty`) or `dotnet build`; never NativeAOT. It runs in the `publish-<os>` jobs, and the build-and-test job excludes the trait as it excludes `Gpu`, because each row starts its own `dotnet` process | Validation: one row per property and invalid value, each error code and message; each default (LT-DEF). Licences: LT-LIC-1 (copied; a fake package without `LICENSE.txt` gives BEP2001; differing `NOTICE.txt` copies give BEP2002 listing both); LT-LIC-2 (the `LICENSES/` set equals the shipped packages, an excluded package's folder absent); LT-LIC-3 (an engine package's `LICENSES/` copied); LT-LIC-4 (the MIT text, and BEP2004 for differing copies); LT-CRED-1 (exact bytes for a game with two credit lines, CRLF for win-x64 and LF for linux-x64 from one host); LT-CRED-2 (FreeType and audio sections present exactly when their packages ship); LT-CRED-3 (BEP2005, BEP2006); LT-CRED-4 (the FreeType constants appear in the package's notices, whitespace normalised). Exclusions: LT-EXC-1 (ImGui removed for Release, kept for Debug and for Release with the switch turned on); LT-EXC-2 (BEP3001 for Importers in Release; an `*.Editor` assembly); LT-EXC-3 (no XML, and the game can turn it back on). Symbols: LT-SYM (each of the three modes; the directory inside the publish folder fails). Cooking: LT-COOK, with `BrutalEngineCookCommand` pointing at a fake cooker script that records its arguments and exits with a chosen code: the arguments for defaults and for a non-default value of each property, one row each; `--importers` with one `Editor/` project and BEP1010 with two; every exit code's BEP error; no cook without an assets folder and the stale pack deleted; BEP1002. Archives and signing: the verb's arguments; signing with a fake command (every file once, BEP4003 on failure, the skip message, BEP4002); BEP4101 for osx-arm64 and no archive. `brutal.project.json` copied byte for byte, and not when absent. The project note's MSBuild rows join this project ([project note, testing](project.md#testing)) |
 | The archive verb | `tests/BrutalEngine.Cook.Tests` | Entry order with files created in reverse order; directories before contents; modes (an executable, a native at `0744` written as `0644`); every time equal to `--mtime`, to `SOURCE_DATE_EPOCH`, and to the 1980 default; owner and group 0; zip external attributes and "version made by"; gzip header time 0 and no name; ustar's prefix split and exit 4 for a path that doesn't fit; exit 3 for a link and for a missing folder; two runs over copies of the folder with different times and creation order give identical bytes; extracting gives the same files; usage errors exit 64 |
 | Published output (PO rows) | the `publish-<os>` jobs | PO-LIST: the exact sorted file list per sample and RID, committed as `tests/publish/<sample>-<rid>.txt` and regenerated by a script on purpose (a new native is a reviewed change); PO-LIC: `LICENSE.txt` and `NOTICE.txt` byte-equal to a BRUTAL package's, `LICENSES/BrutalEngine/LICENSE.txt` equal to the repository's `LICENSE`, `CREDITS.txt` holding BRUTAL's copyright line and, for the sample game, the FreeType lines; PO-EXC: no `*.xml`, `*.pdb`, `*.dbg`, ImGui file or folder, importer, Slang, stb or `*.Editor` file; the NativeAOT map has no `Brutal.ImGui` symbol; PO-ARC: archive read-back and the second-archive SHA-256; the published game runs |
+| The options hook (the project note's P4) | `tests/BrutalEngine.Runtime.Tests`, `tests/BrutalEngine.Aot.Smoke` | A `Game` subclass without `IConfigureEngine` runs with the project file's options unchanged; one that re-implements it gets its options, applied before `configure` (one row per order step); a null return throws `InvalidOperationException`; the smoke harness's NativeAOT scenario `generic-static-configure` runs `GameProject.Run<T>` with a game type whose hook sets `FrameLimit` and exits after that frame, so a hook bound to the wrong implementation under NativeAOT fails the run |
 | Ship gate | `tests/BrutalEngine.Architecture.Tests`, `.github/scripts/check-packages-test.sh`, the CI probe | `ShipGateTests` rows over fixture trees with a tool and a template project (each rule, as for `src/`); the self-test cases of section 10; the four probes per folder |
 | Meta-package | `tests/BrutalEngine.Publish.Tests` | LT-META: the packed `BrutalEngine` nupkg has no `lib/` and exactly the listed dependencies, none of them Importers or the cooker |
-| Template | `tests/BrutalEngine.Publish.Tests` and the `template` job | Content rows with no process: `.gitignore` and `.gitattributes` equal the project note's blocks (read from `docs/design/project.md` as `Repository.ReadDoc` reads docs), `template.json`'s options and `guids`, the version token in every file that needs it; the `template` job's instantiation, build, publish and run |
+| Template | `tests/BrutalEngine.Publish.Tests` and the `template` job | Content rows with no process: `.gitignore` and `.gitattributes` equal the project note's blocks (read from `docs/design/project.md` as `Repository.ReadDoc` reads docs), `template.json`'s options and `guids`, the version token in every file that needs it, `Program.cs` exactly `return GameProject.Run<MyGame>(args);`; the `template` job's instantiation, build, publish and run |
 
 Mutation self-checks, for example: drop the identical-copy comparison; key the line ends on the host, not the RID; forget to remove ImGui from `ResolvedFileToPublish`; keep a file's own mode in the archive; sort entries by creation order.
 
@@ -408,7 +436,7 @@ Sized from measured files on `main`:
 | PB6 build: extend the ship gate to tools and templates | Section 10: the shared targets file, the `tools/` and `templates/` props and targets, `ShipGateRule` and its tests, `check-packages.sh` and its self-test, the CI probes | this note | MSBuild 6 rules x 7.5 (45); C# 4 x 13.5 (54); shell 5 x 13.5 (68); tests 15 x 18.2 (273); CI 2 steps x 13.5 (27) | ~467 |
 | K14 (the asset pipeline's) build(cook): pack the dotnet tool and the importer libraries | `PackAsTool`, `ToolCommandName`, `ToolPackageRuntimeIdentifiers` and `SelfContained` false on Cook; milestones on all three projects; the library rules for Importers and Importers.Shaders; the `cook` job's pack and upload | PB6; K10 | MSBuild 8 rules x 7.5 (60); tests 8 x 18.2 (146); CI 2 x 13.5 (27) | ~233 |
 | PB7 feat: add the BrutalEngine meta-package | Section 8: the project, its references, the Architecture.Tests line, LT-META | PB6; the runtime revision's default modules; the Rendering2D, Text and Tilemaps projects (each added later if not there yet) | MSBuild 4 rules x 7.5 (30); C# 1 x 13.5 (14); tests 5 x 18.2 (91) | ~135 |
-| PB8 feat(templates): add the brutalgame template | Section 9: the package project with its token step, `template.json`, the content files, the content tests | PB6, PB7; the project note's P4; the asset pipeline's P49; the runtime revision (`AssetImporterFactory`, the default modules); the 2D renderer's camera issue | package csproj 40 + `template.json` 70 + content (16 + 1 + 15 + 10 + 15 + 6 + 16 + 25) = 214; tests 150 | ~364 |
+| PB8 feat(templates): add the brutalgame template | Section 9: the package project with its token step, `template.json`, the content files, the content tests | PB6, PB7; the project note's P4 (with `IConfigureEngine`); the asset pipeline's P49; the runtime revision (`AssetImporterFactory`, the default modules); the 2D renderer's camera issue | package csproj 40 + `template.json` 70 + content (16 + 1 + 15 + 10 + 15 + 6 + 16 + 25) = 214; tests 150 | ~364 |
 | PB9 ci: publish and check the sample game and HelloWindow on Windows and Linux | Section 11's `publish-<os>` jobs, the expected lists and their script, the `ci-tier.sh` path set and self-test cases, `release.yml` on the targets | PB2, PB3, PB5, K14; the M2 sample game | CI 14 steps x 13.5 (189); lists 90; script 40; tier cases 30; `release.yml` 40 | ~389 |
 | PB10 ci: instantiate, build, publish and run the template | Section 11's `template` job | PB8, PB9 | CI 12 steps x 13.5 (162); `nuget.config` 15 | ~177 |
 
@@ -438,7 +466,7 @@ The asset pipeline note leaves four questions here ([section 7](asset-pipeline.m
 | [ADR-0017](../adr/0017-audio-decoding.md): ship both SDL_mixer packages' notices under `LICENSES/<PackageId>/` | Section 3's table |
 | [ADR-0019](../adr/0019-levels-of-control.md), [ADR-0020](../adr/0020-editor-before-1-0.md) | Levels of control; Editor needs |
 | [Runtime note](runtime.md#licence-duties): the M2 publish step copies `NOTICE.txt`, `LICENSE.txt` and `LICENSES/` and generates `CREDITS.txt`; ImGui out of release output | Sections 3 and 4 |
-| [Project note](project.md#follow-ups): copy `brutal.project.json`; write the template's files as it gives them; no root solution; `$(BrutalEngineAssetsDirectory)` | Sections 5 and 9. Two readings, stated in section 9: `Program.cs` passes `MyGame.Configure`, and `Tests/` waits for M3's testing package |
+| [Project note](project.md#follow-ups): copy `brutal.project.json`; write the template's files as it gives them; no root solution; `$(BrutalEngineAssetsDirectory)` | Sections 5 and 9. `Program.cs` is the project note's one line; the importer reaches the host through the game type's `IConfigureEngine` hook (section 9), which the project note doesn't have yet (a follow-up); `Tests/` waits for M3's testing package |
 
 ## Follow-ups
 
@@ -446,7 +474,8 @@ Edits to other documents this note needs, each for its owner (this PR changes no
 
 - docs/06, Game publishing pipeline: `licenses/` becomes `LICENSES/`; the Linux row's AppImage is "deferred" and `$ORIGIN` is the natives'; the macOS row is marked deferred, as decided for M2. docs/06, `release.yml`: Linux sample assets are `.tar.gz` from the publish targets, with SHA-256 files.
 - docs/04: the MoltenVK line is marked deferred; `THIRD-PARTY-NOTICES.md` is described as the repository's list, with each package's `LICENSES/` as what ships; `templates/` gains `BrutalEngine.Templates/`.
-- The project note: its layout gains the template's `README.md`; `Program.cs` passes `MyGame.Configure` (section 9); `Tests/` is created from M3.
+- The project note: `IConfigureEngine` and its explicit identity implementation on `Game`; `GameProject.Run<TGame>`'s constraint gains `IConfigureEngine` and its step 3 calls `TGame.Configure` before the `configure` argument; the precedence list gains that step; P4's scope and size gain the hook and its tests, including the NativeAOT scenario `generic-static-configure` (section 9). Also: its layout gains the template's `README.md`; `Tests/` is created from M3.
+- The runtime revision (#689, open; noted here, not edited): `Game` implements `IConfigureEngine` as the identity, and the runtime note's entry points name the hook beside `configure` when it describes `GameProject`'s order.
 - The asset pipeline note: its packaging section points at this note's answers; the expected local tool manifest is replaced by `dotnet tool exec`.
 - The text note: the Unicode notice's wording and place, once the maintainer decides; its "engine's `NOTICE.txt`" proposal against section 3's reason.
 - Several packs per game (a partial cook that keeps root-relative paths, and the host mounting more than one pack): an issue in the milestone that first needs them.
@@ -456,6 +485,7 @@ Edits to other documents this note needs, each for its owner (this PR changes no
 
 - The note was written before any code: no target, verb, package, template or job here exists, and nothing ran.
 - MSBuild, NuGet and SDK behaviour is cited from Microsoft's documentation and the SDK 11.0.100 and ILCompiler 11.0.1 target files, not observed: `buildTransitive` imports, `Exec`'s canonical-error parsing, `NuGetPackageId` metadata on `ResolvedFileToPublish` items for package files, `dotnet tool exec` with an exact version and `--yes`, RID-specific framework-dependent tool packages, the template engine's `guids`, `safe_name` and `replace` forms. The first issue to use each is the first to observe it.
+- Calling a static abstract interface member through `TGame` under NativeAOT is cited from Microsoft's C# reference and NativeAOT guidance, not run; P4's `generic-static-configure` scenario is the first run.
 - The v0.2.0 file lists and modes were read from the release's zips; `RUNPATH` from the 2026.10.3 SDL_mixer native; the FreeType library's `RUNPATH` is quoted from #292, not re-read.
 - The gzip header's OS byte and cross-OS archive bytes aren't claimed.
 - Windows and Linux are the tested targets ([ADR-0015](../adr/0015-tested-platforms-windows-linux.md)); nothing here claims anything about macOS.
