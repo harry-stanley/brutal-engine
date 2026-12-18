@@ -882,7 +882,7 @@ In the Scope column each term is its lines, then its unit in parentheses; Src is
 | I32 feat(input): apply the debug overlay's capture | I26 | `InputCapture` 35 (V); the `BeginFrame` overload 27 (L); `InputCapture.None`, `Capture`, `ReplayFrame.Capture` 39 (3 D); rules 130 (5 R: keyboard capture, mouse capture, the reserved key and its text, text input left to the overlay, recording the capture) | 231 | 22 | 231 | 484 |
 | I33 feat(input): add custom input processors | I32 | `IInputProcessor` 39 (3 D); `ProcessorKind.Custom` 4; `InputProcessor.Custom`, `Name` 26 (2 D); `InputOptions.CustomProcessors` 13 (D); rules 130 (5 R: the name grammar, the JSON form, lookup with the unregistered warning, evaluation order with the built-ins, the exception rule) | 212 | 8 | 212 | 432 |
 | I34 feat(input): add custom controls | I33 | `ControlKind.Custom` 4; `InputControl.ForCustom` 13 (D); `SetCustomControl` 27 (L); rules 208 (8 R: the text form, what a custom control binds to, clamping and the limit, applying before the batch, no focus, capture or mask, recording and replaying the values, the start state's values, calls ignored while replaying); `InputReplayer.IgnoredCustomControlCalls` 13 (D) | 265 | 4 | 265 | 534 |
-| I35 feat(generators): generate typed input action ids | I9 | the incremental generator and its emitter 54 (2 L); rules 156 (6 R: reading each map's names and kinds without Input's assembly, map names to class names, action names to property names, name collisions, invalid or newer maps, the emitted class) | 210 | 0 | 210 | 420 |
+| I35 feat(generators): generate typed input action ids | I11 | the incremental generator and its emitter 54 (2 L); rules 156 (6 R: reading each map's names and kinds without Input's assembly, map names to class names, action names to property names, name collisions, invalid or newer maps, the emitted class) | 210 | 0 | 210 | 420 |
 | PG1 feat(platform): add gamepad ids and enums | this note (the 0.2.0 freeze has lifted) | `GamepadId` 25 (W); `GamepadButton` 115 (E26); `GamepadAxis` 35 (E6); `GamepadType` 59 (E12) | 234 | 59 | 234 | 527 |
 | PG2 feat(platform): add gamepad event kinds and payloads | PG1 | `GamepadDeviceData`, `GamepadButtonData`, `GamepadAxisData` 105 (3 V); six `PlatformEventKind` members 24; three factories 81 (3 L); three views 39 (3 D) | 249 | 54 | 249 | 552 |
 | PG3 feat(platform): open and rumble gamepads | PG2 | `GamepadRumble` 35 (V); `GamepadInfo` 78 (6 D); `IPlatform.Gamepads`, `RumbleGamepad` 54 (2 L); Platform.Sdl3's gamepad init 26 (R) and open and close 27 (L) | 220 | 39 | 220 | 479 |
@@ -892,7 +892,7 @@ In the Scope column each term is its lines, then its unit in parentheses; Src is
 | I30 feat(input): assign and hot-plug gamepads | I29 | `GamepadAssignment` 19 (E2); `GamepadChangeKind` 31 (E5); `GamepadChange` 35 (V); two options 26 (2 D); `AssignGamepad`, `UnassignGamepad` 54 (2 L); `GamepadChanges` 13 (D); rules 78 (3 R: the assignment policy, moving a pad, hot-plug) | 256 | 32 | 256 | 544 |
 | I31 feat(input): rumble gamepads | I30; PG3 | `InputOptions.Platform` 13 (D); `Rumble` 27 (L); its failures 26 (R) | 66 | 3 | 66 | 135 |
 
-Rows below 400 are kept where merging two would pass 600: I6 (with I7, 813), I23 and I24 (writing and reading the format, 737 together) and PG4 (with PG3, 871). I27 waits on #282's contract, so it stays apart from the JSON work; I31 is the only part that needs a real device to verify, so it is kept apart too. The rows come to about 18,600 counted lines: Input about 16,600, Platform's gamepad work about 1,950. Each Input issue's CHANGELOG entry goes under `## [Unreleased]`.
+Rows below 400 are kept where merging two would pass 600: I6 (with I7, 813), I23 and I24 (writing and reading the format, 737 together) and PG4 (with PG3, 871). I27 waits on #282's contract, so it stays apart from the JSON work; I31 is the only part that needs a real device to verify, so it is kept apart too. The rows come to about 18,700 counted lines: Input about 16,750, Platform's gamepad work about 1,950. Each Input issue's CHANGELOG entry goes under `## [Unreleased]`.
 
 ## Levels of control
 
@@ -905,9 +905,9 @@ What each level of control ([ADR-0019](../adr/0019-levels-of-control.md)) offers
 | Extend | Custom processors (response curves, smoothing); custom controls that a game's own device code feeds (a MIDI or serial controller, a network-driven pad, a gesture recogniser), bound and rebound like any control | `IInputProcessor`, `SetCustomControl` (section 1) |
 | Replace | Remove the default module and drive an `InputService` from the game's own module or host, or swap Input for the game's own system over `Platform.Events`; Input also works as a library with no host at all | `EngineOptions.Input = null`, section 8's calls |
 
-**Stable extension points** (`docs/adr/0019-levels-of-control.md:61-63`): `IInputProcessor` and `SetCustomControl`, each public API under semver with the contract below, tests (section 11) and the example here. Everything else is used, not subclassed: `InputService`, the views and the definition records are sealed, and the file formats are versioned data. A new kind of OS device reaches Input as Platform events, through a level-4 platform backend that emits the existing kinds.
+**Stable extension points** (`docs/adr/0019-levels-of-control.md:61-63`): `IInputProcessor` and `SetCustomControl`, each public API under semver with the contract below, tests (section 11) and an example below. Everything else is used, not subclassed: `InputService`, the views and the definition records are sealed, and the file formats are versioned data. A new kind of OS device reaches Input as Platform events, through a level-4 platform backend that emits the existing kinds.
 
-- **`IInputProcessor`.** Registered by name in `InputOptions.CustomProcessors` (names in the action-name grammar) and named in the map as `Custom(name, x, y)`. Called on the main thread inside `BeginFrame` and `Rebase`, wherever the built-in processors run; it must not allocate or keep state between calls (`docs/adr/0019-levels-of-control.md:68-69`), and must be a pure function of its arguments, or replays diverge (section 7). A map naming a processor the service doesn't have is still valid data, so an edited map never stops play: a `Warning` is logged once and values pass through unchanged.
+- **`IInputProcessor`.** Registered by name in `InputOptions.CustomProcessors` (names in the action-name grammar) and named in the map as `Custom(name, x, y)`. Called on the main thread inside `BeginFrame` and `Rebase`, wherever the built-in processors run; it must not allocate (`docs/adr/0019-levels-of-control.md:68-69`), and must keep no state between calls and be a pure function of its arguments, or replays diverge (section 7). A map naming a processor the service doesn't have is still valid data, so an edited map never stops play: a `Warning` is logged once and values pass through unchanged.
 - **Custom controls.** `SetCustomControl(index, value)` on the main thread between two `BeginFrame` calls; the value is clamped to [-1, 1] and applied, in call order, at the start of the next `BeginFrame`, before that batch's events. They are level controls (a `Button` binding is pressed at its threshold), untouched by focus, capture and `Rebase`'s masks (analog levels aren't masked, section 3), and recorded: each frame's calls, and the current values in a recording's start state (section 7). While a replay runs, the replayer's values win.
 
 ```csharp
@@ -919,6 +919,11 @@ sealed class ResponseCurve : IInputProcessor    // game code; in the map: { "kin
         float m = value.Length();
         return m == 0 ? value : value * (Process(m, x, y) / m);
     }
+}
+
+sealed class PedalReader(InputService input)    // game code: a USB pedal read by the game's own driver; in the map: "custom:0"
+{
+    public void Poll(float travel) => input.SetCustomControl(0, travel * 2 - 1);   // travel 0..1 as -1..1; between two BeginFrames
 }
 ```
 
