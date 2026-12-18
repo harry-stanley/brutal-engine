@@ -24,8 +24,10 @@ What the engine has today (main at 5e6aa75):
   ([runtime note, section 1](../design/runtime.md#1-entry-points)). Nothing states whether a third party may build on
   it, or how stable it is.
 - **The host's order is fixed.** Games add modules and set options, but the start-up order and the frame loop can't
-  be changed short of not using `GameHost` ([runtime note, section 4](../design/runtime.md#4-the-frame-loop)), and no
-  sample or test drives the libraries without it.
+  be changed short of not using `GameHost` ([runtime note, section 4](../design/runtime.md#4-the-frame-loop)). Tests
+  drive single libraries, or a few of them together in a rig (the NativeAOT smoke's overlay scenario creates the
+  platform, the Vulkan backend, a device and the overlay itself), but no sample builds a game without `GameHost`, and
+  nothing documents or tests that as a supported way to run a game.
 - **Types are sealed and internal by default** ([Coding standards](../07-coding-standards.md#public-api-design)).
   That is right for a stable API, and it means flexibility only exists where a design adds it on purpose.
 - **Design notes have no required section on extension.** Each note decides ad hoc whether, and how, users can plug
