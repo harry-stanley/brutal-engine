@@ -324,3 +324,202 @@ The key `0x1B3B5C59` is FNV-1a of `hero`. `CreateSprite(0, 1, Matrix3x2.Identity
 - **Padding and bleeding with nearest sampling.** UVs are the region's exact texel edges; the renderer never insets them. At whole-number scales nearest sampling reads texel centres and never leaves the region; rotation, fractional scales and `Filter.Linear` can read up to half a texel outside, which #283's packer covers with its padding and edge extrusion (defaults 2 and 1 texels). M2 textures have one mip level, so there is no mip bleeding.
 - **Hot reload.** A re-imported atlas or page is swapped by the database behind the same handle ([asset note, section 7](assets.md#7-development-mode)); a page swap reloads the atlas, its dependant, so `GetPage` never returns a released texture. The extractor reads the current atlas through the handle every frame and finds regions by key, so a re-packed atlas draws correctly the next frame.
 
+## 6. Render layers and targets
+
+```csharp
+namespace BrutalEngine.Rendering2D;
+
+public readonly record struct RenderView2D
+{
+    public required Camera2D Camera { get; init; }
+    public required RenderTarget2D Target { get; init; }
+    public required FramePacket2D Packet { get; init; }
+    public Rect2D Viewport { get; init; }               // normalised, of the target; empty: the whole target
+    public ulong Layers { get; init; }                  // bit n draws RenderLayer n; 0: every layer
+    public ColorValue? Clear { get; init; }             // linear; null: keep the target's contents
+    public RenderHooks2D? Hooks { get; init; }          // section 9
+    public int Order { get; init; }                     // views record by Order, then span index
+    public DebugLabel Label { get; init; }              // names the view's passes
+}
+
+public readonly struct RenderTarget2D : IEquatable<RenderTarget2D>
+{
+    public static RenderTarget2D Swapchain(SwapchainHandle swapchain);
+    public static RenderTarget2D Texture(RenderTexture2D texture);
+    public bool IsSwapchain { get; }
+    public SwapchainHandle SwapchainHandle { get; }
+    public RenderTexture2D? RenderTexture { get; }
+    public bool Equals(RenderTarget2D other);
+}
+
+public sealed record RenderTexture2DOptions
+{
+    public required int Width { get; init; }            // 1..GraphicsLimits.MaxTextureDimension2D
+    public required int Height { get; init; }
+    public string? DebugName { get; init; }
+}
+
+public sealed class RenderTexture2D : IDisposable       // owner thread; owned by the caller of CreateRenderTexture
+{
+    public int Width { get; }
+    public int Height { get; }
+    public TextureFormat Format { get; }                // Rgba8UnormSrgb
+    public TextureHandle Texture { get; }               // current: changes on Resize and after device recovery
+    public TextureViewHandle View { get; }
+    public int Version { get; }                         // +1 whenever Texture changes
+    public Result Resize(int width, int height);
+    public void Dispose();
+}
+```
+
+- **Render layers** are ids 0..63 drawn in ascending order, back to front, inside each view; `Layers` selects which a view draws. Per-layer targets are views: a view that draws only layer 5 into a render texture, and a later view that draws that texture as a sprite, give a layer its own target for an effect.
+- **Rendering into any target.** A view's target is the frame's swapchain image or a `RenderTexture2D`: `ColorTarget | Sampled | CopySource`, `Rgba8UnormSrgb`, one mip, created through `CreateTexture` (`docs/design/graphics.md:300`) and destroyed by `Dispose`. That is render-to-texture for games, and the editor's Scene and Game views, which are render textures shown in editor panels at the panel's own pixel size and scale (`Resize` when the panel resizes). Contents are undefined after creation, `Resize` and recovery until a view clears them. `CreateRenderTexture` and `Resize` allocate and may fail like `CreateTexture` (`Unsupported`, `OutOfMemory`, `Unavailable`); a failed `Resize` keeps the old texture.
+- **Several cameras and targets in one frame.** `Prepare` orders the views by `Order` (then span index) and `Record` records each as its own render pass, plus an upscale pass for PixelPerfect, in that order. Views can share a target (split screen, a minimap): the first one's `Clear` clears its whole area, bars included, with `LoadOp.Clear` when the area is the whole target and with a clear quad (the `WhiteTexture`, opaque, tinted) otherwise; a view with `Clear = null` loads. A view that samples a render texture must come after the views that draw it: the frame graph orders passes by recording order (`docs/design/graphics.md:708`), and sampling a texture that is the same pass's attachment is refused by the device.
+- **Swapchain targets** take their size from `GetSwapchainInfo` at `Prepare`; `Record` takes the images the host acquired, as `SwapchainFrame2D`s, so a host with several windows (the editor) passes one per swapchain. A swapchain view with no image this frame (`Minimised`, `Skipped`, `SurfaceLost`) is skipped and counted. If an image's size differs from what `Prepare` used (`Recreated`), `Record` prepares that view again first (`Replans`), so a resize never draws one frame at the old size; that frame recreated a swapchain, which the Runtime already marks non-steady.
+- **The pixel-perfect virtual target** is a transient texture (`CommandList.CreateTransientTexture`, `src/BrutalEngine.Graphics/PublicAPI.Unshipped.txt:619`) of the virtual size (2 pixels larger per axis with smoothing), `Rgba8UnormSrgb`, `ColorTarget | Sampled`, cleared to the view's `Clear` (or transparent black). Its upscale pass draws it into the drawn rectangle as one opaque quad with nearest sampling, after clearing the bars when `Clear` is set. The device's pool keeps it across frames, so only the first frame of a new size allocates (`LoadTimeWork`).
+- **Colour space.** Every target is sRGB: render textures and virtual targets are `Rgba8UnormSrgb`, and a swapchain must use `SwapchainFormat.Srgb` (`Bgra8UnormSrgb` or `Rgba8UnormSrgb`); `Prepare` throws `InvalidOperationException` for a `Unorm` swapchain, naming the format. Textures are sampled as linear values, the sprite colour is decoded from sRGB in the vertex shader, and blending happens in linear space, because Vulkan linearises an sRGB attachment's destination colour before blending and encodes the result (Vulkan specification, "Blending", https://docs.vulkan.org/spec/latest/chapters/framebuffer.html). `Clear` is linear, like Graphics' `ColorValue` (`docs/design/graphics.md:648`).
+
+### Screen capture
+
+```csharp
+public sealed class ScreenCapture2D : IDisposable       // owner thread; owned by the caller of RequestCapture
+{
+    public int Width { get; }
+    public int Height { get; }
+    public CaptureState State { get; }
+    public bool TryRead(Span<byte> rgba);               // Width * Height * 4 bytes, rows top to bottom; never blocks
+    public void Dispose();
+}
+
+public enum CaptureState { Pending = 0, Ready, Lost }
+```
+
+- `RequestCapture` creates a `Readback` buffer (allocates; `LoadTimeWork`) and takes effect at the next `Record`, which copies the target after its views with `CopyTextureToBuffer` (rows padded to 256 bytes, `docs/design/graphics.md:476`). A swapchain image can't be a copy source (its usage is `ColorTarget`, plus `CopyDestination` at most, `docs/design/graphics.md:234`), so a swapchain capture records that target's views a second time into a transient `ColorTarget | CopySource` texture of the same size and copies that; the host's debug overlay, recorded after the renderer, isn't in it.
+- **It never blocks:** `TryRead` returns false until the device's `CompletedFrameNumber` passes the copy's frame (`TryReadBuffer`, `docs/design/graphics.md:467`), then copies the pixels, removing the row padding: sRGB, premultiplied, as the target holds them. A device loss first makes it `Lost`. Writing a file is the caller's: Rendering2D encodes no image format (BRUTAL's `Stb.WritePng` is a binding that only backends may use). A host's capture key or the editor encodes the bytes and writes the file where it chooses, typically under `user://`, the per-user writable root the Runtime mounts (`EngineContext.Files`).
+
+## 7. World extract, culling and interpolation
+
+The frame packet, which a game fills itself or the extractor fills from a world:
+
+```csharp
+public sealed record FramePacket2DOptions
+{
+    public INativeAllocator? Allocator { get; init; }    // null: a HeapAllocator; not owned
+    public int InitialCapacity { get; init; } = 1024;    // 1..MaxCapacity entries
+    public int MaxCapacity { get; init; } = 1 << 20;     // 1..16,777,216
+    public string Name { get; init; } = "Packet";        // 1..64 characters, for messages
+}
+
+public sealed class FramePacket2D : IDisposable          // the creating thread only
+{
+    public FramePacket2D(FramePacket2DOptions options);
+    public string Name { get; }
+    public int Count { get; }
+    public int Capacity { get; }
+    public ReadOnlySpan<Sprite2D> Sprites { get; }       // valid until the next change
+    public int RetainedCount { get; }
+    public void Clear();
+    public void Add(in Sprite2D sprite);
+    public Span<Sprite2D> Append(int count);             // count new default entries to fill; valid until the next change
+    public void AddRetained(RetainedBatch2D batch, in RetainedDraw2D draw);   // section 8
+    public void Dispose();
+}
+```
+
+- A packet is unmanaged memory from its allocator. It grows by doubling up to `MaxCapacity`, unmanaged only, so growth allocates no managed bytes; past it `Add`, `Append` and `AddRetained` throw `InvalidOperationException` naming the packet and the option. Packets aren't reset by the renderer: whoever fills one clears it, so a packet can also be kept and drawn unchanged for many frames (a static UI layer).
+
+The ECS part, in `BrutalEngine.Rendering2D.Extract`: the only Rendering2D namespace that references World.
+
+```csharp
+namespace BrutalEngine.Rendering2D.Extract;
+
+[Component]
+public partial struct SpriteRenderer2D                   // 48 bytes; serialised in scenes (ADR-0022)
+{
+    public AssetRef<SpriteAtlas> Atlas;                  // with Region; or none
+    public AssetRef<TextureAsset> Texture;               // the whole texture, when Atlas is none
+    public SpriteRegionKey Region;
+    public uint Color;                                   // 0xRRGGBBAA, sRGB, straight alpha
+    public SpriteFlags Flags;
+    public RenderLayer Layer;
+    public short Order;
+    public MaterialHandle Material;
+}
+
+[Component]
+public partial struct InterpolatedTransform2D            // opt-in: interpolate this entity between fixed steps
+{
+    public Matrix3x2 Previous;                           // the world matrix before the last fixed step
+}
+
+public sealed record SpriteExtractorOptions
+{
+    public required EcsWorld World { get; init; }
+    public required AssetDatabase Assets { get; init; }
+    public float PixelsPerUnit { get; init; } = 1;       // texels per world unit, > 0
+}
+
+public sealed class SpriteExtractor : IDisposable        // one per world; the world's owner thread
+{
+    public SpriteExtractor(SpriteExtractorOptions options);
+    public EcsWorld World { get; }
+    public int Unresolved { get; }                       // sprites the last Extract skipped (section 12)
+    public int Extract(FramePacket2D packet, float alpha);   // appends; returns the entries added
+    public void Dispose();
+}
+
+public sealed class TransformHistorySystem : ISystem     // first in FixedUpdate
+{
+    public const string SystemName = "Rendering2D.TransformHistory";
+    public void Configure(SystemBuilder builder);
+    public void Run(in SystemContext context);
+}
+```
+
+- **The query** (built at construction, disposed by `Dispose`): `Read<WorldTransform2D>`, `Read<SpriteRenderer2D>`, `OptionalRead<InterpolatedTransform2D>` (`docs/design/world.md:427-439`, section 5's builder). Per chunk it resolves each sprite's atlas or texture with `AssetDatabase.TryGet(reference, out asset)` (one hash lookup, no reference taken, [asset note, section 3](assets.md#3-the-database)), caching the last id and region key so runs of equal sprites cost one lookup, then writes the entry with `CreateSprite`'s rules plus the component's colour, flags, layer, order, material and `PickId = entity.RawValue`. A whole-texture sprite has its pivot at the centre. The extractor holds no asset reference: the scene's load group keeps the assets alive.
+- **Interpolation.** `TransformSystem` runs once, last in `PostUpdate` (`docs/design/world.md:449`), and "interpolation between fixed steps belongs to the Runtime and renderer" (`docs/design/world.md:456`). An entity that opts in with `InterpolatedTransform2D` is drawn at `Lerp(Previous, WorldTransform2D.Matrix, alpha)` (element-wise; `alpha` is `FrameContext.Timing.Alpha`, `docs/design/runtime.md:347`). `TransformHistorySystem`, which the game adds first to `FixedUpdate`, writes `Previous = WorldTransform2D.Matrix` for those entities before each step. With 0 or 1 fixed steps per frame (the 60 Hz default on a 60 Hz or faster display) this is exactly the last two fixed states. With 2 or more, `WorldTransform2D` is propagated once per frame, so `Previous` is the state before the frame's first step: motion is still continuous but spans those steps; a game that needs it exact adds a `TransformSystem` to `FixedUpdate`, which the world note allows (`docs/design/world.md:449`). Element-wise interpolation shrinks a sprite slightly mid-rotation (by `1 - cos(θ / 2)` at a per-step turn of θ: under 1 % up to 15°). To teleport, set `Previous` to the new matrix.
+- **Culling** is per view in `Prepare`, not in the extract: an entry is drawn when the AABB of its transformed quad (`Rect2D.Transform`) intersects the camera's `VisibleBounds`, so one packet serves every camera.
+- **Static chunks aren't skipped.** The packet is rebuilt every frame, so the extract reads every sprite, at a copy's cost (88 bytes each); `Changed<T>` filters aren't used, because a skipped chunk would leave its sprites out of the packet. Content that is large and static (tile layers, backgrounds) uses retained batches (section 8), which upload only when changed.
+- **Main thread in M2.** Extract, culling, sorting and planning run on the main thread: the engine has no job system until World's parallel schedules exist, and SpriteStress's whole 100,000-sprite frame measured a CPU median of 0.818 ms against the 8.3 ms budget ([roadmap M1](../09-roadmap.md#m1-core-runtime-and-renderer-02)). The benchmark of section 13 measures the added sort and planning; moving culling and instance writing to workers is internal (the graphics note already lets workers write transient memory the main thread allocated, `docs/design/graphics.md:814`).
+
+### Several worlds
+
+The renderer draws any number of worlds in a frame without shared mutable state between them: each world has its own extractor (its query and caches) and fills its own packet, and each view names the packet it draws. In the editor the edit world fills one packet drawn by the Scene view and the play world another drawn by the Game view; Stop disposes the play world's extractor and packet and nothing of the edit world's changes. The renderer keeps no per-world state: its per-frame scratch is reset for each view.
+
+## 8. Retained batches for Tilemaps
+
+```csharp
+public sealed record RetainedBatch2DOptions
+{
+    public required int Capacity { get; init; }          // instances, 1..65,536
+    public string? DebugName { get; init; }
+}
+
+public sealed class RetainedBatch2D : IDisposable        // owner thread; owned by the caller of CreateRetainedBatch
+{
+    public int Capacity { get; }
+    public int Count { get; }
+    public Rect2D LocalBounds { get; }                   // batch space: the union of the instances' quads
+    public bool IsDirty { get; }                         // changed since its last upload
+    public void SetInstances(ReadOnlySpan<Sprite2D> instances);   // Transform, Quad, Uv, Color, Flags, MaterialData
+    public void SetInstance(int index, in Sprite2D instance);      // index < Count
+    public void Dispose();
+}
+
+public readonly record struct RetainedDraw2D
+{
+    public required TextureViewHandle Texture { get; init; }   // every instance's texture: the current page view
+    public Matrix3x2 Transform { get; init; }                   // batch space to world
+    public RenderLayer Layer { get; init; }
+    public short Order { get; init; }
+    public uint Color { get; init; }                            // multiplies every instance; 0 is read as white
+    public MaterialHandle Material { get; init; }
+    public ulong PickId { get; init; }
+}
+```
+
+- **A retained batch** is a GPU buffer (`GpuOnly`, `Vertex | CopyDestination`) of up to `Capacity` instances in section 4's layout, with an unmanaged CPU copy. `SetInstances` and `SetInstance` write the CPU copy (instances in batch space; texture, layer, order and material come from each draw) and widen a dirty range. At the next `Record` that draws it, the dirty range goes up with one `WriteBuffer` (`docs/design/graphics.md:398`), which lands before the frame's passes (`docs/design/graphics.md:462`); an unchanged batch uploads nothing. So a Tilemaps chunk is uploaded once and again only when edited, whether or not it is drawn every frame.
+- **Drawing.** `FramePacket2D.AddRetained` adds the draw as one packet entry with one sort key, built like a sprite's from its layer, order, texture and material, and, in a `YSort` layer, its transform's translation y. A tile layer therefore sorts against sprite layers by `RenderLayer` and `Order` like any sprite; tiles that must y-sort one by one against characters (tall trees) are emitted as sprites, not retained (#291 decides which). In sorted order the planner closes the current batch, binds the retained buffer, pushes the draw's transform as the model matrix (snapped in PixelPerfect) and its colour, and draws all `Count` instances in one call.
+- **Culling** is per view, by `Rect2D.Transform(LocalBounds, Transform)` against `VisibleBounds`; a culled draw isn't recorded or uploaded.
+- **What Tilemaps consumes:** one retained batch per chunk, created at load (allocates), edited with `SetInstance`, drawn with `AddRetained` each frame from its extract, texture from the tileset's atlas page (`SpriteAtlas.GetPage`), and `Pick` for chunk-level picking (the tile under the pointer is Tilemaps' own lookup). Animated tiles are #291's choice: rewriting instances (`SetInstance`), or #293's `MaterialData`. Nothing in this section changes for #291.
+
