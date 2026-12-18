@@ -9,6 +9,10 @@ Changes for the milestone after the next release go in the *Next* section below 
 
 ## [Unreleased]
 
+### Added
+
+- Assets: a new `BrutalEngine.Assets` library, starting with `AssetId`, the stable 128-bit identity of an asset. It's a GUID kept as the 16 bytes of its text form, in order, so ids read, write and sort the same way whatever .NET's GUID memory layout is ([design note](docs/design/assets.md#1-identity)).
+
 ### Changed
 
 - Docs: every subsystem now names its extension points and supports four levels of control: use, configure, extend, replace ([ADR-0019](docs/adr/0019-levels-of-control.md)).
