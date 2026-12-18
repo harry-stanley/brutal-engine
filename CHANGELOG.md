@@ -17,6 +17,10 @@ Changes for the milestone after the next release go in the *Next* section below 
 
 - `BrutalEngine.Text`, the text package, with no public API yet. It depends on `Ahwoo.Brutal.FreeType` 2026.10.2, which brings the FreeType 2.14.3 native library with libpng and zlib, and declares its own FreeType imports, since BRUTAL ships none ([text design](docs/design/text.md#2-freetype-interop)).
 
+### Added
+
+- Rendering2D: the new `BrutalEngine.Rendering2D` package, starting with the rectangle values the 2D renderer shares: `Rect2D` (y-down float rectangle with `Contains`, `Intersects` and `Transform`, which returns the bounds of a transformed rectangle) and `TexelRect` (whole texels).
+
 ### Changed
 
 - Docs: every subsystem now names its extension points and supports four levels of control: use, configure, extend, replace ([ADR-0019](docs/adr/0019-levels-of-control.md)).
