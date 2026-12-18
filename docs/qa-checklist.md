@@ -59,7 +59,7 @@ GPU driver:    <nvidia-smi --query-gpu=driver_version --format=csv,noheader>
 Displays:      <output name>, <width>x<height> @ <Hz>, scale <s>   (one line per display)
 
 QA-<n>         PASS, FAIL (fix issue #<m>) or NOT RUN (<why>)
-Video driver:  windows, wayland or x11 (SDL_VIDEO_DRIVER's value, or the harness's VideoDriver line)
+Video driver:  windows, wayland or x11 (SDL_VIDEO_DRIVER's value, "default (wayland)" or "default (windows)" when it isn't set, or the harness's VideoDriver line)
 Entry point:   <sample, JIT or NativeAOT, Release or Debug, full command line>, or the harness and what it called
 Printed:       <exit code and the values the step's Record field names>
 Notes:         <what was seen; a screenshot for every visual check>
@@ -158,7 +158,7 @@ Notes:         <what was seen; a screenshot for every visual check>
 - **OS:** Windows and Linux
 - **Presence:** At the PC
 - **Hardware:** Second display
-- **Entry point:** `samples/HelloWindow`, Release, JIT, with `--frames 900 --user-data <dir>`; then the QA harness
+- **Entry point:** `samples/HelloWindow`, Release, JIT, with `--frames 900 --user-data <dir>` (`<dir>` an absolute path: a relative one exits 64); then the QA harness
 - **Do:**
   1. Write `<dir>/engine.json` as `{ "window.mode": "borderless" }` and run the sample.
   2. With the harness, for each display in `IPlatform.Displays` (print its name, `DisplayInfo.Id`, `DisplayInfo.ContentScale` and `DisplayInfo.CurrentMode`): create a window with `WindowOptions.Display` set to that display and `WindowOptions.Mode` set to `WindowMode.BorderlessFullscreen`; then call `IWindow.SetExclusiveFullscreen` with a mode from `IPlatform.GetFullscreenModes` for that display other than the current one; then `IWindow.SetMode` with `WindowMode.Windowed`.
@@ -175,7 +175,7 @@ Notes:         <what was seen; a screenshot for every visual check>
 - **Entry point:** the QA harness; then `samples/HelloWindow`, Release, JIT, with `--require-driver NoSuchDriver`
 - **Do:**
   1. In a harness that makes no other SDL call, so SDL never starts, call `SdlPlatform.TryShowFatalError` with a recognisable title and message, then click OK.
-  2. Run the same harness from a copy of its output without SDL's native library (`SDL3.dll` under Windows, `libSDL3.so*` under Linux).
+  2. Run the same harness from a copy of its output without SDL's native library (`SDL3.dll` under Windows, `libSDL3.so*` under Linux; a build with no RID keeps them under `runtimes/<rid>/native/`).
   3. Run the sample with `CI` unset and click OK on the box it shows.
 - **Expected:** in step 1, a native message box shows that title and message with an OK button, and the call returns `true` after OK, with no exception. In step 2, the call returns `false` with no exception and the harness exits 0; if the OS has its own SDL3 that gets loaded instead, record that and count step 2 as not run on that OS. In step 3, the host's fatal-error box appears before the sample exits, the log has a `Critical` line naming the driver mismatch, and the exit code is 3.
 - **Record:** the printed return values and exit codes, a screenshot of each box, and under Linux which program drew it.
