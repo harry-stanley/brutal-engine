@@ -12,7 +12,7 @@ BrutalEngine aims to be friendly to people making their first game and to give e
 2. **Cross-platform from day one.** Windows and Linux are the tested targets: a feature is not done until it passes CI on both. macOS is best-effort: its code paths are kept, but nothing builds or tests them in CI until a Mac is available ([ADR-0015](adr/0015-tested-platforms-windows-linux.md)).
 3. **Stable public API.** Semantic versioning, tracked public surface, documented deprecation paths. Breaking changes only in major versions after 1.0.
 4. **Performance by design.** Zero managed allocations per frame in steady state. Data-oriented internals. Measurable budgets enforced by tests.
-5. **Code-first.** Everything the future editor does goes through the same public runtime API. The editor is a client of the engine, not a fork.
+5. **Code-first, with an editor.** Every project is a plain .NET application that builds, runs, tests and publishes without the editor. The editor is a client of the same public runtime API, not a fork, and a minimal editor ships before 1.0 ([ADR-0020](adr/0020-editor-before-1-0.md)).
 6. **Shippable output.** One command turns a game project into a signed, self-contained build for each platform (NativeAOT by default).
 7. **Levels of control.** Every subsystem supports four levels of use: use the defaults, configure, extend through named extension points, and replace whole parts. Each level is documented and tested ([ADR-0019](adr/0019-levels-of-control.md)).
 
@@ -20,7 +20,6 @@ BrutalEngine aims to be friendly to people making their first game and to give e
 
 - 3D rendering. The render interface must not block it later, but no 3D features are planned.
 - Mobile, web and consoles. The platform layer stays portable (no Windows/Linux/macOS assumptions above it), but no work is scheduled.
-- A visual editor. It comes after v1, on the same runtime. A debug overlay (ImGui) arrives early and is not the editor.
 - Visual scripting or an embedded scripting language. Gameplay code is C#.
 - Hot reload of C# code. The architecture keeps it possible (see [Architecture, hot-reload readiness](03-architecture.md#321-hot-reload-readiness)), but it is not a v1 feature. Asset hot reload *is* a v1 feature.
 
@@ -61,12 +60,13 @@ Large-scale simulation (tens of thousands of active entities) is a design pressu
 
 ## v1 feature scope
 
-All four groups are in v1, delivered in the milestone order in the [Roadmap](09-roadmap.md):
+All five groups are in v1, delivered in the milestone order in the [Roadmap](09-roadmap.md):
 
 1. Sprites and batching, cameras, input, audio, the asset pipeline, text, tilemaps.
 2. 2D physics (Box2D v3), sprite-sheet and skeletal animation.
 3. In-game UI (separate from ImGui) and localisation.
 4. 2D lighting and post-processing, particles, networking.
+5. The editor: a launcher, scene editing, the inspector, assets, the console, play mode with code reload, prefabs, and build and run; then a panel for each later subsystem.
 
 This is the scope of a full commercial engine. It is achievable because every milestone ships a usable, released, tested subset. There is never a long period with nothing working.
 

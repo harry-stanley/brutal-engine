@@ -6,7 +6,7 @@ Dependencies point downwards only. A module may depend on modules in lower layer
 
 ```
  ┌──────────────────────────────────────────────────────────────────────────┐
- │ L6  Applications      Games, samples, BrutalEngine.Editor (post-v1)      │
+ │ L6  Applications      Games, samples, the editor and its libraries       │
  ├──────────────────────────────────────────────────────────────────────────┤
  │ L5  Runtime host      BrutalEngine.Runtime  (app lifecycle, main loop,   │
  │                       module registry, splash/credits, config)           │
@@ -40,6 +40,8 @@ Rules that keep the layering honest:
 ## 3.2 Application host and main loop
 
 A game supplies an `IGame` (or derives from `Game`) and calls `BrutalEngine.Run<TGame>(options)`. The host owns `Main`-thread concerns, module start-up order and shutdown.
+
+The host can also be driven from outside: the editor, and advanced users, start the engine, tick it frame by frame, stop it and start it again in one process, with the window, the loop and the GPU device owned by the caller ([ADR-0020](adr/0020-editor-before-1-0.md), [ADR-0019](adr/0019-levels-of-control.md)). `GameHost.Run` is the default driver.
 
 ### Lifecycle
 
@@ -256,3 +258,11 @@ C# hot reload isn't in v1, but these rules keep it possible:
 - `Splash` module: shows the official, unaltered BRUTAL logo (bundled from Ahwoo's branding page), for a legible minimum duration, before gameplay starts. Additional game logos can follow it. The splash is configurable but on by default.
 - `Credits` API: provides the required BRUTAL copyright line plus third-party notices for a game's credits screen.
 - The publish step copies `NOTICE.txt` and every `LICENSES/` file of every native package actually used into the build output, and a test checks the output.
+
+## 3.24 The editor
+
+The editor is a standalone application that opens a project folder ([ADR-0020](adr/0020-editor-before-1-0.md)). Code is edited in an external IDE; when it changes, the editor rebuilds the project and reloads the game's code.
+
+- **Play runs inside the editor's process.** The edit world is snapshotted into a play world, and Stop throws the play world away. Exceptions from scripts and systems are caught per call and pause play; a watchdog notices a frame that doesn't finish and offers to break into the debugger; the editor autosaves and recovers unsaved work after a crash.
+- **Build and Run** builds the game as it ships and runs it in its own process.
+- **Editor extensions** live in a project's `Editor/` folder, compiled to an assembly that only the editor loads.
