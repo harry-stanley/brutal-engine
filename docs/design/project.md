@@ -26,7 +26,7 @@ MyGame/
   .gitattributes           written by the template (section 3)
 ```
 
-`Assets/` is capitalised like the other folders a .NET project shows in an IDE (`Scripts/`, `Editor/`, `Tests/`; [Architecture 3.24](../03-architecture.md#324-the-editor) already names the `Editor/` folder). Names are case-sensitive on Linux, so the engine and its tools use exactly these spellings. Architecture 3.13 and the platform note's mount table still say the game's `assets/` folder; aligning them is a [follow-up](#follow-ups).
+`Assets/` is capitalised like the other folders a .NET project shows in an IDE (`Scripts/`, `Editor/`, `Tests/`; [Architecture 3.24](../03-architecture.md#324-the-editor) already names the `Editor/` folder). Names are case-sensitive on Linux, so the engine and its tools use exactly these spellings; Architecture 3.13, the platform note's mount table and the asset database note use them too.
 
 ### Who owns what
 
@@ -43,7 +43,7 @@ MyGame/
 | `.gitignore`, `.gitattributes` | no | template | the user | yes |
 
 - **Reserved names.** `Editor/`, `Tests/`, `.brutal/`, `bin/` and `obj/` at the project root are never part of the game assembly. Runtime's MSBuild props (the file that already carries the development-build switch, `src/BrutalEngine.Runtime/build/BrutalEngine.Runtime.props:19-21`) add `Editor/**`, `Tests/**` and `.brutal/**` to `DefaultItemExcludes` for a project that has `brutal.project.json` beside it, so the template's csproj stays two lines long and `Scripts/` isn't special: game code can live in any other folder, `Assets/` included.
-- **Input maps as additional files.** For the same projects, the props list every `*.inputmap.json` under the assets folder as an `AdditionalFiles` item, so the source generator can emit typed action ids from them (per #280, open: the generator reads each `*.inputmap.json` the game project lists as an additional file). The assets folder is one MSBuild setting, `$(BrutalEngineAssetsDirectory)`, which the Assets package's props already use to add the `.meta` files as `AdditionalFiles` ([asset database note, references from scenes and code](assets.md#references-from-scenes-and-code)); its default becomes `Assets/` (a [follow-up](#follow-ups)), and every props item and tool that needs the folder reads that property, so they can't diverge. A project that keeps input maps elsewhere lists them itself.
+- **Input maps as additional files.** For the same projects, the props list every `*.inputmap.json` under the assets folder as an `AdditionalFiles` item, so the source generator can emit typed action ids from them (per #280, open: the generator reads each `*.inputmap.json` the game project lists as an additional file). The assets folder is one MSBuild setting, `$(BrutalEngineAssetsDirectory)`, which the Assets package's props already use to add the `.meta` files as `AdditionalFiles` ([asset database note, references from scenes and code](assets.md#references-from-scenes-and-code)); its default is `Assets/`, and every props item and tool that needs the folder reads that property, so they can't diverge. A project that keeps input maps elsewhere lists them itself.
 - **`.brutal/` subfolders.** `.brutal/editor/` (window layout, selection, thumbnails), `.brutal/autosave/` (the editor's crash recovery, [Architecture 3.24](../03-architecture.md#324-the-editor)), `.brutal/cook/` (the cooker's incremental cache when the editor runs it; #283's `--cache` option), `.brutal/logs/` (the editor's logs). Everything in `.brutal/` can be deleted with the editor closed: it is rebuilt, and only unrecovered autosaves are lost. A tool that needs a new subfolder adds it to this list in its own note.
 - **No solution file at the root.** For a folder holding a solution file and a single project file with the same name, the solution is built by a plain `dotnet build`; MSB1011 is raised when the one project and the one solution have different names, or when there are several project files and no solution ([MSB1011](https://learn.microsoft.com/visualstudio/msbuild/errors/msb1011), from Microsoft's documentation; not run for this note). So a same-named `MyGame.slnx` listing the three projects would make a plain `dotnet build` build the `Editor/` and `Tests/` projects too, slowing the inner loop and failing the game's build on a broken test, and a project renamed without its solution would hit MSB1011. The template therefore writes none: `dotnet run`, `dotnet build` and `dotnet publish` from the root act on the game alone, and tests run with `dotnet test Tests`. IDEs open the csproj, or the folder; a user who wants a solution adds one with a different name in a folder of its own.
 
@@ -291,7 +291,7 @@ The runtime revision (a separate issue, which owns the Runtime's internals) prov
 | Assembly | Project | Loaded by | Shipped | Reloaded |
 |----------|---------|-----------|---------|----------|
 | The game | `<Name>.csproj` at the root | its own `Main`; the editor | yes: linked statically by NativeAOT | in the editor and development hosts, on every Play |
-| Editor extensions | `Editor/<Name>.Editor.csproj`, referencing the game project and the editor libraries | the editor only (and `brutal-cook`, once it loads project importers: a [follow-up](#follow-ups)) | never | with the game, in the same load context |
+| Editor extensions | `Editor/<Name>.Editor.csproj`, referencing the game project and the editor libraries | the editor, and `brutal-cook` through `--importers` ([asset pipeline note, user importers](asset-pipeline.md#user-importers)) | never | with the game, in the same load context |
 | Tests | `Tests/<Name>.Tests.csproj`, referencing the game project and the testing package (M3) | `dotnet test` | never | no |
 
 - **Found by convention.** The editor builds the one `.csproj` beside `brutal.project.json` and, if it exists, `Editor/*.csproj` (exactly one); the build reports each output path (MSBuild's `TargetPath`). Two project files at the root, or two in `Editor/`, are an error the editor reports by name.
@@ -383,14 +383,14 @@ P1 to P4 share Runtime's `PublicAPI.Unshipped.txt` and run one at a time. The te
 
 ## Follow-ups
 
-Edits to other documents this note needs, each for its owner (this PR changes no other file):
+Edits to other documents this note needs, each for its owner (this note's PR changed no other file). Each is marked done where #704 or the note it names applied it:
 
-- Architecture 3.13, the platform note's `res://` row and the [asset database note](assets.md#references-from-scenes-and-code): "the game's `assets/` folder" becomes `Assets/`, and `$(BrutalEngineAssetsDirectory)`, which the asset database note introduces with the default `assets/`, defaults to `Assets/` and is named as the one setting for the assets folder: the Assets package's `.meta` items, Runtime's input-map items and development `res://` root, and the cooker all read it. The asset pipeline note (#283) and the publishing note (#292) use it too.
-- docs/06 "Versioning": record the patch-release rule this note sets (no patch release changes a project, scene or asset format), which the `engineVersion` check relies on.
-- The runtime revision: `HostStep.Project`, a fatal-error report that needs no `EngineOptions` or logger, `--project` in the usage text, the default Input module reading `DefaultInputMap` (section 4).
-- The publishing note (#292): copy `brutal.project.json` into the publish output; the template's `Program.cs`, game class, csproj, `.gitignore` and `.gitattributes` as this note gives them; no solution file at the root (section 1 gives the reason).
-- The asset pipeline note (#283): whether `brutal-cook` loads a project's `Editor/` assembly for custom importers; until it does, custom importers can't run in the cooker.
-- The M3 serialisation and script notes: attach the generated registration code to the game type passed to `GameProject.Run<TGame>`, without a change to `Program.cs`.
+- **Done** (#704): Architecture 3.13, the platform note's `res://` row and the [asset database note](assets.md#references-from-scenes-and-code): "the game's `assets/` folder" becomes `Assets/`, and `$(BrutalEngineAssetsDirectory)`, which the asset database note introduces with the default `assets/`, defaults to `Assets/` and is named as the one setting for the assets folder: the Assets package's `.meta` items, Runtime's input-map items and development `res://` root, and the cooker all read it. The asset pipeline note (#283) and the publishing note (#292) use it too.
+- docs/06 "Versioning": record the patch-release rule this note sets (no patch release changes a project, scene or asset format), which the `engineVersion` check relies on. Owner: the publishing CI issues of M2, which own docs/06's edits.
+- **Done** (the runtime revision, [section 16](runtime.md#16-requirements-from-the-m2-notes), rows PJ-1 to PJ-4): `HostStep.Project`, a fatal-error report that needs no `EngineOptions` or logger, `--project` in the usage text, the default Input module reading `DefaultInputMap` (section 4).
+- **Done** (the publishing note, sections 5 and 9): copy `brutal.project.json` into the publish output; the template's `Program.cs`, game class, csproj, `.gitignore` and `.gitattributes` as this note gives them; no solution file at the root (section 1 gives the reason).
+- **Done** (the asset pipeline note, [user importers](asset-pipeline.md#user-importers)): `brutal-cook` loads a project's `Editor/` assembly for custom importers with `--importers`, and the publish targets pass it.
+- The M3 serialisation and script notes: attach the generated registration code to the game type passed to `GameProject.Run<TGame>`, without a change to `Program.cs`. Owner: those M3 notes.
 
 ## Not verified
 

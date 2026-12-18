@@ -422,7 +422,7 @@ Mount points:
 
 | Scheme | Mounted by | Backed by | Writable |
 |--------|-----------|-----------|----------|
-| `res://` | the host (Runtime) | `DirectoryFileSystem` over `IPlatform.BaseDirectory`, or an absolute directory the host passes (the game's `assets/` folder in development). Packs arrive with Assets in M2 | no |
+| `res://` | the host (Runtime) | `DirectoryFileSystem` over `IPlatform.BaseDirectory`, or an absolute directory the host passes (the game's `Assets/` folder, `$(BrutalEngineAssetsDirectory)`, in development). Packs arrive with Assets in M2 | no |
 | `user://` | the host | `DirectoryFileSystem` over `IPlatform.GetUserDataDirectory()` | yes |
 | any other scheme | tests, tools | usually `InMemoryFileSystem` | as created |
 

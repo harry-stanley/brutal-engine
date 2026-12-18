@@ -186,7 +186,7 @@ Adding a backend means implementing `BrutalEngine.Graphics` and passing the same
 
 ## 3.13 Assets (`BrutalEngine.Assets`, tool `BrutalEngine.Cook`)
 
-- **Source assets** live in the game's `assets/` folder. Each has a sidecar `.meta` JSON with a stable **asset GUID** and importer settings. References between assets use GUIDs, so renames and moves never break them.
+- **Source assets** live in the game's `Assets/` folder, the one MSBuild setting `$(BrutalEngineAssetsDirectory)` (default `Assets/`) that the editor, the development runtime and the cooker all read. Each has a sidecar `.meta` JSON with a stable **asset GUID** and importer settings. References between assets use GUIDs, so renames and moves never break them.
 - **Importers** (cook-time, in the cooker): images (PNG, TGA, Aseprite `.ase/.aseprite`), atlases, fonts (TTF/OTF), audio (WAV, Ogg, FLAC → cooked formats), shaders (Slang → SPIR-V + reflection), tilemaps (Tiled `.tmj/.tmx`, LDtk), animations, input maps, localisation tables, scenes and prefabs.
 - **Cooker CLI** (`brutal-cook`, a dotnet tool): incremental (content-hash plus importer-version cache), parallel, deterministic (byte-identical output for identical input, tested), produces **versioned binary packs** with a table of contents, per-asset compression and a dependency graph. Errors are reported in a machine-readable format for CI and the future editor.
 - **Runtime asset database:** async loading with priorities, reference counting by handle, dependency loading, load groups (for scenes and levels), memory budgets, and unload on zero refs at safe points.
