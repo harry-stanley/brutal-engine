@@ -9,11 +9,24 @@ using Xunit;
 namespace BrutalEngine.Text.Tests.Interop;
 
 /// <summary>
-/// The FreeType imports: their declarations against the design note's table (docs/design/text.md section 2,
-/// "Imports").
+/// The FreeType imports: their declarations against the design note's table, and the native boundary on the CI OSes
+/// (docs/design/text.md section 2, "Imports").
 /// </summary>
+/// <remarks>
+/// The native rows pass null handles that FreeType rejects before reading them, with the error codes the note's
+/// probe recorded on linux-x64. A row passing proves the library and its dependencies (libpng, zlib) load from the test
+/// output on that OS and that the import binds to the named export.
+/// </remarks>
 public sealed class FreeTypeNativeTests
 {
+    // FreeType error codes (freetype/fterrdef.h in Ahwoo.Brutal.FreeType 2026.10.2: lines 71, 111 and 115).
+    private const int InvalidArgument = 0x06;
+    private const int InvalidLibraryHandle = 0x21;
+    private const int InvalidFaceHandle = 0x23;
+
+    // FT_ENCODING_UNICODE, FT_ENC_TAG('u', 'n', 'i', 'c') (freetype/freetype.h:932).
+    private const uint EncodingUnicode = 0x756E6963;
+
     /// <summary>
     /// Written by hand from the note's C declaration table (docs/design/text.md section 2): the C# method, the exported
     /// symbol it binds to, and the C# signature that matches the C declaration.
@@ -62,6 +75,59 @@ public sealed class FreeTypeNativeTests
         actual.Sort(StringComparer.Ordinal);
         Assert.Equal(_noteTable, actual);
     }
+
+    [Theory]
+    [InlineData("FT_Set_Pixel_Sizes")]
+    [InlineData("FT_Select_Size")]
+    [InlineData("FT_Load_Glyph")]
+    [InlineData("FT_Get_Kerning")]
+    [InlineData("FT_Done_Face")]
+    [InlineData("FT_Select_Charmap")]
+    public void NullFace_FaceFunctions_ReturnInvalidFaceHandle(string function)
+    {
+        Assert.Equal(InvalidFaceHandle, CallWithNullFace(function));
+    }
+
+    [Fact]
+    public unsafe void RenderGlyph_NullSlot_ReturnsInvalidArgument()
+    {
+        // Sound: FT_Render_Glyph returns Invalid_Argument for a null slot before reading it (the note's probe).
+        Assert.Equal(InvalidArgument, FreeTypeNative.RenderGlyph(null, 0));
+    }
+
+    [Fact]
+    public unsafe void GetCharIndex_NullFace_ReturnsZero()
+    {
+        // Sound: FT_Get_Char_Index returns 0 for a null face without reading it (the note's probe).
+        Assert.Equal(0u, FreeTypeNative.GetCharIndex(null, new CULong('A')));
+    }
+
+    [Fact]
+    public unsafe void GetFontFormat_NullFace_ReturnsNull()
+    {
+        // Sound: FT_Get_Font_Format returns null for a null face without reading it (the note's probe), and the
+        // returned pointer is only compared, never read.
+        Assert.Equal(nint.Zero, (nint)FreeTypeNative.GetFontFormat(null));
+    }
+
+    [Fact]
+    public void DoneLibrary_Null_ReturnsInvalidLibraryHandle()
+    {
+        Assert.Equal(InvalidLibraryHandle, FreeTypeNative.DoneLibrary(0));
+    }
+
+    // Sound: every call passes a null face, which each of these functions rejects with Invalid_Face_Handle before
+    // reading it (the note's probe); FT_Get_Kerning also gets a null output vector, so nothing is written.
+    private static unsafe int CallWithNullFace(string function) => function switch
+    {
+        "FT_Set_Pixel_Sizes" => FreeTypeNative.SetPixelSizes(null, 16, 24),
+        "FT_Select_Size" => FreeTypeNative.SelectSize(null, 0),
+        "FT_Load_Glyph" => FreeTypeNative.LoadGlyph(null, 1, 0),
+        "FT_Get_Kerning" => FreeTypeNative.GetKerning(null, 1, 2, 0, null),
+        "FT_Done_Face" => FreeTypeNative.DoneFace(null),
+        "FT_Select_Charmap" => FreeTypeNative.SelectCharmap(null, EncodingUnicode),
+        _ => throw new ArgumentOutOfRangeException(nameof(function), function, "Not a face function of the note's probe."),
+    };
 
     private static string TypeName(Type type)
     {
