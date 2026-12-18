@@ -7,7 +7,7 @@
 This note is the API sketch for Input's code issues (section 12). Signatures are the contract; XML docs, `PublicAPI.Unshipped.txt` entries, argument validation and tests follow the usual rules ([Coding standards](../07-coding-standards.md#public-api-design)). It references, and doesn't redefine, the [platform note](platform.md) (events, windows, the VFS, `ThreadAffinity`), the [runtime note](runtime.md) (modules, the frame loop) and the asset database note, `docs/design/assets.md` (#282, not written yet), whose loader contract it uses by name only.
 
 - Decision (maintainer, 2026-11-27): **polled action state.** Systems read actions through an object the host passes in (section 1). ECS events are designed later, with Physics2D. World was frozen until the 0.2.0 release; nothing here needs a World change.
-- Decision (maintainer, 2026-11-27): **host-agnostic.** Input names the calls a host makes each frame and each fixed step (section 8). Until Runtime gains built-in modules after the 0.2.0 release, a game wraps them in its own `EngineModule`.
+- Decision (maintainer, 2026-11-27): **host-agnostic.** Input names the calls a host makes each frame and each fixed step (section 8). Until Runtime gains built-in modules after the 0.2.0 release, a game wraps them in its own `EngineModule`. The roadmap's M2 has since made Input a default Runtime module (section 8); the calls stay host-agnostic, and a game that removes the default makes them itself.
 - Decision (maintainer, 2026-11-27): **gamepad events come to Platform and Platform.Sdl3 after the 0.2.0 release**, then Input's gamepad bindings follow. Section 6 designs those bindings against a device model and names exactly what Platform must add. 0.2.0 shipped on 2026-12-14, so that Platform work is no longer held by the freeze.
 - Decision (maintainer, 2026-11-27): **input maps are assets.** Input owns the input-map data model and its JSON form and registers a loader with the asset database through a listed same-layer edge `Input -> Assets` (section 9).
 
@@ -300,7 +300,7 @@ public readonly record struct InputCapture(bool Keyboard, bool Mouse, bool TextI
 ```
 
 - **How systems get it.** The game passes the view into the systems it constructs: `new PlayerMovementSystem(input.Fixed)`. A view is a long-lived object; reading it allocates nothing. Use `Fixed` in `FixedUpdate` systems and `Frame` in `Update` systems (section 3).
-- **Ownership.** The game (or, after the 0.2.0 release, Runtime) creates and owns the service. It holds no native resource, so it isn't `IDisposable`; its storage is managed arrays of primitives sized at `SetMap`, which the GC never scans, so no `INativeAllocator` is involved. Views and players belong to the service and live as long as it does.
+- **Ownership.** Runtime's default module creates and owns the service (section 8); a game that replaces the module owns its own. It holds no native resource, so it isn't `IDisposable`; its storage is managed arrays of primitives sized at `SetMap`, which the GC never scans, so no `INativeAllocator` is involved. Views and players belong to the service and live as long as it does.
 - `GamepadId`, `GamepadButton`, `GamepadAssignment`, `GamepadChange` and `GamepadRumble` are section 6's; the members that use them arrive with the gamepad issues (section 12).
 - `Vector2` is `System.Numerics.Vector2`, as for every public maths type.
 
@@ -617,7 +617,7 @@ while (!replayer.IsFinished)
 
 **Determinism.** With the same map content and options, the recorded start state, the recorded events, step counts and skipped-batch flags, and the same calls from game code (pushes, pops, rebinding), these reads return the same values as in the recorded run, from the first recorded frame on: every `InputView` read, `Text`, `Mouse`, `IsKeyDown`, `Capture`, `WantsTextInput`, `IsContextActive`, `IsGamepadButtonDown` and `GamepadChanges`. The service's counters (`FrameCount`, `FixedStepCount`, `TruncatedTextCount`) count from its own creation and aren't replayed. The state is a pure function of that input (no clock, no hash order, fixed evaluation order, IEEE single-precision processors). On one build and architecture that is bit for bit; across win-x64 and linux-x64 the operations used are correctly rounded, so the values should match, and the replay tests run on both. The rest of the game's determinism (fixed-step simulation, [world note](world.md#7-schedules)) is the game's.
 
-**Uses.** Tests replay committed recordings, or build them in code, against a reference model (section 11). Bug repros: a development build saves `recorder.ToRecording().ToBytes()` through the VFS (where and when is the game's choice), and a developer replays it in a harness that drives its own loop as above. Replay inside a Runtime game needs the host to take its step counts from the replayer, which `FixedStepClock` can't do in M1; that waits for Runtime's built-in modules after the 0.2.0 release.
+**Uses.** Tests replay committed recordings, or build them in code, against a reference model (section 11). Bug repros: a development build saves `recorder.ToRecording().ToBytes()` through the VFS (where and when is the game's choice), and a developer replays it in a harness that drives its own loop as above. Replay inside a Runtime game needs the host to take its step counts from the replayer, which `FixedStepClock` can't do; that comes with the hostable engine and the game testing package (`docs/09-roadmap.md:111`), which drive the loop themselves.
 
 ## 8. Host integration
 
@@ -631,7 +631,40 @@ Per frame, on the main thread, in this order:
 
 After the splash, a loading screen, or anything else gameplay shouldn't react to, call `input.Rebase()` once.
 
-**With Runtime today.** Runtime calls every module's `BeginFrame` after the pump and before `FixedUpdate` (`docs/design/runtime.md:312`, `:320`), with the engine context in the frame (`:344-350`; `EngineContext.Platform`, `:192`), but it has no per-step hook, so the step call goes into the first `FixedUpdate` system. A minimised window's iterations pass each pumped batch to the modules' `BeginFrame` and `EndFrame` before waiting (`:315-317`), so the host contract holds (minimised windows below). Section 2's release on `WindowRestored` and `WindowFocusGained` stays as defence in depth, so held controls never stick, whichever host runs Input. Both wrappers are game code:
+### Minimised windows
+
+While the main window is minimised, Runtime pumps, passes each batch to the frame modules' `BeginFrame` and `EndFrame` with the default `FrameTiming`, runs no schedule and waits (`docs/design/runtime.md:315-317`; the "Minimised windows" rule, `docs/design/runtime.md:360`). To Input each of those iterations is an ordinary frame with a zero delta and no fixed step:
+
+- Every batch is applied while it is valid, its releases and `WindowFocusLost` included, so the host contract holds and no `MarkBatchesSkipped` is needed.
+- No `BeginFixedStep` runs, so the batches' edges stay pending (section 3's zero-step row) and the first fixed step after the restore receives them: a key released while minimised reads `WasReleased` there, never a stale `IsPressed`. Each batch's `Frame` view is replaced by the next, as in any frame; no `Update` runs to read it.
+- The batch that brings the window back carries `WindowRestored` (and usually `WindowFocusGained`), which releases anything still held (section 2): a key held through the minimise must be pressed again.
+- A recording made across a minimise records those frames with their zero delta and zero steps, so a replay matches.
+
+### Default wiring in Runtime
+
+The roadmap's M2 makes Input one of Runtime's default modules: a game reads input with no setup, and every default can be turned off or replaced (`docs/09-roadmap.md:95`). Input needs **a module**, not a host step: the reserved host steps are for the audio device and the asset database (`docs/design/runtime.md:154`, `:182`), services that every module may depend on, while Input needs only the platform, the window and its map, and nothing in start-up depends on it. What Runtime needs, for the runtime note's revision (its own issue; this note doesn't change the runtime note):
+
+1. **The module:** an internal `EngineModule` named `Input`, added at the `Modules` step after the debug overlay's and before `IGame.ConfigureModules` (`docs/design/runtime.md:265`), so its `BeginFrame` runs after the overlay's; `OnStartFailure = Fatal` (a game without its controls can't run), and a dependency on the asset database's module when its map is an asset. `Start` builds `InputOptions` (the map, `Window` = the main window's id, `Logger`, `Platform`), passes them through `Configure`, creates the service and, with `LoadUserBindings` and `user://` mounted, loads `UserBindingsFile.GetDefaultPath(map)` (a failure is logged and the game runs on the defaults, section 5). `Stop` drops the service.
+2. **Per frame:** its `BeginFrame` makes steps 2 and 3 with the overlay's capture, and calls `Rebase` on its first frame in `Running` (as the game module below does). When the asset database reloads the map (development builds) it calls `SetMap`, which keeps ids valid (section 1).
+3. **Per fixed step:** the loop calls `input.BeginFixedStep()` right before each `FixedUpdate` run (`docs/design/runtime.md:322`), so no system is needed and every `FixedUpdate` system reads a latched `Fixed` view.
+4. **Access:** `EngineContext.Input` (`InputService?`, null when the default is removed) and `EngineContext.InputCapture` (below).
+5. **Options:** `EngineOptions.Input`, a Runtime record:
+
+```csharp
+public sealed record InputModuleOptions        // Runtime's: EngineOptions.Input; null removes the default module
+{
+    public InputMap? Map { get; init; }         // null: the map the project file names, else a map with one empty context
+    public bool LoadUserBindings { get; init; } = true;
+    public Func<InputOptions, InputOptions>? Configure { get; init; }   // once, at Start: players, contexts, extensions
+}
+```
+
+- **Configure (level 2):** set `EngineOptions.Input` with a map, `LoadUserBindings`, and `Configure` for the rest of `InputOptions` (`options => options with { Players = 2 }`). The project file (`brutal.project.json`, roadmap M2) names the default map; its key is the project-file issue's. A project that names none gets a map named `default` with one context `gameplay` and no actions, so raw reads and `SetMap` work from the first frame.
+- **Replace (level 4):** `EngineOptions.Input = null` removes the module and `EngineContext.Input` is null; the game then drives its own `InputService` (below), or reads `Platform.Events` with an input system of its own. Engine features built on Input (the script layer's input property, ADR-0023) then see no service.
+
+### A game's own input module
+
+Without the default module, a game makes the calls itself. Runtime calls every module's `BeginFrame` after the pump and before `FixedUpdate` (`docs/design/runtime.md:312`, `:320`), with the engine context in the frame (`:344-350`; `EngineContext.Platform`, `:192`), but it has no per-step hook for game modules, so the step call goes into the first `FixedUpdate` system. Minimised iterations reach the module as above (`:315-317`). Section 2's release on `WindowRestored` and `WindowFocusGained` stays as defence in depth, so held controls never stick, whichever host runs Input. Both wrappers are game code:
 
 ```csharp
 sealed class GameInputModule(InputMap map) : EngineModule(new ModuleInfo { Name = "game.input" })
@@ -648,12 +681,13 @@ sealed class GameInputModule(InputMap map) : EngineModule(new ModuleInfo { Name 
     public override void BeginFrame(in FrameContext frame)
     {
         InputService input = Input!;
-        input.BeginFrame(frame.Engine.Platform.Events, frame.Timing.Delta);
+        InputCapture capture = frame.Engine.InputCapture;   // the overlay's capture (below)
+        input.BeginFrame(frame.Engine.Platform.Events, frame.Timing.Delta, capture);
         if (frame.Phase == HostPhase.Running && _lastPhase != HostPhase.Running) input.Rebase();   // drop the splash's input
         _lastPhase = frame.Phase;
 
         IWindow? window = frame.Engine.Window;
-        if (window is not null && input.WantsTextInput != window.IsTextInputActive)
+        if (window is not null && !capture.TextInput && input.WantsTextInput != window.IsTextInputActive)
         {
             Result changed = input.WantsTextInput ? window.StartTextInput() : window.StopTextInput();
             if (changed.IsFailure) { /* the game logs changed.Error and carries on */ }
@@ -669,8 +703,6 @@ sealed class InputFixedStepSystem(InputService input) : ISystem
 ```
 
 `EngineModule`, `ModuleInfo` and `FrameContext` are Runtime's (`docs/design/runtime.md:240-242`, `:222`, `:344-350`); `ISystem`, `SystemBuilder` and `SystemContext` are World's (`docs/design/world.md:314-318`). Input references neither: the game does. The game adds `InputFixedStepSystem` to `FixedUpdate` (`new SystemOptions { Name = "input.fixed-step" }`) **before any other system** with no ordering of its own; schedules break ties by insertion order (`docs/design/world.md:382`), so it runs first, and systems that read `input.Fixed` add `After = ["input.fixed-step"]` where it matters. The game registers the module in `IGame.ConfigureModules` with a map built in code or read from `res://` there; the service exists from the module's `Start`, before `IGame.Initialize`, where the game reads `context.Modules.Get<GameInputModule>().Input` and constructs its systems with the views.
-
-**After Runtime gains built-in modules** (after the 0.2.0 release), Runtime owns an `InputService`, makes the same calls (step 4 from its own loop, so no system is needed), exposes it on `EngineContext`, and applies `Rebase` when the splash ends. The calls and their order are this section's; that Runtime change is its own issue.
 
 ### The debug overlay's capture
 
@@ -740,12 +772,12 @@ Input's earlier issues don't reference Assets, so they don't wait for it.
 | `InputBinding`, the three definition records, `InputOptions`, `RebindRequest`, `InputRecorderOptions`, `UserBindingsReport` | any (immutable; read once by the call that takes them) | the caller's | at creation |
 | `InputMap`, `UserBindings`, `InputRecording` | any (immutable) | shared; no disposal | at creation, `ToJson`, `ToBytes` |
 | `InputMapLoader` | any (stateless) | the asset database holds it once registered | as `FromJson` |
-| `InputService`, `InputView`, `InputPlayer` | main thread | the game owns the service; views and players are the service's | the list below |
+| `InputService`, `InputView`, `InputPlayer` | main thread | the service's owner (Runtime's module or the game); views and players are the service's | the list below |
 | `RebindOperation`, `InputRecorder`, `InputReplayer`, `ReplayFrame` | main thread | the service's; `ReplayFrame` is valid until the next `NextFrame` | at their creation |
 | `UserBindingsFile` | main thread (it reads and writes the service) | stateless | always (I/O) |
 | Platform additions (section 6) | as the platform note's equivalents: payload types any thread, `IPlatform` members main thread | `GamepadInfo` snapshot owned by the platform | `Gamepads` rebuilds allocate |
 
-**Ownership.** The game owns the service and the map it passes; `InputMap` is shared and immutable, so one map can serve several services. Input never owns the `IPlatform`, the `VirtualFileSystem` or the batch it is given. A recorder and a replayer belong to their service and stop being usable when another starts.
+**Ownership.** Runtime's default module, or the game that replaces it, owns the service; the game owns the map it passes; `InputMap` is shared and immutable, so one map can serve several services. Input never owns the `IPlatform`, the `VirtualFileSystem` or the batch it is given. A recorder and a replayer belong to their service and stop being usable when another starts.
 
 **Allocation.** Steady-state frames allocate **nothing**: `BeginFrame` over every event kind, `BeginFixedStep`, `Rebase`, `MarkBatchesSkipped`, every view read, `PushContext`/`PopContext` (visibility arrays are sized at `SetMap`), `Text`, `Mouse`, `IsKeyDown`, `GamepadChanges`, `Rumble` on success, recording within capacity, and `NextFrame`. These allocate, and never belong in a measured frame (Runtime's `MarkFrameNonSteady`): constructing the service; `SetMap`; name lookups that fail (the exception); building, parsing and writing maps; `StartRebind` and its completion (the conflict list) and `Apply`; `SetBinding`, `ResetBinding(s)`; user-bindings load, save, `GetUserBindings` and `ApplyUserBindings`; `StartRecording`, `ToRecording`, `ToBytes`, `Read` and `InputReplayer.Create`; and failures (their messages). Device state for the 16 trackable gamepads is allocated with the service, so hot-plug allocates nothing in Input (the platform's `Gamepads` snapshot does).
 
