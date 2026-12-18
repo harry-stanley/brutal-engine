@@ -486,16 +486,18 @@ The asset pipeline note leaves four questions here ([section 7](asset-pipeline.m
 
 ## Follow-ups
 
-Edits to other documents this note needs, each for its owner (this PR changes no other file):
+Edits to other documents this note needs, each for its owner (this note's PR changed no other file). Each is marked done where #704 applied it:
 
-- docs/06, Game publishing pipeline: `licenses/` becomes `LICENSES/`; the Linux row's AppImage is "deferred" and `$ORIGIN` is the natives'; the macOS row is marked deferred, as decided for M2. docs/06, `release.yml`: Linux sample assets are `.tar.gz` from the publish targets, with SHA-256 files.
-- docs/04: the MoltenVK line is marked deferred; `THIRD-PARTY-NOTICES.md` is described as the repository's list, with each package's `LICENSES/` as what ships; `templates/` gains `BrutalEngine.Templates/`.
-- The project note: `IConfigureEngine` and its explicit identity implementation on `Game`; `GameProject.Run<TGame>`'s constraint gains `IConfigureEngine` and its step 3 calls `TGame.Configure` before the `configure` argument; the precedence list gains that step; P4's scope and size gain the hook and its tests, including the NativeAOT scenario `generic-static-configure` (section 9). Also: its layout gains the template's `README.md`; `Tests/` is created from M3.
-- The runtime revision (#689, merged after this note was drafted; its text has no options hook, so this is a follow-up for the runtime note): `Game` implements `IConfigureEngine` as the identity, and the runtime note's entry points name the hook beside `configure` when it describes `GameProject`'s order.
-- The asset pipeline note: its packaging section points at this note's answers; the expected local tool manifest is replaced by `dotnet tool exec`.
+- docs/06, Game publishing pipeline: `licenses/` becomes `LICENSES/`; the Linux row's AppImage is "deferred" and `$ORIGIN` is the natives'; the macOS row is marked deferred, as decided for M2. docs/06, `release.yml`: Linux sample assets are `.tar.gz` from the publish targets, with SHA-256 files. Owner: the publishing CI issues of M2, which own docs/06's edits.
+- **Done** (#704): docs/04: the MoltenVK line is marked deferred; `THIRD-PARTY-NOTICES.md` is described as the repository's list, with each package's `LICENSES/` as what ships; `templates/` gains `BrutalEngine.Templates/`.
+- **Done** (#704): the project note: `IConfigureEngine` and its explicit identity implementation on `Game`; `GameProject.Run<TGame>`'s constraint gains `IConfigureEngine` and its step 3 calls `TGame.Configure` before the `configure` argument; the precedence list gains that step; P4's scope and size gain the hook and its tests, including the NativeAOT scenario `generic-static-configure` (section 9). The hook is the project note's own row, P6, because P4 with it would pass both PR gates. Also: its layout gains the template's `README.md`; `Tests/` is created from M3.
+- **Done** (#704): the runtime revision (#689, merged after this note was drafted; its text has no options hook, so this is a follow-up for the runtime note): `Game` implements `IConfigureEngine` as the identity, and the runtime note's entry points name the hook beside `configure` when it describes `GameProject`'s order.
+- **Done** (#704): the asset pipeline note: its packaging section points at this note's answers; the expected local tool manifest is replaced by `dotnet tool exec`.
 - The text note: the Unicode notice's wording and place, once the maintainer decides; its "engine's `NOTICE.txt`" proposal against section 3's reason.
 - Several packs per game (a partial cook that keeps root-relative paths, and the host mounting more than one pack): an issue in the milestone that first needs them.
 - AppImage for Linux: an issue once the maintainer accepts the `appimagetool` dependency.
+
+The last two items are deferred, not applied: several packs wait for the milestone that first needs them, and AppImage for the `appimagetool` decision.
 
 ## Not verified
 
