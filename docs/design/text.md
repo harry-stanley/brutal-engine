@@ -507,3 +507,240 @@ Icon ids are opaque to Text: Rendering2D's implementation of `IInlineIconSource`
 - **What other input does.** Right-to-left text (Hebrew, Arabic) is laid out **in logical order, left to right**, unjoined: Arabic shows isolated forms in reversed visual order. Indic, Southeast Asian and other complex scripts render their code points in sequence without reordering or conjuncts. Nothing fails or is replaced; the result is wrong for those languages, and the Text package's README says so.
 - **Grapheme handling (M2 rule).** Layout, carets and selections never split an extended grapheme cluster (section 6). Combining marks are drawn at their base's pen position with their own advance (usually 0 in fonts) and no GPOS mark positioning, so precomposed (NFC) text renders best; Text doesn't normalise (normalisation allocates), and the localisation pipeline is where NFC belongs. Surrogate pairs decode to one code point; unpaired surrogates become U+FFFD.
 - **Unicode versions.** Line breaking uses Unicode 18.0.0 data (section 6); grapheme clusters use the .NET runtime's own data. A version gap only affects characters newer than the runtime's data, which then form single-code-point clusters.
+
+## 9. The font asset
+
+**Model.** The loaded object is `Font` itself: `AssetRef<Font>` in components and scripts, `AssetHandle<Font>` from the database ([assets note](assets.md#1-identity)), the kind `FONT`. A cooked font carries its face bytes, so it can rasterise any glyph at run time, plus pre-baked pages for its declared sizes, so common text never rasterises. Its fallback chain is not part of the asset: a UI style or the game lists fonts in `TextLayoutOptions.Fonts`.
+
+**Cooked payload (kind `FONT`, payload version 1)**, little-endian, every offset aligned as stated:
+
+| Offset | Size | Field | Rule |
+|-------:|-----:|-------|------|
+| 0 | 2 | Version | `u16`, 1 (above: `Unsupported`; 0: `InvalidData`) |
+| 2 | 1 | Mode | 0 bitmap, 1 SDF; other values `InvalidData` |
+| 3 | 1 | Hinting | a `FontHinting` value (0-3); `InvalidData` otherwise |
+| 4 | 1 | SdfSpread | 0 in bitmap mode, 2-32 in SDF mode |
+| 5 | 1 | SizeCount | 1-16 |
+| 6 | 2 | PageCount | 0-16 |
+| 8 | 2 | PageSize | a power of two, 256-4,096 (0 when PageCount is 0) |
+| 10 | 2 | Reserved | 0 |
+| 12 | 4 | FaceLength | `u32`, 1 to 67,108,864 (64 MiB) |
+| 16 | 4 | GlyphCount | `u32`, the total over all sizes, at most 65,536 per size |
+| 20 | 4 | Reserved | 0 |
+| 24 | FaceLength | Face | the font file, a single face (index 0) |
+| then, padded with zeros to a multiple of 4 | 24 × SizeCount | Sizes | per size: `u16` PixelSize (4-512, ascending, unique), `u16` reserved 0, `i32` Ascender, `i32` Descender, `i32` LineHeight (26.6, from `FT_Size_Metrics`), `u32` FirstGlyph, `u32` GlyphCount (FirstGlyph values contiguous in size order) |
+| then | 24 × GlyphCount | Glyphs | per glyph: `u32` CodePoint (ascending within its size, unique, at most 0x10FFFF, no surrogates), `u32` GlyphIndex (below the face's glyph count), `i32` Advance (26.6), `i16` BearingX, `i16` BearingY (texels), `u16` Page (below PageCount), `u16` X, `u16` Y (the region's top-left), `u16` Width, `u16` Height, `u16` reserved 0 |
+| then | PageSize² × PageCount | Pages | `R8Unorm` texels, rows top to bottom; the payload ends exactly here |
+
+A region lies inside its page with 1 texel of padding to the page edges; a glyph with no pixels (a space) has Width, Height, X, Y and Page 0. Kerning isn't stored: the face is in the payload, and `FT_Get_Kerning` reads it at run time.
+
+**The reader** checks, in order: the length is at least 24; Version; Mode, Hinting, SdfSpread for the mode, SizeCount, PageCount and PageSize ranges; both reserved fields; FaceLength against the remaining length; the size table (ranges, order, contiguous glyph ranges summing to GlyphCount); every glyph record; the exact total length. The first failure is `InvalidData` naming the field ("FONT payload: Sizes[2].PixelSize 3 is below 4"). Then the face goes through section 3's checks with face index 0 and the payload's hinting and spread as `FontOptions`.
+
+```csharp
+namespace BrutalEngine.Text;                                       // uses BrutalEngine.Assets through Text -> Assets
+
+public sealed class FontLoader : IAssetLoader<Font>                // owner thread of its TextSystem
+{
+    public FontLoader(TextSystem system);                          // the system the fonts load into; doesn't own it
+    public AssetKind Kind { get; }                                 // FONT, computed on each read
+    public AssetLoaderTraits Traits { get; }                       // OwnerThread, Bytes; no device-loss recreation
+    public Result<Font> Load(in AssetLoadContext context);
+    public void Release(Font asset, AssetReleaseReason reason);    // Dispose; DeviceLost never arrives (no GPU objects)
+}
+```
+
+- **Loading** ([loader contract](assets.md#4-the-loader-contract-and-the-import-seam)): `OwnerThread`, because FreeType faces are created by the system's thread (section 2); the database reads and checks the bytes on a worker and calls `Load` in `ProcessCompletions` or `LoadNow`. `Load` reads the payload, loads the face (a copy into the system's allocator), and adds the pinned pages and their glyphs to the mode's atlas. A font has no dependencies. The host or game registers the loader: `assets.RegisterLoader(new FontLoader(text))`.
+- **Hot reload.** A reimported font is a new `Font` (new `FontId`) swapped in by the database, and the old one is released with `Replaced` and disposed: its cache entries go, its pinned pages free. Code that reads the font through its handle each frame (the assets note's rule) lays out with the new one at its next layout; a layout made with the old one draws nothing for its glyphs (they are no longer resolvable) until laid out again.
+- **The baking entry point** (#283's font importer calls it):
+
+```csharp
+public static class FontBaker
+{
+    public static Result<FontBakeOutput> Bake(ReadOnlySpan<byte> font, FontBakeOptions options);   // any thread, concurrently
+}
+
+public sealed record FontBakeOptions
+{
+    public required INativeAllocator Allocator { get; init; }
+    public required IReadOnlyList<int> Sizes { get; init; }        // pixel sizes, 1-16 of 4-512
+    public required IReadOnlyList<CodePointRange> Characters { get; init; }
+    public FontRenderMode Mode { get; init; }
+    public FontHinting Hinting { get; init; }
+    public int SdfSpread { get; init; } = 8;
+    public int PageSize { get; init; } = 1024;
+    public int MaxPages { get; init; } = 16;
+}
+
+public readonly record struct CodePointRange(int First, int Last); // inclusive
+
+public sealed record FontBakeOutput
+{
+    public required byte[] Payload { get; init; }                  // the FONT payload above
+    public required IReadOnlyList<int> MissingCodePoints { get; init; }   // ascending; for #283's warning
+}
+```
+
+`Bake` creates its own FreeType library through an internal `TextSystem` on the calling thread and disposes it before returning, so the cooker calls it from any number of workers at once with no shared state; it needs no GPU. It is **deterministic**: sizes ascending, code points ascending within each size, the skyline packer of section 5 fed in that order (glyph order, not area order), so equal inputs and the same FreeType binary give equal bytes. Characters the font lacks are skipped and listed. Glyphs that don't fit `MaxPages` fail the bake with `Unsupported` ("16 pages of 1024 texels hold 3,210 of 4,000 glyphs"). This note defines the payload and its writer; the asset pipeline note's draft (#283, in review) has the importer pack with the sprite-atlas packer and write the pages as separate `atlas-<n>` `TXTR` sub-assets. This note keeps the pages inside the `FONT` payload and the packing in Text instead: pages are CPU data that join Text's atlas (section 5), and a `TXTR` loads straight into a GPU texture, which would put a Graphics object behind a Text type. The importer's `hinting` setting also needs `mono` for pixel fonts, and its `sdfSpread` range starts at 2 (section 4). #283 adopts these or reports back.
+
+## 10. Host integration, threading, ownership and allocation
+
+**The per-frame call.** `TextSystem.BeginFrame()` advances the atlases' frame stamp, which makes pages untouched in the previous frame evictable (section 5). Call it once per frame before any `Resolve`: in a host, from a module's `BeginFrame` ([runtime note, the frame loop](runtime.md#4-the-frame-loop)), which the Runtime also calls on minimised frames. A host that never calls it is safe: no page ever becomes evictable, the atlas fills, and further new glyphs stay non-resident with the overflow logged once. Rendering2D's resolve and upload run in its own frame phases (#293). Nothing else runs per frame; until the Runtime installs Text by default, the game's own `EngineModule` creates the system in `Start`, calls `BeginFrame`, and disposes it in `Stop`, after Rendering2D's mirror.
+
+**The cooker on worker threads.** Decision: **one system per thread** (section 2), never a thread-safe system. `FontBaker` makes that automatic; tools that lay out on workers create a system per worker.
+
+| Type or member | Threads | Ownership | Managed allocation |
+|------|---------|-----------|------------|
+| `TextSystem` | owner thread, checked on every member | the creator; `Dispose` disposes every font, frees the pages and the line-break table, calls `FT_Done_Library`, then frees the memory record and the `GCHandle` | `Create`, `LoadFont` (the `Font`, its names) |
+| `Font` | its system's owner thread | the caller of `LoadFont`, or the database through `FontLoader`; must be disposed before its system (its system disposes leftovers and logs a `Warning` per font in debug builds) | none after load |
+| `GlyphAtlas`, `AtlasPage` | owner thread | the system's | none: the glyph table is sized at `Create`, pages are native |
+| `TextLayout`, `RichTextBuffer` | one thread at a time; no affinity | the caller's | growth past their capacity only |
+| `RichText.Parse` | any thread (pure) | none | none beyond the buffer's growth |
+| `FontBaker.Bake` | any thread, concurrently | its own library per call | the payload and its lists |
+| `FontLoader` | `Load` and `Release` on the system's owner thread | the caller's; the database holds it | at load |
+| Option records, value types, `IInlineIconSource` | any (immutable) / the layout's thread | the caller's; Text keeps no reference to an icon source after the call | none |
+
+**Allocation per member.** **Zero managed bytes:** `Layout` and `Measure` of text whose code points and glyph metrics are cached, into a `TextLayout` with enough capacity; every `TextLayout` query; `Resolve` of resident glyphs, and of new glyphs too (rasterising uses FreeType's memory and the pages, both native, and a cache table sized at `Create`); `TryGet`; `TryTakeDirtyRegion`; `BeginFrame`; `Statistics`; `RichText.Parse` into a buffer with capacity; `HasGlyph`. **Native only:** rasterising (FreeType through the allocator), a page's first use. **Managed allocation (load-time work; Runtime's `MarkFrameNonSteady`):** `Create`, `LoadFont` and `FontLoader.Load`, a `TextLayout` or `RichTextBuffer` growing, `FontBaker.Bake`, failures (their messages) and the first-time log lines. JIT import binding happens in `Create` (section 2).
+
+## 11. Licence duties
+
+- **FreeType, under the FreeType License (FTL).** The package distributes FreeType under the FTL, not the GPL (`LICENSES/BRUTAL-FREETYPE-THIRD-PARTY-NOTICES.txt:23-27`). The FTL requires binary distributions to state "that the software is based in part of the work of the FreeType Team, in the distribution documentation" (`LICENSES/FTL.txt:116-118`), and any use to acknowledge it "somewhere in your documentation" (`LICENSES/FTL.txt:35-38`). The package's notices give the credit text (`LICENSES/BRUTAL-FREETYPE-THIRD-PARTY-NOTICES.txt:35-38`): "Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved." and "This software is based in part of the work of the FreeType Team."
+- **The same package's other components:** libpng (libpng License 2.0) and FreeType's BDF and PCF drivers (MIT), each with its licence in `LICENSES/BRUTAL-FREETYPE-THIRD-PARTY-NOTICES.txt`; zlib (Zlib licence) in `Ahwoo.BRUTAL.ZLib`'s `LICENSES/BRUTAL-ZLIB-THIRD-PARTY-NOTICES.txt`. Both packages also carry BRUTAL's `LICENSE.txt` and `NOTICE.txt`.
+- **What the publish step must do** (the publishing note, #292, per [Architecture 3.23](../03-architecture.md#323-brutal-licence-compliance-features)): for a game that ships `BrutalEngine.Text`, copy both packages' `LICENSES/` folders and `NOTICE.txt` into the build output, and print the FreeType credit lines above into the generated `CREDITS.txt`; the Credits API lists FreeType, libpng, zlib and the Unicode data (section 6) with those texts. A test in #292's issues checks the output for a game that uses Text.
+- **Test fonts** committed for Text's tests (section 13) are test data, never shipped; each file's licence is recorded beside it.
+
+## 12. Failure modes
+
+| Failure | Result |
+|---------|--------|
+| FreeType library or an export missing | `Create` fails `Unavailable`, naming the library or export |
+| `FT_New_Library` fails, or the line-break table's CRC is wrong | `Create` fails (`OutOfMemory` or `Native`; `InvalidData`); nothing left allocated |
+| Font bytes empty or over `MaxFontBytes` | `LoadFont` fails `InvalidData` |
+| Unknown or unaccepted format; no Unicode character map; colour-only font | `Unsupported`, with FreeType's error name or the format |
+| Corrupt font, face index out of range, no glyphs | `InvalidData` (FreeType's error name) |
+| A glyph fails to load or render; a code point no font has; a colour bitmap | Data: the glyph is `Missing` (`.notdef` or nothing), `MissingGlyphCount` counts it, a `Warning` once per font |
+| Atlas full in the current frame; glyph larger than a page | Data: not resident this frame, `AtlasOverflows`, a `Warning` once per system |
+| Malformed rich text | Data: the tag is literal text, `ErrorCount` counts it |
+| Unknown icon name, or no icon source | Data: a zero-width `MissingIcon` glyph |
+| Corrupt `FONT` payload; newer payload version | `FontLoader.Load` fails `InvalidData` naming the field; `Unsupported` with the versions |
+| A bake that doesn't fit `MaxPages`; invalid bake settings | `Unsupported`; `ArgumentException` |
+| Allocator out of memory inside FreeType | The FreeType call fails `Out_Of_Memory`: `OutOfMemory` from `LoadFont`, or the glyph `Missing` |
+| Wrong thread; a disposed system or font; invalid options or indices; a short destination span | `WrongThreadException`; `ObjectDisposedException`; `ArgumentException` or `ArgumentOutOfRangeException`; `ArgumentException` |
+
+## 13. Testing
+
+All in `tests/BrutalEngine.Text.Tests`, on Windows and Linux CI, with no GPU, every system over a `TrackingAllocator` that must report no leak after `Dispose` (`ThrowIfLeaks`).
+
+- **Native boundary:** `Create` and `Dispose` on both runners; the bound imports; the struct layout table of section 2, field by field, with `Marshal.OffsetOf` and `sizeof` per OS; the memory callbacks under a failing allocator (FreeType sees null; `LoadFont` returns `OutOfMemory`); `FREETYPE_PROPERTIES` set in the test process's environment changes nothing (bitmaps identical with and without it); `FtCheck`'s table against a committed copy of `fterrdef.h`'s lines.
+- **Faces:** every rejection of section 3 (empty, over the limit, a Type 1 or BDF file, a font without a Unicode map, a truncated TrueType file, a face index past the end) and the cleanup after each (the tracking allocator holds nothing); a collection's second face; a variable font at its default instance.
+- **Rasterisation:** each hinting row of section 4 and SDF, with fixed expected dimensions and bearings for chosen glyphs; mono output only 0 and 255; the spread range 2-32 and its edges; spread switching between two fonts; embedded strikes; **cross-OS checksums**: CRC-32s of a fixed glyph set per font, mode and size compared with one committed file on both OSes (section 4).
+- **Atlas:** the skyline packer against a model (no overlaps, padding kept, inside the page, CsCheck sequences); eviction order by frame stamp, pages used this frame never evicted, overflow when all are, a full cache table; dirty-region unions and `Version`; pinned pages added and removed with their font; a growth row that fills `MaxDynamicPages` pages and resolves every glyph again afterwards.
+- **Line breaking:** the rows of Unicode's `LineBreakTest.txt` 18.0.0 that involve none of AK, AP, AS, VF and VI (16,680 of 19,346 rows, counted by a scratch script), committed gzip-compressed with the Unicode licence notice; every row must match.
+- **Layout:** wrapping, emergency breaks, hanging spaces, newlines of every kind, tabs, alignment, line heights with mixed sizes and fallback fonts, bitmap-mode pixel snapping, kerning with a `kern` font and none with a GPOS-only font, fallback order and `Missing`. **Property tests:** no line is wider than `MaxWidth` unless it is one unbreakable cluster run (`Words`) or one cluster (`WordsAndGraphemes`); layout is deterministic (same input, same output); `Measure` equals `Layout`'s size.
+- **Queries:** carets at every cluster boundary of strings with surrogates, combining marks and emoji sequences; both affinities at soft breaks; hit-tests above, below, left and right of the text; selection rectangles across lines, reversed ranges and newlines; word stops.
+- **Rich text:** every tag and value edge, nesting to 16 and past it, each malformed form kept literal with its error index, `<<`, unclosed tags; the parsed spans laid out with colours, sizes, underlines and icons (a test icon source, and none).
+- **Allocation** (`GC.GetAllocatedBytesForCurrentThread`, background GC off in the project): 1,000 frames of `BeginFrame`, laying out cached text into a reused layout, the four queries, `Resolve` and `TryTakeDirtyRegion` allocate 0 bytes; so does a frame that rasterises new glyphs.
+- **The font payload:** every reader check of section 9, one row per field and per side of each limit; round trips of `FontBaker.Bake` output through the reader; bake determinism (twice, byte-equal) and its missing-character list. **Fuzz targets** (SharpFuzz, nightly, docs/05's fuzz tier, when SharpFuzz is approved as a dependency by the assets work): the payload reader and `RichText.Parse`.
+- **NativeAOT smoke:** a `text` path in `tests/BrutalEngine.Aot.Smoke` that creates a system over a tracking allocator, loads a committed font, lays out and resolves text in both modes, checks a glyph checksum and leaks nothing; run in the JIT and NativeAOT steps of the smoke jobs on both OSes. The harness is shared with M1 work, so the issue that adds the path edits it after any open harness change has merged.
+- **Test fonts**, committed under `tests/BrutalEngine.Text.Tests/Fonts/` with a README recording each file's licence: a TrueType font with a `kern` table (Bitstream Vera Sans, Bitstream Vera licence), a GPOS-only font (Noto Sans Regular, SIL OFL 1.1), a CFF font and a pixel font under the OFL, and a variable font; the issue that commits them names the files and versions.
+- **Architecture:** Text joins `tests/BrutalEngine.Architecture.Tests` (layering with the `Text -> Assets` edge, binding surface, static state, the ship gate).
+
+Mutation self-checks, for example: read `FT_Long` fields as `int` (the Linux layout row fails); evict a page used this frame; drop the hanging-space rule; let a caret stop inside a cluster.
+
+## Levels of control
+
+Every design note names what each level of control offers ([ADR-0019](../adr/0019-levels-of-control.md); [docs/08](../08-workflow.md), rule 2). For text:
+
+- **Use.** Fonts as assets (`AssetRef<Font>`, picked in the editor), text drawn by Rendering2D's text API (#293) and the UI's labels and fields (M3); rich-text markup in strings. Defaults throughout.
+- **Configure.** `TextSystemOptions` (atlas page size and count, cache size, font size limit); the font importer's settings (sizes, mode, spread, hinting, characters; #283) and `FontOptions` for code-loaded fonts; `TextLayoutOptions` per text (fallback chain, size, mode, wrapping, alignment, line spacing, tab size, colour).
+- **Extend.** These are the level-3 extension points: public API under semver, documented with their contracts, covered by section 13's tests.
+  - **Inline icons:** `IInlineIconSource` (section 7). Called during layout, possibly every frame, on the layout's thread; it must not allocate (ADR-0019 decision 6) and must return the same answer for the same name within a frame.
+  - **Font sources:** `LoadFont` takes bytes from anywhere (the VFS, generated data, the network), so custom font sources need no interface.
+  - **Shapers: none in M2, deliberately.** A shaping seam would be shaped by HarfBuzz's needs (clusters, GPOS positions, bidi runs), which S8's ADR (M5) settles; making one public now would freeze an API before its only real implementation exists.
+- **Replace.** Use Text without Rendering2D: lay out, `Resolve`, and draw the pages with your own renderer (the pages are plain `R8Unorm` texels). Use `FontBaker` and the payload in your own tools. Or skip Text and draw your own glyph quads with Rendering2D's sprite API. Every test in section 13 drives a system without a host, so this level is tested by construction.
+
+## Editor needs
+
+What the editor needs from Text ([ADR-0020](../adr/0020-editor-before-1-0.md); [docs/08](../08-workflow.md), rule 2):
+
+- **Crisp text at every scale.** Editor UI uses bitmap mode with `RasterScale` set to each window's `DisplayScale`, so glyphs are rasterised for that window's pixels and again when it moves to a monitor with another scale (section 4); SDF stays for scalable game text. On mixed-DPI monitors both scales' glyphs coexist in the atlas.
+- **Font assets by GUID.** Font fields are `AssetRef<Font>` (section 9), saved as the GUID; the inspector shows the font's family, style, format and baked sizes, and the importer settings (#283). An edited font file is reimported and swapped while the game plays (hot reload, section 9).
+- **Text in several worlds.** The editor creates one `TextSystem` for its lifetime on its main thread and shares it, its fonts and its atlases with every world, play session and window it hosts; one Rendering2D mirror per device serves them all. Atlas eviction is by frame, so a world that stops drawing lets its glyphs age out.
+- **Text editing in the editor's own UI** (the UI core, M3): the queries of section 6 and the IME display rules, with no Text change.
+- **Game-code reload** ([ADR-0021](../adr/0021-reload-game-code.md)): Text holds no game type across calls (an icon source is used during one layout and not kept), so it has nothing to clear before a reload.
+
+## 14. Issue split
+
+Every row is counted the same way: source with every XML doc section, in units measured on `main`; one `PublicAPI.Unshipped.txt` line per public type and member, the compiler-generated members of records included; tests at the measured ratio of the row's closest analogue on `main`, plus any fixed part the row names. Project scaffolding has no tests of its own. The interop rows count each import or mirrored struct as one documented data member or record, since each is a short declaration with its doc comment.
+
+| Unit | Lines | Measured on `main` |
+|------|------:|--------------------|
+| `D`: a data member (property, factory, small method, import) | 13 | `src/BrutalEngine.Platform/Vfs/VfsPath.cs`: 188 for 14 members |
+| `L`: a member with an algorithm or I/O behind it | 24 | `src/BrutalEngine.Platform/Vfs/VirtualFileSystem.cs`: 291 for 12 members |
+| `R`: one behaviour or format rule | 24 | `src/BrutalEngine.Platform/Vfs/VfsPathParser.cs`: 307 for its 13 failure kinds |
+| `C`: one checked field or limit, with its message | 20 | `src/BrutalEngine.Graphics/Validation/CopyValidator.cs`: 565 for 29 checks |
+| `V`: a record struct of up to 4 fields, or a mirrored struct | 35 | `src/BrutalEngine.Platform/MouseWheelData.cs`: 35 |
+| `E`*n*: an enum of *n* members | 11 + 4*n* | `src/BrutalEngine.Platform/MouseButton.cs`: 35 for 6 members |
+| `ID`: a value struct with equality, hash, `ToString` and operators | 105 | `src/BrutalEngine.World/Entity.cs`: 105 |
+| `S`: project scaffolding | 35 | `src/BrutalEngine.Platform/BrutalEngine.Platform.csproj`: 11 and `tests/BrutalEngine.Platform.Tests/BrutalEngine.Platform.Tests.csproj`: 17, plus `PublicAPI.Shipped.txt`, the solution line, the Architecture.Tests reference and CHANGELOG, about 7 |
+
+| Tests | Ratio or lines | Measured on `main` |
+|-------|---------------:|--------------------|
+| Values and parsing | 1.6 × src | `tests/BrutalEngine.Platform.Tests/Vfs/VfsPathTests.cs` 597 and `tests/BrutalEngine.Platform.Tests/Vfs/VfsPathPropertyTests.cs` 204, for the 495 of `src/BrutalEngine.Platform/Vfs/VfsPath.cs` and `src/BrutalEngine.Platform/Vfs/VfsPathParser.cs` |
+| Checks | 1.6 × src | `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.cs` 390, `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.Textures.cs` 273 and `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.Writes.cs` 258, for `src/BrutalEngine.Graphics/Validation/CopyValidator.cs`'s 565 |
+| Stateful services | 1.5 × src | `tests/BrutalEngine.Platform.Tests/Vfs/VirtualFileSystemTests.cs` 438, for `src/BrutalEngine.Platform/Vfs/VirtualFileSystem.cs`'s 291 |
+| `P`: a property test class | 204 | `tests/BrutalEngine.Platform.Tests/Vfs/VfsPathPropertyTests.cs` |
+
+In the Scope column each term is its lines, then its unit in parentheses; Src is their sum; "Tests from" is the row's ratio times its source without scaffolding, plus any fixed part; Counted is Src + API + Tests. The issues share one project and one `PublicAPI.Unshipped.txt`, so they run one at a time in this order unless their blockers allow otherwise. Every row is under the ~800-line PR cap.
+
+| Issue | Blocked by | Scope: lines (unit) | Src | API | Tests from | Tests | Counted |
+|-------|------------|---------------------|----:|----:|------------|------:|--------:|
+| T1 feat(text): add the Text project with the FreeType imports | this note | project scaffolding with the FreeType central version 35 (S); the 18 imports 234 (18 D); the full-tier path and its self-test case 24 (R) | 293 | 0 | 1.6 × 258 | 413 | 706 |
+| T2 feat(text): mirror the FreeType structs read through pointers | T1 | `FtFaceRec`, `FtGlyphSlotRec`, `FtGlyphMetrics`, `FtSizeRec`, `FtSizeMetrics` 175 (5 V) | 175 | 0 | 1.6 × 175 | 280 | 455 |
+| T3 feat(text): mirror the FreeType structs the engine allocates | T1 | `FtBitmap`, `FtBitmapSize`, `FtVector`, `FtBBox`, `FtGeneric`, `FtMemoryRec` 210 (6 V) | 210 | 0 | 1.6 × 210 | 336 | 546 |
+| T4 feat(text): check FreeType statuses | T1 | `Check`, `Error`, `Name` 72 (3 L); the error table 24 (R); the kind mapping 72 (3 R: unsupported formats, out of memory, data errors) | 168 | 0 | 1.6 × 168 | 269 | 437 |
+| T5 feat(text): create and dispose the text system | T2, T3, T4 | `TextSystemOptions` 78 (6 D); their validation 24 (R); `Create`, `Dispose` 48 (2 L); `Options`, `FreeTypeVersion` 26 (2 D); the memory callbacks 48 (2 L); rules 72 (3 R: no environment properties, imports bound at creation, the owner-thread check) | 296 | 27 | 1.5 × 296 | 444 | 767 |
+| T6 feat(text): load fonts from memory | T5 | `Font`'s `Id`, `FamilyName`, `StyleName`, `Name`, `IsScalable`, `HasKerning`, `UnitsPerEm`, `GlyphCount`, `IsDisposed` 117 (9 D); `FontId` 35 (V); `LoadFont`, `Dispose` 48 (2 L); checks 80 (4 C: the size limit, the format, the Unicode map, the glyph count) | 280 | 22 | 1.5 × 280 | 420 | 722 |
+| T7 feat(text): add font options and glyph keys | T6 | `FontOptions` 78 (6 D); their validation 24 (R); `FontRenderMode` 19 (E2); `FontHinting` 27 (E4); `GlyphKey` 105 (ID); `Options`, `HasGlyph` 26 (2 D) | 279 | 43 | 1.6 × 279 | 446 | 768 |
+| T8 feat(text): rasterise glyphs in bitmap and SDF modes | T7 | `FontFormat` 19 (E2); `Font.Format` 13 (D); size selection and strikes 24 (L); rendering and the mono conversion 48 (2 L); the spread property per font 24 (L); rules 120 (5 R: load flags per hinting, colour bitmaps refused, failed loads as missing glyphs, bitmap-only fonts in SDF mode, the SDF raster size) | 248 | 4 | 1.5 × 248 | 372 | 624 |
+| T9 feat(text): pack atlas pages | T7 | `GlyphAtlas`'s `Mode`, `PageSize`, `PageCount`, `Version`, `GetPage` 65 (5 D); `AtlasPage` 78 (6 D); `AtlasRegion` 35 (V); the skyline packer 48 (2 L); rules 48 (2 R: padding, dirty-region unions) | 274 | 32 | 1.6 × 274 | 438 | 744 |
+| T10 feat(text): cache and resolve glyphs | T8, T9 | `AtlasGlyph` 65 (5 D); `Resolve`, `TryGet` 48 (2 L); the glyph table 24 (L); `BeginFrame`, `BitmapAtlas`, `SdfAtlas` 39 (3 D); rules 96 (4 R: eviction by frame stamp, pages used this frame kept, overflow, a disposed font's glyphs) | 272 | 16 | 1.5 × 272 | 408 | 696 |
+| T11 feat(text): generate the line-break data | T1 | the generator 72 (3 L: reading the data files, LB1's resolution, the two-stage table); loading the table at `Create` 24 (L); rules 48 (2 R: the input checksums, the table's CRC) | 144 | 0 | 1.6 × 144 | 230 | 374 |
+| T12 feat(text): find line-break opportunities | T11 | the pair rules 144 (6 R: LB2-LB8a, LB9-LB11, LB12-LB17, LB18-LB22, LB23-LB27, LB28-LB31); the state machine 24 (L) | 168 | 0 | 1.6 × 168 | 269 | 437 |
+| T13 feat(text): add layout options | T7 | `TextLayoutOptions` 143 (11 D); their validation 24 (R); `TextWrap`, `TextAlignment` 46 (2 E3) | 213 | 38 | 1.6 × 213 | 341 | 592 |
+| T14 feat(text): add laid-out glyphs and lines | T13 | `PositionedGlyph` 117 (9 D); `TextLine` 117 (9 D); `GlyphFlags` 31 (E5) | 265 | 44 | 1.6 × 265 | 424 | 733 |
+| T15 feat(text): lay out lines | T14, T12, T8 | `TextLayout`'s constructor, `Glyphs`, `Lines`, `Size`, `TextLength`, `MissingGlyphCount`, `Clear` 91 (7 D); `Layout` 24 (L); the metrics and character-map caches 24 (L); rules 120 (5 R: wrapping at opportunities, emergency breaks at clusters, newlines and tabs, hanging spaces, line heights) | 259 | 8 | 1.5 × 259 | 388 | 655 |
+| T16 feat(text): align, kern, fall back and measure | T15 | rules 96 (4 R: alignment, kerning, per-code-point fallback, missing glyphs); `Measure` 24 (L); `TextMeasurement` 35 (V) | 155 | 12 | 1.5 × 155 + P 204 | 436 | 603 |
+| T17 feat(text): add text colours and styles | T13 | `TextColor` 35 (V); `White` 13 (D); `TextStyle` 52 (4 D); `TextSpanFields` 31 (E5); `TextStyleSpan` 52 (4 D) | 183 | 45 | 1.6 × 183 | 293 | 521 |
+| T18 feat(text): add rich-text buffers | T17 | `RichTextBuffer` 104 (8 D); growth 24 (R) | 128 | 9 | 1.6 × 128 | 205 | 342 |
+| T19 feat(text): parse rich-text markup | T18 | `Parse` 24 (L); `RichTextResult` 35 (V); checks 160 (8 C: tag names, colours, sizes, icon names, nesting depth, unmatched closes, unclosed tags, escapes) | 219 | 13 | 1.6 × 219 | 350 | 582 |
+| T20 feat(text): lay out styled text and inline icons | T16, T19 | `Layout` of a buffer 24 (L); `IInlineIconSource` 13 (D); `InlineIcon` 35 (V); `Underlines` 13 (D); `TextUnderline` 35 (V); rules 96 (4 R: span sizes and line heights, colours, icon boxes, underline geometry) | 216 | 26 | 1.5 × 216 | 324 | 566 |
+| T21 feat(text): query carets and hit-tests | T15 | `GetCaret`, `HitTest` 48 (2 L); `CaretPosition`, `TextHit` 70 (2 V); `CaretAffinity` 19 (E2); rules 72 (3 R: affinity at soft breaks, clamping outside the text, whole clusters) | 209 | 29 | 1.6 × 209 | 334 | 572 |
+| T22 feat(text): query selections and caret stops | T21 | `GetSelectionRects` 24 (L); the four stops 52 (4 D); `TextRect` 35 (V); rules 48 (2 R: one rectangle per line, word stops at break opportunities) | 159 | 17 | 1.6 × 159 | 254 | 430 |
+| T23 feat(text): add text statistics | T10, T15 | `TextStatistics` 104 (8 D); `Statistics` 13 (D); the zero-allocation rule 24 (R) | 141 | 16 | 1.5 × 141 | 212 | 369 |
+| T24 feat(text): bake fonts | T10 | `Bake` 24 (L); `FontBakeOptions` 104 (8 D); `CodePointRange` 35 (V); `FontBakeOutput` 26 (2 D); the payload writer 48 (2 L); rules 48 (2 R: deterministic order, missing characters) | 285 | 45 | 1.6 × 285 | 456 | 786 |
+| T25 feat(text): read cooked font payloads | T24 | checks 220 (11 C: version, mode, hinting, spread, size count, page count, page size, reserved bytes, face length, the size table, glyph records); `BakedSizes` and pinned pages 24 (L) | 244 | 1 | 1.6 × 244 | 390 | 635 |
+| T26 feat(text): load font assets | T25; Assets' loader contract and database on `main` | `FontLoader` 65 (5 D); rules 48 (2 R: the `Text -> Assets` edge with its layer-map row, hot-reload replacement) | 113 | 6 | 1.5 × 113 | 170 | 289 |
+| T27 test(text): add the NativeAOT smoke path | T10, T16 | the `text` scenario 48 (2 L); its CI steps and the leak check 24 (R) | 72 | 0 | 1.5 × 72 | 108 | 180 |
+
+The rows come to about 15,100 counted lines. T11's committed binary table and T12's compressed test data add no counted lines. T26 adds the `Text -> Assets` edge to `EngineLayers` and to the [architecture tests' layer map](architecture-tests.md#the-layer-map), with this justification: Text provides the font loader (kind `FONT`) and the host or game registers it. T27 edits the shared smoke harness and the smoke jobs' steps, so it waits for open M1 harness work. Fuzz targets wait for the SharpFuzz dependency (the assets note's A34). Each issue's CHANGELOG entry goes under `## [Unreleased]`.
+
+## Consistency with Architecture 3.12, docs/07 and R7
+
+| They say | This note | Why |
+|----------|-----------|-----|
+| "The cooker pre-bakes glyph atlases for declared sizes" (3.12) | Baked pages travel inside the `FONT` payload, packed by Text | Pages are CPU data that join Text's atlas; see section 9 on #283's draft |
+| Bitmap "(pixel fonts, exact pixel output)" and SDF "with outlines and shadows" (3.12) | Both modes; outlines and shadows are drawn by #293 | Drawing is Rendering2D's (the contract above) |
+| Layout "kerning" (3.12) | `kern`-table kerning only in M2 | The pinned FreeType has GPOS kerning off (probe, section 6) |
+| Native calls only in backend projects, "`Text` internals" (docs/07) | All FreeType calls are in internal types of Text | As stated |
+| "Document LTR-only support" (R7) | Section 8 | As stated |
+
+Every ADR holds: ADR-0016 (section Purpose), ADR-0019 and ADR-0020 (Levels of control, Editor needs), ADR-0021 (nothing to clear), ADR-0024 (sections 4 and 6). Nothing here deviates from an ADR.
+
+## Not verified
+
+- The note is design only; nothing in it has run in the engine. The FreeType facts marked as probed come from a scratch C program, outside the repository, linked against the package's linux-x64 binaries on the Arch dev host: the library version, `FT_Error_String` returning null, the `kern`-only kerning, the SDF spread range and output, and the null-handle answers used for import binding. **None was probed on Windows.**
+- The per-OS struct offsets come from clang compiling the pinned headers for both targets, not from running on Windows; T2 and T3's layout rows prove them on each CI OS.
+- That `png18.dll` and `zlib.dll` load from the application directory on Windows without a resolver (section 2).
+- That FreeType renders byte-identical bitmaps on Windows and Linux (section 4).
+- `CLong`/`CULong` blittability under `DisableRuntimeMarshalling` and `StringInfo.GetNextTextElementLength` allocating nothing are taken from the .NET documentation; T1, T2 and T15's rows check them.
+- The Unicode License V3 reading of section 6 is the maintainer's to confirm.
