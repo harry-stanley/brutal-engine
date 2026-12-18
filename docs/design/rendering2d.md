@@ -161,3 +161,166 @@ public readonly record struct CameraFollowSettings(float HalfLife, Vector2 DeadZ
 - **Follow** is a helper, not renderer state: `CameraFollowSettings.Follow` moves `position` towards `target` once the target leaves the dead zone (a half-extent box around the position), by exponential smoothing that is frame-rate independent: `p' = t' + (p - t') * 2^(-dt / HalfLife)`, `t'` the nearest point to the target with it on the dead zone's edge. Invalid settings or a negative `deltaSeconds` throw `ArgumentOutOfRangeException`. Pure, any thread.
 - **Several cameras per frame** are several views (section 6), recorded in their `Order`. **On resize** (`Recreated`, a new window size) nothing is kept from the old size: every view is computed from the target's size at `Prepare` (section 6 covers a resize between `Prepare` and `Record`).
 
+## 3. Sprites and sort keys
+
+```csharp
+public struct Sprite2D                          // 88 bytes; one packet entry
+{
+    public Matrix3x2 Transform;                 // pivot space to world: the pivot is the origin
+    public TextureViewHandle Texture;           // Rgba8UnormSrgb, premultiplied alpha
+    public Rect2D Uv;                           // texture coordinates of the quad's top-left and size
+    public Rect2D Quad;                         // the quad in pivot space, world units, y-down
+    public uint Color;                          // 0xRRGGBBAA, sRGB, straight alpha; 0xFFFFFFFF draws the texture as is
+    public SpriteFlags Flags;
+    public RenderLayer Layer;
+    public short Order;
+    public MaterialHandle Material;             // default: the built-in sprite material
+    public uint MaterialData;                   // one word per instance for #293's materials; 0 for the built-in one
+    public ulong PickId;                        // returned by Pick; the extractor writes the entity's raw value
+}
+```
+
+- **Fields.** `Quad` and `Uv` come from an atlas region (`SpriteAtlas.CreateSprite`, section 5) or are set by hand. `FlipX` and `FlipY` mirror the quad about the pivot (a `-1` scale between `Quad` and `Transform`), so a flipped sprite turns about its pivot. Colour is multiplied with the texel after both are linear and premultiplied (section 6).
+- **The sort key** is a 64-bit value built in `Prepare`; packet order breaks ties, so equal keys keep their submission order and the order is deterministic:
+
+| Bits | Field | Value |
+|------|-------|-------|
+| 63-58 | layer | `Layer.Value` |
+| 57-42 | order | `Order + 32768` |
+| 41-10 | third | by the layer's `LayerSortMode`: `Batched`: `(materialSlot << 16) \| textureSlot`; `YSort`: the order-preserving bits of the pivot's world y (`Transform.M32`; `f >= 0 ? bits ^ 0x8000_0000 : ~bits`); `Submission`: 0 |
+| 9-0 | reserved | 0; the UI core's clip id (section "What the UI core needs") |
+
+- Texture and material slots are dense per-frame ids given in first-seen packet order (a per-frame table in the planner's scratch), so `Batched` groups equal textures within a layer and order without depending on handle values. `YSort` draws larger y (lower on screen) later, so it lands in front. `Submission` is the painter's order the UI core needs. Each layer's mode defaults to `Batched` and is set with `SetLayerSort` (owner thread, takes effect at the next `Prepare`).
+- **Sorting** is a stable LSD radix sort of (key, packet index) pairs, 16 bits per pass, skipping passes whose 16 bits are equal in every key, in the planner's scratch: no allocation, no comparison callbacks.
+- **Transparency without a depth buffer.** There is no depth buffer: every sprite is blended with `BlendState.PremultipliedAlpha` (`docs/design/graphics.md:549`) in key order, back to front (the painter's algorithm), so overlapping translucent sprites are always right and the order is the key's. An opaque front-to-back pass with depth is a later optimisation behind the same API; it would change no result.
+
+## 4. Batching and the instanced path
+
+**One instance per sprite, 48 bytes**, in the vertex buffer of an instance-rate binding (`VertexStepMode.Instance`, `docs/design/graphics.md:562`):
+
+| Offset | Format | Location | Content |
+|-------:|--------|---------:|---------|
+| 0 | `Float32x2` | 0 | row 0 of the quad matrix `Q * F * Transform` (`Q` maps the unit square onto `Quad`, `F` the flips) |
+| 8 | `Float32x2` | 1 | row 1 |
+| 16 | `Float32x2` | 2 | row 2: the translation, snapped in PixelPerfect (section 2) |
+| 24 | `Float32x4` | 3 | `Uv`: U0, V0, U1, V1 |
+| 40 | `Unorm8x4` | 4 | `Color`, read in memory order as (A, B, G, R), as SpriteStress does (`samples/SpriteStress/Shaders/sprite.slang:39-40`) |
+| 44 | `Uint32` | 5 | `MaterialData` |
+
+- The vertex shader makes the quad's six corners from the vertex index (no corner buffer), as SpriteStress's does (`samples/SpriteStress/Shaders/sprite.slang:62-66`): corner `c` in the unit square goes to `c.x * row0 + c.y * row1 + row2`, then through the push constants' model and view matrices; its texture coordinate is `(lerp(U0, U1, c.x), lerp(V0, V1, c.y))`.
+- **Push constants**, 64 bytes, vertex and fragment stages: the view's `WorldToClip` (24 bytes, declared `float2x3` in Slang as SpriteStress declares its projection, `samples/SpriteStress/Shaders/sprite.slang:8-14`), the draw's model matrix (24; identity for sprites, the retained draw's transform in section 8), a colour multiplier (4, `0xRRGGBBAA`; white for sprites) and 12 reserved bytes. `Create` fails `Unsupported` when the device's `MaxPushConstantBytes` is below 64.
+- **The transient instance ring.** At `Record`, each view takes one `AllocateTransient(drawn * 48, TransientUsage.Vertex, ...)` (`src/BrutalEngine.Graphics/PublicAPI.Unshipped.txt:611`; the graphics note names sprite instances as transient data, `docs/design/graphics.md:463`) and writes its instances straight into ring memory in sorted order, gathering from the packet: there is no second copy. 100,000 sprites take 4.8 MB, inside the default 8 MiB `UploadRingBytesPerFrame` (`docs/design/graphics.md:104`); more spills to an overflow block for the frame, which the device counts and logs (`docs/design/graphics.md:466`).
+- **What breaks a batch:** a change of texture view, material, or draw kind (a retained draw, section 8), the view (each view is its own pass and allocation), and a render hook between layers (section 9). A layer change alone doesn't: layers only order. Each batch is one `SetBindGroup` (only when the texture changed) and one `Draw(new DrawArguments(6, count, 0, first))` (`docs/design/graphics.md:678`), the vertex buffer bound once per view at the allocation's offset. `first` offsets the instance fetch: Vulkan computes an instance-rate attribute's address from the instance index, which runs from `firstInstance` (Vulkan specification, "Vertex Input Address Calculation", https://docs.vulkan.org/spec/latest/chapters/fxvertex.html). **The largest batch** is a whole view's run of one texture and material: no smaller cap exists, because the instance count is a 32-bit value and every instance is in one allocation.
+- **Bind groups per texture**: group 0 holds the sprite texture (binding 0) and the sampler (binding 1), as SpriteStress's layout does (`samples/SpriteStress/Shaders/sprite.slang:24-28`). They are **frame** bind groups (graphics note section 8: created in the frame loop with no managed allocation, `docs/design/graphics.md:619`), one per distinct texture per frame, found again through the planner's per-frame texture table, so persistent per-texture state, its lifetime and its device-loss handling don't exist.
+- **Planning and recording are split.** `Prepare` is pure CPU work over unmanaged scratch with no device call: compute each view, cull, build keys, sort, cut batches. Its core is an internal planner tested without a GPU (section 13). `Record` only allocates ring memory, writes the instances and encodes passes and draws.
+- **From SpriteStress** (`samples/SpriteStress/Rendering/SpriteRenderer.cs:15-49`): kept are the corner-from-index quad, the instance-rate buffer in transient memory, the per-target-format pipelines, the C#-declared layout and the device-owner pattern. Changed: 48-byte instances with UVs, flips and material data instead of 32; premultiplied blending instead of straight alpha; sorting and batching by texture; several views, targets and passes; render textures; the world-free packet in place of a query inside the renderer; and the frame bind groups. SpriteStress itself stays on its own renderer until its own issue moves it.
+
+## 5. Atlases and sprite regions
+
+```csharp
+namespace BrutalEngine.Rendering2D.Atlases;
+
+public sealed class SpriteAtlas                          // immutable; any thread may read it
+{
+    public int PageCount { get; }
+    public TextureAsset GetPage(int index);              // the page's current texture (section 9 of the asset note)
+    public int RegionCount { get; }
+    public ref readonly SpriteRegion GetRegion(int index);
+    public string GetRegionName(int index);              // kept from the load: no allocation
+    public bool TryFindRegion(SpriteRegionKey key, out int index);
+    public int TagCount { get; }
+    public ref readonly SpriteTag GetTag(int index);
+    public string GetTagName(int index);
+    public Sprite2D CreateSprite(int region, float pixelsPerUnit, in Matrix3x2 transform);
+}
+
+public readonly struct SpriteRegionKey : IEquatable<SpriteRegionKey>
+{
+    public SpriteRegionKey(uint value);
+    public uint Value { get; }
+    public static SpriteRegionKey FromName(ReadOnlySpan<char> name);   // FNV-1a (32-bit) of the UTF-8 bytes; no allocation
+    public bool Equals(SpriteRegionKey other);
+    // plus ==, != and GetHashCode
+}
+
+public readonly record struct SpriteRegion
+{
+    public SpriteRegionKey Key { get; init; }
+    public int Page { get; init; }
+    public TexelRect Texels { get; init; }               // in the page, after trimming
+    public Rect2D Uv { get; init; }                      // Texels divided by the page size
+    public int OffsetX { get; init; }                    // the trimmed rectangle's place in the source frame, texels
+    public int OffsetY { get; init; }
+    public int SourceWidth { get; init; }                // the untrimmed frame
+    public int SourceHeight { get; init; }
+    public Vector2 Pivot { get; init; }                  // source-frame texels from the top-left
+    public TexelRect NineSlice { get; init; }            // the centre, source-frame texels; empty: none
+    public int DurationMs { get; init; }                 // Aseprite frames; 0 otherwise
+}
+
+public readonly record struct SpriteTag(int FromRegion, int ToRegion, SpriteTagDirection Direction, int Repeat);
+public enum SpriteTagDirection { Forward = 0, Reverse, PingPong, PingPongReverse }
+
+public sealed class SpriteAtlasLoader : IAssetLoader<SpriteAtlas>    // stateless; thread-safe
+{
+    public SpriteAtlasLoader();
+    public AssetKind Kind { get; }                                    // ATLS
+    public AssetLoaderTraits Traits { get; }                          // Worker, Bytes
+    public Result<SpriteAtlas> Load(in AssetLoadContext context);
+    public void Release(SpriteAtlas asset, AssetReleaseReason reason); // no-op: the pages are the database's
+}
+```
+
+- **An atlas** is the `ATLS` asset the asset database note reserves for Rendering2D ([asset note, section 1](assets.md#1-identity)), written by #283's `sprite-atlas` and `aseprite` importers. Its pages are `TXTR` assets, listed as the atlas's dependencies, so the database loads them first and the loader reads them with `context.GetDependency<TextureAsset>(id)` ([asset note, section 4](assets.md#4-the-loader-contract-and-the-import-seam)). Pages must be `Rgba8UnormSrgb` and premultiplied, which #283's image pipeline writes.
+- **`CreateSprite`** returns a sprite of the region at `pixelsPerUnit` texels per world unit: `Texture` the page's view, `Uv` the region's, `Quad = ((OffsetX - Pivot.X) / ppu, (OffsetY - Pivot.Y) / ppu, Texels.Width / ppu, Texels.Height / ppu)`, `Color` white, the rest default. A trimmed region keeps its place in the frame, so trimming never moves a sprite. An out-of-range region throws `ArgumentOutOfRangeException`.
+- **Region keys** let scenes refer to a region by name and survive re-packing: the extractor stores keys, not indices (section 7). `TryFindRegion` is a binary search over a key index the loader sorts once; no allocation. FNV-1a 32-bit (offset basis 2166136261, prime 16777619; Fowler, Noll and Vo, IETF `draft-eastlake-fnv`).
+- **Nine-slice in M2: data only.** The payload carries Aseprite's slice centre and `SpriteRegion.NineSlice` exposes it, so the format never changes for it; drawing nine-slices is #293's or the UI core's. Tags carry Aseprite's tag data for M5's animation clips; nothing here plays them.
+
+**The cooked payload** (kind `ATLS`, version 1), little-endian; #283's importers write it, this loader reads it:
+
+| Offset | Size | Field | Rule |
+|-------:|-----:|-------|------|
+| 0 | 2 | Version | `u16`, 1 (above: `Unsupported`; 0: `InvalidData`) |
+| 2 | 2 | Flags | 0 |
+| 4 | 4 | PageCount | `u32`, 1..64 |
+| 8 | 4 | RegionCount | `u32`, 1..65,535 |
+| 12 | 4 | TagCount | `u32`, 0..4,096 |
+| 16 | 4 | StringBytes | `u32`, the string table's length |
+| 20 | 12 | Reserved | 0 |
+| 32 | 24 x PageCount | Pages | per page: the texture's `AssetId` (16 canonical bytes), Width `u32`, Height `u32` |
+| then | 48 x RegionCount | Regions | in source order (frames, then slices, then atlas members by name); table below |
+| then | 16 x TagCount | Tags | NameOffset `u32`, NameLength `u16`, Direction `u8` (0-3, Aseprite's values), reserved `u8` 0, From `u16`, To `u16` (region indices), Repeat `u16` (0: forever), reserved `u16` 0 |
+| then | StringBytes | Strings | UTF-8 names; the payload ends exactly here |
+
+| Region offset | Size | Field | Rule |
+|-------:|-----:|-------|------|
+| 0 | 4 | Key | FNV-1a of the name's bytes |
+| 4 | 4 | NameOffset | into the string table |
+| 8 | 2 | NameLength | 1..255 |
+| 10 | 2 | Page | < PageCount |
+| 12 | 8 | X, Y, Width, Height | `u16` each, inside the page; Width or Height 0: an empty (fully trimmed) region that draws nothing |
+| 20 | 4 | OffsetX, OffsetY | `u16` each; the trimmed rectangle lies inside the source frame |
+| 24 | 4 | SourceWidth, SourceHeight | `u16` each, 1..16,384 |
+| 28 | 8 | PivotX, PivotY | `f32` each, finite, source-frame texels |
+| 36 | 8 | Slice X, Y, Width, Height | `u16` each, inside the source frame; all 0: none |
+| 44 | 4 | DurationMs | `u32` |
+
+The loader checks, in order, and fails with `InvalidData` naming the field: the length at least 32; version and flags; the counts; the exact total `32 + 24P + 48R + 16T + S`; reserved bytes 0; each page's id listed in `context.Dependencies`, its texture `Rgba8UnormSrgb` and its width and height equal to the page table's; each region's page, rectangles, pivot and slice; every name and tag name inside the strings, valid UTF-8 and 1..255 bytes; region names unique and each `Key` equal to its name's hash (so keys are unique too); each tag's `From <= To < RegionCount` and direction 0-3. Names are decoded once at load.
+
+A worked example: one 16 x 16 page and one region `hero`, a 12 x 14 rectangle at (2, 1) in the page, trimmed from a 16 x 16 frame at offset (2, 1), its pivot at the frame's bottom centre (8, 16), no slice, no tags; 108 bytes:
+
+```text
+0000  01 00 00 00 01 00 00 00 01 00 00 00 00 00 00 00
+0010  04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0020  0f 8f ad 5b d9 cb 46 9f a1 65 70 86 77 28 95 0e
+0030  10 00 00 00 10 00 00 00 59 5c 3b 1b 00 00 00 00
+0040  04 00 00 00 02 00 01 00 0c 00 0e 00 02 00 01 00
+0050  10 00 10 00 00 00 00 41 00 00 80 41 00 00 00 00
+0060  00 00 00 00 00 00 00 00 68 65 72 6f
+```
+
+The key `0x1B3B5C59` is FNV-1a of `hero`. `CreateSprite(0, 1, Matrix3x2.Identity)` gives `Quad = (-6, -15, 12, 14)` and `Uv = (0.125, 0.0625, 0.75, 0.875)`.
+
+- **Padding and bleeding with nearest sampling.** UVs are the region's exact texel edges; the renderer never insets them. At whole-number scales nearest sampling reads texel centres and never leaves the region; rotation, fractional scales and `Filter.Linear` can read up to half a texel outside, which #283's packer covers with its padding and edge extrusion (defaults 2 and 1 texels). M2 textures have one mip level, so there is no mip bleeding.
+- **Hot reload.** A re-imported atlas or page is swapped by the database behind the same handle ([asset note, section 7](assets.md#7-development-mode)); a page swap reloads the atlas, its dependant, so `GetPage` never returns a released texture. The extractor reads the current atlas through the handle every frame and finds regions by key, so a re-packed atlas draws correctly the next frame.
+
