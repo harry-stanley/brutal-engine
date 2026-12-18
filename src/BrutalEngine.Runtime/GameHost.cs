@@ -191,6 +191,12 @@ public static class GameHost
     /// Where a usage error, the usage text and the crash path's failed stages go; <see langword="null"/> for
     /// <see cref="Console.Error"/>.
     /// </param>
+    /// <param name="listProjectOption">
+    /// Whether the usage text printed after a usage error lists <c>--project &lt;dir&gt;</c>
+    /// (<see cref="UsageText.WithProject"/>), for a run through a project entry point that takes that option out of the
+    /// arguments; <see langword="false"/> prints <see cref="UsageText.Text"/>, as <see cref="Run{TGame}"/> and the other
+    /// <c>Execute</c> overloads do.
+    /// </param>
     /// <returns>How the run ended.</returns>
     internal static HostRunResult Execute(
         IGame game,
@@ -198,7 +204,8 @@ public static class GameHost
         ref int liveSdlRuns,
         Func<PlatformOptions, SdlPlatformOptions, Result<IPlatform>> createSdlPlatform,
         Func<VulkanBackendOptions, Result<(IGraphicsBackend Backend, string? LoaderPath)>> createVulkanBackend,
-        TextWriter? standardError = null)
+        TextWriter? standardError = null,
+        bool listProjectOption = false)
     {
         ArgumentNullException.ThrowIfNull(game);
         OptionsValidator.Validate(options);
@@ -209,7 +216,7 @@ public static class GameHost
         {
             TextWriter error = standardError ?? Console.Error;
             error.WriteLine(usageError.Message);
-            error.WriteLine(UsageText.Text);
+            error.WriteLine(listProjectOption ? UsageText.WithProject : UsageText.Text);
             return new HostRunResult
             {
                 ExitCode = HostExitCode.Usage,

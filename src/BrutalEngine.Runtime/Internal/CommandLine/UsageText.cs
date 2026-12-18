@@ -19,4 +19,12 @@ internal static class UsageText
         + "  --vulkan-loader <path>   the Vulkan loader to load, a fully qualified path\n"
         + "  --log-level <level>      the lowest level logged: trace, debug, information, warning, error or critical\n"
         + "  --user-data <dir>        the per-user data directory, a fully qualified path";
+
+    /// <summary>
+    /// <see cref="Text"/> with a last line for <c>--project &lt;dir&gt;</c>, printed when the run comes through a project
+    /// entry point that takes that option out of the arguments before the host parses them (docs/design/runtime.md
+    /// section 16). Lines separated by <c>\n</c>, with no line break at the end.
+    /// </summary>
+    public const string WithProject =
+        Text + "\n" + "  --project <dir>          the game project's folder, a fully qualified path";
 }
