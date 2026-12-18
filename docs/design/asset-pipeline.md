@@ -558,7 +558,7 @@ Sources are untrusted input: a mod, a downloaded asset pack or a pull request ca
 |--------|--------|
 | `.meta` | 1 MiB; depth 32; 1,024 assets; strings 1,024 bytes |
 | PNG, TGA (header check, then stb) | the source 256 MiB; width and height 1-16,384 (the texture payload's range); width x height at most 67,108,864 texels (256 MiB of RGBA); PNG signature and `IHDR` first; TGA fields as section 3 |
-| Atlas definitions | 64 KiB; 4,096 sprites (so up to 8,192 context reads plus a listing per pattern, inside the 16,384 reads of `MaxReadFiles`); 64 pages; every page within `maxPageSize` |
+| Atlas definitions | 64 KiB; 4,096 `sprites` entries and 4,096 members, each counted separately (so at most 4,096 listings plus 8,192 context reads, inside the 16,384 reads of `MaxReadFiles`); 64 pages; every page within `maxPageSize` |
 | Aseprite | 256 MiB; header size equals the file length; canvas 1-8,192 per side; 4,096 frames; 256 layers, group nesting 16; 65,536 chunks per frame; cel sizes within 16,384 and inside 2x the canvas; zlib output exactly width x height x bytes per pixel; 256 palette entries; 1,024 tags and slices; strings 1,024 bytes; composed frames together at most 256 MiB |
 | Audio (Ogg reader, then SDL_mixer) | 512 MiB per source; 1-2 channels; 8,000-192,000 Hz; 30 minutes; a clip at most 2^32-1 frames and 1 GiB of samples (the clip payload's limits); a stream's encoded bytes 1 byte to 128 MiB (the stream payload's limit); Ogg pages within the format's 65,307 bytes with valid capture patterns and checksums; Vorbis header packets (the comment header included) 1 MiB; 65,536 comments |
 | Fonts (then FreeType) | 64 MiB; 16 sizes of 4-512 px; 65,536 glyphs per size; 16 pages of at most 4,096 px |
