@@ -322,3 +322,188 @@ public readonly record struct AtlasGlyph
 - **Glyph runs and evicted glyphs.** Layout output never holds atlas positions: `PositionedGlyph` holds a `GlyphKey` (section 6), and a renderer resolves keys each frame it draws. An evicted glyph is therefore rasterised again at its next `Resolve`, at the cost of the rasterisation; no laid-out text is ever stale. Glyphs of a disposed font are removed from the table at `Font.Dispose`; their texels are reclaimed when their page is evicted.
 - **Rendering2D's mirror (the contract with #293).** One mirror per atlas: Rendering2D creates one `R8Unorm` texture per page in use, and once per frame, after its `Resolve` calls and before drawing, takes each page's dirty region and uploads those texels from `Texels`. A page that stopped being in use, or whose `Version` it hasn't seen after device recreation, is uploaded whole. A `Texels` span stays valid until its page is freed (a pinned page's font disposed, or the system disposed), and its contents change at the next `Resolve` or eviction, so it is read immediately. A second consumer of the same atlas (a second device) can't share the dirty regions and uploads whole pages whenever their `Version` changes.
 - **Pre-baked pages.** A cooked font's pages (section 9) join its mode's atlas as pinned pages: never packed into, never evicted, removed at `Font.Dispose` (the slot becomes free, `Version` + 1). Their glyphs enter the cache table at load, so text in baked sizes never rasterises.
+
+## 6. Layout
+
+```csharp
+public readonly record struct TextLayoutOptions
+{
+    public ReadOnlyMemory<Font> Fonts { get; init; }               // the fallback chain, primary first; at least one
+    public float Size { get; init; }                               // em size, content units, > 0 and <= 4,096
+    public FontRenderMode Mode { get; init; }
+    public float RasterScale { get; init; } = 1;                   // pixels per content unit (section 4), 0.25 to 8
+    public float MaxWidth { get; init; } = float.PositiveInfinity; // content units; infinity: lines end only at newlines
+    public TextWrap Wrap { get; init; } = TextWrap.Words;
+    public TextAlignment Alignment { get; init; }
+    public float LineSpacing { get; init; } = 1;                   // multiplies the face's line height, 0.5 to 4
+    public int TabSize { get; init; } = 4;                         // in space advances of the primary font, 1 to 32
+    public TextColor Color { get; init; } = TextColor.White;       // where no span sets a colour
+    public IInlineIconSource? Icons { get; init; }                 // section 7; null: icons are MissingIcon
+}
+
+public enum TextWrap { None = 0, Words, WordsAndGraphemes }
+public enum TextAlignment { Left = 0, Center, Right }
+
+public sealed class TextLayout                                     // caller-owned output; one thread at a time
+{
+    public TextLayout(int glyphCapacity = 256, int lineCapacity = 16);
+    public ReadOnlySpan<PositionedGlyph> Glyphs { get; }
+    public ReadOnlySpan<TextLine> Lines { get; }
+    public ReadOnlySpan<TextUnderline> Underlines { get; }         // section 7
+    public Vector2 Size { get; }                                   // widest line without trailing spaces, total height
+    public int TextLength { get; }                                 // UTF-16 code units laid out
+    public int MissingGlyphCount { get; }
+    public CaretPosition GetCaret(int index, CaretAffinity affinity);
+    public TextHit HitTest(Vector2 point);
+    public int GetSelectionRects(int start, int end, Span<TextRect> destination);   // one per line touched
+    public int NextCaretStop(int index);
+    public int PreviousCaretStop(int index);
+    public int NextWordStop(int index);
+    public int PreviousWordStop(int index);
+    public void Clear();
+}
+
+public readonly record struct PositionedGlyph
+{
+    public GlyphKey Key { get; init; }
+    public Vector2 Origin { get; init; }                           // pen position on the baseline, content units
+    public float Scale { get; init; }                              // content units per atlas texel
+    public TextColor Color { get; init; }
+    public int Cluster { get; init; }                              // UTF-16 index of its grapheme cluster
+    public int Line { get; init; }
+    public uint IconId { get; init; }                              // Icon glyphs only
+    public Vector2 IconSize { get; init; }                         // Icon glyphs only; the box sits on the baseline
+    public GlyphFlags Flags { get; init; }
+}
+
+[Flags] public enum GlyphFlags { None = 0, Missing = 1, Fallback = 2, Icon = 4, MissingIcon = 8 }
+
+public readonly record struct TextLine
+{
+    public int Start { get; init; }                                // UTF-16 index
+    public int Length { get; init; }                               // including its trailing spaces and newline
+    public int FirstGlyph { get; init; }
+    public int GlyphCount { get; init; }
+    public float Top { get; init; }                                // content units, from the layout's top
+    public float Baseline { get; init; }
+    public float Height { get; init; }
+    public float Left { get; init; }                               // the alignment offset
+    public float Width { get; init; }                              // without trailing spaces
+}
+
+public readonly record struct TextMeasurement(Vector2 Size, int LineCount);
+```
+
+**Coordinates.** Layout space has its origin at the top-left of the layout box, x right, y down, in content units. A renderer draws a resident glyph as the quad from `Origin + (BearingX, -BearingY) × Scale` with size `Region.Width × Scale` by `Region.Height × Scale`. `Scale` is `1 / RasterScale` in bitmap mode and `Size / rasterSize` in SDF mode. In bitmap mode `Origin × RasterScale` is a whole number (pen positions snap to pixels), so a renderer that maps content units to pixels by `RasterScale` with a whole-pixel translation draws each texel on one pixel: exact pixel output. Rendering2D (#293) states that camera rule.
+
+**The algorithm.** Layout walks the text once, by grapheme cluster:
+
+1. **Decoding.** UTF-16 is decoded to code points (`Rune.DecodeFromUtf16`); an unpaired surrogate becomes U+FFFD. Clusters are extended grapheme clusters from `StringInfo.GetNextTextElementLength(ReadOnlySpan<char>)` (UAX #29, as the .NET runtime implements it).
+2. **Font choice (fallback).** Per code point, the first font in `Fonts` whose character map has it (`FT_Get_Char_Index` ≠ 0, cached per font); a combining mark stays in its base's font when that font has it. A glyph from a font after the first is flagged `Fallback`. A code point no font has gets the primary font's glyph 0 (`.notdef`) and the `Missing` flag, and `MissingGlyphCount` grows: **missing glyphs are data, not errors.**
+3. **Metrics** come from the metrics cache (one table of `MaxCachedGlyphs` entries per system, keyed by `GlyphKey`); a miss calls `FT_Set_Pixel_Sizes` and `FT_Load_Glyph` (no render) on the owner thread. A full metrics cache is cleared (`MetricsCacheClears`) rather than grown. A glyph whose load fails is `Missing`, with its font's error logged once.
+4. **Kerning** applies between consecutive glyphs of the same font, size and span: `FT_Get_Kerning` with `FT_KERNING_DEFAULT` (whole pixels) in hinted bitmap modes and `FT_KERNING_UNFITTED` otherwise, only when `Font.HasKerning`. **Probe result:** `FT_Get_Kerning` reads the legacy `kern` table only. GPOS pair kerning (`TT_CONFIG_OPTION_GPOS_KERNING`, commented out in the packaged `freetype/config/ftoption.h:822`) is **off in the pinned linux-x64 binary**: Bitstream Vera (a `kern` table) returned non-zero kerning for all 8 test pairs, and Noto Sans Regular (GPOS with pair-adjustment lookups, no `kern` table) reported no kerning flag and 0 for all 8. Windows is not probed. So fonts that carry kerning only in GPOS (most current fonts) lay out unkerned in M2; GPOS kerning arrives with shaping (section 8).
+5. **Whitespace and controls.** Spaces, tabs, line separators, controls (`Cc`) and default-ignorable format characters (U+200B-U+200D, U+2060, U+FEFF) produce no `PositionedGlyph`; spaces advance by their glyph's advance; a tab advances to the next multiple of `TabSize` space advances from the line start. CR, LF, CR LF, NEL, U+2028 and U+2029 end the line (mandatory breaks, the UAX #14 classes BK, CR, LF and NL).
+6. **Line breaking.** Break opportunities come from the UAX #14 subset below. With `Wrap = Words`, a line ends at the last opportunity whose text fits `MaxWidth`; trailing spaces hang past the width and don't count toward `Width` or alignment. A single unbreakable run wider than `MaxWidth` overflows its line with `Words` and is broken at grapheme-cluster boundaries with `WordsAndGraphemes` (UAX #14's emergency mode, keeping clusters whole). `None` ends lines only at mandatory breaks.
+7. **Lines.** A line's ascent and descent are the maxima over the fonts and sizes on it (face `FT_Size_Metrics` ascender and descender); its height is `(ascent + descent) × LineSpacing` or the face's line height times `LineSpacing`, whichever is larger; empty lines take the primary font's. Baselines are snapped to whole pixels in bitmap mode.
+8. **Alignment** offsets each line by `0`, `(MaxWidth - Width) / 2` or `MaxWidth - Width`; with infinite `MaxWidth`, by the same against the widest line.
+
+**Measuring without laying out.** `Measure` runs steps 1-8 and returns the size and line count without writing glyphs. **Output into caller buffers.** `Layout` clears and fills `destination`; its arrays grow (allocating) only when the text needs more than their capacity, so a reused `TextLayout` lays out the same or shorter text with no allocation. Invalid options are `ArgumentException`/`ArgumentOutOfRangeException` (an empty `Fonts`, a disposed font: `ObjectDisposedException`); layout itself has no expected failure, so it returns `void`.
+
+### The UAX #14 subset
+
+- **Rules:** UAX #14 revision 57 (Unicode 18.0.0), rules LB2 to LB31 **except LB28a** (orthographic syllables of Brahmic scripts, which need shaping anyway), with LB1's default resolution: AI, SG and XX resolve to AL; SA resolves to CM when its General_Category is Mn or Mc and to AL otherwise (no dictionary breaking for Thai, Lao, Khmer or Myanmar); CJ resolves to NS. No tailoring. The classes the subset reads are therefore every Line_Break value except AK, AP, AS, VF and VI, plus the East Asian Width property (F, W, H) for LB19a and LB30, the General_Category values Pi and Pf for LB15a, LB15b and LB19, and Extended_Pictographic for LB30b.
+- **The table** is generated by a small C# file-based program in `tools/unicode/` from the Unicode 18.0.0 files `LineBreak.txt`, `EastAsianWidth.txt`, `DerivedGeneralCategory.txt` and `emoji-data.txt`, downloaded from `https://www.unicode.org/Public/18.0.0/ucd/` (the last two from its `extracted/` and `emoji/` folders) and checked against SHA-256 values written in the program. It writes one binary file, `src/BrutalEngine.Text/Unicode/LineBreak.bin` (committed, an embedded resource): a header (magic, the Unicode version, a CRC-32) and a two-stage table with one byte per code point (6 bits of resolved class, the East Asian bit, the unassigned-Extended_Pictographic bit). `Create` copies it into native memory once and checks the CRC (a mismatch fails `Create` with `InvalidData`, which only a broken build can cause). Binary keeps tens of kilobytes of generated data out of the C# sources.
+- **Licence.** The Unicode data files are under the Unicode License V3, which permits use, modification and distribution provided that its copyright and permission notice appears with all copies of the data files or in associated documentation. The generated file carries no text, so the notice goes into the Text package's third-party notices and the engine's `NOTICE.txt`, and the Credits API lists it (section 11). This licence is the maintainer's to confirm when this note merges.
+
+### Carets, hit-testing and selection
+
+For the UI core's text editing ([ADR-0024](../adr/0024-ui-core.md)), `TextLayout` keeps one record per grapheme cluster (start, length, x, advance, line, whether a break opportunity precedes it), so the queries below allocate nothing:
+
+```csharp
+public enum CaretAffinity { Downstream = 0, Upstream }             // at a soft line break: start of the next line, or end of this one
+public readonly record struct CaretPosition(Vector2 Top, float Height, int Line);           // content units
+public readonly record struct TextHit(int Index, CaretAffinity Affinity, int Line, bool IsInside);
+public readonly record struct TextRect(float X, float Y, float Width, float Height);         // content units
+```
+
+- **Indices are UTF-16 offsets at grapheme-cluster boundaries.** Every query moves an index inside a cluster to that cluster's start, so a caret never splits a surrogate pair, a combining sequence or an emoji sequence. `NextCaretStop`/`PreviousCaretStop` step by cluster; `NextWordStop`/`PreviousWordStop` step to the next or previous UAX #14 break opportunity (a stand-in for word boundaries until the UI core needs UAX #29 word segmentation, which the runtime doesn't expose).
+- **`GetCaret`** returns the caret's top point and height (the line's) for an index. At a soft break the index is both the end of one line and the start of the next: `Downstream` (the default) places it at the start of the next line, `Upstream` at the end of the previous one. Indices outside `0..TextLength` throw `ArgumentOutOfRangeException`.
+- **`HitTest`** maps a point to the nearest caret position: the line whose vertical band contains `point.Y` (clamped to the first or last line), then the cluster boundary nearest `point.X` (the left or right half of a cluster). `IsInside` says whether the point was inside the line's text box; a point past a soft-wrapped line's end returns `Upstream`.
+- **`GetSelectionRects(start, end, destination)`** writes one rectangle per line between the two indices (in either order), covering whole clusters, with a selected newline drawn as one space advance; it returns the count, and throws `ArgumentException` when `destination` is shorter than the lines touched.
+- **Bidirectional text is not supported** (section 8), so every line runs left to right in logical order and each index has exactly one caret position per affinity.
+
+### IME composition display
+
+The Platform delivers only committed text in M1 (`TextInput`; IME editing events are ignored, [platform note](platform.md#input-related-window-state)). Text's side of composition is display: the UI core lays out the committed text with the uncommitted composition string inserted at the caret as its own span, styled with `TextSpanFields.Underline` (section 7), and draws the composition's own cursor or selection with `GetCaret` and `GetSelectionRects` over that span's indices. The underline geometry comes from `TextLayout.Underlines`. What the Platform must add for the UI core (M3, the platform note's revision, not this note): a `TextEditing` event carrying SDL's composition text, start and length (`SdlTextEditingEvent`, `Brutal.Sdl/Generated/Sdl.Structs.gen.cs:319-329`), and a call to place the OS candidate window at the caret (`SDL_SetTextInputArea`, `Brutal.Sdl/Generated/Sdl.PInvoke.gen.cs:9151-9152`), whose rectangle the UI core converts from `GetCaret` into window coordinates. The candidate list is drawn by the OS.
+
+## 7. Rich text
+
+```csharp
+public readonly record struct TextColor(byte R, byte G, byte B, byte A)   // sRGB, straight alpha
+{
+    public static TextColor White { get; }                         // computed on each read
+}
+
+[Flags] public enum TextSpanFields { None = 0, Color = 1, Size = 2, Underline = 4, Icon = 8 }
+
+public readonly record struct TextStyle
+{
+    public TextSpanFields Fields { get; init; }                    // which of the values below apply
+    public TextColor Color { get; init; }
+    public float Size { get; init; }                               // content units, or a factor when SizeIsRelative
+    public bool SizeIsRelative { get; init; }
+}
+
+public readonly record struct TextStyleSpan
+{
+    public int Start { get; init; }                                // UTF-16 index into RichTextBuffer.Text
+    public int Length { get; init; }
+    public TextStyle Style { get; init; }                          // fully resolved: nesting already applied
+    public int IconName { get; init; }                             // Icon spans: index of the name in the buffer
+}
+
+public sealed class RichTextBuffer                                 // caller-owned; one thread at a time
+{
+    public RichTextBuffer(int charCapacity = 256, int spanCapacity = 16);
+    public ReadOnlySpan<char> Text { get; }                        // the plain text, tags removed
+    public ReadOnlySpan<TextStyleSpan> Spans { get; }              // ascending, non-overlapping
+    public ReadOnlySpan<char> GetIconName(in TextStyleSpan span);  // ArgumentException for a non-icon span
+    public void Append(ReadOnlySpan<char> text);
+    public void Append(ReadOnlySpan<char> text, in TextStyle style);
+    public void AppendIcon(ReadOnlySpan<char> name);
+    public void Clear();
+}
+
+public static class RichText
+{
+    public static RichTextResult Parse(ReadOnlySpan<char> markup, RichTextBuffer destination);   // clears destination first
+}
+
+public readonly record struct RichTextResult(int ErrorCount, int FirstErrorIndex);   // FirstErrorIndex -1 when none
+
+public interface IInlineIconSource                                 // a level-3 extension point (Levels of control)
+{
+    bool TryGetIcon(ReadOnlySpan<char> name, out InlineIcon icon); // called during Layout, on its thread; must not allocate
+}
+
+public readonly record struct InlineIcon(uint Id, float AspectRatio);   // width / height
+```
+
+**Grammar.** Tags are `<color=#RRGGBB>` or `<color=#RRGGBBAA>` (hexadecimal, either case) closed by `</color>`; `<size=N>` (content units, 1 to 4,096) or `<size=N%>` (1 to 1,000 percent of the enclosing size) closed by `</size>`; `<u>` closed by `</u>`; and the self-closing `<icon=NAME/>`, where NAME is 1 to 64 characters of `[A-Za-z0-9_.-]`. Tags nest up to 16 deep and close in order. `<<` is a literal `<`; a `>` outside a tag is literal. Nothing else is a tag.
+
+**Error recovery.** Parsing never fails. A malformed tag (unknown name, bad value, a close that doesn't match the innermost open tag, nesting past 16) is kept as literal text, character for character, and counted in `ErrorCount`, with `FirstErrorIndex` the markup offset of the first; tags still open at the end close there without an error. So a localiser's typo shows up on screen instead of hiding text. **Parsing allocates nothing** once `destination` has the capacity: the buffer's arrays grow only when needed, and icon names are stored as character ranges in the buffer.
+
+**Spans in layout.** `Layout(RichTextBuffer, ...)` applies each span's resolved style: colour into `PositionedGlyph.Color`; size (absolute, or relative to `TextLayoutOptions.Size`) per glyph, with line heights taking the maximum on each line; underline as `TextUnderline` entries per line segment, at the face's `underline_position` and `underline_thickness` (`FT_FaceRec`, scaled), in the span's colour; an icon as one `PositionedGlyph` with `GlyphFlags.Icon`, `IconId` from `Icons.TryGetIcon`, and a box whose height is the span's ascent and width that times `AspectRatio`, sitting on the baseline and advancing by its width. An icon the source doesn't know (or with no source) is laid out as a zero-width `MissingIcon` glyph and counted in no error.
+
+```csharp
+public readonly record struct TextUnderline(TextRect Rect, TextColor Color);
+```
+
+Icon ids are opaque to Text: Rendering2D's implementation of `IInlineIconSource` (#293) maps names to sprite regions and resolves the id when drawing.
+
+## 8. Scripts and Unicode
+
+- **Left to right only until spike S8.** [docs/10, R7](../10-risks.md) records complex-script shaping (HarfBuzz) as a risk with the wording "Until resolved, document LTR-only support", and [Architecture 3.12](../03-architecture.md#312-text-brutalenginetext) says v1 supports "left-to-right scripts without complex shaping"; S8's research recommends our own HarfBuzz bindings ([spikes, S8](../spikes/README.md#s8-complex-script-text-shaping-research-nothing-executed)), decided by an ADR in M5. This note relies on exactly that wording: M2 lays out every script left to right, one glyph per code point from the character map, with no shaping, no bidirectional reordering, no ligatures and no mark positioning.
+- **What other input does.** Right-to-left text (Hebrew, Arabic) is laid out **in logical order, left to right**, unjoined: Arabic shows isolated forms in reversed visual order. Indic, Southeast Asian and other complex scripts render their code points in sequence without reordering or conjuncts. Nothing fails or is replaced; the result is wrong for those languages, and the Text package's README says so.
+- **Grapheme handling (M2 rule).** Layout, carets and selections never split an extended grapheme cluster (section 6). Combining marks are drawn at their base's pen position with their own advance (usually 0 in fonts) and no GPOS mark positioning, so precomposed (NFC) text renders best; Text doesn't normalise (normalisation allocates), and the localisation pipeline is where NFC belongs. Surrogate pairs decode to one code point; unpaired surrogates become U+FFFD.
+- **Unicode versions.** Line breaking uses Unicode 18.0.0 data (section 6); grapheme clusters use the .NET runtime's own data. A version gap only affects characters newer than the runtime's data, which then form single-code-point clusters.
