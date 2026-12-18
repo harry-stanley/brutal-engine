@@ -520,3 +520,180 @@ Glyph origins are already whole pixels in bitmap mode (the text note, section 6)
 ### Inline icons
 
 `SpriteIconSource2D` is Rendering2D's `IInlineIconSource` (the text note, section 7). `Add` registers a name with an atlas reference, a region key and an aspect ratio; ids are 1-based indices in add order. The names are kept sorted, so `TryGetIcon` is a binary search with an ordinal comparison that allocates nothing and gives the same answer for the same name whenever it is called, as the text note requires; its `AspectRatio` comes from the registration, not the atlas, so layout doesn't depend on loading. Icon ids are only meaningful to the source that issued them, so a layout drawn with `AddText` is laid out with the renderer's source as its `TextLayoutOptions.Icons`. At `AddText`, an icon glyph (the U+FFFC's glyph, flagged `GlyphFlags.Icon`) has its id go through `TryGetSprite` (`AssetDatabase.TryGet` of the atlas, then `TryFindRegion`), and the icon becomes a sprite of that region stretched to the glyph's box (`Origin.X`, `Origin.Y - IconSize.Y`, `IconSize`) with the built-in sprite material, coloured by `draw.Color` alone (icons keep their own colours). An icon that doesn't resolve is counted in `UnresolvedIcons`; in development builds (`AssetDatabase.IsDevelopmentMode`) it draws the renderer's `PlaceholderTexture` over its box, as an unresolved sprite does, and in release builds nothing. `Add` while a layout runs on another thread is a data race: icons are registered at load time.
+
+## 7. Batching and sort keys
+
+- **Slots.** A material entry fills the 2D renderer note's key like any sprite ([its section 3](rendering2d.md#3-sprites-and-sort-keys)): bits 41-26 the per-frame material slot of its `MaterialHandle`, bits 25-10 the texture slot of its view (a glyph page's mirror view, a sprite page), in `Batched` layers; the layer, order and `YSort` bits as for sprites. `MaterialData` is per instance and never breaks a batch, so a mixed-size, multi-colour paragraph on one page is one batch. Nothing here uses the 10 reserved bits.
+- **What breaks a batch** is unchanged: a change of texture view, material or draw kind, the view, and a hook. Shapes never enter batches: they draw at hook points, which the 2D renderer note already counts as batch breaks.
+- **Recording a material batch.** `Record` resolves the handle through the set (a stale one was refused by `Prepare`, which throws `StaleHandleException` naming the packet and entry before any device call), sets the material's pipeline for the pass's format (made on first use, section 3), and, because its pipeline layout differs from the sprite pipeline's, which makes the device forget bound groups (`docs/design/graphics.md:685`), sets group 0 (the texture's frame group), group 1 (the material's group) and the 64 push-constant bytes again before the draw. Consecutive batches of one material set only group 0 when the texture changes. Dirty parameter blocks are written once, before the view's pass, with `WriteBuffer`, which is visible to the frame's passes (`docs/design/graphics.md:462`).
+- **Retained batches** draw with their draw's material the same way; their instances' `MaterialData` reaches the material per instance, which is how a tilemap's animated tiles can use a material word (the 2D renderer note, section 8).
+
+## 8. GPU resources and device loss
+
+| Owner | Objects | Made | Recreated after loss by |
+|-------|---------|------|-------------------------|
+| `MaterialSet2D` | `material2d`'s three modules; the text materials' group-1 layout, two samplers, their parameter buffers and groups | `Create` | the set's device owner, in `Create`'s order |
+| each `Material` | group-1 layout, parameter buffer, sampler, group-1 bind group | creation | its creator: the set for code-made materials (same object and handle), the asset database for asset materials (a new object) |
+| each `Material` | pipeline layout; a pipeline per target format | first use in `Record` | first use again |
+| each `Shader2D` | one module per entry point | creation | as for materials |
+| `TextRenderer2D` | a page texture per page slot in use | first use in `AddText` | its own device owner; the pages are written whole at the next `Upload` |
+| `ShapeRenderer2D` | `shapes2d`'s modules, group layout, pipeline layout, one pipeline per sRGB format | `Create` | its own device owner |
+
+- **Registration.** Each owner registers an internal `IGpuResourceOwner` with `RegisterOwner` in its `Create` and disposes the registration in `Dispose` ([graphics note, section 12](graphics.md#12-device-lost)), as the 2D renderer and the asset database do. The device calls `OnDeviceRecreated` in registration order (`docs/design/graphics.md:774`), and each of these is created after the renderer, so the renderer's group-0 layout exists again before the set rebuilds code-made materials. Asset materials are rebuilt by the database's owner, which may run before the renderer's; that is why no material holds a pipeline layout from creation (section 3).
+- **`OnDeviceLost`** drops every handle above without a device call, and marks every material's pipeline layout and pipelines as not made. **`OnDeviceRecreated`** rebuilds the creation-time objects in creation order, keeps every code-made material's and shader's handle, and returns the first failure, which `Recover` treats as fatal. Asset shaders and materials are released with `DeviceLost` and reloaded by the database ([asset database note, section 9](assets.md#9-gpu-resources-and-audio)), dependants after their dependencies, so they get new handles; the extractor and the packets a game fills each frame pick those up. Text pages: the text note's rule, written whole. Shapes: nothing to re-upload.
+
+## 9. Threading, ownership and allocation
+
+**Threads.** Every type here that holds GPU objects (`MaterialSet2D`, `Material`, `Shader2D`, the two loaders, `TextRenderer2D`, `ShapeRenderer2D`) is owner-thread only, the renderer's thread; every member checks `ThreadAffinity` in every build and throws `WrongThreadException` naming the API, as the 2D renderer does. `TextRenderer2D` also needs its `TextSystem` on that thread. `MaterialPayload` is pure and runs on any thread, concurrently (the importer calls it on cook workers). Nothing here starts a thread.
+
+| Type | Threads | Ownership | Allocation |
+|------|---------|-----------|------------|
+| `MaterialParameter2D`, `MaterialTextureEntry`, `ShaderEntryPoint2D`, `ShaderBinding2D`, `SdfTextParameters`, `BitmapTextParameters`, `TextDraw2D`, `SpriteIcon2D`, `ShapeStyle2D`, `ShapeRect2D`, `ShapeGrid2D`, `ShapeHit2D`, `ShapePick2D`, the statistics, the enums | any (values) | values | none; `Read` and `ApplyTo` none |
+| Option records, `MaterialSourceDocument`, `MaterialPayloadContent` | any (immutable) | the caller's | at creation |
+| `MaterialSet2D` | owner thread | the caller of `Create`; it disposes what it made | `Create`, creating materials and shaders |
+| `Material`, `Shader2D` | owner thread | the caller (code-made) or the asset database (loaded) | creation, `SetTexture`, first-use pipelines |
+| `ShaderLoader`, `MaterialLoader` | the database's owner thread, which is the renderer's | the caller registers them; the database holds them | at load |
+| `TextRenderer2D`, `ShapeRenderer2D` | owner thread | the caller of `Create` | below |
+| `SpriteIconSource2D` | one thread at a time | the caller; the layout uses it only during the call | `Add` |
+
+**Zero managed bytes per steady frame** (a test measures each across 1,000 frames): `SetParameter`, `GetParameter`, `TryFindParameter`, `TryGet`, `Statistics`, `ApplyTo`, `Read`; `AddText` of resident and new glyphs into packets within capacity (Text's `Resolve` allocates nothing, the text note's section 10), `AddSelection`, `AddCaret`, `Upload` of dirty regions; `ShapeRenderer2D.Clear`, every add within capacity, `Record` (transient memory and a frame group), `Pick`; `SpriteIconSource2D.TryGetIcon` and `TryGetSprite`; and the renderer's recording of material batches whose pipelines exist. **These allocate** and are load-time work: every `Create`; `CreateShader`, `CreateMaterial`, `CreateInstance`, `SetTexture` (a persistent bind group); asset loads; the first `Record` of a material in each target format (its pipeline layout and pipeline: the renderer's `LoadTimeWork`); a new glyph page's mirror texture (`TextRenderer2D`'s `LoadTimeWork`); `SpriteIconSource2D.Add`; failures (their messages). Shape and point stores grow in unmanaged memory only.
+
+**Unmanaged memory** (shape and point stores, the resolve scratch, parameter blocks' CPU copies) comes from the options' `INativeAllocator`; tests pass a `TrackingAllocator` and call `ThrowIfLeaks()` after disposing.
+
+## 10. Failure modes
+
+| Failure | Result |
+|---------|--------|
+| A shader payload breaks a rule of the asset pipeline note's `SHDR` table; a newer payload version | `CreateShader` and `ShaderLoader`: `InvalidData` naming the field; `Unsupported` with the versions |
+| A reflection that a material can't use (section 3's rules 1-5) | `CreateMaterial` and `MaterialLoader`: `InvalidData` naming the binding or entry point and the rule |
+| A material payload breaks a rule of section 4; a newer version | `MaterialLoader`: `InvalidData` naming the field; `Unsupported` |
+| A material source with a bad property, path or built-in name | The importer: `BEC2801`, `BEC2802`, `BEC2803`; the asset keeps its last good import |
+| A material's shader or texture fails to load | The material is `Failed` with that error; sprites referencing it draw with the built-in sprite material and count as unresolved |
+| The device can't create an object; a lost device | `Create`, `CreateShader`, `CreateMaterial`, `CreateInstance`, the loaders: `Unsupported`, `OutOfMemory`, `Unavailable`; all or nothing |
+| A first-use pipeline fails in `Record` | That material's batches draw nothing this frame; the error is logged once per material and format, and creation is tried again next frame |
+| A transient or page write fails | Shapes: nothing drawn this frame, counted. Text: `Upload` returns the error, the page is written whole next time |
+| A stale material handle in a packet; a non-default handle with no set | `Prepare` throws `StaleHandleException` naming the packet and entry |
+| A built-in text material of the other mode; a parameter or texture index out of range; a value outside its range | `ArgumentException`; `ArgumentOutOfRangeException` naming the parameter |
+| More than `MaxMaterials`, `MaxShapes`, 65,536 polygon points; a second set or mirror | `InvalidOperationException` naming the option or object |
+| An inline icon that doesn't resolve | Counted in `UnresolvedIcons`; the placeholder in development builds, nothing in release |
+| Wrong thread; use after `Dispose`; `Dispose` of an asset-owned material or shader | `WrongThreadException`; `ObjectDisposedException`; `InvalidOperationException` |
+
+## 11. Testing
+
+In `tests/BrutalEngine.Rendering2D.Tests` and `tests/BrutalEngine.Rendering2D.Golden`, on Windows and Linux CI; the material importer's tests in `tests/BrutalEngine.Importers.Tests`.
+
+- **Pure tests** (no GPU): the handle encoding (index 0, generations skipping 0, stale handles after dispose and slot reuse, `MaxMaterials` and one more); parameter declarations (every type's slot packing, colours made linear, `Int` limits, each range edge on both sides, non-finite values); the typed text blocks round-tripping through `ApplyTo` and `Read`; the `SHDR` reader with one row per rule of the pipeline note's table, on both sides of each limit; section 3's reflection rules, one row per rule with a fixture payload breaking only it; the `MATL` reader with one row per field and per side of each limit, and the worked example's 107 bytes as a fixture; `ParseSource` with each property's errors and the built-in names; `Write` then the reader round-tripping; the material word's bits; glyph quads, UVs, colours, snapping (halves away from zero, negative positions) and the chunked resolve with a layout longer than `MaxGlyphsPerCall` (every glyph checked); shadows before faces in packet order; the icon table's sorted lookup and ids, and an unresolved icon; selection and caret quads against the text note's queries; shape distances per kind against hand-computed values, picking order and tolerance, grid spacing doubling past `MaxLines`, a filled concave polygon refused.
+- **Growth rows**: a shape store, the point store and the packet each grown well past their initial capacity in one frame, every entry checked.
+- **Allocation tests** (`GC.GetAllocatedBytesForCurrentThread`, background GC off in the project): 1,000 steady frames of text (cached and new glyphs, shadows, icons, selections), shapes and custom-material sprites through extract, prepare and record over the conformance device allocate 0 bytes; `LoadTimeWork` is set exactly on the first frame of a material per format and of a new page.
+- **GPU tests** (`[Trait("Category", "Gpu")]`, lavapipe in CI, the RTX 2070 SUPER locally, recorded in each PR): a custom material from the committed fixture shader (`dissolve`) drawn and read back, its varyings' locations and the flat `MaterialData` checked by value, which pins the `[[vk::location]]` interface and the `main` entry name; a material whose reflection breaks a rule refused; a material drawn into both sRGB formats; parameters changed between frames; glyph pages written by dirty regions, written whole after eviction (a page reset by the text note's eviction) and after device loss through the device's fault seam, after which materials, pages and shapes draw again; a stale handle after a material's reload. Each test project keeps one test without the trait (`.github/scripts/gpu-tests.sh:16-17`).
+- **Golden images** in `tests/BrutalEngine.Rendering2D.Golden` (`docs/04-repo-layout.md:58`), compared with TestUtilities' `ImageDiff` (`tests/TestUtilities/ImageDiff.cs:24`), references produced on lavapipe and real GPUs at the wider tolerance (`docs/05-testing-strategy.md:35`): each built-in material; each shape kind filled and outlined, with both caps, rounded corners, feathering, at zooms 0.5, 1, 2.5 and integer scales 1 to 3 in pixel-perfect views, plus a grid; bitmap text at exact pixels compared at **zero** tolerance in a `Screen` view at display scales 1 and 2 and a `PixelPerfect` view at scale 3; SDF text at 12, 24, 48 and 96 pixels with outlines, dilation and soft shadows; a custom material; rich text with colours, sizes, underlines and an icon; selection highlights and a caret.
+
+Mutation self-checks, for example: read the SDF sign the wrong way round, drop the half-pixel coverage offset, append shadows after faces, keep a pipeline layout across device loss, skip rebinding group 0 after a material pipeline, round snapping towards zero.
+
+## Levels of control
+
+What each level offers ([ADR-0019](../adr/0019-levels-of-control.md); docs/08 rule 2, `docs/08-workflow.md:11`):
+
+- **Use.** Sprites with the built-in sprite material; text through `TextRenderer2D.AddText` with the built-in bitmap and SDF materials; materials picked in the editor as `AssetRef<Material>` on `SpriteRenderer2D`; debug shapes through one `ShapeRenderer2D` hook.
+- **Configure.** Built-in material parameters (SDF outline, softness, dilation, shadows; bitmap shadows) in material assets or with `SdfTextParameters` on a `CreateInstance` copy; blend and filter; `MaterialData` per sprite; shape styles, units and spaces; the options' capacities.
+- **Extend.** These are level-3 extension points, public API under semver, documented and tested (section 11): **custom materials**, a Slang fragment shader against section 3's interface and rules, with declared parameters and textures, as assets or from code (`CreateShader`, `CreateMaterial`); **icon sources**, `SpriteIconSource2D` or any `IInlineIconSource` the game writes (Text's extension point, which `AddText` resolves only through `SpriteIconSource2D`; a game's own source draws its icons itself from `PositionedGlyph`); **shapes at any hook point**, as many renderers as layers need.
+- **Replace.** Draw your own text from Text's pages and glyphs with your own hook and pipeline (Text references no Graphics type); draw your own shapes or effects in a render hook; or skip this note entirely and use the 2D renderer's sprites. Every type here takes a renderer and no host, and every test drives it without `GameHost`, so this level is tested by construction.
+
+## Editor needs
+
+What the editor needs from materials, shapes and text drawing ([ADR-0020](../adr/0020-editor-before-1-0.md); docs/08 rule 2):
+
+- **Materials as assets.** `.material.json` files are created and edited by the editor's material inspector; scenes reference them as `AssetRef<Material>` (the GUID). The inspector shows each parameter by name, type and range (section 1) with matching widgets (sliders between `Min` and `Max`, colour pickers), the shader and entry point, blend and filter, and a texture slot per reflected set-1 texture binding. Edits apply live through `SetParameter` on the loaded asset and are saved to the source, which re-imports and hot-reloads (section 3).
+- **Gizmos, selection outlines and grids** through a `ShapeRenderer2D` in the Scene view's `Overlay` hook at constant pixel thickness, and gizmo picking with `Pick` (section 5).
+- **Crisp editor text** in bitmap mode at each window's display scale under the camera rule (section 6), and SDF text in game views.
+- **Several worlds and windows.** Materials and the text mirror belong to the renderer and device, not a world: the edit and play worlds' packets use the same materials and pages.
+- **Game-code reload** ([ADR-0021](../adr/0021-reload-game-code.md)): materials and shaders the game made from code, the game's icon sources and its shape renderers are game objects: the editor disposes them (and clears the hooks) before game code reloads. Asset materials survive, because the database owns them.
+
+## What the UI core needs
+
+The UI core draws through Rendering2D from M3 ([ADR-0024](../adr/0024-ui-core.md), decision 1: "anti-aliased shapes, rounded corners, borders, shadows, images, clipping", text display and editing). Requirements only; the UI core's note designs its side:
+
+- **Rounded rectangles and borders:** `RoundedRect` filled and outlined, in `World` units in a `Screen` view (content units). Met.
+- **Shadows:** a feathered filled rounded rectangle under a panel. Met.
+- **Text with carets and selection highlights:** `AddText`, `AddSelection` and `AddCaret` over Text's queries, bitmap text crisp at any display scale. Met.
+- **Images:** sprites and atlas regions (the 2D renderer note). Met.
+- **Painter's order mixing shapes with images and text inside one layer:** not met in M2. Shapes draw at hook points, after a whole layer; M3 adds shapes as packet entries (a built-in shape material on the instance path, `World` units only), which is additive.
+- **Clipping to a rectangle:** M3, through the 2D renderer note's reserved clip bits and a scissor per clip change, for packet entries and shapes alike.
+- **Nine-slice drawing:** M3, as nine sprites from a region's `NineSlice` data (the 2D renderer note, section 5); no new primitive is needed.
+
+## 12. Issue split
+
+Every row is counted the way the [2D renderer note's split](rendering2d.md#14-issue-split) counts: source with every XML doc section, in its units measured on `main`; one `PublicAPI.Unshipped.txt` line per public type and member, compiler-generated record members included; tests at the measured ratio of the row's closest analogue, plus any fixed part the row names.
+
+| Unit | Lines | Measured on `main` |
+|------|------:|--------------------|
+| `D`: a data member (property, factory, small method) | 13 | `src/BrutalEngine.Platform/Vfs/VfsPath.cs`: 188 for 14 members |
+| `L`: a member with an algorithm or a device call behind it | 24 | `src/BrutalEngine.Platform/Vfs/VirtualFileSystem.cs`: 291 for 12 members |
+| `R`: one behaviour or format rule | 24 | `src/BrutalEngine.Platform/Vfs/VfsPathParser.cs`: 307 for its 13 failure kinds |
+| `C`: one checked field or limit, with its message | 20 | `src/BrutalEngine.Graphics/Validation/CopyValidator.cs`: 565 for 29 checks |
+| `V`: a positional record struct of up to 4 fields | 35 | `src/BrutalEngine.Platform/MouseWheelData.cs`: 35 |
+| `E`*n*: an enum of *n* members | 11 + 4*n* | `src/BrutalEngine.Platform/MouseButton.cs`: 35 for 6 members |
+| `SH`: a shader with its manifest and loader | 129 | `samples/SpriteStress/Shaders/sprite.slang`: 80, `samples/SpriteStress/Shaders/shaders.cook.json`: 13 and `samples/SpriteStress/Rendering/SpriteShaders.cs`: 36 |
+
+| Tests | Ratio or lines | Measured on `main` |
+|-------|---------------:|--------------------|
+| Values and parsing | 1.6 × src | `tests/BrutalEngine.Platform.Tests/Vfs/VfsPathTests.cs` 597 and `tests/BrutalEngine.Platform.Tests/Vfs/VfsPathPropertyTests.cs` 204, for the 495 of `src/BrutalEngine.Platform/Vfs/VfsPath.cs` and `src/BrutalEngine.Platform/Vfs/VfsPathParser.cs` |
+| Checks | 1.6 × src | `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.cs` 390, `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.Textures.cs` 273 and `tests/BrutalEngine.Graphics.Tests/CopyValidatorTests.Writes.cs` 258, for `src/BrutalEngine.Graphics/Validation/CopyValidator.cs`'s 565 |
+| Stateful services | 1.5 × src | `tests/BrutalEngine.Platform.Tests/Vfs/VirtualFileSystemTests.cs` 438, for `src/BrutalEngine.Platform/Vfs/VirtualFileSystem.cs`'s 291 |
+| GPU renderers | 2.0 × src | `tests/SpriteStress.Tests/Rendering/SpriteRendererTests.cs` 465, `tests/SpriteStress.Tests/Rendering/SpriteRendererGpuTests.cs` 145, `tests/SpriteStress.Tests/Rendering/SpriteRig.cs` 280 and `tests/SpriteStress.Tests/Rendering/LossProbe.cs` 59, for the 481 of `samples/SpriteStress/Rendering/SpriteRenderer.cs`, `samples/SpriteStress/Rendering/SpriteInstance.cs` and `samples/SpriteStress/Rendering/SpriteShaders.cs` |
+| `G`: a golden-image test class | 80 | `tests/BrutalEngine.Graphics.Conformance/Passes/GoldenTests.cs` |
+
+In the Scope column each term is its lines, then its unit in parentheses; Src is their sum; "Tests from" is the row's ratio times its source, plus any fixed part; Counted is Src + API + Tests. The rows share the Rendering2D project and its `PublicAPI.Unshipped.txt` (M16 is in Importers), so they run one at a time in this order unless their blockers allow otherwise. `R`, `T`, `A` and `P` numbers are the split rows of the 2D renderer, text, asset database and asset pipeline notes.
+
+| Issue | Blocked by | Scope: lines (unit) | Src | API | Tests from | Tests | Counted |
+|-------|------------|---------------------|----:|----:|------------|------:|--------:|
+| M1 feat(rendering2d): add material kinds, blends and parameter values | R2 | `MaterialKind` 23 (E3); `MaterialBlend` 23 (E3); `MaterialParameterType` 31 (E5); `MaterialParameter2D` 65 (5 D); its value and range rules 24 (R); `MaterialTextureEntry` 52 (4 D) | 218 | 50 | 1.6 × 218 | 349 | 617 |
+| M2 feat(rendering2d): add shader descriptions | R1 | `Shader2D`'s members 117 (9 D); `ShaderEntryPoint2D` 35 (V); `ShaderBinding2D` 78 (6 D) | 230 | 42 | 1.6 × 230 | 368 | 640 |
+| M3 feat(rendering2d): read shader payload headers | M2 | the reader 24 (L); checks: the length, version, flags, the three counts, push-constant size and stages, matrix layout, the string table's bounds, the compiler tag, reserved bytes 180 (9 C) | 204 | 0 | 1.6 × 204 | 326 | 530 |
+| M4 feat(rendering2d): check shader payload tables | M3 | checks: each entry point's stage, name and code range with the SPIR-V magic; each binding's order, type, count and visibility; each vertex input's order and format; names as UTF-8 200 (10 C) | 200 | 0 | 1.6 × 200 | 320 | 520 |
+| M5 feat(rendering2d): add the material set | M1, R11 | `MaterialSet2DOptions` 39 (3 D); their validation 24 (R); `Create`, `Dispose` 48 (2 L); `Renderer`, `Statistics`, `TryGet` 39 (3 D); `MaterialSet2DStatistics` 52 (4 D); the handle table 24 (L); rules: index 0 is the sprite material, generations that skip 0, the `MaxMaterials` limit 72 (3 R) | 298 | 40 | 1.5 × 298 | 447 | 785 |
+| M6 feat(rendering2d): add materials and their options | M5, M2 | `MaterialOptions2D` 104 (8 D); their validation 24 (R); `Material`'s `Handle`, `Name`, `Kind`, `Blend`, `Filter`, `Shader`, `EntryPoint`, `IsDisposed` 104 (8 D) | 232 | 34 | 1.5 × 232 | 348 | 614 |
+| M7 feat(rendering2d): create shaders and custom materials from reflection | M6, M4 | `CreateShader` 24 (L); `CreateMaterial` 24 (L); rules: the fragment entry point by name, set 0 inside the renderer's group, the set-1 bindings allowed, no set above 1, no push constants, parameters need binding 0, texture names match set-1 bindings 168 (7 R); group 1's layout, buffer, sampler and bind group 24 (L) | 240 | 2 | 2.0 × 240 | 480 | 722 |
+| M8 feat(rendering2d): set material parameters and textures | M7 | `ParameterCount`, `GetParameter`, `TryFindParameter`, `SetParameter`, `TextureCount`, `GetTexture`, `SetTexture`, `Dispose` 104 (8 D); rules: one slot per parameter with colours made linear, dirty blocks written at `Record`, a texture change rebuilding group 1, values outside the range refused 96 (4 R); `CreateInstance` 24 (L) | 224 | 9 | 1.5 × 224 | 336 | 569 |
+| M9 feat(rendering2d): draw material batches | M8, R13 | the `material2d` shader with its manifest and loader 129 (SH); pipeline layouts at first use 24 (L); pipelines per target format at first use 24 (L); rules: groups 0 and 1 and the push constants set again after a material pipeline, a stale handle refused in `Prepare`, the blend mapping with additive as One/One 72 (3 R) | 249 | 0 | 2.0 × 249 | 498 | 747 |
+| M10 feat(rendering2d): add the built-in text materials | M9 | `BitmapText`, `SdfText` 26 (2 D); `SdfTextParameters`' fields 91 (7 D); `BitmapTextParameters`' fields 26 (2 D); their `ApplyTo` and `Read` 96 (4 L) | 239 | 40 | 1.6 × 239 | 382 | 661 |
+| M11 feat(rendering2d): recreate materials after device loss | M9 | `OnDeviceLost`, `OnDeviceRecreated` 48 (2 L); rules: code-made materials recreated in place with their handles, pipeline layouts and pipelines made again at first use 48 (2 R) | 96 | 0 | 2.0 × 96 | 192 | 288 |
+| M12 feat(rendering2d): read material payloads | M1 | the reader 24 (L); checks: the length, version, kind, blend, filter, the two counts, reserved bytes, the shader id by kind, the entry point's length, the exact total 200 (10 C) | 224 | 0 | 1.6 × 224 | 358 | 582 |
+| M13 feat(rendering2d): check material parameters and textures and write payloads | M12 | checks: parameter names, their uniqueness, types, finite values, values inside the range, colours; texture names and ids 140 (7 C); `MaterialPayload.Write` 24 (L); `MaterialPayloadContent` 91 (7 D) | 255 | 26 | 1.6 × 255 | 408 | 689 |
+| M14 feat(rendering2d): parse material sources | M13 | `MaterialPayload.ParseSource` 24 (L); `MaterialSourceDocument` 78 (6 D); rules: the JSON shape and version, the shader reference, parameter declarations, the texture list, blend and filter names, unknown properties refused 144 (6 R) | 246 | 22 | 1.6 × 246 | 394 | 662 |
+| M15 feat(rendering2d): load shaders and materials as assets | M8, M14, R27; A14, A16, A35 | `ShaderLoader` 65 (5 D); `MaterialLoader` 65 (5 D); rules: dependencies through the load context, device-loss recreation and release reasons, the owner-thread pairing 72 (3 R); `SpriteRenderer2D.Material` 13 (D); the extractor's material resolution 24 (R) | 239 | 11 | 1.5 × 239 | 358 | 608 |
+| M16 feat(importers): import materials | M14; P10 | the importer and its import 24 (L); rules: built-in names or `.slang` paths, `.png` and `.tga` texture paths, sidecars resolved and listed as dependencies, `BEC2801` to `BEC2803`, the payload written through `MaterialPayload.Write` 120 (5 R) | 144 | 0 | 1.6 × 144 | 230 | 374 |
+| M17 feat(rendering2d): add text drawing types | M10 | `TextRenderer2DOptions` 65 (5 D); their validation 24 (R); `TextDraw2D` 78 (6 D); `TextRenderer2DStatistics` 78 (6 D) | 245 | 59 | 1.6 × 245 | 392 | 696 |
+| M18 feat(rendering2d): mirror glyph pages | M17; T10 | `Create`, `Dispose` 48 (2 L); `Upload` 24 (L); `Text`, `Statistics` 26 (2 D); rules: page textures at first use, dirty-region writes, whole writes for a page back in use or after recreation, freed pages destroyed, one mirror per system 120 (5 R) | 218 | 5 | 2.0 × 218 | 436 | 659 |
+| M19 feat(rendering2d): draw laid-out text | M18; T20 | `AddText` 24 (L); rules: glyph quads from bearings and scale, resolving in chunks, colour multiplication, the material word, the material and mode check, snapping in bitmap mode, shadows first, underlines 192 (8 R) | 216 | 1 | 2.0 × 216 | 432 | 649 |
+| M20 feat(rendering2d): draw inline icons, carets and selections | M19, R18 | `SpriteIconSource2D` 65 (5 D); `SpriteIcon2D` 52 (4 D); rules: the sorted name table, icon quads from regions, the placeholder in development 72 (3 R); `AddSelection`, `AddCaret` 48 (2 L) | 237 | 28 | 1.6 × 237 | 379 | 644 |
+| M21 feat(rendering2d): add shape styles | R1 | `ShapeStyle2D` 104 (8 D); `ShapeFill` 19 (E2); `ShapeUnits` 19 (E2); `ShapeSpace` 19 (E2); `LineCap` 19 (E2) | 180 | 36 | 1.6 × 180 | 288 | 504 |
+| M22 feat(rendering2d): add shape geometry values and options | M21 | `ShapeRect2D` 35 (V); `ShapeGrid2D` 35 (V); `ShapeHit2D` 35 (V); `ShapePick2D` 35 (V); `ShapeRenderer2DOptions` 52 (4 D); their validation 24 (R) | 216 | 57 | 1.6 × 216 | 346 | 619 |
+| M23 feat(rendering2d): collect shapes | M22 | `Count`, `Clear`, `Line`, `Rect`, `RoundedRect`, `Circle`, `Polygon`, `Polyline`, `Grid` 117 (9 D); rules: growth up to `MaxShapes`, the point store and its limits 48 (2 R); `Statistics` 13 (D); `ShapeRenderer2DStatistics` 39 (3 D) | 217 | 23 | 1.5 × 217 | 326 | 566 |
+| M24 feat(rendering2d): draw shapes in render hooks | M23, R25 | the `shapes2d` shader with its manifest and loader 129 (SH); `Create`, `Dispose` 48 (2 L); `Record` 24 (L); rules: positions and thicknesses in the pass's pixels, instance packing 48 (2 R) | 249 | 3 | 2.0 × 249 | 498 | 750 |
+| M25 feat(rendering2d): pick shapes, draw grids and recover shapes after device loss | M24 | `Pick` 24 (L); rules: per-kind pixel distances with the tolerance, topmost first, grid lines with the density cap, culling against the pass's area, device-loss recreation 120 (5 R) | 144 | 1 | 2.0 × 144 | 288 | 433 |
+| M26 test(rendering2d): add material, text and shape golden images | M11, M20, M25; R30 | golden-image test classes only | 0 | 0 | 2.0 × 0 + G 80 + G 80 + G 80 + G 80 + G 80 + G 80 | 480 | 480 |
+
+Rows below 400 are kept where merging two would pass 800: M11, device loss (with M9, 1,035; with M10, 949), and M16, the importer (with M14, 1,036; with M15, 982). The rows come to about 15,600 counted lines, every row under the ~800-line PR cap. M15 adds `SpriteRenderer2D`'s `Material` field and its resolution, which R27 leaves out (the 2D renderer note's split). M9 and M24 add their shaders to a committed `shaders.cook.json`, so the cook job re-cooks them. Each issue's CHANGELOG entry goes under `## [Unreleased]`.
+
+## Consistency with docs/03, ADR-0012 and the graphics note
+
+| They say | This note | Why |
+|----------|-----------|-----|
+| "A small set of built-in materials (unlit, lit, SDF text, custom)" (3.9) | Sprite (unlit), bitmap text, SDF text and custom in M2; no lit material | Lighting and normal maps are M6 (3.9's lighting bullet) |
+| "Custom materials are Slang shaders with declared parameters" (3.9) | Fragment-only custom shaders; parameters declared in the material, textures by the shader's bindings | The `SHDR` binding table doesn't reflect a uniform block's members (section 3) |
+| "Lines, rectangles, circles and polygons (anti-aliased)" (3.9) | All four, filled and outlined; filled polygons convex | Analytic coverage needs a convex distance; concave fills wait for a need |
+| "Bitmap (pixel fonts, exact pixel output) and SDF ... with outlines and shadows" (3.12) | Both, with the camera rule for exact pixels | The text note leaves the rule here |
+| "Cooked SPIR-V plus reflection data" (3.8) | Built-in shaders keep C# layouts; custom materials use reflection | ADR-0012 and the graphics note's deviation, kept until their ADR |
+
+Every ADR-0012 rule holds: the built-in shaders are committed Slang and SPIR-V, re-cooked by CI, with C#-declared layouts. Every graphics-note contract is used as written: one shader module per stage, pipeline layouts from bind group layout handles, render-target formats baked into pipelines (`docs/design/graphics.md:566`), frame and persistent bind groups (`docs/design/graphics.md:619`), `WriteBuffer` and `WriteTexture`, transient allocations, and owners for device loss. Nothing deviates from an ADR, and no Graphics change is needed.
+
+**Changes to the merged notes,** both from the clarification on #293 (comment 7841865718): the 2D renderer note's section 7 (`SpriteRenderer2D` is 80 bytes with `uint MaterialData` and `AssetRef<Material> Material`; the extractor resolves the material) and its R27 row; the asset pipeline note's importer table (the `material` row) and diagnostics table (the `BEC28xx` row).
+
+## Not verified
+
+- The note is design only; nothing in it has run. The worked `MATL` example was produced and checked by a scratch writer and reader written from section 4, outside the repository.
+- The Slang interface rules (`[[vk::location]]` and `[[vk::binding]]` attributes, `nointerpolation`, the `main` entry name in the shader importer's output, which compiles as the shader verb does) are cited from Slang's documentation and the cook tool's code, not observed; M7's and M9's GPU tests pin them.
+- FreeType's SDF sign convention is read from its header documentation, not observed; M10's golden images show it.
+- Vulkan's interface matching between separately compiled vertex and fragment modules by location is from the specification ("Shader Interfaces", https://docs.vulkan.org/spec/latest/chapters/interfaces.html), not observed here.
+- A later `SHDR` version that reflects uniform members would let the loader check a material's parameter block against its shader; that is a follow-up for the asset pipeline note's format.
