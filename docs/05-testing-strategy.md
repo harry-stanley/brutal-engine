@@ -19,7 +19,7 @@
 | Fuzz | Asset readers, pack TOC, text/JSON importers, network packet parsers (SharpFuzz) | Nightly, 30 min per target. Crashes become regression tests | Monitored |
 | Benchmarks | BenchmarkDotNet suites plus frame-time budgets for reference scenes (e.g. 100k sprites) | Nightly, results stored and compared against a baseline | A >10% regression opens an issue automatically |
 | Soak | Sample games played by a scripted input bot for 60 minutes: memory flat, no errors, no leaks | Nightly on self-hosted machines | Monitored |
-| Manual QA | Release-candidate checklist on real hardware (multi-monitor, DPI change, gamepad hot-plug, sleep/resume, audio device switch) | Before each release | Release gate |
+| Manual QA | [Release-candidate checklist](qa-checklist.md) on real hardware (multi-monitor, DPI change, gamepad hot-plug, sleep/resume, audio device switch) | Before each release | Release gate |
 
 ## GPU testing without GPUs
 
