@@ -245,3 +245,80 @@ Each `unsafe` block's comment states one of these arguments:
 3. **Copying a bitmap into a page.** The copy is bounded by the region the packer returned (width and rows checked against the region before the copy, which was sized from them) and by `rows × |pitch|` of the source; a negative pitch (bottom-up rows) is read from the last row.
 4. **Memory callbacks.** `User` holds a `GCHandle` that is freed only after `FT_Done_Library` returned; the callbacks are static `UnmanagedCallersOnly` methods (fixed entry points) and catch every exception.
 5. **Property names** are UTF-8 literals (`"sdf"u8`, `"spread"u8`), which live in the assembly's data and need no pinning; the property value is a local `int` whose address FreeType reads during the call only.
+
+## 3. Faces from memory
+
+- **Ownership.** `LoadFont(data, options)` checks `data.Length` against `MaxFontBytes` (`InvalidData` above it, `InvalidData` for an empty span), allocates `data.Length` bytes from `TextSystemOptions.Allocator`, copies, and calls `FT_New_Memory_Face`. The `Font` owns that memory for its lifetime; `Dispose` calls `FT_Done_Face` and then frees it. If any step after the copy fails, the face (if created) and the copy are released before the `Result` returns, so a failed load holds nothing.
+- **Face index.** `FontOptions.FaceIndex` selects a face in a collection (TTC/OTC); an index past the end fails in `FT_New_Memory_Face` with `Invalid_Argument`, which `LoadFont` reports as `InvalidData` naming the index (not `FtCheck`'s default `Native`). The font importer accepts single fonts only (#283); code-first users may load collections.
+- **Formats.** **Decision: TrueType outlines and OpenType CFF only**: `FT_Get_Font_Format` must return `"TrueType"` or `"CFF"`; anything else FreeType can open (Type 1, CID-keyed Type 1, BDF, PCF, Windows FNT, PFR) is `Unsupported`, so the engine's test matrix covers every accepted format. **Variable fonts are accepted at their default instance** (no axis API in M2; most current open-source families ship variable). Bitmap-only TrueType (embedded strikes, no outlines) is accepted for bitmap mode at its strike sizes (section 4).
+- **Required:** a Unicode character map (`FT_Select_Charmap(FT_ENCODING_UNICODE)`; failure is `Unsupported`, "no Unicode character map") and at least one glyph (`num_glyphs` > 0, else `InvalidData`). Colour-only fonts (`FT_FACE_FLAG_COLOR` with no outlines) are `Unsupported`.
+- **A corrupt font** fails with FreeType's status mapped by `FtCheck` (`InvalidData` or `Unsupported`, with FreeType's error name). Corruption FreeType only finds when loading a glyph surfaces later as a missing glyph (section 6), logged once per font at `Warning`.
+- `FamilyName`, `StyleName` and `Name` are read once into managed strings (Latin-1/ASCII as FreeType reports them); they allocate at load only.
+
+## 4. Rasterisation
+
+**Bitmap mode.** Glyphs are rasterised at the exact pixel size `p = round(Size × RasterScale)`, 1 to 1,024 (section 6's options; above 1,024 the glyph is laid out but never resident). Per `FontHinting`:
+
+| Hinting | Load flags | Render mode | Output |
+|---------|-----------|-------------|--------|
+| `Normal` | `FT_LOAD_TARGET_NORMAL` | `FT_RENDER_MODE_NORMAL` | 8-bit coverage |
+| `Light` | `FT_LOAD_TARGET_LIGHT` | `FT_RENDER_MODE_LIGHT` | 8-bit coverage, vertical-only hinting |
+| `None` | `FT_LOAD_NO_HINTING` | `FT_RENDER_MODE_NORMAL` | 8-bit coverage, unhinted |
+| `Mono` | `FT_LOAD_TARGET_MONO` | `FT_RENDER_MODE_MONO` | 1-bit, converted by `FT_Bitmap_Convert` to 8-bit (0 or 1) and scaled to 0 or 255 |
+
+`Mono` is the pixel-font mode: exact pixel output with no anti-aliasing. Its glyphs are drawn at whole-pixel positions (section 6) and sampled with nearest filtering by Rendering2D (#293). Pixel fonts are sized at multiples of their design size; that is the game's choice, not enforced. **Embedded bitmap strikes:** in bitmap mode `FT_LOAD_NO_BITMAP` is not set, so FreeType uses a strike whose size equals `p` when the font has one; a bitmap-only font is set with `FT_Select_Size` to the strike whose `y_ppem` (26.6) equals `p` × 64, and a size it lacks leaves those glyphs non-resident and flagged `Missing` (layout still uses the nearest strike's metrics, scaled). A bitmap whose `pixel_mode` isn't `MONO` or `GRAY` (colour strikes) is refused: the glyph is `Missing`.
+
+**SDF mode.** Glyphs load with `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP` at the SDF raster size and render with `FT_RENDER_MODE_SDF` (`freetype/freetype.h:3796`), FreeType's `sdf` module: 8-bit values where 128 is the outline and `128 * (distance / spread + 1)` clamps to 0-255 (`freetype/ftdriver.h:824-834`). `spread` is a **library-wide** property, so before rendering an SDF glyph Text sets `FT_Property_Set(library, "sdf", "spread", &spread)` to the font's `SdfSpread` whenever it differs from the value last set. The probe found the module accepts 2 to 32 and rejects 0, 1, 33 and 64 with `Invalid_Argument`; `FontOptions` validates the same range (the importer's draft range of 1-32 in #283 must start at 2). **Raster size versus displayed size:** an SDF glyph is rendered once at a raster size and scaled when drawn. The raster size is the font's smallest baked size at or above the displayed pixel size (largest if none), or `SdfRasterSize` for a font with no baked sizes, so one atlas entry serves every displayed size. Bitmap-only fonts in SDF mode leave every glyph `Missing`.
+
+**Metrics and units.** FreeType reports glyph metrics and advances in 26.6 fixed point (1/64 pixel) at the size set; face metrics through `FT_Size_Metrics` (ascender, descender, height, 26.6). Text converts to content units once, when a glyph's metrics enter the cache: bitmap mode divides pixels by `RasterScale`; SDF mode multiplies unhinted raster-size pixels by `Size / rasterSize`. Atlas bearings and regions stay in texels (section 5); `PositionedGlyph.Scale` converts them (section 6).
+
+### Display scale and high-DPI
+
+Text lays out in **content units**, the Platform's unit for UI and gameplay (`ContentSize`; [platform note](platform.md#window-coordinates-pixels-and-content-units)). `TextLayoutOptions.RasterScale` is the target window's `DisplayScale`: pixels per content unit, never `Size` or `PixelDensity`, so scaling happens once, from pixels, on every OS. A bitmap glyph's pixel size is part of its `GlyphKey`, so text laid out for a window at 1.5 and another at 2.0 rasterises two entries, each crisp; when a window's scale changes (`WindowDisplayScaleChanged`), its next layout uses new keys and the old entries age out of the atlas (section 5). The editor's mixed-DPI monitors therefore need no Text call beyond laying out with each window's scale. SDF text is scale-independent by construction.
+
+**Determinism across OSes.** Windows and Linux load the same FreeType version, built by BRUTAL from one source revision (the package notices name `VER-2-14-3-55-g7e0e56f84`), but compiled by different toolchains with build options the headers don't show (section 6, kerning). Byte-identical glyph bitmaps are therefore **expected but not verified**: a test rasterises a fixed glyph set of each committed test font in every mode at fixed sizes and compares CRC-32s of the bitmaps with one committed expectation file on both CI OSes (section 13). If they differ, the expectation becomes per-OS, and the cooker's determinism is stated per OS (#283).
+
+## 5. Dynamic atlases
+
+```csharp
+public sealed class GlyphAtlas                                     // owner thread
+{
+    public FontRenderMode Mode { get; }
+    public int PageSize { get; }                                   // texels per side
+    public int PageCount { get; }                                  // page slots, in use or free
+    public long Version { get; }                                   // + 1 on any page change
+    public AtlasPage GetPage(int index);                           // ArgumentOutOfRangeException
+    public int Resolve(ReadOnlySpan<PositionedGlyph> glyphs, Span<AtlasGlyph> destination);   // rasterises misses
+    public bool TryGet(in GlyphKey key, out AtlasGlyph glyph);     // never rasterises
+}
+
+public sealed class AtlasPage                                      // owner thread
+{
+    public int Index { get; }
+    public bool IsInUse { get; }
+    public bool IsPinned { get; }                                  // a cooked font's baked page (section 9)
+    public long Version { get; }                                   // + 1 per texel change or reset; 0 never written
+    public ReadOnlySpan<byte> Texels { get; }                      // R8Unorm, PageSize x PageSize, rows top to bottom; empty when not in use
+    public bool TryTakeDirtyRegion(out AtlasRegion region);        // the union of changes since the last take; clears it
+}
+
+public readonly record struct AtlasRegion(int X, int Y, int Width, int Height);   // texels
+
+public readonly record struct AtlasGlyph
+{
+    public bool IsResident { get; init; }                          // false: draw nothing (Missing, icon, overflow)
+    public int Page { get; init; }
+    public AtlasRegion Region { get; init; }                       // the bitmap, padding excluded
+    public int BearingX { get; init; }                             // FT bitmap_left, texels
+    public int BearingY { get; init; }                             // FT bitmap_top, texels, up from the baseline
+}
+```
+
+- **Two atlases per system**, one per render mode, because Rendering2D samples them differently (nearest or linear coverage versus distance). Each has up to `MaxDynamicPages` dynamic pages plus the pinned pages of loaded cooked fonts. Pages are `PageSize × PageSize` bytes of `R8Unorm` texels in `TextSystemOptions.Allocator` memory, allocated when first needed and zeroed; pinned pages are copied from the font payload at load. **Memory bound:** `(MaxDynamicPages × 2 + pinned pages) × PageSize²` bytes: 8 MiB with the defaults, plus the managed glyph table (`MaxCachedGlyphs` entries per atlas, allocated at `Create`).
+- **The packer: skyline, bottom-left.** Decision: a skyline packer per dynamic page (the position with the lowest top, then the leftmost), deterministic for a given insertion order, with good density for the mixed glyph heights several sizes produce; a whole page resets on eviction, so no free-list is needed. **Padding:** 1 texel on every side of each glyph in both modes, so linear filtering never reads a neighbour; SDF bitmaps already carry the spread around the outline. A glyph larger than a page (with padding) is never resident and counted as an overflow.
+- **The glyph cache key** is `GlyphKey`: the font, the glyph index, the pixel size (bitmap: `p`; SDF: the raster size), the mode and the hinting. Each atlas keeps an open-addressing table of `MaxCachedGlyphs` entries.
+- **`Resolve`** writes one `AtlasGlyph` per input glyph (destination at least as long, else `ArgumentException`) and returns the number resident. A cache hit touches the entry's page with the current frame stamp. A miss rasterises the glyph (section 4), packs it into a dynamic page and copies the bitmap in, growing the page's dirty region and `Version`. Icons and `Missing` glyphs are not resident.
+- **Eviction is per page, least recently used, never this frame's.** When no dynamic page has room: a new page if fewer than `MaxDynamicPages` are in use, else the dynamic page with the oldest frame stamp **older than the current frame** is reset (its glyph entries removed, texels zeroed, the whole page dirty, `Version` + 1). If every dynamic page was used in the current frame, the glyph is left non-resident for this frame, `AtlasOverflows` grows, and a `Warning` is logged once per system ("glyph atlas full: raise MaxDynamicPages or AtlasPageSize"). So an `AtlasGlyph` resolved in a frame stays valid until the next `BeginFrame`. The cache table filling up evicts the same way.
+- **Glyph runs and evicted glyphs.** Layout output never holds atlas positions: `PositionedGlyph` holds a `GlyphKey` (section 6), and a renderer resolves keys each frame it draws. An evicted glyph is therefore rasterised again at its next `Resolve`, at the cost of the rasterisation; no laid-out text is ever stale. Glyphs of a disposed font are removed from the table at `Font.Dispose`; their texels are reclaimed when their page is evicted.
+- **Rendering2D's mirror (the contract with #293).** One mirror per atlas: Rendering2D creates one `R8Unorm` texture per page in use, and once per frame, after its `Resolve` calls and before drawing, takes each page's dirty region and uploads those texels from `Texels`. A page that stopped being in use, or whose `Version` it hasn't seen after device recreation, is uploaded whole. A `Texels` span stays valid until its page is freed (a pinned page's font disposed, or the system disposed), and its contents change at the next `Resolve` or eviction, so it is read immediately. A second consumer of the same atlas (a second device) can't share the dirty regions and uploads whole pages whenever their `Version` changes.
+- **Pre-baked pages.** A cooked font's pages (section 9) join its mode's atlas as pinned pages: never packed into, never evicted, removed at `Font.Dispose` (the slot becomes free, `Version` + 1). Their glyphs enter the cache table at load, so text in baked sizes never rasterises.
