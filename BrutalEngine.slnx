@@ -37,6 +37,7 @@
     <Project Path="tests/BrutalEngine.Input.Tests/BrutalEngine.Input.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Platform.Tests/BrutalEngine.Platform.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Platform.Sdl3.Tests/BrutalEngine.Platform.Sdl3.Tests.csproj" />
+    <Project Path="tests/BrutalEngine.Publish.Tests/BrutalEngine.Publish.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Rendering2D.Tests/BrutalEngine.Rendering2D.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Runtime.Tests/BrutalEngine.Runtime.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Text.Tests/BrutalEngine.Text.Tests.csproj" />

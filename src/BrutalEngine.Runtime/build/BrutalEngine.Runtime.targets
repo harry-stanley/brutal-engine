@@ -1,0 +1,40 @@
+<Project>
+  <!--
+    The publish targets (docs/design/publishing.md section 1, "Delivery"). The package carries this file under
+    buildTransitive/, so NuGet imports it into every project that references BrutalEngine.Runtime, directly or through
+    another package. It is imported after the project body, so each property below is read once, after the game's own
+    value wherever the project set it. Later publishing steps (licence files, exclusions, cooking, signing, archives) add
+    their targets here.
+
+    Public: the BrutalEngine* properties below. Everything named _BrutalEngine* is private.
+  -->
+
+  <!--
+    The defaults of the public MSBuild contract (the design note's table). A property the game set, even in a file
+    imported before this one, keeps its value. MSBuild reads an empty value as unset, so it gets the default too, except
+    from the command line: a global property can't be overridden, so -p:BrutalEngineCook= stays empty.
+  -->
+  <PropertyGroup>
+    <BrutalEnginePublishSteps Condition="'$(BrutalEnginePublishSteps)' == ''">true</BrutalEnginePublishSteps>
+    <!-- The project note sets this default too, through the Assets package's props; relative to the project folder. -->
+    <BrutalEngineAssetsDirectory Condition="'$(BrutalEngineAssetsDirectory)' == ''">Assets/</BrutalEngineAssetsDirectory>
+    <_BrutalEngineAssetsFullPath>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BrutalEngineAssetsDirectory)'))</_BrutalEngineAssetsFullPath>
+    <BrutalEngineCook Condition="'$(BrutalEngineCook)' == '' and Exists('$(_BrutalEngineAssetsFullPath)')">true</BrutalEngineCook>
+    <BrutalEngineCook Condition="'$(BrutalEngineCook)' == ''">false</BrutalEngineCook>
+    <!-- BrutalEngineCookCommand: empty means the cook tool of the package's own version (section 2). -->
+    <BrutalEngineCookLocked Condition="'$(BrutalEngineCookLocked)' == ''">false</BrutalEngineCookLocked>
+    <BrutalEngineCookWarningsAsErrors Condition="'$(BrutalEngineCookWarningsAsErrors)' == ''">false</BrutalEngineCookWarningsAsErrors>
+    <!-- BrutalEngineCookJobs: empty means the cooker's own default. -->
+    <BrutalEngineCookCompression Condition="'$(BrutalEngineCookCompression)' == ''">auto</BrutalEngineCookCompression>
+    <BrutalEngineLicenceFiles Condition="'$(BrutalEngineLicenceFiles)' == ''">true</BrutalEngineLicenceFiles>
+    <!-- The .NET SDK defaults Product to the assembly name before this file is imported. -->
+    <BrutalEngineCreditsTitle Condition="'$(BrutalEngineCreditsTitle)' == ''">$(Product)</BrutalEngineCreditsTitle>
+    <BrutalEngineSymbols Condition="'$(BrutalEngineSymbols)' == ''">separate</BrutalEngineSymbols>
+    <BrutalEngineSymbolsDirectory Condition="'$(BrutalEngineSymbolsDirectory)' == ''">$(PublishDir)../symbols/</BrutalEngineSymbolsDirectory>
+    <BrutalEngineArchive Condition="'$(BrutalEngineArchive)' == ''">none</BrutalEngineArchive>
+    <BrutalEngineArchiveName Condition="'$(BrutalEngineArchiveName)' == ''">$(AssemblyName)-$(Version)-$(RuntimeIdentifier)</BrutalEngineArchiveName>
+    <BrutalEngineArchiveDirectory Condition="'$(BrutalEngineArchiveDirectory)' == ''">$(PublishDir)../</BrutalEngineArchiveDirectory>
+    <BrutalEngineSigning Condition="'$(BrutalEngineSigning)' == ''">auto</BrutalEngineSigning>
+    <!-- BrutalEngineSignCommand: empty means no signing command. -->
+  </PropertyGroup>
+</Project>

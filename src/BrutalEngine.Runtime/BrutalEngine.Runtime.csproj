@@ -43,4 +43,12 @@
   <ItemGroup>
     <None Update="build/BrutalEngine.Runtime.props" Pack="true" PackagePath="buildTransitive/BrutalEngine.Runtime.props" />
   </ItemGroup>
+
+  <!--
+    The publish targets (docs/design/publishing.md section 1, "Delivery"), imported into every consumer after its
+    project body, also through another package.
+  -->
+  <ItemGroup>
+    <None Update="build/BrutalEngine.Runtime.targets" Pack="true" PackagePath="buildTransitive/BrutalEngine.Runtime.targets" />
+  </ItemGroup>
 </Project>

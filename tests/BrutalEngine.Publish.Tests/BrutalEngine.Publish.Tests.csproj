@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The publish targets' tests (docs/design/publishing.md section 12). Each row writes a game project into a temporary
+    folder and runs dotnet msbuild over it, so every test carries the trait Category=Publish, which CI runs in a step of
+    its own. Runtime is referenced only to build it first: the package rows pack the already built project without
+    building it, and nothing here calls into it.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/BrutalEngine.Runtime/BrutalEngine.Runtime.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>
