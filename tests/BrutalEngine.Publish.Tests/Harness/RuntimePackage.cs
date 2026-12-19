@@ -42,21 +42,30 @@ internal sealed class RuntimePackage : IDisposable
     {
         string directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "BrutalEngine.Publish.Tests", "pack-" + Guid.NewGuid().ToString("N"));
         _ = System.IO.Directory.CreateDirectory(directory);
-        ProcessResult result = await DotnetProcess.RunAsync(
-            [
-                "pack", Repository.RuntimeProject, "-c", Repository.Configuration, "--no-build", "--no-restore", "-o", directory,
-                "-p:NuspecOutputPath=" + System.IO.Path.Combine(directory, "nuspec") + System.IO.Path.DirectorySeparatorChar,
-                "-p:EnablePackageValidation=false", "-nologo", "-nodeReuse:false",
-            ],
-            _timeout);
-        Assert.True(result.ExitCode == 0, $"dotnet pack exited with {result.ExitCode}:\n{result.Output}");
+        try
+        {
+            ProcessResult result = await DotnetProcess.RunAsync(
+                [
+                    "pack", Repository.RuntimeProject, "-c", Repository.Configuration, "--no-build", "--no-restore", "-o", directory,
+                    "-p:NuspecOutputPath=" + System.IO.Path.Combine(directory, "nuspec") + System.IO.Path.DirectorySeparatorChar,
+                    "-p:EnablePackageValidation=false", "-nologo", "-nodeReuse:false",
+                ],
+                _timeout);
+            Assert.True(result.ExitCode == 0, $"dotnet pack exited with {result.ExitCode}:\n{result.Output}");
 
-        string package = Assert.Single(System.IO.Directory.GetFiles(directory, Repository.RuntimeName + ".*.nupkg"));
-        using ZipArchive archive = ZipFile.OpenRead(package);
-        ZipArchiveEntry nuspec = archive.GetEntry(Repository.RuntimeName + ".nuspec")!;
-        using Stream stream = nuspec.Open();
-        string version = XDocument.Load(stream).Descendants().Single(e => e.Name.LocalName == "version").Value;
-        return new RuntimePackage(directory, package, version);
+            string package = Assert.Single(System.IO.Directory.GetFiles(directory, Repository.RuntimeName + ".*.nupkg"));
+            using ZipArchive archive = ZipFile.OpenRead(package);
+            ZipArchiveEntry nuspec = archive.GetEntry(Repository.RuntimeName + ".nuspec")!;
+            using Stream stream = nuspec.Open();
+            string version = XDocument.Load(stream).Descendants().Single(e => e.Name.LocalName == "version").Value;
+            return new RuntimePackage(directory, package, version);
+        }
+        catch
+        {
+            // Nothing owns the folder yet, so a failed pack or a missing package deletes it here.
+            System.IO.Directory.Delete(directory, recursive: true);
+            throw;
+        }
     }
 
     /// <summary>Returns the bytes of the package entry at <paramref name="entryPath"/>, or null when there is none.</summary>
