@@ -255,8 +255,8 @@ public sealed class TilePropertiesTests
     [Fact]
     public void Lookups_DoNotAllocate()
     {
-        // Every getter through a property of its type, Name and Type, Count, the indexer, TryFind (a hit and a miss)
-        // and FindAll. The names and the store are made outside the window. Warmed up first, so first-use runtime
+        // Every getter through a property of its type, Name and Type, Count, the indexer, and TryFind and FindAll (each
+        // a hit and a miss). The names and the store are made outside the window. Warmed up first, so first-use runtime
         // work stays out of the window.
         TilePropertyType[] types = Enum.GetValues<TilePropertyType>();
         string[] names = Array.ConvertAll(types, static type => type.ToString());
@@ -283,6 +283,7 @@ public sealed class TilePropertiesTests
             checksum += properties.TryFind(name, out TileProperty found) ? 1 : 0;
             checksum += properties.TryFind("missing", out _) ? 2 : 0;
             checksum += properties.FindAll(name, out int first) + first + properties.Count;
+            checksum += properties.FindAll("missing", out int none) + none;
             checksum += found.Name.Length + (int)found.Type;
             checksum += Read(properties[i % properties.Count]);
         }
