@@ -1,0 +1,163 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net11.0": {
+      "Ahwoo.BRUTAL.FreeType": {
+        "type": "Direct",
+        "requested": "[2026.10.2, )",
+        "resolved": "2026.10.2",
+        "contentHash": "QCEzHp+De3y83CAPghyHv99eM2Pu9jCpXlhjZTd9SYJRVHCcQNDBifFxdHAdMWaYcNoP51LfHXfZDUDv7/EklA==",
+        "dependencies": {
+          "Ahwoo.BRUTAL.Core": "2026.10.4",
+          "Ahwoo.BRUTAL.ZLib": "2026.10.2"
+        }
+      },
+      "Microsoft.CodeAnalysis.PublicApiAnalyzers": {
+        "type": "Direct",
+        "requested": "[5.6.0, )",
+        "resolved": "5.6.0",
+        "contentHash": "W4kJGezNIKLzo0Ak5FAQDFvkMf2U7DtGL4THmHyRSApfKsKt5V+eX/bU0ZLKAt/uf9Bb2o1bi0YDKj/GRB/vYQ=="
+      },
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "ip8/LkbVXCEuHXMQnySmDfEk0ggxwmpE91sv5gyiDr0V9YHocO2Sy0GqrT6RYunyuIMpIjse5To5t3mom8NtSg=="
+      },
+      "MinVer": {
+        "type": "Direct",
+        "requested": "[8.0.0, )",
+        "resolved": "8.0.0",
+        "contentHash": "AJy/KVjXgUbgjf6HiI8wAk4DSSq0SCmvXQF8aU6IB+pnIQq+YJvofvMczug2hqO8yEvnQY557ryew66KPpyCsA=="
+      },
+      "Ahwoo.BRUTAL.Core": {
+        "type": "Transitive",
+        "resolved": "2026.10.4",
+        "contentHash": "7fAX/NyQIWtxP8b6bU6yBeN5lcbjVvhxFgVCanD4LYaGJzuhAA2/GDaOWiw1or7lJmddlAZgfuhqHaUOR33s4Q==",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "8.4.2",
+          "Microsoft.Extensions.Logging": "10.0.0",
+          "Microsoft.Extensions.Logging.Console": "10.0.0"
+        }
+      },
+      "Ahwoo.BRUTAL.ZLib": {
+        "type": "Transitive",
+        "resolved": "2026.10.2",
+        "contentHash": "9DEO2pufrUrSy2fy7vWvpxuzQzuKvJtLxgrhSIHpdYXsbHYwkgmXq2PKyFikp/CVWSaZAKgg6L9tJekOi5MFGw=="
+      },
+      "CommunityToolkit.HighPerformance": {
+        "type": "Transitive",
+        "resolved": "8.4.2",
+        "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "Microsoft.Extensions.Configuration": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "H4SWETCh/cC5L1WtWchHR6LntGk3rDTTznZMssr4cL8IbDmMWBxY+MOGDc/ASnqNolLKPIWHWeuC1ddiL/iNPw=="
+      },
+      "Microsoft.Extensions.Configuration.Binder": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "tMF9wNh+hlyYDWB8mrFCQHQmWHlRosol1b/N2Jrefy1bFLnuTlgSYmPyHNmz8xVQgs7DpXytBRWxGhG+mSTp0g==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.DependencyInjection": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "f0RBabswJq+gRu5a+hWIobrLWiUYPKMhCD9WO3sYBAdSy3FFH14LMvLVFZc2kPSCimBLxSuitUhsd6tb0TAY6A=="
+      },
+      "Microsoft.Extensions.Logging": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "BStFkd5CcnEtarlcgYDBcFzGYCuuNMzPs02wN3WBsOFoYIEmYoUdAiU+au6opzoqfTYJsMTW00AeqDdnXH2CvA==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Logging.Configuration": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "j8zcwhS6bYB6FEfaY3nYSgHdpiL2T+/V3xjpHtslVAegyI1JUbB9yAt/BFdvZdsNbY0Udm4xFtvfT/hUwcOOOg==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration": "10.0.0",
+          "Microsoft.Extensions.Configuration.Binder": "10.0.0",
+          "Microsoft.Extensions.Logging": "10.0.0",
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Logging.Console": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "treWetuksp8LVb09fCJ5zNhNJjyDkqzVm83XxcrlWQnAdXznR140UUXo8PyEPBvFlHhjKhFQZEOP3Sk/ByCvEw==",
+        "dependencies": {
+          "Microsoft.Extensions.Logging": "10.0.0",
+          "Microsoft.Extensions.Logging.Configuration": "10.0.0"
+        }
+      },
+      "Microsoft.Extensions.Options.ConfigurationExtensions": {
+        "type": "Transitive",
+        "resolved": "10.0.0",
+        "contentHash": "tL9cSl3maS5FPzp/3MtlZI21ExWhni0nnUCF8HY4npTsINw45n9SNDbkKXBMtFyUFGSsQep25fHIDN4f/Vp3AQ==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration.Binder": "10.0.0"
+        }
+      },
+      "brutalengine.core": {
+        "type": "Project"
+      }
+    },
+    "net11.0/linux-x64": {
+      "Ahwoo.BRUTAL.FreeType": {
+        "type": "Direct",
+        "requested": "[2026.10.2, )",
+        "resolved": "2026.10.2",
+        "contentHash": "QCEzHp+De3y83CAPghyHv99eM2Pu9jCpXlhjZTd9SYJRVHCcQNDBifFxdHAdMWaYcNoP51LfHXfZDUDv7/EklA==",
+        "dependencies": {
+          "Ahwoo.BRUTAL.Core": "2026.10.4",
+          "Ahwoo.BRUTAL.ZLib": "2026.10.2"
+        }
+      },
+      "Ahwoo.BRUTAL.ZLib": {
+        "type": "Transitive",
+        "resolved": "2026.10.2",
+        "contentHash": "9DEO2pufrUrSy2fy7vWvpxuzQzuKvJtLxgrhSIHpdYXsbHYwkgmXq2PKyFikp/CVWSaZAKgg6L9tJekOi5MFGw=="
+      }
+    },
+    "net11.0/osx-arm64": {
+      "Ahwoo.BRUTAL.FreeType": {
+        "type": "Direct",
+        "requested": "[2026.10.2, )",
+        "resolved": "2026.10.2",
+        "contentHash": "QCEzHp+De3y83CAPghyHv99eM2Pu9jCpXlhjZTd9SYJRVHCcQNDBifFxdHAdMWaYcNoP51LfHXfZDUDv7/EklA==",
+        "dependencies": {
+          "Ahwoo.BRUTAL.Core": "2026.10.4",
+          "Ahwoo.BRUTAL.ZLib": "2026.10.2"
+        }
+      },
+      "Ahwoo.BRUTAL.ZLib": {
+        "type": "Transitive",
+        "resolved": "2026.10.2",
+        "contentHash": "9DEO2pufrUrSy2fy7vWvpxuzQzuKvJtLxgrhSIHpdYXsbHYwkgmXq2PKyFikp/CVWSaZAKgg6L9tJekOi5MFGw=="
+      }
+    },
+    "net11.0/win-x64": {
+      "Ahwoo.BRUTAL.FreeType": {
+        "type": "Direct",
+        "requested": "[2026.10.2, )",
+        "resolved": "2026.10.2",
+        "contentHash": "QCEzHp+De3y83CAPghyHv99eM2Pu9jCpXlhjZTd9SYJRVHCcQNDBifFxdHAdMWaYcNoP51LfHXfZDUDv7/EklA==",
+        "dependencies": {
+          "Ahwoo.BRUTAL.Core": "2026.10.4",
+          "Ahwoo.BRUTAL.ZLib": "2026.10.2"
+        }
+      },
+      "Ahwoo.BRUTAL.ZLib": {
+        "type": "Transitive",
+        "resolved": "2026.10.2",
+        "contentHash": "9DEO2pufrUrSy2fy7vWvpxuzQzuKvJtLxgrhSIHpdYXsbHYwkgmXq2PKyFikp/CVWSaZAKgg6L9tJekOi5MFGw=="
+      }
+    }
+  }
+}
