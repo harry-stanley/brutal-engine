@@ -25,14 +25,16 @@ public enum CameraScaling
     HdLetterbox = 1,
 
     /// <summary>
-    /// The area is filled at the smallest scale that covers it, so the world beyond the reference size along the
-    /// shorter side is cut off.
+    /// The area is filled at the smallest scale that covers it, so the reference size overflows the area along one
+    /// axis and its edges there are cut off: its width when the reference size is wider in aspect than the area, its
+    /// height when it is narrower.
     /// </summary>
     HdCrop = 2,
 
     /// <summary>
     /// The area is filled at the scale that fits the whole reference size, and more of the world shows along the
-    /// longer side: nothing is cut and there are no bars.
+    /// other axis: above and below it when the reference size is wider in aspect than the area, beside it when it is
+    /// narrower. Nothing is cut and there are no bars.
     /// </summary>
     HdExpand = 3,
 
