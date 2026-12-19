@@ -103,6 +103,30 @@ public sealed class ArchiveZipTests : IDisposable
     }
 
     [Fact]
+    public void Write_HostPlatformFat_EveryHeaderBecomesUnix()
+    {
+        // ZipArchive writes the host's platform. This stream makes every host look like Windows (FAT, 0), so the row
+        // fails on Linux too when Write skips the fix-up.
+        string file = _scratch.AddFile("bin/game");
+        ArchiveEntry[] entries =
+        [
+            new(string.Empty, null, ArchiveEntry.ExecutableMode),
+            new("bin", null, ArchiveEntry.ExecutableMode),
+            new("bin/game", file, ArchiveEntry.RegularMode),
+        ];
+        using var inner = new MemoryStream();
+        using var stream = new FatPlatformStream(inner);
+
+        ArchiveZipWriter.Write(stream, entries, "r", DateTimeOffset.FromUnixTimeSeconds(ArchiveTime.Earliest));
+
+        byte[] zip = inner.ToArray();
+        List<int> headers = ArchiveReader.CentralHeaderOffsets(zip);
+        Assert.Equal(3, headers.Count);
+        Assert.Equal(3, stream.HeadersMadeFat);
+        Assert.All(headers, offset => Assert.Equal(3, zip[offset + 5]));
+    }
+
+    [Fact]
     public void Mtime_OddSecond_RecordsTheEvenSecondBelow()
     {
         _scratch.AddFile("game");
@@ -170,5 +194,51 @@ public sealed class ArchiveZipTests : IDisposable
         ArchiveZipWriter.SetUnixVersionMadeBy(stream);
 
         Assert.True(expected.AsSpan().SequenceEqual(stream.ToArray()));
+    }
+
+    // Sets the platform byte ("version made by", byte 5) of every central directory header written through it to 0, as
+    // ZipArchive does on Windows. HeadersMadeFat counts them, so a header written in pieces can't pass unnoticed.
+    private sealed class FatPlatformStream(MemoryStream inner) : Stream
+    {
+        public int HeadersMadeFat { get; private set; }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => true;
+
+        public override bool CanWrite => true;
+
+        public override long Length => inner.Length;
+
+        public override long Position
+        {
+            get => inner.Position;
+            set => inner.Position = value;
+        }
+
+        public override void Flush() => inner.Flush();
+
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+
+        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+
+        public override void SetLength(long value) => inner.SetLength(value);
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            byte[] copy = buffer.ToArray();
+            foreach (int header in ArchiveReader.CentralHeaderOffsets(copy))
+            {
+                if (header + 5 < copy.Length)
+                {
+                    copy[header + 5] = 0;
+                    HeadersMadeFat++;
+                }
+            }
+
+            inner.Write(copy);
+        }
     }
 }
