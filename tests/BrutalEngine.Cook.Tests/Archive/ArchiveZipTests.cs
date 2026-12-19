@@ -9,12 +9,43 @@ using Xunit;
 
 namespace BrutalEngine.Cook.Tests.Archive;
 
-public sealed class ArchiveZipTests
+public sealed class ArchiveZipTests : IDisposable
 {
     private const string EndRecord = "end of central directory record";
     private const string Zip64Locator = "Zip64 end of central directory locator";
     private const string Zip64EndRecord = "Zip64 end of central directory record";
     private const string CentralHeader = "central directory header";
+
+    private readonly ArchiveScratch _scratch = new();
+
+    public void Dispose() => _scratch.Dispose();
+
+    [Fact]
+    public void ExternalAttributes_UnixVersionMadeBy()
+    {
+        _scratch.AddFile("bin/game");
+        _scratch.AddFile("data.txt");
+        string output = _scratch.Combine("out.zip");
+
+        Assert.Equal(CookExitCode.Success, _scratch.Archive("zip", output, "--executable", "bin/game"));
+
+        byte[] zip = File.ReadAllBytes(output);
+        List<int> headers = ArchiveReader.CentralHeaderOffsets(zip);
+        Assert.Equal(4, headers.Count);
+        Assert.All(headers, offset => Assert.Equal(3, zip[offset + 5]));
+
+        // S_IFDIR|0755 with the MS-DOS directory bit, S_IFREG|0755 and S_IFREG|0644, in entry order.
+        Assert.Equal(
+            [0x41ED0010u, 0x41ED0010u, 0x81ED0000u, 0x81A40000u],
+            headers.Select(offset => BinaryPrimitives.ReadUInt32LittleEndian(zip.AsSpan(offset + 38))));
+
+        // Files are Deflate (method 8) with the maximum-compression flag that CompressionLevel.SmallestSize sets.
+        foreach (int offset in headers.Skip(2))
+        {
+            Assert.Equal(8, BinaryPrimitives.ReadUInt16LittleEndian(zip.AsSpan(offset + 10)));
+            Assert.Equal(2, BinaryPrimitives.ReadUInt16LittleEndian(zip.AsSpan(offset + 8)) & 6);
+        }
+    }
 
     [Theory]
     [InlineData(4)]
@@ -69,6 +100,19 @@ public sealed class ArchiveZipTests
         InvalidDataException error = Assert.Throws<InvalidDataException>(() => ArchiveZipWriter.SetUnixVersionMadeBy(stream));
 
         Assert.Equal($"No {record} at offset {offset}.", error.Message);
+    }
+
+    [Fact]
+    public void Mtime_OddSecond_RecordsTheEvenSecondBelow()
+    {
+        _scratch.AddFile("game");
+        string output = _scratch.Combine("out.zip");
+
+        Assert.Equal(CookExitCode.Success, _scratch.Archive("zip", output, "--mtime", "1700000001"));
+
+        Assert.All(
+            ArchiveReader.Read(output, "zip"),
+            entry => Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1700000000).UtcDateTime, entry.Time));
     }
 
     private static byte[] Zip(int count, bool comments)

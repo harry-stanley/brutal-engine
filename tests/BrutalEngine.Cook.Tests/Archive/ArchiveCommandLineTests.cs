@@ -5,9 +5,11 @@ using Xunit;
 
 namespace BrutalEngine.Cook.Tests.Archive;
 
-public sealed class ArchiveCommandLineTests
+public sealed class ArchiveCommandLineTests : IDisposable
 {
     private const string Valid = "--format zip --root r -o o in";
+
+    private readonly ArchiveScratch _scratch = new();
 
     /// <summary>Every usage error the parser reports: the arguments, and the message naming the problem.</summary>
     public static TheoryData<string[], string> UsageErrors
@@ -64,6 +66,8 @@ public sealed class ArchiveCommandLineTests
         }
     }
 
+    public void Dispose() => _scratch.Dispose();
+
     [Fact]
     public void TryParse_EveryOption_ParsesEachValue()
     {
@@ -114,6 +118,32 @@ public sealed class ArchiveCommandLineTests
 
         Assert.Null(options);
         Assert.Equal(message, error);
+    }
+
+    [Theory]
+    [MemberData(nameof(UsageErrors))]
+    public void UsageError_Exit64(string[] args, string message)
+    {
+        CookExitCode exit = _scratch.Run(args);
+
+        Assert.Equal(CookExitCode.Usage, exit);
+        Assert.Equal(
+            $"brutal-cook archive: {message}{Environment.NewLine}{ArchiveCommand.Usage}{Environment.NewLine}",
+            _scratch.Stderr.ToString());
+        Assert.Empty(_scratch.Stdout.ToString());
+        Assert.Equal(0, _scratch.EnvironmentReads);
+    }
+
+    [Theory]
+    [InlineData("--help")]
+    [InlineData("--format", "zip", "--help")]
+    [InlineData("--bogus", "--help")]
+    public void Help_PrintsUsage_Exit0(params string[] args)
+    {
+        Assert.Equal(CookExitCode.Success, _scratch.Run(args));
+
+        Assert.Equal(ArchiveCommand.Usage + Environment.NewLine, _scratch.Stdout.ToString());
+        Assert.Empty(_scratch.Stderr.ToString());
     }
 
     private static string[] Args(string line) => line.Split(' ');

@@ -1,11 +1,12 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 
 namespace BrutalEngine.Cook.Archive;
 
-/// <summary>Zip output for the <c>archive</c> verb.</summary>
+/// <summary>Writes the entries as a zip: Deflate at <see cref="CompressionLevel.SmallestSize"/>, Unix modes.</summary>
 internal static class ArchiveZipWriter
 {
     private const int EndRecordLength = 22;
@@ -17,6 +18,41 @@ internal static class ArchiveZipWriter
     private const uint Zip64EndRecordSignature = 0x06064B50;
     private const uint CentralHeaderSignature = 0x02014B50;
     private const byte UnixPlatform = 3;
+    private const int UnixDirectory = 0x4000;
+    private const int UnixRegularFile = 0x8000;
+    private const int DosDirectory = 0x10;
+
+    /// <summary>Writes the archive.</summary>
+    /// <param name="stream">A seekable, readable stream at position 0; left open.</param>
+    /// <param name="entries">The entries in archive order.</param>
+    /// <param name="root">The top-level folder name.</param>
+    /// <param name="time">
+    /// Every entry's time. A zip entry holds it as an MS-DOS time: the UTC date and time, in even seconds (rounded down).
+    /// </param>
+    /// <exception cref="ArchiveInputException">A file can't be read.</exception>
+    /// <exception cref="IOException">The stream can't be written.</exception>
+    public static void Write(Stream stream, IReadOnlyList<ArchiveEntry> entries, string root, DateTimeOffset time)
+    {
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (ArchiveEntry entry in entries)
+            {
+                ZipArchiveEntry zipEntry = zip.CreateEntry(entry.Name(root), CompressionLevel.SmallestSize);
+                zipEntry.LastWriteTime = time;
+                zipEntry.ExternalAttributes = entry.IsDirectory
+                    ? ((UnixDirectory | (int)entry.Mode) << 16) | DosDirectory
+                    : (UnixRegularFile | (int)entry.Mode) << 16;
+                if (!entry.IsDirectory)
+                {
+                    using FileStream source = entry.OpenSource();
+                    using Stream target = zipEntry.Open();
+                    source.CopyTo(target);
+                }
+            }
+        }
+
+        SetUnixVersionMadeBy(stream);
+    }
 
     /// <summary>
     /// Sets the platform byte of every central directory header's "version made by" to Unix. <see cref="ZipArchive"/>
