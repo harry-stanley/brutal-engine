@@ -34,15 +34,23 @@ namespace BrutalEngine.Assets.Packs;
 /// <b>Entry checks.</b> Then each 64-byte entry, in table order, and in this order within an entry: its <c>Id</c> isn't
 /// all zero, and is above the previous entry's (ids strictly ascending); its <c>Kind</c> is four ASCII letters or
 /// digits (the <see cref="AssetKind"/> character rule); <c>Compression</c> is 0, 1 or 2 (<see cref="PackCompression"/>);
-/// the three reserved bytes (entry bytes 21-23) are 0; and <c>Length</c>, then <c>StoredLength</c>, is at most
-/// <see cref="Array.MaxLength"/> (2,147,483,591), compared as unsigned 64-bit values. The dependency ids, the paths and
-/// the entries' other fields are read only as bytes for the CRC: their own rules aren't checked yet.
+/// the three reserved bytes (entry bytes 21-23) are 0; <c>Length</c>, then <c>StoredLength</c>, is at most
+/// <see cref="Array.MaxLength"/> (2,147,483,591), compared as unsigned 64-bit values; <c>DataOffset</c> is
+/// <c>DataStart</c> for the first entry and the previous entry's end (its <c>DataOffset</c> + <c>StoredLength</c>)
+/// rounded up to a multiple of 16 for a later one, and at most <c>FileLength</c>; <c>StoredLength</c> is at most
+/// <c>FileLength</c> - <c>DataOffset</c> (a difference, never a sum a hostile <c>StoredLength</c> could wrap); with
+/// <c>Compression</c> 0 <c>Length</c> equals <c>StoredLength</c>, and with Deflate or Brotli it isn't 0.
+/// </para>
+/// <para>
+/// <b>Table totals.</b> After the last entry, its data ends at <c>FileLength</c> (with no entries, <c>DataStart</c>
+/// equals <c>FileLength</c>). The dependency ids, the paths and the entries' other fields are read only as bytes for
+/// <c>TocCrc32</c>: their own rules aren't checked yet. <c>DataCrc32</c> isn't checked at open.
 /// </para>
 /// <para>
 /// Every failure other than the two <see cref="ErrorKind.Unsupported"/> ones is <see cref="ErrorKind.InvalidData"/>.
 /// The first failed check is reported, and its message starts with the pack's <see cref="Name"/> and names the
 /// field, for example <c>game.bepack: FormatVersion 0</c> or <c>game.bepack: TocEnd 4160 is past FileLength 4096</c>.
-/// An entry's failure also names the entry's index: <c>game.bepack: entry 12 Compression 3, expected 0, 1 or 2</c>.
+/// An entry's failure also names the entry's index: <c>game.bepack: entry 12 DataOffset 4096, expected 4112</c>.
 /// Raw bytes (magic, kind, reserved and padding bytes), <c>Flags</c> and CRCs are written in hexadecimal with a
 /// <c>0x</c> prefix (<c>0x01</c>); counts, offsets, lengths, indexes and codes such as <c>Compression</c> in decimal.
 /// </para>
@@ -234,7 +242,7 @@ public sealed class AssetPack : IDisposable
         }
 
         int entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header[EntryCountOffset..]);
-        Result entriesRead = CheckEntries(table, entryCount, name);
+        Result entriesRead = CheckEntries(header, table, entryCount, name);
         if (entriesRead.TryGetError(out error))
         {
             return error;
@@ -380,25 +388,44 @@ public sealed class AssetPack : IDisposable
         return Result.Success;
     }
 
-    // Checks each entry, in table order, in the documented order. table starts with the entries.
-    private static Result CheckEntries(ReadOnlySpan<byte> table, int entryCount, string name)
+    // Checks each entry, in table order, in the documented order, then the data's end. table starts with the entries.
+    private static Result CheckEntries(ReadOnlySpan<byte> header, ReadOnlySpan<byte> table, int entryCount, string name)
     {
-        // default(AssetId) is below every id that isn't all zero, so entry 0 needs no special case.
+        ulong fileLength = BinaryPrimitives.ReadUInt64LittleEndian(header[FileLengthOffset..]);
+
+        // default(AssetId) is below every id that isn't all zero, so entry 0 needs no special case. Nor does its
+        // DataOffset: DataStart is a multiple of 16, so rounding it up keeps it.
         AssetId previous = default;
+        ulong dataEnd = BinaryPrimitives.ReadUInt64LittleEndian(header[DataStartOffset..]);
         for (int index = 0; index < entryCount; index++)
         {
             ReadOnlySpan<byte> entry = table.Slice(index * (int)EntrySize, (int)EntrySize);
             var id = AssetId.ReadBytes(entry);
             Result entryRead = CheckEntry(entry, id, previous, index, name);
+            if (entryRead.IsSuccess)
+            {
+                entryRead = CheckData(entry, RoundUpToData(dataEnd), fileLength, index, name);
+            }
+
             if (entryRead.IsFailure)
             {
                 return entryRead;
             }
 
+            // CheckData proved DataOffset + StoredLength is at most FileLength.
             previous = id;
+            dataEnd = BinaryPrimitives.ReadUInt64LittleEndian(entry[DataOffsetOffset..])
+                + BinaryPrimitives.ReadUInt64LittleEndian(entry[StoredLengthOffset..]);
         }
 
-        return Result.Success;
+        if (dataEnd == fileLength)
+        {
+            return Result.Success;
+        }
+
+        return entryCount == 0
+            ? Fail(ErrorKind.InvalidData, name, $"DataStart {dataEnd} with no entries, expected FileLength {fileLength}")
+            : Fail(ErrorKind.InvalidData, name, $"entry {entryCount - 1} data ends at {dataEnd}, expected FileLength {fileLength}");
     }
 
     // Checks one entry's id, kind, compression, reserved bytes and lengths, in that order.
@@ -448,6 +475,47 @@ public sealed class AssetPack : IDisposable
         ulong value = BinaryPrimitives.ReadUInt64LittleEndian(entry[offset..]);
         return value > (ulong)Array.MaxLength
             ? Fail(ErrorKind.InvalidData, name, $"entry {index} {field} {value} is above the limit {Array.MaxLength}")
+            : Result.Success;
+    }
+
+    // Checks DataOffset against expectedOffset and FileLength, StoredLength against the bytes after DataOffset, then
+    // Length against StoredLength and the compression, in that order.
+    private static Result CheckData(ReadOnlySpan<byte> entry, ulong expectedOffset, ulong fileLength, int index, string name)
+    {
+        ulong offset = BinaryPrimitives.ReadUInt64LittleEndian(entry[DataOffsetOffset..]);
+        if (offset != expectedOffset)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} DataOffset {offset}, expected {expectedOffset}");
+        }
+
+        if (offset > fileLength)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} DataOffset {offset} is past FileLength {fileLength}");
+        }
+
+        // A difference, which can't wrap now that DataOffset is at most FileLength; never DataOffset + StoredLength.
+        ulong available = fileLength - offset;
+        ulong storedLength = BinaryPrimitives.ReadUInt64LittleEndian(entry[StoredLengthOffset..]);
+        if (storedLength > available)
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                name,
+                $"entry {index} StoredLength {storedLength}, expected at most {available} (FileLength {fileLength} - DataOffset {offset})");
+        }
+
+        ulong length = BinaryPrimitives.ReadUInt64LittleEndian(entry[LengthOffset..]);
+        byte compression = entry[CompressionOffset];
+        if (compression == (byte)PackCompression.None && length != storedLength)
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                name,
+                $"entry {index} Length {length}, expected {storedLength} (StoredLength, with Compression 0)");
+        }
+
+        return compression != (byte)PackCompression.None && length == 0
+            ? Fail(ErrorKind.InvalidData, name, $"entry {index} Length 0, expected above 0 with Compression {compression}")
             : Result.Success;
     }
 

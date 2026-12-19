@@ -176,10 +176,11 @@ public sealed class AssetPackEntryTests
     [InlineData(2)]
     public void Open_CompressionDefined_Opens(byte compression)
     {
-        // The checks don't read the data yet, so any defined code opens over entry 1's Deflate bytes.
-        using AssetPack pack = Open(Patched(1, CompressionOffset, compression)).Value;
+        // Entry 0 stores 12 bytes uncompressed, so its lengths pass the length rules of every code, and opening doesn't
+        // read the data.
+        using AssetPack pack = Open(Patched(0, CompressionOffset, compression)).Value;
 
-        Assert.Equal((ReaderCompression)compression, pack.GetEntry(1).Compression);
+        Assert.Equal((ReaderCompression)compression, pack.GetEntry(0).Compression);
     }
 
     [Theory]
@@ -212,11 +213,19 @@ public sealed class AssetPackEntryTests
 
         Result<AssetPack> result = Open(pack);
 
-        if (passes)
+        if (passes && field == "Length")
         {
+            // Entry 1 is Deflate, so its Length isn't bounded by the file.
             using AssetPack opened = result.Value;
-            AssetPackEntry entry = opened.GetEntry(1);
-            Assert.Equal((long)value, field == "Length" ? entry.Length : entry.StoredLength);
+            Assert.Equal((long)value, opened.GetEntry(1).Length);
+        }
+        else if (passes)
+        {
+            // A StoredLength at the limit passes the limit check, then fails the data range: entry 1's data starts at
+            // 352 and no test file holds 2 GiB.
+            AssertFailure(
+                result,
+                Text($"game.bepack: entry 1 StoredLength {value}, expected at most {pack.Length - 352} (FileLength {pack.Length} - DataOffset 352)"));
         }
         else
         {
