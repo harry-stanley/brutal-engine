@@ -1,14 +1,20 @@
+using System;
 using System.Collections.Generic;
+using BrutalEngine.Core;
 using BrutalEngine.Text.Interop;
 using Xunit;
 
 namespace BrutalEngine.Text.Tests.Interop;
 
 /// <summary>
-/// FreeType status checks: the error names (docs/design/text.md section 2, "Status checks: <c>FtCheck</c>").
+/// FreeType status checks: the error names, the message, the kind per code and the success path
+/// (docs/design/text.md section 2, "Status checks: <c>FtCheck</c>").
 /// </summary>
 public sealed class FtCheckTests
 {
+    private const string Call = "FT_New_Memory_Face";
+    private const int Iterations = 1_000;
+
     /// <summary>
     /// Every error of <c>freetype/fterrdef.h</c> in <c>Ahwoo.Brutal.FreeType</c> 2026.10.2 (its <c>FT_ERRORDEF_</c>
     /// entries, lines 61-277): the code and the name, written from the header, in header order.
@@ -144,5 +150,145 @@ public sealed class FtCheckTests
     public void Name_UnknownCode_IsHex(int error, string expected)
     {
         Assert.Equal(expected, FtCheck.Name(error));
+    }
+
+    [Theory]
+    [InlineData(0x02, Call, "FT_New_Memory_Face failed: Unknown_File_Format (0x02)")]
+    [InlineData(0xBA, "FT_Load_Glyph", "FT_Load_Glyph failed: Corrupted_Font_Glyphs (0xBA)")]
+    [InlineData(0x9F, "FT_Render_Glyph", "FT_Render_Glyph failed: 0x9F (0x9F)")]
+    [InlineData(0x1AB, "FT_Done_Face", "FT_Done_Face failed: 0x1AB (0x1AB)")]
+    [InlineData(-1, "FT_Set_Pixel_Sizes", "FT_Set_Pixel_Sizes failed: 0xFFFFFFFF (0xFFFFFFFF)")]
+    public void Error_Message_Format(int error, string call, string expected)
+    {
+        Assert.Equal(expected, FtCheck.Error(error, call).Message);
+    }
+
+    [Theory]
+    // Unknown_File_Format and Out_Of_Memory, then the codes around Out_Of_Memory.
+    [InlineData(0x02, ErrorKind.Unsupported)]
+    [InlineData(0x40, ErrorKind.OutOfMemory)]
+    [InlineData(0x3F, ErrorKind.Native)]
+    [InlineData(0x41, ErrorKind.Native)]
+    // 0x03-0x04: both codes, and the neighbours (0x02 is Unsupported above).
+    [InlineData(0x03, ErrorKind.InvalidData)]
+    [InlineData(0x04, ErrorKind.InvalidData)]
+    [InlineData(0x05, ErrorKind.Native)]
+    // 0x08-0x0A.
+    [InlineData(0x07, ErrorKind.Native)]
+    [InlineData(0x08, ErrorKind.InvalidData)]
+    [InlineData(0x09, ErrorKind.InvalidData)]
+    [InlineData(0x0A, ErrorKind.InvalidData)]
+    [InlineData(0x0B, ErrorKind.Native)]
+    // 0x10-0x18 (glyphs).
+    [InlineData(0x0F, ErrorKind.Native)]
+    [InlineData(0x10, ErrorKind.InvalidData)]
+    [InlineData(0x14, ErrorKind.InvalidData)]
+    [InlineData(0x18, ErrorKind.InvalidData)]
+    [InlineData(0x19, ErrorKind.Native)]
+    // 0x51-0x58 (streams).
+    [InlineData(0x50, ErrorKind.Native)]
+    [InlineData(0x51, ErrorKind.InvalidData)]
+    [InlineData(0x55, ErrorKind.InvalidData)]
+    [InlineData(0x58, ErrorKind.InvalidData)]
+    [InlineData(0x59, ErrorKind.Native)]
+    // 0x80-0x9E (TrueType and SFNT).
+    [InlineData(0x7F, ErrorKind.Native)]
+    [InlineData(0x80, ErrorKind.InvalidData)]
+    [InlineData(0x8F, ErrorKind.InvalidData)]
+    [InlineData(0x9E, ErrorKind.InvalidData)]
+    [InlineData(0x9F, ErrorKind.Native)]
+    // 0xA0-0xA4 (CFF).
+    [InlineData(0xA0, ErrorKind.InvalidData)]
+    [InlineData(0xA2, ErrorKind.InvalidData)]
+    [InlineData(0xA4, ErrorKind.InvalidData)]
+    [InlineData(0xA5, ErrorKind.Native)]
+    // 0xB0-0xBA (BDF).
+    [InlineData(0xAF, ErrorKind.Native)]
+    [InlineData(0xB0, ErrorKind.InvalidData)]
+    [InlineData(0xB5, ErrorKind.InvalidData)]
+    [InlineData(0xBA, ErrorKind.InvalidData)]
+    [InlineData(0xBB, ErrorKind.Native)]
+    // A sample of the rest: argument, handle, module, cache and raster errors, and codes no header defines.
+    [InlineData(0x01, ErrorKind.Native)]
+    [InlineData(0x06, ErrorKind.Native)]
+    [InlineData(0x0C, ErrorKind.Native)]
+    [InlineData(0x21, ErrorKind.Native)]
+    [InlineData(0x23, ErrorKind.Native)]
+    [InlineData(0x30, ErrorKind.Native)]
+    [InlineData(0x60, ErrorKind.Native)]
+    [InlineData(0x70, ErrorKind.Native)]
+    [InlineData(0xFF, ErrorKind.Native)]
+    [InlineData(-1, ErrorKind.Native)]
+    [InlineData(int.MinValue, ErrorKind.Native)]
+    public void Kind_PerCode(int error, ErrorKind expected)
+    {
+        EngineError engineError = FtCheck.Error(error, Call);
+
+        Assert.Equal(expected, engineError.Kind);
+        Assert.Equal(error, engineError.NativeCode);
+    }
+
+    [Fact]
+    public void Check_Zero_Succeeds_NoAllocation()
+    {
+        Assert.True(FtCheck.Check(0, Call).IsSuccess);
+
+        // Warmed up above, so first-use runtime work stays out of the window.
+        int successes = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < Iterations; i++)
+        {
+            if (FtCheck.Check(0, Call).IsSuccess)
+            {
+                successes++;
+            }
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(Iterations, successes);
+    }
+
+    [Theory]
+    [InlineData(0x02)]
+    [InlineData(0x40)]
+    [InlineData(0x10)]
+    [InlineData(0x06)]
+    [InlineData(0x0D)]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void Check_NonZero_FailsWithError(int error)
+    {
+        Result result = FtCheck.Check(error, Call);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(FtCheck.Error(error, Call), result.Error);
+    }
+
+    [Fact]
+    public void Error_ZeroCode_Throws()
+    {
+        ArgumentOutOfRangeException exception = Assert.Throws<ArgumentOutOfRangeException>(() => FtCheck.Error(0, Call));
+
+        Assert.Equal("error", exception.ParamName);
+    }
+
+    [Fact]
+    public void Error_NullCall_Throws()
+    {
+        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => FtCheck.Error(0x02, null!));
+
+        Assert.Equal("call", exception.ParamName);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0x02)]
+    public void Check_NullCall_Throws(int error)
+    {
+        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => FtCheck.Check(error, null!));
+
+        Assert.Equal("call", exception.ParamName);
     }
 }
