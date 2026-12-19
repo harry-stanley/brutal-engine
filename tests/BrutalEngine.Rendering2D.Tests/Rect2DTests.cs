@@ -383,6 +383,29 @@ public sealed class Rect2DTests
         var result = Rect2D.Transform(rect, matrix);
 
         Assert.False(result.Intersects(new Rect2D(-1e30f, -1e30f, 2e30f, 2e30f)));
+
+        // Every matrix element is non-zero (a rotation plus a translation), so a NaN rectangle field reaches every
+        // corner's x and y, or the two right or bottom corners' x and y, and so all four result fields. A NaN in M11,
+        // M21 or M31 reaches only each corner's x (X and Width); one in M12, M22 or M32 only its y (Y and Height).
+        // The Width and Height rows NaN only two corners, so they fail if a reduction skips NaN.
+        bool xReached = field is <= 3 or 4 or 6 or 8;
+        bool yReached = field is <= 3 or 5 or 7 or 9;
+        AssertNaNExactlyWhen(xReached, result.X, nameof(Rect2D.X));
+        AssertNaNExactlyWhen(xReached, result.Width, nameof(Rect2D.Width));
+        AssertNaNExactlyWhen(yReached, result.Y, nameof(Rect2D.Y));
+        AssertNaNExactlyWhen(yReached, result.Height, nameof(Rect2D.Height));
+    }
+
+    private static void AssertNaNExactlyWhen(bool reached, float value, string name)
+    {
+        if (reached)
+        {
+            Assert.True(float.IsNaN(value), $"{name} is {value}, expected NaN.");
+        }
+        else
+        {
+            Assert.True(float.IsFinite(value), $"{name} is {value}, expected a finite value.");
+        }
     }
 
     [Fact]
