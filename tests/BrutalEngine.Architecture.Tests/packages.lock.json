@@ -337,6 +337,12 @@
           "BrutalEngine.Core": "[1.0.0, )"
         }
       },
+      "brutalengine.audio": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Core": "[1.0.0, )"
+        }
+      },
       "brutalengine.core": {
         "type": "Project"
       },

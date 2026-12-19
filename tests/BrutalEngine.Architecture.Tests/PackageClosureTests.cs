@@ -6,7 +6,9 @@ using Xunit;
 
 namespace BrutalEngine.Architecture.Tests;
 
-/// <summary>ADR-0011: Core, Platform, Graphics and World never resolve the package that brings the ObjectPool dependency.</summary>
+/// <summary>
+/// ADR-0011: Core, Platform, Graphics, Audio and World never resolve the package that brings the ObjectPool dependency.
+/// </summary>
 public sealed class PackageClosureTests
 {
     private const string Module = "BrutalEngine.Core";
@@ -20,6 +22,9 @@ public sealed class PackageClosureTests
 
         // Guards against a discovery bug making the check pass vacuously: Core always exists.
         Assert.Contains(Module, report.Checked);
+
+        // Audio exists and joins the guarded modules (ADR-0017), so its lock file is read, not reported as not created.
+        Assert.Contains("BrutalEngine.Audio", report.Checked);
         if (report.NotCreated.Count != 0)
         {
             TestContext.Current.TestOutputHelper?.WriteLine(
@@ -30,10 +35,10 @@ public sealed class PackageClosureTests
     }
 
     [Fact]
-    public void GuardedModules_AreExactlyCorePlatformGraphicsWorld()
+    public void GuardedModules_AreExactlyCorePlatformGraphicsAudioWorld()
     {
         Assert.Equal(
-            ["BrutalEngine.Core", "BrutalEngine.Platform", "BrutalEngine.Graphics", "BrutalEngine.World"],
+            ["BrutalEngine.Core", "BrutalEngine.Platform", "BrutalEngine.Graphics", "BrutalEngine.Audio", "BrutalEngine.World"],
             PackageClosureRule.GuardedModules);
 
         // Each name is a planned engine library, so a typo can't guard nothing.
@@ -137,7 +142,7 @@ public sealed class PackageClosureTests
 
         Assert.Equal(["BrutalEngine.Core"], report.Checked);
         Assert.Empty(report.Violations);
-        Assert.Equal(["BrutalEngine.Platform", "BrutalEngine.Graphics", "BrutalEngine.World"], report.NotCreated);
+        Assert.Equal(["BrutalEngine.Platform", "BrutalEngine.Graphics", "BrutalEngine.Audio", "BrutalEngine.World"], report.NotCreated);
     }
 
     [Fact]

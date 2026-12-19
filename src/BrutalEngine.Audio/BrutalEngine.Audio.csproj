@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>BrutalEngine audio: the game-facing audio engine, its mixer and the device abstraction a backend implements.</Description>
+    <PackageTags>gamedev;game-engine;2d;brutal;audio</PackageTags>
+    <BrutalEngineMilestone>2</BrutalEngineMilestone>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+  </ItemGroup>
+</Project>

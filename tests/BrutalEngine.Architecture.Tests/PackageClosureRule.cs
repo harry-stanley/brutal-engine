@@ -7,24 +7,25 @@ using System.Text.Json;
 namespace BrutalEngine.Architecture.Tests;
 
 /// <summary>
-/// ADR-0011: <c>BrutalEngine.Core</c>, <c>Platform</c>, <c>Graphics</c> and <c>World</c> never resolve a package that
-/// brings BRUTAL's pre-release <c>Microsoft.Extensions.ObjectPool</c> dependency. Every such package (Logging,
-/// Localization, the binding packages) reaches it through <c>Ahwoo.Brutal.Strings</c>, so a module's resolved
+/// ADR-0011: <c>BrutalEngine.Core</c>, <c>Platform</c>, <c>Graphics</c>, <c>Audio</c> and <c>World</c> never resolve a
+/// package that brings BRUTAL's pre-release <c>Microsoft.Extensions.ObjectPool</c> dependency (Audio by ADR-0017).
+/// Every such package (Logging, Localization, the binding packages) reaches it through
+/// <c>Ahwoo.Brutal.Strings</c>, so a module's resolved
 /// closure is clean exactly when its lock file contains neither <c>Ahwoo.Brutal.Strings</c> nor the pool itself.
 /// BRUTAL's Core, Memory, Collections and Concurrency packages don't bring it and stay allowed.
 /// </summary>
 internal static class PackageClosureRule
 {
-    public const string Name = "Core, Platform, Graphics and World resolve no package that brings Microsoft.Extensions.ObjectPool";
+    public const string Name = "Core, Platform, Graphics, Audio and World resolve no package that brings Microsoft.Extensions.ObjectPool";
 
     public const string LockFileName = "packages.lock.json";
 
     private static readonly string[] _guardedModules =
-        ["BrutalEngine.Core", "BrutalEngine.Platform", "BrutalEngine.Graphics", "BrutalEngine.World"];
+        ["BrutalEngine.Core", "BrutalEngine.Platform", "BrutalEngine.Graphics", "BrutalEngine.Audio", "BrutalEngine.World"];
 
     private static readonly string[] _bannedPackages = ["Ahwoo.Brutal.Strings", "Microsoft.Extensions.ObjectPool"];
 
-    /// <summary>The modules the rule applies to (ADR-0011's Decision), in layer order.</summary>
+    /// <summary>The modules the rule applies to (ADR-0011's Decision, and Audio by ADR-0017), in layer order.</summary>
     public static IReadOnlyList<string> GuardedModules => _guardedModules;
 
     /// <summary>The package IDs a guarded module must not resolve. NuGet IDs are case-insensitive.</summary>
@@ -86,7 +87,7 @@ internal static class PackageClosureRule
                 {
                     violations.Add(
                         $"{moduleName} resolves {banned} {string.Join("/", versions)} in {string.Join(", ", foundIn)}. "
-                        + "ADR-0011 keeps Core, Platform, Graphics and World free of Microsoft.Extensions.ObjectPool: remove the "
+                        + "ADR-0011 keeps Core, Platform, Graphics, Audio and World free of Microsoft.Extensions.ObjectPool: remove the "
                         + "reference that brings it (Ahwoo.Brutal.Strings, or a package that depends on it, such as Logging, "
                         + "Localization or a binding package).");
                 }
