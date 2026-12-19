@@ -66,6 +66,11 @@
                       Lines="&lt;Project&gt;&lt;PropertyGroup&gt;&lt;BrutalEngineVersion&gt;$(PackageVersion)&lt;/BrutalEngineVersion&gt;&lt;/PropertyGroup&gt;&lt;/Project&gt;" />
     <ItemGroup>
       <FileWrites Include="$(_BrutalEngineVersionFile)" />
+      <!--
+        _PackageFiles is NuGet's private item for the files GenerateNuspec packs (NuGet.Build.Tasks.Pack.targets, SDK
+        11.0.101); no public item is read this late. Version_FromPackedPackage pins it: if NuGet renames the item, the
+        version file is missing from the package and that test fails.
+      -->
       <_PackageFiles Include="$(_BrutalEngineVersionFile)" PackagePath="buildTransitive/BrutalEngine.Runtime.Version.props" BuildAction="None" />
     </ItemGroup>
   </Target>
