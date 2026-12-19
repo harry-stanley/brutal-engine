@@ -6,8 +6,8 @@
     value wherever the project set it. Later publishing steps (licence files, exclusions, cooking, signing, archives) add
     their targets here.
 
-    Public: the BrutalEngine* properties below and the target BrutalEngineValidatePublishProperties. Everything named
-    _BrutalEngine* is private.
+    Public: the BrutalEngine* properties below, BrutalEngineDevelopmentBuild and BrutalEngineVersion (computed, not
+    set), and the target BrutalEngineValidatePublishProperties. Everything named _BrutalEngine* is private.
   -->
 
   <!--
@@ -39,6 +39,23 @@
     <BrutalEngineSigning Condition="'$(BrutalEngineSigning)' == ''">auto</BrutalEngineSigning>
     <!-- BrutalEngineSignCommand: empty means no signing command. -->
   </PropertyGroup>
+
+  <!--
+    BrutalEngineDevelopmentBuild is false exactly when a RuntimeHostConfigurationOption item
+    BrutalEngine.Runtime.DevelopmentBuild has the value false, which the props file adds for Release and a game can
+    replace (in any case, matched as text, as the runtime parses it: no isn't false). MSBuild evaluates items after every property, so the property is set here, before BeforeBuild; targets that
+    read it run after that.
+  -->
+  <Target Name="_BrutalEngineComputeDevelopmentBuild" BeforeTargets="BeforeBuild">
+    <ItemGroup>
+      <_BrutalEngineDevelopmentBuildOff Include="@(RuntimeHostConfigurationOption)"
+                                        Condition="'%(Identity)' == 'BrutalEngine.Runtime.DevelopmentBuild' and $([System.String]::Equals('%(Value)', 'false', System.StringComparison.OrdinalIgnoreCase))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <BrutalEngineDevelopmentBuild>true</BrutalEngineDevelopmentBuild>
+      <BrutalEngineDevelopmentBuild Condition="'@(_BrutalEngineDevelopmentBuildOff)' != ''">false</BrutalEngineDevelopmentBuild>
+    </PropertyGroup>
+  </Target>
 
   <!--
     Checks every public property in the table's order; the first bad one fails the build, and the Error task stops the
