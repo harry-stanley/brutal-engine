@@ -161,6 +161,23 @@ internal static class PackWriter
     public static void UpdateHeaderCrc(byte[] pack) =>
         BinaryPrimitives.WriteUInt32LittleEndian(pack.AsSpan(60), BitwiseCrc32(pack.AsSpan(0, 60)));
 
+    /// <summary>
+    /// Writes <paramref name="bytes"/> into entry <paramref name="entry"/> of a written pack, at
+    /// <paramref name="offset"/> within the entry, then rewrites <c>TocCrc32</c> and <c>HeaderCrc32</c> for the changed
+    /// bytes, so only the entry rules can fail: for the entry rejection rows. Returns <paramref name="pack"/>.
+    /// </summary>
+    public static byte[] WithEntryBytes(byte[] pack, int entry, int offset, ReadOnlySpan<byte> bytes)
+    {
+        bytes.CopyTo(pack.AsSpan(HeaderSize + (EntrySize * entry) + offset));
+        int tocEnd = HeaderSize
+            + (EntrySize * (int)BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(24)))
+            + (IdSize * (int)BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(28)))
+            + (int)BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(32));
+        BinaryPrimitives.WriteUInt32LittleEndian(pack.AsSpan(36), BitwiseCrc32(pack.AsSpan(HeaderSize, tocEnd - HeaderSize)));
+        UpdateHeaderCrc(pack);
+        return pack;
+    }
+
     /// <summary>The CRC-32 computed one bit at a time: reflected polynomial 0xEDB88320, initial value and final XOR 0xFFFFFFFF.</summary>
     public static uint BitwiseCrc32(ReadOnlySpan<byte> data)
     {
@@ -180,9 +197,8 @@ internal static class PackWriter
     /// <summary>The canonical bytes of an id: the 16 bytes its GUID text spells, in order (section 1).</summary>
     public static byte[] IdBytes(string id) => Convert.FromHexString(id.Replace("-", string.Empty, StringComparison.Ordinal));
 
-    private static int RoundUp16(int value) => (value + 15) / 16 * 16;
-
-    private static byte[] Compress(byte[] content, PackCompression compression)
+    /// <summary>The bytes <see cref="Write"/> stores for <paramref name="content"/> with <paramref name="compression"/>.</summary>
+    public static byte[] Compress(byte[] content, PackCompression compression)
     {
         switch (compression)
         {
@@ -206,4 +222,6 @@ internal static class PackWriter
                 throw new ArgumentOutOfRangeException(nameof(compression), compression, "Unknown compression.");
         }
     }
+
+    private static int RoundUp16(int value) => (value + 15) / 16 * 16;
 }

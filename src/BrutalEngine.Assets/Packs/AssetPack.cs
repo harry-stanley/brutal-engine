@@ -28,13 +28,21 @@ namespace BrutalEngine.Assets.Packs;
 /// rounded up to a multiple of 16 and at most <c>FileLength</c>. Only then is the table of contents allocated, as one
 /// array of <c>DataStart</c> - 64 bytes (at most 384 MiB by the limits, and never more than the file), and read:
 /// <c>TocCrc32</c> must be the CRC-32 of bytes 64 to <c>TocEnd</c>, and the 0-15 padding bytes from <c>TocEnd</c> to
-/// <c>DataStart</c> must be zero. The entries, dependency ids and paths are read only as bytes for the CRC: their own
-/// rules aren't checked yet.
+/// <c>DataStart</c> must be zero.
+/// </para>
+/// <para>
+/// <b>Entry checks.</b> Then each 64-byte entry, in table order, and in this order within an entry: its <c>Id</c> isn't
+/// all zero, and is above the previous entry's (ids strictly ascending); its <c>Kind</c> is four ASCII letters or
+/// digits (the <see cref="AssetKind"/> character rule); <c>Compression</c> is 0, 1 or 2 (<see cref="PackCompression"/>);
+/// the three reserved bytes (entry bytes 21-23) are 0; and <c>Length</c>, then <c>StoredLength</c>, is at most
+/// <see cref="Array.MaxLength"/> (2,147,483,591), compared as unsigned 64-bit values. The dependency ids, the paths and
+/// the entries' other fields are read only as bytes for the CRC: their own rules aren't checked yet.
 /// </para>
 /// <para>
 /// Every failure other than the two <see cref="ErrorKind.Unsupported"/> ones is <see cref="ErrorKind.InvalidData"/>.
 /// The first failed check is reported, and its message starts with the pack's <see cref="Name"/> and names the
 /// field, for example <c>game.bepack: FormatVersion 0</c> or <c>game.bepack: TocEnd 4160 is past FileLength 4096</c>.
+/// An entry's failure also names the entry's index: <c>game.bepack: entry 12 Compression 3, expected 0, 1 or 2</c>.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
@@ -42,8 +50,9 @@ namespace BrutalEngine.Assets.Packs;
 /// disposed and no pack is returned.
 /// </para>
 /// <para>
-/// <b>Thread safety.</b> <see cref="Name"/> and <see cref="EntryCount"/> never change, and <see cref="Dispose"/> may be
-/// called from any thread, any number of times.
+/// <b>Thread safety.</b> <see cref="Name"/>, <see cref="EntryCount"/> and the entries <see cref="GetEntry"/> returns
+/// never change, so they may be read from any thread, and <see cref="Dispose"/> may be called from any thread, any
+/// number of times.
 /// </para>
 /// </remarks>
 public sealed class AssetPack : IDisposable
@@ -69,6 +78,15 @@ public sealed class AssetPack : IDisposable
     private const uint MaxDependencyCount = 16_777_216;
     private const uint MaxPathTableLength = 67_108_864;
     private const ulong DataAlignment = 16;
+
+    // Field offsets within an entry (docs/design/assets.md, section 6, the entry table).
+    private const int KindOffset = 16;
+    private const int CompressionOffset = 20;
+    private const int EntryReservedOffset = 21;
+    private const int DataOffsetOffset = 24;
+    private const int StoredLengthOffset = 32;
+    private const int LengthOffset = 40;
+    private const int KindSize = 4;
 
     // The only format version this reader reads.
     private const uint SupportedFormatVersion = 1;
@@ -159,6 +177,30 @@ public sealed class AssetPack : IDisposable
         return pack;
     }
 
+    /// <summary>Returns an entry of the pack's entry table.</summary>
+    /// <param name="index">The entry's index, from 0 to <see cref="EntryCount"/> - 1. Entries are in id order.</param>
+    /// <returns>The entry, built from the table of contents read at open. Allocates nothing.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="index"/> is negative, or <see cref="EntryCount"/> or more.
+    /// </exception>
+    public AssetPackEntry GetEntry(int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, EntryCount);
+
+        // Open checked every field read here: the id, the kind's characters, the compression code and both lengths
+        // (at most Array.MaxLength, so they fit a long).
+        ReadOnlySpan<byte> entry = TableOfContents.Span.Slice(index * (int)EntrySize, (int)EntrySize);
+        return new AssetPackEntry
+        {
+            Id = AssetId.ReadBytes(entry),
+            Kind = AssetKind.FromValue(BinaryPrimitives.ReadUInt32LittleEndian(entry[KindOffset..])),
+            Compression = (PackCompression)entry[CompressionOffset],
+            Length = (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[LengthOffset..]),
+            StoredLength = (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[StoredLengthOffset..]),
+        };
+    }
+
     /// <summary>Closes the pack's stream. Calling it again does nothing.</summary>
     public void Dispose() => Interlocked.Exchange(ref _stream, null)?.Dispose();
 
@@ -190,6 +232,12 @@ public sealed class AssetPack : IDisposable
         }
 
         int entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header[EntryCountOffset..]);
+        Result entriesRead = CheckEntries(table, entryCount, name);
+        if (entriesRead.TryGetError(out error))
+        {
+            return error;
+        }
+
         return new AssetPack(stream, name, entryCount, table.AsMemory(0, tocEnd - HeaderSize));
     }
 
@@ -328,6 +376,77 @@ public sealed class AssetPack : IDisposable
         }
 
         return Result.Success;
+    }
+
+    // Checks each entry, in table order, in the documented order. table starts with the entries.
+    private static Result CheckEntries(ReadOnlySpan<byte> table, int entryCount, string name)
+    {
+        // default(AssetId) is below every id that isn't all zero, so entry 0 needs no special case.
+        AssetId previous = default;
+        for (int index = 0; index < entryCount; index++)
+        {
+            ReadOnlySpan<byte> entry = table.Slice(index * (int)EntrySize, (int)EntrySize);
+            var id = AssetId.ReadBytes(entry);
+            Result entryRead = CheckEntry(entry, id, previous, index, name);
+            if (entryRead.IsFailure)
+            {
+                return entryRead;
+            }
+
+            previous = id;
+        }
+
+        return Result.Success;
+    }
+
+    // Checks one entry's id, kind, compression, reserved bytes and lengths, in that order.
+    private static Result CheckEntry(ReadOnlySpan<byte> entry, AssetId id, AssetId previous, int index, string name)
+    {
+        if (id.IsNone)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} Id is all zero");
+        }
+
+        if (id <= previous)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} Id {id}, expected above entry {index - 1}'s Id {previous}");
+        }
+
+        // Each byte as the character it is in a code; a byte of 0x80 or more is a character outside the rule too.
+        ReadOnlySpan<byte> kind = entry.Slice(KindOffset, KindSize);
+        ReadOnlySpan<char> code = [(char)kind[0], (char)kind[1], (char)kind[2], (char)kind[3]];
+        if (!AssetKind.TryFromCode(code, out _))
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                name,
+                $"entry {index} Kind bytes {kind[0]:x2} {kind[1]:x2} {kind[2]:x2} {kind[3]:x2}, expected four ASCII letters or digits");
+        }
+
+        byte compression = entry[CompressionOffset];
+        if (compression > (byte)PackCompression.Brotli)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} Compression {compression}, expected 0, 1 or 2");
+        }
+
+        int reserved = entry[EntryReservedOffset..DataOffsetOffset].IndexOfAnyExcept((byte)0);
+        if (reserved >= 0)
+        {
+            int offset = EntryReservedOffset + reserved;
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} reserved byte {offset} is 0x{entry[offset]:x2}, expected 0");
+        }
+
+        Result length = CheckLength(entry, LengthOffset, "Length", index, name);
+        return length.IsFailure ? length : CheckLength(entry, StoredLengthOffset, "StoredLength", index, name);
+    }
+
+    // Checks that the entry's 64-bit length field at offset is at most Array.MaxLength, as an unsigned value.
+    private static Result CheckLength(ReadOnlySpan<byte> entry, int offset, string field, int index, string name)
+    {
+        ulong value = BinaryPrimitives.ReadUInt64LittleEndian(entry[offset..]);
+        return value > (ulong)Array.MaxLength
+            ? Fail(ErrorKind.InvalidData, name, $"entry {index} {field} {value} is above the limit {Array.MaxLength}")
+            : Result.Success;
     }
 
     private static ulong RoundUpToData(ulong offset) => (offset + DataAlignment - 1) & ~(DataAlignment - 1);

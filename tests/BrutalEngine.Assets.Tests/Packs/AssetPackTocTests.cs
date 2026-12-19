@@ -33,6 +33,15 @@ public sealed class AssetPackTocTests
         ["FileLength+1"] = (
             () => Typical(h => h with { FileLength = h.FileLength + 1 }),
             () => Text($"game.bepack: FileLength {TypicalLength + 1}, expected {TypicalLength} (the stream's length)")),
+        ["EntryCount"] = (
+            () => Typical(h => h with { EntryCount = 1_048_577 }),
+            () => "game.bepack: EntryCount 1048577 is above the limit 1048576"),
+        ["DependencyCount"] = (
+            () => Typical(h => h with { DependencyCount = 16_777_217 }),
+            () => "game.bepack: DependencyCount 16777217 is above the limit 16777216"),
+        ["PathTableLength"] = (
+            () => Typical(h => h with { PathTableLength = 67_108_865 }),
+            () => "game.bepack: PathTableLength 67108865 is above the limit 67108864"),
         ["TocEnd"] = (
             () => Typical(h => h with { PathTableLength = h.PathTableLength + (uint)(TypicalLength - TocEnd) + 1 }),
             () => Text($"game.bepack: TocEnd {TypicalLength + 1} is past FileLength {TypicalLength}")),
@@ -51,6 +60,27 @@ public sealed class AssetPackTocTests
         ["PaddingLast"] = (
             () => WithByte(Typical(), DataStart - 1, 0x80),
             () => "game.bepack: padding byte 335 is 0x80, expected 0"),
+        ["EntryIdAllZero"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 0, 0, new byte[16]),
+            () => "game.bepack: entry 0 Id is all zero"),
+        ["EntryIdNotAscending"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 2, 0, PackWriter.IdBytes(TestPacks.SecondId)),
+            () => Text($"game.bepack: entry 2 Id {TestPacks.SecondId}, expected above entry 1's Id {TestPacks.SecondId}")),
+        ["EntryKind"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 16, "BLO{"u8),
+            () => "game.bepack: entry 1 Kind bytes 42 4c 4f 7b, expected four ASCII letters or digits"),
+        ["EntryCompression"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 20, [3]),
+            () => "game.bepack: entry 1 Compression 3, expected 0, 1 or 2"),
+        ["EntryReserved"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 22, [1]),
+            () => "game.bepack: entry 1 reserved byte 22 is 0x01, expected 0"),
+        ["EntryLength"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 40, [0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00]),
+            () => "game.bepack: entry 1 Length 2147483648 is above the limit 2147483591"),
+        ["EntryStoredLength"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 32, [0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00]),
+            () => "game.bepack: entry 1 StoredLength 2147483648 is above the limit 2147483591"),
     };
 
     // Two failed checks in one pack: the earlier check in the documented order is the one reported.
