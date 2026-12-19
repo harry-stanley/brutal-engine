@@ -16,17 +16,10 @@ public sealed class AssetPackHeaderTests
     private const string Version2Message =
         "game.bepack: pack format 2 is newer than this runtime reads (1); update the engine or re-cook with its cooker";
 
-    // Every field at a valid, distinct, non-zero value, so a check that reads the wrong offset sees the wrong value.
-    // FileLength and the counts are checked with the table of contents, not with the header.
-    private static PackHeaderFields Typical => new()
-    {
-        FileLength = 0x0102_0304_0506,
-        EntryCount = 3,
-        DependencyCount = 7,
-        PathTableLength = 9,
-        TocCrc32 = 0x1234_5678,
-        DataStart = 0x0102_0304_0500,
-    };
+    // The typical pack (TestPacks.Typical): every header field at a valid, distinct, non-zero value, so a check that
+    // reads the wrong offset sees the wrong value. header changes its fields before the header CRC is written.
+    private static byte[] Typical(Func<PackHeaderFields, PackHeaderFields>? header = null) =>
+        PackWriter.Write(TestPacks.Typical, header);
 
     // Every header failure Open reports, by name, for the disposal theory.
     public static TheoryData<string> Failures =>
@@ -36,24 +29,24 @@ public sealed class AssetPackHeaderTests
     ];
 
     [Theory]
-    [InlineData(0u)]
-    [InlineData(3u)]
-    [InlineData(1_048_576u)]
-    public void Open_ValidHeader_ReportsNameAndEntryCount(uint entryCount)
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void Open_ValidHeader_ReportsNameAndEntryCount(int entryCount)
     {
-        using var stream = new TrackingStream(ReferencePackWriter.Header(Typical with { EntryCount = entryCount }));
+        using var stream = new TrackingStream(PackWriter.Write(TestPacks.Typical[..entryCount]));
 
         using AssetPack pack = AssetPack.Open(stream, PackName).Value;
 
         Assert.Equal(PackName, pack.Name);
-        Assert.Equal((int)entryCount, pack.EntryCount);
+        Assert.Equal(entryCount, pack.EntryCount);
         Assert.Equal(0, stream.DisposeCount);
     }
 
     [Fact]
     public void Open_UnseekableStream_Unsupported()
     {
-        var stream = new TrackingStream(ReferencePackWriter.Header(Typical), canSeek: false);
+        var stream = new TrackingStream(Typical(), canSeek: false);
 
         Result<AssetPack> result = AssetPack.Open(stream, PackName);
 
@@ -64,7 +57,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_63Bytes_InvalidData()
     {
-        var stream = new TrackingStream(ReferencePackWriter.Header(Typical)[..63]);
+        var stream = new TrackingStream(Typical()[..63]);
 
         Result<AssetPack> result = AssetPack.Open(stream, PackName);
 
@@ -84,20 +77,20 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_64BytesValid_Opens()
     {
-        byte[] bytes = ReferencePackWriter.Header(Typical);
+        byte[] bytes = PackWriter.Write([]);
         Assert.Equal(64, bytes.Length);
         using var stream = new TrackingStream(bytes);
 
         using AssetPack pack = AssetPack.Open(stream, PackName).Value;
 
-        Assert.Equal(3, pack.EntryCount);
+        Assert.Equal(0, pack.EntryCount);
     }
 
     [Fact]
     public void Open_LongerThanHeader_Opens()
     {
-        byte[] bytes = new byte[200];
-        ReferencePackWriter.Header(Typical).CopyTo(bytes, 0);
+        byte[] bytes = Typical();
+        Assert.True(bytes.Length > 64);
         using var stream = new TrackingStream(bytes);
 
         using AssetPack pack = AssetPack.Open(stream, PackName).Value;
@@ -108,9 +101,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_StreamNotAtStart_ReadsFromStart()
     {
-        byte[] bytes = new byte[100];
-        ReferencePackWriter.Header(Typical).CopyTo(bytes, 0);
-        using var stream = new TrackingStream(bytes);
+        using var stream = new TrackingStream(Typical());
         stream.Position = 40;
 
         using AssetPack pack = AssetPack.Open(stream, PackName).Value;
@@ -129,10 +120,10 @@ public sealed class AssetPackHeaderTests
     [InlineData(7)]
     public void Open_MagicByteWrong_InvalidData(int index)
     {
-        byte[] header = ReferencePackWriter.Header(Typical);
+        byte[] header = Typical();
         byte expected = header[index];
         header[index] ^= 0x20;
-        ReferencePackWriter.UpdateHeaderCrc(header);
+        PackWriter.UpdateHeaderCrc(header);
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -145,7 +136,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_Version0_InvalidData()
     {
-        byte[] header = ReferencePackWriter.Header(Typical with { FormatVersion = 0 });
+        byte[] header = Typical(h => h with { FormatVersion = 0 });
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -155,7 +146,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_Version2_UnsupportedWithMessage()
     {
-        byte[] header = ReferencePackWriter.Header(Typical with { FormatVersion = 2 });
+        byte[] header = Typical(h => h with { FormatVersion = 2 });
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -166,7 +157,7 @@ public sealed class AssetPackHeaderTests
     public void Open_VersionMaxValue_Unsupported()
     {
         // The field is unsigned: 0xFFFFFFFF is a version far above 1, not -1.
-        byte[] header = ReferencePackWriter.Header(Typical with { FormatVersion = uint.MaxValue });
+        byte[] header = Typical(h => h with { FormatVersion = uint.MaxValue });
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -179,7 +170,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_Version1_Opens()
     {
-        byte[] header = ReferencePackWriter.Header(Typical with { FormatVersion = 1 });
+        byte[] header = Typical(h => h with { FormatVersion = 1 });
         using var stream = new TrackingStream(header);
 
         using AssetPack pack = AssetPack.Open(stream, PackName).Value;
@@ -193,7 +184,7 @@ public sealed class AssetPackHeaderTests
     [InlineData(0x8000_0000u)]
     public void Open_FlagsNonZero_InvalidData(uint flags)
     {
-        byte[] header = ReferencePackWriter.Header(Typical with { Flags = flags });
+        byte[] header = Typical(h => h with { Flags = flags });
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -215,9 +206,9 @@ public sealed class AssetPackHeaderTests
     [InlineData(59)]
     public void Open_ReservedByteNonZero_InvalidData(int index)
     {
-        byte[] header = ReferencePackWriter.Header(Typical);
+        byte[] header = Typical();
         header[index] = (byte)(index == 59 ? 0x80 : 0x01);
-        ReferencePackWriter.UpdateHeaderCrc(header);
+        PackWriter.UpdateHeaderCrc(header);
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -230,16 +221,16 @@ public sealed class AssetPackHeaderTests
     [Theory]
     [InlineData(60)] // The stored CRC itself.
     [InlineData(63)]
-    [InlineData(16)] // FileLength, a field no other header check reads.
+    [InlineData(16)] // FileLength, which only the table-of-contents checks read, after the header's.
     [InlineData(0)] // The first byte the CRC covers (a magic byte, made valid again below).
     public void Open_HeaderCrcWrong_InvalidData(int index)
     {
-        byte[] header = ReferencePackWriter.Header(Typical);
+        byte[] header = Typical();
         if (index == 0)
         {
             // Change byte 0 and the CRC, then restore byte 0: the CRC was computed over a different first byte.
             header[0] ^= 0x01;
-            ReferencePackWriter.UpdateHeaderCrc(header);
+            PackWriter.UpdateHeaderCrc(header);
             header[0] ^= 0x01;
         }
         else
@@ -248,7 +239,7 @@ public sealed class AssetPackHeaderTests
         }
 
         uint stored = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(60));
-        uint computed = ReferencePackWriter.BitwiseCrc32(header.AsSpan(0, 60));
+        uint computed = PackWriter.BitwiseCrc32(header.AsSpan(0, 60));
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -269,9 +260,9 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_MagicAndVersionWrong_ReportsMagic()
     {
-        byte[] header = ReferencePackWriter.Header(Typical with { FormatVersion = 0 });
+        byte[] header = Typical(h => h with { FormatVersion = 0 });
         header[3] = 0x00;
-        ReferencePackWriter.UpdateHeaderCrc(header);
+        PackWriter.UpdateHeaderCrc(header);
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -281,7 +272,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_VersionAndCrcWrong_ReportsVersion()
     {
-        byte[] header = ReferencePackWriter.Header(Typical with { FormatVersion = 2 });
+        byte[] header = Typical(h => h with { FormatVersion = 2 });
         header[60] ^= 0x01;
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
@@ -292,7 +283,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_Version0AndCrcWrong_ReportsVersion()
     {
-        byte[] header = ReferencePackWriter.Header(Typical with { FormatVersion = 0 });
+        byte[] header = Typical(h => h with { FormatVersion = 0 });
         header[60] ^= 0x01;
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
@@ -303,10 +294,10 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_CrcAndFlagsWrong_ReportsCrc()
     {
-        byte[] header = ReferencePackWriter.Header(Typical with { Flags = 1 });
+        byte[] header = Typical(h => h with { Flags = 1 });
         header[60] ^= 0x01;
         uint stored = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(60));
-        uint computed = ReferencePackWriter.BitwiseCrc32(header.AsSpan(0, 60));
+        uint computed = PackWriter.BitwiseCrc32(header.AsSpan(0, 60));
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -319,9 +310,9 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_FlagsAndReservedWrong_ReportsFlags()
     {
-        byte[] header = ReferencePackWriter.Header(Typical with { Flags = 1 });
+        byte[] header = Typical(h => h with { Flags = 1 });
         header[48] = 0x01;
-        ReferencePackWriter.UpdateHeaderCrc(header);
+        PackWriter.UpdateHeaderCrc(header);
 
         Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
 
@@ -343,7 +334,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_ReadThrows_RethrowsAndDisposesStream()
     {
-        var stream = new TrackingStream(ReferencePackWriter.Header(Typical), failReads: true);
+        var stream = new TrackingStream(Typical(), failReadsFrom: 0);
 
         IOException exception = Assert.Throws<IOException>(() => AssetPack.Open(stream, PackName));
 
@@ -362,7 +353,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_NullName_ThrowsAndDisposesStream()
     {
-        var stream = new TrackingStream(ReferencePackWriter.Header(Typical));
+        var stream = new TrackingStream(Typical());
 
         ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => AssetPack.Open(stream, null!));
 
@@ -373,7 +364,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_Vfs_ValidPack_Opens()
     {
-        VirtualFileSystem files = CreateFiles(ReferencePackWriter.Header(Typical));
+        VirtualFileSystem files = CreateFiles(Typical());
 
         using AssetPack pack = AssetPack.Open(files, VfsPath.Parse("res://packs/game.bepack")).Value;
 
@@ -384,7 +375,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_Vfs_MissingFile_ReturnsVfsKind()
     {
-        VirtualFileSystem files = CreateFiles(ReferencePackWriter.Header(Typical));
+        VirtualFileSystem files = CreateFiles(Typical());
         var path = VfsPath.Parse("res://packs/missing.bepack");
         EngineError expected = files.OpenRead(path).Error;
 
@@ -398,7 +389,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_Vfs_InvalidHeader_NamesPath()
     {
-        VirtualFileSystem files = CreateFiles(ReferencePackWriter.Header(Typical with { FormatVersion = 0 }));
+        VirtualFileSystem files = CreateFiles(Typical(h => h with { FormatVersion = 0 }));
 
         Result<AssetPack> result = AssetPack.Open(files, VfsPath.Parse("res://packs/game.bepack"));
 
@@ -417,7 +408,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Open_Vfs_DefaultPath_Throws()
     {
-        VirtualFileSystem files = CreateFiles(ReferencePackWriter.Header(Typical));
+        VirtualFileSystem files = CreateFiles(Typical());
 
         _ = Assert.Throws<ArgumentException>(() => AssetPack.Open(files, default));
     }
@@ -425,7 +416,7 @@ public sealed class AssetPackHeaderTests
     [Fact]
     public void Dispose_Twice_ClosesOnce()
     {
-        var stream = new TrackingStream(ReferencePackWriter.Header(Typical));
+        var stream = new TrackingStream(Typical());
         AssetPack pack = AssetPack.Open(stream, PackName).Value;
         Assert.Equal(0, stream.DisposeCount);
 
@@ -439,7 +430,7 @@ public sealed class AssetPackHeaderTests
 
     private static TrackingStream CreateFailure(string failure)
     {
-        byte[] header = ReferencePackWriter.Header(Typical);
+        byte[] header = Typical();
         switch (failure)
         {
             case "Unseekable":
@@ -455,13 +446,13 @@ public sealed class AssetPackHeaderTests
                 header[7] = 0x1B;
                 break;
             case "Version0":
-                header = ReferencePackWriter.Header(Typical with { FormatVersion = 0 });
+                header = Typical(h => h with { FormatVersion = 0 });
                 break;
             case "Version2":
-                header = ReferencePackWriter.Header(Typical with { FormatVersion = 2 });
+                header = Typical(h => h with { FormatVersion = 2 });
                 break;
             case "Flags":
-                header = ReferencePackWriter.Header(Typical with { Flags = 1 });
+                header = Typical(h => h with { Flags = 1 });
                 break;
             case "Reserved48":
                 header[48] = 1;
@@ -476,7 +467,7 @@ public sealed class AssetPackHeaderTests
                 throw new ArgumentOutOfRangeException(nameof(failure), failure, "Unknown failure case.");
         }
 
-        ReferencePackWriter.UpdateHeaderCrc(header);
+        PackWriter.UpdateHeaderCrc(header);
         return new TrackingStream(header);
     }
 
