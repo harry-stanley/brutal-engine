@@ -53,6 +53,7 @@ Changes for the milestone after the next release go in the *Next* section below 
 ### Added
 
 - `brutal-cook archive` writes a deterministic zip of a folder, so the publish targets can archive a game: every entry under one top-level folder, sorted by path, with one time (`--mtime`, else `SOURCE_DATE_EPOCH`, else 1980-01-01) and mode 0755 for directories and the files named by `--executable`, 0644 for the rest ([publishing design, Archives](docs/design/publishing.md#archives)).
+- `brutal-cook archive` writes a deterministic zip or tar.gz (ustar) of a folder, so the publish targets can archive a game: every entry under one top-level folder, sorted by path, with one time (`--mtime`, else `SOURCE_DATE_EPOCH`, else 1980-01-01) and mode 0755 for directories and the files named by `--executable`, 0644 for the rest ([publishing design, Archives](docs/design/publishing.md#archives)).
 
 ### Changed
 
