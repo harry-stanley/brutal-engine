@@ -43,4 +43,10 @@ public sealed record InputBinding
     /// binding reads 0. Empty, the default, for none.
     /// </summary>
     public IReadOnlyList<InputControl> Modifiers { get; init; } = [];
+
+    /// <summary>
+    /// The processors that run on the binding's value, in order, after the modifiers are checked. Empty, the default,
+    /// for none.
+    /// </summary>
+    public IReadOnlyList<InputProcessor> Processors { get; init; } = [];
 }
