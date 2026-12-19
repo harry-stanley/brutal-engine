@@ -17,7 +17,13 @@ namespace BrutalEngine.Audio.Backend;
 /// <para>
 /// <b>Dispose</b> stops the calls: it returns after the last <see cref="IAudioRenderer.Render"/> call has returned, and
 /// no call starts after that, so the caller can free what the renderer reads, or start another device with the same
-/// renderer, as soon as it returns. See docs/design/audio.md section 2, "The backend interface".
+/// renderer, as soon as it returns. A second <c>Dispose</c> does nothing.
+/// </para>
+/// <para>
+/// <b>Misuse throws</b> in every implementation: a second <see cref="Start"/> throws
+/// <see cref="InvalidOperationException"/>, and <see cref="Start"/> (whether the device started or not) or
+/// <see cref="Poll"/> after <see cref="IDisposable.Dispose"/> throws <see cref="ObjectDisposedException"/>. See docs/design/audio.md section 2,
+/// "The backend interface".
 /// </para>
 /// </remarks>
 public interface IAudioDevice : IDisposable
@@ -46,8 +52,11 @@ public interface IAudioDevice : IDisposable
 
     /// <summary>Begins calling the renderer on the device's audio thread.</summary>
     /// <remarks>
-    /// Owner thread. Before <c>Start</c> the device makes no <see cref="IAudioRenderer.Render"/> call. Call it once.
+    /// Owner thread. Before <c>Start</c> the device makes no <see cref="IAudioRenderer.Render"/> call. A device starts
+    /// once: it isn't restarted after <see cref="IDisposable.Dispose"/>.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">The device has already started.</exception>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     public void Start();
 
     /// <summary>Reports whether the device's output changed or went away since the previous poll.</summary>
@@ -59,5 +68,6 @@ public interface IAudioDevice : IDisposable
     /// Owner thread. A poll may make system calls, so the engine calls it at most every 500 ms (docs/design/audio.md
     /// section 7, "Device change and loss").
     /// </remarks>
+    /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
     public AudioDevicePoll Poll();
 }

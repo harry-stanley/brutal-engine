@@ -97,6 +97,63 @@ public sealed class BackendContractTests
     }
 
     [Fact]
+    public void Start_Twice_Throws()
+    {
+        using RecordingRenderer renderer = new(channels: 2, signalAfter: 1);
+        using IAudioDevice device = OpenDefault(renderer);
+        device.Start();
+
+        Assert.Throws<InvalidOperationException>(device.Start);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Start_AfterDispose_Throws(bool startedBefore)
+    {
+        // A started device is both started and disposed: the disposed check wins.
+        using RecordingRenderer renderer = new(channels: 2, signalAfter: 1);
+        IAudioDevice device = OpenDefault(renderer);
+        if (startedBefore)
+        {
+            device.Start();
+        }
+
+        device.Dispose();
+        int calls = renderer.Calls;
+
+        Assert.Throws<ObjectDisposedException>(device.Start);
+        Assert.Equal(calls, renderer.Calls);
+    }
+
+    [Fact]
+    public void Poll_AfterDispose_Throws()
+    {
+        using RecordingRenderer renderer = new(channels: 2, signalAfter: 1);
+        IAudioDevice device = OpenDefault(renderer);
+        device.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => device.Poll());
+    }
+
+    [Fact]
+    public void Dispose_Twice_IsNoOp()
+    {
+        using RecordingRenderer renderer = new(channels: 2, signalAfter: 1);
+        using var device = (FakeAudioDevice)OpenDefault(renderer);
+        device.Start();
+        Assert.True(renderer.Rendered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        device.Dispose();
+        int calls = renderer.Calls;
+
+        device.Dispose();
+
+        // The device was released once, and the second call neither throws nor restarts the calls.
+        Assert.Equal(1, device.Releases);
+        Assert.Equal(calls, renderer.Calls);
+    }
+
+    [Fact]
     public void FakeBackend_DefaultRequest_OpensTheSystemDefault()
     {
         using FakeAudioBackend backend = new([new AudioDeviceInfo("Headphones", new AudioFormat(44_100, 2))]);
@@ -142,6 +199,12 @@ public sealed class BackendContractTests
     // Through generic constraints, so every call goes through the interface, not the fake's own members.
     private static Result<IAudioDevice> Open<TBackend>(TBackend backend, AudioDeviceRequest request, IAudioRenderer renderer)
         where TBackend : IAudioBackend => backend.OpenDevice(request, renderer);
+
+    private static IAudioDevice OpenDefault(IAudioRenderer renderer)
+    {
+        using FakeAudioBackend backend = new([]);
+        return Open(backend, default, renderer).Value;
+    }
 
     private static void List<TBackend>(TBackend backend, List<AudioDeviceInfo> destination)
         where TBackend : IAudioBackend => backend.GetPlaybackDevices(destination);

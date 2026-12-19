@@ -19,6 +19,9 @@ internal sealed class FakeAudioDevice(string name, AudioFormat format, int buffe
 
     public string Name => name;
 
+    /// <summary>How many times <see cref="Dispose"/> released the device: 1 at most, however often it is called.</summary>
+    public int Releases { get; private set; }
+
     public void Start()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -46,6 +49,7 @@ internal sealed class FakeAudioDevice(string name, AudioFormat format, int buffe
 
         _disposed = true;
         _stopping = true;
+        Releases++;
 
         // The contract: Dispose returns after the last Render call. Bounded, so a broken fake fails instead of hanging.
         if (_thread is not null && !_thread.Join(TimeSpan.FromSeconds(30)))
