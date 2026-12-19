@@ -38,6 +38,16 @@ BrutalEngine.Rendering2D.CameraView2D.WorldToClip.get -> System.Numerics.Matrix3
 BrutalEngine.Rendering2D.CameraView2D.WorldToClip.init -> void
 BrutalEngine.Rendering2D.CameraView2D.WorldToPixels.get -> System.Numerics.Matrix3x2
 BrutalEngine.Rendering2D.CameraView2D.WorldToPixels.init -> void
+BrutalEngine.Rendering2D.FramePacket2D
+BrutalEngine.Rendering2D.FramePacket2D.Add(in BrutalEngine.Rendering2D.Sprite2D sprite) -> void
+BrutalEngine.Rendering2D.FramePacket2D.Append(int count) -> System.Span<BrutalEngine.Rendering2D.Sprite2D>
+BrutalEngine.Rendering2D.FramePacket2D.Capacity.get -> int
+BrutalEngine.Rendering2D.FramePacket2D.Clear() -> void
+BrutalEngine.Rendering2D.FramePacket2D.Count.get -> int
+BrutalEngine.Rendering2D.FramePacket2D.Dispose() -> void
+BrutalEngine.Rendering2D.FramePacket2D.FramePacket2D(BrutalEngine.Rendering2D.FramePacket2DOptions! options) -> void
+BrutalEngine.Rendering2D.FramePacket2D.Name.get -> string!
+BrutalEngine.Rendering2D.FramePacket2D.Sprites.get -> System.ReadOnlySpan<BrutalEngine.Rendering2D.Sprite2D>
 BrutalEngine.Rendering2D.FramePacket2DOptions
 BrutalEngine.Rendering2D.FramePacket2DOptions.<Clone>$() -> BrutalEngine.Rendering2D.FramePacket2DOptions!
 BrutalEngine.Rendering2D.FramePacket2DOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
