@@ -69,6 +69,19 @@ BrutalEngine.Rendering2D.RenderLayer.Equals(BrutalEngine.Rendering2D.RenderLayer
 BrutalEngine.Rendering2D.RenderLayer.RenderLayer() -> void
 BrutalEngine.Rendering2D.RenderLayer.RenderLayer(int value) -> void
 BrutalEngine.Rendering2D.RenderLayer.Value.get -> int
+BrutalEngine.Rendering2D.Sprite2D
+BrutalEngine.Rendering2D.Sprite2D.Color -> uint
+BrutalEngine.Rendering2D.Sprite2D.Flags -> BrutalEngine.Rendering2D.SpriteFlags
+BrutalEngine.Rendering2D.Sprite2D.Layer -> BrutalEngine.Rendering2D.RenderLayer
+BrutalEngine.Rendering2D.Sprite2D.Material -> BrutalEngine.Rendering2D.MaterialHandle
+BrutalEngine.Rendering2D.Sprite2D.MaterialData -> uint
+BrutalEngine.Rendering2D.Sprite2D.Order -> short
+BrutalEngine.Rendering2D.Sprite2D.PickId -> ulong
+BrutalEngine.Rendering2D.Sprite2D.Quad -> BrutalEngine.Rendering2D.Rect2D
+BrutalEngine.Rendering2D.Sprite2D.Sprite2D() -> void
+BrutalEngine.Rendering2D.Sprite2D.Texture -> BrutalEngine.Graphics.TextureViewHandle
+BrutalEngine.Rendering2D.Sprite2D.Transform -> System.Numerics.Matrix3x2
+BrutalEngine.Rendering2D.Sprite2D.Uv -> BrutalEngine.Rendering2D.Rect2D
 BrutalEngine.Rendering2D.SpriteFlags
 BrutalEngine.Rendering2D.SpriteFlags.FlipX = 1 -> BrutalEngine.Rendering2D.SpriteFlags
 BrutalEngine.Rendering2D.SpriteFlags.FlipY = 2 -> BrutalEngine.Rendering2D.SpriteFlags
