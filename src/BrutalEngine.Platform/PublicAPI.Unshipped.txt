@@ -50,6 +50,60 @@ BrutalEngine.Platform.DisplayRect.X.get -> int
 BrutalEngine.Platform.DisplayRect.X.init -> void
 BrutalEngine.Platform.DisplayRect.Y.get -> int
 BrutalEngine.Platform.DisplayRect.Y.init -> void
+BrutalEngine.Platform.GamepadAxis
+BrutalEngine.Platform.GamepadAxis.LeftTrigger = 4 -> BrutalEngine.Platform.GamepadAxis
+BrutalEngine.Platform.GamepadAxis.LeftX = 0 -> BrutalEngine.Platform.GamepadAxis
+BrutalEngine.Platform.GamepadAxis.LeftY = 1 -> BrutalEngine.Platform.GamepadAxis
+BrutalEngine.Platform.GamepadAxis.RightTrigger = 5 -> BrutalEngine.Platform.GamepadAxis
+BrutalEngine.Platform.GamepadAxis.RightX = 2 -> BrutalEngine.Platform.GamepadAxis
+BrutalEngine.Platform.GamepadAxis.RightY = 3 -> BrutalEngine.Platform.GamepadAxis
+BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Back = 4 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.DpadDown = 12 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.DpadLeft = 13 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.DpadRight = 14 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.DpadUp = 11 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.East = 1 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Guide = 5 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.LeftPaddle1 = 17 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.LeftPaddle2 = 19 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.LeftShoulder = 9 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.LeftStick = 7 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Misc1 = 15 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Misc2 = 21 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Misc3 = 22 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Misc4 = 23 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Misc5 = 24 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Misc6 = 25 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.North = 3 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.RightPaddle1 = 16 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.RightPaddle2 = 18 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.RightShoulder = 10 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.RightStick = 8 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.South = 0 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Start = 6 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.Touchpad = 20 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadButton.West = 2 -> BrutalEngine.Platform.GamepadButton
+BrutalEngine.Platform.GamepadId
+BrutalEngine.Platform.GamepadId.Deconstruct(out uint Value) -> void
+BrutalEngine.Platform.GamepadId.Equals(BrutalEngine.Platform.GamepadId other) -> bool
+BrutalEngine.Platform.GamepadId.GamepadId() -> void
+BrutalEngine.Platform.GamepadId.GamepadId(uint Value) -> void
+BrutalEngine.Platform.GamepadId.Value.get -> uint
+BrutalEngine.Platform.GamepadId.Value.init -> void
+BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.Gamecube = 11 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.NintendoSwitchJoyconLeft = 8 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.NintendoSwitchJoyconPair = 10 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.NintendoSwitchJoyconRight = 9 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.NintendoSwitchPro = 7 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.Ps3 = 4 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.Ps4 = 5 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.Ps5 = 6 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.Standard = 1 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.Unknown = 0 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.Xbox360 = 2 -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadType.XboxOne = 3 -> BrutalEngine.Platform.GamepadType
 BrutalEngine.Platform.HeadlessMode
 BrutalEngine.Platform.HeadlessMode.NoSurface = 2 -> BrutalEngine.Platform.HeadlessMode
 BrutalEngine.Platform.HeadlessMode.None = 0 -> BrutalEngine.Platform.HeadlessMode
@@ -701,6 +755,7 @@ override BrutalEngine.Platform.DisplayMode.GetHashCode() -> int
 override BrutalEngine.Platform.DisplayMode.ToString() -> string!
 override BrutalEngine.Platform.DisplayRect.GetHashCode() -> int
 override BrutalEngine.Platform.DisplayRect.ToString() -> string!
+override BrutalEngine.Platform.GamepadId.GetHashCode() -> int
 override BrutalEngine.Platform.KeyEventData.GetHashCode() -> int
 override BrutalEngine.Platform.Keycode.GetHashCode() -> int
 override BrutalEngine.Platform.Keycode.ToString() -> string!
@@ -741,6 +796,8 @@ static BrutalEngine.Platform.DisplayMode.operator !=(BrutalEngine.Platform.Displ
 static BrutalEngine.Platform.DisplayMode.operator ==(BrutalEngine.Platform.DisplayMode left, BrutalEngine.Platform.DisplayMode right) -> bool
 static BrutalEngine.Platform.DisplayRect.operator !=(BrutalEngine.Platform.DisplayRect left, BrutalEngine.Platform.DisplayRect right) -> bool
 static BrutalEngine.Platform.DisplayRect.operator ==(BrutalEngine.Platform.DisplayRect left, BrutalEngine.Platform.DisplayRect right) -> bool
+static BrutalEngine.Platform.GamepadId.operator !=(BrutalEngine.Platform.GamepadId left, BrutalEngine.Platform.GamepadId right) -> bool
+static BrutalEngine.Platform.GamepadId.operator ==(BrutalEngine.Platform.GamepadId left, BrutalEngine.Platform.GamepadId right) -> bool
 static BrutalEngine.Platform.KeyEventData.operator !=(BrutalEngine.Platform.KeyEventData left, BrutalEngine.Platform.KeyEventData right) -> bool
 static BrutalEngine.Platform.KeyEventData.operator ==(BrutalEngine.Platform.KeyEventData left, BrutalEngine.Platform.KeyEventData right) -> bool
 static BrutalEngine.Platform.Keycode.FromScancode(BrutalEngine.Platform.Scancode scancode) -> BrutalEngine.Platform.Keycode
@@ -788,6 +845,8 @@ static BrutalEngine.Platform.WindowSize.operator ==(BrutalEngine.Platform.Window
 ~override BrutalEngine.Platform.DisplayId.ToString() -> string
 ~override BrutalEngine.Platform.DisplayMode.Equals(object obj) -> bool
 ~override BrutalEngine.Platform.DisplayRect.Equals(object obj) -> bool
+~override BrutalEngine.Platform.GamepadId.Equals(object obj) -> bool
+~override BrutalEngine.Platform.GamepadId.ToString() -> string
 ~override BrutalEngine.Platform.KeyEventData.Equals(object obj) -> bool
 ~override BrutalEngine.Platform.KeyEventData.ToString() -> string
 ~override BrutalEngine.Platform.Keycode.Equals(object obj) -> bool

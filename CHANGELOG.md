@@ -12,6 +12,7 @@ Changes for the milestone after the next release go in the *Next* section below 
 ### Added
 
 - Assets: a new `BrutalEngine.Assets` library, starting with `AssetId`, the stable 128-bit identity of an asset. It's a GUID kept as the 16 bytes of its text form, in order, so ids read, write and sort the same way whatever .NET's GUID memory layout is ([design note](docs/design/assets.md#1-identity)).
+- `BrutalEngine.Platform`: the gamepad ids and enums that gamepad events and devices will use. `GamepadId` is SDL's joystick id (`0`, the default, is invalid). `GamepadButton`, `GamepadAxis` and `GamepadType` carry SDL 3's values (`SDL_GamepadButton` 0-25, `SDL_GamepadAxis` 0-5, `SDL_GamepadType` 0-11), so a backend translates them with a cast; SDL's invalid and count values have no member ([input design](docs/design/input.md#what-platform-adds-after-the-020-release)).
 
 ### Added
 
