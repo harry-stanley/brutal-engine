@@ -6,13 +6,15 @@
     value wherever the project set it. Later publishing steps (licence files, exclusions, cooking, signing, archives) add
     their targets here.
 
-    Public: the BrutalEngine* properties below. Everything named _BrutalEngine* is private.
+    Public: the BrutalEngine* properties below and the target BrutalEngineValidatePublishProperties. Everything named
+    _BrutalEngine* is private.
   -->
 
   <!--
     The defaults of the public MSBuild contract (the design note's table). A property the game set, even in a file
     imported before this one, keeps its value. MSBuild reads an empty value as unset, so it gets the default too, except
-    from the command line: a global property can't be overridden, so -p:BrutalEngineCook= stays empty.
+    from the command line: a global property can't be overridden, so -p:BrutalEngineCook= stays empty and fails the
+    validation below.
   -->
   <PropertyGroup>
     <BrutalEnginePublishSteps Condition="'$(BrutalEnginePublishSteps)' == ''">true</BrutalEnginePublishSteps>
@@ -37,4 +39,91 @@
     <BrutalEngineSigning Condition="'$(BrutalEngineSigning)' == ''">auto</BrutalEngineSigning>
     <!-- BrutalEngineSignCommand: empty means no signing command. -->
   </PropertyGroup>
+
+  <!--
+    Checks every public property in the table's order; the first bad one fails the build, and the Error task stops the
+    target there. Booleans accept exactly true and false, and named values only the listed names, in any case, as
+    MSBuild compares strings case-insensitively. They are matched as text: an MSBuild comparison would also take yes,
+    on, no and off as true and false. The archive name is checked only when an archive is written
+    (_BrutalEngineValidateArchiveName), so a game whose assembly name has a space still builds.
+  -->
+  <Target Name="BrutalEngineValidatePublishProperties" BeforeTargets="BeforeBuild">
+    <PropertyGroup>
+      <!-- Folders are compared as full normalised paths with a trailing separator, case-sensitively only on Linux. -->
+      <_BrutalEnginePathComparison>OrdinalIgnoreCase</_BrutalEnginePathComparison>
+      <_BrutalEnginePathComparison Condition="$([MSBuild]::IsOSPlatform('Linux'))">Ordinal</_BrutalEnginePathComparison>
+      <_BrutalEnginePublishFullPath>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)'))</_BrutalEnginePublishFullPath>
+      <_BrutalEngineSymbolsFullPath>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BrutalEngineSymbolsDirectory)'))</_BrutalEngineSymbolsFullPath>
+      <_BrutalEngineArchiveFullPath>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BrutalEngineArchiveDirectory)'))</_BrutalEngineArchiveFullPath>
+    </PropertyGroup>
+
+    <Error Code="BEP0001" File="$(MSBuildProjectFullPath)"
+           Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEnginePublishSteps)', '(?i)^(?:true|false)\z'))"
+           Text="BrutalEnginePublishSteps must be true or false, found '$(BrutalEnginePublishSteps)'." />
+    <Error Code="BEP0002" File="$(MSBuildProjectFullPath)"
+           Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineCook)', '(?i)^(?:true|false)\z'))"
+           Text="BrutalEngineCook must be true or false, found '$(BrutalEngineCook)'." />
+    <Error Code="BEP0003" File="$(MSBuildProjectFullPath)"
+           Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineCookLocked)', '(?i)^(?:true|false)\z'))"
+           Text="BrutalEngineCookLocked must be true or false, found '$(BrutalEngineCookLocked)'." />
+    <Error Code="BEP0004" File="$(MSBuildProjectFullPath)"
+           Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineCookWarningsAsErrors)', '(?i)^(?:true|false)\z'))"
+           Text="BrutalEngineCookWarningsAsErrors must be true or false, found '$(BrutalEngineCookWarningsAsErrors)'." />
+    <!--
+      Empty, or 1 to 64 in decimal digits without a sign or leading zeros. Every pattern in this file ends with \z, which,
+      unlike $, doesn't match before a final line feed.
+    -->
+    <Error Code="BEP0005" File="$(MSBuildProjectFullPath)"
+           Condition="'$(BrutalEngineCookJobs)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineCookJobs)', '^(?:[1-9]|[1-5][0-9]|6[0-4])\z'))"
+           Text="BrutalEngineCookJobs must be a whole number from 1 to 64, found '$(BrutalEngineCookJobs)'." />
+    <Error Code="BEP0006" File="$(MSBuildProjectFullPath)"
+           Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineCookCompression)', '(?i)^(?:auto|none|deflate|brotli)\z'))"
+           Text="BrutalEngineCookCompression must be auto, none, deflate or brotli, found '$(BrutalEngineCookCompression)'." />
+    <Error Code="BEP0007" File="$(MSBuildProjectFullPath)"
+           Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineLicenceFiles)', '(?i)^(?:true|false)\z'))"
+           Text="BrutalEngineLicenceFiles must be true or false, found '$(BrutalEngineLicenceFiles)'." />
+    <!-- Characters are UTF-16 code units; a line break is CR, LF, NEL or a Unicode line or paragraph separator. -->
+    <Error Code="BEP0008" File="$(MSBuildProjectFullPath)"
+           Condition="$(BrutalEngineCreditsTitle.Length) &lt; 1 or $(BrutalEngineCreditsTitle.Length) &gt; 256 or $([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineCreditsTitle)', '[\r\n\u0085\u2028\u2029]'))"
+           Text="BrutalEngineCreditsTitle must be 1 to 256 characters with no line break, found '$(BrutalEngineCreditsTitle)'." />
+    <Error Code="BEP0009" File="$(MSBuildProjectFullPath)"
+           Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineSymbols)', '(?i)^(?:separate|keep|delete)\z'))"
+           Text="BrutalEngineSymbols must be separate, keep or delete, found '$(BrutalEngineSymbols)'." />
+    <Error Code="BEP0010" File="$(MSBuildProjectFullPath)"
+           Condition="$(_BrutalEngineSymbolsFullPath.StartsWith('$(_BrutalEnginePublishFullPath)', System.StringComparison.$(_BrutalEnginePathComparison)))"
+           Text="BrutalEngineSymbolsDirectory must be outside the publish folder." />
+    <Error Code="BEP0011" File="$(MSBuildProjectFullPath)"
+           Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineArchive)', '(?i)^(?:none|auto|zip|tar\.gz)\z'))"
+           Text="BrutalEngineArchive must be none, auto, zip or tar.gz, found '$(BrutalEngineArchive)'." />
+    <Error Code="BEP0013" File="$(MSBuildProjectFullPath)"
+           Condition="$(_BrutalEngineArchiveFullPath.StartsWith('$(_BrutalEnginePublishFullPath)', System.StringComparison.$(_BrutalEnginePathComparison)))"
+           Text="BrutalEngineArchiveDirectory must be outside the publish folder." />
+    <Error Code="BEP0014" File="$(MSBuildProjectFullPath)"
+           Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineSigning)', '(?i)^(?:auto|off|required)\z'))"
+           Text="BrutalEngineSigning must be auto, off or required, found '$(BrutalEngineSigning)'." />
+  </Target>
+
+  <!--
+    The archive format a publish writes, matched as text like the validation above: zip or tar.gz as set; for auto,
+    zip for win-* and tar.gz for linux-* runtime identifiers; none otherwise.
+  -->
+  <Target Name="_BrutalEngineComputeArchiveFormat">
+    <PropertyGroup>
+      <_BrutalEngineArchiveFormat>none</_BrutalEngineArchiveFormat>
+      <_BrutalEngineArchiveFormat Condition="$([System.String]::Equals('$(BrutalEngineArchive)', 'zip', System.StringComparison.OrdinalIgnoreCase))">zip</_BrutalEngineArchiveFormat>
+      <_BrutalEngineArchiveFormat Condition="$([System.String]::Equals('$(BrutalEngineArchive)', 'tar.gz', System.StringComparison.OrdinalIgnoreCase))">tar.gz</_BrutalEngineArchiveFormat>
+      <_BrutalEngineArchiveFormat Condition="$([System.String]::Equals('$(BrutalEngineArchive)', 'auto', System.StringComparison.OrdinalIgnoreCase)) and $(RuntimeIdentifier.StartsWith('win-', System.StringComparison.OrdinalIgnoreCase))">zip</_BrutalEngineArchiveFormat>
+      <_BrutalEngineArchiveFormat Condition="$([System.String]::Equals('$(BrutalEngineArchive)', 'auto', System.StringComparison.OrdinalIgnoreCase)) and $(RuntimeIdentifier.StartsWith('linux-', System.StringComparison.OrdinalIgnoreCase))">tar.gz</_BrutalEngineArchiveFormat>
+    </PropertyGroup>
+  </Target>
+
+  <!--
+    BEP0012, only in a publish that writes an archive: PrepareForPublish is the .NET SDK's first publish target, which
+    a build never runs. Every other property was checked before the build.
+  -->
+  <Target Name="_BrutalEngineValidateArchiveName" BeforeTargets="PrepareForPublish" DependsOnTargets="_BrutalEngineComputeArchiveFormat">
+    <Error Code="BEP0012" File="$(MSBuildProjectFullPath)"
+           Condition="'$(_BrutalEngineArchiveFormat)' != 'none' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineArchiveName)', '^[A-Za-z0-9._+-]{1,128}\z'))"
+           Text="BrutalEngineArchiveName must be 1 to 128 characters from A-Z, a-z, 0-9, '.', '_', '+' and '-', found '$(BrutalEngineArchiveName)'." />
+  </Target>
 </Project>
