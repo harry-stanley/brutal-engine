@@ -9,8 +9,8 @@ using Xunit;
 namespace BrutalEngine.Text.Tests.Interop;
 
 /// <summary>
-/// The FreeType structs Text allocates or embeds, against the design note's layout table (docs/design/text.md
-/// section 2, "Per-OS struct layouts: <c>CLong</c>").
+/// The FreeType structs Text mirrors, against the design note's layout table (docs/design/text.md section 2,
+/// "Per-OS struct layouts: <c>CLong</c>").
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,6 +25,15 @@ namespace BrutalEngine.Text.Tests.Interop;
 /// lays them out as pointer-sized fields). Every mirror is blittable (integers, pointers, <see cref="CLong"/>), and the
 /// runtime gives a blittable sequential struct the same layout in managed and native memory, so the marshalled offset
 /// is the offset FreeType reads. Sizes are <see cref="Unsafe.SizeOf{T}"/>, the size of the managed value itself.
+/// </para>
+/// <para>
+/// <c>FT_SizeRec</c> is mirrored only up to the last field Text reads, so its size row pins the prefix (the offset where FreeType's next field starts, or that plus the trailing
+/// padding to pointer alignment), never FreeType's full size, which no test can measure from C#.
+/// </para>
+/// <para>
+/// On linux-x64 alignment padding can hide a C <c>long</c> field narrowed to <see cref="int"/> (a 4-byte field before a
+/// pointer keeps every later offset), and on win-x64 such a change moves nothing at all, so the field rows pin each
+/// field's declared C# type as well as its name and order.
 /// </para>
 /// </remarks>
 public sealed class StructLayoutTests
@@ -54,6 +63,21 @@ public sealed class StructLayoutTests
                 "Realloc: delegate* unmanaged[Cdecl]<FtMemoryRec*, CLong, CLong, void*, void*>",
             ]
         },
+        {
+            nameof(FtGlyphMetrics),
+            [
+                "Width: CLong", "Height: CLong", "HoriBearingX: CLong", "HoriBearingY: CLong", "HoriAdvance: CLong",
+                "VertBearingX: CLong", "VertBearingY: CLong", "VertAdvance: CLong",
+            ]
+        },
+        {
+            nameof(FtSizeMetrics),
+            [
+                "XPpem: ushort", "YPpem: ushort", "XScale: CLong", "YScale: CLong", "Ascender: CLong", "Descender: CLong",
+                "Height: CLong", "MaxAdvance: CLong",
+            ]
+        },
+        { nameof(FtSizeRec), ["Face: FtFaceRec*", "Generic: FtGeneric", "Metrics: FtSizeMetrics"] },
     };
 
     /// <summary>The note's table: every field's offset in bytes, linux-x64 then win-x64.</summary>
@@ -96,9 +120,39 @@ public sealed class StructLayoutTests
         { nameof(FtMemoryRec), "Alloc", 8, 8 },
         { nameof(FtMemoryRec), "Free", 16, 16 },
         { nameof(FtMemoryRec), "Realloc", 24, 24 },
+
+        // FT_Glyph_Metrics (freetype/freetype.h:444-457): width 0/0, height 8/4, horiBearingX 16/8,
+        // horiBearingY 24/12, horiAdvance 32/16, vertBearingX 40/20, vertBearingY 48/24, vertAdvance 56/28.
+        { nameof(FtGlyphMetrics), "Width", 0, 0 },
+        { nameof(FtGlyphMetrics), "Height", 8, 4 },
+        { nameof(FtGlyphMetrics), "HoriBearingX", 16, 8 },
+        { nameof(FtGlyphMetrics), "HoriBearingY", 24, 12 },
+        { nameof(FtGlyphMetrics), "HoriAdvance", 32, 16 },
+        { nameof(FtGlyphMetrics), "VertBearingX", 40, 20 },
+        { nameof(FtGlyphMetrics), "VertBearingY", 48, 24 },
+        { nameof(FtGlyphMetrics), "VertAdvance", 56, 28 },
+
+        // FT_Size_Metrics (freetype/freetype.h:1974-1987): x_ppem 0=, y_ppem 2=, x_scale 8/4, y_scale 16/8,
+        // ascender 24/12, descender 32/16, height 40/20, max_advance 48/24.
+        { nameof(FtSizeMetrics), "XPpem", 0, 0 },
+        { nameof(FtSizeMetrics), "YPpem", 2, 2 },
+        { nameof(FtSizeMetrics), "XScale", 8, 4 },
+        { nameof(FtSizeMetrics), "YScale", 16, 8 },
+        { nameof(FtSizeMetrics), "Ascender", 24, 12 },
+        { nameof(FtSizeMetrics), "Descender", 32, 16 },
+        { nameof(FtSizeMetrics), "Height", 40, 20 },
+        { nameof(FtSizeMetrics), "MaxAdvance", 48, 24 },
+
+        // FT_SizeRec (freetype/freetype.h:2011-2018), prefix: face 0=, generic 8=, metrics 24=.
+        { nameof(FtSizeRec), "Face", 0, 0 },
+        { nameof(FtSizeRec), "Generic", 8, 8 },
+        { nameof(FtSizeRec), "Metrics", 24, 24 },
     };
 
-    /// <summary>The note's table: every mirror's size in bytes, linux-x64 then win-x64.</summary>
+    /// <summary>
+    /// The note's table: every mirror's size in bytes, linux-x64 then win-x64. For a prefix mirror it is the
+    /// mirrored prefix (the note's "prefix" figure), not FreeType's full struct.
+    /// </summary>
     public static TheoryData<string, int, int> NoteSizes => new()
     {
         { nameof(FtVector), 16, 8 },
@@ -107,6 +161,9 @@ public sealed class StructLayoutTests
         { nameof(FtBitmap), 40, 40 },
         { nameof(FtGeneric), 16, 16 },
         { nameof(FtMemoryRec), 32, 32 },
+        { nameof(FtGlyphMetrics), 64, 32 },
+        { nameof(FtSizeMetrics), 56, 28 },
+        { nameof(FtSizeRec), 80, 56 },
     };
 
     [Theory]
@@ -151,6 +208,9 @@ public sealed class StructLayoutTests
             nameof(FtBitmap) => Unsafe.SizeOf<FtBitmap>(),
             nameof(FtGeneric) => Unsafe.SizeOf<FtGeneric>(),
             nameof(FtMemoryRec) => Unsafe.SizeOf<FtMemoryRec>(),
+            nameof(FtGlyphMetrics) => Unsafe.SizeOf<FtGlyphMetrics>(),
+            nameof(FtSizeMetrics) => Unsafe.SizeOf<FtSizeMetrics>(),
+            nameof(FtSizeRec) => Unsafe.SizeOf<FtSizeRec>(),
             _ => throw new ArgumentOutOfRangeException(nameof(structName), structName, "Not a mirrored struct."),
         };
 
