@@ -16,14 +16,34 @@ BrutalEngine.Input.Axis2DAction
 BrutalEngine.Input.Axis2DAction.Axis2DAction() -> void
 BrutalEngine.Input.Axis2DAction.Equals(BrutalEngine.Input.Axis2DAction other) -> bool
 BrutalEngine.Input.Axis2DAction.Id.get -> BrutalEngine.Input.ActionId
+BrutalEngine.Input.AxisComponent
+BrutalEngine.Input.AxisComponent.X = 0 -> BrutalEngine.Input.AxisComponent
+BrutalEngine.Input.AxisComponent.Y = 1 -> BrutalEngine.Input.AxisComponent
 BrutalEngine.Input.ButtonAction
 BrutalEngine.Input.ButtonAction.ButtonAction() -> void
 BrutalEngine.Input.ButtonAction.Equals(BrutalEngine.Input.ButtonAction other) -> bool
 BrutalEngine.Input.ButtonAction.Id.get -> BrutalEngine.Input.ActionId
+BrutalEngine.Input.ControlKind
+BrutalEngine.Input.ControlKind.Key = 1 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.ControlKind.Keycode = 2 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.ControlKind.MouseButton = 3 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.ControlKind.MouseDelta = 4 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.ControlKind.MousePosition = 7 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.ControlKind.MouseWheel = 5 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.ControlKind.MouseWheelStep = 6 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.ControlKind.None = 0 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.InputControl
+BrutalEngine.Input.InputControl.Code.get -> uint
+BrutalEngine.Input.InputControl.Equals(BrutalEngine.Input.InputControl other) -> bool
+BrutalEngine.Input.InputControl.InputControl() -> void
+BrutalEngine.Input.InputControl.IsButtonLike.get -> bool
+BrutalEngine.Input.InputControl.IsDelta.get -> bool
+BrutalEngine.Input.InputControl.Kind.get -> BrutalEngine.Input.ControlKind
 override BrutalEngine.Input.ActionId.GetHashCode() -> int
 override BrutalEngine.Input.Axis1DAction.GetHashCode() -> int
 override BrutalEngine.Input.Axis2DAction.GetHashCode() -> int
 override BrutalEngine.Input.ButtonAction.GetHashCode() -> int
+override BrutalEngine.Input.InputControl.GetHashCode() -> int
 static BrutalEngine.Input.ActionId.operator !=(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.ActionId.operator ==(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.Axis1DAction.operator !=(BrutalEngine.Input.Axis1DAction left, BrutalEngine.Input.Axis1DAction right) -> bool
@@ -32,6 +52,15 @@ static BrutalEngine.Input.Axis2DAction.operator !=(BrutalEngine.Input.Axis2DActi
 static BrutalEngine.Input.Axis2DAction.operator ==(BrutalEngine.Input.Axis2DAction left, BrutalEngine.Input.Axis2DAction right) -> bool
 static BrutalEngine.Input.ButtonAction.operator !=(BrutalEngine.Input.ButtonAction left, BrutalEngine.Input.ButtonAction right) -> bool
 static BrutalEngine.Input.ButtonAction.operator ==(BrutalEngine.Input.ButtonAction left, BrutalEngine.Input.ButtonAction right) -> bool
+static BrutalEngine.Input.InputControl.ForKey(BrutalEngine.Platform.Scancode scancode) -> BrutalEngine.Input.InputControl
+static BrutalEngine.Input.InputControl.ForKeycode(BrutalEngine.Platform.Keycode keycode) -> BrutalEngine.Input.InputControl
+static BrutalEngine.Input.InputControl.ForMouseButton(BrutalEngine.Platform.MouseButton button) -> BrutalEngine.Input.InputControl
+static BrutalEngine.Input.InputControl.ForMouseDelta(BrutalEngine.Input.AxisComponent component) -> BrutalEngine.Input.InputControl
+static BrutalEngine.Input.InputControl.ForMousePosition(BrutalEngine.Input.AxisComponent component) -> BrutalEngine.Input.InputControl
+static BrutalEngine.Input.InputControl.ForMouseWheel(BrutalEngine.Input.AxisComponent component) -> BrutalEngine.Input.InputControl
+static BrutalEngine.Input.InputControl.ForMouseWheelStep(BrutalEngine.Input.AxisComponent component, bool negative) -> BrutalEngine.Input.InputControl
+static BrutalEngine.Input.InputControl.operator !=(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
+static BrutalEngine.Input.InputControl.operator ==(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
 ~override BrutalEngine.Input.ActionId.Equals(object obj) -> bool
 ~override BrutalEngine.Input.ActionId.ToString() -> string
 ~override BrutalEngine.Input.Axis1DAction.Equals(object obj) -> bool
@@ -40,3 +69,5 @@ static BrutalEngine.Input.ButtonAction.operator ==(BrutalEngine.Input.ButtonActi
 ~override BrutalEngine.Input.Axis2DAction.ToString() -> string
 ~override BrutalEngine.Input.ButtonAction.Equals(object obj) -> bool
 ~override BrutalEngine.Input.ButtonAction.ToString() -> string
+~override BrutalEngine.Input.InputControl.Equals(object obj) -> bool
+~override BrutalEngine.Input.InputControl.ToString() -> string
