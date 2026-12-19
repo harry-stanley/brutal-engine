@@ -23,6 +23,15 @@ BrutalEngine.Input.ButtonAction
 BrutalEngine.Input.ButtonAction.ButtonAction() -> void
 BrutalEngine.Input.ButtonAction.Equals(BrutalEngine.Input.ButtonAction other) -> bool
 BrutalEngine.Input.ButtonAction.Id.get -> BrutalEngine.Input.ActionId
+BrutalEngine.Input.CompositeControl
+BrutalEngine.Input.CompositeControl.CompositeControl() -> void
+BrutalEngine.Input.CompositeControl.CompositeControl(BrutalEngine.Input.CompositePart Part, BrutalEngine.Input.InputControl Control) -> void
+BrutalEngine.Input.CompositeControl.Control.get -> BrutalEngine.Input.InputControl
+BrutalEngine.Input.CompositeControl.Control.init -> void
+BrutalEngine.Input.CompositeControl.Deconstruct(out BrutalEngine.Input.CompositePart Part, out BrutalEngine.Input.InputControl Control) -> void
+BrutalEngine.Input.CompositeControl.Equals(BrutalEngine.Input.CompositeControl other) -> bool
+BrutalEngine.Input.CompositeControl.Part.get -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositeControl.Part.init -> void
 BrutalEngine.Input.CompositeKind
 BrutalEngine.Input.CompositeKind.Axis1D = 1 -> BrutalEngine.Input.CompositeKind
 BrutalEngine.Input.CompositeKind.Axis2D = 2 -> BrutalEngine.Input.CompositeKind
@@ -47,6 +56,18 @@ BrutalEngine.Input.ControlKind.MousePosition = 7 -> BrutalEngine.Input.ControlKi
 BrutalEngine.Input.ControlKind.MouseWheel = 5 -> BrutalEngine.Input.ControlKind
 BrutalEngine.Input.ControlKind.MouseWheelStep = 6 -> BrutalEngine.Input.ControlKind
 BrutalEngine.Input.ControlKind.None = 0 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.InputBinding
+BrutalEngine.Input.InputBinding.<Clone>$() -> BrutalEngine.Input.InputBinding!
+BrutalEngine.Input.InputBinding.Composite.get -> BrutalEngine.Input.CompositeKind
+BrutalEngine.Input.InputBinding.Composite.init -> void
+BrutalEngine.Input.InputBinding.Control.get -> BrutalEngine.Input.InputControl
+BrutalEngine.Input.InputBinding.Control.init -> void
+BrutalEngine.Input.InputBinding.Equals(BrutalEngine.Input.InputBinding? other) -> bool
+BrutalEngine.Input.InputBinding.InputBinding() -> void
+BrutalEngine.Input.InputBinding.Modifiers.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputControl>!
+BrutalEngine.Input.InputBinding.Modifiers.init -> void
+BrutalEngine.Input.InputBinding.Parts.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.CompositeControl>!
+BrutalEngine.Input.InputBinding.Parts.init -> void
 BrutalEngine.Input.InputControl
 BrutalEngine.Input.InputControl.Code.get -> uint
 BrutalEngine.Input.InputControl.Equals(BrutalEngine.Input.InputControl other) -> bool
@@ -64,6 +85,10 @@ override BrutalEngine.Input.ActionId.GetHashCode() -> int
 override BrutalEngine.Input.Axis1DAction.GetHashCode() -> int
 override BrutalEngine.Input.Axis2DAction.GetHashCode() -> int
 override BrutalEngine.Input.ButtonAction.GetHashCode() -> int
+override BrutalEngine.Input.CompositeControl.GetHashCode() -> int
+override BrutalEngine.Input.InputBinding.Equals(object? obj) -> bool
+override BrutalEngine.Input.InputBinding.GetHashCode() -> int
+override BrutalEngine.Input.InputBinding.ToString() -> string!
 override BrutalEngine.Input.InputControl.GetHashCode() -> int
 override BrutalEngine.Input.InputControl.ToString() -> string!
 static BrutalEngine.Input.ActionId.operator !=(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
@@ -74,6 +99,10 @@ static BrutalEngine.Input.Axis2DAction.operator !=(BrutalEngine.Input.Axis2DActi
 static BrutalEngine.Input.Axis2DAction.operator ==(BrutalEngine.Input.Axis2DAction left, BrutalEngine.Input.Axis2DAction right) -> bool
 static BrutalEngine.Input.ButtonAction.operator !=(BrutalEngine.Input.ButtonAction left, BrutalEngine.Input.ButtonAction right) -> bool
 static BrutalEngine.Input.ButtonAction.operator ==(BrutalEngine.Input.ButtonAction left, BrutalEngine.Input.ButtonAction right) -> bool
+static BrutalEngine.Input.CompositeControl.operator !=(BrutalEngine.Input.CompositeControl left, BrutalEngine.Input.CompositeControl right) -> bool
+static BrutalEngine.Input.CompositeControl.operator ==(BrutalEngine.Input.CompositeControl left, BrutalEngine.Input.CompositeControl right) -> bool
+static BrutalEngine.Input.InputBinding.operator !=(BrutalEngine.Input.InputBinding? left, BrutalEngine.Input.InputBinding? right) -> bool
+static BrutalEngine.Input.InputBinding.operator ==(BrutalEngine.Input.InputBinding? left, BrutalEngine.Input.InputBinding? right) -> bool
 static BrutalEngine.Input.InputControl.ForKey(BrutalEngine.Platform.Scancode scancode) -> BrutalEngine.Input.InputControl
 static BrutalEngine.Input.InputControl.ForKeycode(BrutalEngine.Platform.Keycode keycode) -> BrutalEngine.Input.InputControl
 static BrutalEngine.Input.InputControl.ForMouseButton(BrutalEngine.Platform.MouseButton button) -> BrutalEngine.Input.InputControl
@@ -92,4 +121,6 @@ static BrutalEngine.Input.InputControl.operator ==(BrutalEngine.Input.InputContr
 ~override BrutalEngine.Input.Axis2DAction.ToString() -> string
 ~override BrutalEngine.Input.ButtonAction.Equals(object obj) -> bool
 ~override BrutalEngine.Input.ButtonAction.ToString() -> string
+~override BrutalEngine.Input.CompositeControl.Equals(object obj) -> bool
+~override BrutalEngine.Input.CompositeControl.ToString() -> string
 ~override BrutalEngine.Input.InputControl.Equals(object obj) -> bool
