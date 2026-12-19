@@ -144,7 +144,8 @@ public readonly struct TileCell : IEquatable<TileCell>
     /// <inheritdoc />
     public override bool Equals(object? obj) => obj is TileCell other && Equals(other);
 
-    /// <inheritdoc />
+    /// <summary>Returns a hash of the cell's encoding.</summary>
+    /// <returns>The <see cref="RawValue"/> as an <see cref="int"/>, so different cells never share a hash.</returns>
     public override int GetHashCode() => _value.GetHashCode();
 
     /// <summary>

@@ -225,12 +225,14 @@ public sealed class TileCellTests
         Assert.False(cell != same);
         Assert.True(cell.Equals((object)same));
         Assert.Equal(cell.GetHashCode(), same.GetHashCode());
+        Assert.Equal(0x0203_0011, cell.GetHashCode());
         foreach (TileCell other in different)
         {
             Assert.False(cell.Equals(other));
             Assert.False(cell == other);
             Assert.True(cell != other);
             Assert.False(cell.Equals((object)other));
+            Assert.NotEqual(cell.GetHashCode(), other.GetHashCode());
         }
 
         Assert.False(cell.Equals((object)0x0203_0011u));
