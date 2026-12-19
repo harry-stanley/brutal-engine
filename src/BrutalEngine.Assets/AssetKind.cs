@@ -24,7 +24,8 @@ namespace BrutalEngine.Assets;
 /// <see cref="FromCode"/>, <see cref="TryFromCode"/>, <see cref="FromValue"/> or the engine kinds, and holds a valid
 /// code.
 /// </para>
-/// <para>This type is immutable and thread-safe. No member allocates, except <see cref="ToString"/>.</para>
+/// <para>This type is immutable and thread-safe. No member allocates, except <see cref="ToString"/> and the exceptions
+/// <see cref="FromCode"/> and <see cref="FromValue"/> throw.</para>
 /// </remarks>
 public readonly struct AssetKind : IEquatable<AssetKind>
 {
