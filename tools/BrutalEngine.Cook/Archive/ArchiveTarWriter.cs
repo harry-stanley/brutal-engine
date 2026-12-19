@@ -3,28 +3,33 @@ using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
-using System.Text;
 
 namespace BrutalEngine.Cook.Archive;
 
 /// <summary>Writes the entries as a gzip-compressed ustar archive.</summary>
 internal static class ArchiveTarWriter
 {
-    private const int NameLength = 100;
-    private const int PrefixLength = 155;
-
     /// <summary>
-    /// Whether ustar can hold a name: in its 100-byte name field, or split at a <c>/</c> into its 155-byte prefix and
-    /// the name, the split <see cref="TarWriter"/> makes (at the last <c>/</c> within the first 156 bytes). Lengths are
-    /// UTF-8 bytes.
+    /// Whether <see cref="TarWriter"/> can write a name in a ustar header: at most 100 UTF-8 bytes, or split at a
+    /// <c>/</c> into a prefix of at most 155 bytes and a name of at most 100. It writes such a header to
+    /// <see cref="Stream.Null"/>, so the answer is <see cref="TarWriter"/>'s own choice of split, which doesn't try every
+    /// <c>/</c>: on .NET 11 a file path whose last <c>/</c> is past byte 155 doesn't fit even when an earlier <c>/</c>
+    /// would give a valid split.
     /// </summary>
-    /// <param name="name">The entry name.</param>
+    /// <param name="name">The entry name; one that ends in <c>/</c> is checked as a directory.</param>
     /// <returns>True when the name fits.</returns>
     public static bool Fits(string name)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(name);
-        int slash = bytes.AsSpan(0, Math.Min(bytes.Length, PrefixLength + 1)).LastIndexOf((byte)'/');
-        return bytes.Length <= NameLength || (slash >= 0 && bytes.Length - slash - 1 <= NameLength);
+        using var probe = new TarWriter(Stream.Null, TarEntryFormat.Ustar, leaveOpen: true);
+        try
+        {
+            probe.WriteEntry(new UstarTarEntry(name.EndsWith('/') ? TarEntryType.Directory : TarEntryType.RegularFile, name));
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Writes the archive. Every name must <see cref="Fits"/>.</summary>

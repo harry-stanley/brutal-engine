@@ -69,7 +69,10 @@ internal static class ArchiveCommand
             string? tooLong = entries.ConvertAll(entry => entry.Name(options.Root)).Find(name => !ArchiveTarWriter.Fits(name));
             if (tooLong is not null)
             {
-                return Fail(CookExitCode.OutputFailed, $"'{tooLong}' doesn't fit ustar's 155-byte prefix and 100-byte name.", stderr);
+                return Fail(
+                    CookExitCode.OutputFailed,
+                    $"'{tooLong}' doesn't fit a ustar header as TarWriter splits it, into a prefix of at most 155 bytes and a name of at most 100.",
+                    stderr);
             }
         }
 
@@ -112,9 +115,10 @@ internal static class ArchiveCommand
             DeleteTemporary(temporary, stderr);
             return Fail(CookExitCode.InputNotFound, e.Message, stderr);
         }
-        // InvalidDataException: the zip fix-up found a record where ZipArchive's offsets say none is. It means a bug, not
-        // bad input, but the .tmp file still goes.
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        // InvalidDataException: the zip fix-up found a record where ZipArchive's offsets say none is. ArgumentException:
+        // TarWriter refused a name that Fits accepted, though Fits asks TarWriter itself. Either means a bug, not bad
+        // input, but the .tmp file still goes.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             DeleteTemporary(temporary, stderr);
             return Fail(CookExitCode.OutputFailed, $"can't write '{options.Output}': {e.Message}", stderr);

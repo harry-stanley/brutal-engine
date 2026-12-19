@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Xunit;
@@ -26,18 +27,33 @@ public sealed class ArchiveTarTests : IDisposable
 
         // A 155-byte prefix and a 100-byte name.
         { P(100) + "/" + Q(52) + "/" + N(100), N(100), "r/" + P(100) + "/" + Q(52) },
+
+        // Several '/': the last one is the split, with 113 bytes before it and 90 after.
+        { P(60) + "/" + Q(50) + "/" + N(90), N(90), "r/" + P(60) + "/" + Q(50) },
+
+        // Several '/': the last is 158 bytes in, and TarWriter splits at an earlier one instead (101 bytes before it).
+        { P(99) + "/" + Q(56) + "/x", Q(56) + "/x", "r/" + P(99) },
     };
 
-    public static TheoryData<string> TooLongPaths => new()
+    // A path TarWriter can't write in a ustar header, and the entry the error names: the first in archive order, the
+    // file here, since each path's directories fit.
+    public static TheoryData<string, string> TooLongPaths => new()
     {
         // A 101-byte name after the split.
-        "a/" + N(101),
+        { "a/" + N(101), "r/a/" + N(101) },
 
-        // A 156-byte prefix leaves a 154-byte name.
-        P(100) + "/" + Q(53) + "/" + N(100),
+        // A 156-byte prefix.
+        { P(100) + "/" + Q(53) + "/" + N(100), "r/" + P(100) + "/" + Q(53) + "/" + N(100) },
 
         // 51 characters but 102 UTF-8 bytes after the split.
-        "a/" + new string('\u00E9', 51),
+        { "a/" + new string('\u00E9', 51), "r/a/" + new string('\u00E9', 51) },
+
+        // Several '/': splitting at the second (a 101-byte prefix and a 97-byte name) would fit, but TarWriter keeps the
+        // last, 158 bytes in.
+        { P(99) + "/" + Q(56) + "/" + N(40), "r/" + P(99) + "/" + Q(56) + "/" + N(40) },
+
+        // Several '/': the last leaves a 120-byte name, and no other split is used either.
+        { P(10) + "/" + Q(10) + "/" + N(120), "r/" + P(10) + "/" + Q(10) + "/" + N(120) },
     };
 
     [Fact]
@@ -72,7 +88,7 @@ public sealed class ArchiveTarTests : IDisposable
 
     [Theory]
     [MemberData(nameof(TooLongPaths))]
-    public void PathTooLong_Exit4NamesPath(string relative)
+    public void PathTooLong_Exit4NamesPath(string relative, string reported)
     {
         _scratch.AddFile("a.txt");
         _scratch.AddFile(relative);
@@ -82,21 +98,23 @@ public sealed class ArchiveTarTests : IDisposable
 
         Assert.Equal(CookExitCode.OutputFailed, exit);
         Assert.Equal(
-            $"brutal-cook archive: 'r/{relative}' doesn't fit ustar's 155-byte prefix and 100-byte name.{Environment.NewLine}",
+            $"brutal-cook archive: '{reported}' doesn't fit a ustar header as TarWriter splits it, into a prefix of at most 155 bytes and a name of at most 100.{Environment.NewLine}",
             _scratch.Stderr.ToString());
         _scratch.AssertNothingWritten(output);
     }
 
     [Theory]
     [MemberData(nameof(TooLongPaths))]
-    public void PathTooLongForUstar_Zip_Succeeds(string relative)
+    public void PathTooLongForUstar_Zip_Succeeds(string relative, string reported)
     {
         _scratch.AddFile(relative);
         string output = _scratch.Combine("out.zip");
 
         Assert.Equal(CookExitCode.Success, _scratch.Archive("zip", output));
 
-        Assert.Contains("r/" + relative, ArchiveReader.Read(output, "zip").Select(entry => entry.Name));
+        List<string> names = ArchiveReader.Read(output, "zip").ConvertAll(entry => entry.Name);
+        Assert.Contains("r/" + relative, names);
+        Assert.Contains(reported, names);
     }
 
     private static string N(int length) => new('n', length);
