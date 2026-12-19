@@ -4,7 +4,7 @@ namespace BrutalEngine.Rendering2D;
 /// <remarks>
 /// <para>
 /// A layer's mode only decides the order inside that layer, after each sprite's order value: the order of the layers
-/// themselves comes from their <c>RenderLayer</c> values. <see cref="Batched"/> is
+/// themselves comes from their <see cref="RenderLayer"/> values. <see cref="Batched"/> is
 /// <c>default(LayerSortMode)</c>. The mode is for the 2D renderer's sort; nothing in this package reads it yet.
 /// </para>
 /// <para>The values are fixed: new members are only ever added, never renumbered.</para>
