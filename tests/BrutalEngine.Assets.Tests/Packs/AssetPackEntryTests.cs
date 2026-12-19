@@ -16,8 +16,14 @@ public sealed class AssetPackEntryTests
 {
     private const string PackName = "game.bepack";
 
+    // Array.MaxLength, written out from the design note (section 6, "What the reader checks, in order").
+    private const ulong LengthLimit = 2_147_483_591;
+
     // Field offsets within an entry (section 6, the entry table).
     private const int KindOffset = 16;
+    private const int CompressionOffset = 20;
+    private const int StoredLengthOffset = 32;
+    private const int LengthOffset = 40;
 
     private const string KindCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -45,6 +51,21 @@ public sealed class AssetPackEntryTests
         ["IdBeforeKind"] = (
             () => PackWriter.WithEntryBytes(Patched(1, 0, PackWriter.IdBytes(TestPacks.FirstId)), 1, KindOffset, "BL@B"u8),
             Text($"game.bepack: entry 1 Id {TestPacks.FirstId}, expected above entry 0's Id {TestPacks.FirstId}")),
+        ["KindBeforeCompression"] = (
+            () => PackWriter.WithEntryBytes(Patched(1, KindOffset, "BL@B"u8.ToArray()), 1, CompressionOffset, [3]),
+            "game.bepack: entry 1 Kind bytes 42 4c 40 42, expected four ASCII letters or digits"),
+        ["CompressionBeforeReserved"] = (
+            () => Patched(1, CompressionOffset, 3, 1),
+            "game.bepack: entry 1 Compression 3, expected 0, 1 or 2"),
+        ["ReservedBeforeLength"] = (
+            () => PackWriter.WithEntryBytes(Patched(1, 23, 1), 1, LengthOffset, Le64(LengthLimit + 1)),
+            "game.bepack: entry 1 reserved byte 23 is 0x01, expected 0"),
+        ["LengthBeforeStoredLength"] = (
+            () => PackWriter.WithEntryBytes(Patched(1, LengthOffset, Le64(LengthLimit + 1)), 1, StoredLengthOffset, Le64(ulong.MaxValue)),
+            "game.bepack: entry 1 Length 2147483592 is above the limit 2147483591"),
+        ["EarlierEntryFirst"] = (
+            () => PackWriter.WithEntryBytes(Patched(1, StoredLengthOffset, Le64(ulong.MaxValue)), 2, KindOffset, "T@XT"u8),
+            "game.bepack: entry 1 StoredLength 18446744073709551615 is above the limit 2147483591"),
     };
 
     public static TheoryData<int, byte> KindBytesOutsideRange
@@ -135,6 +156,72 @@ public sealed class AssetPackEntryTests
         using AssetPack pack = Open(PackWriter.Write(entries)).Value;
 
         Assert.Equal(kinds, Enumerable.Range(0, pack.EntryCount).Select(e => pack.GetEntry(e).Kind.ToString()));
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(128)]
+    [InlineData(255)]
+    public void Open_CompressionUndefined_InvalidData(byte compression)
+    {
+        byte[] pack = Patched(1, CompressionOffset, compression);
+
+        AssertFailure(Open(pack), Text($"game.bepack: entry 1 Compression {compression}, expected 0, 1 or 2"));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Open_CompressionDefined_Opens(byte compression)
+    {
+        // The checks don't read the data yet, so any defined code opens over entry 1's Deflate bytes.
+        using AssetPack pack = Open(Patched(1, CompressionOffset, compression)).Value;
+
+        Assert.Equal((ReaderCompression)compression, pack.GetEntry(1).Compression);
+    }
+
+    [Theory]
+    [InlineData(21, 0x01)]
+    [InlineData(22, 0x80)]
+    [InlineData(23, 0xFF)]
+    public void Open_ReservedByteNonZero_InvalidData(int offset, byte value)
+    {
+        byte[] pack = Patched(1, offset, value);
+
+        AssertFailure(Open(pack), Text($"game.bepack: entry 1 reserved byte {offset} is 0x{value:x2}, expected 0"));
+    }
+
+    [Theory]
+    [InlineData("Length", LengthLimit, true)]
+    [InlineData("Length", LengthLimit + 1, false)]
+    [InlineData("Length", 2_147_483_647ul, false)] // int.MaxValue.
+    [InlineData("Length", 0x1_0000_0000ul, false)] // 0 in its low 32 bits.
+    [InlineData("Length", 0x8000_0000_0000_0000ul, false)] // Negative as a long.
+    [InlineData("Length", ulong.MaxValue, false)]
+    [InlineData("StoredLength", LengthLimit, true)]
+    [InlineData("StoredLength", LengthLimit + 1, false)]
+    [InlineData("StoredLength", 2_147_483_647ul, false)]
+    [InlineData("StoredLength", 0x1_0000_0000ul, false)]
+    [InlineData("StoredLength", 0x8000_0000_0000_0000ul, false)]
+    [InlineData("StoredLength", ulong.MaxValue, false)]
+    public void Open_LengthLimits(string field, ulong value, bool passes)
+    {
+        byte[] pack = Patched(1, field == "Length" ? LengthOffset : StoredLengthOffset, Le64(value));
+
+        Result<AssetPack> result = Open(pack);
+
+        if (passes)
+        {
+            using AssetPack opened = result.Value;
+            AssetPackEntry entry = opened.GetEntry(1);
+            Assert.Equal((long)value, field == "Length" ? entry.Length : entry.StoredLength);
+        }
+        else
+        {
+            AssertFailure(result, Text($"game.bepack: entry 1 {field} {value} is above the limit 2147483591"));
+        }
     }
 
     [Theory]
@@ -302,6 +389,13 @@ public sealed class AssetPackEntryTests
     {
         pack[TestPacks.TypicalTocEnd] = 0x01;
         return pack;
+    }
+
+    private static byte[] Le64(ulong value)
+    {
+        byte[] bytes = new byte[8];
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes, value);
+        return bytes;
     }
 
     private static Result<AssetPack> Open(byte[] pack) => AssetPack.Open(new TrackingStream(pack), PackName);

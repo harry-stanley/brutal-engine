@@ -69,6 +69,18 @@ public sealed class AssetPackTocTests
         ["EntryKind"] = (
             () => PackWriter.WithEntryBytes(Typical(), 1, 16, "BLO{"u8),
             () => "game.bepack: entry 1 Kind bytes 42 4c 4f 7b, expected four ASCII letters or digits"),
+        ["EntryCompression"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 20, [3]),
+            () => "game.bepack: entry 1 Compression 3, expected 0, 1 or 2"),
+        ["EntryReserved"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 22, [1]),
+            () => "game.bepack: entry 1 reserved byte 22 is 0x01, expected 0"),
+        ["EntryLength"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 40, [0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00]),
+            () => "game.bepack: entry 1 Length 2147483648 is above the limit 2147483591"),
+        ["EntryStoredLength"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 32, [0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00]),
+            () => "game.bepack: entry 1 StoredLength 2147483648 is above the limit 2147483591"),
     };
 
     // Two failed checks in one pack: the earlier check in the documented order is the one reported.
