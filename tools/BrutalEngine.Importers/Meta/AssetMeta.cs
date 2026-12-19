@@ -18,8 +18,10 @@ namespace BrutalEngine.Importers.Meta;
 /// files, written only by the importer library.
 /// </para>
 /// <para>
-/// This type is immutable once created, and safe to read from any thread. Equality is the compiler-generated record
-/// equality: <see cref="Settings"/> and <see cref="Assets"/> compare by reference, not by content.
+/// An instance as returned by <see cref="Read"/> is immutable and safe to read from any thread: its
+/// <see cref="Assets"/> list is read-only and its <see cref="Settings"/> bytes are its own copy. An instance built
+/// with an object initialiser holds whatever list and memory the caller passed. Equality is the compiler-generated
+/// record equality: <see cref="Settings"/> and <see cref="Assets"/> compare by reference, not by content.
 /// </para>
 /// </remarks>
 public sealed record AssetMeta
@@ -33,7 +35,10 @@ public sealed record AssetMeta
     public required int SettingsVersion { get; init; }
 
     /// <summary>Gets the importer's settings: the sidecar's <c>settings</c> object as UTF-8 JSON.</summary>
-    /// <value>The settings object's JSON text as it was read. The memory is owned by this instance and never changed.</value>
+    /// <value>
+    /// The settings object's JSON text as it was read. As returned by <see cref="Read"/>, the memory is a copy owned by
+    /// this instance and never changed.
+    /// </value>
     public required ReadOnlyMemory<byte> Settings { get; init; }
 
     /// <summary>Gets the assets the source cooks to.</summary>
@@ -53,8 +58,9 @@ public sealed record AssetMeta
     /// <param name="utf8Json">The sidecar's bytes: UTF-8 JSON without a byte-order mark.</param>
     /// <param name="path">The sidecar's path. Only used to name the file in error messages.</param>
     /// <returns>
-    /// <para>The sidecar, or a failure whose message names <paramref name="path"/>, the property where one applies, and
-    /// the line and column (1-based; columns count bytes) where reading stopped:</para>
+    /// <para>The sidecar, or a failure whose message names <paramref name="path"/>. Every failure except the size limit
+    /// also names the line and column (1-based; columns count bytes) where reading stopped, and the property where one
+    /// applies:</para>
     /// <list type="bullet">
     /// <item><description>
     /// <see cref="ErrorKind.InvalidData"/>: more than 1 MiB (checked before anything is parsed), a leading UTF-8
