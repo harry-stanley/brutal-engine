@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 using Xunit;
@@ -34,6 +35,15 @@ public sealed class AssetPackTocTests
         ["DataStartPastFile"] = (
             () => Typical(h => h with { FileLength = TocEnd })[..TocEnd],
             () => "game.bepack: DataStart 336 is past FileLength 321"),
+        ["TocCrc"] = (
+            () => Typical(h => h with { TocCrc32 = h.TocCrc32 ^ 1 }),
+            () => Text($"game.bepack: TocCrc32 0x{TypicalTocCrc ^ 1:x8}, expected 0x{TypicalTocCrc:x8}")),
+        ["PaddingFirst"] = (
+            () => WithByte(Typical(), TocEnd, 0x01),
+            () => "game.bepack: padding byte 321 is 0x01, expected 0"),
+        ["PaddingLast"] = (
+            () => WithByte(Typical(), DataStart - 1, 0x80),
+            () => "game.bepack: padding byte 335 is 0x80, expected 0"),
     };
 
     // Two failed checks in one pack: the earlier check in the documented order is the one reported.
@@ -57,6 +67,12 @@ public sealed class AssetPackTocTests
         ["DataStartNotRoundedBeforePastFile"] = (
             () => Typical(h => h with { FileLength = 330, DataStart = 352 })[..330],
             "game.bepack: DataStart 352, expected 336 (TocEnd 321 rounded up to 16)"),
+        ["DataStartBeforeTocCrc"] = (
+            () => Typical(h => h with { DataStart = 352, TocCrc32 = h.TocCrc32 ^ 1 }),
+            "game.bepack: DataStart 352, expected 336 (TocEnd 321 rounded up to 16)"),
+        ["TocCrcBeforePadding"] = (
+            () => WithByte(Typical(h => h with { TocCrc32 = h.TocCrc32 ^ 1 }), TocEnd, 0x01),
+            Text($"game.bepack: TocCrc32 0x{TypicalTocCrc ^ 1:x8}, expected 0x{TypicalTocCrc:x8}")),
     };
 
     public static TheoryData<string> Failures => [.. _failures.Keys];
@@ -75,6 +91,8 @@ public sealed class AssetPackTocTests
     };
 
     private static int TypicalLength => Typical().Length;
+
+    private static uint TypicalTocCrc => PackWriter.BitwiseCrc32(Typical().AsSpan(64, TocEnd - 64));
 
     [Theory]
     [InlineData(-1)]
@@ -171,6 +189,50 @@ public sealed class AssetPackTocTests
         using AssetPack opened = Open(pack).Value;
 
         Assert.Equal(1, opened.EntryCount);
+        Assert.Equal(pack[64..128], opened.TableOfContents.ToArray());
+    }
+
+    [Fact]
+    public void Open_TocCrcWrong_InvalidData()
+    {
+        AssertFailure(Open(_failures["TocCrc"].Pack()), _failures["TocCrc"].Message());
+    }
+
+    [Theory]
+    [InlineData(64)] // The first byte the CRC covers: entry 0's id.
+    [InlineData(200)]
+    [InlineData(TocEnd - 1)] // The last: the path table's last byte.
+    public void Open_TocByteChanged_TocCrcFails(int index)
+    {
+        byte[] pack = Typical();
+        uint stored = PackWriter.BitwiseCrc32(pack.AsSpan(64, TocEnd - 64));
+        pack[index] ^= 0x01;
+        uint computed = PackWriter.BitwiseCrc32(pack.AsSpan(64, TocEnd - 64));
+
+        AssertFailure(Open(pack), Text($"game.bepack: TocCrc32 0x{stored:x8}, expected 0x{computed:x8}"));
+    }
+
+    [Theory]
+    [InlineData(321)]
+    [InlineData(322)]
+    [InlineData(323)]
+    [InlineData(324)]
+    [InlineData(325)]
+    [InlineData(326)]
+    [InlineData(327)]
+    [InlineData(328)]
+    [InlineData(329)]
+    [InlineData(330)]
+    [InlineData(331)]
+    [InlineData(332)]
+    [InlineData(333)]
+    [InlineData(334)]
+    [InlineData(335)]
+    public void Open_PaddingByteNonZero_InvalidData(int index)
+    {
+        byte[] pack = WithByte(Typical(), index, 0xFF);
+
+        AssertFailure(Open(pack), Text($"game.bepack: padding byte {index} is 0xff, expected 0"));
     }
 
     [Fact]
@@ -183,6 +245,7 @@ public sealed class AssetPackTocTests
         using AssetPack pack = Open(bytes).Value;
 
         Assert.Equal(0, pack.EntryCount);
+        Assert.True(pack.TableOfContents.IsEmpty);
     }
 
     [Fact]
@@ -193,6 +256,7 @@ public sealed class AssetPackTocTests
         using AssetPack pack = Open(bytes).Value;
 
         Assert.Equal(2, pack.EntryCount);
+        Assert.Equal(bytes[64..228], pack.TableOfContents.ToArray());
     }
 
     [Theory]
@@ -207,6 +271,18 @@ public sealed class AssetPackTocTests
         Assert.Equal(1, stream.DisposeCount);
     }
 
+    [Fact]
+    public void Open_TocReadThrows_RethrowsAndDisposesStream()
+    {
+        // The header reads; the table of contents, from byte 64 on, doesn't.
+        var stream = new TrackingStream(Typical(), failReadsFrom: 64);
+
+        IOException exception = Assert.Throws<IOException>(() => AssetPack.Open(stream, PackName));
+
+        Assert.Equal("Injected read failure.", exception.Message);
+        Assert.Equal(1, stream.DisposeCount);
+    }
+
     [Theory]
     [MemberData(nameof(FirstFailures))]
     public void Open_TwoChecksFail_ReportsTheFirst(string failure)
@@ -216,6 +292,12 @@ public sealed class AssetPackTocTests
 
     private static byte[] Typical(Func<PackHeaderFields, PackHeaderFields>? header = null) =>
         PackWriter.Write(TestPacks.Typical, header);
+
+    private static byte[] WithByte(byte[] pack, int index, byte value)
+    {
+        pack[index] = value;
+        return pack;
+    }
 
     private static uint Limit(string field) => field switch
     {

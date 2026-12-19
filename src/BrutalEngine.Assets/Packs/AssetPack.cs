@@ -10,7 +10,7 @@ namespace BrutalEngine.Assets.Packs;
 
 /// <summary>
 /// An open asset pack: one file of cooked assets in the pack format (docs/design/assets.md, section 6). Opening a pack
-/// reads and checks its 64-byte header and the table of contents' layout.
+/// reads and checks its 64-byte header and its table of contents.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,8 +25,11 @@ namespace BrutalEngine.Assets.Packs;
 /// <c>EntryCount</c> is at most 1,048,576, <c>DependencyCount</c> at most 16,777,216 and <c>PathTableLength</c> at
 /// most 67,108,864; <c>TocEnd</c> = 64 + 64 x <c>EntryCount</c> + 16 x <c>DependencyCount</c> +
 /// <c>PathTableLength</c>, computed in 64 bits, is at most <c>FileLength</c>; and <c>DataStart</c> is <c>TocEnd</c>
-/// rounded up to a multiple of 16 and at most <c>FileLength</c>. Nothing is allocated for these checks; the table of
-/// contents itself isn't read yet.
+/// rounded up to a multiple of 16 and at most <c>FileLength</c>. Only then is the table of contents allocated, as one
+/// array of <c>DataStart</c> - 64 bytes (at most 384 MiB by the limits, and never more than the file), and read:
+/// <c>TocCrc32</c> must be the CRC-32 of bytes 64 to <c>TocEnd</c>, and the 0-15 padding bytes from <c>TocEnd</c> to
+/// <c>DataStart</c> must be zero. The entries, dependency ids and paths are read only as bytes for the CRC: their own
+/// rules aren't checked yet.
 /// </para>
 /// <para>
 /// Every failure other than the two <see cref="ErrorKind.Unsupported"/> ones is <see cref="ErrorKind.InvalidData"/>.
@@ -54,6 +57,7 @@ public sealed class AssetPack : IDisposable
     private const int EntryCountOffset = 24;
     private const int DependencyCountOffset = 28;
     private const int PathTableLengthOffset = 32;
+    private const int TocCrcOffset = 36;
     private const int DataStartOffset = 40;
     private const int ReservedOffset = 48;
     private const int HeaderCrcOffset = 60;
@@ -72,11 +76,12 @@ public sealed class AssetPack : IDisposable
     // Null once disposed.
     private Stream? _stream;
 
-    private AssetPack(Stream stream, string name, int entryCount)
+    private AssetPack(Stream stream, string name, int entryCount, ReadOnlyMemory<byte> tableOfContents)
     {
         _stream = stream;
         Name = name;
         EntryCount = entryCount;
+        TableOfContents = tableOfContents;
     }
 
     // 89 42 45 50 4B 0D 0A 1A: "\x89BEPK\r\n\x1a".
@@ -88,7 +93,10 @@ public sealed class AssetPack : IDisposable
     /// <summary>The number of entries in the pack: the header's <c>EntryCount</c>, at most 1,048,576.</summary>
     public int EntryCount { get; }
 
-    /// <summary>Opens the pack at a path of a virtual file system and checks its header and table-of-contents layout.</summary>
+    // Bytes 64 to TocEnd: the entries, the dependency ids and the paths, as read and checked against TocCrc32.
+    internal ReadOnlyMemory<byte> TableOfContents { get; }
+
+    /// <summary>Opens the pack at a path of a virtual file system and checks its header and table of contents.</summary>
     /// <param name="files">The file system to open the pack through.</param>
     /// <param name="path">The path of the pack. Its text (<see cref="VfsPath.ToString"/>) becomes <see cref="Name"/>.</param>
     /// <returns>
@@ -107,7 +115,7 @@ public sealed class AssetPack : IDisposable
     }
 
     /// <summary>
-    /// Opens a pack from a stream and checks its header and table-of-contents layout, reading from the stream's start
+    /// Opens a pack from a stream and checks its header and table of contents, reading from the stream's start
     /// whatever its position.
     /// </summary>
     /// <param name="stream">
@@ -154,8 +162,8 @@ public sealed class AssetPack : IDisposable
     /// <summary>Closes the pack's stream. Calling it again does nothing.</summary>
     public void Dispose() => Interlocked.Exchange(ref _stream, null)?.Dispose();
 
-    // Reads and checks the header, then the table-of-contents layout, in the documented order. Returns the pack, or
-    // the first failed check.
+    // Reads and checks the header, then the table of contents, in the documented order. Returns the pack, or the
+    // first failed check.
     private static Result<AssetPack> Read(Stream stream, string name)
     {
         Span<byte> header = stackalloc byte[HeaderSize];
@@ -166,13 +174,23 @@ public sealed class AssetPack : IDisposable
         }
 
         Result<int> layout = CheckLayout(header, stream.Length, name);
-        if (layout.IsFailure)
+        if (!layout.TryGetValue(out int tocEnd))
         {
             return layout.Error;
         }
 
+        // CheckLayout proved DataStart: TocEnd rounded up to 16, at most 402,653,248 by the limits and within the file.
+        byte[] table = new byte[RoundUpToData((ulong)tocEnd) - HeaderSize];
+        stream.Position = HeaderSize;
+        stream.ReadExactly(table);
+        Result tableRead = CheckTable(header, table, tocEnd, name);
+        if (tableRead.TryGetError(out error))
+        {
+            return error;
+        }
+
         int entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header[EntryCountOffset..]);
-        return new AssetPack(stream, name, entryCount);
+        return new AssetPack(stream, name, entryCount, table.AsMemory(0, tocEnd - HeaderSize));
     }
 
     // Reads the header from the stream's start into header and runs the header checks in the documented order.
@@ -289,6 +307,27 @@ public sealed class AssetPack : IDisposable
 
         // At most 402,653,248 by the limits above.
         return (int)tocEnd;
+    }
+
+    // Checks TocCrc32 over bytes 64 to TocEnd, then the padding up to DataStart. table holds bytes 64 to DataStart.
+    private static Result CheckTable(ReadOnlySpan<byte> header, ReadOnlySpan<byte> table, int tocEnd, string name)
+    {
+        int tocLength = tocEnd - HeaderSize;
+        uint storedCrc = BinaryPrimitives.ReadUInt32LittleEndian(header[TocCrcOffset..]);
+        uint computedCrc = Crc32.Compute(table[..tocLength]);
+        if (storedCrc != computedCrc)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"TocCrc32 0x{storedCrc:x8}, expected 0x{computedCrc:x8}");
+        }
+
+        int padding = table[tocLength..].IndexOfAnyExcept((byte)0);
+        if (padding >= 0)
+        {
+            byte value = table[tocLength + padding];
+            return Fail(ErrorKind.InvalidData, name, $"padding byte {tocEnd + padding} is 0x{value:x2}, expected 0");
+        }
+
+        return Result.Success;
     }
 
     private static ulong RoundUpToData(ulong offset) => (offset + DataAlignment - 1) & ~(DataAlignment - 1);
