@@ -40,8 +40,17 @@ public sealed class RuntimePropsTests
         ];
         Assert.Equal(["'$(Configuration)' == 'Release'"], conditions);
 
-        // Nothing else: no property or target that could change other builds.
-        Assert.Equal(["ItemGroup"], props.Root!.Elements().Select(e => e.Name.LocalName));
+        // Nothing else that could change other builds: the PublishDocumentationFiles default, set before the SDK sets
+        // its own (docs/design/publishing.md section 4), and the import of the version file the package carries.
+        Assert.Equal(["PropertyGroup", "ItemGroup", "Import"], props.Root!.Elements().Select(e => e.Name.LocalName));
+        XElement property = Assert.Single(props.Root!.Element("PropertyGroup")!.Elements());
+        Assert.Equal("PublishDocumentationFiles", property.Name.LocalName);
+        Assert.Equal("false", property.Value);
+        Assert.Equal("'$(PublishDocumentationFiles)' == ''", (string?)property.Attribute("Condition"));
+        Assert.Null(props.Root!.Element("PropertyGroup")!.Attribute("Condition"));
+        XElement import = props.Root!.Element("Import")!;
+        Assert.Equal("$(MSBuildThisFileDirectory)BrutalEngine.Runtime.Version.props", (string?)import.Attribute("Project"));
+        Assert.Equal("Exists('$(MSBuildThisFileDirectory)BrutalEngine.Runtime.Version.props')", (string?)import.Attribute("Condition"));
     }
 
     [Fact]

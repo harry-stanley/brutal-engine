@@ -16,7 +16,23 @@
         <RuntimeHostConfigurationOption Include="BrutalEngine.Runtime.DevelopmentBuild" Value="true" Trim="true" />
       </ItemGroup>
   -->
+  <!--
+    The release exclusions (docs/design/publishing.md section 4): no XML documentation in the output. The SDK sets its
+    own default, and from it PublishDocumentationFile and PublishReferencesDocumentationFiles, before any targets file
+    is imported, so this default is set here. A game turns it back on in its project file.
+  -->
+  <PropertyGroup>
+    <PublishDocumentationFiles Condition="'$(PublishDocumentationFiles)' == ''">false</PublishDocumentationFiles>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(Configuration)' == 'Release'">
     <RuntimeHostConfigurationOption Include="BrutalEngine.Runtime.DevelopmentBuild" Value="false" Trim="true" />
   </ItemGroup>
+
+  <!--
+    BrutalEngineVersion, the package's own version, from the file the package writes beside this one when it is packed
+    (BrutalEngine.Runtime.csproj). A project that references Runtime from this repository has no such file, so the
+    property is empty there.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)BrutalEngine.Runtime.Version.props" Condition="Exists('$(MSBuildThisFileDirectory)BrutalEngine.Runtime.Version.props')" />
 </Project>

@@ -51,4 +51,27 @@
   <ItemGroup>
     <None Update="build/BrutalEngine.Runtime.targets" Pack="true" PackagePath="buildTransitive/BrutalEngine.Runtime.targets" />
   </ItemGroup>
+
+  <!--
+    BrutalEngine.Runtime.Version.props, packed beside the props file that imports it: BrutalEngineVersion, the package's
+    own version, which the publish targets use to run the cook tool of the same version. It is written next to the
+    nuspec, right before GenerateNuspec, after every target that sets the package version has run (MinVer adds itself
+    to GenerateNuspecDependsOn), and added to the files the nuspec lists.
+  -->
+  <Target Name="_BrutalEngineWriteVersionFile" BeforeTargets="GenerateNuspec" Condition="'$(IsPackable)' == 'true'">
+    <PropertyGroup>
+      <_BrutalEngineVersionFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(NuspecOutputPath)', 'BrutalEngine.Runtime.Version.props'))</_BrutalEngineVersionFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_BrutalEngineVersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="&lt;Project&gt;&lt;PropertyGroup&gt;&lt;BrutalEngineVersion&gt;$(PackageVersion)&lt;/BrutalEngineVersion&gt;&lt;/PropertyGroup&gt;&lt;/Project&gt;" />
+    <ItemGroup>
+      <FileWrites Include="$(_BrutalEngineVersionFile)" />
+      <!--
+        _PackageFiles is NuGet's private item for the files GenerateNuspec packs (NuGet.Build.Tasks.Pack.targets, SDK
+        11.0.101); no public item is read this late. Version_FromPackedPackage pins it: if NuGet renames the item, the
+        version file is missing from the package and that test fails.
+      -->
+      <_PackageFiles Include="$(_BrutalEngineVersionFile)" PackagePath="buildTransitive/BrutalEngine.Runtime.Version.props" BuildAction="None" />
+    </ItemGroup>
+  </Target>
 </Project>

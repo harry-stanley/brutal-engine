@@ -238,14 +238,25 @@ jobs:
           path: artifacts/packages/
           if-no-files-found: error
           retention-days: 14
-      # No Vulkan driver here: tests marked [Trait("Category", "Gpu")] run in the vulkan-smoke job instead.
+      # No Vulkan driver here: tests marked [Trait("Category", "Gpu")] run in the vulkan-smoke job instead. Tests marked
+      # [Trait("Category", "Publish")] run in the next step.
       - name: Test
         run: >-
           dotnet test --solution BrutalEngine.slnx -c Release --no-build
           --results-directory TestResults
           --report-trx
           --coverage --coverage-output-format cobertura
-          -- --filter-not-trait "Category=Gpu"
+          -- --filter-not-trait "Category=Gpu" --filter-not-trait "Category=Publish"
+      # The publish targets' rows (docs/design/publishing.md section 12): each starts its own dotnet msbuild or pack over
+      # a scratch project, so they run in a step of their own, without coverage. The minimum fails the step if the
+      # filter matches no test (the project ignores exit code 8, "no tests ran", for the step above).
+      - name: Publish-trait tests
+        run: >-
+          dotnet test --project tests/BrutalEngine.Publish.Tests -c Release --no-build
+          --results-directory TestResults/publish
+          --report-trx
+          --minimum-expected-tests 100
+          -- --filter-trait "Category=Publish"
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
