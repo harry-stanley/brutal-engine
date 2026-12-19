@@ -3,8 +3,10 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Assets.Tests.Packs;
@@ -16,6 +18,11 @@ public sealed class AssetPackTocTests
     // The typical pack's table of contents ends at 321 and its data starts at 336, after 15 padding bytes.
     private const int TocEnd = TestPacks.TypicalTocEnd;
     private const int DataStart = TestPacks.TypicalDataStart;
+
+    private const string KindCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+    // Content lengths at and around the 16-byte data alignment, beside random ones.
+    private static readonly int[] _boundaryLengths = [0, 1, 15, 16, 17, 31, 32, 33, 255, 256, 257];
 
     // Every table-of-contents failure Open reports: the pack and the expected message, by name.
     private static readonly Dictionary<string, (Func<byte[]> Pack, Func<string> Message)> _failures = new()
@@ -257,6 +264,46 @@ public sealed class AssetPackTocTests
 
         Assert.Equal(2, pack.EntryCount);
         Assert.Equal(bytes[64..228], pack.TableOfContents.ToArray());
+    }
+
+    [Fact]
+    public void Open_RandomValidPacks_Open()
+    {
+        Gen<byte[]> content = Gen.OneOf(
+            Gen.Int[0, _boundaryLengths.Length - 1].Select(i => _boundaryLengths[i]),
+            Gen.Int[0, 600]).SelectMany(length => Gen.Byte.Array[length]);
+        Gen<string> kind = Gen.Int[0, KindCharacters.Length - 1].Array[4].Select(i => string.Concat(i.Select(c => KindCharacters[c])));
+        Gen<PackEntry> entry =
+            from id in Gen.Guid
+            from k in kind
+            from bytes in content
+            from compression in Gen.Int[0, 2]
+            from dependencies in Gen.Guid.Array[0, 3]
+            from hasPath in Gen.Bool
+            select new PackEntry(id.ToString(), k, bytes)
+            {
+                // Compressed entries can't be empty (section 6, Length).
+                Compression = bytes.Length == 0 ? PackCompression.None : (PackCompression)compression,
+                Dependencies = [.. dependencies.Select(d => d.ToString())],
+                Path = hasPath ? string.Empty : null,
+            };
+
+        // Nested, unique paths, none a directory prefix of another.
+        Gen<PackEntry[]> packs = entry.Array[0, 8].Select(entries =>
+            entries.Select((e, i) => e.Path is null ? e : e with { Path = Text($"d{i % 3}/s{i % 2}/e{i}.bin") }).ToArray());
+
+        packs.Sample(entries =>
+        {
+            byte[] bytes = PackWriter.Write(entries);
+            int tocEnd = 64 + (64 * entries.Length) + (16 * entries.Sum(e => e.Dependencies.Count))
+                + entries.Sum(e => e.Path?.Length ?? 0);
+            var stream = new TrackingStream(bytes);
+
+            using AssetPack pack = AssetPack.Open(stream, PackName).Value;
+
+            Assert.Equal(entries.Length, pack.EntryCount);
+            Assert.Equal(bytes[64..tocEnd], pack.TableOfContents.ToArray());
+        });
     }
 
     [Theory]
