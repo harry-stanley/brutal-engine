@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Platform.Vfs;
 
 namespace BrutalEngine.Assets.Packs;
 
@@ -58,7 +59,7 @@ public sealed class AssetPack : IDisposable
     // 89 42 45 50 4B 0D 0A 1A: "\x89BEPK\r\n\x1a".
     private static ReadOnlySpan<byte> Magic => [0x89, 0x42, 0x45, 0x50, 0x4B, 0x0D, 0x0A, 0x1A];
 
-    /// <summary>The name used in messages: the name given to <see cref="Open(Stream, string)"/>.</summary>
+    /// <summary>The name used in messages: the path's text for a pack opened through a file system, else the name given.</summary>
     public string Name { get; }
 
     /// <summary>The number of entries the header's <c>EntryCount</c> field declares.</summary>
@@ -67,6 +68,24 @@ public sealed class AssetPack : IDisposable
     /// (at most 1,048,576 entries) are not checked.
     /// </remarks>
     public int EntryCount { get; }
+
+    /// <summary>Opens the pack at a path of a virtual file system and checks its header.</summary>
+    /// <param name="files">The file system to open the pack through.</param>
+    /// <param name="path">The path of the pack. Its text (<see cref="VfsPath.ToString"/>) becomes <see cref="Name"/>.</param>
+    /// <returns>
+    /// The open pack; the error of <see cref="VirtualFileSystem.OpenRead"/> unchanged when the file can't be opened
+    /// (<see cref="ErrorKind.NotFound"/> for a missing file); or the header check's error, as
+    /// <see cref="Open(Stream, string)"/> reports it.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="files"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
+    /// <exception cref="IOException">Reading the header failed. The stream is disposed.</exception>
+    public static Result<AssetPack> Open(VirtualFileSystem files, VfsPath path)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        Result<Stream> opened = files.OpenRead(path);
+        return opened.TryGetValue(out Stream? stream) ? Open(stream, path.ToString()) : opened.Error;
+    }
 
     /// <summary>Opens a pack from a stream and checks its header, reading from the stream's start whatever its position.</summary>
     /// <param name="stream">

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
+using BrutalEngine.Platform.Vfs;
 using Xunit;
 
 namespace BrutalEngine.Assets.Tests.Packs;
@@ -359,6 +360,58 @@ public sealed class AssetPackHeaderTests
     }
 
     [Fact]
+    public void Open_Vfs_ValidPack_Opens()
+    {
+        VirtualFileSystem files = CreateFiles(ReferencePackWriter.Header(Typical));
+
+        using AssetPack pack = AssetPack.Open(files, VfsPath.Parse("res://packs/game.bepack")).Value;
+
+        Assert.Equal("res://packs/game.bepack", pack.Name);
+        Assert.Equal(3, pack.EntryCount);
+    }
+
+    [Fact]
+    public void Open_Vfs_MissingFile_ReturnsVfsKind()
+    {
+        VirtualFileSystem files = CreateFiles(ReferencePackWriter.Header(Typical));
+        var path = VfsPath.Parse("res://packs/missing.bepack");
+        EngineError expected = files.OpenRead(path).Error;
+
+        Result<AssetPack> result = AssetPack.Open(files, path);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(ErrorKind.NotFound, result.Error.Kind);
+        Assert.Equal(expected, result.Error);
+    }
+
+    [Fact]
+    public void Open_Vfs_InvalidHeader_NamesPath()
+    {
+        VirtualFileSystem files = CreateFiles(ReferencePackWriter.Header(Typical with { FormatVersion = 0 }));
+
+        Result<AssetPack> result = AssetPack.Open(files, VfsPath.Parse("res://packs/game.bepack"));
+
+        AssertFailure(result, ErrorKind.InvalidData, "res://packs/game.bepack: FormatVersion 0");
+    }
+
+    [Fact]
+    public void Open_Vfs_NullFiles_Throws()
+    {
+        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(
+            () => AssetPack.Open(null!, VfsPath.Parse("res://packs/game.bepack")));
+
+        Assert.Equal("files", exception.ParamName);
+    }
+
+    [Fact]
+    public void Open_Vfs_DefaultPath_Throws()
+    {
+        VirtualFileSystem files = CreateFiles(ReferencePackWriter.Header(Typical));
+
+        _ = Assert.Throws<ArgumentException>(() => AssetPack.Open(files, default));
+    }
+
+    [Fact]
     public void Dispose_Twice_ClosesOnce()
     {
         var stream = new TrackingStream(ReferencePackWriter.Header(Typical));
@@ -414,6 +467,15 @@ public sealed class AssetPackHeaderTests
 
         ReferencePackWriter.UpdateHeaderCrc(header);
         return new TrackingStream(header);
+    }
+
+    private static VirtualFileSystem CreateFiles(byte[] packBytes)
+    {
+        var res = new InMemoryFileSystem();
+        res.WriteAllBytes("packs/game.bepack", packBytes).ThrowIfFailed();
+        var files = new VirtualFileSystem();
+        files.Mount("res", res);
+        return files;
     }
 
     private static void AssertFailure(Result<AssetPack> result, ErrorKind kind, string message)
