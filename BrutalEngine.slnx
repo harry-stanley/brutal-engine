@@ -7,6 +7,7 @@
     <Project Path="src/BrutalEngine.Generators/BrutalEngine.Generators.csproj" />
     <Project Path="src/BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
     <Project Path="src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
+    <Project Path="src/BrutalEngine.Input/BrutalEngine.Input.csproj" />
     <Project Path="src/BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
     <Project Path="src/BrutalEngine.Platform.Sdl3/BrutalEngine.Platform.Sdl3.csproj" />
     <Project Path="src/BrutalEngine.Rendering2D/BrutalEngine.Rendering2D.csproj" />
@@ -30,6 +31,7 @@
     <Project Path="tests/BrutalEngine.Graphics.Conformance/BrutalEngine.Graphics.Conformance.csproj" />
     <Project Path="tests/BrutalEngine.Graphics.Tests/BrutalEngine.Graphics.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Graphics.Vulkan.Tests/BrutalEngine.Graphics.Vulkan.Tests.csproj" />
+    <Project Path="tests/BrutalEngine.Input.Tests/BrutalEngine.Input.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Platform.Tests/BrutalEngine.Platform.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Platform.Sdl3.Tests/BrutalEngine.Platform.Sdl3.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Rendering2D.Tests/BrutalEngine.Rendering2D.Tests.csproj" />

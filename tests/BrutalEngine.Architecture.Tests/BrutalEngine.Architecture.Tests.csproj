@@ -9,6 +9,7 @@
     <ProjectReference Include="../../src/BrutalEngine.DebugOverlay/BrutalEngine.DebugOverlay.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
+    <ProjectReference Include="../../src/BrutalEngine.Input/BrutalEngine.Input.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.Platform.Sdl3/BrutalEngine.Platform.Sdl3.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.Rendering2D/BrutalEngine.Rendering2D.csproj" />
