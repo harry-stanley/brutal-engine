@@ -137,6 +137,14 @@ public sealed class EventFilterTests
 
         fixture.Platform.Enqueue(PlatformEvent.CreateDisplayScale(
             new PlatformEventHeader(PlatformEventKind.DisplayContentScaleChanged, default, 1), new DisplayId(1), 1.5f));
+
+        // The gamepad kinds carry the default window, so they pass the window check and reach the kind switch.
+        foreach (PlatformEventKind kind in (PlatformEventKind[])[
+            PlatformEventKind.GamepadAdded, PlatformEventKind.GamepadRemoved, PlatformEventKind.GamepadRemapped,
+            PlatformEventKind.GamepadButtonDown, PlatformEventKind.GamepadButtonUp, PlatformEventKind.GamepadAxisMotion])
+        {
+            fixture.Platform.Enqueue(TestEvents.Gamepad(kind));
+        }
     }
 
     // The other window kinds through the fake window, as SDL would report them. Mouse focus stays off (its loss would

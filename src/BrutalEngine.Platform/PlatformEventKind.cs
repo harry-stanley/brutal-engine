@@ -4,8 +4,9 @@ namespace BrutalEngine.Platform;
 /// <remarks>
 /// <para>
 /// Each kind has exactly one <c>PlatformEvent</c> factory and the payload views that factory writes
-/// (docs/design/platform.md, "The event struct"). <see cref="QuitRequested"/> and the <c>Display*</c> kinds are
-/// platform-wide and carry a default <see cref="WindowId"/>; every <c>Window*</c> kind carries the window it is for;
+/// (docs/design/platform.md, "The event struct"; the <c>Gamepad*</c> kinds: docs/design/input.md section 6).
+/// <see cref="QuitRequested"/>, the <c>Display*</c> kinds and the <c>Gamepad*</c> kinds are platform-wide and carry a
+/// default <see cref="WindowId"/>; every <c>Window*</c> kind carries the window it is for;
 /// key, text and mouse kinds carry the window the OS reported them for, or a default <see cref="WindowId"/> when it
 /// reported none.
 /// </para>
@@ -110,4 +111,22 @@ public enum PlatformEventKind : ushort
 
     /// <summary>A display's current mode changed. Payload: <c>PlatformEvent.Display</c>.</summary>
     DisplayCurrentModeChanged = 29,
+
+    /// <summary>A gamepad was connected. Payload: <c>PlatformEvent.GamepadDevice</c>.</summary>
+    GamepadAdded = 30,
+
+    /// <summary>A gamepad was disconnected. Payload: <c>PlatformEvent.GamepadDevice</c>.</summary>
+    GamepadRemoved = 31,
+
+    /// <summary>A gamepad's button and axis mapping changed. Payload: <c>PlatformEvent.GamepadDevice</c>.</summary>
+    GamepadRemapped = 32,
+
+    /// <summary>A gamepad button was pressed. Payload: <c>PlatformEvent.GamepadButton</c>.</summary>
+    GamepadButtonDown = 33,
+
+    /// <summary>A gamepad button was released. Payload: <c>PlatformEvent.GamepadButton</c>.</summary>
+    GamepadButtonUp = 34,
+
+    /// <summary>A gamepad axis (a stick or a trigger) moved. Payload: <c>PlatformEvent.GamepadAxis</c>.</summary>
+    GamepadAxisMotion = 35,
 }

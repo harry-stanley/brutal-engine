@@ -33,6 +33,10 @@ public sealed class PlatformEventBufferTests
             PlatformEvent.CreateSize(
                 new PlatformEventHeader(PlatformEventKind.WindowResized, new WindowId(w), t),
                 new WindowSize(width, height))),
+        Gen.Select(Gen.UInt, Gen.Byte, Gen.Float, Gen.Long, (pad, axis, value, t) =>
+            PlatformEvent.CreateGamepadAxis(
+                new PlatformEventHeader(PlatformEventKind.GamepadAxisMotion, default, t),
+                new GamepadAxisData(new GamepadId(pad), (GamepadAxis)axis, value))),
         Gen.Long.Select(t => PlatformEvent.Create(new PlatformEventHeader(PlatformEventKind.QuitRequested, default, t))));
 
     // UTF-8 text that over-samples multi-byte sequences: each code point is 1, 2, 3 or 4 bytes with equal weight, so
@@ -496,13 +500,18 @@ public sealed class PlatformEventBufferTests
             or PlatformEventKind.DisplayCurrentModeChanged => e.Display.Value,
         PlatformEventKind.WindowDisplayScaleChanged => e.Scale,
         PlatformEventKind.DisplayContentScaleChanged => e.Display.Value + e.Scale,
+        PlatformEventKind.GamepadAdded or PlatformEventKind.GamepadRemoved or PlatformEventKind.GamepadRemapped =>
+            e.GamepadDevice.Gamepad.Value,
+        PlatformEventKind.GamepadButtonDown or PlatformEventKind.GamepadButtonUp =>
+            e.GamepadButton.Gamepad.Value + (int)e.GamepadButton.Button,
+        PlatformEventKind.GamepadAxisMotion => e.GamepadAxis.Gamepad.Value + e.GamepadAxis.Value,
         _ => (ushort)e.Kind,
     };
 
     private static PlatformEvent[] MakeNonTextEvents()
     {
         List<PlatformEvent> events = [];
-        PlatformEventKind last = PlatformEventKind.DisplayCurrentModeChanged;
+        PlatformEventKind last = PlatformEventKind.GamepadAxisMotion;
         for (PlatformEventKind kind = PlatformEventKind.QuitRequested; kind <= last; kind++)
         {
             if (kind != PlatformEventKind.TextInput)
@@ -537,6 +546,12 @@ public sealed class PlatformEventBufferTests
             PlatformEventKind.WindowDisplayScaleChanged => PlatformEvent.CreateScale(window, 1.5f),
             PlatformEventKind.DisplayContentScaleChanged => PlatformEvent.CreateDisplayScale(
                 platformWide, new DisplayId(5), 2),
+            PlatformEventKind.GamepadAdded or PlatformEventKind.GamepadRemoved or PlatformEventKind.GamepadRemapped =>
+                PlatformEvent.CreateGamepadDevice(platformWide, new GamepadDeviceData(new GamepadId(6))),
+            PlatformEventKind.GamepadButtonDown or PlatformEventKind.GamepadButtonUp => PlatformEvent.CreateGamepadButton(
+                platformWide, new GamepadButtonData(new GamepadId(7), GamepadButton.Start)),
+            PlatformEventKind.GamepadAxisMotion => PlatformEvent.CreateGamepadAxis(
+                platformWide, new GamepadAxisData(new GamepadId(8), GamepadAxis.RightY, -0.5f)),
             _ => PlatformEvent.Create(window),
         };
     }

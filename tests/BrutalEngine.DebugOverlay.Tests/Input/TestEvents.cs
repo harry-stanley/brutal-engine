@@ -23,6 +23,19 @@ internal static class TestEvents
     public static PlatformEvent Key(WindowId window, bool down, Scancode scancode, Keycode keycode, KeyModifiers modifiers = KeyModifiers.None, bool repeat = false) =>
         PlatformEvent.CreateKey(Header(down ? PlatformEventKind.KeyDown : PlatformEventKind.KeyUp, window), new KeyEventData(scancode, keycode, modifiers, repeat));
 
+    /// <summary>
+    /// A gamepad event of <paramref name="kind"/> (a <c>Gamepad*</c> kind) for gamepad 1, with the default window every
+    /// gamepad kind carries.
+    /// </summary>
+    public static PlatformEvent Gamepad(PlatformEventKind kind) => kind switch
+    {
+        PlatformEventKind.GamepadButtonDown or PlatformEventKind.GamepadButtonUp =>
+            PlatformEvent.CreateGamepadButton(Header(kind, default), new GamepadButtonData(new GamepadId(1), GamepadButton.South)),
+        PlatformEventKind.GamepadAxisMotion =>
+            PlatformEvent.CreateGamepadAxis(Header(kind, default), new GamepadAxisData(new GamepadId(1), GamepadAxis.LeftX, 1f)),
+        _ => PlatformEvent.CreateGamepadDevice(Header(kind, default), new GamepadDeviceData(new GamepadId(1))),
+    };
+
     /// <summary>An event without a payload, such as focus or leave.</summary>
     public static PlatformEvent Plain(WindowId window, PlatformEventKind kind) => PlatformEvent.Create(Header(kind, window));
 
