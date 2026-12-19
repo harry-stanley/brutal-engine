@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Numerics;
 
 namespace BrutalEngine.Assets;
 
@@ -22,14 +23,15 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// The text form is 36 characters: hexadecimal digits with hyphens at indices 8, 13, 18 and 23 (<see cref="Guid"/>
 /// format <c>D</c>), for example <c>0f8fad5b-d9cb-469f-a165-70867728950e</c>. <see cref="Parse"/> and
-/// <see cref="TryParse"/> accept that shape in either letter case and nothing else.
+/// <see cref="TryParse"/> accept that shape in either letter case and nothing else; the writers always write lower
+/// case.
 /// </para>
 /// <para>
-/// This type is immutable and thread-safe. No member allocates, except <see cref="ToString"/> and the exception
-/// <see cref="Parse"/> throws.
+/// This type is immutable and thread-safe. No member allocates, except the two <c>ToString</c> overloads and the
+/// exceptions <see cref="Parse"/> and the format members throw.
 /// </para>
 /// </remarks>
-public readonly struct AssetId : IEquatable<AssetId>, IComparable<AssetId>
+public readonly struct AssetId : IEquatable<AssetId>, IComparable<AssetId>, ISpanFormattable, IUtf8SpanFormattable
 {
     // The length of an id's canonical bytes.
     private const int ByteCount = 16;
@@ -40,6 +42,12 @@ public readonly struct AssetId : IEquatable<AssetId>, IComparable<AssetId>
     // The index of the hyphen between the text form's halves: the 16 digits before it (the first three groups) are
     // canonical bytes 0-7, the 16 after it (the last two groups) are bytes 8-15.
     private const int HalfSeparatorIndex = 18;
+
+    // The hexadecimal digits in each half.
+    private const int DigitsPerHalf = 16;
+
+    // The hexadecimal digits the writers use.
+    private const string LowerHexDigits = "0123456789abcdef";
 
     // Canonical bytes 0-7 and 8-15, each read big-endian, so comparing the two halves as unsigned integers compares
     // the bytes as unsigned values from the first.
@@ -228,6 +236,73 @@ public readonly struct AssetId : IEquatable<AssetId>, IComparable<AssetId>
     /// <returns>The text form. Allocates.</returns>
     public override string ToString() => ToGuid().ToString("D", CultureInfo.InvariantCulture);
 
+    /// <summary>Returns the text form, as <see cref="ToString()"/> does.</summary>
+    /// <param name="format">
+    /// <see langword="null"/>, empty or <c>D</c> (matched exactly, so <c>d</c> is rejected).
+    /// </param>
+    /// <param name="formatProvider">Ignored.</param>
+    /// <returns>The text form, lower case. Allocates.</returns>
+    /// <exception cref="FormatException"><paramref name="format"/> is anything else.</exception>
+    public string ToString(string? format, IFormatProvider? formatProvider)
+    {
+        ThrowIfInvalidFormat(format);
+        return ToString();
+    }
+
+    /// <summary>Writes the text form, lower case, as UTF-16 characters.</summary>
+    /// <param name="destination">Receives the 36 characters in its first 36 elements; any after them are left unchanged.</param>
+    /// <param name="charsWritten">Receives 36 when this returns <see langword="true"/>, and 0 otherwise.</param>
+    /// <param name="format">Empty or <c>D</c> (matched exactly, so <c>d</c> is rejected).</param>
+    /// <param name="provider">Ignored.</param>
+    /// <returns>
+    /// <see langword="true"/> if the text was written; <see langword="false"/>, with nothing written, if
+    /// <paramref name="destination"/> is shorter than 36 characters.
+    /// </returns>
+    /// <exception cref="FormatException">
+    /// <paramref name="format"/> is anything else. The format is checked before the destination's length.
+    /// </exception>
+    /// <remarks>Allocates nothing, except the exception.</remarks>
+    public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
+    {
+        ThrowIfInvalidFormat(format);
+        if (destination.Length < TextLength)
+        {
+            charsWritten = 0;
+            return false;
+        }
+
+        WriteText(destination);
+        charsWritten = TextLength;
+        return true;
+    }
+
+    /// <summary>Writes the text form, lower case, as UTF-8 (which for these characters is ASCII).</summary>
+    /// <param name="utf8Destination">Receives the 36 bytes in its first 36 elements; any after them are left unchanged.</param>
+    /// <param name="bytesWritten">Receives 36 when this returns <see langword="true"/>, and 0 otherwise.</param>
+    /// <param name="format">Empty or <c>D</c> (matched exactly, so <c>d</c> is rejected).</param>
+    /// <param name="provider">Ignored.</param>
+    /// <returns>
+    /// <see langword="true"/> if the text was written; <see langword="false"/>, with nothing written, if
+    /// <paramref name="utf8Destination"/> is shorter than 36 bytes.
+    /// </returns>
+    /// <exception cref="FormatException">
+    /// <paramref name="format"/> is anything else. The format is checked before the destination's length.
+    /// </exception>
+    /// <remarks>Allocates nothing, except the exception.</remarks>
+    public bool TryFormat(Span<byte> utf8Destination, out int bytesWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
+    {
+        ThrowIfInvalidFormat(format);
+        if (utf8Destination.Length < TextLength)
+        {
+            bytesWritten = 0;
+            return false;
+        }
+
+        WriteText(utf8Destination);
+        bytesWritten = TextLength;
+        return true;
+    }
+
     /// <summary>Compares two ids for equality.</summary>
     /// <param name="left">The first id.</param>
     /// <param name="right">The second id.</param>
@@ -274,4 +349,35 @@ public readonly struct AssetId : IEquatable<AssetId>, IComparable<AssetId>
         >= 'A' and <= 'F' => c - 'A' + 10,
         _ => -1,
     };
+
+    private static void ThrowIfInvalidFormat(ReadOnlySpan<char> format)
+    {
+        if (!format.IsEmpty && format is not "D")
+        {
+            throw new FormatException(
+                string.Create(CultureInfo.InvariantCulture, $"An asset id's format is null, empty or \"D\", but this one is \"{format}\"."));
+        }
+    }
+
+    // Writes the 36 characters of the text form, lower case, into a destination of at least 36 UTF-16 characters or
+    // UTF-8 bytes (every character is ASCII, so it fits either unit).
+    private void WriteText<TUnit>(Span<TUnit> destination)
+        where TUnit : IBinaryInteger<TUnit>
+    {
+        int digit = 0;
+        for (int i = 0; i < TextLength; i++)
+        {
+            if (IsHyphenIndex(i))
+            {
+                destination[i] = TUnit.CreateTruncating('-');
+                continue;
+            }
+
+            // Each half's first digit is its highest nibble.
+            ulong half = digit < DigitsPerHalf ? _high : _low;
+            int shift = 4 * (DigitsPerHalf - 1 - (digit % DigitsPerHalf));
+            destination[i] = TUnit.CreateTruncating(LowerHexDigits[(int)((half >> shift) & 0xF)]);
+            digit++;
+        }
+    }
 }
