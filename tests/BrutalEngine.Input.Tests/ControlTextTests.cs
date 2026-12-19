@@ -22,7 +22,7 @@ public sealed class ControlTextTests
     [
         "", "none", "KEY:A", "key:", "key:Unknown", "key:4", "key:A,B", "key: A", "mouse:None", "mouse-wheel:Y*",
         "mouse-wheel:Z", "mouse-delta:Y+", "KEYCODE:a", "keycode:", "keycode:ab", "keycode: ", "keycode:\uD800",
-        "keycode:\0", "keycode:0x4000003", "keycode:0x4000003G", "keycode:0x00000000",
+        "keycode:\0", "keycode:0x4000003", "keycode:0x4000003G", "keycode:0x00000000", "keycode:\u200B",
     ];
 
     // Every control the factories make, other than keycodes (RoundTrip_Keycodes), with the text it writes. Scancode and
@@ -114,6 +114,10 @@ public sealed class ControlTextTests
     [InlineData(0xA0u, "keycode:0x000000A0")]
     [InlineData(0x3000u, "keycode:0x00003000")]
     [InlineData(0x2028u, "keycode:0x00002028")]
+    // Format characters (Cf), invisible too, in hex: zero-width space, soft hyphen, the byte order mark.
+    [InlineData(0x200Bu, "keycode:0x0000200B")]
+    [InlineData(0xADu, "keycode:0x000000AD")]
+    [InlineData(0xFEFFu, "keycode:0x0000FEFF")]
     // Other scalars as themselves, no folding outside ASCII; a surrogate pair is one character.
     [InlineData(0xE9u, "keycode:\\u00E9")]
     [InlineData(0xC9u, "keycode:\\u00C9")]
@@ -271,7 +275,7 @@ public sealed class ControlTextTests
     [InlineData("keycode:\\uDC00")]
     [InlineData("keycode:\\uD800a")]
     [InlineData("keycode:\\uDE00\\uD83D")]
-    // Keycode: scalars only the hex form names: NUL (not a character), white space and controls.
+    // Keycode: scalars only the hex form names: NUL (not a character), white space, controls and format characters.
     [InlineData("keycode:\\u0000")]
     [InlineData("keycode: ")]
     [InlineData("keycode:\\u0009")]
@@ -281,6 +285,9 @@ public sealed class ControlTextTests
     [InlineData("keycode:\\u0085")]
     [InlineData("keycode:\\u00A0")]
     [InlineData("keycode:\\u3000")]
+    [InlineData("keycode:\\u200B")]
+    [InlineData("keycode:\\u00AD")]
+    [InlineData("keycode:\\uFEFF")]
     [InlineData(" keycode:a")]
     [InlineData("keycode:a ")]
     [InlineData("keycode: a")]
@@ -380,11 +387,11 @@ public sealed class ControlTextTests
     }
 
     // The design note's keycode text: the character for a character key, except ASCII upper-case letters (the character
-    // form folds them), white space and controls; 0x and 8 upper-case hex digits otherwise.
+    // form folds them), white space, controls and format characters; 0x and 8 upper-case hex digits otherwise.
     private static string ExpectedKeycodeText(uint value)
     {
         bool asCharacter = Rune.TryCreate(value, out Rune rune) && value != 0 && value is not (>= 0x41 and <= 0x5A)
-            && !Rune.IsWhiteSpace(rune) && !Rune.IsControl(rune);
+            && !Rune.IsWhiteSpace(rune) && !Rune.IsControl(rune) && Rune.GetUnicodeCategory(rune) != UnicodeCategory.Format;
         return asCharacter ? "keycode:" + rune : "keycode:0x" + value.ToString("X8", CultureInfo.InvariantCulture);
     }
 

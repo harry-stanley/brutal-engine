@@ -94,19 +94,20 @@ internal static class ControlText
     }
 
     // The character for a character key the one-character form reads back unchanged; 0x and 8 upper-case hex digits
-    // for every other code: non-characters, white space, controls and the ASCII upper-case letters the character form
-    // folds.
+    // for every other code: non-characters, white space, controls, format characters and the ASCII upper-case letters
+    // the character form folds.
     private static string WriteKeycode(uint code) =>
         Rune.TryCreate(code, out Rune rune) && IsWrittenAsCharacter(rune, out uint folded) && folded == code
             ? "keycode:" + rune.ToString()
             : "keycode:0x" + code.ToString("X8", CultureInfo.InvariantCulture);
 
-    // Whether the one-character form carries `rune`: not white space or a control (NUL, not a character, is one),
-    // which only the hex form names, so every written text is visible. `foldsTo` is the key code it reads as.
+    // Whether the one-character form carries `rune`: not white space, a control (NUL, not a character, is one) or a
+    // format character (Unicode category Cf, such as U+200B), which only the hex form names, so every written text is
+    // visible. `foldsTo` is the key code it reads as.
     private static bool IsWrittenAsCharacter(Rune rune, out uint foldsTo)
     {
         foldsTo = (uint)(rune.Value is >= 'A' and <= 'Z' ? rune.Value + ('a' - 'A') : rune.Value);
-        return !Rune.IsWhiteSpace(rune) && !Rune.IsControl(rune);
+        return !Rune.IsWhiteSpace(rune) && !Rune.IsControl(rune) && Rune.GetUnicodeCategory(rune) != UnicodeCategory.Format;
     }
 
     private static InputControl ParseButton(ReadOnlySpan<char> name)

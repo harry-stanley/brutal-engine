@@ -163,9 +163,10 @@ public readonly record struct InputControl
     /// <c>default(InputControl)</c>.
     /// </para>
     /// <para>
-    /// A <c>keycode:</c> character is one Unicode scalar (a surrogate pair is one) that is neither white space nor a
-    /// control character; ASCII upper-case letters fold to lower case, because SDL reports letter keys as lower-case
-    /// code points (<c>keycode:I</c> reads as <c>keycode:i</c>), and no other character folds. The hex form,
+    /// A <c>keycode:</c> character is one Unicode scalar (a surrogate pair is one) that is not white space, a control
+    /// character or a format character (Unicode category Cf, such as U+200B); ASCII upper-case letters fold to lower
+    /// case, because SDL reports letter keys as lower-case code points (<c>keycode:I</c> reads as <c>keycode:i</c>),
+    /// and no other character folds. The hex form,
     /// <c>keycode:0x</c> with exactly 8 hex digits in either case, names any key code but <c>0</c> and never folds
     /// (<c>keycode:0x00000049</c> stays upper-case <c>I</c>).
     /// </para>
@@ -185,8 +186,9 @@ public readonly record struct InputControl
     /// <remarks>
     /// A key code is written as its character (<c>keycode:i</c>) when it is one, except in two cases written in the hex
     /// form with upper-case digits, like every other key code (<c>keycode:0x4000003A</c>): the ASCII upper-case letters
-    /// (<c>keycode:0x00000049</c>), which the character form would fold, and white space and control characters
-    /// (Space is <c>keycode:0x00000020</c>), so every text is visible. Never throws. For a kind or code that no factory makes (only unsafe code can make one), it writes a
+    /// (<c>keycode:0x00000049</c>), which the character form would fold, and white space, control and format (Unicode
+    /// category Cf) characters (Space is <c>keycode:0x00000020</c>, U+200B <c>keycode:0x0000200B</c>), so every text is
+    /// visible. Never throws. For a kind or code that no factory makes (only unsafe code can make one), it writes a
     /// diagnostic text that <see cref="TryParse"/> rejects.
     /// </remarks>
     public override string ToString() => ControlText.Write(this);
