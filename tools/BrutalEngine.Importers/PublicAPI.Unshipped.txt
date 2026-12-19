@@ -1,0 +1,34 @@
+#nullable enable
+BrutalEngine.Importers.Meta.AssetMeta
+BrutalEngine.Importers.Meta.AssetMeta.<Clone>$() -> BrutalEngine.Importers.Meta.AssetMeta!
+BrutalEngine.Importers.Meta.AssetMeta.AssetMeta() -> void
+BrutalEngine.Importers.Meta.AssetMeta.Assets.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Importers.Meta.AssetMetaEntry>!
+BrutalEngine.Importers.Meta.AssetMeta.Assets.init -> void
+BrutalEngine.Importers.Meta.AssetMeta.Equals(BrutalEngine.Importers.Meta.AssetMeta? other) -> bool
+BrutalEngine.Importers.Meta.AssetMeta.Importer.get -> string!
+BrutalEngine.Importers.Meta.AssetMeta.Importer.init -> void
+BrutalEngine.Importers.Meta.AssetMeta.Settings.get -> System.ReadOnlyMemory<byte>
+BrutalEngine.Importers.Meta.AssetMeta.Settings.init -> void
+BrutalEngine.Importers.Meta.AssetMeta.SettingsVersion.get -> int
+BrutalEngine.Importers.Meta.AssetMeta.SettingsVersion.init -> void
+BrutalEngine.Importers.Meta.AssetMetaEntry
+BrutalEngine.Importers.Meta.AssetMetaEntry.AssetMetaEntry() -> void
+BrutalEngine.Importers.Meta.AssetMetaEntry.AssetMetaEntry(string! Name, BrutalEngine.Assets.AssetId Id, BrutalEngine.Assets.AssetKind Kind) -> void
+BrutalEngine.Importers.Meta.AssetMetaEntry.Deconstruct(out string! Name, out BrutalEngine.Assets.AssetId Id, out BrutalEngine.Assets.AssetKind Kind) -> void
+BrutalEngine.Importers.Meta.AssetMetaEntry.Equals(BrutalEngine.Importers.Meta.AssetMetaEntry other) -> bool
+BrutalEngine.Importers.Meta.AssetMetaEntry.Id.get -> BrutalEngine.Assets.AssetId
+BrutalEngine.Importers.Meta.AssetMetaEntry.Id.init -> void
+BrutalEngine.Importers.Meta.AssetMetaEntry.Kind.get -> BrutalEngine.Assets.AssetKind
+BrutalEngine.Importers.Meta.AssetMetaEntry.Kind.init -> void
+BrutalEngine.Importers.Meta.AssetMetaEntry.Name.get -> string!
+BrutalEngine.Importers.Meta.AssetMetaEntry.Name.init -> void
+override BrutalEngine.Importers.Meta.AssetMeta.Equals(object? obj) -> bool
+override BrutalEngine.Importers.Meta.AssetMeta.GetHashCode() -> int
+override BrutalEngine.Importers.Meta.AssetMeta.ToString() -> string!
+override BrutalEngine.Importers.Meta.AssetMetaEntry.GetHashCode() -> int
+static BrutalEngine.Importers.Meta.AssetMeta.operator !=(BrutalEngine.Importers.Meta.AssetMeta? left, BrutalEngine.Importers.Meta.AssetMeta? right) -> bool
+static BrutalEngine.Importers.Meta.AssetMeta.operator ==(BrutalEngine.Importers.Meta.AssetMeta? left, BrutalEngine.Importers.Meta.AssetMeta? right) -> bool
+static BrutalEngine.Importers.Meta.AssetMetaEntry.operator !=(BrutalEngine.Importers.Meta.AssetMetaEntry left, BrutalEngine.Importers.Meta.AssetMetaEntry right) -> bool
+static BrutalEngine.Importers.Meta.AssetMetaEntry.operator ==(BrutalEngine.Importers.Meta.AssetMetaEntry left, BrutalEngine.Importers.Meta.AssetMetaEntry right) -> bool
+~override BrutalEngine.Importers.Meta.AssetMetaEntry.Equals(object obj) -> bool
+~override BrutalEngine.Importers.Meta.AssetMetaEntry.ToString() -> string

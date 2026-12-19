@@ -18,5 +18,6 @@
     <ProjectReference Include="../../src/BrutalEngine.Text/BrutalEngine.Text.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.Tilemaps/BrutalEngine.Tilemaps.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.World/BrutalEngine.World.csproj" />
+    <ProjectReference Include="../../tools/BrutalEngine.Importers/BrutalEngine.Importers.csproj" />
   </ItemGroup>
 </Project>

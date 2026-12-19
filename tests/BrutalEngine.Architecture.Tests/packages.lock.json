@@ -372,6 +372,14 @@
           "BrutalEngine.Graphics": "[1.0.0, )"
         }
       },
+      "brutalengine.importers": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Assets": "[1.0.0, )",
+          "BrutalEngine.Core": "[1.0.0, )",
+          "BrutalEngine.Platform": "[1.0.0, )"
+        }
+      },
       "brutalengine.input": {
         "type": "Project",
         "dependencies": {
