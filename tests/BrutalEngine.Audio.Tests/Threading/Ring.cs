@@ -18,6 +18,18 @@ internal static class Ring
         return entries;
     }
 
+    /// <summary>Reads every published entry, in order.</summary>
+    public static List<long> Drain(ManagedRing<long> ring)
+    {
+        List<long> entries = [];
+        while (ring.TryRead(out long entry))
+        {
+            entries.Add(entry);
+        }
+
+        return entries;
+    }
+
     /// <summary>Returns 0 to <paramref name="count"/> - 1.</summary>
     public static List<long> Sequence(int count)
     {

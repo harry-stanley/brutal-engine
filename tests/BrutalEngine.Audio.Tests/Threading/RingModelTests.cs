@@ -16,8 +16,10 @@ public sealed class RingModelTests
     private const int Cases = 2_000;
     private static readonly int[] _capacities = [2, 4, 8, 16];
 
-    [Fact]
-    public void RandomOperations_MatchQueueModel()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RandomOperations_MatchQueueModel(bool native)
     {
         TrackingAllocator allocator = new(new HeapAllocator(), nameof(RingModelTests));
         int refusedWrites = 0;
@@ -27,7 +29,7 @@ public sealed class RingModelTests
             (pick, steps) =>
             {
                 int capacity = _capacities[pick];
-                using Native ring = new(capacity, allocator);
+                using IRing ring = native ? new Native(capacity, allocator) : new Managed(capacity);
                 (int refused, bool wrapped) = Run(ring, capacity, steps);
                 refusedWrites += refused;
                 wrappedCases += wrapped ? 1 : 0;
@@ -113,5 +115,24 @@ public sealed class RingModelTests
         public bool TryRead(out long entry) => _ring.TryRead(out entry);
 
         public void Dispose() => _ring.Dispose();
+    }
+
+    private sealed class Managed(int capacity) : IRing
+    {
+        private readonly ManagedRing<long> _ring = new(capacity);
+
+        public int Count => _ring.Count;
+
+        public int FreeSlots => _ring.FreeSlots;
+
+        public bool TryWrite(long entry) => _ring.TryWrite(entry);
+
+        public void Publish() => _ring.Publish();
+
+        public bool TryRead(out long entry) => _ring.TryRead(out entry);
+
+        public void Dispose()
+        {
+        }
     }
 }
