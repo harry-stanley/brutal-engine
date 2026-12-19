@@ -7,5 +7,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+    <ProjectReference Include="../BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
   </ItemGroup>
 </Project>
