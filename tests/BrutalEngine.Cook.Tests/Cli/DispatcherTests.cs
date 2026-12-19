@@ -66,6 +66,37 @@ public sealed class DispatcherTests : IDisposable
     }
 
     [Fact]
+    public void Usage_ListsArchive()
+    {
+        CookExitCode exit = Dispatcher.Run(["--help"], _stdout, _stderr);
+
+        Assert.Equal(CookExitCode.Success, exit);
+        Assert.Contains("  archive   Write a deterministic zip of a folder.", _stdout.ToString(), StringComparison.Ordinal);
+        Assert.Contains("  shader    Compile a Slang source", _stdout.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Run_ArchiveHelp_ReturnsSuccess()
+    {
+        CookExitCode exit = Dispatcher.Run(["archive", "--help"], _stdout, _stderr);
+
+        Assert.Equal(CookExitCode.Success, exit);
+        Assert.Contains("Usage: brutal-cook archive --format zip --root", _stdout.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_stderr.ToString());
+    }
+
+    [Fact]
+    public void Run_ArchiveVerb_PassesOnlyTheArgumentsAfterTheVerb()
+    {
+        // Were the verb passed on too, "archive" would parse as the folder, and the error would be that it's missing.
+        CookExitCode exit = Dispatcher.Run(["archive", "--format", "zip", "--root", "r", "-o", "out.zip"], _stdout, _stderr);
+
+        Assert.Equal(CookExitCode.Usage, exit);
+        Assert.Contains("brutal-cook archive: no folder given.", _stderr.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_stdout.ToString());
+    }
+
+    [Fact]
     public void Run_ShaderVerb_PassesOnlyTheArgumentsAfterTheVerb()
     {
         // Were the verb passed on too, "shader" would parse as the source and the error would be the missing --entry.

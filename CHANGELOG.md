@@ -50,6 +50,10 @@ Changes for the milestone after the next release go in the *Next* section below 
 - Rendering2D: `Sprite2D`, one 88-byte unmanaged entry of a 2D frame packet, with public fields in a fixed layout: `Transform`, `Texture`, `Uv`, `Quad`, `Color`, `Flags`, `Layer`, `Order`, `Material`, `MaterialData` and `PickId`. `default(Sprite2D)` has the built-in material, layer 0 and order 0, but a `Color` of 0 and the zero `Transform`, so callers set `Color` to `0xFFFFFFFF` and a real transform. `FramePacket2DOptions` holds a packet's settings: `Allocator` (null by default), `InitialCapacity` (1,024; 1 to `MaxCapacity`), `MaxCapacity` (1,048,576; 1 to 16,777,216) and `Name` (`Packet`; 1 to 64 characters) ([design note](docs/design/rendering2d.md#3-sprites-and-sort-keys)).
 - Runtime: the package now carries publish targets (`buildTransitive/BrutalEngine.Runtime.targets`). They give every publish property its default and check each one when the project builds, failing with a `BEP0001` to `BEP0014` error that names the property; the archive name is checked only when a publish writes an archive. A game can read `BrutalEngineVersion` (the package version) and `BrutalEngineDevelopmentBuild`. Release output leaves out XML documentation files unless the game sets `PublishDocumentationFiles` to `true` ([publishing design](docs/design/publishing.md#1-delivery)).
 
+### Added
+
+- `brutal-cook archive` writes a deterministic zip of a folder, so the publish targets can archive a game: every entry under one top-level folder, sorted by path, with one time (`--mtime`, else `SOURCE_DATE_EPOCH`, else 1980-01-01) and mode 0755 for directories and the files named by `--executable`, 0644 for the rest ([publishing design, Archives](docs/design/publishing.md#archives)).
+
 ### Changed
 
 - Docs: every subsystem now names its extension points and supports four levels of control: use, configure, extend, replace ([ADR-0019](docs/adr/0019-levels-of-control.md)).
