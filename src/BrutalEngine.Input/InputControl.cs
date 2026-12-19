@@ -146,6 +146,53 @@ public readonly record struct InputControl
     public static InputControl ForMousePosition(AxisComponent component) =>
         new(ControlKind.MousePosition, RequireComponent(component));
 
+    /// <summary>Reads a control from its text form, the form input maps and user bindings store.</summary>
+    /// <param name="text">
+    /// The text: <c>key:</c> and a <see cref="Scancode"/> member name, <c>keycode:</c> and one character or <c>0x</c>
+    /// and 8 hex digits, <c>mouse:</c> and a <see cref="MouseButton"/> member name, <c>mouse-delta:</c>,
+    /// <c>mouse-wheel:</c> or <c>mouse-position:</c> and an <see cref="AxisComponent"/> name, or <c>mouse-wheel:</c> and
+    /// <c>X+</c>, <c>X-</c>, <c>Y+</c> or <c>Y-</c> for a wheel step.
+    /// </param>
+    /// <param name="control">The control the text names, or <c>default(InputControl)</c> when this returns <see langword="false"/>.</param>
+    /// <returns><see langword="true"/> when <paramref name="text"/> is exactly one control's text form.</returns>
+    /// <remarks>
+    /// <para>
+    /// Prefixes match exactly, in lower case. Member names match the declared names ignoring case
+    /// (<c>key:lctrl</c> reads as <c>key:Lctrl</c>), never numbers or comma lists; <c>Unknown</c> and <c>None</c> are
+    /// rejected. Nothing else is accepted: no white space anywhere, and not <c>none</c>, the text of
+    /// <c>default(InputControl)</c>.
+    /// </para>
+    /// <para>
+    /// A <c>keycode:</c> character is one Unicode scalar (a surrogate pair is one) that is not white space, a control
+    /// character or a format character (Unicode category Cf, such as U+200B); ASCII upper-case letters fold to lower
+    /// case, because SDL reports letter keys as lower-case code points (<c>keycode:I</c> reads as <c>keycode:i</c>),
+    /// and no other character folds. The hex form,
+    /// <c>keycode:0x</c> with exactly 8 hex digits in either case, names any key code but <c>0</c> and never folds
+    /// (<c>keycode:0x00000049</c> stays upper-case <c>I</c>).
+    /// </para>
+    /// <para>
+    /// Safe to call from any thread. Allocates nothing: the name tables it reads are built once per process, on first
+    /// use, so they never depend on a cache that a garbage collection drops.
+    /// </para>
+    /// </remarks>
+    public static bool TryParse(ReadOnlySpan<char> text, out InputControl control) => ControlText.TryParse(text, out control);
+
+    /// <summary>Returns the control's text form, which <see cref="TryParse"/> reads back as the same control.</summary>
+    /// <returns>
+    /// The text form, with member names in their declared casing (<c>key:Lctrl</c>, <c>mouse:X1</c>,
+    /// <c>mouse-wheel:Y-</c>), or <c>none</c> for <c>default(InputControl)</c>, which <see cref="TryParse"/> rejects
+    /// because files omit unbound controls. Allocates.
+    /// </returns>
+    /// <remarks>
+    /// A key code is written as its character (<c>keycode:i</c>) when it is one, except in two cases written in the hex
+    /// form with upper-case digits, like every other key code (<c>keycode:0x4000003A</c>): the ASCII upper-case letters
+    /// (<c>keycode:0x00000049</c>), which the character form would fold, and white space, control and format (Unicode
+    /// category Cf) characters (Space is <c>keycode:0x00000020</c>, U+200B <c>keycode:0x0000200B</c>), so every text is
+    /// visible. Never throws. For a kind or code that no factory makes (only unsafe code can make one), it writes a
+    /// diagnostic text that <see cref="TryParse"/> rejects.
+    /// </remarks>
+    public override string ToString() => ControlText.Write(this);
+
     /// <summary>Returns whether <paramref name="scancode"/> is a member of <see cref="Scancode"/> other than <c>Unknown</c>.</summary>
     /// <param name="scancode">The value to check.</param>
     /// <returns><see langword="true"/> when <see cref="ForKey"/> accepts the value.</returns>
