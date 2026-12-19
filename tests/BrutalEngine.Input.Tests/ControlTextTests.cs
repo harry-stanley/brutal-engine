@@ -94,6 +94,8 @@ public sealed class ControlTextTests
     [InlineData(0x61u, "keycode:a")]
     [InlineData(0x21u, "keycode:!")]
     [InlineData(0x7Eu, "keycode:~")]
+    // The separator as the key: the text splits at its first colon.
+    [InlineData(0x3Au, "keycode::")]
     // The neighbours of A-Z are written as characters; A-Z themselves in hex, since the character form folds them.
     [InlineData(0x40u, "keycode:@")]
     [InlineData(0x5Bu, "keycode:[")]
@@ -141,6 +143,7 @@ public sealed class ControlTextTests
     [InlineData("keycode:i", 0x69u, "keycode:i")]
     [InlineData("keycode:0", 0x30u, "keycode:0")]
     [InlineData("keycode:x", 0x78u, "keycode:x")]
+    [InlineData("keycode::", 0x3Au, "keycode::")]
     // Their neighbours and every other scalar keep their value.
     [InlineData("keycode:@", 0x40u, "keycode:@")]
     [InlineData("keycode:[", 0x5Bu, "keycode:[")]
@@ -285,6 +288,8 @@ public sealed class ControlTextTests
     [InlineData("keycode:0x")]
     [InlineData("keycode:0x4000003")]
     [InlineData("keycode:0x4000003A0")]
+    [InlineData("keycode:0x000000049")]
+    [InlineData("keycode:0x0000000049")]
     [InlineData("keycode:0x4000003G")]
     [InlineData("keycode:0x00000000")]
     [InlineData("keycode:0X4000003A")]
