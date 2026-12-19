@@ -6,6 +6,11 @@ BrutalEngine.Assets.AssetId.Equals(BrutalEngine.Assets.AssetId other) -> bool
 BrutalEngine.Assets.AssetId.IsNone.get -> bool
 BrutalEngine.Assets.AssetId.ToGuid() -> System.Guid
 BrutalEngine.Assets.AssetId.WriteBytes(System.Span<byte> destination) -> void
+BrutalEngine.Assets.AssetKind
+BrutalEngine.Assets.AssetKind.AssetKind() -> void
+BrutalEngine.Assets.AssetKind.Equals(BrutalEngine.Assets.AssetKind other) -> bool
+BrutalEngine.Assets.AssetKind.IsDefault.get -> bool
+BrutalEngine.Assets.AssetKind.Value.get -> uint
 BrutalEngine.Assets.Packs.AssetPack
 BrutalEngine.Assets.Packs.AssetPack.Dispose() -> void
 BrutalEngine.Assets.Packs.AssetPack.EntryCount.get -> int
@@ -13,6 +18,9 @@ BrutalEngine.Assets.Packs.AssetPack.Name.get -> string!
 override BrutalEngine.Assets.AssetId.Equals(object? obj) -> bool
 override BrutalEngine.Assets.AssetId.GetHashCode() -> int
 override BrutalEngine.Assets.AssetId.ToString() -> string!
+override BrutalEngine.Assets.AssetKind.Equals(object? obj) -> bool
+override BrutalEngine.Assets.AssetKind.GetHashCode() -> int
+override BrutalEngine.Assets.AssetKind.ToString() -> string!
 static BrutalEngine.Assets.AssetId.FromGuid(System.Guid value) -> BrutalEngine.Assets.AssetId
 static BrutalEngine.Assets.AssetId.NewId() -> BrutalEngine.Assets.AssetId
 static BrutalEngine.Assets.AssetId.ReadBytes(System.ReadOnlySpan<byte> source) -> BrutalEngine.Assets.AssetId
@@ -22,5 +30,14 @@ static BrutalEngine.Assets.AssetId.operator <=(BrutalEngine.Assets.AssetId left,
 static BrutalEngine.Assets.AssetId.operator ==(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
 static BrutalEngine.Assets.AssetId.operator >(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
 static BrutalEngine.Assets.AssetId.operator >=(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
+static BrutalEngine.Assets.AssetKind.AudioClip.get -> BrutalEngine.Assets.AssetKind
+static BrutalEngine.Assets.AssetKind.AudioStream.get -> BrutalEngine.Assets.AssetKind
+static BrutalEngine.Assets.AssetKind.Bytes.get -> BrutalEngine.Assets.AssetKind
+static BrutalEngine.Assets.AssetKind.FromCode(string! code) -> BrutalEngine.Assets.AssetKind
+static BrutalEngine.Assets.AssetKind.FromValue(uint value) -> BrutalEngine.Assets.AssetKind
+static BrutalEngine.Assets.AssetKind.Texture.get -> BrutalEngine.Assets.AssetKind
+static BrutalEngine.Assets.AssetKind.TryFromCode(System.ReadOnlySpan<char> code, out BrutalEngine.Assets.AssetKind kind) -> bool
+static BrutalEngine.Assets.AssetKind.operator !=(BrutalEngine.Assets.AssetKind left, BrutalEngine.Assets.AssetKind right) -> bool
+static BrutalEngine.Assets.AssetKind.operator ==(BrutalEngine.Assets.AssetKind left, BrutalEngine.Assets.AssetKind right) -> bool
 static BrutalEngine.Assets.Packs.AssetPack.Open(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Packs.AssetPack!>
 static BrutalEngine.Assets.Packs.AssetPack.Open(System.IO.Stream! stream, string! name) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Packs.AssetPack!>
