@@ -33,6 +33,15 @@ public sealed class AssetPackTocTests
         ["FileLength+1"] = (
             () => Typical(h => h with { FileLength = h.FileLength + 1 }),
             () => Text($"game.bepack: FileLength {TypicalLength + 1}, expected {TypicalLength} (the stream's length)")),
+        ["EntryCount"] = (
+            () => Typical(h => h with { EntryCount = 1_048_577 }),
+            () => "game.bepack: EntryCount 1048577 is above the limit 1048576"),
+        ["DependencyCount"] = (
+            () => Typical(h => h with { DependencyCount = 16_777_217 }),
+            () => "game.bepack: DependencyCount 16777217 is above the limit 16777216"),
+        ["PathTableLength"] = (
+            () => Typical(h => h with { PathTableLength = 67_108_865 }),
+            () => "game.bepack: PathTableLength 67108865 is above the limit 67108864"),
         ["TocEnd"] = (
             () => Typical(h => h with { PathTableLength = h.PathTableLength + (uint)(TypicalLength - TocEnd) + 1 }),
             () => Text($"game.bepack: TocEnd {TypicalLength + 1} is past FileLength {TypicalLength}")),
