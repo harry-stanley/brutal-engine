@@ -90,9 +90,14 @@ public readonly record struct Rect2D(float X, float Y, float Width, float Height
     /// The transform, in the <see cref="System.Numerics"/> row-vector convention (<see cref="Vector2.Transform(Vector2, Matrix3x2)"/>).
     /// </param>
     /// <returns>
-    /// The smallest rectangle holding every transformed corner. The corners of an empty rectangle are transformed
-    /// like any other, so a rotated zero-width rectangle has non-empty bounds. A NaN in any field of the rectangle
-    /// or the matrix gives NaN bounds, which intersect nothing.
+    /// The smallest rectangle holding every transformed corner: its position is the smallest corner coordinates and
+    /// its size the largest minus the smallest, so the far edges (<see cref="MaxX"/> and <see cref="MaxY"/>, recomputed
+    /// as <see cref="X"/> + <see cref="Width"/> and <see cref="Y"/> + <see cref="Height"/>) can differ from the
+    /// largest transformed corner by float rounding. The corners of an empty rectangle are transformed like any
+    /// other, so a rotated zero-width rectangle has non-empty bounds. A NaN reaches the bounds on each axis it feeds:
+    /// a NaN in any field of the rectangle makes all four fields NaN, a NaN in <c>M11</c>, <c>M21</c> or <c>M31</c>
+    /// makes <see cref="X"/> and <see cref="Width"/> NaN, and a NaN in <c>M12</c>, <c>M22</c> or <c>M32</c> makes
+    /// <see cref="Y"/> and <see cref="Height"/> NaN. Either way the bounds intersect nothing.
     /// </returns>
     public static Rect2D Transform(in Rect2D rect, in Matrix3x2 matrix)
     {
