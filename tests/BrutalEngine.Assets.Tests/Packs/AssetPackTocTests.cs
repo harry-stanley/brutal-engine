@@ -68,7 +68,7 @@ public sealed class AssetPackTocTests
             () => Text($"game.bepack: entry 2 Id {TestPacks.SecondId}, expected above entry 1's Id {TestPacks.SecondId}")),
         ["EntryKind"] = (
             () => PackWriter.WithEntryBytes(Typical(), 1, 16, "BLO{"u8),
-            () => "game.bepack: entry 1 Kind bytes 42 4c 4f 7b, expected four ASCII letters or digits"),
+            () => "game.bepack: entry 1 Kind bytes 0x42 0x4c 0x4f 0x7b, expected four ASCII letters or digits"),
         ["EntryCompression"] = (
             () => PackWriter.WithEntryBytes(Typical(), 1, 20, [3]),
             () => "game.bepack: entry 1 Compression 3, expected 0, 1 or 2"),

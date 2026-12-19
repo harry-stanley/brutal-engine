@@ -53,7 +53,7 @@ public sealed class AssetPackEntryTests
             Text($"game.bepack: entry 1 Id {TestPacks.FirstId}, expected above entry 0's Id {TestPacks.FirstId}")),
         ["KindBeforeCompression"] = (
             () => PackWriter.WithEntryBytes(Patched(1, KindOffset, "BL@B"u8.ToArray()), 1, CompressionOffset, [3]),
-            "game.bepack: entry 1 Kind bytes 42 4c 40 42, expected four ASCII letters or digits"),
+            "game.bepack: entry 1 Kind bytes 0x42 0x4c 0x40 0x42, expected four ASCII letters or digits"),
         ["CompressionBeforeReserved"] = (
             () => Patched(1, CompressionOffset, 3, 1),
             "game.bepack: entry 1 Compression 3, expected 0, 1 or 2"),
@@ -143,7 +143,7 @@ public sealed class AssetPackEntryTests
 
         AssertFailure(
             Open(pack),
-            Text($"game.bepack: entry 1 Kind bytes {kind[0]:x2} {kind[1]:x2} {kind[2]:x2} {kind[3]:x2}, expected four ASCII letters or digits"));
+            Text($"game.bepack: entry 1 Kind bytes 0x{kind[0]:x2} 0x{kind[1]:x2} 0x{kind[2]:x2} 0x{kind[3]:x2}, expected four ASCII letters or digits"));
     }
 
     [Fact]
@@ -176,10 +176,11 @@ public sealed class AssetPackEntryTests
     [InlineData(2)]
     public void Open_CompressionDefined_Opens(byte compression)
     {
-        // The checks don't read the data yet, so any defined code opens over entry 1's Deflate bytes.
-        using AssetPack pack = Open(Patched(1, CompressionOffset, compression)).Value;
+        // Entry 0 stores 12 bytes uncompressed, so its lengths pass the length rules of every code, and opening doesn't
+        // read the data.
+        using AssetPack pack = Open(Patched(0, CompressionOffset, compression)).Value;
 
-        Assert.Equal((ReaderCompression)compression, pack.GetEntry(1).Compression);
+        Assert.Equal((ReaderCompression)compression, pack.GetEntry(0).Compression);
     }
 
     [Theory]
@@ -212,11 +213,19 @@ public sealed class AssetPackEntryTests
 
         Result<AssetPack> result = Open(pack);
 
-        if (passes)
+        if (passes && field == "Length")
         {
+            // Entry 1 is Deflate, so its Length isn't bounded by the file.
             using AssetPack opened = result.Value;
-            AssetPackEntry entry = opened.GetEntry(1);
-            Assert.Equal((long)value, field == "Length" ? entry.Length : entry.StoredLength);
+            Assert.Equal((long)value, opened.GetEntry(1).Length);
+        }
+        else if (passes)
+        {
+            // A StoredLength at the limit passes the limit check, then fails the data range: entry 1's data starts at
+            // 352 and no test file holds 2 GiB.
+            AssertFailure(
+                result,
+                Text($"game.bepack: entry 1 StoredLength {value}, expected at most {pack.Length - 352} (FileLength {pack.Length} - DataOffset 352)"));
         }
         else
         {
