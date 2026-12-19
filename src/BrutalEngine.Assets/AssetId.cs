@@ -19,12 +19,27 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// <c>default(AssetId)</c>, the all-zero id, is "no asset" (<see cref="IsNone"/>).
 /// </para>
-/// <para>This type is immutable and thread-safe. No member allocates, except <see cref="ToString"/>.</para>
+/// <para>
+/// The text form is 36 characters: hexadecimal digits with hyphens at indices 8, 13, 18 and 23 (<see cref="Guid"/>
+/// format <c>D</c>), for example <c>0f8fad5b-d9cb-469f-a165-70867728950e</c>. <see cref="Parse"/> and
+/// <see cref="TryParse"/> accept that shape in either letter case and nothing else.
+/// </para>
+/// <para>
+/// This type is immutable and thread-safe. No member allocates, except <see cref="ToString"/> and the exception
+/// <see cref="Parse"/> throws.
+/// </para>
 /// </remarks>
 public readonly struct AssetId : IEquatable<AssetId>, IComparable<AssetId>
 {
     // The length of an id's canonical bytes.
     private const int ByteCount = 16;
+
+    // The length of the text form.
+    private const int TextLength = 36;
+
+    // The index of the hyphen between the text form's halves: the 16 digits before it (the first three groups) are
+    // canonical bytes 0-7, the 16 after it (the last two groups) are bytes 8-15.
+    private const int HalfSeparatorIndex = 18;
 
     // Canonical bytes 0-7 and 8-15, each read big-endian, so comparing the two halves as unsigned integers compares
     // the bytes as unsigned values from the first.
@@ -54,6 +69,88 @@ public readonly struct AssetId : IEquatable<AssetId>, IComparable<AssetId>
         // Can't fail: the destination holds the 16 bytes a GUID writes.
         _ = value.TryWriteBytes(bytes, bigEndian: true, out _);
         return ReadBytes(bytes);
+    }
+
+    /// <summary>Parses an id from its text form.</summary>
+    /// <param name="text">
+    /// The text: exactly 36 characters, hyphens at indices 8, 13, 18 and 23 and an ASCII hexadecimal digit (<c>0</c>-<c>9</c>,
+    /// <c>a</c>-<c>f</c>, <c>A</c>-<c>F</c>) everywhere else, not all zero.
+    /// </param>
+    /// <returns>The id. It equals <c>FromGuid(Guid.ParseExact(text, "D"))</c>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="text"/> is <see langword="null"/>.</exception>
+    /// <exception cref="FormatException">
+    /// <paramref name="text"/> isn't that shape: for example it has braces, whitespace anywhere, another
+    /// <see cref="Guid"/> format, a non-ASCII digit, or it is the all-zero id.
+    /// </exception>
+    /// <remarks>Allocates only the exception.</remarks>
+    public static AssetId Parse(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (!TryParse(text, out AssetId id))
+        {
+            throw new FormatException(
+                "An asset id is 36 characters: hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero.");
+        }
+
+        return id;
+    }
+
+    /// <summary>Parses an id from its text form, or reports that the text isn't one.</summary>
+    /// <param name="text">The text, in the shape <see cref="Parse"/> accepts.</param>
+    /// <param name="id">
+    /// Receives the id when this returns <see langword="true"/>, and <c>default(AssetId)</c> otherwise.
+    /// </param>
+    /// <returns>
+    /// <see langword="true"/> if <paramref name="text"/> is an id's text form in either letter case; <see langword="false"/>
+    /// for any other text, the all-zero id included.
+    /// </returns>
+    /// <remarks>Allocates nothing.</remarks>
+    public static bool TryParse(ReadOnlySpan<char> text, out AssetId id)
+    {
+        id = default;
+        if (text.Length != TextLength)
+        {
+            return false;
+        }
+
+        ulong high = 0;
+        ulong low = 0;
+        for (int i = 0; i < TextLength; i++)
+        {
+            char c = text[i];
+            if (IsHyphenIndex(i))
+            {
+                if (c != '-')
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            int digit = HexDigitValue(c);
+            if (digit < 0)
+            {
+                return false;
+            }
+
+            if (i < HalfSeparatorIndex)
+            {
+                high = (high << 4) | (uint)digit;
+            }
+            else
+            {
+                low = (low << 4) | (uint)digit;
+            }
+        }
+
+        if ((high | low) == 0)
+        {
+            return false;
+        }
+
+        id = new AssetId(high, low);
+        return true;
     }
 
     /// <summary>Reads an id from its 16 canonical bytes (the order of its text form).</summary>
@@ -166,4 +263,15 @@ public readonly struct AssetId : IEquatable<AssetId>, IComparable<AssetId>
     /// <param name="right">The second id.</param>
     /// <returns><see langword="true"/> unless <paramref name="left"/> sorts before <paramref name="right"/>.</returns>
     public static bool operator >=(AssetId left, AssetId right) => left.CompareTo(right) >= 0;
+
+    private static bool IsHyphenIndex(int index) => index is 8 or 13 or 18 or 23;
+
+    // The value of an ASCII hexadecimal digit in either case, or -1 for any other character.
+    private static int HexDigitValue(char c) => c switch
+    {
+        >= '0' and <= '9' => c - '0',
+        >= 'a' and <= 'f' => c - 'a' + 10,
+        >= 'A' and <= 'F' => c - 'A' + 10,
+        _ => -1,
+    };
 }

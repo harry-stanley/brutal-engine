@@ -23,7 +23,9 @@ override BrutalEngine.Assets.AssetKind.GetHashCode() -> int
 override BrutalEngine.Assets.AssetKind.ToString() -> string!
 static BrutalEngine.Assets.AssetId.FromGuid(System.Guid value) -> BrutalEngine.Assets.AssetId
 static BrutalEngine.Assets.AssetId.NewId() -> BrutalEngine.Assets.AssetId
+static BrutalEngine.Assets.AssetId.Parse(string! text) -> BrutalEngine.Assets.AssetId
 static BrutalEngine.Assets.AssetId.ReadBytes(System.ReadOnlySpan<byte> source) -> BrutalEngine.Assets.AssetId
+static BrutalEngine.Assets.AssetId.TryParse(System.ReadOnlySpan<char> text, out BrutalEngine.Assets.AssetId id) -> bool
 static BrutalEngine.Assets.AssetId.operator !=(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
 static BrutalEngine.Assets.AssetId.operator <(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
 static BrutalEngine.Assets.AssetId.operator <=(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
