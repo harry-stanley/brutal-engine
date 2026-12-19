@@ -18,7 +18,7 @@ internal static class Dispatcher
         Usage: brutal-cook <verb> [arguments]
 
         Verbs:
-          archive   Write a deterministic zip of a folder.
+          archive   Write a deterministic zip or tar.gz of a folder.
           shader    Compile a Slang source to SPIR-V, one file per entry point.
 
         'brutal-cook <verb> --help' describes a verb's arguments.

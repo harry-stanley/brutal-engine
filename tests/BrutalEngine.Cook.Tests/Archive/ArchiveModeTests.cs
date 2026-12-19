@@ -17,6 +17,7 @@ public sealed class ArchiveModeTests : IDisposable
 
     [Theory]
     [InlineData("zip")]
+    [InlineData("tar.gz")]
     public void Executable0755_Native0744Becomes0644_Owner0(string format)
     {
         // The modes on disk (Unix only) must not reach the archive: only --executable decides 0755.

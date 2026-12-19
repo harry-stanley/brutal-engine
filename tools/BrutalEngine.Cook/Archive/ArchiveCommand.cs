@@ -5,21 +5,21 @@ using System.IO;
 namespace BrutalEngine.Cook.Archive;
 
 /// <summary>
-/// The <c>archive</c> verb: writes a deterministic zip of a folder (docs/design/publishing.md, "Archives").
+/// The <c>archive</c> verb: writes a deterministic zip or tar.gz of a folder (docs/design/publishing.md, "Archives").
 /// </summary>
 internal static class ArchiveCommand
 {
     /// <summary>The verb's usage text, printed for <c>--help</c> and after a usage error.</summary>
     public const string Usage = """
-        Usage: brutal-cook archive --format zip --root <name> -o <file> [--executable <relative path>]...
+        Usage: brutal-cook archive --format <zip|tar.gz> --root <name> -o <file> [--executable <relative path>]...
                                    [--mtime <unix seconds>] <dir>
 
         Writes every file and directory under <dir> to <file>, under one top-level folder <name>/, sorted by path.
         Directories and each --executable ('/'-separated, relative to <dir>) get mode 0755, other files 0644, with
         owner and group 0. Every entry's time is --mtime, else SOURCE_DATE_EPOCH, else 1980-01-01T00:00:00Z.
         The archive is written to <file>.tmp and renamed, so a failure leaves no partial archive.
-        Exit codes: 0 success, 3 folder missing, unreadable or holding a link, 4 archive not writable,
-        64 bad command line.
+        Exit codes: 0 success, 3 folder missing, unreadable or holding a link, 4 archive not writable or a path
+        too long for ustar, 64 bad command line.
         """;
 
     /// <summary>Runs the verb, reading <c>SOURCE_DATE_EPOCH</c> from the process environment.</summary>
@@ -40,8 +40,9 @@ internal static class ArchiveCommand
     /// written;
     /// <see cref="CookExitCode.Usage"/> for a bad command line, an invalid <c>SOURCE_DATE_EPOCH</c> or an executable
     /// that names no file; <see cref="CookExitCode.InputNotFound"/> when the folder is missing, holds a symbolic link,
-    /// or a file in it can't be read; <see cref="CookExitCode.OutputFailed"/> when the archive can't be written. On every
-    /// failure no archive is written and no <c>.tmp</c> file is left; an existing archive is replaced only on success.
+    /// or a file in it can't be read; <see cref="CookExitCode.OutputFailed"/> when a tar.gz path doesn't fit ustar or
+    /// the archive can't be written. On every failure no archive is written and no <c>.tmp</c> file is left; an
+    /// existing archive is replaced only on success.
     /// </returns>
     public static CookExitCode Run(ReadOnlySpan<string> args, TextWriter stdout, TextWriter stderr, Func<string, string?> environment)
     {
@@ -61,6 +62,18 @@ internal static class ArchiveCommand
         if (collected != CookExitCode.Success)
         {
             return collected == CookExitCode.Usage ? UsageError(error!, stderr) : Fail(collected, error!, stderr);
+        }
+
+        if (options.Format == ArchiveFormat.TarGz)
+        {
+            string? tooLong = entries.ConvertAll(entry => entry.Name(options.Root)).Find(name => !ArchiveTarWriter.Fits(name));
+            if (tooLong is not null)
+            {
+                return Fail(
+                    CookExitCode.OutputFailed,
+                    $"'{tooLong}' doesn't fit a ustar header as TarWriter splits it, into a prefix of at most 155 bytes and a name of at most 100.",
+                    stderr);
+            }
         }
 
         return Write(options, entries, DateTimeOffset.FromUnixTimeSeconds(seconds), stdout, stderr);
@@ -83,7 +96,14 @@ internal static class ArchiveCommand
         {
             using (stream)
             {
-                ArchiveZipWriter.Write(stream, entries, options.Root, time);
+                if (options.Format == ArchiveFormat.Zip)
+                {
+                    ArchiveZipWriter.Write(stream, entries, options.Root, time);
+                }
+                else
+                {
+                    ArchiveTarWriter.Write(stream, entries, options.Root, time);
+                }
             }
 
             File.Move(temporary, options.Output, overwrite: true);
@@ -95,9 +115,10 @@ internal static class ArchiveCommand
             DeleteTemporary(temporary, stderr);
             return Fail(CookExitCode.InputNotFound, e.Message, stderr);
         }
-        // InvalidDataException: the zip fix-up found a record where ZipArchive's offsets say none is. It means a bug, not
-        // bad input, but the .tmp file still goes.
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        // InvalidDataException: the zip fix-up found a record where ZipArchive's offsets say none is. ArgumentException:
+        // TarWriter refused a name that Fits accepted, though Fits asks TarWriter itself. Either means a bug, not bad
+        // input, but the .tmp file still goes.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             DeleteTemporary(temporary, stderr);
             return Fail(CookExitCode.OutputFailed, $"can't write '{options.Output}': {e.Message}", stderr);

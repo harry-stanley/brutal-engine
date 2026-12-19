@@ -55,6 +55,7 @@ public sealed class ArchiveFailureTests : IDisposable
 
     [Theory]
     [InlineData("zip")]
+    [InlineData("tar.gz")]
     public void WriteFails_NoArchiveNoTmp(string format)
     {
         // The archive is complete when the rename onto a directory fails.
@@ -86,6 +87,7 @@ public sealed class ArchiveFailureTests : IDisposable
 
     [Theory]
     [InlineData("zip")]
+    [InlineData("tar.gz")]
     public void UnreadableFile_Exit3_KeepsExistingArchive(string format)
     {
         // a.txt is written before b.txt fails, so the .tmp file holds a partial archive when it's deleted.
@@ -109,6 +111,7 @@ public sealed class ArchiveFailureTests : IDisposable
 
     [Theory]
     [InlineData("zip")]
+    [InlineData("tar.gz")]
     public void ExistingArchiveAndTmp_Replaced(string format)
     {
         _scratch.AddFile("a.txt");

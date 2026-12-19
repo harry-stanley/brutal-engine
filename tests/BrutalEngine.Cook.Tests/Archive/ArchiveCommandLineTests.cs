@@ -17,9 +17,9 @@ public sealed class ArchiveCommandLineTests : IDisposable
         get
         {
             var rows = new TheoryData<string[], string>();
-            foreach (string format in (string[])["Zip", "tar", "tgz", "tar.gz", "zip,tar.gz"])
+            foreach (string format in (string[])["Zip", "tar", "tgz", "tar.gz ", "zip,tar.gz"])
             {
-                rows.Add(Replace("--format", format), $"unknown format '{format}'; expected zip.");
+                rows.Add(Replace("--format", format), $"unknown format '{format}'; expected zip or tar.gz.");
             }
 
             rows.Add(["--root", "r", "-o", "o", "in"], "--format is required.");
@@ -72,15 +72,15 @@ public sealed class ArchiveCommandLineTests : IDisposable
     public void TryParse_EveryOption_ParsesEachValue()
     {
         bool parsed = ArchiveCommandLine.TryParse(
-            ["--mtime", "1700000000", "in", "--executable", "bin/game", "-o", "out.zip", "--root", "Game", "--executable", "lib/tool", "--format", "zip"],
+            ["--mtime", "1700000000", "in", "--executable", "bin/game", "-o", "out.tgz", "--root", "Game", "--executable", "lib/tool", "--format", "tar.gz"],
             out ArchiveOptions? options,
             out string? error);
 
         Assert.True(parsed);
         Assert.Null(error);
-        Assert.Equal(ArchiveFormat.Zip, options!.Format);
+        Assert.Equal(ArchiveFormat.TarGz, options!.Format);
         Assert.Equal("Game", options.Root);
-        Assert.Equal("out.zip", options.Output);
+        Assert.Equal("out.tgz", options.Output);
         Assert.Equal(["bin/game", "lib/tool"], options.Executables);
         Assert.Equal(1700000000, options.Mtime);
         Assert.Equal("in", options.Directory);
