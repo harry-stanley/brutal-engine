@@ -50,7 +50,7 @@ public sealed class Crc32Tests
             everyByte[i] = (byte)i;
         }
 
-        Assert.Equal(ReferencePackWriter.BitwiseCrc32(everyByte), Crc32.Compute(everyByte));
-        Gen.Byte.Array[0, 300].Sample(data => Assert.Equal(ReferencePackWriter.BitwiseCrc32(data), Crc32.Compute(data)));
+        Assert.Equal(PackWriter.BitwiseCrc32(everyByte), Crc32.Compute(everyByte));
+        Gen.Byte.Array[0, 300].Sample(data => Assert.Equal(PackWriter.BitwiseCrc32(data), Crc32.Compute(data)));
     }
 }

@@ -10,7 +10,7 @@ namespace BrutalEngine.Assets.Packs;
 
 /// <summary>
 /// An open asset pack: one file of cooked assets in the pack format (docs/design/assets.md, section 6). Opening a pack
-/// reads and checks its 64-byte header.
+/// reads and checks its 64-byte header and its table of contents.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,9 +18,23 @@ namespace BrutalEngine.Assets.Packs;
 /// (<see cref="ErrorKind.Unsupported"/> otherwise) and is at least 64 bytes long; the 8 magic bytes
 /// <c>89 42 45 50 4B 0D 0A 1A</c>; <c>FormatVersion</c> 1 (0 is <see cref="ErrorKind.InvalidData"/>, above 1
 /// <see cref="ErrorKind.Unsupported"/>); <c>HeaderCrc32</c>, the CRC-32 of bytes 0-59; <c>Flags</c> 0; and the 12
-/// reserved bytes 0. Every other failure is <see cref="ErrorKind.InvalidData"/>. The first failed check is reported,
-/// and its message starts with the pack's <see cref="Name"/> and names the field, for example
-/// <c>game.bepack: FormatVersion 0</c>. The header is read into a stack buffer.
+/// reserved bytes 0. The header is read into a stack buffer.
+/// </para>
+/// <para>
+/// <b>Table-of-contents checks.</b> Then, in this order: <c>FileLength</c> equals the stream's length;
+/// <c>EntryCount</c> is at most 1,048,576, <c>DependencyCount</c> at most 16,777,216 and <c>PathTableLength</c> at
+/// most 67,108,864; <c>TocEnd</c> = 64 + 64 x <c>EntryCount</c> + 16 x <c>DependencyCount</c> +
+/// <c>PathTableLength</c>, computed in 64 bits, is at most <c>FileLength</c>; and <c>DataStart</c> is <c>TocEnd</c>
+/// rounded up to a multiple of 16 and at most <c>FileLength</c>. Only then is the table of contents allocated, as one
+/// array of <c>DataStart</c> - 64 bytes (at most 384 MiB by the limits, and never more than the file), and read:
+/// <c>TocCrc32</c> must be the CRC-32 of bytes 64 to <c>TocEnd</c>, and the 0-15 padding bytes from <c>TocEnd</c> to
+/// <c>DataStart</c> must be zero. The entries, dependency ids and paths are read only as bytes for the CRC: their own
+/// rules aren't checked yet.
+/// </para>
+/// <para>
+/// Every failure other than the two <see cref="ErrorKind.Unsupported"/> ones is <see cref="ErrorKind.InvalidData"/>.
+/// The first failed check is reported, and its message starts with the pack's <see cref="Name"/> and names the
+/// field, for example <c>game.bepack: FormatVersion 0</c> or <c>game.bepack: TocEnd 4160 is past FileLength 4096</c>.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
@@ -39,9 +53,22 @@ public sealed class AssetPack : IDisposable
     private const int MagicSize = 8;
     private const int FormatVersionOffset = 8;
     private const int FlagsOffset = 12;
+    private const int FileLengthOffset = 16;
     private const int EntryCountOffset = 24;
+    private const int DependencyCountOffset = 28;
+    private const int PathTableLengthOffset = 32;
+    private const int TocCrcOffset = 36;
+    private const int DataStartOffset = 40;
     private const int ReservedOffset = 48;
     private const int HeaderCrcOffset = 60;
+
+    // The table of contents: entry and dependency id sizes, the count limits, and the data alignment.
+    private const ulong EntrySize = 64;
+    private const ulong DependencySize = 16;
+    private const uint MaxEntryCount = 1_048_576;
+    private const uint MaxDependencyCount = 16_777_216;
+    private const uint MaxPathTableLength = 67_108_864;
+    private const ulong DataAlignment = 16;
 
     // The only format version this reader reads.
     private const uint SupportedFormatVersion = 1;
@@ -49,11 +76,12 @@ public sealed class AssetPack : IDisposable
     // Null once disposed.
     private Stream? _stream;
 
-    private AssetPack(Stream stream, string name, int entryCount)
+    private AssetPack(Stream stream, string name, int entryCount, ReadOnlyMemory<byte> tableOfContents)
     {
         _stream = stream;
         Name = name;
         EntryCount = entryCount;
+        TableOfContents = tableOfContents;
     }
 
     // 89 42 45 50 4B 0D 0A 1A: "\x89BEPK\r\n\x1a".
@@ -62,26 +90,23 @@ public sealed class AssetPack : IDisposable
     /// <summary>The name used in messages: the path's text for a pack opened through a file system, else the name given.</summary>
     public string Name { get; }
 
-    /// <summary>The number of entries the header's <c>EntryCount</c> field declares.</summary>
-    /// <remarks>
-    /// Opening checks only the header rules in the type's remarks: <c>FileLength</c> and the format's count limits
-    /// (at most 1,048,576 entries) are not checked. The field is an unsigned 32-bit value read as an
-    /// <see cref="int"/>, so a header count above <see cref="int.MaxValue"/> reads as a negative value: the count
-    /// limits belong with the table-of-contents checks (#718), which this reader doesn't make yet.
-    /// </remarks>
+    /// <summary>The number of entries in the pack: the header's <c>EntryCount</c>, at most 1,048,576.</summary>
     public int EntryCount { get; }
 
-    /// <summary>Opens the pack at a path of a virtual file system and checks its header.</summary>
+    // Bytes 64 to TocEnd: the entries, the dependency ids and the paths, as read and checked against TocCrc32.
+    internal ReadOnlyMemory<byte> TableOfContents { get; }
+
+    /// <summary>Opens the pack at a path of a virtual file system and checks its header and table of contents.</summary>
     /// <param name="files">The file system to open the pack through.</param>
     /// <param name="path">The path of the pack. Its text (<see cref="VfsPath.ToString"/>) becomes <see cref="Name"/>.</param>
     /// <returns>
     /// The open pack; the error of <see cref="VirtualFileSystem.OpenRead"/> unchanged when the file can't be opened
-    /// (<see cref="ErrorKind.NotFound"/> for a missing file); or the header check's error, as
+    /// (<see cref="ErrorKind.NotFound"/> for a missing file); or the first failed check, as
     /// <see cref="Open(Stream, string)"/> reports it.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="files"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
-    /// <exception cref="IOException">Reading the header failed. The stream is disposed.</exception>
+    /// <exception cref="IOException">Reading the pack failed. The stream is disposed.</exception>
     public static Result<AssetPack> Open(VirtualFileSystem files, VfsPath path)
     {
         ArgumentNullException.ThrowIfNull(files);
@@ -89,20 +114,23 @@ public sealed class AssetPack : IDisposable
         return opened.TryGetValue(out Stream? stream) ? Open(stream, path.ToString()) : opened.Error;
     }
 
-    /// <summary>Opens a pack from a stream and checks its header, reading from the stream's start whatever its position.</summary>
+    /// <summary>
+    /// Opens a pack from a stream and checks its header and table of contents, reading from the stream's start
+    /// whatever its position.
+    /// </summary>
     /// <param name="stream">
     /// The pack's bytes. The pack takes ownership: the stream is disposed when the pack is, and when opening fails.
     /// </param>
     /// <param name="name">The name used in messages, for example the file name.</param>
     /// <returns>
-    /// The open pack, or the first failed header check (see the type's remarks): <see cref="ErrorKind.Unsupported"/>
-    /// for a stream that can't seek or a <c>FormatVersion</c> above 1, otherwise <see cref="ErrorKind.InvalidData"/>.
+    /// The open pack, or the first failed check (see the type's remarks): <see cref="ErrorKind.Unsupported"/> for a
+    /// stream that can't seek or a <c>FormatVersion</c> above 1, otherwise <see cref="ErrorKind.InvalidData"/>.
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="stream"/> or <paramref name="name"/> is <see langword="null"/>. A stream given with a
     /// <see langword="null"/> name is disposed.
     /// </exception>
-    /// <exception cref="IOException">Reading the header failed. The stream is disposed.</exception>
+    /// <exception cref="IOException">Reading the pack failed. The stream is disposed.</exception>
     public static Result<AssetPack> Open(Stream stream, string name)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -112,10 +140,10 @@ public sealed class AssetPack : IDisposable
             throw new ArgumentNullException(nameof(name));
         }
 
-        Result<int> header;
+        Result<AssetPack> pack;
         try
         {
-            header = ReadHeader(stream, name);
+            pack = Read(stream, name);
         }
         catch
         {
@@ -123,21 +151,50 @@ public sealed class AssetPack : IDisposable
             throw;
         }
 
-        if (!header.TryGetValue(out int entryCount))
+        if (pack.IsFailure)
         {
             stream.Dispose();
-            return header.Error;
         }
 
-        return new AssetPack(stream, name, entryCount);
+        return pack;
     }
 
     /// <summary>Closes the pack's stream. Calling it again does nothing.</summary>
     public void Dispose() => Interlocked.Exchange(ref _stream, null)?.Dispose();
 
-    // Reads the header from the stream's start and runs the checks in the documented order. Returns EntryCount, or
-    // the first failed check.
-    private static Result<int> ReadHeader(Stream stream, string name)
+    // Reads and checks the header, then the table of contents, in the documented order. Returns the pack, or the
+    // first failed check.
+    private static Result<AssetPack> Read(Stream stream, string name)
+    {
+        Span<byte> header = stackalloc byte[HeaderSize];
+        Result headerRead = ReadHeader(stream, name, header);
+        if (headerRead.TryGetError(out EngineError error))
+        {
+            return error;
+        }
+
+        Result<int> layout = CheckLayout(header, stream.Length, name);
+        if (!layout.TryGetValue(out int tocEnd))
+        {
+            return layout.Error;
+        }
+
+        // CheckLayout proved DataStart: TocEnd rounded up to 16, at most 402,653,248 by the limits and within the file.
+        byte[] table = new byte[RoundUpToData((ulong)tocEnd) - HeaderSize];
+        stream.Position = HeaderSize;
+        stream.ReadExactly(table);
+        Result tableRead = CheckTable(header, table, tocEnd, name);
+        if (tableRead.TryGetError(out error))
+        {
+            return error;
+        }
+
+        int entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header[EntryCountOffset..]);
+        return new AssetPack(stream, name, entryCount, table.AsMemory(0, tocEnd - HeaderSize));
+    }
+
+    // Reads the header from the stream's start into header and runs the header checks in the documented order.
+    private static Result ReadHeader(Stream stream, string name, Span<byte> header)
     {
         if (!stream.CanSeek)
         {
@@ -150,7 +207,6 @@ public sealed class AssetPack : IDisposable
             return Fail(ErrorKind.InvalidData, name, $"length {length}, shorter than the {HeaderSize}-byte header");
         }
 
-        Span<byte> header = stackalloc byte[HeaderSize];
         stream.Position = 0;
         stream.ReadExactly(header);
 
@@ -197,10 +253,84 @@ public sealed class AssetPack : IDisposable
             return Fail(ErrorKind.InvalidData, name, $"reserved byte {offset} is 0x{header[offset]:x2}, expected 0");
         }
 
-        // Not checked against its limit (1,048,576), so a count above int.MaxValue casts to a negative int.
-        // TODO(#718): check the count limits and FileLength with the table of contents.
-        return (int)BinaryPrimitives.ReadUInt32LittleEndian(header[EntryCountOffset..]);
+        return Result.Success;
     }
+
+    // Checks FileLength, the count limits, TocEnd and DataStart against each other and the stream's length, before
+    // anything is allocated. Returns TocEnd.
+    private static Result<int> CheckLayout(ReadOnlySpan<byte> header, long length, string name)
+    {
+        ulong fileLength = BinaryPrimitives.ReadUInt64LittleEndian(header[FileLengthOffset..]);
+        if (fileLength != (ulong)length)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"FileLength {fileLength}, expected {length} (the stream's length)");
+        }
+
+        uint entryCount = BinaryPrimitives.ReadUInt32LittleEndian(header[EntryCountOffset..]);
+        if (entryCount > MaxEntryCount)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"EntryCount {entryCount} is above the limit {MaxEntryCount}");
+        }
+
+        uint dependencyCount = BinaryPrimitives.ReadUInt32LittleEndian(header[DependencyCountOffset..]);
+        if (dependencyCount > MaxDependencyCount)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"DependencyCount {dependencyCount} is above the limit {MaxDependencyCount}");
+        }
+
+        uint pathTableLength = BinaryPrimitives.ReadUInt32LittleEndian(header[PathTableLengthOffset..]);
+        if (pathTableLength > MaxPathTableLength)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"PathTableLength {pathTableLength} is above the limit {MaxPathTableLength}");
+        }
+
+        ulong tocEnd = HeaderSize + (EntrySize * entryCount) + (DependencySize * dependencyCount) + pathTableLength;
+        if (tocEnd > fileLength)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"TocEnd {tocEnd} is past FileLength {fileLength}");
+        }
+
+        ulong dataStart = BinaryPrimitives.ReadUInt64LittleEndian(header[DataStartOffset..]);
+        ulong expectedDataStart = RoundUpToData(tocEnd);
+        if (dataStart != expectedDataStart)
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                name,
+                $"DataStart {dataStart}, expected {expectedDataStart} (TocEnd {tocEnd} rounded up to {DataAlignment})");
+        }
+
+        if (dataStart > fileLength)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"DataStart {dataStart} is past FileLength {fileLength}");
+        }
+
+        // At most 402,653,248 by the limits above.
+        return (int)tocEnd;
+    }
+
+    // Checks TocCrc32 over bytes 64 to TocEnd, then the padding up to DataStart. table holds bytes 64 to DataStart.
+    private static Result CheckTable(ReadOnlySpan<byte> header, ReadOnlySpan<byte> table, int tocEnd, string name)
+    {
+        int tocLength = tocEnd - HeaderSize;
+        uint storedCrc = BinaryPrimitives.ReadUInt32LittleEndian(header[TocCrcOffset..]);
+        uint computedCrc = Crc32.Compute(table[..tocLength]);
+        if (storedCrc != computedCrc)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"TocCrc32 0x{storedCrc:x8}, expected 0x{computedCrc:x8}");
+        }
+
+        int padding = table[tocLength..].IndexOfAnyExcept((byte)0);
+        if (padding >= 0)
+        {
+            byte value = table[tocLength + padding];
+            return Fail(ErrorKind.InvalidData, name, $"padding byte {tocEnd + padding} is 0x{value:x2}, expected 0");
+        }
+
+        return Result.Success;
+    }
+
+    private static ulong RoundUpToData(ulong offset) => (offset + DataAlignment - 1) & ~(DataAlignment - 1);
 
     // "<pack name>: <detail>", formatted with the invariant culture.
     private static EngineError Fail(ErrorKind kind, string name, FormattableString detail) =>
