@@ -41,15 +41,25 @@
   </PropertyGroup>
 
   <!--
-    BrutalEngineDevelopmentBuild is false exactly when a RuntimeHostConfigurationOption item
+    When these targets run. Both targets below hook BeforeBuild, the first target of a build, and BuildOnlySettings,
+    which every path that compiles or publishes runs before it resolves references: first in CoreBuild
+    (CoreBuildDependsOn, Microsoft.Common.CurrentVersion.targets, SDK 11.0.101, lines 956-957), first in a publish
+    without a build (_BeforePublishNoBuildTargets, Microsoft.NET.Publish.targets, lines 133-134) and second, after the
+    configuration check, in the optimized NativeAOT publish, which never runs Build (_BeforeOptimizedPublishTargets,
+    the same file, lines 159-161). MSBuild runs a target at most once per project build, so each runs once, at the first
+    of the two it reaches.
+
+    BrutalEngineDevelopmentBuild is false when a RuntimeHostConfigurationOption item named
     BrutalEngine.Runtime.DevelopmentBuild has the value false, which the props file adds for Release and a game can
-    replace (in any case, matched as text, as the runtime parses it: no isn't false). MSBuild evaluates items after every property, so the property is set here, before BeforeBuild; targets that
-    read it run after that.
+    replace. The value is compared as exact text in any case, with no trimming, so yes, no and " false " don't count;
+    the name is compared as MSBuild compares item names, in any case. MSBuild evaluates items after every property, so
+    the property is set in this target; targets that read it run after it.
   -->
-  <Target Name="_BrutalEngineComputeDevelopmentBuild" BeforeTargets="BeforeBuild">
+  <Target Name="_BrutalEngineComputeDevelopmentBuild" BeforeTargets="BeforeBuild;BuildOnlySettings">
     <ItemGroup>
-      <_BrutalEngineDevelopmentBuildOff Include="@(RuntimeHostConfigurationOption)"
-                                        Condition="'%(Identity)' == 'BrutalEngine.Runtime.DevelopmentBuild' and $([System.String]::Equals('%(Value)', 'false', System.StringComparison.OrdinalIgnoreCase))" />
+      <_BrutalEngineDevelopmentBuildOff
+          Include="@(RuntimeHostConfigurationOption)"
+          Condition="'%(Identity)' == 'BrutalEngine.Runtime.DevelopmentBuild' and $([System.String]::Equals('%(Value)', 'false', System.StringComparison.OrdinalIgnoreCase))" />
     </ItemGroup>
     <PropertyGroup>
       <BrutalEngineDevelopmentBuild>true</BrutalEngineDevelopmentBuild>
@@ -62,9 +72,10 @@
     target there. Booleans accept exactly true and false, and named values only the listed names, in any case, as
     MSBuild compares strings case-insensitively. They are matched as text: an MSBuild comparison would also take yes,
     on, no and off as true and false. The archive name is checked only when an archive is written
-    (_BrutalEngineValidateArchiveName), so a game whose assembly name has a space still builds.
+    (_BrutalEngineValidateArchiveName), so a game whose assembly name has a space still builds. It runs before a build
+    and before a publish that skips the build (see above).
   -->
-  <Target Name="BrutalEngineValidatePublishProperties" BeforeTargets="BeforeBuild">
+  <Target Name="BrutalEngineValidatePublishProperties" BeforeTargets="BeforeBuild;BuildOnlySettings">
     <PropertyGroup>
       <!-- Folders are compared as full normalised paths with a trailing separator, case-sensitively only on Linux. -->
       <_BrutalEnginePathComparison>OrdinalIgnoreCase</_BrutalEnginePathComparison>
@@ -87,8 +98,8 @@
            Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineCookWarningsAsErrors)', '(?i)^(?:true|false)\z'))"
            Text="BrutalEngineCookWarningsAsErrors must be true or false, found '$(BrutalEngineCookWarningsAsErrors)'." />
     <!--
-      Empty, or 1 to 64 in decimal digits without a sign or leading zeros. Every pattern in this file ends with \z, which,
-      unlike $, doesn't match before a final line feed.
+      Empty, or 1 to 64 in decimal digits without a sign or leading zeros. Every pattern in this file ends with \z,
+      which, unlike $, doesn't match before a final line feed.
     -->
     <Error Code="BEP0005" File="$(MSBuildProjectFullPath)"
            Condition="'$(BrutalEngineCookJobs)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineCookJobs)', '^(?:[1-9]|[1-5][0-9]|6[0-4])\z'))"
@@ -138,7 +149,9 @@
     BEP0012, only in a publish that writes an archive: PrepareForPublish is the .NET SDK's first publish target, which
     a build never runs. Every other property was checked before the build.
   -->
-  <Target Name="_BrutalEngineValidateArchiveName" BeforeTargets="PrepareForPublish" DependsOnTargets="_BrutalEngineComputeArchiveFormat">
+  <Target Name="_BrutalEngineValidateArchiveName"
+          BeforeTargets="PrepareForPublish"
+          DependsOnTargets="_BrutalEngineComputeArchiveFormat">
     <Error Code="BEP0012" File="$(MSBuildProjectFullPath)"
            Condition="'$(_BrutalEngineArchiveFormat)' != 'none' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(BrutalEngineArchiveName)', '^[A-Za-z0-9._+-]{1,128}\z'))"
            Text="BrutalEngineArchiveName must be 1 to 128 characters from A-Z, a-z, 0-9, '.', '_', '+' and '-', found '$(BrutalEngineArchiveName)'." />

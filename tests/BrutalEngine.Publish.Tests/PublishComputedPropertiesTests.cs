@@ -72,6 +72,20 @@ public sealed class PublishComputedPropertiesTests
             await project.GetPropertyAsync("BrutalEngineDevelopmentBuild", ScratchProject.BuildTargets, "-property:Configuration=" + configuration));
     }
 
+    /// <summary>
+    /// A publish that never runs Build runs BuildOnlySettings before it resolves references, and the computation hooks
+    /// it too.
+    /// </summary>
+    [Fact]
+    public async Task DevelopmentBuild_ComputedWithoutBeforeBuild()
+    {
+        using var project = ScratchProject.Create();
+
+        Assert.Equal(
+            "false",
+            await project.GetPropertyAsync("BrutalEngineDevelopmentBuild", "-target:BuildOnlySettings", "-property:Configuration=Release"));
+    }
+
     [Fact]
     public async Task PublishDocumentationFiles_DefaultsToFalse()
     {

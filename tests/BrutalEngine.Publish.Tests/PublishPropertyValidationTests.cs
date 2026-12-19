@@ -325,6 +325,21 @@ public sealed class PublishPropertyValidationTests
         }
     }
 
+    /// <summary>
+    /// A publish that never runs Build (without a build, or NativeAOT's optimized publish) still validates, before it
+    /// resolves references: the validation also hooks BuildOnlySettings. No restore runs here, so a publish that got past
+    /// the validation would fail with a different error.
+    /// </summary>
+    [Theory]
+    [InlineData("-property:NoBuild=true")]
+    [InlineData("-property:PublishAot=true", "-property:UseOptimizedPublish=true", "-property:RuntimeIdentifier=linux-x64")]
+    public async Task Validation_RunsInAPublishThatSkipsBuild(params string[] arguments)
+    {
+        using var project = ScratchProject.Create([new("BrutalEngineCook", "yes")]);
+        project.AssertFailedWith(
+            await project.MSBuildAsync(["-target:Publish", .. arguments]), "BEP0002", Boolean("BrutalEngineCook", "yes"));
+    }
+
     private static string Boolean(string property, string value) => $"{property} must be true or false, found '{value}'.";
 
     private static async Task AssertFailsAsync(
