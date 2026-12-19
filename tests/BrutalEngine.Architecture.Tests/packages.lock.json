@@ -378,6 +378,14 @@
           "BrutalEngine.Platform": "[1.0.0, )"
         }
       },
+      "brutalengine.rendering2d": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Core": "[1.0.0, )",
+          "BrutalEngine.Graphics": "[1.0.0, )",
+          "BrutalEngine.Platform": "[1.0.0, )"
+        }
+      },
       "brutalengine.runtime": {
         "type": "Project",
         "dependencies": {

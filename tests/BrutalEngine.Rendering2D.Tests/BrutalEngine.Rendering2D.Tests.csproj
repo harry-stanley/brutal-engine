@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Background (concurrent) garbage collection off, so the allocation tests measure exactly. When a background
+    collection ends its mark phase, the .NET runtime (10.0.15 and 11.0.0) voids every thread's allocation context
+    without taking the unused tail off that thread's count, so GC.GetAllocatedBytesForCurrentThread jumps by up to
+    a few KB on a thread that allocated nothing. AllocationMeasurementTests guards it; docs/05-testing-strategy.md,
+    "Allocation tests", explains it.
+  -->
+  <PropertyGroup>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/BrutalEngine.Rendering2D/BrutalEngine.Rendering2D.csproj" />
+  </ItemGroup>
+</Project>

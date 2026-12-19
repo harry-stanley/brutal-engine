@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>BrutalEngine 2D renderer: cameras, sprites, batching and render layers on top of the render interface.</Description>
+    <PackageTags>gamedev;game-engine;2d;brutal;rendering;sprites</PackageTags>
+    <BrutalEngineMilestone>2</BrutalEngineMilestone>
+  </PropertyGroup>
+
+  <!-- The references docs/design/rendering2d.md lists for the project: Core, Platform and Graphics. -->
+  <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+    <ProjectReference Include="../BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
+    <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
+  </ItemGroup>
+</Project>
