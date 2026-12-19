@@ -7,7 +7,7 @@ namespace BrutalEngine.Audio.Threading;
 
 /// <summary>
 /// The indices and drop counter of one single-producer single-consumer ring (docs/design/audio.md section 4): the
-/// part of <see cref="NativeRing{T}"/> that the two threads share.
+/// part of <see cref="NativeRing{T}"/> and <see cref="ManagedRing{T}"/> that the two threads share.
 /// </summary>
 /// <remarks>
 /// <para>

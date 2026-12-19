@@ -64,3 +64,9 @@ internal readonly struct EventPayload
     /// <summary>Returns whether every word matches <paramref name="sequence"/>.</summary>
     public bool Matches(long sequence) => Sequence == sequence && _w1 == ~sequence && _w2 == sequence * 31;
 }
+
+/// <summary>
+/// A test-local entry for the managed ring: a sequence number and a reference, as the worker's stream events carry an
+/// <c>EngineError</c>.
+/// </summary>
+internal readonly record struct ManagedPayload(long Sequence, object? Detail);

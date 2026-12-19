@@ -8,7 +8,7 @@ using Xunit;
 namespace BrutalEngine.Audio.Tests.Threading;
 
 /// <summary>
-/// A producer and a consumer thread, released together by a barrier, pass a numbered sequence through each ring.
+/// A producer and a consumer thread, released together by a barrier, pass a numbered sequence through each ring kind.
 /// The consumer checks every entry's sequence and words as it reads it, so a lost, repeated, reordered or torn entry
 /// fails the run. Exceptions are caught on each thread and asserted empty; joins are bounded, and a run that doesn't
 /// finish in time is stopped and fails.
@@ -106,6 +106,59 @@ public sealed class RingStressTests
         }
 
         allocator.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void ManagedRing_TwoThreads_DeliversInOrder()
+    {
+        ManagedRing<ManagedPayload> ring = new(Capacity);
+        object[] details = [new(), new(), new(), new(), new(), new(), new()];
+        RunTwoThreads(
+            stopped =>
+            {
+                SpinWait spin = default;
+                for (long i = 0; i < Total; i++)
+                {
+                    ManagedPayload entry = new(i, details[i % details.Length]);
+                    while (!ring.TryWrite(entry))
+                    {
+                        ring.Publish();
+                        if (stopped())
+                        {
+                            return;
+                        }
+
+                        spin.SpinOnce(sleep1Threshold: -1);
+                    }
+
+                    spin.Reset();
+                    if (i % 13 == 0)
+                    {
+                        ring.Publish();
+                    }
+                }
+
+                ring.Publish();
+            },
+            stopped =>
+            {
+                SpinWait spin = default;
+                for (long expected = 0; expected < Total && !stopped();)
+                {
+                    if (ring.TryRead(out ManagedPayload entry))
+                    {
+                        Check(entry.Sequence == expected && entry.Detail == details[expected % details.Length], expected, entry.Sequence);
+                        expected++;
+                        spin.Reset();
+                    }
+                    else
+                    {
+                        spin.SpinOnce(sleep1Threshold: -1);
+                    }
+                }
+            });
+
+        Assert.False(ring.TryRead(out _));
     }
 
     /// <summary>
