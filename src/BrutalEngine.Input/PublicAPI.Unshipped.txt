@@ -23,6 +23,21 @@ BrutalEngine.Input.ButtonAction
 BrutalEngine.Input.ButtonAction.ButtonAction() -> void
 BrutalEngine.Input.ButtonAction.Equals(BrutalEngine.Input.ButtonAction other) -> bool
 BrutalEngine.Input.ButtonAction.Id.get -> BrutalEngine.Input.ActionId
+BrutalEngine.Input.CompositeKind
+BrutalEngine.Input.CompositeKind.Axis1D = 1 -> BrutalEngine.Input.CompositeKind
+BrutalEngine.Input.CompositeKind.Axis2D = 2 -> BrutalEngine.Input.CompositeKind
+BrutalEngine.Input.CompositeKind.None = 0 -> BrutalEngine.Input.CompositeKind
+BrutalEngine.Input.CompositeKind.Vector2 = 3 -> BrutalEngine.Input.CompositeKind
+BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositePart.Down = 4 -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositePart.Left = 5 -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositePart.Negative = 1 -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositePart.None = 0 -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositePart.Positive = 2 -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositePart.Right = 6 -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositePart.Up = 3 -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositePart.X = 7 -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.CompositePart.Y = 8 -> BrutalEngine.Input.CompositePart
 BrutalEngine.Input.ControlKind
 BrutalEngine.Input.ControlKind.Key = 1 -> BrutalEngine.Input.ControlKind
 BrutalEngine.Input.ControlKind.Keycode = 2 -> BrutalEngine.Input.ControlKind
@@ -39,6 +54,12 @@ BrutalEngine.Input.InputControl.InputControl() -> void
 BrutalEngine.Input.InputControl.IsButtonLike.get -> bool
 BrutalEngine.Input.InputControl.IsDelta.get -> bool
 BrutalEngine.Input.InputControl.Kind.get -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.ProcessorKind
+BrutalEngine.Input.ProcessorKind.Deadzone = 1 -> BrutalEngine.Input.ProcessorKind
+BrutalEngine.Input.ProcessorKind.Invert = 3 -> BrutalEngine.Input.ProcessorKind
+BrutalEngine.Input.ProcessorKind.None = 0 -> BrutalEngine.Input.ProcessorKind
+BrutalEngine.Input.ProcessorKind.Normalize = 4 -> BrutalEngine.Input.ProcessorKind
+BrutalEngine.Input.ProcessorKind.Scale = 2 -> BrutalEngine.Input.ProcessorKind
 override BrutalEngine.Input.ActionId.GetHashCode() -> int
 override BrutalEngine.Input.Axis1DAction.GetHashCode() -> int
 override BrutalEngine.Input.Axis2DAction.GetHashCode() -> int
