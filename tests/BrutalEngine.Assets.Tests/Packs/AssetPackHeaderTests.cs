@@ -290,6 +290,17 @@ public sealed class AssetPackHeaderTests
     }
 
     [Fact]
+    public void Open_Version0AndCrcWrong_ReportsVersion()
+    {
+        byte[] header = ReferencePackWriter.Header(Typical with { FormatVersion = 0 });
+        header[60] ^= 0x01;
+
+        Result<AssetPack> result = AssetPack.Open(new TrackingStream(header), PackName);
+
+        AssertFailure(result, ErrorKind.InvalidData, "game.bepack: FormatVersion 0");
+    }
+
+    [Fact]
     public void Open_CrcAndFlagsWrong_ReportsCrc()
     {
         byte[] header = ReferencePackWriter.Header(Typical with { Flags = 1 });

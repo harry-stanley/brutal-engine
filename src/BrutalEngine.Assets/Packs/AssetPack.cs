@@ -65,7 +65,9 @@ public sealed class AssetPack : IDisposable
     /// <summary>The number of entries the header's <c>EntryCount</c> field declares.</summary>
     /// <remarks>
     /// Opening checks only the header rules in the type's remarks: <c>FileLength</c> and the format's count limits
-    /// (at most 1,048,576 entries) are not checked.
+    /// (at most 1,048,576 entries) are not checked. The field is an unsigned 32-bit value read as an
+    /// <see cref="int"/>, so a header count above <see cref="int.MaxValue"/> reads as a negative value: the count
+    /// limits belong with the table-of-contents checks (#718), which this reader doesn't make yet.
     /// </remarks>
     public int EntryCount { get; }
 
@@ -195,8 +197,8 @@ public sealed class AssetPack : IDisposable
             return Fail(ErrorKind.InvalidData, name, $"reserved byte {offset} is 0x{header[offset]:x2}, expected 0");
         }
 
-        // Not checked against its limit (1,048,576): that rule belongs with the table-of-contents checks, which this
-        // reader doesn't make yet (docs/design/assets.md, section 13, row A5).
+        // Not checked against its limit (1,048,576), so a count above int.MaxValue casts to a negative int.
+        // TODO(#718): check the count limits and FileLength with the table of contents.
         return (int)BinaryPrimitives.ReadUInt32LittleEndian(header[EntryCountOffset..]);
     }
 
