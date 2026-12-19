@@ -41,7 +41,7 @@ public readonly record struct ActionId
         _kind = kind;
     }
 
-    /// <summary>The kind of value the action produces. <see cref="ActionKind.Button"/> for a default id.</summary>
+    /// <summary>The kind of value the action produces. <see cref="ActionKind.Button"/> for <c>default(ActionId)</c>.</summary>
     public ActionKind Kind => _kind;
 
     /// <summary>
