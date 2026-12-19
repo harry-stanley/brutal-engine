@@ -18,7 +18,7 @@ namespace BrutalEngine.Tilemaps;
 /// whose value is <see langword="false"/>.
 /// </para>
 /// <para>
-/// The tilemap loader makes properties; a game finds them by name through <c>TileProperties</c>. A plain value:
+/// The tilemap loader makes properties; a game finds them by name through <see cref="TileProperties"/>. A plain value:
 /// immutable and safe to use from any thread. No member allocates; only a getter's exception for another type does.
 /// </para>
 /// </remarks>

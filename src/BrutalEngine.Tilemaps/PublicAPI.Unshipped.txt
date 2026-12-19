@@ -26,6 +26,12 @@ BrutalEngine.Tilemaps.TileFrame.Tile.get -> int
 BrutalEngine.Tilemaps.TileFrame.Tile.init -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame() -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame(int Tile, int DurationMs) -> void
+BrutalEngine.Tilemaps.TileProperties
+BrutalEngine.Tilemaps.TileProperties.Count.get -> int
+BrutalEngine.Tilemaps.TileProperties.FindAll(System.ReadOnlySpan<char> name, out int first) -> int
+BrutalEngine.Tilemaps.TileProperties.TileProperties() -> void
+BrutalEngine.Tilemaps.TileProperties.TryFind(System.ReadOnlySpan<char> name, out BrutalEngine.Tilemaps.TileProperty property) -> bool
+BrutalEngine.Tilemaps.TileProperties.this[int index].get -> BrutalEngine.Tilemaps.TileProperty
 BrutalEngine.Tilemaps.TileProperty
 BrutalEngine.Tilemaps.TileProperty.GetBool() -> bool
 BrutalEngine.Tilemaps.TileProperty.GetColor() -> uint
