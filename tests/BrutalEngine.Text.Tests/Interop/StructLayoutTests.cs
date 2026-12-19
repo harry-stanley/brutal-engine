@@ -9,8 +9,8 @@ using Xunit;
 namespace BrutalEngine.Text.Tests.Interop;
 
 /// <summary>
-/// The FreeType structs Text allocates or embeds, against the design note's layout table (docs/design/text.md
-/// section 2, "Per-OS struct layouts: <c>CLong</c>").
+/// The FreeType structs Text mirrors, against the design note's layout table (docs/design/text.md section 2,
+/// "Per-OS struct layouts: <c>CLong</c>").
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,6 +25,16 @@ namespace BrutalEngine.Text.Tests.Interop;
 /// lays them out as pointer-sized fields). Every mirror is blittable (integers, pointers, <see cref="CLong"/>), and the
 /// runtime gives a blittable sequential struct the same layout in managed and native memory, so the marshalled offset
 /// is the offset FreeType reads. Sizes are <see cref="Unsafe.SizeOf{T}"/>, the size of the managed value itself.
+/// </para>
+/// <para>
+/// <c>FT_FaceRec</c>, <c>FT_GlyphSlotRec</c> and <c>FT_SizeRec</c> are mirrored only up to the last field Text reads,
+/// so their size rows pin the prefix (the offset where FreeType's next field starts, or that plus the trailing
+/// padding to pointer alignment), never FreeType's full size, which no test can measure from C#.
+/// </para>
+/// <para>
+/// On linux-x64 alignment padding can hide a C <c>long</c> field narrowed to <see cref="int"/> (a 4-byte field before a
+/// pointer keeps every later offset), and on win-x64 such a change moves nothing at all, so the field rows pin each
+/// field's declared C# type as well as its name and order.
 /// </para>
 /// </remarks>
 public sealed class StructLayoutTests
@@ -52,6 +62,40 @@ public sealed class StructLayoutTests
                 "Alloc: delegate* unmanaged[Cdecl]<FtMemoryRec*, CLong, void*>",
                 "Free: delegate* unmanaged[Cdecl]<FtMemoryRec*, void*, void>",
                 "Realloc: delegate* unmanaged[Cdecl]<FtMemoryRec*, CLong, CLong, void*, void*>",
+            ]
+        },
+        {
+            nameof(FtGlyphMetrics),
+            [
+                "Width: CLong", "Height: CLong", "HoriBearingX: CLong", "HoriBearingY: CLong", "HoriAdvance: CLong",
+                "VertBearingX: CLong", "VertBearingY: CLong", "VertAdvance: CLong",
+            ]
+        },
+        {
+            nameof(FtSizeMetrics),
+            [
+                "XPpem: ushort", "YPpem: ushort", "XScale: CLong", "YScale: CLong", "Ascender: CLong", "Descender: CLong",
+                "Height: CLong", "MaxAdvance: CLong",
+            ]
+        },
+        { nameof(FtSizeRec), ["Face: FtFaceRec*", "Generic: FtGeneric", "Metrics: FtSizeMetrics"] },
+        {
+            nameof(FtFaceRec),
+            [
+                "NumFaces: CLong", "FaceIndex: CLong", "FaceFlags: CLong", "StyleFlags: CLong", "NumGlyphs: CLong",
+                "FamilyName: byte*", "StyleName: byte*", "NumFixedSizes: int", "AvailableSizes: FtBitmapSize*",
+                "NumCharmaps: int", "Charmaps: nint", "Generic: FtGeneric", "BBox: FtBBox", "UnitsPerEm: ushort",
+                "Ascender: short", "Descender: short", "Height: short", "MaxAdvanceWidth: short",
+                "MaxAdvanceHeight: short", "UnderlinePosition: short", "UnderlineThickness: short",
+                "Glyph: FtGlyphSlotRec*", "Size: FtSizeRec*", "Charmap: nint",
+            ]
+        },
+        {
+            nameof(FtGlyphSlotRec),
+            [
+                "Library: nint", "Face: FtFaceRec*", "Next: nint", "GlyphIndex: uint", "Generic: FtGeneric",
+                "Metrics: FtGlyphMetrics", "LinearHoriAdvance: CLong", "LinearVertAdvance: CLong", "Advance: FtVector",
+                "Format: uint", "Bitmap: FtBitmap", "BitmapLeft: int", "BitmapTop: int",
             ]
         },
     };
@@ -96,9 +140,87 @@ public sealed class StructLayoutTests
         { nameof(FtMemoryRec), "Alloc", 8, 8 },
         { nameof(FtMemoryRec), "Free", 16, 16 },
         { nameof(FtMemoryRec), "Realloc", 24, 24 },
+
+        // FT_Glyph_Metrics (freetype/freetype.h:444-457): width 0/0, height 8/4, horiBearingX 16/8,
+        // horiBearingY 24/12, horiAdvance 32/16, vertBearingX 40/20, vertBearingY 48/24, vertAdvance 56/28.
+        { nameof(FtGlyphMetrics), "Width", 0, 0 },
+        { nameof(FtGlyphMetrics), "Height", 8, 4 },
+        { nameof(FtGlyphMetrics), "HoriBearingX", 16, 8 },
+        { nameof(FtGlyphMetrics), "HoriBearingY", 24, 12 },
+        { nameof(FtGlyphMetrics), "HoriAdvance", 32, 16 },
+        { nameof(FtGlyphMetrics), "VertBearingX", 40, 20 },
+        { nameof(FtGlyphMetrics), "VertBearingY", 48, 24 },
+        { nameof(FtGlyphMetrics), "VertAdvance", 56, 28 },
+
+        // FT_Size_Metrics (freetype/freetype.h:1974-1987): x_ppem 0=, y_ppem 2=, x_scale 8/4, y_scale 16/8,
+        // ascender 24/12, descender 32/16, height 40/20, max_advance 48/24.
+        { nameof(FtSizeMetrics), "XPpem", 0, 0 },
+        { nameof(FtSizeMetrics), "YPpem", 2, 2 },
+        { nameof(FtSizeMetrics), "XScale", 8, 4 },
+        { nameof(FtSizeMetrics), "YScale", 16, 8 },
+        { nameof(FtSizeMetrics), "Ascender", 24, 12 },
+        { nameof(FtSizeMetrics), "Descender", 32, 16 },
+        { nameof(FtSizeMetrics), "Height", 40, 20 },
+        { nameof(FtSizeMetrics), "MaxAdvance", 48, 24 },
+
+        // FT_SizeRec (freetype/freetype.h:2011-2018), prefix: face 0=, generic 8=, metrics 24=.
+        { nameof(FtSizeRec), "Face", 0, 0 },
+        { nameof(FtSizeRec), "Generic", 8, 8 },
+        { nameof(FtSizeRec), "Metrics", 24, 24 },
+
+        // FT_FaceRec (freetype/freetype.h:1229-1283), prefix up to charmap: num_faces 0/0, face_index 8/4,
+        // face_flags 16/8, style_flags 24/12, num_glyphs 32/16, family_name 40/24, style_name 48/32,
+        // num_fixed_sizes 56/40, available_sizes 64/48, num_charmaps 72/56, charmaps 80/64, generic 88/72,
+        // bbox 104/88, units_per_EM 136/104, ascender 138/106, descender 140/108, height 142/110,
+        // max_advance_width 144/112, max_advance_height 146/114, underline_position 148/116,
+        // underline_thickness 150/118, glyph 152/120, size 160/128, charmap 168/136.
+        { nameof(FtFaceRec), "NumFaces", 0, 0 },
+        { nameof(FtFaceRec), "FaceIndex", 8, 4 },
+        { nameof(FtFaceRec), "FaceFlags", 16, 8 },
+        { nameof(FtFaceRec), "StyleFlags", 24, 12 },
+        { nameof(FtFaceRec), "NumGlyphs", 32, 16 },
+        { nameof(FtFaceRec), "FamilyName", 40, 24 },
+        { nameof(FtFaceRec), "StyleName", 48, 32 },
+        { nameof(FtFaceRec), "NumFixedSizes", 56, 40 },
+        { nameof(FtFaceRec), "AvailableSizes", 64, 48 },
+        { nameof(FtFaceRec), "NumCharmaps", 72, 56 },
+        { nameof(FtFaceRec), "Charmaps", 80, 64 },
+        { nameof(FtFaceRec), "Generic", 88, 72 },
+        { nameof(FtFaceRec), "BBox", 104, 88 },
+        { nameof(FtFaceRec), "UnitsPerEm", 136, 104 },
+        { nameof(FtFaceRec), "Ascender", 138, 106 },
+        { nameof(FtFaceRec), "Descender", 140, 108 },
+        { nameof(FtFaceRec), "Height", 142, 110 },
+        { nameof(FtFaceRec), "MaxAdvanceWidth", 144, 112 },
+        { nameof(FtFaceRec), "MaxAdvanceHeight", 146, 114 },
+        { nameof(FtFaceRec), "UnderlinePosition", 148, 116 },
+        { nameof(FtFaceRec), "UnderlineThickness", 150, 118 },
+        { nameof(FtFaceRec), "Glyph", 152, 120 },
+        { nameof(FtFaceRec), "Size", 160, 128 },
+        { nameof(FtFaceRec), "Charmap", 168, 136 },
+
+        // FT_GlyphSlotRec (freetype/freetype.h:2264-2298), prefix up to bitmap_top: library 0=, face 8=, next 16=,
+        // glyph_index 24=, generic 32=, metrics 48=, linearHoriAdvance 112/80, linearVertAdvance 120/84,
+        // advance 128/88, format 144/96, bitmap 152/104, bitmap_left 192/144, bitmap_top 196/148.
+        { nameof(FtGlyphSlotRec), "Library", 0, 0 },
+        { nameof(FtGlyphSlotRec), "Face", 8, 8 },
+        { nameof(FtGlyphSlotRec), "Next", 16, 16 },
+        { nameof(FtGlyphSlotRec), "GlyphIndex", 24, 24 },
+        { nameof(FtGlyphSlotRec), "Generic", 32, 32 },
+        { nameof(FtGlyphSlotRec), "Metrics", 48, 48 },
+        { nameof(FtGlyphSlotRec), "LinearHoriAdvance", 112, 80 },
+        { nameof(FtGlyphSlotRec), "LinearVertAdvance", 120, 84 },
+        { nameof(FtGlyphSlotRec), "Advance", 128, 88 },
+        { nameof(FtGlyphSlotRec), "Format", 144, 96 },
+        { nameof(FtGlyphSlotRec), "Bitmap", 152, 104 },
+        { nameof(FtGlyphSlotRec), "BitmapLeft", 192, 144 },
+        { nameof(FtGlyphSlotRec), "BitmapTop", 196, 148 },
     };
 
-    /// <summary>The note's table: every mirror's size in bytes, linux-x64 then win-x64.</summary>
+    /// <summary>
+    /// The note's table: every mirror's size in bytes, linux-x64 then win-x64. For the three prefix mirrors it is the
+    /// mirrored prefix (the note's "prefix" figure), not FreeType's full struct.
+    /// </summary>
     public static TheoryData<string, int, int> NoteSizes => new()
     {
         { nameof(FtVector), 16, 8 },
@@ -107,6 +229,11 @@ public sealed class StructLayoutTests
         { nameof(FtBitmap), 40, 40 },
         { nameof(FtGeneric), 16, 16 },
         { nameof(FtMemoryRec), 32, 32 },
+        { nameof(FtGlyphMetrics), 64, 32 },
+        { nameof(FtSizeMetrics), 56, 28 },
+        { nameof(FtSizeRec), 80, 56 },
+        { nameof(FtFaceRec), 176, 144 },
+        { nameof(FtGlyphSlotRec), 200, 152 },
     };
 
     [Theory]
@@ -151,6 +278,11 @@ public sealed class StructLayoutTests
             nameof(FtBitmap) => Unsafe.SizeOf<FtBitmap>(),
             nameof(FtGeneric) => Unsafe.SizeOf<FtGeneric>(),
             nameof(FtMemoryRec) => Unsafe.SizeOf<FtMemoryRec>(),
+            nameof(FtGlyphMetrics) => Unsafe.SizeOf<FtGlyphMetrics>(),
+            nameof(FtSizeMetrics) => Unsafe.SizeOf<FtSizeMetrics>(),
+            nameof(FtSizeRec) => Unsafe.SizeOf<FtSizeRec>(),
+            nameof(FtFaceRec) => Unsafe.SizeOf<FtFaceRec>(),
+            nameof(FtGlyphSlotRec) => Unsafe.SizeOf<FtGlyphSlotRec>(),
             _ => throw new ArgumentOutOfRangeException(nameof(structName), structName, "Not a mirrored struct."),
         };
 
