@@ -14,15 +14,23 @@ namespace BrutalEngine.Audio.Threading;
 /// Positions are free-running <see langword="long"/>s; a ring masks them by its capacity minus one to find a slot, so
 /// they never wrap in practice (2^63 entries). The producer stages entries at <c>_staged</c>, which only it reads, and
 /// makes them visible with one release write of <c>_write</c>; the consumer reads up to <c>_write</c> and frees each
-/// slot with a release write of <c>_read</c>. The producer's fields and the consumer's field sit 64 bytes apart, with
-/// 64 bytes of padding before the first and after the last, so the two threads never write the same cache line.
+/// slot with a release write of <c>_read</c>.
+/// </para>
+/// <para>
+/// Cache lines: the producer writes <c>_write</c>, <c>_staged</c> and <c>_dropped</c>; the consumer writes only
+/// <c>_read</c>. The struct lives inside its ring object, which the runtime aligns to 8 bytes only, so the layout
+/// doesn't rely on any larger alignment (the native ring's 64-byte aligned block holds its slots, not these fields).
+/// Every field is 8 bytes at an 8-byte aligned offset, so two fields can share a 64-byte line only when they start
+/// less than 64 bytes apart. <c>_read</c> starts 112 bytes after the last producer field does (104 bytes after it ends),
+/// 64 bytes of padding precede <c>_write</c>, and the struct ends 64 bytes after <c>_read</c> starts, so neither group
+/// shares a line with the other or with the ring's own fields, whatever the object's address.
 /// </para>
 /// <para>
 /// Held as a mutable field of its ring and called through that field, never copied. Each member names the thread that
 /// may call it. Allocates nothing.
 /// </para>
 /// </remarks>
-[StructLayout(LayoutKind.Explicit, Size = 3 * CacheLine)]
+[StructLayout(LayoutKind.Explicit, Size = 4 * CacheLine)]
 internal struct RingCursors
 {
     /// <summary>The smallest capacity a ring accepts.</summary>
@@ -33,7 +41,7 @@ internal struct RingCursors
 
     private const int CacheLine = 64;
 
-    // The producer's cache line: the published write index, the next staged position and the drop counter.
+    // Written by the producer: the published write index, the next staged position and the drop counter.
     [FieldOffset(CacheLine)]
     private long _write;
 
@@ -43,8 +51,8 @@ internal struct RingCursors
     [FieldOffset(CacheLine + 16)]
     private long _dropped;
 
-    // The consumer's cache line: the read index.
-    [FieldOffset(2 * CacheLine)]
+    // Written by the consumer: the read index, 104 bytes past the end of the producer's fields.
+    [FieldOffset(3 * CacheLine)]
     private long _read;
 
     /// <summary>Checks a ring capacity: a power of two from <see cref="MinCapacity"/> to <see cref="MaxCapacity"/>.</summary>

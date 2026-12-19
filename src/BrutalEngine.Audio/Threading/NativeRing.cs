@@ -53,6 +53,8 @@ internal sealed unsafe class NativeRing<T> : IDisposable
         _capacity = capacity;
         _mask = capacity - 1;
         _allocator = allocator;
+        // Sound: Allocate returns a block of capacity * sizeof(T) bytes, never null, aligned to 64 bytes (more than any
+        // unmanaged T needs), so it holds exactly capacity entries.
         _slots = (T*)allocator.Allocate((nuint)capacity * (nuint)sizeof(T), SlotAlignment);
     }
 
@@ -135,6 +137,7 @@ internal sealed unsafe class NativeRing<T> : IDisposable
             return;
         }
 
+        // Sound: _slots came from this allocator and is nulled right after, so the block is freed exactly once.
         _allocator.Free(_slots);
         _slots = null;
     }
