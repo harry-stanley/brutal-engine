@@ -39,12 +39,18 @@ namespace BrutalEngine.Assets.Packs;
 /// <c>DataStart</c> for the first entry and the previous entry's end (its <c>DataOffset</c> + <c>StoredLength</c>)
 /// rounded up to a multiple of 16 for a later one, and at most <c>FileLength</c>; <c>StoredLength</c> is at most
 /// <c>FileLength</c> - <c>DataOffset</c> (a difference, never a sum a hostile <c>StoredLength</c> could wrap); with
-/// <c>Compression</c> 0 <c>Length</c> equals <c>StoredLength</c>, and with Deflate or Brotli it isn't 0.
+/// <c>Compression</c> 0 <c>Length</c> equals <c>StoredLength</c>, and with Deflate or Brotli it isn't 0;
+/// <c>FirstDependency</c> is the sum of the previous entries' <c>DependencyCount</c>, and the entry's
+/// <c>DependencyCount</c> is at most the header's <c>DependencyCount</c> - <c>FirstDependency</c>; then each of the
+/// entry's dependency ids, in table order, isn't all zero, is above the entry's previous dependency id (strictly
+/// ascending), and isn't the entry's own <c>Id</c>.
 /// </para>
 /// <para>
-/// <b>Table totals.</b> After the last entry, its data ends at <c>FileLength</c> (with no entries, <c>DataStart</c>
-/// equals <c>FileLength</c>). The dependency ids, the paths and the entries' other fields are read only as bytes for
-/// <c>TocCrc32</c>: their own rules aren't checked yet. <c>DataCrc32</c> isn't checked at open.
+/// <b>Table totals.</b> After the last entry: the sum of the entries' <c>DependencyCount</c> equals the header's
+/// <c>DependencyCount</c>, so no dependency id is unused, and the last entry's data ends at <c>FileLength</c> (with no
+/// entries, <c>DataStart</c> equals <c>FileLength</c>). The path table and the entries' <c>PathLength</c> and
+/// <c>PathOffset</c> are read only as bytes for <c>TocCrc32</c>: their rules aren't checked yet. <c>DataCrc32</c>
+/// isn't checked at open.
 /// </para>
 /// <para>
 /// Every failure other than the two <see cref="ErrorKind.Unsupported"/> ones is <see cref="ErrorKind.InvalidData"/>.
@@ -55,14 +61,19 @@ namespace BrutalEngine.Assets.Packs;
 /// <c>0x</c> prefix (<c>0x01</c>); counts, offsets, lengths, indexes and codes such as <c>Compression</c> in decimal.
 /// </para>
 /// <para>
+/// <b>Memory.</b> Opening allocates the table of contents, as one array, and the dependency ids, decoded once into
+/// one array. <see cref="GetEntry"/>, <see cref="GetDependencies"/> and <see cref="TryFind"/> allocate nothing.
+/// </para>
+/// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
 /// never partly opened: when opening fails, by a failed <see cref="Result{T}"/> or an exception, the stream is
 /// disposed and no pack is returned.
 /// </para>
 /// <para>
-/// <b>Thread safety.</b> <see cref="Name"/>, <see cref="EntryCount"/> and the entries <see cref="GetEntry"/> returns
-/// never change, so they may be read from any thread, and <see cref="Dispose"/> may be called from any thread, any
-/// number of times.
+/// <b>Thread safety.</b> <see cref="Name"/>, <see cref="EntryCount"/>, <see cref="GetEntry"/>,
+/// <see cref="GetDependencies"/> and <see cref="TryFind"/> read only what opening read, which never changes, so they may
+/// be called from any thread. <see cref="Dispose"/> may be called from any thread, any number of times. It closes only
+/// the stream: those members read no stream, so they keep answering after it.
 /// </para>
 /// </remarks>
 public sealed class AssetPack : IDisposable
@@ -96,20 +107,26 @@ public sealed class AssetPack : IDisposable
     private const int DataOffsetOffset = 24;
     private const int StoredLengthOffset = 32;
     private const int LengthOffset = 40;
+    private const int FirstDependencyOffset = 52;
+    private const int EntryDependencyCountOffset = 56;
     private const int KindSize = 4;
 
     // The only format version this reader reads.
     private const uint SupportedFormatVersion = 1;
 
+    // Every entry's dependency ids, in table order, decoded at open.
+    private readonly AssetId[] _dependencies;
+
     // Null once disposed.
     private Stream? _stream;
 
-    private AssetPack(Stream stream, string name, int entryCount, ReadOnlyMemory<byte> tableOfContents)
+    private AssetPack(Stream stream, string name, int entryCount, ReadOnlyMemory<byte> tableOfContents, AssetId[] dependencies)
     {
         _stream = stream;
         Name = name;
         EntryCount = entryCount;
         TableOfContents = tableOfContents;
+        _dependencies = dependencies;
     }
 
     // 89 42 45 50 4B 0D 0A 1A: "\x89BEPK\r\n\x1a".
@@ -189,18 +206,18 @@ public sealed class AssetPack : IDisposable
 
     /// <summary>Returns an entry of the pack's entry table.</summary>
     /// <param name="index">The entry's index, from 0 to <see cref="EntryCount"/> - 1. Entries are in id order.</param>
-    /// <returns>The entry, built from the table of contents read at open. Allocates nothing.</returns>
+    /// <returns>
+    /// The entry, built from the table of contents read at open. Allocates nothing, and keeps answering after
+    /// <see cref="Dispose"/>.
+    /// </returns>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="index"/> is negative, or <see cref="EntryCount"/> or more.
     /// </exception>
     public AssetPackEntry GetEntry(int index)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(index);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, EntryCount);
-
         // Open checked every field read here: the id, the kind's characters, the compression code and both lengths
         // (at most Array.MaxLength, so they fit a long).
-        ReadOnlySpan<byte> entry = TableOfContents.Span.Slice(index * (int)EntrySize, (int)EntrySize);
+        ReadOnlySpan<byte> entry = Entry(index);
         return new AssetPackEntry
         {
             Id = AssetId.ReadBytes(entry),
@@ -211,8 +228,72 @@ public sealed class AssetPack : IDisposable
         };
     }
 
+    /// <summary>Returns the ids an entry depends on.</summary>
+    /// <param name="index">The entry's index, from 0 to <see cref="EntryCount"/> - 1.</param>
+    /// <returns>
+    /// The entry's dependency ids, strictly ascending, none all zero and none the entry's own id; empty for an entry
+    /// with none. An id need not be in this pack. The span views the ids decoded at open. Allocates nothing, and keeps
+    /// answering after <see cref="Dispose"/>.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="index"/> is negative, or <see cref="EntryCount"/> or more.
+    /// </exception>
+    public ReadOnlySpan<AssetId> GetDependencies(int index)
+    {
+        // Open checked that the range lies inside the dependency table, so inside _dependencies.
+        ReadOnlySpan<byte> entry = Entry(index);
+        int first = (int)BinaryPrimitives.ReadUInt32LittleEndian(entry[FirstDependencyOffset..]);
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(entry[EntryDependencyCountOffset..]);
+        return _dependencies.AsSpan(first, count);
+    }
+
+    /// <summary>Finds the entry with an id, by binary search over the entry table.</summary>
+    /// <param name="id">The id to find. <c>default(AssetId)</c> is never found.</param>
+    /// <param name="index">The entry's index when found; -1 otherwise.</param>
+    /// <returns>
+    /// <see langword="true"/> when the pack has an entry with <paramref name="id"/>. Allocates nothing, and keeps
+    /// answering after <see cref="Dispose"/>.
+    /// </returns>
+    public bool TryFind(AssetId id, out int index)
+    {
+        // Open checked that the ids are strictly ascending.
+        ReadOnlySpan<byte> entries = TableOfContents.Span;
+        int low = 0;
+        int high = EntryCount - 1;
+        while (low <= high)
+        {
+            int middle = low + ((high - low) / 2);
+            int order = AssetId.ReadBytes(entries[(middle * (int)EntrySize)..]).CompareTo(id);
+            if (order == 0)
+            {
+                index = middle;
+                return true;
+            }
+
+            if (order < 0)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        index = -1;
+        return false;
+    }
+
     /// <summary>Closes the pack's stream. Calling it again does nothing.</summary>
     public void Dispose() => Interlocked.Exchange(ref _stream, null)?.Dispose();
+
+    // The 64 bytes of entry index, after the range check every entry member makes.
+    private ReadOnlySpan<byte> Entry(int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, EntryCount);
+        return TableOfContents.Span.Slice(index * (int)EntrySize, (int)EntrySize);
+    }
 
     // Reads and checks the header, then the table of contents, in the documented order. Returns the pack, or the
     // first failed check.
@@ -248,7 +329,10 @@ public sealed class AssetPack : IDisposable
             return error;
         }
 
-        return new AssetPack(stream, name, entryCount, table.AsMemory(0, tocEnd - HeaderSize));
+        // At most 16,777,216 by the limit.
+        int dependencyCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header[DependencyCountOffset..]);
+        AssetId[] dependencies = ReadDependencies(table.AsSpan(entryCount * (int)EntrySize), dependencyCount);
+        return new AssetPack(stream, name, entryCount, table.AsMemory(0, tocEnd - HeaderSize), dependencies);
     }
 
     // Reads the header from the stream's start into header and runs the header checks in the documented order.
@@ -388,15 +472,19 @@ public sealed class AssetPack : IDisposable
         return Result.Success;
     }
 
-    // Checks each entry, in table order, in the documented order, then the data's end. table starts with the entries.
+    // Checks each entry, in table order, in the documented order, then the table totals. table starts with the
+    // entries, followed by the dependency ids.
     private static Result CheckEntries(ReadOnlySpan<byte> header, ReadOnlySpan<byte> table, int entryCount, string name)
     {
         ulong fileLength = BinaryPrimitives.ReadUInt64LittleEndian(header[FileLengthOffset..]);
+        uint dependencyTotal = BinaryPrimitives.ReadUInt32LittleEndian(header[DependencyCountOffset..]);
+        ReadOnlySpan<byte> dependencyIds = table[(entryCount * (int)EntrySize)..];
 
         // default(AssetId) is below every id that isn't all zero, so entry 0 needs no special case. Nor does its
         // DataOffset: DataStart is a multiple of 16, so rounding it up keeps it.
         AssetId previous = default;
         ulong dataEnd = BinaryPrimitives.ReadUInt64LittleEndian(header[DataStartOffset..]);
+        uint dependencySum = 0;
         for (int index = 0; index < entryCount; index++)
         {
             ReadOnlySpan<byte> entry = table.Slice(index * (int)EntrySize, (int)EntrySize);
@@ -407,15 +495,30 @@ public sealed class AssetPack : IDisposable
                 entryRead = CheckData(entry, RoundUpToData(dataEnd), fileLength, index, name);
             }
 
+            if (entryRead.IsSuccess)
+            {
+                entryRead = CheckDependencies(entry, id, dependencyIds, dependencySum, dependencyTotal, index, name);
+            }
+
             if (entryRead.IsFailure)
             {
                 return entryRead;
             }
 
-            // CheckData proved DataOffset + StoredLength is at most FileLength.
+            // CheckData proved DataOffset + StoredLength is at most FileLength, and CheckDependencies that the sum
+            // stays at most the header's DependencyCount.
             previous = id;
             dataEnd = BinaryPrimitives.ReadUInt64LittleEndian(entry[DataOffsetOffset..])
                 + BinaryPrimitives.ReadUInt64LittleEndian(entry[StoredLengthOffset..]);
+            dependencySum += BinaryPrimitives.ReadUInt16LittleEndian(entry[EntryDependencyCountOffset..]);
+        }
+
+        if (dependencySum != dependencyTotal)
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                name,
+                $"the entries' DependencyCount sum {dependencySum}, expected {dependencyTotal} (the header's DependencyCount)");
         }
 
         if (dataEnd == fileLength)
@@ -517,6 +620,75 @@ public sealed class AssetPack : IDisposable
         return compression != (byte)PackCompression.None && length == 0
             ? Fail(ErrorKind.InvalidData, name, $"entry {index} Length 0, expected above 0 with Compression {compression}")
             : Result.Success;
+    }
+
+    // Checks FirstDependency against the previous entries' sum, the entry's range against the header's
+    // DependencyCount, then each of its ids in table order: not all zero, above the previous one, not the entry's own.
+    private static Result CheckDependencies(
+        ReadOnlySpan<byte> entry,
+        AssetId id,
+        ReadOnlySpan<byte> dependencyIds,
+        uint expectedFirst,
+        uint total,
+        int index,
+        string name)
+    {
+        uint first = BinaryPrimitives.ReadUInt32LittleEndian(entry[FirstDependencyOffset..]);
+        if (first != expectedFirst)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} FirstDependency {first}, expected {expectedFirst}");
+        }
+
+        // Every earlier range was inside the table, so their sum, first, is at most total and the difference can't wrap.
+        uint count = BinaryPrimitives.ReadUInt16LittleEndian(entry[EntryDependencyCountOffset..]);
+        if (count > total - first)
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                name,
+                $"entry {index} DependencyCount {count}, expected at most {total - first} (the header's DependencyCount {total} - FirstDependency {first})");
+        }
+
+        // default(AssetId) is below every id that isn't all zero, so the first id needs no special case.
+        AssetId previous = default;
+        for (int d = 0; d < (int)count; d++)
+        {
+            // At most 16 x 16,777,216 bytes in, by the limit.
+            var dependency = AssetId.ReadBytes(dependencyIds[(((int)first + d) * (int)DependencySize)..]);
+            if (dependency.IsNone)
+            {
+                return Fail(ErrorKind.InvalidData, name, $"entry {index} dependency {d} Id is all zero");
+            }
+
+            if (dependency <= previous)
+            {
+                return Fail(
+                    ErrorKind.InvalidData,
+                    name,
+                    $"entry {index} dependency {d} Id {dependency}, expected above dependency {d - 1}'s Id {previous}");
+            }
+
+            if (dependency == id)
+            {
+                return Fail(ErrorKind.InvalidData, name, $"entry {index} dependency {d} Id {dependency} is the entry's own Id");
+            }
+
+            previous = dependency;
+        }
+
+        return Result.Success;
+    }
+
+    // Decodes the dependency table's count ids, which open has checked.
+    private static AssetId[] ReadDependencies(ReadOnlySpan<byte> ids, int count)
+    {
+        var dependencies = new AssetId[count];
+        for (int i = 0; i < count; i++)
+        {
+            dependencies[i] = AssetId.ReadBytes(ids[(i * (int)DependencySize)..]);
+        }
+
+        return dependencies;
     }
 
     private static ulong RoundUpToData(ulong offset) => (offset + DataAlignment - 1) & ~(DataAlignment - 1);

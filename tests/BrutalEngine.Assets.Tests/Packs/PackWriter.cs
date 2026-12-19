@@ -166,9 +166,17 @@ internal static class PackWriter
     /// <paramref name="offset"/> within the entry, then rewrites <c>TocCrc32</c> and <c>HeaderCrc32</c> for the changed
     /// bytes, so only the entry rules can fail: for the entry rejection rows. Returns <paramref name="pack"/>.
     /// </summary>
-    public static byte[] WithEntryBytes(byte[] pack, int entry, int offset, ReadOnlySpan<byte> bytes)
+    public static byte[] WithEntryBytes(byte[] pack, int entry, int offset, ReadOnlySpan<byte> bytes) =>
+        WithTocBytes(pack, HeaderSize + (EntrySize * entry) + offset, bytes);
+
+    /// <summary>
+    /// Writes <paramref name="bytes"/> into a written pack's table of contents at file position
+    /// <paramref name="position"/>, then rewrites <c>TocCrc32</c> and <c>HeaderCrc32</c> for the changed bytes: for the
+    /// dependency table's rejection rows. Returns <paramref name="pack"/>.
+    /// </summary>
+    public static byte[] WithTocBytes(byte[] pack, int position, ReadOnlySpan<byte> bytes)
     {
-        bytes.CopyTo(pack.AsSpan(HeaderSize + (EntrySize * entry) + offset));
+        bytes.CopyTo(pack.AsSpan(position));
         int tocEnd = HeaderSize
             + (EntrySize * (int)BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(24)))
             + (IdSize * (int)BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(28)))
