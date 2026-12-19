@@ -7,6 +7,16 @@ BrutalEngine.Audio.AudioBus.Equals(BrutalEngine.Audio.AudioBus other) -> bool
 BrutalEngine.Audio.AudioBus.IsNone.get -> bool
 BrutalEngine.Audio.AudioBus.Value.get -> BrutalEngine.Core.Handle
 BrutalEngine.Audio.AudioBus.Value.init -> void
+BrutalEngine.Audio.AudioClip
+BrutalEngine.Audio.AudioClip.Dispose() -> void
+BrutalEngine.Audio.AudioClip.Duration.get -> System.TimeSpan
+BrutalEngine.Audio.AudioClip.Format.get -> BrutalEngine.Audio.AudioFormat
+BrutalEngine.Audio.AudioClip.FrameCount.get -> long
+BrutalEngine.Audio.AudioClip.IsDisposed.get -> bool
+BrutalEngine.Audio.AudioClip.LoopStartFrame.get -> long
+BrutalEngine.Audio.AudioClip.Name.get -> string?
+BrutalEngine.Audio.AudioClip.SampleFormat.get -> BrutalEngine.Audio.AudioSampleFormat
+BrutalEngine.Audio.AudioClip.SizeBytes.get -> long
 BrutalEngine.Audio.AudioCodec
 BrutalEngine.Audio.AudioCodec.Vorbis = 1 -> BrutalEngine.Audio.AudioCodec
 BrutalEngine.Audio.AudioCodecs
@@ -111,6 +121,7 @@ override BrutalEngine.Audio.Backend.AudioDeviceInfo.GetHashCode() -> int
 override BrutalEngine.Audio.Backend.AudioDeviceRequest.GetHashCode() -> int
 static BrutalEngine.Audio.AudioBus.operator !=(BrutalEngine.Audio.AudioBus left, BrutalEngine.Audio.AudioBus right) -> bool
 static BrutalEngine.Audio.AudioBus.operator ==(BrutalEngine.Audio.AudioBus left, BrutalEngine.Audio.AudioBus right) -> bool
+static BrutalEngine.Audio.AudioClip.Create(System.ReadOnlySpan<float> interleaved, BrutalEngine.Audio.AudioFormat format, BrutalEngine.Core.Memory.INativeAllocator! allocator) -> BrutalEngine.Audio.AudioClip!
 static BrutalEngine.Audio.AudioFormat.operator !=(BrutalEngine.Audio.AudioFormat left, BrutalEngine.Audio.AudioFormat right) -> bool
 static BrutalEngine.Audio.AudioFormat.operator ==(BrutalEngine.Audio.AudioFormat left, BrutalEngine.Audio.AudioFormat right) -> bool
 static BrutalEngine.Audio.AudioScope.operator !=(BrutalEngine.Audio.AudioScope left, BrutalEngine.Audio.AudioScope right) -> bool
