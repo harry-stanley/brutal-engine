@@ -422,6 +422,7 @@
       "brutalengine.tilemaps": {
         "type": "Project",
         "dependencies": {
+          "BrutalEngine.Assets": "[1.0.0, )",
           "BrutalEngine.Core": "[1.0.0, )"
         }
       },

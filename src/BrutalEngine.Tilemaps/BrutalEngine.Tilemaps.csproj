@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Assets/BrutalEngine.Assets.csproj" />
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
   </ItemGroup>
 </Project>

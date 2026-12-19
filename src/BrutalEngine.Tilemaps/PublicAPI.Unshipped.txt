@@ -26,6 +26,29 @@ BrutalEngine.Tilemaps.TileFrame.Tile.get -> int
 BrutalEngine.Tilemaps.TileFrame.Tile.init -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame() -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame(int Tile, int DurationMs) -> void
+BrutalEngine.Tilemaps.TileProperty
+BrutalEngine.Tilemaps.TileProperty.GetBool() -> bool
+BrutalEngine.Tilemaps.TileProperty.GetColor() -> uint
+BrutalEngine.Tilemaps.TileProperty.GetFile() -> BrutalEngine.Assets.AssetId
+BrutalEngine.Tilemaps.TileProperty.GetFloat() -> double
+BrutalEngine.Tilemaps.TileProperty.GetInt() -> int
+BrutalEngine.Tilemaps.TileProperty.GetObject() -> int
+BrutalEngine.Tilemaps.TileProperty.GetPoint() -> BrutalEngine.Tilemaps.TileCoord
+BrutalEngine.Tilemaps.TileProperty.GetString() -> string!
+BrutalEngine.Tilemaps.TileProperty.GetTile() -> BrutalEngine.Tilemaps.TileCell
+BrutalEngine.Tilemaps.TileProperty.Name.get -> string!
+BrutalEngine.Tilemaps.TileProperty.TileProperty() -> void
+BrutalEngine.Tilemaps.TileProperty.Type.get -> BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType.Bool = 0 -> BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType.Color = 4 -> BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType.File = 5 -> BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType.Float = 2 -> BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType.Int = 1 -> BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType.Object = 6 -> BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType.Point = 7 -> BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType.String = 3 -> BrutalEngine.Tilemaps.TilePropertyType
+BrutalEngine.Tilemaps.TilePropertyType.Tile = 8 -> BrutalEngine.Tilemaps.TilePropertyType
 BrutalEngine.Tilemaps.TileRect
 BrutalEngine.Tilemaps.TileRect.Contains(BrutalEngine.Tilemaps.TileCoord cell) -> bool
 BrutalEngine.Tilemaps.TileRect.Deconstruct(out int X, out int Y, out int Width, out int Height) -> void
