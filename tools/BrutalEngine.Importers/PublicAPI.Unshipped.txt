@@ -26,6 +26,7 @@ override BrutalEngine.Importers.Meta.AssetMeta.Equals(object? obj) -> bool
 override BrutalEngine.Importers.Meta.AssetMeta.GetHashCode() -> int
 override BrutalEngine.Importers.Meta.AssetMeta.ToString() -> string!
 override BrutalEngine.Importers.Meta.AssetMetaEntry.GetHashCode() -> int
+static BrutalEngine.Importers.Meta.AssetMeta.Read(System.ReadOnlySpan<byte> utf8Json, BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<BrutalEngine.Importers.Meta.AssetMeta!>
 static BrutalEngine.Importers.Meta.AssetMeta.operator !=(BrutalEngine.Importers.Meta.AssetMeta? left, BrutalEngine.Importers.Meta.AssetMeta? right) -> bool
 static BrutalEngine.Importers.Meta.AssetMeta.operator ==(BrutalEngine.Importers.Meta.AssetMeta? left, BrutalEngine.Importers.Meta.AssetMeta? right) -> bool
 static BrutalEngine.Importers.Meta.AssetMetaEntry.operator !=(BrutalEngine.Importers.Meta.AssetMetaEntry left, BrutalEngine.Importers.Meta.AssetMetaEntry right) -> bool
