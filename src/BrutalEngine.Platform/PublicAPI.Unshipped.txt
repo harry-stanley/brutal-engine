@@ -290,6 +290,9 @@ BrutalEngine.Platform.MouseWheelData.Y.get -> float
 BrutalEngine.Platform.MouseWheelData.Y.init -> void
 BrutalEngine.Platform.PlatformEvent
 BrutalEngine.Platform.PlatformEvent.Display.get -> BrutalEngine.Platform.DisplayId
+BrutalEngine.Platform.PlatformEvent.GamepadAxis.get -> BrutalEngine.Platform.GamepadAxisData
+BrutalEngine.Platform.PlatformEvent.GamepadButton.get -> BrutalEngine.Platform.GamepadButtonData
+BrutalEngine.Platform.PlatformEvent.GamepadDevice.get -> BrutalEngine.Platform.GamepadDeviceData
 BrutalEngine.Platform.PlatformEvent.Header.get -> BrutalEngine.Platform.PlatformEventHeader
 BrutalEngine.Platform.PlatformEvent.Key.get -> BrutalEngine.Platform.KeyEventData
 BrutalEngine.Platform.PlatformEvent.Kind.get -> BrutalEngine.Platform.PlatformEventKind
@@ -335,6 +338,12 @@ BrutalEngine.Platform.PlatformEventKind.DisplayAdded = 26 -> BrutalEngine.Platfo
 BrutalEngine.Platform.PlatformEventKind.DisplayContentScaleChanged = 28 -> BrutalEngine.Platform.PlatformEventKind
 BrutalEngine.Platform.PlatformEventKind.DisplayCurrentModeChanged = 29 -> BrutalEngine.Platform.PlatformEventKind
 BrutalEngine.Platform.PlatformEventKind.DisplayRemoved = 27 -> BrutalEngine.Platform.PlatformEventKind
+BrutalEngine.Platform.PlatformEventKind.GamepadAdded = 30 -> BrutalEngine.Platform.PlatformEventKind
+BrutalEngine.Platform.PlatformEventKind.GamepadAxisMotion = 35 -> BrutalEngine.Platform.PlatformEventKind
+BrutalEngine.Platform.PlatformEventKind.GamepadButtonDown = 33 -> BrutalEngine.Platform.PlatformEventKind
+BrutalEngine.Platform.PlatformEventKind.GamepadButtonUp = 34 -> BrutalEngine.Platform.PlatformEventKind
+BrutalEngine.Platform.PlatformEventKind.GamepadRemapped = 32 -> BrutalEngine.Platform.PlatformEventKind
+BrutalEngine.Platform.PlatformEventKind.GamepadRemoved = 31 -> BrutalEngine.Platform.PlatformEventKind
 BrutalEngine.Platform.PlatformEventKind.KeyDown = 19 -> BrutalEngine.Platform.PlatformEventKind
 BrutalEngine.Platform.PlatformEventKind.KeyUp = 20 -> BrutalEngine.Platform.PlatformEventKind
 BrutalEngine.Platform.PlatformEventKind.MouseButtonDown = 23 -> BrutalEngine.Platform.PlatformEventKind
@@ -851,6 +860,9 @@ static BrutalEngine.Platform.MouseWheelData.operator ==(BrutalEngine.Platform.Mo
 static BrutalEngine.Platform.PlatformEvent.Create(BrutalEngine.Platform.PlatformEventHeader header) -> BrutalEngine.Platform.PlatformEvent
 static BrutalEngine.Platform.PlatformEvent.CreateDisplay(BrutalEngine.Platform.PlatformEventHeader header, BrutalEngine.Platform.DisplayId display) -> BrutalEngine.Platform.PlatformEvent
 static BrutalEngine.Platform.PlatformEvent.CreateDisplayScale(BrutalEngine.Platform.PlatformEventHeader header, BrutalEngine.Platform.DisplayId display, float scale) -> BrutalEngine.Platform.PlatformEvent
+static BrutalEngine.Platform.PlatformEvent.CreateGamepadAxis(BrutalEngine.Platform.PlatformEventHeader header, BrutalEngine.Platform.GamepadAxisData axis) -> BrutalEngine.Platform.PlatformEvent
+static BrutalEngine.Platform.PlatformEvent.CreateGamepadButton(BrutalEngine.Platform.PlatformEventHeader header, BrutalEngine.Platform.GamepadButtonData button) -> BrutalEngine.Platform.PlatformEvent
+static BrutalEngine.Platform.PlatformEvent.CreateGamepadDevice(BrutalEngine.Platform.PlatformEventHeader header, BrutalEngine.Platform.GamepadDeviceData device) -> BrutalEngine.Platform.PlatformEvent
 static BrutalEngine.Platform.PlatformEvent.CreateKey(BrutalEngine.Platform.PlatformEventHeader header, BrutalEngine.Platform.KeyEventData key) -> BrutalEngine.Platform.PlatformEvent
 static BrutalEngine.Platform.PlatformEvent.CreateMouseButton(BrutalEngine.Platform.PlatformEventHeader header, BrutalEngine.Platform.MouseButtonData button) -> BrutalEngine.Platform.PlatformEvent
 static BrutalEngine.Platform.PlatformEvent.CreateMouseMotion(BrutalEngine.Platform.PlatformEventHeader header, BrutalEngine.Platform.MouseMotionData motion) -> BrutalEngine.Platform.PlatformEvent

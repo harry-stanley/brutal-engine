@@ -14,8 +14,8 @@ public sealed class PlatformEventTests
 
     // Written from docs/design/platform.md, "The event struct" (the kind-to-factory table and the window rules), not
     // from the code under test: each kind, the one factory that accepts it ("" for none), and what its header's
-    // Window must be. 'R': a real (non-default) window, the Window* kinds. 'D': default, QuitRequested and the
-    // Display* kinds. 'A': either, the key, text and mouse kinds.
+    // Window must be. 'R': a real (non-default) window, the Window* kinds. 'D': default, QuitRequested, the Display*
+    // kinds and the Gamepad* kinds (docs/design/input.md section 6). 'A': either, the key, text and mouse kinds.
     private static readonly (PlatformEventKind Kind, string Factory, char Window)[] _kinds =
     [
         (PlatformEventKind.None, "", 'A'),
@@ -48,17 +48,26 @@ public sealed class PlatformEventTests
         (PlatformEventKind.DisplayRemoved, "CreateDisplay", 'D'),
         (PlatformEventKind.DisplayContentScaleChanged, "CreateDisplayScale", 'D'),
         (PlatformEventKind.DisplayCurrentModeChanged, "CreateDisplay", 'D'),
+        (PlatformEventKind.GamepadAdded, "CreateGamepadDevice", 'D'),
+        (PlatformEventKind.GamepadRemoved, "CreateGamepadDevice", 'D'),
+        (PlatformEventKind.GamepadRemapped, "CreateGamepadDevice", 'D'),
+        (PlatformEventKind.GamepadButtonDown, "CreateGamepadButton", 'D'),
+        (PlatformEventKind.GamepadButtonUp, "CreateGamepadButton", 'D'),
+        (PlatformEventKind.GamepadAxisMotion, "CreateGamepadAxis", 'D'),
     ];
 
     // Values without a member: the first above the last kind, and the largest (also what (PlatformEventKind)(-1) is).
     private static readonly PlatformEventKind[] _undefinedKinds =
-        [(PlatformEventKind)30, (PlatformEventKind)ushort.MaxValue];
+        [(PlatformEventKind)36, (PlatformEventKind)ushort.MaxValue];
 
     private static readonly string[] _factories =
     [
         "Create", "CreateKey", "CreateText", "CreateMouseMotion", "CreateMouseButton", "CreateMouseWheel",
-        "CreateSize", "CreateDisplay", "CreateScale", "CreateDisplayScale",
+        "CreateSize", "CreateDisplay", "CreateScale", "CreateDisplayScale", "CreateGamepadDevice",
+        "CreateGamepadButton", "CreateGamepadAxis",
     ];
+
+    private static readonly string[] _gamepadFactories = ["CreateGamepadDevice", "CreateGamepadButton", "CreateGamepadAxis"];
 
     // The payload views, each with the factory whose events carry it ("CreateDisplayScale" carries two) and the
     // offset docs/design/platform.md gives it. The extents come from the payload sizes PayloadLayoutTests pins.
@@ -67,11 +76,15 @@ public sealed class PlatformEventTests
         ("Key", "CreateKey", 16), ("Text", "CreateText", 16), ("MouseMotion", "CreateMouseMotion", 16),
         ("MouseButton", "CreateMouseButton", 16), ("MouseWheel", "CreateMouseWheel", 16), ("Size", "CreateSize", 16),
         ("Display", "CreateDisplay", 16), ("Display", "CreateDisplayScale", 16), ("Scale", "CreateScale", 20),
-        ("Scale", "CreateDisplayScale", 20),
+        ("Scale", "CreateDisplayScale", 20), ("GamepadDevice", "CreateGamepadDevice", 16),
+        ("GamepadButton", "CreateGamepadButton", 16), ("GamepadAxis", "CreateGamepadAxis", 16),
     ];
 
     private static readonly string[] _viewNames =
-        ["Key", "Text", "MouseMotion", "MouseButton", "MouseWheel", "Size", "Display", "Scale"];
+    [
+        "Key", "Text", "MouseMotion", "MouseButton", "MouseWheel", "Size", "Display", "Scale", "GamepadDevice",
+        "GamepadButton", "GamepadAxis",
+    ];
 
     private static readonly KeyEventData _sampleKey = new(Scancode.A, new Keycode(97), KeyModifiers.LeftShift, true);
     private static readonly TextEventData _sampleText = new(3, 5);
@@ -81,6 +94,11 @@ public sealed class PlatformEventTests
     private static readonly WindowSize _sampleSize = new(800, 600);
     private static readonly DisplayId _sampleDisplay = new(0xDEADBEEF);
     private static readonly float _sampleScale = 1.75f;
+    private static readonly GamepadDeviceData _sampleGamepadDevice = new(new GamepadId(0xC0FFEE01));
+    private static readonly GamepadButtonData _sampleGamepadButton = new(new GamepadId(9), Platform.GamepadButton.RightPaddle2);
+    private static readonly GamepadAxisData _sampleGamepadAxis = new(new GamepadId(11), Platform.GamepadAxis.RightTrigger, -0.625f);
+
+    public static TheoryData<string> GamepadFactories() => [.. _gamepadFactories];
 
     public static TheoryData<PlatformEventKind, string> KindsAndFactories()
     {
@@ -205,7 +223,7 @@ public sealed class PlatformEventTests
     public void KindTable_CoversEveryKind_EachWithOneFactory()
     {
         Assert.Equal(Enum.GetValues<PlatformEventKind>(), Array.ConvertAll(_kinds, k => k.Kind));
-        Assert.Equal(29, Array.FindAll(_kinds, k => Array.IndexOf(_factories, k.Factory) >= 0).Length);
+        Assert.Equal(35, Array.FindAll(_kinds, k => Array.IndexOf(_factories, k.Factory) >= 0).Length);
         Assert.Equal("", FactoryOf(PlatformEventKind.None));
     }
 
@@ -248,7 +266,7 @@ public sealed class PlatformEventTests
 
     [Theory]
     [MemberData(nameof(KindsAndViews))]
-    public void WrongView_Throws(PlatformEventKind kind, string view)
+    public void Views_ThrowForOtherKinds(PlatformEventKind kind, string view)
     {
         PlatformEvent e = Make(kind);
         bool carried = Array.Exists(_views, v => v.View == view && v.Factory == FactoryOf(kind));
@@ -262,6 +280,105 @@ public sealed class PlatformEventTests
             InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => ReadView(e, view));
             Assert.Contains($"doesn't carry {view}", ex.Message, StringComparison.Ordinal);
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(GamepadFactories))]
+    public void GamepadFactories_OtherKind_Throws(string factory)
+    {
+        int rejected = 0;
+        foreach (PlatformEventKind kind in AllKinds())
+        {
+            string owner = FactoryOf(kind);
+            if (owner == factory)
+            {
+                continue;
+            }
+
+            // Each kind with the window its own rule allows, so only the kind is wrong.
+            PlatformEventHeader header = new(kind, ValidWindow(kind), SomeTimestamp);
+            ArgumentException ex = Assert.Throws<ArgumentException>(() => Invoke(factory, header));
+            Assert.Equal("header", ex.ParamName);
+            string expected = owner.Length > 0
+                ? $"PlatformEventKind {kind} is created by {owner}, not {factory}."
+                : $"PlatformEventKind {kind} has no factory, so {factory} can't create it.";
+            Assert.Contains(expected, ex.Message, StringComparison.Ordinal);
+            rejected++;
+        }
+
+        Assert.Equal(_kinds.Length + _undefinedKinds.Length - Array.FindAll(_kinds, k => k.Factory == factory).Length, rejected);
+    }
+
+    [Theory]
+    [MemberData(nameof(GamepadFactories))]
+    public void GamepadFactories_NonDefaultWindow_Throws(string factory)
+    {
+        PlatformEventKind[] kinds = Array.ConvertAll(Array.FindAll(_kinds, k => k.Factory == factory), k => k.Kind);
+        Assert.NotEmpty(kinds);
+        foreach (PlatformEventKind kind in kinds)
+        {
+            foreach (WindowId window in (WindowId[])[new(1), _someWindow, new(uint.MaxValue)])
+            {
+                PlatformEventHeader header = new(kind, window, SomeTimestamp);
+
+                ArgumentException ex = Assert.Throws<ArgumentException>(() => Invoke(factory, header));
+                Assert.Equal("header", ex.ParamName);
+                Assert.Contains(
+                    $"PlatformEventKind {kind} is platform-wide: its header's Window must be default.",
+                    ex.Message,
+                    StringComparison.Ordinal);
+            }
+
+            PlatformEventHeader platformWide = new(kind, default, SomeTimestamp);
+            Assert.Equal(platformWide, Invoke(factory, platformWide).Header);
+        }
+    }
+
+    [Fact]
+    public void GamepadFactories_WritePayloadAtDocumentedOffsets()
+    {
+        // docs/design/input.md section 6: the gamepad at 16-19, the button or axis at 20, the axis value at 24-27.
+        // Every other payload byte is zero.
+        PlatformEventHeader header = new(PlatformEventKind.GamepadAxisMotion, default, SomeTimestamp);
+        byte[] axis = BytesOf(PlatformEvent.CreateGamepadAxis(
+            header, new GamepadAxisData(new GamepadId(0x0A0B0C0D), (Platform.GamepadAxis)0xA5, -2.5f)));
+        byte[] button = BytesOf(PlatformEvent.CreateGamepadButton(
+            header with { Kind = PlatformEventKind.GamepadButtonUp },
+            new GamepadButtonData(new GamepadId(0x01020304), (Platform.GamepadButton)0xFE)));
+        byte[] device = BytesOf(PlatformEvent.CreateGamepadDevice(
+            header with { Kind = PlatformEventKind.GamepadRemapped }, new GamepadDeviceData(new GamepadId(uint.MaxValue))));
+
+        Assert.Equal((0x0A0B0C0Du, (byte)0xA5, -2.5f), (Read<uint>(axis, 16), axis[20], Read<float>(axis, 24)));
+        Assert.Equal(new byte[3], axis[21..24]);
+        Assert.Equal(new byte[EventSize - 28], axis[28..]);
+        Assert.Equal((0x01020304u, (byte)0xFE), (Read<uint>(button, 16), button[20]));
+        Assert.Equal(new byte[EventSize - 21], button[21..]);
+        Assert.Equal(uint.MaxValue, Read<uint>(device, 16));
+        Assert.Equal(new byte[EventSize - 20], device[20..]);
+    }
+
+    [Theory]
+    [InlineData(0u, float.NaN, (byte)0xFF)]
+    [InlineData(0u, float.NegativeInfinity, (byte)6)]
+    [InlineData(uint.MaxValue, -3f, (byte)26)]
+    [InlineData(uint.MaxValue, 32767f, (byte)0)]
+    public void GamepadFactories_StoreValuesAsGiven(uint gamepad, float value, byte member)
+    {
+        PlatformEventHeader header = new(PlatformEventKind.GamepadAxisMotion, default, SomeTimestamp);
+        GamepadAxisData axis = new(new GamepadId(gamepad), (Platform.GamepadAxis)member, value);
+        GamepadButtonData button = new(new GamepadId(gamepad), (Platform.GamepadButton)member);
+        GamepadDeviceData device = new(new GamepadId(gamepad));
+
+        GamepadAxisData readAxis = PlatformEvent.CreateGamepadAxis(header, axis).GamepadAxis;
+
+        Assert.Equal((axis.Gamepad, axis.Axis), (readAxis.Gamepad, readAxis.Axis));
+        Assert.Equal(BitConverter.SingleToInt32Bits(value), BitConverter.SingleToInt32Bits(readAxis.Value));
+        Assert.Equal(
+            button,
+            PlatformEvent.CreateGamepadButton(header with { Kind = PlatformEventKind.GamepadButtonDown }, button).GamepadButton);
+        Assert.Equal(
+            device,
+            PlatformEvent.CreateGamepadDevice(header with { Kind = PlatformEventKind.GamepadAdded }, device).GamepadDevice);
     }
 
     [Fact]
@@ -328,6 +445,9 @@ public sealed class PlatformEventTests
         "CreateDisplay" => PlatformEvent.CreateDisplay(header, _sampleDisplay),
         "CreateScale" => PlatformEvent.CreateScale(header, _sampleScale),
         "CreateDisplayScale" => PlatformEvent.CreateDisplayScale(header, _sampleDisplay, _sampleScale),
+        "CreateGamepadDevice" => PlatformEvent.CreateGamepadDevice(header, _sampleGamepadDevice),
+        "CreateGamepadButton" => PlatformEvent.CreateGamepadButton(header, _sampleGamepadButton),
+        "CreateGamepadAxis" => PlatformEvent.CreateGamepadAxis(header, _sampleGamepadAxis),
         _ => throw new ArgumentOutOfRangeException(nameof(factory), factory, "Not a factory."),
     };
 
@@ -355,6 +475,9 @@ public sealed class PlatformEventTests
         "MouseWheel" => _sampleWheel,
         "Size" => _sampleSize,
         "Display" => _sampleDisplay,
+        "GamepadDevice" => _sampleGamepadDevice,
+        "GamepadButton" => _sampleGamepadButton,
+        "GamepadAxis" => _sampleGamepadAxis,
         _ => _sampleScale,
     };
 
@@ -367,6 +490,9 @@ public sealed class PlatformEventTests
         "MouseWheel" => e.MouseWheel,
         "Size" => e.Size,
         "Display" => e.Display,
+        "GamepadDevice" => e.GamepadDevice,
+        "GamepadButton" => e.GamepadButton,
+        "GamepadAxis" => e.GamepadAxis,
         _ => e.Scale,
     };
 
@@ -381,6 +507,9 @@ public sealed class PlatformEventTests
             "MouseWheel" => BytesOf(_sampleWheel),
             "Size" => BytesOf(_sampleSize),
             "Display" => BytesOf(_sampleDisplay),
+            "GamepadDevice" => BytesOf(_sampleGamepadDevice),
+            "GamepadButton" => BytesOf(_sampleGamepadButton),
+            "GamepadAxis" => BytesOf(_sampleGamepadAxis),
             _ => BytesOf(_sampleScale),
         };
         payload.CopyTo(bytes, offset);
@@ -414,6 +543,12 @@ public sealed class PlatformEventTests
             .Scale;
         var both = PlatformEvent.CreateDisplayScale(display, _sampleDisplay, _sampleScale);
         sum += both.Display.Value + both.Scale + both.Header.Timestamp + both.Window.Value + (ushort)both.Kind;
+        PlatformEventHeader gamepad = new(PlatformEventKind.GamepadRemoved, default, 4);
+        sum += PlatformEvent.CreateGamepadDevice(gamepad, _sampleGamepadDevice).GamepadDevice.Gamepad.Value;
+        sum += (int)PlatformEvent.CreateGamepadButton(gamepad with { Kind = PlatformEventKind.GamepadButtonUp }, _sampleGamepadButton)
+            .GamepadButton.Button;
+        sum += PlatformEvent.CreateGamepadAxis(gamepad with { Kind = PlatformEventKind.GamepadAxisMotion }, _sampleGamepadAxis)
+            .GamepadAxis.Value;
         return sum;
     }
 }

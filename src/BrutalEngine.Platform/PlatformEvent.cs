@@ -16,19 +16,22 @@ namespace BrutalEngine.Platform;
 /// <see cref="Window"/> at 4 and <see cref="Timestamp"/> at 8. The payload views overlap from offset 16, as in
 /// docs/design/platform.md ("The event struct"): <see cref="Key"/> at 16-27, <see cref="Text"/> at 16-23,
 /// <see cref="MouseMotion"/> at 16-35, <see cref="MouseButton"/> at 16-27, <see cref="MouseWheel"/> at 16-31,
-/// <see cref="Size"/> at 16-23, <see cref="Display"/> at 16-19 and <see cref="Scale"/> at 20-23. Bytes a kind's
-/// payload doesn't use are zero.
+/// <see cref="Size"/> at 16-23, <see cref="Display"/> at 16-19 and <see cref="Scale"/> at 20-23; the gamepad views,
+/// as in docs/design/input.md section 6, <see cref="GamepadDevice"/> at 16-19, <see cref="GamepadButton"/> at 16-23
+/// and <see cref="GamepadAxis"/> at 16-27. Bytes a kind's payload doesn't use are zero.
 /// </para>
 /// <para>
 /// Build events with the factories, one per payload, which check the header: the kind must be one of the factory's
 /// kinds, a <c>Window*</c> kind needs a non-default <see cref="Window"/>, and
-/// <see cref="PlatformEventKind.QuitRequested"/> and the <c>Display*</c> kinds need a default one. Key, text and
-/// mouse kinds take either. Reading a view the kind doesn't carry throws <see cref="InvalidOperationException"/>; so
-/// does every view of <c>default(PlatformEvent)</c>, whose kind is <see cref="PlatformEventKind.None"/>.
+/// <see cref="PlatformEventKind.QuitRequested"/>, the <c>Display*</c> kinds and the <c>Gamepad*</c> kinds need a
+/// default one. Key, text and mouse kinds take either. Reading a view the kind doesn't carry throws
+/// <see cref="InvalidOperationException"/>; so does every view of <c>default(PlatformEvent)</c>, whose kind is
+/// <see cref="PlatformEventKind.None"/>.
 /// </para>
 /// <para>
 /// The factories store payload values as given: they don't check a <see cref="DisplayId"/> against the connected
-/// displays or a scale for being finite or positive. The backend that produces the events owns the values' validity.
+/// displays, a scale for being finite or positive, a <see cref="GamepadId"/> against the connected gamepads, or a
+/// gamepad axis value for its range. The backend that produces the events owns the values' validity.
 /// </para>
 /// <para>
 /// Immutable and safe to read from any thread. No member allocates, except the members that throw and
@@ -71,6 +74,15 @@ public readonly struct PlatformEvent
     [FieldOffset(20)]
     private readonly float _scale;
 
+    [FieldOffset(16)]
+    private readonly GamepadDeviceData _gamepadDevice;
+
+    [FieldOffset(16)]
+    private readonly GamepadButtonData _gamepadButton;
+
+    [FieldOffset(16)]
+    private readonly GamepadAxisData _gamepadAxis;
+
     private PlatformEvent(PlatformEventHeader header)
     {
         // Zeroes the reserved bytes and every payload byte the kind doesn't use.
@@ -111,6 +123,15 @@ public readonly struct PlatformEvent
         _scale = scale;
     }
 
+    private PlatformEvent(PlatformEventHeader header, GamepadDeviceData device)
+        : this(header) => _gamepadDevice = device;
+
+    private PlatformEvent(PlatformEventHeader header, GamepadButtonData button)
+        : this(header) => _gamepadButton = button;
+
+    private PlatformEvent(PlatformEventHeader header, GamepadAxisData axis)
+        : this(header) => _gamepadAxis = axis;
+
     // Which factory and views a kind has: the kind-to-factory table in docs/design/platform.md, "The event struct".
     private enum Payload : byte
     {
@@ -125,6 +146,9 @@ public readonly struct PlatformEvent
         Display,
         Scale,
         DisplayScale,
+        GamepadDevice,
+        GamepadButton,
+        GamepadAxis,
     }
 
     // What a kind's header Window must be.
@@ -141,8 +165,8 @@ public readonly struct PlatformEvent
 
     /// <summary>Gets the window the event is for (offset 4).</summary>
     /// <value>
-    /// The window; default for <see cref="PlatformEventKind.QuitRequested"/> and the <c>Display*</c> kinds, and for
-    /// key, text and mouse events the OS reported without a window.
+    /// The window; default for <see cref="PlatformEventKind.QuitRequested"/>, the <c>Display*</c> kinds and the
+    /// <c>Gamepad*</c> kinds, and for key, text and mouse events the OS reported without a window.
     /// </value>
     public WindowId Window => _window;
 
@@ -219,6 +243,35 @@ public readonly struct PlatformEvent
     /// <exception cref="InvalidOperationException"><see cref="Kind"/> doesn't carry a scale.</exception>
     public float Scale =>
         PayloadOf(_kind) is Payload.Scale or Payload.DisplayScale ? _scale : throw WrongView(nameof(Scale));
+
+    /// <summary>
+    /// Gets the device payload of a <c>GamepadAdded</c>, <c>GamepadRemoved</c> or <c>GamepadRemapped</c> event
+    /// (offsets 16-19).
+    /// </summary>
+    /// <value>The gamepad the event is about.</value>
+    /// <exception cref="InvalidOperationException"><see cref="Kind"/> is not a gamepad device kind.</exception>
+    public GamepadDeviceData GamepadDevice =>
+        PayloadOf(_kind) == Payload.GamepadDevice ? _gamepadDevice : throw WrongView(nameof(GamepadDevice));
+
+    /// <summary>
+    /// Gets the button payload of a <c>GamepadButtonDown</c> or <c>GamepadButtonUp</c> event (offsets 16-23: the
+    /// gamepad at 16, the button at 20).
+    /// </summary>
+    /// <value>The gamepad and the button that was pressed or released.</value>
+    /// <exception cref="InvalidOperationException"><see cref="Kind"/> is not a gamepad button kind.</exception>
+    public GamepadButtonData GamepadButton =>
+        PayloadOf(_kind) == Payload.GamepadButton ? _gamepadButton : throw WrongView(nameof(GamepadButton));
+
+    /// <summary>
+    /// Gets the axis payload of a <c>GamepadAxisMotion</c> event (offsets 16-27: the gamepad at 16, the axis at 20, the
+    /// value at 24).
+    /// </summary>
+    /// <value>The gamepad, the axis that moved and its new value.</value>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="Kind"/> is not <see cref="PlatformEventKind.GamepadAxisMotion"/>.
+    /// </exception>
+    public GamepadAxisData GamepadAxis =>
+        PayloadOf(_kind) == Payload.GamepadAxis ? _gamepadAxis : throw WrongView(nameof(GamepadAxis));
 
     /// <summary>
     /// Creates an event without a payload: <see cref="PlatformEventKind.QuitRequested"/> or a <c>Window*</c> kind
@@ -365,6 +418,54 @@ public readonly struct PlatformEvent
         return new PlatformEvent(header, display, scale);
     }
 
+    /// <summary>Creates a <c>GamepadAdded</c>, <c>GamepadRemoved</c> or <c>GamepadRemapped</c> event.</summary>
+    /// <param name="header">The kind, a default window and the timestamp.</param>
+    /// <param name="device">
+    /// The device payload, stored as given: any <see cref="GamepadId"/> is accepted, the invalid default included.
+    /// </param>
+    /// <returns>The event.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="header"/>'s kind isn't a gamepad device kind, or its window isn't default.
+    /// </exception>
+    public static PlatformEvent CreateGamepadDevice(PlatformEventHeader header, GamepadDeviceData device)
+    {
+        Check(header, Payload.GamepadDevice);
+        return new PlatformEvent(header, device);
+    }
+
+    /// <summary>Creates a <c>GamepadButtonDown</c> or <c>GamepadButtonUp</c> event.</summary>
+    /// <param name="header">The kind, a default window and the timestamp.</param>
+    /// <param name="button">
+    /// The button payload, stored as given: a <see cref="GamepadButtonData.Button"/> value without a member is
+    /// accepted.
+    /// </param>
+    /// <returns>The event.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="header"/>'s kind isn't a gamepad button kind, or its window isn't default.
+    /// </exception>
+    public static PlatformEvent CreateGamepadButton(PlatformEventHeader header, GamepadButtonData button)
+    {
+        Check(header, Payload.GamepadButton);
+        return new PlatformEvent(header, button);
+    }
+
+    /// <summary>Creates a <c>GamepadAxisMotion</c> event.</summary>
+    /// <param name="header">The kind, a default window and the timestamp.</param>
+    /// <param name="axis">
+    /// The axis payload, stored as given: the value isn't checked or normalised (NaN and values outside the axis's
+    /// range included), and an axis value without a member is accepted. Normalising is the backend's job.
+    /// </param>
+    /// <returns>The event.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="header"/>'s kind isn't <see cref="PlatformEventKind.GamepadAxisMotion"/>, or its window isn't
+    /// default.
+    /// </exception>
+    public static PlatformEvent CreateGamepadAxis(PlatformEventHeader header, GamepadAxisData axis)
+    {
+        Check(header, Payload.GamepadAxis);
+        return new PlatformEvent(header, axis);
+    }
+
     /// <summary>
     /// Describes the event: the header, then the payload its kind carries, for example
     /// <c>PlatformEvent { Kind = KeyDown, Window = 3, Timestamp = 120, Key = KeyEventData { Scancode = A, Keycode =
@@ -407,6 +508,9 @@ public readonly struct PlatformEvent
             Payload.Display => string.Create(invariant, $"{header}, Display = {Display} }}"),
             Payload.Scale => string.Create(invariant, $"{header}, Scale = {Scale} }}"),
             Payload.DisplayScale => string.Create(invariant, $"{header}, Display = {Display}, Scale = {Scale} }}"),
+            Payload.GamepadDevice => string.Create(invariant, $"{header}, GamepadDevice = {GamepadDevice} }}"),
+            Payload.GamepadButton => string.Create(invariant, $"{header}, GamepadButton = {GamepadButton} }}"),
+            Payload.GamepadAxis => string.Create(invariant, $"{header}, GamepadAxis = {GamepadAxis} }}"),
 
             // No payload, None and values without a member.
             _ => header + " }",
@@ -431,6 +535,10 @@ public readonly struct PlatformEvent
             or PlatformEventKind.DisplayCurrentModeChanged => Payload.Display,
         PlatformEventKind.WindowDisplayScaleChanged => Payload.Scale,
         PlatformEventKind.DisplayContentScaleChanged => Payload.DisplayScale,
+        PlatformEventKind.GamepadAdded or PlatformEventKind.GamepadRemoved
+            or PlatformEventKind.GamepadRemapped => Payload.GamepadDevice,
+        PlatformEventKind.GamepadButtonDown or PlatformEventKind.GamepadButtonUp => Payload.GamepadButton,
+        PlatformEventKind.GamepadAxisMotion => Payload.GamepadAxis,
 
         // None and values without a member.
         _ => Payload.Invalid,
@@ -441,8 +549,10 @@ public readonly struct PlatformEvent
     private static WindowRule WindowRuleOf(PlatformEventKind kind) => kind switch
     {
         PlatformEventKind.QuitRequested or PlatformEventKind.DisplayAdded or PlatformEventKind.DisplayRemoved
-            or PlatformEventKind.DisplayContentScaleChanged
-            or PlatformEventKind.DisplayCurrentModeChanged => WindowRule.Default,
+            or PlatformEventKind.DisplayContentScaleChanged or PlatformEventKind.DisplayCurrentModeChanged
+            or PlatformEventKind.GamepadAdded or PlatformEventKind.GamepadRemoved or PlatformEventKind.GamepadRemapped
+            or PlatformEventKind.GamepadButtonDown or PlatformEventKind.GamepadButtonUp
+            or PlatformEventKind.GamepadAxisMotion => WindowRule.Default,
         PlatformEventKind.WindowShown or PlatformEventKind.WindowHidden or PlatformEventKind.WindowMoved
             or PlatformEventKind.WindowResized or PlatformEventKind.WindowPixelSizeChanged
             or PlatformEventKind.WindowDisplayScaleChanged or PlatformEventKind.WindowDisplayChanged
@@ -503,7 +613,10 @@ public readonly struct PlatformEvent
         Payload.Size => nameof(CreateSize),
         Payload.Display => nameof(CreateDisplay),
         Payload.Scale => nameof(CreateScale),
-        _ => nameof(CreateDisplayScale),
+        Payload.DisplayScale => nameof(CreateDisplayScale),
+        Payload.GamepadDevice => nameof(CreateGamepadDevice),
+        Payload.GamepadButton => nameof(CreateGamepadButton),
+        _ => nameof(CreateGamepadAxis),
     };
 
     private InvalidOperationException WrongView(string view) => new(string.Create(
