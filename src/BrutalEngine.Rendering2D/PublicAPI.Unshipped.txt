@@ -1,4 +1,43 @@
 #nullable enable
+BrutalEngine.Rendering2D.Camera2D
+BrutalEngine.Rendering2D.Camera2D.Camera2D() -> void
+BrutalEngine.Rendering2D.Camera2D.Limits -> BrutalEngine.Rendering2D.Rect2D
+BrutalEngine.Rendering2D.Camera2D.PixelsPerUnit -> float
+BrutalEngine.Rendering2D.Camera2D.Position -> System.Numerics.Vector2
+BrutalEngine.Rendering2D.Camera2D.ReferenceSize -> System.Numerics.Vector2
+BrutalEngine.Rendering2D.Camera2D.Rotation -> float
+BrutalEngine.Rendering2D.Camera2D.Scaling -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.Camera2D.SubpixelSmoothing -> bool
+BrutalEngine.Rendering2D.Camera2D.Zoom -> float
+BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.HdCrop = 2 -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.HdExpand = 3 -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.HdLetterbox = 1 -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.PixelPerfect = 4 -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.Screen = 0 -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraView2D
+BrutalEngine.Rendering2D.CameraView2D.Area.get -> BrutalEngine.Graphics.ScissorRect
+BrutalEngine.Rendering2D.CameraView2D.Area.init -> void
+BrutalEngine.Rendering2D.CameraView2D.CameraView2D() -> void
+BrutalEngine.Rendering2D.CameraView2D.Equals(BrutalEngine.Rendering2D.CameraView2D other) -> bool
+BrutalEngine.Rendering2D.CameraView2D.PixelsToWorld.get -> System.Numerics.Matrix3x2
+BrutalEngine.Rendering2D.CameraView2D.PixelsToWorld.init -> void
+BrutalEngine.Rendering2D.CameraView2D.SubpixelOffset.get -> System.Numerics.Vector2
+BrutalEngine.Rendering2D.CameraView2D.SubpixelOffset.init -> void
+BrutalEngine.Rendering2D.CameraView2D.UpscaleFactor.get -> float
+BrutalEngine.Rendering2D.CameraView2D.UpscaleFactor.init -> void
+BrutalEngine.Rendering2D.CameraView2D.Viewport.get -> BrutalEngine.Graphics.ScissorRect
+BrutalEngine.Rendering2D.CameraView2D.Viewport.init -> void
+BrutalEngine.Rendering2D.CameraView2D.VirtualHeight.get -> int
+BrutalEngine.Rendering2D.CameraView2D.VirtualHeight.init -> void
+BrutalEngine.Rendering2D.CameraView2D.VirtualWidth.get -> int
+BrutalEngine.Rendering2D.CameraView2D.VirtualWidth.init -> void
+BrutalEngine.Rendering2D.CameraView2D.VisibleBounds.get -> BrutalEngine.Rendering2D.Rect2D
+BrutalEngine.Rendering2D.CameraView2D.VisibleBounds.init -> void
+BrutalEngine.Rendering2D.CameraView2D.WorldToClip.get -> System.Numerics.Matrix3x2
+BrutalEngine.Rendering2D.CameraView2D.WorldToClip.init -> void
+BrutalEngine.Rendering2D.CameraView2D.WorldToPixels.get -> System.Numerics.Matrix3x2
+BrutalEngine.Rendering2D.CameraView2D.WorldToPixels.init -> void
 BrutalEngine.Rendering2D.LayerSortMode
 BrutalEngine.Rendering2D.LayerSortMode.Batched = 0 -> BrutalEngine.Rendering2D.LayerSortMode
 BrutalEngine.Rendering2D.LayerSortMode.Submission = 1 -> BrutalEngine.Rendering2D.LayerSortMode
@@ -48,6 +87,7 @@ BrutalEngine.Rendering2D.TexelRect.X.get -> int
 BrutalEngine.Rendering2D.TexelRect.X.init -> void
 BrutalEngine.Rendering2D.TexelRect.Y.get -> int
 BrutalEngine.Rendering2D.TexelRect.Y.init -> void
+override BrutalEngine.Rendering2D.CameraView2D.GetHashCode() -> int
 override BrutalEngine.Rendering2D.MaterialHandle.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.MaterialHandle.GetHashCode() -> int
 override BrutalEngine.Rendering2D.MaterialHandle.ToString() -> string!
@@ -56,6 +96,9 @@ override BrutalEngine.Rendering2D.RenderLayer.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.RenderLayer.GetHashCode() -> int
 override BrutalEngine.Rendering2D.RenderLayer.ToString() -> string!
 override BrutalEngine.Rendering2D.TexelRect.GetHashCode() -> int
+static BrutalEngine.Rendering2D.Camera2D.Default.get -> BrutalEngine.Rendering2D.Camera2D
+static BrutalEngine.Rendering2D.CameraView2D.operator !=(BrutalEngine.Rendering2D.CameraView2D left, BrutalEngine.Rendering2D.CameraView2D right) -> bool
+static BrutalEngine.Rendering2D.CameraView2D.operator ==(BrutalEngine.Rendering2D.CameraView2D left, BrutalEngine.Rendering2D.CameraView2D right) -> bool
 static BrutalEngine.Rendering2D.MaterialHandle.operator !=(BrutalEngine.Rendering2D.MaterialHandle left, BrutalEngine.Rendering2D.MaterialHandle right) -> bool
 static BrutalEngine.Rendering2D.MaterialHandle.operator ==(BrutalEngine.Rendering2D.MaterialHandle left, BrutalEngine.Rendering2D.MaterialHandle right) -> bool
 static BrutalEngine.Rendering2D.Rect2D.FromMinMax(System.Numerics.Vector2 min, System.Numerics.Vector2 max) -> BrutalEngine.Rendering2D.Rect2D
@@ -66,6 +109,8 @@ static BrutalEngine.Rendering2D.RenderLayer.operator !=(BrutalEngine.Rendering2D
 static BrutalEngine.Rendering2D.RenderLayer.operator ==(BrutalEngine.Rendering2D.RenderLayer left, BrutalEngine.Rendering2D.RenderLayer right) -> bool
 static BrutalEngine.Rendering2D.TexelRect.operator !=(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool
 static BrutalEngine.Rendering2D.TexelRect.operator ==(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool
+~override BrutalEngine.Rendering2D.CameraView2D.Equals(object obj) -> bool
+~override BrutalEngine.Rendering2D.CameraView2D.ToString() -> string
 ~override BrutalEngine.Rendering2D.Rect2D.Equals(object obj) -> bool
 ~override BrutalEngine.Rendering2D.Rect2D.ToString() -> string
 ~override BrutalEngine.Rendering2D.TexelRect.Equals(object obj) -> bool
