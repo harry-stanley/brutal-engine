@@ -1,4 +1,8 @@
 #nullable enable
+BrutalEngine.Rendering2D.LayerSortMode
+BrutalEngine.Rendering2D.LayerSortMode.Batched = 0 -> BrutalEngine.Rendering2D.LayerSortMode
+BrutalEngine.Rendering2D.LayerSortMode.Submission = 1 -> BrutalEngine.Rendering2D.LayerSortMode
+BrutalEngine.Rendering2D.LayerSortMode.YSort = 2 -> BrutalEngine.Rendering2D.LayerSortMode
 BrutalEngine.Rendering2D.Rect2D
 BrutalEngine.Rendering2D.Rect2D.Contains(System.Numerics.Vector2 point) -> bool
 BrutalEngine.Rendering2D.Rect2D.Deconstruct(out float X, out float Y, out float Width, out float Height) -> void
@@ -17,6 +21,10 @@ BrutalEngine.Rendering2D.Rect2D.X.get -> float
 BrutalEngine.Rendering2D.Rect2D.X.init -> void
 BrutalEngine.Rendering2D.Rect2D.Y.get -> float
 BrutalEngine.Rendering2D.Rect2D.Y.init -> void
+BrutalEngine.Rendering2D.SpriteFlags
+BrutalEngine.Rendering2D.SpriteFlags.FlipX = 1 -> BrutalEngine.Rendering2D.SpriteFlags
+BrutalEngine.Rendering2D.SpriteFlags.FlipY = 2 -> BrutalEngine.Rendering2D.SpriteFlags
+BrutalEngine.Rendering2D.SpriteFlags.None = 0 -> BrutalEngine.Rendering2D.SpriteFlags
 BrutalEngine.Rendering2D.TexelRect
 BrutalEngine.Rendering2D.TexelRect.Deconstruct(out int X, out int Y, out int Width, out int Height) -> void
 BrutalEngine.Rendering2D.TexelRect.Equals(BrutalEngine.Rendering2D.TexelRect other) -> bool
