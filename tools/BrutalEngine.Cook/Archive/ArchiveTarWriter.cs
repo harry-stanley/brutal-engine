@@ -13,8 +13,8 @@ internal static class ArchiveTarWriter
     /// Whether <see cref="TarWriter"/> can write a name in a ustar header: at most 100 UTF-8 bytes, or split at a
     /// <c>/</c> into a prefix of at most 155 bytes and a name of at most 100. It writes such a header to
     /// <see cref="Stream.Null"/>, so the answer is <see cref="TarWriter"/>'s own choice of split, which doesn't try every
-    /// <c>/</c>: on .NET 11 a file path whose last <c>/</c> is past byte 155 doesn't fit even when an earlier <c>/</c>
-    /// would give a valid split.
+    /// <c>/</c>: on .NET 11 it can refuse a file path whose last <c>/</c> is past byte 155 even when an earlier
+    /// <c>/</c> would give a valid split.
     /// </summary>
     /// <param name="name">The entry name; one that ends in <c>/</c> is checked as a directory.</param>
     /// <returns>True when the name fits.</returns>
