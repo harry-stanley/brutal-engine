@@ -1,5 +1,6 @@
 #nullable enable
 BrutalEngine.Tilemaps.TileCell
+BrutalEngine.Tilemaps.TileCell.Equals(BrutalEngine.Tilemaps.TileCell other) -> bool
 BrutalEngine.Tilemaps.TileCell.IsEmpty.get -> bool
 BrutalEngine.Tilemaps.TileCell.RawValue.get -> uint
 BrutalEngine.Tilemaps.TileCell.Tile.get -> int
@@ -36,10 +37,15 @@ BrutalEngine.Tilemaps.TileTransform.Diagonal = 4 -> BrutalEngine.Tilemaps.TileTr
 BrutalEngine.Tilemaps.TileTransform.FlipX = 1 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.FlipY = 2 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransform
+override BrutalEngine.Tilemaps.TileCell.Equals(object? obj) -> bool
+override BrutalEngine.Tilemaps.TileCell.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TileCell.ToString() -> string!
 override BrutalEngine.Tilemaps.TileCoord.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TileRect.GetHashCode() -> int
 static BrutalEngine.Tilemaps.TileCell.Empty.get -> BrutalEngine.Tilemaps.TileCell
+static BrutalEngine.Tilemaps.TileCell.FromRawValue(uint value) -> BrutalEngine.Tilemaps.TileCell
+static BrutalEngine.Tilemaps.TileCell.operator !=(BrutalEngine.Tilemaps.TileCell left, BrutalEngine.Tilemaps.TileCell right) -> bool
+static BrutalEngine.Tilemaps.TileCell.operator ==(BrutalEngine.Tilemaps.TileCell left, BrutalEngine.Tilemaps.TileCell right) -> bool
 static BrutalEngine.Tilemaps.TileCoord.operator !=(BrutalEngine.Tilemaps.TileCoord left, BrutalEngine.Tilemaps.TileCoord right) -> bool
 static BrutalEngine.Tilemaps.TileCoord.operator ==(BrutalEngine.Tilemaps.TileCoord left, BrutalEngine.Tilemaps.TileCoord right) -> bool
 static BrutalEngine.Tilemaps.TileRect.operator !=(BrutalEngine.Tilemaps.TileRect left, BrutalEngine.Tilemaps.TileRect right) -> bool

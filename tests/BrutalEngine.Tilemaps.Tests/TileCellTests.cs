@@ -1,6 +1,8 @@
 using System;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Tilemaps.Tests;
@@ -8,6 +10,11 @@ namespace BrutalEngine.Tilemaps.Tests;
 public sealed class TileCellTests
 {
     private const int Iterations = 1_000;
+
+    // Valid fields, over-sampling each range's two ends: tileset 0..255, tile 0..65,535, transform 0..7.
+    private static readonly Gen<int> _tileset = Gen.OneOf(Gen.Int[0, 255], Gen.Int[0, 2], Gen.Int[253, 255]);
+    private static readonly Gen<int> _tile = Gen.OneOf(Gen.Int[0, 65_535], Gen.Int[0, 2], Gen.Int[65_533, 65_535]);
+    private static readonly Gen<int> _transform = Gen.Int[0, 7];
 
     [Fact]
     public void Layout_FourBytesOneField()
@@ -113,6 +120,134 @@ public sealed class TileCellTests
         Assert.Equal((TileTransform)transform, cell.Transform);
     }
 
+    [Fact]
+    public void FromRawValue_RoundTrip()
+    {
+        int reached = 0;
+        Gen.Select(_tileset, _tile, _transform).Sample((tileset, tile, transform) =>
+        {
+            TileCell cell = new(tileset, tile, (TileTransform)transform);
+            var restored = TileCell.FromRawValue(cell.RawValue);
+            Interlocked.Increment(ref reached);
+            return restored == cell
+                && restored.RawValue == cell.RawValue
+                && restored.Tileset == tileset
+                && restored.Tile == tile
+                && restored.Transform == (TileTransform)transform;
+        }, iter: 10_000);
+
+        Assert.True(reached >= 10_000, $"Only {reached} samples reached the check.");
+    }
+
+    // Decoding pinned on its own, from hand-written raw values rather than the constructor's output.
+    [Theory]
+    [InlineData(0x0001_0000u, 0, 0, 0)]
+    [InlineData(0x0100_FFFFu, 255, 65_535, 0)] // tileset field 256, the largest valid one
+    [InlineData(0x0A03_0011u, 2, 17, 5)]
+    [InlineData(0x0F00_FFFFu, 255, 65_535, 7)]
+    public void FromRawValue_HandWrittenValue_Decodes(uint value, int tileset, int tile, int transform)
+    {
+        var cell = TileCell.FromRawValue(value);
+
+        Assert.Equal(value, cell.RawValue);
+        Assert.False(cell.IsEmpty);
+        Assert.Equal(tileset, cell.Tileset);
+        Assert.Equal(tile, cell.Tile);
+        Assert.Equal((TileTransform)transform, cell.Transform);
+    }
+
+    [Fact]
+    public void FromRawValue_Zero_IsEmpty()
+    {
+        var cell = TileCell.FromRawValue(0);
+
+        Assert.True(cell.IsEmpty);
+        Assert.Equal(TileCell.Empty, cell);
+    }
+
+    [Theory]
+    [InlineData(28)]
+    [InlineData(29)]
+    [InlineData(30)]
+    [InlineData(31)]
+    public void FromRawValue_ReservedBit_Throws(int bit)
+    {
+        // Otherwise a valid cell (tileset 0, tile 5), so only the reserved bit can be the reason.
+        uint value = (1u << bit) | 0x0001_0005u;
+
+        ArgumentException ex = Assert.Throws<ArgumentException>(() => TileCell.FromRawValue(value));
+
+        Assert.Equal("value", ex.ParamName);
+        Assert.Contains("reserved", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0x0101_0000u)] // tileset field 257
+    [InlineData(0x01FF_0000u)] // tileset field 511
+    [InlineData(0x0F01_FFFFu)] // tileset field 257 with every tile and transform bit set
+    public void FromRawValue_TilesetField257And511_Throws(uint value)
+    {
+        ArgumentException ex = Assert.Throws<ArgumentException>(() => TileCell.FromRawValue(value));
+
+        Assert.Equal("value", ex.ParamName);
+        Assert.Contains("at most 256", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0x0000_0001u)] // a tile id alone
+    [InlineData(0x0000_FFFFu)]
+    [InlineData(0x0200_0000u)] // a flip bit alone
+    [InlineData(0x0E00_FFFFu)] // every tile and transform bit, no tileset
+    public void FromRawValue_ZeroTilesetNonZero_Throws(uint value)
+    {
+        ArgumentException ex = Assert.Throws<ArgumentException>(() => TileCell.FromRawValue(value));
+
+        Assert.Equal("value", ex.ParamName);
+        Assert.Contains("only 0 means empty", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Equality_AgreesWithOperatorsAndHash()
+    {
+        TileCell cell = new(2, 17, TileTransform.FlipX);
+        var same = TileCell.FromRawValue(0x0203_0011);
+        TileCell[] different =
+        [
+            new(3, 17, TileTransform.FlipX), // another tileset
+            new(2, 18, TileTransform.FlipX), // another tile
+            new(2, 17, TileTransform.FlipY), // another transform
+            new(2, 17),
+            TileCell.Empty,
+        ];
+
+        Assert.True(cell.Equals(same));
+        Assert.True(cell == same);
+        Assert.False(cell != same);
+        Assert.True(cell.Equals((object)same));
+        Assert.Equal(cell.GetHashCode(), same.GetHashCode());
+        foreach (TileCell other in different)
+        {
+            Assert.False(cell.Equals(other));
+            Assert.False(cell == other);
+            Assert.True(cell != other);
+            Assert.False(cell.Equals((object)other));
+        }
+
+        Assert.False(cell.Equals((object)0x0203_0011u));
+        Assert.False(cell.Equals(null));
+    }
+
+    [Fact]
+    public void Equality_FirstTileAndEmpty_Differ()
+    {
+        // Tileset 0, tile 0 with no flip would be raw value 0 without the plus-one bias.
+        TileCell first = new(0, 0);
+
+        Assert.False(first.IsEmpty);
+        Assert.NotEqual(TileCell.Empty, first);
+        Assert.True(first != default);
+    }
+
     [Theory]
     [InlineData(2, 17, 5, "TileCell(tileset 2, tile 17, FlipX, Diagonal)")]
     [InlineData(0, 0, 0, "TileCell(tileset 0, tile 0, None)")]
@@ -131,27 +266,32 @@ public sealed class TileCellTests
     [Fact]
     public void Members_DoNotAllocate()
     {
-        // Every member but ToString (documented as allocating): the constructor, Empty and the getters. Warmed up
-        // first, so first-use runtime work stays out of the window.
-        _ = Exercise(4);
+        // Every member but ToString (documented as allocating): the constructor, Empty, the getters, FromRawValue,
+        // the equality members and the hash. The boxed operand for Equals(object) is made outside the window, since
+        // boxing is the caller's allocation. Warmed up first, so first-use runtime work stays out of the window.
+        object boxed = new TileCell(1, 2);
+        _ = Exercise(4, boxed);
         long before = GC.GetAllocatedBytesForCurrentThread();
-        long checksum = Exercise(Iterations);
+        long checksum = Exercise(Iterations, boxed);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(0, allocated);
         Assert.NotEqual(0, checksum);
     }
 
-    private static long Exercise(int iterations)
+    private static long Exercise(int iterations, object boxed)
     {
         long checksum = 0;
         for (int i = 0; i < iterations; i++)
         {
             TileCell cell = new(i & 255, i, (TileTransform)(i & 7));
+            var restored = TileCell.FromRawValue(cell.RawValue);
             TileCell empty = TileCell.Empty;
 
-            checksum += cell.Tileset + cell.Tile + (int)cell.Transform + cell.RawValue;
+            checksum += cell.Tileset + cell.Tile + (int)cell.Transform + cell.RawValue + cell.GetHashCode();
             checksum += empty.Tileset + empty.Tile + (empty.IsEmpty ? 1 : 0) + (cell.IsEmpty ? 2 : 0);
+            checksum += (cell == restored ? 4 : 0) + (cell != empty ? 8 : 0) + (cell.Equals(restored) ? 16 : 0);
+            checksum += cell.Equals(boxed) ? 32 : 0;
         }
 
         return checksum;

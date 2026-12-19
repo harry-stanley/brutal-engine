@@ -20,13 +20,14 @@ namespace BrutalEngine.Tilemaps;
 /// allocates, except <see cref="ToString"/>.
 /// </para>
 /// </remarks>
-public readonly struct TileCell
+public readonly struct TileCell : IEquatable<TileCell>
 {
     private const int TilesetShift = 16;
     private const int TransformShift = 25;
     private const uint TileMask = 0xFFFF;
     private const uint TilesetFieldMask = 0x1FF;
     private const uint TransformMask = 0x7;
+    private const uint ReservedBits = 0xF000_0000;
     private const uint MaxTilesetField = 256;
 
     private readonly uint _value;
@@ -67,6 +68,8 @@ public readonly struct TileCell
         _value = (uint)tile | ((uint)(tileset + 1) << TilesetShift) | ((uint)transform << TransformShift);
     }
 
+    private TileCell(uint value) => _value = value;
+
     /// <summary>Gets the empty cell, which shows no tile. It equals <c>default(TileCell)</c>.</summary>
     public static TileCell Empty => default;
 
@@ -92,8 +95,57 @@ public readonly struct TileCell
     /// <summary>
     /// Gets the cell's encoding, as the cooked tilemap format stores it (docs/design/tilemaps.md section 7).
     /// </summary>
-    /// <value>0 for an empty cell; otherwise the bit layout in the type's remarks.</value>
+    /// <value>
+    /// 0 for an empty cell; otherwise the bit layout in the type's remarks. Restore a cell with
+    /// <see cref="FromRawValue"/>.
+    /// </value>
     public uint RawValue => _value;
+
+    /// <summary>Restores a cell from its cooked encoding, as <see cref="RawValue"/> gives it.</summary>
+    /// <param name="value">The encoded cell. 0 gives <see cref="Empty"/>.</param>
+    /// <returns>The cell whose <see cref="RawValue"/> is <paramref name="value"/>.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="value"/> isn't a valid encoding: one of the reserved bits 28-31 is set, the tileset field
+    /// (bits 16-24) is 257 to 511, or the value is non-zero with a tileset field of 0 (only 0 itself is empty).
+    /// </exception>
+    public static TileCell FromRawValue(uint value)
+    {
+        if (value == 0)
+        {
+            return Empty;
+        }
+
+        if ((value & ReservedBits) != 0)
+        {
+            throw InvalidRawValue(value, "sets one of bits 28-31, which are reserved and must be 0.");
+        }
+
+        uint tilesetField = (value >> TilesetShift) & TilesetFieldMask;
+        if (tilesetField == 0)
+        {
+            throw InvalidRawValue(value, "has no tileset in bits 16-24; only 0 means empty.");
+        }
+
+        if (tilesetField > MaxTilesetField)
+        {
+            throw InvalidRawValue(
+                value,
+                "has a tileset field (bits 16-24) above 256; the tileset index plus 1 is at most 256.");
+        }
+
+        return new TileCell(value);
+    }
+
+    /// <summary>Compares two cells by their encoding: the same tileset, tile and transform, or both empty.</summary>
+    /// <param name="other">The cell to compare with.</param>
+    /// <returns><see langword="true"/> when both cells have the same <see cref="RawValue"/>.</returns>
+    public bool Equals(TileCell other) => _value == other._value;
+
+    /// <inheritdoc />
+    public override bool Equals(object? obj) => obj is TileCell other && Equals(other);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => _value.GetHashCode();
 
     /// <summary>
     /// Returns <c>TileCell(empty)</c>, or the tileset index, the tile id and the transform flags, for example
@@ -106,8 +158,23 @@ public readonly struct TileCell
             CultureInfo.InvariantCulture,
             $"TileCell(tileset {Tileset}, tile {Tile}, {TransformText(Transform)})");
 
-    // The flags in the form Enum.ToString gives them, without its reflection; the constructor keeps the transform
-    // within 0 to 7.
+    /// <summary>Compares two cells for equality (the same <see cref="RawValue"/>).</summary>
+    /// <param name="left">The first cell.</param>
+    /// <param name="right">The second cell.</param>
+    /// <returns><see langword="true"/> if both are equal.</returns>
+    public static bool operator ==(TileCell left, TileCell right) => left.Equals(right);
+
+    /// <summary>Compares two cells for inequality.</summary>
+    /// <param name="left">The first cell.</param>
+    /// <param name="right">The second cell.</param>
+    /// <returns><see langword="true"/> if they differ.</returns>
+    public static bool operator !=(TileCell left, TileCell right) => !left.Equals(right);
+
+    private static ArgumentException InvalidRawValue(uint value, string reason) =>
+        new(string.Create(CultureInfo.InvariantCulture, $"Tile cell 0x{value:X8} {reason}"), nameof(value));
+
+    // The flags in the form Enum.ToString gives them, without its reflection; the constructor and FromRawValue keep
+    // the transform within 0 to 7.
     private static string TransformText(TileTransform transform) => transform switch
     {
         TileTransform.None => "None",
