@@ -36,15 +36,16 @@ internal static class ArchiveCommand
     /// <param name="stderr">Receives errors, and usage after a usage error.</param>
     /// <param name="environment">Reads <c>SOURCE_DATE_EPOCH</c>, only when <c>--mtime</c> isn't given.</param>
     /// <returns>
-    /// <see cref="CookExitCode.Success"/> after <c>--help</c> (anywhere) or once the archive is written;
+    /// <see cref="CookExitCode.Success"/> after <c>--help</c> (anywhere but as an option's value) or once the archive is
+    /// written;
     /// <see cref="CookExitCode.Usage"/> for a bad command line, an invalid <c>SOURCE_DATE_EPOCH</c> or an executable
     /// that names no file; <see cref="CookExitCode.InputNotFound"/> when the folder is missing, holds a symbolic link,
-    /// or a file in it can't be read; <see cref="CookExitCode.OutputFailed"/> when the archive can't be written. On every failure no archive is written and no <c>.tmp</c> file is left; an
-    /// existing archive is replaced only on success.
+    /// or a file in it can't be read; <see cref="CookExitCode.OutputFailed"/> when the archive can't be written. On every
+    /// failure no archive is written and no <c>.tmp</c> file is left; an existing archive is replaced only on success.
     /// </returns>
     public static CookExitCode Run(ReadOnlySpan<string> args, TextWriter stdout, TextWriter stderr, Func<string, string?> environment)
     {
-        if (args.Contains("--help"))
+        if (ArchiveCommandLine.AsksForHelp(args))
         {
             stdout.WriteLine(Usage);
             return CookExitCode.Success;
@@ -94,7 +95,9 @@ internal static class ArchiveCommand
             DeleteTemporary(temporary, stderr);
             return Fail(CookExitCode.InputNotFound, e.Message, stderr);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        // InvalidDataException: the zip fix-up found a record where ZipArchive's offsets say none is. It means a bug, not
+        // bad input, but the .tmp file still goes.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             DeleteTemporary(temporary, stderr);
             return Fail(CookExitCode.OutputFailed, $"can't write '{options.Output}': {e.Message}", stderr);

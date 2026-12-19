@@ -138,12 +138,27 @@ public sealed class ArchiveCommandLineTests : IDisposable
     [InlineData("--help")]
     [InlineData("--format", "zip", "--help")]
     [InlineData("--bogus", "--help")]
+    [InlineData("--root", "r", "--executable", "a", "--help")]
     public void Help_PrintsUsage_Exit0(params string[] args)
     {
         Assert.Equal(CookExitCode.Success, _scratch.Run(args));
 
         Assert.Equal(ArchiveCommand.Usage + Environment.NewLine, _scratch.Stdout.ToString());
         Assert.Empty(_scratch.Stderr.ToString());
+    }
+
+    [Theory]
+    [InlineData("brutal-cook archive: unknown format '--help'", "--format", "--help", "--root", "r", "-o", "o", "in")]
+    [InlineData("brutal-cook archive: no folder given.", "--format", "zip", "--root", "--help", "-o", "o")]
+    [InlineData("brutal-cook archive: no folder given.", "--format", "zip", "--root", "r", "-o", "--help")]
+    [InlineData("brutal-cook archive: no folder given.", "--executable", "--help", "--format", "zip", "--root", "r", "-o", "o")]
+    [InlineData("brutal-cook archive: --mtime '--help' must be", "--mtime", "--help", "--format", "zip", "--root", "r", "-o", "o", "in")]
+    public void HelpAsOptionValue_IsTheValue_NotHelp(string error, params string[] args)
+    {
+        Assert.Equal(CookExitCode.Usage, _scratch.Run(args));
+
+        Assert.StartsWith(error, _scratch.Stderr.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_scratch.Stdout.ToString());
     }
 
     private static string[] Args(string line) => line.Split(' ');

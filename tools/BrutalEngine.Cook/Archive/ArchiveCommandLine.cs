@@ -40,7 +40,7 @@ internal static class ArchiveCommandLine
             {
                 error = Set(ref directory, arg, "the folder");
             }
-            else if (arg is not ("--format" or "--root" or "-o" or "--executable" or "--mtime"))
+            else if (!TakesValue(arg))
             {
                 error = $"unknown option '{arg}'.";
             }
@@ -88,6 +88,29 @@ internal static class ArchiveCommandLine
         options = new ArchiveOptions(parsed!.Value, root!, output!, executables, mtime is null ? null : seconds, directory!);
         return true;
     }
+
+    /// <summary>Whether the arguments ask for help: <c>--help</c> anywhere but as an option's value.</summary>
+    /// <param name="args">The arguments after <c>archive</c>.</param>
+    /// <returns>True when an argument in an option's place is exactly <c>--help</c>.</returns>
+    public static bool AsksForHelp(ReadOnlySpan<string> args)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--help")
+            {
+                return true;
+            }
+
+            if (TakesValue(args[i]))
+            {
+                i++;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TakesValue(string arg) => arg is "--format" or "--root" or "-o" or "--executable" or "--mtime";
 
     private static string? Set(ref string? slot, string value, string what)
     {
