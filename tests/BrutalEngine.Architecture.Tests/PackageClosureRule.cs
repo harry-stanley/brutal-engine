@@ -8,8 +8,9 @@ namespace BrutalEngine.Architecture.Tests;
 
 /// <summary>
 /// ADR-0011: <c>BrutalEngine.Core</c>, <c>Platform</c>, <c>Graphics</c>, <c>Audio</c> and <c>World</c> never resolve a
-/// package that brings BRUTAL's pre-release <c>Microsoft.Extensions.ObjectPool</c> dependency (Audio by ADR-0017). Every such package (Logging,
-/// Localization, the binding packages) reaches it through <c>Ahwoo.Brutal.Strings</c>, so a module's resolved
+/// package that brings BRUTAL's pre-release <c>Microsoft.Extensions.ObjectPool</c> dependency (Audio by ADR-0017).
+/// Every such package (Logging, Localization, the binding packages) reaches it through
+/// <c>Ahwoo.Brutal.Strings</c>, so a module's resolved
 /// closure is clean exactly when its lock file contains neither <c>Ahwoo.Brutal.Strings</c> nor the pool itself.
 /// BRUTAL's Core, Memory, Collections and Concurrency packages don't bring it and stay allowed.
 /// </summary>
