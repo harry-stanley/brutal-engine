@@ -161,6 +161,23 @@ internal static class PackWriter
     public static void UpdateHeaderCrc(byte[] pack) =>
         BinaryPrimitives.WriteUInt32LittleEndian(pack.AsSpan(60), BitwiseCrc32(pack.AsSpan(0, 60)));
 
+    /// <summary>
+    /// Writes <paramref name="bytes"/> into entry <paramref name="entry"/> of a written pack, at
+    /// <paramref name="offset"/> within the entry, then rewrites <c>TocCrc32</c> and <c>HeaderCrc32</c> for the changed
+    /// bytes, so only the entry rules can fail: for the entry rejection rows. Returns <paramref name="pack"/>.
+    /// </summary>
+    public static byte[] WithEntryBytes(byte[] pack, int entry, int offset, ReadOnlySpan<byte> bytes)
+    {
+        bytes.CopyTo(pack.AsSpan(HeaderSize + (EntrySize * entry) + offset));
+        int tocEnd = HeaderSize
+            + (EntrySize * (int)BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(24)))
+            + (IdSize * (int)BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(28)))
+            + (int)BinaryPrimitives.ReadUInt32LittleEndian(pack.AsSpan(32));
+        BinaryPrimitives.WriteUInt32LittleEndian(pack.AsSpan(36), BitwiseCrc32(pack.AsSpan(HeaderSize, tocEnd - HeaderSize)));
+        UpdateHeaderCrc(pack);
+        return pack;
+    }
+
     /// <summary>The CRC-32 computed one bit at a time: reflected polynomial 0xEDB88320, initial value and final XOR 0xFFFFFFFF.</summary>
     public static uint BitwiseCrc32(ReadOnlySpan<byte> data)
     {

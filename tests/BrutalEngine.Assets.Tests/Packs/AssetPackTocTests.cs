@@ -60,6 +60,15 @@ public sealed class AssetPackTocTests
         ["PaddingLast"] = (
             () => WithByte(Typical(), DataStart - 1, 0x80),
             () => "game.bepack: padding byte 335 is 0x80, expected 0"),
+        ["EntryIdAllZero"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 0, 0, new byte[16]),
+            () => "game.bepack: entry 0 Id is all zero"),
+        ["EntryIdNotAscending"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 2, 0, PackWriter.IdBytes(TestPacks.SecondId)),
+            () => Text($"game.bepack: entry 2 Id {TestPacks.SecondId}, expected above entry 1's Id {TestPacks.SecondId}")),
+        ["EntryKind"] = (
+            () => PackWriter.WithEntryBytes(Typical(), 1, 16, "BLO{"u8),
+            () => "game.bepack: entry 1 Kind bytes 42 4c 4f 7b, expected four ASCII letters or digits"),
     };
 
     // Two failed checks in one pack: the earlier check in the documented order is the one reported.

@@ -28,13 +28,19 @@ namespace BrutalEngine.Assets.Packs;
 /// rounded up to a multiple of 16 and at most <c>FileLength</c>. Only then is the table of contents allocated, as one
 /// array of <c>DataStart</c> - 64 bytes (at most 384 MiB by the limits, and never more than the file), and read:
 /// <c>TocCrc32</c> must be the CRC-32 of bytes 64 to <c>TocEnd</c>, and the 0-15 padding bytes from <c>TocEnd</c> to
-/// <c>DataStart</c> must be zero. The entries, dependency ids and paths are read only as bytes for the CRC: their own
-/// rules aren't checked yet.
+/// <c>DataStart</c> must be zero.
+/// </para>
+/// <para>
+/// <b>Entry checks.</b> Then each 64-byte entry, in table order, and in this order within an entry: its <c>Id</c> isn't
+/// all zero, and is above the previous entry's (ids strictly ascending); its <c>Kind</c> is four ASCII letters or
+/// digits (the <see cref="AssetKind"/> character rule). The dependency ids, the paths and the entries' other fields
+/// are read only as bytes for the CRC: their own rules aren't checked yet.
 /// </para>
 /// <para>
 /// Every failure other than the two <see cref="ErrorKind.Unsupported"/> ones is <see cref="ErrorKind.InvalidData"/>.
 /// The first failed check is reported, and its message starts with the pack's <see cref="Name"/> and names the
 /// field, for example <c>game.bepack: FormatVersion 0</c> or <c>game.bepack: TocEnd 4160 is past FileLength 4096</c>.
+/// An entry's failure also names the entry's index: <c>game.bepack: entry 0 Id is all zero</c>.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
@@ -76,6 +82,7 @@ public sealed class AssetPack : IDisposable
     private const int CompressionOffset = 20;
     private const int StoredLengthOffset = 32;
     private const int LengthOffset = 40;
+    private const int KindSize = 4;
 
     // The only format version this reader reads.
     private const uint SupportedFormatVersion = 1;
@@ -219,6 +226,12 @@ public sealed class AssetPack : IDisposable
         }
 
         int entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header[EntryCountOffset..]);
+        Result entriesRead = CheckEntries(table, entryCount, name);
+        if (entriesRead.TryGetError(out error))
+        {
+            return error;
+        }
+
         return new AssetPack(stream, name, entryCount, table.AsMemory(0, tocEnd - HeaderSize));
     }
 
@@ -354,6 +367,54 @@ public sealed class AssetPack : IDisposable
         {
             byte value = table[tocLength + padding];
             return Fail(ErrorKind.InvalidData, name, $"padding byte {tocEnd + padding} is 0x{value:x2}, expected 0");
+        }
+
+        return Result.Success;
+    }
+
+    // Checks each entry, in table order. table starts with the entries.
+    private static Result CheckEntries(ReadOnlySpan<byte> table, int entryCount, string name)
+    {
+        // default(AssetId) is below every id that isn't all zero, so entry 0 needs no special case.
+        AssetId previous = default;
+        for (int index = 0; index < entryCount; index++)
+        {
+            ReadOnlySpan<byte> entry = table.Slice(index * (int)EntrySize, (int)EntrySize);
+            var id = AssetId.ReadBytes(entry);
+            Result entryRead = CheckEntry(entry, id, previous, index, name);
+            if (entryRead.IsFailure)
+            {
+                return entryRead;
+            }
+
+            previous = id;
+        }
+
+        return Result.Success;
+    }
+
+    // Checks one entry's id, then its kind.
+    private static Result CheckEntry(ReadOnlySpan<byte> entry, AssetId id, AssetId previous, int index, string name)
+    {
+        if (id.IsNone)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} Id is all zero");
+        }
+
+        if (id <= previous)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} Id {id}, expected above entry {index - 1}'s Id {previous}");
+        }
+
+        // Each byte as the character it is in a code; a byte of 0x80 or more is a character outside the rule too.
+        ReadOnlySpan<byte> kind = entry.Slice(KindOffset, KindSize);
+        ReadOnlySpan<char> code = [(char)kind[0], (char)kind[1], (char)kind[2], (char)kind[3]];
+        if (!AssetKind.TryFromCode(code, out _))
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                name,
+                $"entry {index} Kind bytes {kind[0]:x2} {kind[1]:x2} {kind[2]:x2} {kind[3]:x2}, expected four ASCII letters or digits");
         }
 
         return Result.Success;
