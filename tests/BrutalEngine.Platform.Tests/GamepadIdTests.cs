@@ -54,13 +54,15 @@ public sealed class GamepadIdTests
     [Fact]
     public void Members_DoNotAllocate()
     {
-        _ = Exercise(1);
+        // Boxed before the window: Equals(object) is measured, not the box its caller makes.
+        object boxed = new GamepadId(1);
+        _ = Exercise(1, boxed);
 
         // A collection between warm-up and the window rebuilds any cache that only a weak handle keeps.
         GC.Collect();
         long before = GC.GetAllocatedBytesForCurrentThread();
 
-        ulong checksum = Exercise(1000);
+        ulong checksum = Exercise(1000, boxed);
 
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
@@ -69,7 +71,7 @@ public sealed class GamepadIdTests
 
     // Every member except ToString, which the docs name as the one that allocates.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static ulong Exercise(int iterations)
+    private static ulong Exercise(int iterations, object boxed)
     {
         ulong checksum = 0;
         for (uint i = 0; i < iterations; i++)
@@ -83,6 +85,7 @@ public sealed class GamepadIdTests
             checksum += id == same ? 1u : 0u;
             checksum += id != other ? 1u : 0u;
             checksum += id.Equals(same) ? 1u : 0u;
+            checksum += id.Equals(boxed) ? 1u : 0u;
         }
 
         return checksum;
