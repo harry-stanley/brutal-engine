@@ -37,6 +37,23 @@ public sealed class StructLayoutTests
         { nameof(FtVector), ["X: CLong", "Y: CLong"] },
         { nameof(FtBBox), ["XMin: CLong", "YMin: CLong", "XMax: CLong", "YMax: CLong"] },
         { nameof(FtBitmapSize), ["Height: short", "Width: short", "Size: CLong", "XPpem: CLong", "YPpem: CLong"] },
+        {
+            nameof(FtBitmap),
+            [
+                "Rows: uint", "Width: uint", "Pitch: int", "Buffer: byte*", "NumGrays: ushort", "PixelMode: byte",
+                "PaletteMode: byte", "Palette: void*",
+            ]
+        },
+        { nameof(FtGeneric), ["Data: void*", "Finalizer: nint"] },
+        {
+            nameof(FtMemoryRec),
+            [
+                "User: nint",
+                "Alloc: delegate* unmanaged[Cdecl]<FtMemoryRec*, CLong, void*>",
+                "Free: delegate* unmanaged[Cdecl]<FtMemoryRec*, void*, void>",
+                "Realloc: delegate* unmanaged[Cdecl]<FtMemoryRec*, CLong, CLong, void*, void*>",
+            ]
+        },
     };
 
     /// <summary>The note's table: every field's offset in bytes, linux-x64 then win-x64.</summary>
@@ -58,6 +75,27 @@ public sealed class StructLayoutTests
         { nameof(FtBitmapSize), "Size", 8, 4 },
         { nameof(FtBitmapSize), "XPpem", 16, 8 },
         { nameof(FtBitmapSize), "YPpem", 24, 12 },
+
+        // FT_Bitmap (freetype/ftimage.h:275-286): rows 0=, width 4=, pitch 8=, buffer 16=, num_grays 24=,
+        // pixel_mode 26=, palette_mode 27=, palette 32=.
+        { nameof(FtBitmap), "Rows", 0, 0 },
+        { nameof(FtBitmap), "Width", 4, 4 },
+        { nameof(FtBitmap), "Pitch", 8, 8 },
+        { nameof(FtBitmap), "Buffer", 16, 16 },
+        { nameof(FtBitmap), "NumGrays", 24, 24 },
+        { nameof(FtBitmap), "PixelMode", 26, 26 },
+        { nameof(FtBitmap), "PaletteMode", 27, 27 },
+        { nameof(FtBitmap), "Palette", 32, 32 },
+
+        // FT_Generic (freetype/fttypes.h:468-473): data 0=, finalizer 8=.
+        { nameof(FtGeneric), "Data", 0, 0 },
+        { nameof(FtGeneric), "Finalizer", 8, 8 },
+
+        // struct FT_MemoryRec_ (freetype/ftsystem.h:169-175): user 0=, alloc 8=, free 16=, realloc 24=.
+        { nameof(FtMemoryRec), "User", 0, 0 },
+        { nameof(FtMemoryRec), "Alloc", 8, 8 },
+        { nameof(FtMemoryRec), "Free", 16, 16 },
+        { nameof(FtMemoryRec), "Realloc", 24, 24 },
     };
 
     /// <summary>The note's table: every mirror's size in bytes, linux-x64 then win-x64.</summary>
@@ -66,6 +104,9 @@ public sealed class StructLayoutTests
         { nameof(FtVector), 16, 8 },
         { nameof(FtBBox), 32, 16 },
         { nameof(FtBitmapSize), 32, 16 },
+        { nameof(FtBitmap), 40, 40 },
+        { nameof(FtGeneric), 16, 16 },
+        { nameof(FtMemoryRec), 32, 32 },
     };
 
     [Theory]
@@ -107,6 +148,9 @@ public sealed class StructLayoutTests
             nameof(FtVector) => Unsafe.SizeOf<FtVector>(),
             nameof(FtBBox) => Unsafe.SizeOf<FtBBox>(),
             nameof(FtBitmapSize) => Unsafe.SizeOf<FtBitmapSize>(),
+            nameof(FtBitmap) => Unsafe.SizeOf<FtBitmap>(),
+            nameof(FtGeneric) => Unsafe.SizeOf<FtGeneric>(),
+            nameof(FtMemoryRec) => Unsafe.SizeOf<FtMemoryRec>(),
             _ => throw new ArgumentOutOfRangeException(nameof(structName), structName, "Not a mirrored struct."),
         };
 
