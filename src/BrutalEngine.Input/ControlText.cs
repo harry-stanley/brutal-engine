@@ -1,5 +1,7 @@
 using System;
+using System.Buffers;
 using System.Globalization;
+using System.Text;
 using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input;
@@ -32,6 +34,7 @@ internal static class ControlText
         control = colon < 0 ? default : text[..colon] switch
         {
             "key" => ParseKey(name),
+            "keycode" => ParseKeycode(name),
             "mouse" => ParseButton(name),
             "mouse-delta" => TryComponent(name, out AxisComponent c) ? InputControl.ForMouseDelta(c) : default,
             "mouse-wheel" => ParseWheel(name),
@@ -51,6 +54,7 @@ internal static class ControlText
         {
             ControlKind.None => "none",
             ControlKind.Key => "key:" + Name(_scancodeNames, code <= ushort.MaxValue ? Array.IndexOf(_scancodes, (Scancode)code) : -1, code),
+            ControlKind.Keycode => WriteKeycode(code),
             ControlKind.MouseButton => "mouse:" + Name(_buttonNames, code, code),
             ControlKind.MouseDelta => "mouse-delta:" + Name(_componentNames, code, code),
             ControlKind.MouseWheel => "mouse-wheel:" + Name(_componentNames, code, code),
@@ -64,6 +68,45 @@ internal static class ControlText
     {
         int index = IndexOf(_scancodeNames, name);
         return index >= 0 && InputControl.IsKeyScancode(_scancodes[index]) ? InputControl.ForKey(_scancodes[index]) : default;
+    }
+
+    // 0x and exactly 8 hex digits, either case, never folded and never 0; or one Unicode scalar (a surrogate pair is
+    // one) that the hex form doesn't have to carry, with ASCII upper-case letters folded to lower case, because SDL
+    // reports letter keys as lower-case code points.
+    private static InputControl ParseKeycode(ReadOnlySpan<char> name)
+    {
+        if (name.StartsWith("0x", StringComparison.Ordinal))
+        {
+            return name.Length == 10
+                && uint.TryParse(name[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint value)
+                && value != 0
+                ? InputControl.ForKeycode(new Keycode(value))
+                : default;
+        }
+
+        if (Rune.DecodeFromUtf16(name, out Rune rune, out int used) != OperationStatus.Done || used != name.Length
+            || !IsWrittenAsCharacter(rune, foldsTo: out uint folded))
+        {
+            return default;
+        }
+
+        return InputControl.ForKeycode(new Keycode(folded));
+    }
+
+    // The character for a character key the one-character form reads back unchanged; 0x and 8 upper-case hex digits
+    // for every other code: non-characters, white space, controls and the ASCII upper-case letters the character form
+    // folds.
+    private static string WriteKeycode(uint code) =>
+        Rune.TryCreate(code, out Rune rune) && IsWrittenAsCharacter(rune, out uint folded) && folded == code
+            ? "keycode:" + rune.ToString()
+            : "keycode:0x" + code.ToString("X8", CultureInfo.InvariantCulture);
+
+    // Whether the one-character form carries `rune`: not white space or a control (NUL, not a character, is one),
+    // which only the hex form names, so every written text is visible. `foldsTo` is the key code it reads as.
+    private static bool IsWrittenAsCharacter(Rune rune, out uint foldsTo)
+    {
+        foldsTo = (uint)(rune.Value is >= 'A' and <= 'Z' ? rune.Value + ('a' - 'A') : rune.Value);
+        return !Rune.IsWhiteSpace(rune) && !Rune.IsControl(rune);
     }
 
     private static InputControl ParseButton(ReadOnlySpan<char> name)

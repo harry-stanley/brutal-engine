@@ -148,10 +148,10 @@ public readonly record struct InputControl
 
     /// <summary>Reads a control from its text form, the form input maps and user bindings store.</summary>
     /// <param name="text">
-    /// The text: <c>key:</c> and a <see cref="Scancode"/> member name, <c>mouse:</c> and a <see cref="MouseButton"/>
-    /// member name, <c>mouse-delta:</c>, <c>mouse-wheel:</c> or <c>mouse-position:</c> and an
-    /// <see cref="AxisComponent"/> name, or <c>mouse-wheel:</c> and <c>X+</c>, <c>X-</c>, <c>Y+</c> or <c>Y-</c> for a
-    /// wheel step.
+    /// The text: <c>key:</c> and a <see cref="Scancode"/> member name, <c>keycode:</c> and one character or <c>0x</c>
+    /// and 8 hex digits, <c>mouse:</c> and a <see cref="MouseButton"/> member name, <c>mouse-delta:</c>,
+    /// <c>mouse-wheel:</c> or <c>mouse-position:</c> and an <see cref="AxisComponent"/> name, or <c>mouse-wheel:</c> and
+    /// <c>X+</c>, <c>X-</c>, <c>Y+</c> or <c>Y-</c> for a wheel step.
     /// </param>
     /// <param name="control">The control the text names, or <c>default(InputControl)</c> when this returns <see langword="false"/>.</param>
     /// <returns><see langword="true"/> when <paramref name="text"/> is exactly one control's text form.</returns>
@@ -161,6 +161,13 @@ public readonly record struct InputControl
     /// (<c>key:lctrl</c> reads as <c>key:Lctrl</c>), never numbers or comma lists; <c>Unknown</c> and <c>None</c> are
     /// rejected. Nothing else is accepted: no white space anywhere, and not <c>none</c>, the text of
     /// <c>default(InputControl)</c>.
+    /// </para>
+    /// <para>
+    /// A <c>keycode:</c> character is one Unicode scalar (a surrogate pair is one) that is neither white space nor a
+    /// control character; ASCII upper-case letters fold to lower case, because SDL reports letter keys as lower-case
+    /// code points (<c>keycode:I</c> reads as <c>keycode:i</c>), and no other character folds. The hex form,
+    /// <c>keycode:0x</c> with exactly 8 hex digits in either case, names any key code but <c>0</c> and never folds
+    /// (<c>keycode:0x00000049</c> stays upper-case <c>I</c>).
     /// </para>
     /// <para>
     /// Safe to call from any thread. Allocates nothing: the name tables it reads are built once per process, on first
@@ -176,7 +183,10 @@ public readonly record struct InputControl
     /// because files omit unbound controls. Allocates.
     /// </returns>
     /// <remarks>
-    /// Never throws. For a kind or code that no factory makes (only unsafe code can make one), it writes a
+    /// A key code is written as its character (<c>keycode:i</c>) when it is one, except in two cases written in the hex
+    /// form with upper-case digits, like every other key code (<c>keycode:0x4000003A</c>): the ASCII upper-case letters
+    /// (<c>keycode:0x00000049</c>), which the character form would fold, and white space and control characters
+    /// (Space is <c>keycode:0x00000020</c>), so every text is visible. Never throws. For a kind or code that no factory makes (only unsafe code can make one), it writes a
     /// diagnostic text that <see cref="TryParse"/> rejects.
     /// </remarks>
     public override string ToString() => ControlText.Write(this);
