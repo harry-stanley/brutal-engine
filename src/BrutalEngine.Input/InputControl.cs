@@ -146,6 +146,41 @@ public readonly record struct InputControl
     public static InputControl ForMousePosition(AxisComponent component) =>
         new(ControlKind.MousePosition, RequireComponent(component));
 
+    /// <summary>Reads a control from its text form, the form input maps and user bindings store.</summary>
+    /// <param name="text">
+    /// The text: <c>key:</c> and a <see cref="Scancode"/> member name, <c>mouse:</c> and a <see cref="MouseButton"/>
+    /// member name, <c>mouse-delta:</c>, <c>mouse-wheel:</c> or <c>mouse-position:</c> and an
+    /// <see cref="AxisComponent"/> name, or <c>mouse-wheel:</c> and <c>X+</c>, <c>X-</c>, <c>Y+</c> or <c>Y-</c> for a
+    /// wheel step.
+    /// </param>
+    /// <param name="control">The control the text names, or <c>default(InputControl)</c> when this returns <see langword="false"/>.</param>
+    /// <returns><see langword="true"/> when <paramref name="text"/> is exactly one control's text form.</returns>
+    /// <remarks>
+    /// <para>
+    /// Prefixes match exactly, in lower case. Member names match the declared names ignoring case
+    /// (<c>key:lctrl</c> reads as <c>key:Lctrl</c>), never numbers or comma lists; <c>Unknown</c> and <c>None</c> are
+    /// rejected. Nothing else is accepted: no white space anywhere, and not <c>none</c>, the text of
+    /// <c>default(InputControl)</c>.
+    /// </para>
+    /// <para>
+    /// Safe to call from any thread. Allocates nothing: the name tables it reads are built once per process, on first
+    /// use, so they never depend on a cache that a garbage collection drops.
+    /// </para>
+    /// </remarks>
+    public static bool TryParse(ReadOnlySpan<char> text, out InputControl control) => ControlText.TryParse(text, out control);
+
+    /// <summary>Returns the control's text form, which <see cref="TryParse"/> reads back as the same control.</summary>
+    /// <returns>
+    /// The text form, with member names in their declared casing (<c>key:Lctrl</c>, <c>mouse:X1</c>,
+    /// <c>mouse-wheel:Y-</c>), or <c>none</c> for <c>default(InputControl)</c>, which <see cref="TryParse"/> rejects
+    /// because files omit unbound controls. Allocates.
+    /// </returns>
+    /// <remarks>
+    /// Never throws. For a kind or code that no factory makes (only unsafe code can make one), it writes a
+    /// diagnostic text that <see cref="TryParse"/> rejects.
+    /// </remarks>
+    public override string ToString() => ControlText.Write(this);
+
     /// <summary>Returns whether <paramref name="scancode"/> is a member of <see cref="Scancode"/> other than <c>Unknown</c>.</summary>
     /// <param name="scancode">The value to check.</param>
     /// <returns><see langword="true"/> when <see cref="ForKey"/> accepts the value.</returns>

@@ -44,6 +44,7 @@ override BrutalEngine.Input.Axis1DAction.GetHashCode() -> int
 override BrutalEngine.Input.Axis2DAction.GetHashCode() -> int
 override BrutalEngine.Input.ButtonAction.GetHashCode() -> int
 override BrutalEngine.Input.InputControl.GetHashCode() -> int
+override BrutalEngine.Input.InputControl.ToString() -> string!
 static BrutalEngine.Input.ActionId.operator !=(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.ActionId.operator ==(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.Axis1DAction.operator !=(BrutalEngine.Input.Axis1DAction left, BrutalEngine.Input.Axis1DAction right) -> bool
@@ -59,6 +60,7 @@ static BrutalEngine.Input.InputControl.ForMouseDelta(BrutalEngine.Input.AxisComp
 static BrutalEngine.Input.InputControl.ForMousePosition(BrutalEngine.Input.AxisComponent component) -> BrutalEngine.Input.InputControl
 static BrutalEngine.Input.InputControl.ForMouseWheel(BrutalEngine.Input.AxisComponent component) -> BrutalEngine.Input.InputControl
 static BrutalEngine.Input.InputControl.ForMouseWheelStep(BrutalEngine.Input.AxisComponent component, bool negative) -> BrutalEngine.Input.InputControl
+static BrutalEngine.Input.InputControl.TryParse(System.ReadOnlySpan<char> text, out BrutalEngine.Input.InputControl control) -> bool
 static BrutalEngine.Input.InputControl.operator !=(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
 static BrutalEngine.Input.InputControl.operator ==(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
 ~override BrutalEngine.Input.ActionId.Equals(object obj) -> bool
@@ -70,4 +72,3 @@ static BrutalEngine.Input.InputControl.operator ==(BrutalEngine.Input.InputContr
 ~override BrutalEngine.Input.ButtonAction.Equals(object obj) -> bool
 ~override BrutalEngine.Input.ButtonAction.ToString() -> string
 ~override BrutalEngine.Input.InputControl.Equals(object obj) -> bool
-~override BrutalEngine.Input.InputControl.ToString() -> string
