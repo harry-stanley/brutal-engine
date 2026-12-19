@@ -56,6 +56,24 @@ BrutalEngine.Input.ControlKind.MousePosition = 7 -> BrutalEngine.Input.ControlKi
 BrutalEngine.Input.ControlKind.MouseWheel = 5 -> BrutalEngine.Input.ControlKind
 BrutalEngine.Input.ControlKind.MouseWheelStep = 6 -> BrutalEngine.Input.ControlKind
 BrutalEngine.Input.ControlKind.None = 0 -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.InputActionDefinition
+BrutalEngine.Input.InputActionDefinition.<Clone>$() -> BrutalEngine.Input.InputActionDefinition!
+BrutalEngine.Input.InputActionDefinition.Bindings.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputBinding!>!
+BrutalEngine.Input.InputActionDefinition.Bindings.init -> void
+BrutalEngine.Input.InputActionDefinition.Equals(BrutalEngine.Input.InputActionDefinition? other) -> bool
+BrutalEngine.Input.InputActionDefinition.InputActionDefinition() -> void
+BrutalEngine.Input.InputActionDefinition.KeyRepeat.get -> bool
+BrutalEngine.Input.InputActionDefinition.KeyRepeat.init -> void
+BrutalEngine.Input.InputActionDefinition.Kind.get -> BrutalEngine.Input.ActionKind
+BrutalEngine.Input.InputActionDefinition.Kind.init -> void
+BrutalEngine.Input.InputActionDefinition.Name.get -> string!
+BrutalEngine.Input.InputActionDefinition.Name.init -> void
+BrutalEngine.Input.InputActionDefinition.PassThrough.get -> bool
+BrutalEngine.Input.InputActionDefinition.PassThrough.init -> void
+BrutalEngine.Input.InputActionDefinition.PressThreshold.get -> float
+BrutalEngine.Input.InputActionDefinition.PressThreshold.init -> void
+BrutalEngine.Input.InputActionDefinition.Processors.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputProcessor>!
+BrutalEngine.Input.InputActionDefinition.Processors.init -> void
 BrutalEngine.Input.InputBinding
 BrutalEngine.Input.InputBinding.<Clone>$() -> BrutalEngine.Input.InputBinding!
 BrutalEngine.Input.InputBinding.Composite.get -> BrutalEngine.Input.CompositeKind
@@ -70,6 +88,18 @@ BrutalEngine.Input.InputBinding.Parts.get -> System.Collections.Generic.IReadOnl
 BrutalEngine.Input.InputBinding.Parts.init -> void
 BrutalEngine.Input.InputBinding.Processors.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputProcessor>!
 BrutalEngine.Input.InputBinding.Processors.init -> void
+BrutalEngine.Input.InputContextDefinition
+BrutalEngine.Input.InputContextDefinition.<Clone>$() -> BrutalEngine.Input.InputContextDefinition!
+BrutalEngine.Input.InputContextDefinition.Actions.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputActionDefinition!>!
+BrutalEngine.Input.InputContextDefinition.Actions.init -> void
+BrutalEngine.Input.InputContextDefinition.BlocksLowerContexts.get -> bool
+BrutalEngine.Input.InputContextDefinition.BlocksLowerContexts.init -> void
+BrutalEngine.Input.InputContextDefinition.Equals(BrutalEngine.Input.InputContextDefinition? other) -> bool
+BrutalEngine.Input.InputContextDefinition.InputContextDefinition() -> void
+BrutalEngine.Input.InputContextDefinition.Name.get -> string!
+BrutalEngine.Input.InputContextDefinition.Name.init -> void
+BrutalEngine.Input.InputContextDefinition.TextEntry.get -> bool
+BrutalEngine.Input.InputContextDefinition.TextEntry.init -> void
 BrutalEngine.Input.InputControl
 BrutalEngine.Input.InputControl.Code.get -> uint
 BrutalEngine.Input.InputControl.Equals(BrutalEngine.Input.InputControl other) -> bool
@@ -77,6 +107,14 @@ BrutalEngine.Input.InputControl.InputControl() -> void
 BrutalEngine.Input.InputControl.IsButtonLike.get -> bool
 BrutalEngine.Input.InputControl.IsDelta.get -> bool
 BrutalEngine.Input.InputControl.Kind.get -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.InputMapDefinition
+BrutalEngine.Input.InputMapDefinition.<Clone>$() -> BrutalEngine.Input.InputMapDefinition!
+BrutalEngine.Input.InputMapDefinition.Contexts.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputContextDefinition!>!
+BrutalEngine.Input.InputMapDefinition.Contexts.init -> void
+BrutalEngine.Input.InputMapDefinition.Equals(BrutalEngine.Input.InputMapDefinition? other) -> bool
+BrutalEngine.Input.InputMapDefinition.InputMapDefinition() -> void
+BrutalEngine.Input.InputMapDefinition.Name.get -> string!
+BrutalEngine.Input.InputMapDefinition.Name.init -> void
 BrutalEngine.Input.InputProcessor
 BrutalEngine.Input.InputProcessor.Equals(BrutalEngine.Input.InputProcessor other) -> bool
 BrutalEngine.Input.InputProcessor.InputProcessor() -> void
@@ -94,11 +132,20 @@ override BrutalEngine.Input.Axis1DAction.GetHashCode() -> int
 override BrutalEngine.Input.Axis2DAction.GetHashCode() -> int
 override BrutalEngine.Input.ButtonAction.GetHashCode() -> int
 override BrutalEngine.Input.CompositeControl.GetHashCode() -> int
+override BrutalEngine.Input.InputActionDefinition.Equals(object? obj) -> bool
+override BrutalEngine.Input.InputActionDefinition.GetHashCode() -> int
+override BrutalEngine.Input.InputActionDefinition.ToString() -> string!
 override BrutalEngine.Input.InputBinding.Equals(object? obj) -> bool
 override BrutalEngine.Input.InputBinding.GetHashCode() -> int
 override BrutalEngine.Input.InputBinding.ToString() -> string!
+override BrutalEngine.Input.InputContextDefinition.Equals(object? obj) -> bool
+override BrutalEngine.Input.InputContextDefinition.GetHashCode() -> int
+override BrutalEngine.Input.InputContextDefinition.ToString() -> string!
 override BrutalEngine.Input.InputControl.GetHashCode() -> int
 override BrutalEngine.Input.InputControl.ToString() -> string!
+override BrutalEngine.Input.InputMapDefinition.Equals(object? obj) -> bool
+override BrutalEngine.Input.InputMapDefinition.GetHashCode() -> int
+override BrutalEngine.Input.InputMapDefinition.ToString() -> string!
 override BrutalEngine.Input.InputProcessor.GetHashCode() -> int
 static BrutalEngine.Input.ActionId.operator !=(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.ActionId.operator ==(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
@@ -110,8 +157,12 @@ static BrutalEngine.Input.ButtonAction.operator !=(BrutalEngine.Input.ButtonActi
 static BrutalEngine.Input.ButtonAction.operator ==(BrutalEngine.Input.ButtonAction left, BrutalEngine.Input.ButtonAction right) -> bool
 static BrutalEngine.Input.CompositeControl.operator !=(BrutalEngine.Input.CompositeControl left, BrutalEngine.Input.CompositeControl right) -> bool
 static BrutalEngine.Input.CompositeControl.operator ==(BrutalEngine.Input.CompositeControl left, BrutalEngine.Input.CompositeControl right) -> bool
+static BrutalEngine.Input.InputActionDefinition.operator !=(BrutalEngine.Input.InputActionDefinition? left, BrutalEngine.Input.InputActionDefinition? right) -> bool
+static BrutalEngine.Input.InputActionDefinition.operator ==(BrutalEngine.Input.InputActionDefinition? left, BrutalEngine.Input.InputActionDefinition? right) -> bool
 static BrutalEngine.Input.InputBinding.operator !=(BrutalEngine.Input.InputBinding? left, BrutalEngine.Input.InputBinding? right) -> bool
 static BrutalEngine.Input.InputBinding.operator ==(BrutalEngine.Input.InputBinding? left, BrutalEngine.Input.InputBinding? right) -> bool
+static BrutalEngine.Input.InputContextDefinition.operator !=(BrutalEngine.Input.InputContextDefinition? left, BrutalEngine.Input.InputContextDefinition? right) -> bool
+static BrutalEngine.Input.InputContextDefinition.operator ==(BrutalEngine.Input.InputContextDefinition? left, BrutalEngine.Input.InputContextDefinition? right) -> bool
 static BrutalEngine.Input.InputControl.ForKey(BrutalEngine.Platform.Scancode scancode) -> BrutalEngine.Input.InputControl
 static BrutalEngine.Input.InputControl.ForKeycode(BrutalEngine.Platform.Keycode keycode) -> BrutalEngine.Input.InputControl
 static BrutalEngine.Input.InputControl.ForMouseButton(BrutalEngine.Platform.MouseButton button) -> BrutalEngine.Input.InputControl
@@ -122,6 +173,8 @@ static BrutalEngine.Input.InputControl.ForMouseWheelStep(BrutalEngine.Input.Axis
 static BrutalEngine.Input.InputControl.TryParse(System.ReadOnlySpan<char> text, out BrutalEngine.Input.InputControl control) -> bool
 static BrutalEngine.Input.InputControl.operator !=(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
 static BrutalEngine.Input.InputControl.operator ==(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
+static BrutalEngine.Input.InputMapDefinition.operator !=(BrutalEngine.Input.InputMapDefinition? left, BrutalEngine.Input.InputMapDefinition? right) -> bool
+static BrutalEngine.Input.InputMapDefinition.operator ==(BrutalEngine.Input.InputMapDefinition? left, BrutalEngine.Input.InputMapDefinition? right) -> bool
 static BrutalEngine.Input.InputProcessor.Deadzone(float lower, float upper) -> BrutalEngine.Input.InputProcessor
 static BrutalEngine.Input.InputProcessor.Invert(bool x, bool y) -> BrutalEngine.Input.InputProcessor
 static BrutalEngine.Input.InputProcessor.Normalize() -> BrutalEngine.Input.InputProcessor
