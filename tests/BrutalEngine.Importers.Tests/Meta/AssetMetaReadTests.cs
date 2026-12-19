@@ -198,6 +198,31 @@ public sealed class AssetMetaReadTests
         }
     }
 
+    [Fact]
+    public void Depth_AboveLimitWithNewerVersion_InvalidData()
+    {
+        // Malformed JSON outranks a newer version: the version pass itself enforces the depth limit. "version": 2 has
+        // the length of "version": 1, so the 33rd '{' is at byte 213 (0-based) as in Depth_Limit: column 214.
+        string settings = new StringBuilder().Insert(0, "{\"a\": ", 31).Append("{}").Append('}', 31).ToString();
+        string json = $$"""{"version": 2, "settings": {{settings}}}""";
+
+        Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
+
+        AssertFailure(result, ErrorKind.InvalidData, $"{PathText}: The maximum configured depth of 32 has been exceeded");
+        Assert.EndsWith(" (line 1, column 214)", result.Error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TrailingContentWithNewerVersion_InvalidData()
+    {
+        // The version pass reads to the end of the input, so content after the root object is refused before a newer
+        // version is reported. The 'x' is byte 15 (0-based) of the only line: column 16.
+        AssertFailure(
+            AssetMeta.Read("""{"version": 2} x"""u8, _path),
+            ErrorKind.InvalidData,
+            $"{PathText}: 'x' is invalid after a single JSON value. Expected end of data. (line 1, column 16)");
+    }
+
     [Theory]
     [InlineData(null, ErrorKind.InvalidData, "version is missing (line 1, column 1)")]
     [InlineData("0", ErrorKind.InvalidData, "version 0 isn't a sidecar version; the first is 1 (line 2, column 14)")]
