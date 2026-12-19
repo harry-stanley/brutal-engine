@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>BrutalEngine tilemaps: tile coordinates, tilesets, chunked layers and their rendering for 2D games.</Description>
+    <PackageTags>gamedev;game-engine;2d;brutal;tilemap</PackageTags>
+    <BrutalEngineMilestone>2</BrutalEngineMilestone>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+  </ItemGroup>
+</Project>
