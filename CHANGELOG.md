@@ -21,6 +21,7 @@ Changes for the milestone after the next release go in the *Next* section below 
 ### Added
 
 - Rendering2D: the new `BrutalEngine.Rendering2D` package, starting with the rectangle values the 2D renderer shares: `Rect2D` (y-down float rectangle with `Contains`, `Intersects` and `Transform`, which returns the bounds of a transformed rectangle) and `TexelRect` (whole texels).
+- Runtime: `HostStep.Project` (5), the step a run reports when it fails before the host starts and before its options exist, such as a project file that can't be found or read.
 
 ### Added
 
