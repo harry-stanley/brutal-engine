@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using BrutalEngine.Core.Memory;
@@ -8,6 +9,8 @@ namespace BrutalEngine.Audio.Tests;
 
 public sealed unsafe class AudioClipTests : IDisposable
 {
+    private static readonly TimeSpan _joinTimeout = TimeSpan.FromSeconds(60);
+
     private readonly TrackingAllocator _tracking = new(new HeapAllocator(), nameof(AudioClipTests));
     private readonly FreeCountingAllocator _allocator;
 
@@ -160,6 +163,184 @@ public sealed unsafe class AudioClipTests : IDisposable
         Assert.True(clip.IsDisposed);
         Assert.Equal(1, _allocator.FreeCount);
         Assert.Equal(1, _tracking.TotalAllocationCount);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    public void Dispose_WithVoice_FreedAtLastRelease(int voices, bool releaseFirst)
+    {
+        float[] samples = [0.5f, -0.5f, 0.25f, -0.25f];
+        var clip = AudioClip.Create(samples, new AudioFormat(48_000, 2), _allocator);
+        for (int i = 0; i < voices; i++)
+        {
+            clip.AddVoiceReference();
+        }
+
+        if (releaseFirst)
+        {
+            for (int i = 0; i < voices; i++)
+            {
+                clip.ReleaseVoiceReference();
+                Assert.False(clip.IsDisposed);
+                Assert.Equal(1, _tracking.LiveAllocationCount);
+            }
+
+            clip.Dispose();
+        }
+        else
+        {
+            clip.Dispose();
+            Assert.True(clip.IsDisposed);
+            for (int i = 0; i < voices; i++)
+            {
+                Assert.Equal(0, _allocator.FreeCount);
+                AssertSamples(samples, clip);
+                clip.ReleaseVoiceReference();
+            }
+        }
+
+        Assert.True(clip.IsDisposed);
+        Assert.Equal(1, _allocator.FreeCount);
+        Assert.Equal(0, _tracking.LiveAllocationCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AddVoiceReference_AfterDispose_Throws(bool voiceHeld)
+    {
+        var clip = AudioClip.Create([0.5f], new AudioFormat(48_000, 1), _allocator);
+        if (voiceHeld)
+        {
+            clip.AddVoiceReference();
+        }
+
+        clip.Dispose();
+
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(clip.AddVoiceReference);
+        Assert.Equal(typeof(AudioClip).FullName, e.ObjectName);
+        Assert.Equal(voiceHeld ? 0 : 1, _allocator.FreeCount);
+        if (voiceHeld)
+        {
+            // The refused add took nothing: the held voice's release is still the last reference.
+            clip.ReleaseVoiceReference();
+            Assert.Equal(1, _allocator.FreeCount);
+        }
+
+        Assert.Equal(0, _tracking.LiveAllocationCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReleaseVoiceReference_NoVoice_ThrowsAndChangesNothing(bool disposed)
+    {
+        var clip = AudioClip.Create([0.5f], new AudioFormat(48_000, 1), _allocator);
+        clip.AddVoiceReference();
+        clip.ReleaseVoiceReference();
+        if (disposed)
+        {
+            clip.Dispose();
+        }
+
+        Assert.Throws<InvalidOperationException>(clip.ReleaseVoiceReference);
+
+        Assert.Equal(disposed, clip.IsDisposed);
+        Assert.Equal(disposed ? 1 : 0, _allocator.FreeCount);
+        Assert.Equal(disposed ? 0 : 1, _tracking.LiveAllocationCount);
+        clip.Dispose();
+        Assert.Equal(1, _allocator.FreeCount);
+    }
+
+    [Fact]
+    public void References_Concurrent_FreedOnce()
+    {
+        const int Workers = 4;
+        const int PairsBeforeDispose = 20_000;
+        const int MaxPairs = 50_000_000;
+        CancellationToken token = TestContext.Current.CancellationToken;
+        var clip = AudioClip.Create([0.5f, -0.5f], new AudioFormat(48_000, 2), _allocator);
+        using Barrier start = new(Workers + 1);
+        ConcurrentQueue<Exception> failures = new();
+        long pairs = 0;
+
+        // Each worker holds one reference throughout, like a playing voice, and races add/release pairs against the
+        // owner's Dispose until a refused add shows the clip disposed; its last release may be the one that frees.
+        void Worker()
+        {
+            try
+            {
+                start.SignalAndWait(token);
+                for (int i = 0; i < MaxPairs; i++)
+                {
+                    try
+                    {
+                        clip.AddVoiceReference();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        break;
+                    }
+
+                    clip.ReleaseVoiceReference();
+                    _ = Interlocked.Increment(ref pairs);
+                }
+
+                Assert.True(clip.IsDisposed, "the worker stopped before the clip was disposed");
+                Assert.Equal(0, _allocator.FreeCount);
+                clip.ReleaseVoiceReference();
+            }
+            catch (Exception e)
+            {
+                failures.Enqueue(e);
+            }
+        }
+
+        void Owner()
+        {
+            try
+            {
+                start.SignalAndWait(token);
+                SpinWait spin = default;
+                while (Interlocked.Read(ref pairs) < PairsBeforeDispose && failures.IsEmpty)
+                {
+                    token.ThrowIfCancellationRequested();
+                    spin.SpinOnce();
+                }
+
+                clip.Dispose();
+            }
+            catch (Exception e)
+            {
+                failures.Enqueue(e);
+            }
+        }
+
+        var threads = new Thread[Workers + 1];
+        for (int i = 0; i < Workers; i++)
+        {
+            clip.AddVoiceReference();
+            threads[i] = new Thread(Worker) { IsBackground = true };
+        }
+
+        threads[Workers] = new Thread(Owner) { IsBackground = true };
+        foreach (Thread thread in threads)
+        {
+            thread.Start();
+        }
+
+        foreach (Thread thread in threads)
+        {
+            Assert.True(thread.Join(_joinTimeout), "a thread didn't finish in time");
+        }
+
+        Assert.Empty(failures);
+        Assert.True(clip.IsDisposed);
+        Assert.Equal(1, _allocator.FreeCount);
+        Assert.Equal(0, _tracking.LiveAllocationCount);
     }
 
     private Action Create(float[] samples, AudioFormat format) => () => AudioClip.Create(samples, format, _allocator);

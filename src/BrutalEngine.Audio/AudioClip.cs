@@ -12,8 +12,13 @@ namespace BrutalEngine.Audio;
 /// <remarks>
 /// <para>
 /// Memory: the samples live in one 16-byte-aligned block from the allocator given to <see cref="Create"/>, freed
-/// through the same allocator exactly once by <see cref="Dispose"/>. The allocator must be safe to call from the thread
-/// that disposes the clip.
+/// through the same allocator exactly once, by whichever thread drops the clip's last reference. The allocator must
+/// therefore be safe to call from every thread that may dispose the clip or release a voice's reference.
+/// </para>
+/// <para>
+/// Disposal while playing is safe: the clip counts references, one for its owner and one per voice playing it.
+/// <see cref="Dispose"/> drops the owner's reference and marks the clip disposed at once; the block stays until the
+/// last voice releases its reference too.
 /// </para>
 /// <para>
 /// Threading: immutable once created; every member may be called from any thread. No member allocates managed memory
@@ -26,10 +31,16 @@ public sealed unsafe class AudioClip : IDisposable
     private const int MaxSampleRate = 192_000;
     private const nuint BlockAlignment = 16;
 
+    // The reference count: bit 0 is the owner's reference, set until Dispose; the bits above count the voices' references
+    // in steps of VoiceReference. Only the change that reaches 0 frees the block, and 0 is final: an add needs the owner
+    // bit and a release needs a voice, so nothing changes the count after it (2^62 voices would be needed to overflow).
+    private const long OwnerReference = 1;
+    private const long VoiceReference = 2;
+
     private readonly INativeAllocator _allocator;
     private readonly float* _samples;
     private readonly long _sampleCount;
-    private int _disposed;
+    private long _references = OwnerReference;
 
     // Sound: the caller checked the samples are non-empty and a whole number of frames; Allocate returns a block of
     // exactly samples.Length floats, 16-byte aligned (more than a float needs) and never null, and the copy fills it.
@@ -74,13 +85,16 @@ public sealed unsafe class AudioClip : IDisposable
     public long SizeBytes { get; }
 
     /// <summary>Gets whether <see cref="Dispose"/> has been called.</summary>
-    /// <value><see langword="true"/> once disposed; <see langword="false"/> before.</value>
-    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    /// <value>
+    /// <see langword="true"/> once disposed, even while voices still hold the block; <see langword="false"/> before.
+    /// </value>
+    public bool IsDisposed => (Volatile.Read(ref _references) & OwnerReference) == 0;
 
     /// <summary>Gets the first sample of the PCM block, for the mixer.</summary>
     /// <value>
-    /// The block's address; it never changes. It may be read only before <see cref="Dispose"/>; reading it after the
-    /// block is freed reads freed memory.
+    /// The block's address; it never changes. It may be read only while the reader holds a reference: the owner before
+    /// it calls <see cref="Dispose"/>, or a voice between its <see cref="AddVoiceReference"/> and its
+    /// <see cref="ReleaseVoiceReference"/>. Reading it after the last reference is dropped reads freed memory.
     /// </value>
     internal void* SampleData => _samples;
 
@@ -94,7 +108,7 @@ public sealed unsafe class AudioClip : IDisposable
     /// sample finite. The clip keeps a copy, so the span may change afterwards.
     /// </param>
     /// <param name="format">The samples' rate (8,000 to 192,000 Hz) and channel count (1 or 2).</param>
-    /// <param name="allocator">Where the PCM block comes from; it must outlive the clip.</param>
+    /// <param name="allocator">Where the PCM block comes from; it must outlive the clip's last reference.</param>
     /// <returns>
     /// A clip with <see cref="AudioSampleFormat.Float32"/> samples, loop start 0 and no name. The caller owns it and
     /// disposes it.
@@ -138,16 +152,75 @@ public sealed unsafe class AudioClip : IDisposable
         return new AudioClip(interleaved, format, allocator);
     }
 
-    /// <summary>Frees the PCM block and marks the clip disposed. Later calls do nothing.</summary>
+    /// <summary>
+    /// Drops the owner's reference and marks the clip disposed. The block is freed now if no voice holds a reference,
+    /// otherwise by the release of the last one. Later calls do nothing.
+    /// </summary>
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        long references = Volatile.Read(ref _references);
+        while ((references & OwnerReference) != 0)
         {
-            return;
-        }
+            long seen = Interlocked.CompareExchange(ref _references, references - OwnerReference, references);
+            if (seen == references)
+            {
+                FreeIfLast(references - OwnerReference);
+                return;
+            }
 
-        // Sound: the exchange lets exactly one call through, and _samples came from this allocator.
-        _allocator.Free(_samples);
+            references = seen;
+        }
+    }
+
+    /// <summary>Takes a reference for a voice that starts playing the clip, keeping the block alive until its release.</summary>
+    /// <exception cref="ObjectDisposedException">The clip was disposed; no reference is taken.</exception>
+    internal void AddVoiceReference()
+    {
+        long references = Volatile.Read(ref _references);
+        while (true)
+        {
+            ObjectDisposedException.ThrowIf((references & OwnerReference) == 0, this);
+            long seen = Interlocked.CompareExchange(ref _references, references + VoiceReference, references);
+            if (seen == references)
+            {
+                return;
+            }
+
+            references = seen;
+        }
+    }
+
+    /// <summary>Releases a voice's reference; the call that drops the clip's last reference frees the block.</summary>
+    /// <exception cref="InvalidOperationException">No voice holds a reference; nothing changes.</exception>
+    internal void ReleaseVoiceReference()
+    {
+        long references = Volatile.Read(ref _references);
+        while (true)
+        {
+            if (references < VoiceReference)
+            {
+                throw new InvalidOperationException("No voice holds a reference to this clip.");
+            }
+
+            long seen = Interlocked.CompareExchange(ref _references, references - VoiceReference, references);
+            if (seen == references)
+            {
+                FreeIfLast(references - VoiceReference);
+                return;
+            }
+
+            references = seen;
+        }
+    }
+
+    private void FreeIfLast(long remaining)
+    {
+        if (remaining == 0)
+        {
+            // Sound: only the one change that brought the count to 0 gets here, and 0 is final, so the block, which came
+            // from this allocator, is freed exactly once and no reference holder is left to read it.
+            _allocator.Free(_samples);
+        }
     }
 
     private static void ThrowIfFormatUnsupported(AudioFormat format)
