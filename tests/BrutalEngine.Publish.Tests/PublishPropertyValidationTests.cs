@@ -29,6 +29,7 @@ public sealed class PublishPropertyValidationTests
     [InlineData("yes")] // an MSBuild comparison would take yes, on, no and off as booleans
     [InlineData("on")]
     [InlineData("1")]
+    [InlineData("true\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEnginePublishSteps_FailsBEP0001(string value) =>
         AssertFailsAsync("BrutalEnginePublishSteps", value, "BEP0001", Boolean("BrutalEnginePublishSteps", value));
@@ -36,6 +37,7 @@ public sealed class PublishPropertyValidationTests
     [Theory]
     [InlineData("yes")]
     [InlineData("no")]
+    [InlineData("true\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEngineCook_FailsBEP0002(string value) =>
         AssertFailsAsync("BrutalEngineCook", value, "BEP0002", Boolean("BrutalEngineCook", value));
@@ -43,6 +45,7 @@ public sealed class PublishPropertyValidationTests
     [Theory]
     [InlineData("yes")]
     [InlineData("no")]
+    [InlineData("false\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEngineCookLocked_FailsBEP0003(string value) =>
         AssertFailsAsync("BrutalEngineCookLocked", value, "BEP0003", Boolean("BrutalEngineCookLocked", value));
@@ -50,6 +53,7 @@ public sealed class PublishPropertyValidationTests
     [Theory]
     [InlineData("yes")]
     [InlineData("no")]
+    [InlineData("true\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEngineCookWarningsAsErrors_FailsBEP0004(string value) =>
         AssertFailsAsync("BrutalEngineCookWarningsAsErrors", value, "BEP0004", Boolean("BrutalEngineCookWarningsAsErrors", value));
@@ -69,6 +73,7 @@ public sealed class PublishPropertyValidationTests
 
     [Theory]
     [InlineData("zip")]
+    [InlineData("auto\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEngineCookCompression_FailsBEP0006(string value) =>
         AssertFailsAsync(
@@ -77,6 +82,7 @@ public sealed class PublishPropertyValidationTests
     [Theory]
     [InlineData("yes")]
     [InlineData("no")]
+    [InlineData("true\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEngineLicenceFiles_FailsBEP0007(string value) =>
         AssertFailsAsync("BrutalEngineLicenceFiles", value, "BEP0007", Boolean("BrutalEngineLicenceFiles", value));
@@ -86,7 +92,9 @@ public sealed class PublishPropertyValidationTests
     [InlineData("x*257")]
     [InlineData("Line one\nLine two")]
     [InlineData("Title\r")]
-    [InlineData("Line one\u2028Line two")]
+    [InlineData("Line one\u0085Line two")] // NEL
+    [InlineData("Line one\u2028Line two")] // line separator
+    [InlineData("Line one\u2029Line two")] // paragraph separator
     public Task Invalid_BrutalEngineCreditsTitle_FailsBEP0008(string value) =>
         AssertFailsAsync(
             "BrutalEngineCreditsTitle", value, "BEP0008",
@@ -94,6 +102,7 @@ public sealed class PublishPropertyValidationTests
 
     [Theory]
     [InlineData("none")]
+    [InlineData("separate\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEngineSymbols_FailsBEP0009(string value) =>
         AssertFailsAsync("BrutalEngineSymbols", value, "BEP0009", $"BrutalEngineSymbols must be separate, keep or delete, found '{value}'.");
@@ -109,6 +118,7 @@ public sealed class PublishPropertyValidationTests
     [InlineData("rar")]
     [InlineData("tar")]
     [InlineData("tarXgz")] // the dot is literal
+    [InlineData("zip\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEngineArchive_FailsBEP0011(string value) =>
         AssertFailsAsync("BrutalEngineArchive", value, "BEP0011", $"BrutalEngineArchive must be none, auto, zip or tar.gz, found '{value}'.");
@@ -118,6 +128,7 @@ public sealed class PublishPropertyValidationTests
     [InlineData("My Game")]
     [InlineData("game/build")]
     [InlineData("caf\u00e9")]
+    [InlineData("game\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEngineArchiveName_FailsBEP0012(string value) =>
         AssertFailsAsync(
@@ -134,6 +145,7 @@ public sealed class PublishPropertyValidationTests
     [Theory]
     [InlineData("on")]
     [InlineData("no")] // equal to off in an MSBuild comparison
+    [InlineData("off\n")] // a valid value followed by a line feed
     [InlineData("")]
     public Task Invalid_BrutalEngineSigning_FailsBEP0014(string value) =>
         AssertFailsAsync("BrutalEngineSigning", value, "BEP0014", $"BrutalEngineSigning must be auto, off or required, found '{value}'.");
