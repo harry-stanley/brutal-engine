@@ -44,9 +44,9 @@
     When these targets run. Both targets below hook BeforeBuild, the first target of a build, and BuildOnlySettings,
     which every path that compiles or publishes runs before it resolves references: first in CoreBuild
     (CoreBuildDependsOn, Microsoft.Common.CurrentVersion.targets, SDK 11.0.101, lines 956-957), first in a publish
-    without a build (_BeforePublishNoBuildTargets, Microsoft.NET.Publish.targets, lines 133-134) and second, after the
+    without a build (_BeforePublishNoBuildTargets, Microsoft.NET.Publish.targets, lines 134-135) and second, after the
     configuration check, in the optimized NativeAOT publish, which never runs Build (_BeforeOptimizedPublishTargets,
-    the same file, lines 159-161). MSBuild runs a target at most once per project build, so each runs once, at the first
+    the same file, lines 160-162). MSBuild runs a target at most once per project build, so each runs once, at the first
     of the two it reaches.
 
     BrutalEngineDevelopmentBuild is false when a RuntimeHostConfigurationOption item named
