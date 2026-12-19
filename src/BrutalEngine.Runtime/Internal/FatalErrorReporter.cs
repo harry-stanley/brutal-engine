@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Platform;
@@ -8,7 +10,8 @@ namespace BrutalEngine.Runtime.Internal;
 
 /// <summary>
 /// Reports a run's fatal failure (docs/design/runtime.md section 2): one <see cref="LogLevel.Critical"/> line, the
-/// message box that the "Which message box" rule picks, and the exit code.
+/// message box that the "Which message box" rule picks, and the exit code. A failure before any options or logger exist
+/// goes through <see cref="ReportBeforeOptions(PreOptionsFailure)"/> instead (section 16).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -86,6 +89,63 @@ internal sealed class FatalErrorReporter
     }
 
     /// <summary>
+    /// Reports a failure before the host starts, when no <see cref="EngineOptions"/> or logger exists
+    /// (docs/design/runtime.md section 16, "Failures before the options exist"), reading the real environment and showing
+    /// SDL's real box when <see cref="PreOptionsFailure.ShowFatalError"/> is <see langword="null"/>.
+    /// </summary>
+    /// <param name="failure">The failure.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="failure"/>'s <see cref="PreOptionsFailure.Title"/>, <see cref="PreOptionsFailure.Message"/> or
+    /// <see cref="PreOptionsFailure.Arguments"/> is <see langword="null"/>.
+    /// </exception>
+    /// <remarks>See <see cref="ReportBeforeOptions(PreOptionsFailure, Func{string, string?}, Func{string, string, bool})"/>.</remarks>
+    public static void ReportBeforeOptions(PreOptionsFailure failure) =>
+        ReportBeforeOptions(failure, Environment.GetEnvironmentVariable, SdlPlatform.TryShowFatalError);
+
+    /// <summary>
+    /// Writes <paramref name="failure"/>'s message and a line break to its standard error, then shows its box unless the
+    /// <c>CI</c> environment variable is set to a non-empty value or its arguments hold <c>--headless</c> or
+    /// <c>--no-graphics</c> (exact, case-sensitive matches of a whole argument).
+    /// </summary>
+    /// <param name="failure">The failure.</param>
+    /// <param name="getEnvironmentVariable">Reads an environment variable: <see langword="null"/> when it isn't set.</param>
+    /// <param name="showSdlFatalError">
+    /// The box used when <see cref="PreOptionsFailure.ShowFatalError"/> is <see langword="null"/>; stands in for
+    /// <see cref="SdlPlatform.TryShowFatalError"/>.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="failure"/>'s <see cref="PreOptionsFailure.Title"/>, <see cref="PreOptionsFailure.Message"/> or
+    /// <see cref="PreOptionsFailure.Arguments"/> is <see langword="null"/>; thrown before anything is written.
+    /// </exception>
+    /// <remarks>
+    /// There is no logger, so a box that returns <see langword="false"/> or throws is ignored after one more line on
+    /// standard error naming why (line breaks in an exception's message become spaces). Nothing else is caught: an
+    /// exception from the writer propagates. Called on the thread that runs the game; holds no state. Allocates.
+    /// </remarks>
+    public static void ReportBeforeOptions(
+        PreOptionsFailure failure,
+        Func<string, string?> getEnvironmentVariable,
+        Func<string, string, bool> showSdlFatalError)
+    {
+        string title = failure.Title ?? throw NullField(nameof(PreOptionsFailure.Title), nameof(failure));
+        string message = failure.Message ?? throw NullField(nameof(PreOptionsFailure.Message), nameof(failure));
+        IReadOnlyList<string> arguments = failure.Arguments ?? throw NullField(nameof(PreOptionsFailure.Arguments), nameof(failure));
+
+        TextWriter standardError = failure.StandardError ?? Console.Error;
+        standardError.WriteLine(message);
+        if (!string.IsNullOrEmpty(getEnvironmentVariable(CiVariable)) || HoldsHeadlessOption(arguments))
+        {
+            return;
+        }
+
+        ShowFatalError(
+            failure.ShowFatalError ?? showSdlFatalError,
+            title,
+            message,
+            reason => standardError.WriteLine($"The fatal error was shown in no message box: {reason.ReplaceLineEndings(" ")}"));
+    }
+
+    /// <summary>
     /// Shows an error box with <paramref name="title"/> and <paramref name="message"/> if the rule picks one (see the
     /// class remarks), and hands the reason of a box that failed to <paramref name="onFailure"/>.
     /// </summary>
@@ -126,11 +186,18 @@ internal sealed class FatalErrorReporter
 
         Func<string, string, bool>? showFatalError = _options.Backends.ShowFatalError
             ?? (_options.Backends.CreatePlatform is null ? _showSdlFatalError : null);
-        if (showFatalError is null)
+        if (showFatalError is not null)
         {
-            return;
+            ShowFatalError(showFatalError, title, message, onFailure);
         }
+    }
 
+    // The exception for a pre-options failure whose field is null.
+    private static ArgumentException NullField(string field, string paramName) => new($"The failure's {field} is null.", paramName);
+
+    // Calls a fatal-error function and hands the reason to onFailure when it returns false or throws.
+    private static void ShowFatalError(Func<string, string, bool> showFatalError, string title, string message, Action<string> onFailure)
+    {
         try
         {
             if (!showFatalError(title, message))
@@ -138,11 +205,26 @@ internal sealed class FatalErrorReporter
                 onFailure("the fatal-error function returned false.");
             }
         }
-#pragma warning disable CA1031 // The rule treats a throwing ShowFatalError like false (docs/design/runtime.md section 2): any exception is reported instead.
+#pragma warning disable CA1031 // The rule treats a throwing ShowFatalError like false (docs/design/runtime.md sections 2 and 16): any exception is reported instead.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
             onFailure($"the fatal-error function threw {exception.GetType().FullName}: {exception.Message}");
         }
+    }
+
+    // Whether the process arguments hold --headless or --no-graphics as a whole argument, matched as the command line
+    // matches option names (ordinal, case-sensitive).
+    private static bool HoldsHeadlessOption(IReadOnlyList<string> arguments)
+    {
+        foreach (string argument in arguments)
+        {
+            if (argument is "--headless" or "--no-graphics")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

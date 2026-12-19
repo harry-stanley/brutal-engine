@@ -18,6 +18,8 @@ public sealed class HostEnumTests
         (typeof(HostExitCode), "Crashed", 70),
 
         (typeof(HostStep), "None", 0),
+        // Section 16, PJ-1: failures before the host starts.
+        (typeof(HostStep), "Project", 5),
         (typeof(HostStep), "Configure", 10),
         (typeof(HostStep), "Logging", 20),
         (typeof(HostStep), "GraphicsBackend", 30),

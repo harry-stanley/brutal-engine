@@ -187,6 +187,7 @@ BrutalEngine.Runtime.HostStep.Modules = 100 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.ModulesStop = 150 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.None = 0 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.Platform = 40 -> BrutalEngine.Runtime.HostStep
+BrutalEngine.Runtime.HostStep.Project = 5 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.Running = 130 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.Splash = 110 -> BrutalEngine.Runtime.HostStep
 BrutalEngine.Runtime.HostStep.Teardown = 160 -> BrutalEngine.Runtime.HostStep

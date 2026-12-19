@@ -4,6 +4,7 @@ using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
 using BrutalEngine.Platform;
+using BrutalEngine.Runtime.Internal;
 using BrutalEngine.Runtime.Internal.CommandLine;
 using BrutalEngine.Runtime.Tests.Lifecycle;
 using BrutalEngine.TestUtilities;
@@ -15,6 +16,19 @@ public sealed class EngineCommandLineTests
 {
     // A fully qualified path on the OS the test runs on.
     private static string FullPath => OperatingSystem.IsWindows() ? @"C:\Games\Rocket\vulkan-1.dll" : "/opt/rocket/libvulkan.so.1";
+
+    // The usage text as it was before --project was added, copied by hand: runs without the flag print exactly this.
+    private const string TodaysUsageText =
+        "Engine options (each at most once):\n"
+        + "  --headless               render without a window on the desktop\n"
+        + "  --no-graphics            run with no window, no GPU device and no splash\n"
+        + "  --frames <n>             exit after n frames, 1 to 2147483647\n"
+        + "  --size <w>x<h>           the window's content size, each side 1 to 16384\n"
+        + "  --gpu <selection>        the GPU: auto, index:<n>, name:<text> or type:<other|discrete|integrated|virtual|cpu>\n"
+        + "  --validation             turn on the graphics API's validation\n"
+        + "  --vulkan-loader <path>   the Vulkan loader to load, a fully qualified path\n"
+        + "  --log-level <level>      the lowest level logged: trace, debug, information, warning, error or critical\n"
+        + "  --user-data <dir>        the per-user data directory, a fully qualified path";
 
     public static TheoryData<string> OptionRows() =>
     [
@@ -306,6 +320,48 @@ public sealed class EngineCommandLineTests
     }
 
     [Fact]
+    public void Usage_WithProjectFlag_ListsProject()
+    {
+        using HostHarness harness = new();
+
+        (HostRunResult result, string printed) = RunUsageError(harness, listProjectOption: true);
+
+        // The usage text gains one line for --project, after every engine option, which keeps its line unchanged.
+        const string ProjectLine = "  --project <dir>          the game project's folder, a fully qualified path";
+        Assert.Equal(TodaysUsageText + "\n" + ProjectLine, UsageText.WithProject);
+        Assert.Equal(1, Count(UsageText.WithProject, "  --project "));
+        Assert.Equal(
+            "Unknown option '--bogus'." + Environment.NewLine + UsageText.WithProject + Environment.NewLine,
+            printed);
+        Assert.Equal(HostExitCode.Usage, result.ExitCode);
+        Assert.Equal(HostStep.Configure, result.Failure?.Step);
+        Assert.Empty(harness.Journal);
+    }
+
+    [Fact]
+    public void Usage_WithoutFlag_Unchanged()
+    {
+        using HostHarness harness = new();
+
+        (HostRunResult result, string printed) = RunUsageError(harness, listProjectOption: false);
+
+        // Byte for byte the text before --project existed, through the flag's overload and through the overload the
+        // public Execute forwards to (which has no flag).
+        Assert.Equal(TodaysUsageText, UsageText.Text);
+        string expected = "Unknown option '--bogus'." + Environment.NewLine + TodaysUsageText + Environment.NewLine;
+        Assert.Equal(expected, printed);
+        Assert.Equal(HostExitCode.Usage, result.ExitCode);
+
+        int liveSdlRuns = 0;
+        StringWriter error = new();
+        HostRunResult viaDefault = GameHost.Execute(
+            new ProbeGame(harness), CodeOptions(harness, ["--bogus"]), ref liveSdlRuns, _ => HostHarness.Error("SDL"), error);
+        Assert.Equal(HostExitCode.Usage, viaDefault.ExitCode);
+        Assert.Equal(expected, error.ToString());
+        Assert.DoesNotContain("--project", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Headless_ReachesThePlatformAsOffscreen()
     {
         using HostHarness harness = new() { PlatformFailure = HostHarness.Error("platform") };
@@ -408,6 +464,23 @@ public sealed class EngineCommandLineTests
         StringWriter error = new();
         HostRunResult result = GameHost.Execute(game, options, ref liveSdlRuns, _ => HostHarness.Error("SDL"), error);
         return (result, seen, minimum, error.ToString());
+    }
+
+    // A usage error (an unknown option) through the internal overload that takes the --project flag; returns the result
+    // and what was printed.
+    private static (HostRunResult Result, string Printed) RunUsageError(HostHarness harness, bool listProjectOption)
+    {
+        int liveSdlRuns = 0;
+        StringWriter error = new();
+        HostRunResult result = GameHost.Execute(
+            new ProbeGame(harness),
+            CodeOptions(harness, ["--bogus"]),
+            ref liveSdlRuns,
+            (_, _) => HostHarness.Error("SDL"),
+            HostRun.CreateVulkanBackend,
+            error,
+            listProjectOption);
+        return (result, error.ToString());
     }
 
     // The lowest level the logger has enabled for a new category, or null when none is.
