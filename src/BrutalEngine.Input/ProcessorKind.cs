@@ -21,7 +21,11 @@ public enum ProcessorKind : byte
     /// <summary>Multiplies a value by a factor, or each component of a 2D value by its own factor.</summary>
     Scale = 2,
 
-    /// <summary>Negates a value, or the chosen components of a 2D value.</summary>
+    /// <summary>
+    /// Negates a scalar when the processor's <see cref="InputProcessor.X"/> argument is 1, and each component of a 2D
+    /// value whose argument (<see cref="InputProcessor.X"/> or <see cref="InputProcessor.Y"/>) is 1; an argument of 0
+    /// keeps its part unchanged.
+    /// </summary>
     Invert = 3,
 
     /// <summary>

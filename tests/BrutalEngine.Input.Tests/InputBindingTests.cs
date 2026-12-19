@@ -12,6 +12,7 @@ public sealed class InputBindingTests
     private const string CompositeProperty = nameof(InputBinding.Composite);
     private const string PartsProperty = nameof(InputBinding.Parts);
     private const string ModifiersProperty = nameof(InputBinding.Modifiers);
+    private const string ProcessorsProperty = nameof(InputBinding.Processors);
 
     [Fact]
     public void Defaults()
@@ -26,15 +27,28 @@ public sealed class InputBindingTests
         Assert.Empty(binding.Modifiers);
     }
 
+    [Fact]
+    public void Processors_DefaultEmpty()
+    {
+        InputBinding binding = new() { Control = InputControl.ForKey(Scancode.Space) };
+
+        Assert.NotNull(binding.Processors);
+        Assert.Empty(binding.Processors);
+    }
+
     [Theory]
     [InlineData(ControlProperty)]
     [InlineData(CompositeProperty)]
     [InlineData(PartsProperty)]
     [InlineData(ModifiersProperty)]
+    [InlineData(ProcessorsProperty)]
     public void With_KeepsOtherProperties(string property)
     {
         // Every property starts at a value other than its default, so a with expression that resets one shows.
         InputBinding original = Full();
+        IReadOnlyList<CompositeControl> originalParts = original.Parts;
+        IReadOnlyList<InputControl> originalModifiers = original.Modifiers;
+        IReadOnlyList<InputProcessor> originalProcessors = original.Processors;
         var control = InputControl.ForMouseButton(MouseButton.Right);
         const CompositeKind composite = CompositeKind.Axis1D;
         CompositeControl[] parts =
@@ -43,6 +57,7 @@ public sealed class InputBindingTests
             new(CompositePart.Positive, InputControl.ForKey(Scancode.Right)),
         ];
         InputControl[] modifiers = [InputControl.ForKey(Scancode.Lalt)];
+        InputProcessor[] processors = [InputProcessor.Invert(true, false)];
 
         InputBinding changed = property switch
         {
@@ -50,6 +65,7 @@ public sealed class InputBindingTests
             CompositeProperty => original with { Composite = composite },
             PartsProperty => original with { Parts = parts },
             ModifiersProperty => original with { Modifiers = modifiers },
+            ProcessorsProperty => original with { Processors = processors },
             _ => throw new ArgumentOutOfRangeException(nameof(property)),
         };
 
@@ -57,6 +73,7 @@ public sealed class InputBindingTests
         Assert.Equal(property == CompositeProperty ? composite : original.Composite, changed.Composite);
         Assert.Same(property == PartsProperty ? parts : original.Parts, changed.Parts);
         Assert.Same(property == ModifiersProperty ? modifiers : original.Modifiers, changed.Modifiers);
+        Assert.Same(property == ProcessorsProperty ? processors : original.Processors, changed.Processors);
         Assert.NotEqual(original, changed);
         Assert.NotSame(original, changed);
 
@@ -64,6 +81,9 @@ public sealed class InputBindingTests
         InputBinding again = Full();
         Assert.Equal(again.Control, original.Control);
         Assert.Equal(again.Composite, original.Composite);
+        Assert.Same(originalParts, original.Parts);
+        Assert.Same(originalModifiers, original.Modifiers);
+        Assert.Same(originalProcessors, original.Processors);
     }
 
     [Fact]
@@ -76,6 +96,7 @@ public sealed class InputBindingTests
             Composite = a.Composite,
             Parts = a.Parts,
             Modifiers = a.Modifiers,
+            Processors = a.Processors,
         };
 
         Assert.Equal(a, b);
@@ -91,11 +112,14 @@ public sealed class InputBindingTests
 
         InputBinding otherParts = a with { Parts = [.. a.Parts] };
         InputBinding otherModifiers = a with { Modifiers = [.. a.Modifiers] };
+        InputBinding otherProcessors = a with { Processors = [.. a.Processors] };
 
         Assert.Equal(a.Parts, otherParts.Parts);
         Assert.NotEqual(a, otherParts);
         Assert.Equal(a.Modifiers, otherModifiers.Modifiers);
         Assert.NotEqual(a, otherModifiers);
+        Assert.Equal(a.Processors, otherProcessors.Processors);
+        Assert.NotEqual(a, otherProcessors);
     }
 
     [Fact]
@@ -115,13 +139,16 @@ public sealed class InputBindingTests
     {
         InputBinding binding = Full();
         InputBinding other = Full() with { Control = InputControl.ForKey(Scancode.B) };
+
+        // An equal copy, so equality goes on past Control to compare every list.
+        InputBinding copy = binding with { };
         object boxed = other;
-        _ = Exercise(binding, other, boxed, 1);
+        _ = Exercise(binding, other, copy, boxed, 1);
 
         GC.Collect();
         long before = GC.GetAllocatedBytesForCurrentThread();
 
-        long checksum = Exercise(binding, other, boxed, 1000);
+        long checksum = Exercise(binding, other, copy, boxed, 1000);
 
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
@@ -130,18 +157,21 @@ public sealed class InputBindingTests
 
     // Calls every member of a created binding except ToString and with, folding each result into the checksum.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static long Exercise(InputBinding binding, InputBinding other, object boxed, int rounds)
+    private static long Exercise(InputBinding binding, InputBinding other, InputBinding copy, object boxed, int rounds)
     {
         long checksum = 0;
         for (int i = 0; i < rounds; i++)
         {
             checksum += binding.Control.Code + (long)binding.Composite;
-            checksum += binding.Parts.Count + binding.Modifiers.Count;
+            checksum += binding.Parts.Count + binding.Modifiers.Count + binding.Processors.Count;
             checksum += binding.GetHashCode();
             checksum += binding.Equals(other) ? 1 : 0;
+            checksum += binding.Equals(copy) ? 1 : 0;
             checksum += binding.Equals(boxed) ? 1 : 0;
             checksum += binding == other ? 1 : 0;
+            checksum += binding == copy ? 1 : 0;
             checksum += binding != other ? 1 : 0;
+            checksum += binding != copy ? 1 : 0;
         }
 
         return checksum;
@@ -160,5 +190,6 @@ public sealed class InputBindingTests
             new(CompositePart.Right, InputControl.ForKey(Scancode.D)),
         ],
         Modifiers = [InputControl.ForKey(Scancode.Lctrl), InputControl.ForKey(Scancode.Lshift)],
+        Processors = [InputProcessor.Deadzone(0.25f, 0.75f), InputProcessor.Scale(2f, 3f)],
     };
 }
