@@ -43,6 +43,8 @@ namespace BrutalEngine.Assets.Packs;
 /// The first failed check is reported, and its message starts with the pack's <see cref="Name"/> and names the
 /// field, for example <c>game.bepack: FormatVersion 0</c> or <c>game.bepack: TocEnd 4160 is past FileLength 4096</c>.
 /// An entry's failure also names the entry's index: <c>game.bepack: entry 12 Compression 3, expected 0, 1 or 2</c>.
+/// Raw bytes (magic, kind, reserved and padding bytes), <c>Flags</c> and CRCs are written in hexadecimal with a
+/// <c>0x</c> prefix (<c>0x01</c>); counts, offsets, lengths, indexes and codes such as <c>Compression</c> in decimal.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
@@ -420,7 +422,7 @@ public sealed class AssetPack : IDisposable
             return Fail(
                 ErrorKind.InvalidData,
                 name,
-                $"entry {index} Kind bytes {kind[0]:x2} {kind[1]:x2} {kind[2]:x2} {kind[3]:x2}, expected four ASCII letters or digits");
+                $"entry {index} Kind bytes 0x{kind[0]:x2} 0x{kind[1]:x2} 0x{kind[2]:x2} 0x{kind[3]:x2}, expected four ASCII letters or digits");
         }
 
         byte compression = entry[CompressionOffset];

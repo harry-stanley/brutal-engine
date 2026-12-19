@@ -53,7 +53,7 @@ public sealed class AssetPackEntryTests
             Text($"game.bepack: entry 1 Id {TestPacks.FirstId}, expected above entry 0's Id {TestPacks.FirstId}")),
         ["KindBeforeCompression"] = (
             () => PackWriter.WithEntryBytes(Patched(1, KindOffset, "BL@B"u8.ToArray()), 1, CompressionOffset, [3]),
-            "game.bepack: entry 1 Kind bytes 42 4c 40 42, expected four ASCII letters or digits"),
+            "game.bepack: entry 1 Kind bytes 0x42 0x4c 0x40 0x42, expected four ASCII letters or digits"),
         ["CompressionBeforeReserved"] = (
             () => Patched(1, CompressionOffset, 3, 1),
             "game.bepack: entry 1 Compression 3, expected 0, 1 or 2"),
@@ -143,7 +143,7 @@ public sealed class AssetPackEntryTests
 
         AssertFailure(
             Open(pack),
-            Text($"game.bepack: entry 1 Kind bytes {kind[0]:x2} {kind[1]:x2} {kind[2]:x2} {kind[3]:x2}, expected four ASCII letters or digits"));
+            Text($"game.bepack: entry 1 Kind bytes 0x{kind[0]:x2} 0x{kind[1]:x2} 0x{kind[2]:x2} 0x{kind[3]:x2}, expected four ASCII letters or digits"));
     }
 
     [Fact]
