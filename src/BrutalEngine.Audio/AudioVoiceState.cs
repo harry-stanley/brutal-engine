@@ -1,0 +1,29 @@
+namespace BrutalEngine.Audio;
+
+/// <summary>Where a voice is in its life, as the audio engine reports it for an <see cref="AudioVoice"/>.</summary>
+/// <remarks>The values are fixed: new members are only ever added, never renumbered (docs/design/audio.md section 1).</remarks>
+public enum AudioVoiceState
+{
+    /// <summary>No voice (value 0, the default): the state of <c>default(AudioVoice)</c>.</summary>
+    None = 0,
+
+    /// <summary>
+    /// The mixer hasn't taken the voice's play command yet or, for a streamed voice, hasn't buffered its first block.
+    /// </summary>
+    Pending = 1,
+
+    /// <summary>The mixer is playing the voice.</summary>
+    Playing = 2,
+
+    /// <summary>The voice is paused and keeps its position until it's resumed.</summary>
+    Paused = 3,
+
+    /// <summary>The voice is fading out after a stop, and finishes when the fade ends.</summary>
+    Stopping = 4,
+
+    /// <summary>
+    /// The voice has finished and never plays again; an <see cref="AudioFinishReason"/> says why. A rejected voice is
+    /// finished from the start.
+    /// </summary>
+    Finished = 5,
+}

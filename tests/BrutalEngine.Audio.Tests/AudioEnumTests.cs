@@ -16,11 +16,33 @@ public sealed class AudioEnumTests
     }
 
     [Fact]
+    public void AudioVoiceState_Values_MatchTheNote()
+    {
+        // Written from docs/design/audio.md section 1: None = 0, Pending, Playing, Paused, Stopping, Finished.
+        AssertMembers<AudioVoiceState>(
+            [("None", 0), ("Pending", 1), ("Playing", 2), ("Paused", 3), ("Stopping", 4), ("Finished", 5)]);
+    }
+
+    [Fact]
+    public void AudioFinishReason_Values_MatchTheNote()
+    {
+        // Written from docs/design/audio.md section 1:
+        // None = 0, Ended, Stopped, Stolen, Rejected, ScopeStopped, ClipDisposed, Failed.
+        AssertMembers<AudioFinishReason>(
+        [
+            ("None", 0), ("Ended", 1), ("Stopped", 2), ("Stolen", 3), ("Rejected", 4), ("ScopeStopped", 5),
+            ("ClipDisposed", 6), ("Failed", 7),
+        ]);
+    }
+
+    [Fact]
     public void Flags_OnlyAudioCodecs()
     {
         Assert.True(Attribute.IsDefined(typeof(AudioCodecs), typeof(FlagsAttribute)));
         Assert.False(Attribute.IsDefined(typeof(AudioCodec), typeof(FlagsAttribute)));
         Assert.False(Attribute.IsDefined(typeof(AudioSampleFormat), typeof(FlagsAttribute)));
+        Assert.False(Attribute.IsDefined(typeof(AudioVoiceState), typeof(FlagsAttribute)));
+        Assert.False(Attribute.IsDefined(typeof(AudioFinishReason), typeof(FlagsAttribute)));
     }
 
     [Fact]

@@ -12,6 +12,15 @@ BrutalEngine.Audio.AudioCodec.Vorbis = 1 -> BrutalEngine.Audio.AudioCodec
 BrutalEngine.Audio.AudioCodecs
 BrutalEngine.Audio.AudioCodecs.None = 0 -> BrutalEngine.Audio.AudioCodecs
 BrutalEngine.Audio.AudioCodecs.Vorbis = 1 -> BrutalEngine.Audio.AudioCodecs
+BrutalEngine.Audio.AudioFinishReason
+BrutalEngine.Audio.AudioFinishReason.ClipDisposed = 6 -> BrutalEngine.Audio.AudioFinishReason
+BrutalEngine.Audio.AudioFinishReason.Ended = 1 -> BrutalEngine.Audio.AudioFinishReason
+BrutalEngine.Audio.AudioFinishReason.Failed = 7 -> BrutalEngine.Audio.AudioFinishReason
+BrutalEngine.Audio.AudioFinishReason.None = 0 -> BrutalEngine.Audio.AudioFinishReason
+BrutalEngine.Audio.AudioFinishReason.Rejected = 4 -> BrutalEngine.Audio.AudioFinishReason
+BrutalEngine.Audio.AudioFinishReason.ScopeStopped = 5 -> BrutalEngine.Audio.AudioFinishReason
+BrutalEngine.Audio.AudioFinishReason.Stolen = 3 -> BrutalEngine.Audio.AudioFinishReason
+BrutalEngine.Audio.AudioFinishReason.Stopped = 2 -> BrutalEngine.Audio.AudioFinishReason
 BrutalEngine.Audio.AudioFormat
 BrutalEngine.Audio.AudioFormat.AudioFormat() -> void
 BrutalEngine.Audio.AudioFormat.AudioFormat(int SampleRate, int Channels) -> void
@@ -50,6 +59,13 @@ BrutalEngine.Audio.AudioVoice.Equals(BrutalEngine.Audio.AudioVoice other) -> boo
 BrutalEngine.Audio.AudioVoice.IsNone.get -> bool
 BrutalEngine.Audio.AudioVoice.Value.get -> BrutalEngine.Core.Handle
 BrutalEngine.Audio.AudioVoice.Value.init -> void
+BrutalEngine.Audio.AudioVoiceState
+BrutalEngine.Audio.AudioVoiceState.Finished = 5 -> BrutalEngine.Audio.AudioVoiceState
+BrutalEngine.Audio.AudioVoiceState.None = 0 -> BrutalEngine.Audio.AudioVoiceState
+BrutalEngine.Audio.AudioVoiceState.Paused = 3 -> BrutalEngine.Audio.AudioVoiceState
+BrutalEngine.Audio.AudioVoiceState.Pending = 1 -> BrutalEngine.Audio.AudioVoiceState
+BrutalEngine.Audio.AudioVoiceState.Playing = 2 -> BrutalEngine.Audio.AudioVoiceState
+BrutalEngine.Audio.AudioVoiceState.Stopping = 4 -> BrutalEngine.Audio.AudioVoiceState
 BrutalEngine.Audio.Backend.AudioDeviceInfo
 BrutalEngine.Audio.Backend.AudioDeviceInfo.AudioDeviceInfo() -> void
 BrutalEngine.Audio.Backend.AudioDeviceInfo.AudioDeviceInfo(string! Name, BrutalEngine.Audio.AudioFormat PreferredFormat) -> void
