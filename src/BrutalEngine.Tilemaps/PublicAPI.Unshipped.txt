@@ -1,4 +1,12 @@
 #nullable enable
+BrutalEngine.Tilemaps.TileCell
+BrutalEngine.Tilemaps.TileCell.IsEmpty.get -> bool
+BrutalEngine.Tilemaps.TileCell.RawValue.get -> uint
+BrutalEngine.Tilemaps.TileCell.Tile.get -> int
+BrutalEngine.Tilemaps.TileCell.TileCell() -> void
+BrutalEngine.Tilemaps.TileCell.TileCell(int tileset, int tile, BrutalEngine.Tilemaps.TileTransform transform = BrutalEngine.Tilemaps.TileTransform.None) -> void
+BrutalEngine.Tilemaps.TileCell.Tileset.get -> int
+BrutalEngine.Tilemaps.TileCell.Transform.get -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileCoord
 BrutalEngine.Tilemaps.TileCoord.Deconstruct(out int X, out int Y) -> void
 BrutalEngine.Tilemaps.TileCoord.Equals(BrutalEngine.Tilemaps.TileCoord other) -> bool
@@ -28,8 +36,10 @@ BrutalEngine.Tilemaps.TileTransform.Diagonal = 4 -> BrutalEngine.Tilemaps.TileTr
 BrutalEngine.Tilemaps.TileTransform.FlipX = 1 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.FlipY = 2 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransform
+override BrutalEngine.Tilemaps.TileCell.ToString() -> string!
 override BrutalEngine.Tilemaps.TileCoord.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TileRect.GetHashCode() -> int
+static BrutalEngine.Tilemaps.TileCell.Empty.get -> BrutalEngine.Tilemaps.TileCell
 static BrutalEngine.Tilemaps.TileCoord.operator !=(BrutalEngine.Tilemaps.TileCoord left, BrutalEngine.Tilemaps.TileCoord right) -> bool
 static BrutalEngine.Tilemaps.TileCoord.operator ==(BrutalEngine.Tilemaps.TileCoord left, BrutalEngine.Tilemaps.TileCoord right) -> bool
 static BrutalEngine.Tilemaps.TileRect.operator !=(BrutalEngine.Tilemaps.TileRect left, BrutalEngine.Tilemaps.TileRect right) -> bool
