@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../tools/BrutalEngine.Importers/BrutalEngine.Importers.csproj" />
+  </ItemGroup>
+</Project>

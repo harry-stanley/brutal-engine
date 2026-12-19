@@ -21,6 +21,9 @@
     <Project Path="samples/HelloWindow/HelloWindow.csproj" />
     <Project Path="samples/SpriteStress/SpriteStress.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/BrutalEngine.Importers/BrutalEngine.Importers.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/BrutalEngine.Analyzers.Tests/BrutalEngine.Analyzers.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Aot.Smoke/BrutalEngine.Aot.Smoke.csproj" />
@@ -34,6 +37,7 @@
     <Project Path="tests/BrutalEngine.Graphics.Conformance/BrutalEngine.Graphics.Conformance.csproj" />
     <Project Path="tests/BrutalEngine.Graphics.Tests/BrutalEngine.Graphics.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Graphics.Vulkan.Tests/BrutalEngine.Graphics.Vulkan.Tests.csproj" />
+    <Project Path="tests/BrutalEngine.Importers.Tests/BrutalEngine.Importers.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Input.Tests/BrutalEngine.Input.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Platform.Tests/BrutalEngine.Platform.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Platform.Sdl3.Tests/BrutalEngine.Platform.Sdl3.Tests.csproj" />
