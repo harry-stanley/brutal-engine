@@ -38,6 +38,18 @@ BrutalEngine.Rendering2D.CameraView2D.WorldToClip.get -> System.Numerics.Matrix3
 BrutalEngine.Rendering2D.CameraView2D.WorldToClip.init -> void
 BrutalEngine.Rendering2D.CameraView2D.WorldToPixels.get -> System.Numerics.Matrix3x2
 BrutalEngine.Rendering2D.CameraView2D.WorldToPixels.init -> void
+BrutalEngine.Rendering2D.FramePacket2DOptions
+BrutalEngine.Rendering2D.FramePacket2DOptions.<Clone>$() -> BrutalEngine.Rendering2D.FramePacket2DOptions!
+BrutalEngine.Rendering2D.FramePacket2DOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
+BrutalEngine.Rendering2D.FramePacket2DOptions.Allocator.init -> void
+BrutalEngine.Rendering2D.FramePacket2DOptions.Equals(BrutalEngine.Rendering2D.FramePacket2DOptions? other) -> bool
+BrutalEngine.Rendering2D.FramePacket2DOptions.FramePacket2DOptions() -> void
+BrutalEngine.Rendering2D.FramePacket2DOptions.InitialCapacity.get -> int
+BrutalEngine.Rendering2D.FramePacket2DOptions.InitialCapacity.init -> void
+BrutalEngine.Rendering2D.FramePacket2DOptions.MaxCapacity.get -> int
+BrutalEngine.Rendering2D.FramePacket2DOptions.MaxCapacity.init -> void
+BrutalEngine.Rendering2D.FramePacket2DOptions.Name.get -> string!
+BrutalEngine.Rendering2D.FramePacket2DOptions.Name.init -> void
 BrutalEngine.Rendering2D.LayerSortMode
 BrutalEngine.Rendering2D.LayerSortMode.Batched = 0 -> BrutalEngine.Rendering2D.LayerSortMode
 BrutalEngine.Rendering2D.LayerSortMode.Submission = 1 -> BrutalEngine.Rendering2D.LayerSortMode
@@ -69,6 +81,19 @@ BrutalEngine.Rendering2D.RenderLayer.Equals(BrutalEngine.Rendering2D.RenderLayer
 BrutalEngine.Rendering2D.RenderLayer.RenderLayer() -> void
 BrutalEngine.Rendering2D.RenderLayer.RenderLayer(int value) -> void
 BrutalEngine.Rendering2D.RenderLayer.Value.get -> int
+BrutalEngine.Rendering2D.Sprite2D
+BrutalEngine.Rendering2D.Sprite2D.Color -> uint
+BrutalEngine.Rendering2D.Sprite2D.Flags -> BrutalEngine.Rendering2D.SpriteFlags
+BrutalEngine.Rendering2D.Sprite2D.Layer -> BrutalEngine.Rendering2D.RenderLayer
+BrutalEngine.Rendering2D.Sprite2D.Material -> BrutalEngine.Rendering2D.MaterialHandle
+BrutalEngine.Rendering2D.Sprite2D.MaterialData -> uint
+BrutalEngine.Rendering2D.Sprite2D.Order -> short
+BrutalEngine.Rendering2D.Sprite2D.PickId -> ulong
+BrutalEngine.Rendering2D.Sprite2D.Quad -> BrutalEngine.Rendering2D.Rect2D
+BrutalEngine.Rendering2D.Sprite2D.Sprite2D() -> void
+BrutalEngine.Rendering2D.Sprite2D.Texture -> BrutalEngine.Graphics.TextureViewHandle
+BrutalEngine.Rendering2D.Sprite2D.Transform -> System.Numerics.Matrix3x2
+BrutalEngine.Rendering2D.Sprite2D.Uv -> BrutalEngine.Rendering2D.Rect2D
 BrutalEngine.Rendering2D.SpriteFlags
 BrutalEngine.Rendering2D.SpriteFlags.FlipX = 1 -> BrutalEngine.Rendering2D.SpriteFlags
 BrutalEngine.Rendering2D.SpriteFlags.FlipY = 2 -> BrutalEngine.Rendering2D.SpriteFlags
@@ -88,6 +113,9 @@ BrutalEngine.Rendering2D.TexelRect.X.init -> void
 BrutalEngine.Rendering2D.TexelRect.Y.get -> int
 BrutalEngine.Rendering2D.TexelRect.Y.init -> void
 override BrutalEngine.Rendering2D.CameraView2D.GetHashCode() -> int
+override BrutalEngine.Rendering2D.FramePacket2DOptions.Equals(object? obj) -> bool
+override BrutalEngine.Rendering2D.FramePacket2DOptions.GetHashCode() -> int
+override BrutalEngine.Rendering2D.FramePacket2DOptions.ToString() -> string!
 override BrutalEngine.Rendering2D.MaterialHandle.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.MaterialHandle.GetHashCode() -> int
 override BrutalEngine.Rendering2D.MaterialHandle.ToString() -> string!
@@ -99,6 +127,8 @@ override BrutalEngine.Rendering2D.TexelRect.GetHashCode() -> int
 static BrutalEngine.Rendering2D.Camera2D.Default.get -> BrutalEngine.Rendering2D.Camera2D
 static BrutalEngine.Rendering2D.CameraView2D.operator !=(BrutalEngine.Rendering2D.CameraView2D left, BrutalEngine.Rendering2D.CameraView2D right) -> bool
 static BrutalEngine.Rendering2D.CameraView2D.operator ==(BrutalEngine.Rendering2D.CameraView2D left, BrutalEngine.Rendering2D.CameraView2D right) -> bool
+static BrutalEngine.Rendering2D.FramePacket2DOptions.operator !=(BrutalEngine.Rendering2D.FramePacket2DOptions? left, BrutalEngine.Rendering2D.FramePacket2DOptions? right) -> bool
+static BrutalEngine.Rendering2D.FramePacket2DOptions.operator ==(BrutalEngine.Rendering2D.FramePacket2DOptions? left, BrutalEngine.Rendering2D.FramePacket2DOptions? right) -> bool
 static BrutalEngine.Rendering2D.MaterialHandle.operator !=(BrutalEngine.Rendering2D.MaterialHandle left, BrutalEngine.Rendering2D.MaterialHandle right) -> bool
 static BrutalEngine.Rendering2D.MaterialHandle.operator ==(BrutalEngine.Rendering2D.MaterialHandle left, BrutalEngine.Rendering2D.MaterialHandle right) -> bool
 static BrutalEngine.Rendering2D.Rect2D.FromMinMax(System.Numerics.Vector2 min, System.Numerics.Vector2 max) -> BrutalEngine.Rendering2D.Rect2D
