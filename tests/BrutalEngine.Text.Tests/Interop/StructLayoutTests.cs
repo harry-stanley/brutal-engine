@@ -1,0 +1,201 @@
+using System;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using BrutalEngine.Text.Interop;
+using Xunit;
+
+namespace BrutalEngine.Text.Tests.Interop;
+
+/// <summary>
+/// The FreeType structs Text allocates or embeds, against the design note's layout table (docs/design/text.md
+/// section 2, "Per-OS struct layouts: <c>CLong</c>").
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every expected value below is written by hand from the note: the C# declarations of its sketch and the offsets and
+/// sizes clang measured from the pinned headers for <c>x86_64-pc-linux-gnu</c> and <c>x86_64-pc-windows-msvc</c>.
+/// Nothing is generated from the code under test. The layout rows pick the column of the OS they run on:
+/// win-x64 (LLP64, C <c>long</c> is 4 bytes) on Windows, linux-x64 (LP64, 8 bytes) everywhere else. CI runs them on
+/// both; other OSes (osx-arm64 is LP64 too) are not run.
+/// </para>
+/// <para>
+/// Offsets are measured with <see cref="Marshal.OffsetOf(Type, string)"/>, function-pointer fields included (.NET 11
+/// lays them out as pointer-sized fields). Every mirror is blittable (integers, pointers, <see cref="CLong"/>), and the
+/// runtime gives a blittable sequential struct the same layout in managed and native memory, so the marshalled offset
+/// is the offset FreeType reads. Sizes are <see cref="Unsafe.SizeOf{T}"/>, the size of the managed value itself.
+/// </para>
+/// </remarks>
+public sealed class StructLayoutTests
+{
+    private const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    /// <summary>Each mirror's instance fields in declaration order, as the note's C# sketch declares them.</summary>
+    public static TheoryData<string, string[]> NoteFields => new()
+    {
+        { nameof(FtVector), ["X: CLong", "Y: CLong"] },
+        { nameof(FtBBox), ["XMin: CLong", "YMin: CLong", "XMax: CLong", "YMax: CLong"] },
+        { nameof(FtBitmapSize), ["Height: short", "Width: short", "Size: CLong", "XPpem: CLong", "YPpem: CLong"] },
+        {
+            nameof(FtBitmap),
+            [
+                "Rows: uint", "Width: uint", "Pitch: int", "Buffer: byte*", "NumGrays: ushort", "PixelMode: byte",
+                "PaletteMode: byte", "Palette: void*",
+            ]
+        },
+        { nameof(FtGeneric), ["Data: void*", "Finalizer: nint"] },
+        {
+            nameof(FtMemoryRec),
+            [
+                "User: nint",
+                "Alloc: delegate* unmanaged[Cdecl]<FtMemoryRec*, CLong, void*>",
+                "Free: delegate* unmanaged[Cdecl]<FtMemoryRec*, void*, void>",
+                "Realloc: delegate* unmanaged[Cdecl]<FtMemoryRec*, CLong, CLong, void*, void*>",
+            ]
+        },
+    };
+
+    /// <summary>The note's table: every field's offset in bytes, linux-x64 then win-x64.</summary>
+    public static TheoryData<string, string, int, int> NoteOffsets => new()
+    {
+        // FT_Vector (freetype/ftimage.h:75-80): x 0/0, y 8/4.
+        { nameof(FtVector), "X", 0, 0 },
+        { nameof(FtVector), "Y", 8, 4 },
+
+        // FT_BBox (freetype/ftimage.h:118-123): xMin 0/0, yMin 8/4, xMax 16/8, yMax 24/12.
+        { nameof(FtBBox), "XMin", 0, 0 },
+        { nameof(FtBBox), "YMin", 8, 4 },
+        { nameof(FtBBox), "XMax", 16, 8 },
+        { nameof(FtBBox), "YMax", 24, 12 },
+
+        // FT_Bitmap_Size (freetype/freetype.h:506-516): height 0=, width 2=, size 8/4, x_ppem 16/8, y_ppem 24/12.
+        { nameof(FtBitmapSize), "Height", 0, 0 },
+        { nameof(FtBitmapSize), "Width", 2, 2 },
+        { nameof(FtBitmapSize), "Size", 8, 4 },
+        { nameof(FtBitmapSize), "XPpem", 16, 8 },
+        { nameof(FtBitmapSize), "YPpem", 24, 12 },
+
+        // FT_Bitmap (freetype/ftimage.h:275-286): rows 0=, width 4=, pitch 8=, buffer 16=, num_grays 24=,
+        // pixel_mode 26=, palette_mode 27=, palette 32=.
+        { nameof(FtBitmap), "Rows", 0, 0 },
+        { nameof(FtBitmap), "Width", 4, 4 },
+        { nameof(FtBitmap), "Pitch", 8, 8 },
+        { nameof(FtBitmap), "Buffer", 16, 16 },
+        { nameof(FtBitmap), "NumGrays", 24, 24 },
+        { nameof(FtBitmap), "PixelMode", 26, 26 },
+        { nameof(FtBitmap), "PaletteMode", 27, 27 },
+        { nameof(FtBitmap), "Palette", 32, 32 },
+
+        // FT_Generic (freetype/fttypes.h:468-473): data 0=, finalizer 8=.
+        { nameof(FtGeneric), "Data", 0, 0 },
+        { nameof(FtGeneric), "Finalizer", 8, 8 },
+
+        // struct FT_MemoryRec_ (freetype/ftsystem.h:169-175): user 0=, alloc 8=, free 16=, realloc 24=.
+        { nameof(FtMemoryRec), "User", 0, 0 },
+        { nameof(FtMemoryRec), "Alloc", 8, 8 },
+        { nameof(FtMemoryRec), "Free", 16, 16 },
+        { nameof(FtMemoryRec), "Realloc", 24, 24 },
+    };
+
+    /// <summary>The note's table: every mirror's size in bytes, linux-x64 then win-x64.</summary>
+    public static TheoryData<string, int, int> NoteSizes => new()
+    {
+        { nameof(FtVector), 16, 8 },
+        { nameof(FtBBox), 32, 16 },
+        { nameof(FtBitmapSize), 32, 16 },
+        { nameof(FtBitmap), 40, 40 },
+        { nameof(FtGeneric), 16, 16 },
+        { nameof(FtMemoryRec), 32, 32 },
+    };
+
+    [Theory]
+    [MemberData(nameof(NoteFields))]
+    public void Fields_MatchTheNote(string structName, string[] expected)
+    {
+        Type type = Mirror(structName);
+
+        // Declaration order is metadata order: sorting by token keeps it whatever order reflection returns.
+        string[] actual = type.GetFields(InstanceFields)
+            .OrderBy(field => field.MetadataToken)
+            .Select(field => $"{field.Name}: {CSharpName(field.GetModifiedFieldType())}")
+            .ToArray();
+
+        Assert.True(type.IsLayoutSequential, $"{structName} is not LayoutKind.Sequential.");
+        Assert.True(type.IsNotPublic, $"{structName} is public.");
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [MemberData(nameof(NoteOffsets))]
+    public void Offsets_MatchTheNote_OnThisOs(string structName, string fieldName, int linuxOffset, int windowsOffset)
+    {
+        int expected = OperatingSystem.IsWindows() ? windowsOffset : linuxOffset;
+
+        nint actual = Marshal.OffsetOf(Mirror(structName), fieldName);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [MemberData(nameof(NoteSizes))]
+    public void Sizes_MatchTheNote_OnThisOs(string structName, int linuxSize, int windowsSize)
+    {
+        int expected = OperatingSystem.IsWindows() ? windowsSize : linuxSize;
+
+        int actual = structName switch
+        {
+            nameof(FtVector) => Unsafe.SizeOf<FtVector>(),
+            nameof(FtBBox) => Unsafe.SizeOf<FtBBox>(),
+            nameof(FtBitmapSize) => Unsafe.SizeOf<FtBitmapSize>(),
+            nameof(FtBitmap) => Unsafe.SizeOf<FtBitmap>(),
+            nameof(FtGeneric) => Unsafe.SizeOf<FtGeneric>(),
+            nameof(FtMemoryRec) => Unsafe.SizeOf<FtMemoryRec>(),
+            _ => throw new ArgumentOutOfRangeException(nameof(structName), structName, "Not a mirrored struct."),
+        };
+
+        Assert.Equal(expected, actual);
+    }
+
+    private static Type Mirror(string structName)
+    {
+        Type? type = typeof(FtVector).Assembly.GetType($"{typeof(FtVector).Namespace}.{structName}");
+        Assert.NotNull(type);
+        Assert.True(type.IsValueType, $"{structName} is not a struct.");
+        return type;
+    }
+
+    /// <summary>
+    /// The C# spelling of a field type: keywords for primitives, <c>*</c> for pointers, and the full
+    /// <c>delegate* unmanaged[Cdecl]&lt;...&gt;</c> signature for function pointers (from the modified type, which
+    /// carries the calling convention), so a changed callback signature fails here even when the layout is unchanged.
+    /// </summary>
+    private static string CSharpName(Type type)
+    {
+        if (type.IsFunctionPointer)
+        {
+            string conventions = string.Join(", ", type.GetFunctionPointerCallingConventions().Select(c => c.Name.Replace("CallConv", string.Empty, StringComparison.Ordinal)));
+            string kind = type.IsUnmanagedFunctionPointer ? $"unmanaged[{conventions}]" : "managed";
+            string types = string.Join(", ", type.GetFunctionPointerParameterTypes().Append(type.GetFunctionPointerReturnType()).Select(CSharpName));
+            return $"delegate* {kind}<{types}>";
+        }
+
+        if (type.IsPointer)
+        {
+            return CSharpName(type.GetElementType()!) + "*";
+        }
+
+        Type plain = type.UnderlyingSystemType;
+        return plain == typeof(void) ? "void"
+            : plain == typeof(byte) ? "byte"
+            : plain == typeof(short) ? "short"
+            : plain == typeof(ushort) ? "ushort"
+            : plain == typeof(int) ? "int"
+            : plain == typeof(uint) ? "uint"
+            : plain == typeof(long) ? "long"
+            : plain == typeof(ulong) ? "ulong"
+            : plain == typeof(nint) ? "nint"
+            : plain == typeof(nuint) ? "nuint"
+            : plain.Name;
+    }
+}
