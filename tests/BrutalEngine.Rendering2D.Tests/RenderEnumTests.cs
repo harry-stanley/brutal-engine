@@ -25,6 +25,18 @@ public sealed class RenderEnumTests
         Assert.Equal(1, Unsafe.SizeOf<SpriteFlags>());
     }
 
+    [Fact]
+    public void CameraScaling_Values_MatchTheNote()
+    {
+        // Written from docs/design/rendering2d.md section 2:
+        // enum CameraScaling { Screen = 0, HdLetterbox, HdCrop, HdExpand, PixelPerfect }.
+        AssertMembers<CameraScaling>(
+            typeof(int),
+            [("Screen", 0), ("HdLetterbox", 1), ("HdCrop", 2), ("HdExpand", 3), ("PixelPerfect", 4)]);
+        Assert.False(Attribute.IsDefined(typeof(CameraScaling), typeof(FlagsAttribute)));
+        Assert.Equal(CameraScaling.Screen, default);
+    }
+
     private static void AssertMembers<T>(Type underlying, (string Name, int Value)[] expected)
         where T : struct, Enum
     {

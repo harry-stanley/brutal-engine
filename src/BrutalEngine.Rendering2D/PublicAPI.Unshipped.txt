@@ -1,4 +1,20 @@
 #nullable enable
+BrutalEngine.Rendering2D.Camera2D
+BrutalEngine.Rendering2D.Camera2D.Camera2D() -> void
+BrutalEngine.Rendering2D.Camera2D.Limits -> BrutalEngine.Rendering2D.Rect2D
+BrutalEngine.Rendering2D.Camera2D.PixelsPerUnit -> float
+BrutalEngine.Rendering2D.Camera2D.Position -> System.Numerics.Vector2
+BrutalEngine.Rendering2D.Camera2D.ReferenceSize -> System.Numerics.Vector2
+BrutalEngine.Rendering2D.Camera2D.Rotation -> float
+BrutalEngine.Rendering2D.Camera2D.Scaling -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.Camera2D.SubpixelSmoothing -> bool
+BrutalEngine.Rendering2D.Camera2D.Zoom -> float
+BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.HdCrop = 2 -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.HdExpand = 3 -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.HdLetterbox = 1 -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.PixelPerfect = 4 -> BrutalEngine.Rendering2D.CameraScaling
+BrutalEngine.Rendering2D.CameraScaling.Screen = 0 -> BrutalEngine.Rendering2D.CameraScaling
 BrutalEngine.Rendering2D.LayerSortMode
 BrutalEngine.Rendering2D.LayerSortMode.Batched = 0 -> BrutalEngine.Rendering2D.LayerSortMode
 BrutalEngine.Rendering2D.LayerSortMode.Submission = 1 -> BrutalEngine.Rendering2D.LayerSortMode
@@ -56,6 +72,7 @@ override BrutalEngine.Rendering2D.RenderLayer.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.RenderLayer.GetHashCode() -> int
 override BrutalEngine.Rendering2D.RenderLayer.ToString() -> string!
 override BrutalEngine.Rendering2D.TexelRect.GetHashCode() -> int
+static BrutalEngine.Rendering2D.Camera2D.Default.get -> BrutalEngine.Rendering2D.Camera2D
 static BrutalEngine.Rendering2D.MaterialHandle.operator !=(BrutalEngine.Rendering2D.MaterialHandle left, BrutalEngine.Rendering2D.MaterialHandle right) -> bool
 static BrutalEngine.Rendering2D.MaterialHandle.operator ==(BrutalEngine.Rendering2D.MaterialHandle left, BrutalEngine.Rendering2D.MaterialHandle right) -> bool
 static BrutalEngine.Rendering2D.Rect2D.FromMinMax(System.Numerics.Vector2 min, System.Numerics.Vector2 max) -> BrutalEngine.Rendering2D.Rect2D
