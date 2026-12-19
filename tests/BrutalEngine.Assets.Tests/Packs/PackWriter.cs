@@ -180,9 +180,8 @@ internal static class PackWriter
     /// <summary>The canonical bytes of an id: the 16 bytes its GUID text spells, in order (section 1).</summary>
     public static byte[] IdBytes(string id) => Convert.FromHexString(id.Replace("-", string.Empty, StringComparison.Ordinal));
 
-    private static int RoundUp16(int value) => (value + 15) / 16 * 16;
-
-    private static byte[] Compress(byte[] content, PackCompression compression)
+    /// <summary>The bytes <see cref="Write"/> stores for <paramref name="content"/> with <paramref name="compression"/>.</summary>
+    public static byte[] Compress(byte[] content, PackCompression compression)
     {
         switch (compression)
         {
@@ -206,4 +205,6 @@ internal static class PackWriter
                 throw new ArgumentOutOfRangeException(nameof(compression), compression, "Unknown compression.");
         }
     }
+
+    private static int RoundUp16(int value) => (value + 15) / 16 * 16;
 }

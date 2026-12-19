@@ -42,8 +42,9 @@ namespace BrutalEngine.Assets.Packs;
 /// disposed and no pack is returned.
 /// </para>
 /// <para>
-/// <b>Thread safety.</b> <see cref="Name"/> and <see cref="EntryCount"/> never change, and <see cref="Dispose"/> may be
-/// called from any thread, any number of times.
+/// <b>Thread safety.</b> <see cref="Name"/>, <see cref="EntryCount"/> and the entries <see cref="GetEntry"/> returns
+/// never change, so they may be read from any thread, and <see cref="Dispose"/> may be called from any thread, any
+/// number of times.
 /// </para>
 /// </remarks>
 public sealed class AssetPack : IDisposable
@@ -69,6 +70,12 @@ public sealed class AssetPack : IDisposable
     private const uint MaxDependencyCount = 16_777_216;
     private const uint MaxPathTableLength = 67_108_864;
     private const ulong DataAlignment = 16;
+
+    // Field offsets within an entry (docs/design/assets.md, section 6, the entry table).
+    private const int KindOffset = 16;
+    private const int CompressionOffset = 20;
+    private const int StoredLengthOffset = 32;
+    private const int LengthOffset = 40;
 
     // The only format version this reader reads.
     private const uint SupportedFormatVersion = 1;
@@ -157,6 +164,28 @@ public sealed class AssetPack : IDisposable
         }
 
         return pack;
+    }
+
+    /// <summary>Returns an entry of the pack's entry table.</summary>
+    /// <param name="index">The entry's index, from 0 to <see cref="EntryCount"/> - 1. Entries are in id order.</param>
+    /// <returns>The entry, built from the table of contents read at open. Allocates nothing.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="index"/> is negative, or <see cref="EntryCount"/> or more.
+    /// </exception>
+    public AssetPackEntry GetEntry(int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, EntryCount);
+
+        ReadOnlySpan<byte> entry = TableOfContents.Span.Slice(index * (int)EntrySize, (int)EntrySize);
+        return new AssetPackEntry
+        {
+            Id = AssetId.ReadBytes(entry),
+            Kind = AssetKind.FromValue(BinaryPrimitives.ReadUInt32LittleEndian(entry[KindOffset..])),
+            Compression = (PackCompression)entry[CompressionOffset],
+            Length = (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[LengthOffset..]),
+            StoredLength = (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[StoredLengthOffset..]),
+        };
     }
 
     /// <summary>Closes the pack's stream. Calling it again does nothing.</summary>
