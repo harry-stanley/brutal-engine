@@ -13,6 +13,7 @@ public sealed class ArchiveEntryOrderTests : IDisposable
 
     [Theory]
     [InlineData("zip")]
+    [InlineData("tar.gz")]
     public void Entries_ReverseCreation_SortedOrdinal_DirectoriesFirst(string format)
     {
         // Created in reverse archive order. Ordinal order puts 'B' before 'a', and 'a-c.txt' between the directory 'a'

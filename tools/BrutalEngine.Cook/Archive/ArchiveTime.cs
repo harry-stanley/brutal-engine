@@ -6,7 +6,8 @@ namespace BrutalEngine.Cook.Archive;
 
 /// <summary>
 /// The time every entry gets: <c>--mtime</c>, else <c>SOURCE_DATE_EPOCH</c>, else 1980-01-01T00:00:00Z. Both sources
-/// must be whole Unix seconds in the range a zip entry can hold.
+/// must be whole Unix seconds in the range a zip entry can hold, whatever the format, so one command line means the
+/// same time in both formats.
 /// </summary>
 internal static class ArchiveTime
 {

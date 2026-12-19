@@ -9,14 +9,14 @@ internal static class ArchiveCommandLine
 {
     /// <summary>Parses the arguments after <c>archive</c>.</summary>
     /// <param name="args">
-    /// One folder and the options <c>--format zip</c>, <c>--root &lt;name&gt;</c>, <c>-o &lt;file&gt;</c>,
+    /// One folder and the options <c>--format zip|tar.gz</c>, <c>--root &lt;name&gt;</c>, <c>-o &lt;file&gt;</c>,
     /// <c>--executable &lt;relative path&gt;</c> (repeatable) and <c>--mtime &lt;unix seconds&gt;</c>, in any order.
     /// </param>
     /// <param name="options">The parsed command line on success; otherwise null.</param>
     /// <param name="error">On failure, one sentence naming the problem; otherwise null.</param>
     /// <returns>
     /// False for a missing, empty or second folder; a missing, empty or repeated <c>--format</c>, <c>--root</c>,
-    /// <c>-o</c> or <c>--mtime</c>; a format other than exactly <c>zip</c>; a root that isn't one
+    /// <c>-o</c> or <c>--mtime</c>; a format other than exactly <c>zip</c> or <c>tar.gz</c>; a root that isn't one
     /// folder name (<c>.</c>, <c>..</c>, or holding <c>/</c> or <c>\</c>); an <c>--mtime</c> that
     /// <see cref="ArchiveTime.TryParse"/> rejects; an empty <c>--executable</c>; an option with no value; or an
     /// unknown option.
@@ -69,11 +69,12 @@ internal static class ArchiveCommandLine
         ArchiveFormat? parsed = format switch
         {
             "zip" => ArchiveFormat.Zip,
+            "tar.gz" => ArchiveFormat.TarGz,
             _ => null,
         };
         long seconds = 0;
         error = format is null ? "--format is required."
-            : parsed is null ? $"unknown format '{format}'; expected zip."
+            : parsed is null ? $"unknown format '{format}'; expected zip or tar.gz."
             : root is null ? "--root is required."
             : root is "." or ".." || root.AsSpan().ContainsAny('/', '\\') ? $"--root '{root}' must be one folder name, not '.' or '..', with no '/' or '\\'."
             : output is null ? "-o is required."

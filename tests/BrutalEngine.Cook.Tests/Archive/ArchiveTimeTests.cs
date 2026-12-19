@@ -15,6 +15,7 @@ public sealed class ArchiveTimeTests : IDisposable
 
     [Theory]
     [InlineData("zip")]
+    [InlineData("tar.gz")]
     public void Mtime_Option(string format)
     {
         string output = _scratch.Combine("out." + format);
@@ -27,6 +28,7 @@ public sealed class ArchiveTimeTests : IDisposable
 
     [Theory]
     [InlineData("zip", "1600000000")]
+    [InlineData("tar.gz", "1600000000")]
     [InlineData("zip", "not a time")]
     public void Mtime_OptionAndSourceDateEpoch_OptionWins(string format, string sourceDateEpoch)
     {
@@ -41,8 +43,10 @@ public sealed class ArchiveTimeTests : IDisposable
 
     [Theory]
     [InlineData("zip", "1600000000", 1600000000)]
+    [InlineData("tar.gz", "1600000000", 1600000000)]
     [InlineData("zip", "315532800", 315532800)]
     [InlineData("zip", "4354819199", 4354819199)]
+    [InlineData("tar.gz", "4354819199", 4354819199)]
     public void SourceDateEpoch(string format, string sourceDateEpoch, long seconds)
     {
         _scratch.SourceDateEpoch = sourceDateEpoch;
@@ -57,6 +61,8 @@ public sealed class ArchiveTimeTests : IDisposable
     [Theory]
     [InlineData("zip", null)]
     [InlineData("zip", "")]
+    [InlineData("tar.gz", null)]
+    [InlineData("tar.gz", "")]
     public void Default1980(string format, string? sourceDateEpoch)
     {
         _scratch.SourceDateEpoch = sourceDateEpoch;

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Text;
 using BrutalEngine.Cook.Archive;
 using BrutalEngine.Cook.Tests.Shaders;
 using Xunit;
@@ -100,10 +102,22 @@ internal sealed class ArchiveScratch : IDisposable
 /// <summary>Reads archives back with the BCL readers, and their raw header fields.</summary>
 internal static class ArchiveReader
 {
-    public static List<ArchivedEntry> Read(string path, string format)
+    public static List<ArchivedEntry> Read(string path, string format) => format == "zip" ? ReadZip(path) : ReadTar(path);
+
+    /// <summary>The raw ustar name and prefix fields of each header, in order.</summary>
+    public static List<(string Name, string Prefix)> TarNameFields(string path)
     {
-        Assert.Equal("zip", format);
-        return ReadZip(path);
+        byte[] tar = Gunzip(path);
+        var fields = new List<(string Name, string Prefix)>();
+        // A directory's name field can be empty (its trailing '/' is where the split falls): headers end at a zero block.
+        for (int offset = 0; tar.AsSpan(offset, 512).ContainsAnyExcept((byte)0);)
+        {
+            fields.Add((Field(tar, offset, 100), Field(tar, offset + 345, 155)));
+            int size = Convert.ToInt32(Field(tar, offset + 124, 12).Trim(), 8);
+            offset += 512 + ((size + 511) / 512 * 512);
+        }
+
+        return fields;
     }
 
     /// <summary>The offset of every central directory header signature in a zip whose data can't hold one.</summary>
@@ -134,9 +148,48 @@ internal static class ArchiveReader
             entry.FullName.EndsWith('/') ? null : ReadText(entry)))];
     }
 
+    private static List<ArchivedEntry> ReadTar(string path)
+    {
+        using FileStream file = File.OpenRead(path);
+        using var gzip = new GZipStream(file, CompressionMode.Decompress);
+        using var tar = new TarReader(gzip);
+        var entries = new List<ArchivedEntry>();
+        while (tar.GetNextEntry() is PosixTarEntry entry)
+        {
+            Assert.Equal(TarEntryFormat.Ustar, entry.Format);
+            entries.Add(new ArchivedEntry(
+                entry.Name,
+                entry.ModificationTime.UtcDateTime,
+                entry.Mode,
+                entry.Uid,
+                entry.Gid,
+                entry.UserName,
+                entry.GroupName,
+                entry.DataStream is null ? null : new StreamReader(entry.DataStream).ReadToEnd()));
+        }
+
+        return entries;
+    }
+
     private static string ReadText(ZipArchiveEntry entry)
     {
         using var reader = new StreamReader(entry.Open());
         return reader.ReadToEnd();
+    }
+
+    private static byte[] Gunzip(string path)
+    {
+        using FileStream file = File.OpenRead(path);
+        using var gzip = new GZipStream(file, CompressionMode.Decompress);
+        using var tar = new MemoryStream();
+        gzip.CopyTo(tar);
+        return tar.ToArray();
+    }
+
+    private static string Field(byte[] header, int offset, int length)
+    {
+        ReadOnlySpan<byte> field = header.AsSpan(offset, length);
+        int nul = field.IndexOf((byte)0);
+        return Encoding.UTF8.GetString(nul < 0 ? field : field[..nul]);
     }
 }

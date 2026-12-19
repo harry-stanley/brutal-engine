@@ -71,7 +71,7 @@ public sealed class DispatcherTests : IDisposable
         CookExitCode exit = Dispatcher.Run(["--help"], _stdout, _stderr);
 
         Assert.Equal(CookExitCode.Success, exit);
-        Assert.Contains("  archive   Write a deterministic zip of a folder.", _stdout.ToString(), StringComparison.Ordinal);
+        Assert.Contains("  archive   Write a deterministic zip or tar.gz of a folder.", _stdout.ToString(), StringComparison.Ordinal);
         Assert.Contains("  shader    Compile a Slang source", _stdout.ToString(), StringComparison.Ordinal);
     }
 
@@ -81,7 +81,7 @@ public sealed class DispatcherTests : IDisposable
         CookExitCode exit = Dispatcher.Run(["archive", "--help"], _stdout, _stderr);
 
         Assert.Equal(CookExitCode.Success, exit);
-        Assert.Contains("Usage: brutal-cook archive --format zip --root", _stdout.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Usage: brutal-cook archive --format <zip|tar.gz>", _stdout.ToString(), StringComparison.Ordinal);
         Assert.Empty(_stderr.ToString());
     }
 
