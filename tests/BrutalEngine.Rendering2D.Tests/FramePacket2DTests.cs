@@ -302,6 +302,46 @@ public sealed class FramePacket2DTests
     }
 
     [Fact]
+    public void Append_ExactFitWithinCapacity_DoesNotGrow()
+    {
+        TrackingAllocator allocator = NewTracking();
+        using FramePacket2D packet = NewPacket(allocator, 4, 64);
+        packet.Add(Entry(0));
+        long allocations = allocator.TotalAllocationCount;
+
+        Span<Sprite2D> appended = packet.Append(3);
+        for (int i = 0; i < appended.Length; i++)
+        {
+            appended[i] = Entry(1 + i);
+        }
+
+        Assert.Equal(4, packet.Count);
+        Assert.Equal(4, packet.Capacity);
+        Assert.Equal(allocations, allocator.TotalAllocationCount);
+        AssertEntries(packet, 0, 1, 2, 3);
+    }
+
+    [Fact]
+    public void Append_ZeroOnFullPacket_DoesNotGrow()
+    {
+        TrackingAllocator allocator = NewTracking();
+        using FramePacket2D packet = NewPacket(allocator, 4, 64);
+        for (int i = 0; i < 4; i++)
+        {
+            packet.Add(Entry(i));
+        }
+
+        long allocations = allocator.TotalAllocationCount;
+
+        Assert.True(packet.Append(0).IsEmpty);
+
+        Assert.Equal(4, packet.Count);
+        Assert.Equal(4, packet.Capacity);
+        Assert.Equal(allocations, allocator.TotalAllocationCount);
+        AssertEntries(packet, 0, 1, 2, 3);
+    }
+
+    [Fact]
     public void Append_PastMaxCapacity_ThrowsBeforeGrowing()
     {
         TrackingAllocator allocator = NewTracking();
@@ -512,6 +552,28 @@ public sealed class FramePacket2DTests
         Assert.Equal(0, allocated);
         Assert.Equal(1024, packet.Capacity);
         Assert.NotEqual(0, checksum);
+    }
+
+    [Fact]
+    public void Dispose_DoesNotAllocate()
+    {
+        // Warm-up: a first packet disposed outside the window, then a second, grown one disposed inside it.
+        FramePacket2D warm = new(new FramePacket2DOptions { InitialCapacity = 1, MaxCapacity = 64 });
+        warm.Add(Entry(1));
+        warm.Add(Entry(2));
+        warm.Dispose();
+        FramePacket2D packet = new(new FramePacket2DOptions { InitialCapacity = 1, MaxCapacity = 64 });
+        packet.Add(Entry(1));
+        packet.Add(Entry(2));
+        GC.Collect();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        packet.Dispose();
+        packet.Dispose();
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Throws<ObjectDisposedException>(() => packet.Count);
     }
 
     // One frame per round: Clear, then a growing number of entries through Add and Append, then every read.
