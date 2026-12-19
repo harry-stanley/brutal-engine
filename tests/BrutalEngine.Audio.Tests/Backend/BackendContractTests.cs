@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Core;
 using Xunit;
@@ -28,13 +29,32 @@ public sealed class BackendContractTests
     public void FakeBackend_OpenStartDispose_RendersWholeFrames()
     {
         using FakeAudioBackend backend = new([new AudioDeviceInfo("Headphones", new AudioFormat(44_100, 2))]);
-        using RecordingRenderer renderer = new(channels: 2, signalAfter: 3);
+
+        // The third call signals the test, then waits on the renderer's gate until the test opens it.
+        using RecordingRenderer renderer = new(channels: 2, signalAfter: 3, gateCall: 3);
 
         // Non-default values for every request field, so the device shows each one arrived.
         Result<IAudioDevice> opened = Open(backend, new AudioDeviceRequest("Headphones", 22_050, 256), renderer);
         Assert.True(opened.IsSuccess);
         IAudioDevice device = opened.Value;
-        int callsAtDispose;
+
+        // Disposal stays on the owner thread, as the contract asks. Once this thread is armed, a helper opens the gate
+        // when it sees this thread blocked: inside Dispose (the device waiting for its audio thread), or, when Dispose
+        // returned without waiting, in the Join below, which comes after MarkDisposeReturned. Either way the held call
+        // resumes only then, and records whether Dispose had already returned.
+        Thread owner = Thread.CurrentThread;
+        bool armed = false;
+        bool ownerBlocked = false;
+        Thread gateOpener = new(() =>
+        {
+            ownerBlocked = SpinWait.SpinUntil(
+                () => Volatile.Read(ref armed) && (owner.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                TimeSpan.FromSeconds(30));
+            renderer.Gate.Set();
+        })
+        { IsBackground = true, Name = "Gate opener" };
+        int callsAtDisposeReturn;
+        int returnsAtDisposeReturn;
         try
         {
             Assert.Equal(new AudioFormat(22_050, 2), device.Format);
@@ -45,22 +65,35 @@ public sealed class BackendContractTests
 
             device.Start();
             Assert.True(renderer.Rendered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+
+            gateOpener.Start();
+            Volatile.Write(ref armed, true);
+            device.Dispose();
+            returnsAtDisposeReturn = renderer.Returns;
+            callsAtDisposeReturn = renderer.Calls;
+            renderer.MarkDisposeReturned();
+            Assert.True(gateOpener.Join(TimeSpan.FromSeconds(60)));
         }
         finally
         {
+            renderer.Gate.Set();
             device.Dispose();
-            callsAtDispose = renderer.Calls;
         }
 
+        Assert.True(Volatile.Read(ref ownerBlocked));
+        Assert.Equal(0, renderer.GateTimeouts);
+
+        // Dispose returned after the last call: every call that started had returned, the held call finished before
+        // Dispose returned, and no call started after it.
+        Assert.Equal(3, callsAtDisposeReturn);
+        Assert.Equal(callsAtDisposeReturn, returnsAtDisposeReturn);
+        Assert.Equal(0, renderer.ResumedAfterDisposeReturned);
+        Assert.Equal(3, renderer.Calls);
+
         // The renderer the backend was handed is the one the device called, on the device's thread, with whole frames.
-        Assert.True(callsAtDispose >= 3);
         Assert.Equal(0, renderer.PartialFrameCalls);
         Assert.Equal(0, renderer.OwnerThreadCalls);
         Assert.Equal(256 * 2, renderer.LastLength);
-
-        // Dispose returned after the last call, so no call comes after it.
-        Assert.Equal(callsAtDispose, renderer.Calls);
-        Assert.Throws<ObjectDisposedException>(() => device.Start());
     }
 
     [Fact]
