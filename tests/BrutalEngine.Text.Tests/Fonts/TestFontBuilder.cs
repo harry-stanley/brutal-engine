@@ -13,8 +13,8 @@ namespace BrutalEngine.Text.Tests.Fonts;
 /// <remarks>
 /// <para>
 /// The tables are the ones the OpenType specification requires of a TrueType font (<c>OS/2</c>, <c>cmap</c>,
-/// <c>glyf</c>, <c>head</c>, <c>hhea</c>, <c>hmtx</c>, <c>loca</c>, <c>maxp</c>, <c>name</c> and <c>post</c>), in tag
-/// order and with its checksums. The glyphs have no instructions.
+/// <c>glyf</c>, <c>head</c>, <c>hhea</c>, <c>hmtx</c>, <c>loca</c>, <c>maxp</c>, <c>name</c> and <c>post</c>) and
+/// <c>kern</c> for a font with kerning pairs, in tag order and with its checksums. The glyphs have no instructions.
 /// </para>
 /// <para>
 /// The same calls give the same bytes on every run and OS: nothing reads a clock, a culture or a random number. A value
@@ -30,6 +30,7 @@ internal sealed class TestFontBuilder
     private const char CmapEnd = '\uFFFF';
 
     private readonly List<Glyph> _glyphs = [];
+    private readonly SortedDictionary<(int Left, int Right), int> _kerning = [];
 
     /// <summary>Gets the font units per em.</summary>
     public int UnitsPerEm { get; init; } = 1000;
@@ -74,8 +75,51 @@ internal sealed class TestFontBuilder
         return index >= 0 ? index + 1 : throw new ArgumentException($"U+{(int)character:X4} has no glyph.", nameof(character));
     }
 
+    /// <summary>Adds a pair to the font's <c>kern</c> table, which a font without pairs doesn't have.</summary>
+    /// <param name="left">The pair's first character, which has a glyph already.</param>
+    /// <param name="right">The pair's second character, which has a glyph already.</param>
+    /// <param name="value">What to add to the advance between them, in font units: negative moves them closer.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentException">A character has no glyph, or the pair was added before.</exception>
+    public TestFontBuilder WithKerning(char left, char right, int value)
+    {
+        _kerning.Add((GlyphIndex(left), GlyphIndex(right)), value);
+        return this;
+    }
+
+    /// <summary>Writes a TrueType collection file: a version 1.0 header, then each face's font whole.</summary>
+    /// <param name="faces">The faces, in the order of their indices; at least one.</param>
+    /// <exception cref="ArgumentException"><paramref name="faces"/> is empty.</exception>
+    /// <remarks>
+    /// The faces share no tables. The specification tells readers to ignore <c>checkSumAdjustment</c> in a collection;
+    /// here it is the one of the face's own bytes.
+    /// </remarks>
+    public static byte[] BuildCollection(params TestFontBuilder[] faces)
+    {
+        if (faces.Length == 0)
+        {
+            throw new ArgumentException("A collection holds at least one face.", nameof(faces));
+        }
+
+        Writer header = new();
+        Writer fonts = new();
+        header.Ascii("ttcf").U32(0x0001_0000).U32((uint)faces.Length);
+        int fontsOffset = 12 + (4 * faces.Length);
+        foreach (TestFontBuilder face in faces)
+        {
+            int offset = fontsOffset + fonts.Length;
+            header.U32((uint)offset);
+            fonts.Bytes(face.Build(offset));
+        }
+
+        return header.Bytes(fonts.ToArray()).ToArray();
+    }
+
     /// <summary>Writes the font file.</summary>
-    public byte[] Build()
+    public byte[] Build() => Build(fileOffset: 0);
+
+    // Writes the font for a place in a file, because a table directory holds offsets from the start of the file.
+    private byte[] Build(int fileOffset)
     {
         Glyph[] glyphs = [NotDef, .. _glyphs];
         (byte[] glyf, byte[] loca) = WriteOutlines(glyphs);
@@ -94,29 +138,34 @@ internal sealed class TestFontBuilder
             ["name"] = WriteName(),
             ["post"] = WritePost(),
         };
-        return WriteFile(tables);
+        if (_kerning.Count > 0)
+        {
+            tables.Add("kern", WriteKern());
+        }
+
+        return WriteFont(tables, fileOffset);
     }
 
-    private static byte[] WriteFile(SortedDictionary<string, byte[]> tables)
+    private static byte[] WriteFont(SortedDictionary<string, byte[]> tables, int fileOffset)
     {
-        Writer file = new();
-        file.U32(0x0001_0000).U16(tables.Count).SearchFields(tables.Count, 16);
+        Writer font = new();
+        font.U32(0x0001_0000).U16(tables.Count).SearchFields(tables.Count, 16);
         int offset = 12 + (16 * tables.Count);
         int adjustment = 0;
         foreach ((string tag, byte[] data) in tables)
         {
             adjustment = tag == "head" ? offset + ChecksumAdjustmentOffset : adjustment;
-            file.Ascii(tag).U32(Checksum(data)).U32((uint)offset).U32((uint)data.Length);
+            font.Ascii(tag).U32(Checksum(data)).U32((uint)(fileOffset + offset)).U32((uint)data.Length);
             offset += (data.Length + 3) / 4 * 4;
         }
 
         foreach (byte[] data in tables.Values)
         {
-            file.Bytes(data).Align();
+            font.Bytes(data).Align();
         }
 
         // The adjustment makes the whole font sum to the magic number; it was 0 in every sum so far.
-        byte[] bytes = file.ToArray();
+        byte[] bytes = font.ToArray();
         BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(adjustment), ChecksumMagic - Checksum(bytes));
         return bytes;
     }
@@ -231,6 +280,14 @@ internal sealed class TestFontBuilder
 
     private static byte[] WriteHmtx(Glyph[] glyphs) =>
         new Writer().Each(glyphs, (writer, glyph) => writer.U16(glyph.Advance).I16(glyph.Outline.XMin)).ToArray();
+
+    // Version 0 with one subtable of format 0 for horizontal text: the pairs and their values, by left glyph then right.
+    private byte[] WriteKern()
+    {
+        Writer kern = new();
+        kern.U16(0).U16(1).U16(0).U16(14 + (6 * _kerning.Count)).U16(1).U16(_kerning.Count).SearchFields(_kerning.Count, 6);
+        return kern.Each(_kerning, (writer, pair) => writer.U16(pair.Key.Left).U16(pair.Key.Right).I16(pair.Value)).ToArray();
+    }
 
     // Version 1.0: at most one contour per glyph, no composite glyphs and no instructions (2 zones, the usual value).
     private static byte[] WriteMaxp(Glyph[] glyphs) =>

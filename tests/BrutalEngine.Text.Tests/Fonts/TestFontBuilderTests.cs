@@ -13,10 +13,16 @@ namespace BrutalEngine.Text.Tests.Fonts;
 /// </summary>
 public sealed unsafe class TestFontBuilderTests
 {
-    // Flags and modes from freetype/freetype.h in Ahwoo.Brutal.FreeType 2026.10.2 (lines 3502, 3504 and 3791).
+    private const int InvalidArgument = 0x06; // freetype/fterrdef.h:71 in Ahwoo.Brutal.FreeType 2026.10.2.
+
+    // Flags and modes from that package's freetype/freetype.h (lines 1419, 3502, 3504, 3791 and 3951).
+    private const int FaceFlagKerning = 1 << 6;
     private const int LoadNoHinting = 1 << 1;
     private const int LoadNoBitmap = 1 << 3;
     private const int RenderModeNormal = 0;
+    private const uint KerningUnscaled = 2;
+
+    private static readonly string[] _tableTags = ["OS/2", "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "name", "post"];
 
     [Fact]
     public void BuiltFont_OpensMapsAndLoads()
@@ -82,46 +88,109 @@ public sealed unsafe class TestFontBuilderTests
         Assert.Throws<ArgumentException>("character", () => builder.GlyphIndex('B'));
     }
 
-    [Fact]
-    public void Checksums_MatchSpecificationRule()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Checksums_MatchSpecificationRule(bool kerned)
     {
-        byte[] file = ReferenceFont().Build();
+        byte[] file = (kerned ? KernedFont() : ReferenceFont()).Build();
 
-        // checkSumAdjustment, at byte 8 of head, counts as 0 in head's own checksum and in the whole font's.
-        int adjustment = ReadDirectory(file).Single(table => table.Tag == "head").Offset + 8;
-        byte[] zeroed = [.. file];
-        zeroed.AsSpan(adjustment, 4).Clear();
-        foreach (TableRecord table in ReadDirectory(file))
-        {
-            Assert.Equal((table.Tag, ReferenceChecksum(zeroed, table.Offset, table.Length)), (table.Tag, table.Checksum));
-        }
+        (int adjustment, byte[] zeroed) = AssertTableChecksums(file, 0);
 
+        // checkSumAdjustment counts as 0 in the whole font's sum too.
         Assert.Equal(0xB1B0_AFBA - ReferenceChecksum(zeroed, 0, zeroed.Length), U32(file, adjustment));
     }
 
     [Fact]
     public void Tables_FourByteAligned()
     {
-        byte[] file = ReferenceFont().Build();
-        TableRecord[] tables = ReadDirectory(file);
+        byte[] plain = ReferenceFont().Build();
+        byte[] kerned = KernedFont().Build();
 
-        // In tag order, which is also the order of their data: each table starts at the first multiple of 4 past the one
-        // before it, the bytes between them are 0, and the last one's padding ends the file.
-        Assert.Equal(["OS/2", "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "name", "post"], tables.Select(table => table.Tag));
-        int expected = 12 + (16 * tables.Length);
-        foreach (TableRecord table in tables)
-        {
-            Assert.Equal(0, table.Offset % 4);
-            Assert.Equal((table.Tag, expected), (table.Tag, table.Offset));
-            int end = table.Offset + table.Length;
-            expected = (end + 3) / 4 * 4;
-            Assert.All(file[end..expected], padding => Assert.Equal(0, padding));
-        }
+        Assert.Equal(plain.Length, AssertTablesAligned(plain, 0, _tableTags));
+        Assert.Equal(kerned.Length, AssertTablesAligned(kerned, 0, [.. _tableTags[..6], "kern", .. _tableTags[6..]]));
 
-        Assert.Equal(expected, file.Length);
+        // The binary-search fields for 10 and 11 tables: 16 x the largest power of 2 up to that, its exponent and the rest.
+        Assert.Equal((128, 3, 32), (U16(plain, 6), U16(plain, 8), U16(plain, 10)));
+        Assert.Equal((128, 3, 48), (U16(kerned, 6), U16(kerned, 8), U16(kerned, 10)));
+    }
 
-        // The binary-search fields for 10 tables: 16 x the largest power of 2 up to 10, its exponent, and the rest.
-        Assert.Equal((128, 3, 32), (U16(file, 6), U16(file, 8), U16(file, 10)));
+    [Fact]
+    public void Collection_TwoFaces()
+    {
+        byte[] file = TestFontBuilder.BuildCollection(ReferenceFont(), new TestFontBuilder().AddGlyph('B', TestFontOutline.Box(0, 0, 400, 300), 450));
+
+        using FreeTypeTestFace first = new(file, 0);
+        using FreeTypeTestFace second = new(file, 1);
+        using FreeTypeTestFace past = new(file, 2);
+
+        Assert.Equal((2, 0, 5), (first.Face->NumFaces.Value, first.Face->FaceIndex.Value, first.Face->NumGlyphs.Value));
+        Assert.Equal((2, 1, 2), (second.Face->NumFaces.Value, second.Face->FaceIndex.Value, second.Face->NumGlyphs.Value));
+        Assert.Equal(("Reference Face", "Brutal Test"), (Text(first.Face->FamilyName), Text(second.Face->FamilyName)));
+        Assert.Equal((2, 0), (first.GetCharIndex('A'), first.GetCharIndex('B')));
+        Assert.Equal((0, 1), (second.GetCharIndex('A'), second.GetCharIndex('B')));
+        Assert.Equal(0, FreeTypeNative.SetPixelSizes(second.Face, 0, 1000));
+        Assert.Equal((450, 0, 300, 400, 300), LoadedMetrics(second.Face, 1));
+        Assert.Equal(InvalidArgument, past.Status);
+    }
+
+    [Fact]
+    public void Collection_FacesFollowTheTableRules()
+    {
+        byte[] file = TestFontBuilder.BuildCollection(ReferenceFont(), new TestFontBuilder());
+
+        // A version 1.0 header with each font's offset, then the fonts one after the other.
+        Assert.Equal("ttcf", System.Text.Encoding.ASCII.GetString(file, 0, 4));
+        Assert.Equal((0x0001_0000u, 2u, 20u), (U32(file, 4), U32(file, 8), U32(file, 12)));
+        int second = AssertTablesAligned(file, 20, _tableTags);
+        Assert.Equal((uint)second, U32(file, 16));
+        Assert.Equal(file.Length, AssertTablesAligned(file, second, _tableTags));
+        AssertTableChecksums(file, 20);
+        AssertTableChecksums(file, second);
+    }
+
+    [Fact]
+    public void BuildCollection_NoFaces_Throws()
+    {
+        Assert.Throws<ArgumentException>("faces", () => TestFontBuilder.BuildCollection());
+    }
+
+    [Fact]
+    public void KernPair_Reported()
+    {
+        byte[] file = KernedFont().Build();
+        using FreeTypeTestFace font = new(file);
+
+        Assert.NotEqual(0, font.Face->FaceFlags.Value & FaceFlagKerning);
+        Assert.Equal(-80, Kerning(font, 'A', 'V'));
+        Assert.Equal(-95, Kerning(font, 'V', 'A'));
+        Assert.Equal(40, Kerning(font, 'é', 'A'));
+        Assert.Equal(0, Kerning(font, 'A', 'A'));
+
+        // The table lists the pairs in glyph order, whatever the order they were added in, after the binary-search fields
+        // for 3 pairs of 6 bytes. FreeType reads an unsorted list too, so only the bytes show it.
+        int kern = ReadDirectory(file).Single(table => table.Tag == "kern").Offset;
+        Assert.Equal((3, 12, 1, 6), (U16(file, kern + 10), U16(file, kern + 12), U16(file, kern + 14), U16(file, kern + 16)));
+        Assert.Equal([0x0001_0002u, 0x0002_0001u, 0x0004_0002u], Enumerable.Range(0, 3).Select(pair => U32(file, kern + 18 + (6 * pair))));
+    }
+
+    [Fact]
+    public void NoKern_Zero()
+    {
+        using FreeTypeTestFace font = new(ReferenceFont().Build());
+
+        Assert.Equal(0, font.Face->FaceFlags.Value & FaceFlagKerning);
+        Assert.Equal(0, Kerning(font, 'A', 'V'));
+    }
+
+    [Fact]
+    public void WithKerning_PairItCannotAdd_Throws()
+    {
+        TestFontBuilder builder = KernedFont();
+
+        Assert.Throws<ArgumentException>("character", () => builder.WithKerning('A', 'B', 10));
+        Assert.Throws<ArgumentException>("character", () => builder.WithKerning('B', 'A', 10));
+        Assert.Throws<ArgumentException>(() => builder.WithKerning('A', 'V', 10));
     }
 
     [Fact]
@@ -183,6 +252,18 @@ public sealed unsafe class TestFontBuilderTests
         .AddGlyph(' ', TestFontOutline.Empty, 300)
         .AddGlyph('é', TestFontOutline.Box(-20, -200, 430, 400), 480);
 
+    // The pairs are not in glyph order.
+    private static TestFontBuilder KernedFont() =>
+        ReferenceFont().WithKerning('é', 'A', 40).WithKerning('A', 'V', -80).WithKerning('V', 'A', -95);
+
+    private static long Kerning(FreeTypeTestFace font, char left, char right)
+    {
+        FtVector kerning;
+        Assert.Equal(0, FreeTypeNative.GetKerning(font.Face, (uint)font.GetCharIndex(left), (uint)font.GetCharIndex(right), KerningUnscaled, &kerning));
+        Assert.Equal(0, kerning.Y.Value);
+        return kerning.X.Value;
+    }
+
     // Loads a glyph and returns its advance, left bearing, top bearing, width and height in whole pixels.
     private static (long Advance, long Left, long Top, long Width, long Height) LoadedMetrics(FtFaceRec* face, uint glyph)
     {
@@ -212,6 +293,41 @@ public sealed unsafe class TestFontBuilderTests
         }
 
         return tables;
+    }
+
+    // Checks the tables of the font at an offset, which are in tag order: each starts at the first multiple of 4 past the
+    // one before it (the first past the directory), with zeros between them. Returns where the last one's padding ends.
+    private static int AssertTablesAligned(byte[] file, int offset, string[] tags)
+    {
+        TableRecord[] tables = ReadDirectory(file, offset);
+        Assert.Equal(tags, tables.Select(table => table.Tag));
+        int expected = offset + 12 + (16 * tables.Length);
+        foreach (TableRecord table in tables)
+        {
+            Assert.Equal(0, table.Offset % 4);
+            Assert.Equal((table.Tag, expected), (table.Tag, table.Offset));
+            int end = table.Offset + table.Length;
+            expected = (end + 3) / 4 * 4;
+            Assert.All(file[end..expected], padding => Assert.Equal(0, padding));
+        }
+
+        return expected;
+    }
+
+    // Checks each table's checksum in the font at an offset. head's own counts its checkSumAdjustment, at byte 8, as 0:
+    // returns where that is, and a copy of the file with it zeroed.
+    private static (int Adjustment, byte[] Zeroed) AssertTableChecksums(byte[] file, int offset)
+    {
+        TableRecord[] tables = ReadDirectory(file, offset);
+        int adjustment = tables.Single(table => table.Tag == "head").Offset + 8;
+        byte[] zeroed = [.. file];
+        zeroed.AsSpan(adjustment, 4).Clear();
+        foreach (TableRecord table in tables)
+        {
+            Assert.Equal((table.Tag, ReferenceChecksum(zeroed, table.Offset, table.Length)), (table.Tag, table.Checksum));
+        }
+
+        return (adjustment, zeroed);
     }
 
     // The specification's checksum: the sum of the big-endian 32-bit words, the last one padded with zeros. Added byte by
