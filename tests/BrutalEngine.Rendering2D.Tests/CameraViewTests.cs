@@ -244,6 +244,15 @@ public sealed class CameraViewTests
         CameraView2D view = row.Camera.ComputeView(row.TargetWidth, row.TargetHeight, row.Viewport);
 
         Assert.Equal(row.ExpectedArea, view.Area);
+
+        // Extreme values may overflow a field to infinity, but never to NaN.
+        float[] fields =
+        [
+            .. Entries(view.WorldToClip), .. Entries(view.WorldToPixels), .. Entries(view.PixelsToWorld),
+            view.VisibleBounds.X, view.VisibleBounds.Y, view.VisibleBounds.Width, view.VisibleBounds.Height,
+            view.UpscaleFactor, view.SubpixelOffset.X, view.SubpixelOffset.Y,
+        ];
+        Assert.False(Array.Exists(fields, float.IsNaN), $"a field is NaN: {view}");
     }
 
     [Fact]
@@ -376,6 +385,9 @@ public sealed class CameraViewTests
 
         return camera;
     }
+
+    private static float[] Entries(Matrix3x2 matrix) =>
+        [matrix.M11, matrix.M12, matrix.M21, matrix.M22, matrix.M31, matrix.M32];
 
     private static void AssertNoPixelPerfectFields(in CameraView2D view)
     {
@@ -540,6 +552,15 @@ public sealed class CameraViewTests
             camera = HdCamera(scaling, 1f);
             camera.Rotation = -1000f;
             rows.Add($"{scaling} large Rotation", new(camera, 800, 600, default, whole));
+
+            // The position's two terms in a translation overflow float with opposite signs: in x at the first
+            // rotation, in y at the second.
+            camera.Position = new Vector2(-float.MaxValue, float.MaxValue);
+            foreach (float rotation in (float[])[0.75f, -0.75f])
+            {
+                camera.Rotation = rotation;
+                rows.Add($"{scaling} largest Position, Rotation {rotation:R}", new(camera, 800, 600, default, whole));
+            }
         }
 
         Camera2D negativeZeroRotation = screen;
