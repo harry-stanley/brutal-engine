@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Platform;
@@ -131,6 +132,36 @@ public sealed class InputMapTests
                 AssertWriteThrows(composite.Processors);
                 break;
         }
+    }
+
+    [Theory]
+    [InlineData(nameof(Lists.Contexts))]
+    [InlineData(nameof(Lists.Actions))]
+    [InlineData(nameof(Lists.ActionProcessors))]
+    [InlineData(nameof(Lists.Bindings))]
+    [InlineData(nameof(Lists.Parts))]
+    [InlineData(nameof(Lists.Modifiers))]
+    [InlineData(nameof(Lists.BindingProcessors))]
+    public void Definition_ListSyncRoot_IsNotAnArray(string list)
+    {
+        // Array.AsReadOnly's wrapper refuses a write through IList<T>, yet its SyncRoot is the array it wraps.
+        InputMapDefinition definition = InputMap.Create(new Lists().Definition()).Value.Definition;
+        InputActionDefinition move = definition.Contexts[1].Actions[1];
+        InputBinding composite = move.Bindings[1];
+        object exposed = list switch
+        {
+            nameof(Lists.Contexts) => definition.Contexts,
+            nameof(Lists.Actions) => definition.Contexts[1].Actions,
+            nameof(Lists.ActionProcessors) => move.Processors,
+            nameof(Lists.Bindings) => move.Bindings,
+            nameof(Lists.Parts) => composite.Parts,
+            nameof(Lists.Modifiers) => composite.Modifiers,
+            _ => composite.Processors,
+        };
+
+        object root = ((ICollection)exposed).SyncRoot;
+
+        Assert.IsNotAssignableFrom<Array>(root);
     }
 
     [Theory]
