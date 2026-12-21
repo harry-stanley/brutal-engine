@@ -25,6 +25,9 @@ public sealed class AssetMetaPropertyTests
 
     private const string CompressionRule = "compression must be \"auto\", \"none\", \"deflate\" or \"brotli\"";
 
+    private const string UnknownProperty =
+        " isn't a sidecar property; the properties are version, importer, settingsVersion, settings, compression and assets";
+
     private const string NameNotText = "a property name isn't valid Unicode text";
 
     private const string FoundNotText = ", found text that isn't valid Unicode";
@@ -300,6 +303,32 @@ public sealed class AssetMetaPropertyTests
     public void Read_TextNotUnicode_InvalidDataAtTheToken(string json, string message, int column)
     {
         AssertFailure(Encoding.Latin1.GetBytes(json), $"{message} (line 1, column {column})");
+    }
+
+    /// <summary>A property name between its quotes in the file, and what a message shows of it: at most 64 bytes, then "...".</summary>
+    public static TheoryData<string, string> QuotedNames => new()
+    {
+        { new string('n', 64), new string('n', 64) },
+        { new string('n', 65), new string('n', 64) + "..." },
+        { new string('n', 1000), new string('n', 64) + "..." },
+
+        // An emoji is 4 bytes: whole when it ends at byte 64, left out when it starts at byte 63.
+        { new string('n', 60) + "😀n", new string('n', 60) + "😀..." },
+        { new string('n', 62) + "😀", new string('n', 62) + "..." },
+
+        // Still escaped, so neither a line break nor an escape character reaches the message.
+        { @"a\nb\u001b[31m", @"a\nb\u001b[31m" },
+    };
+
+    [Theory]
+    [MemberData(nameof(QuotedNames))]
+    public void Failure_PropertyName_QuotedAsWrittenAndCut(string name, string quoted)
+    {
+        AssertFailure($$"""{"version": 1, "{{name}}": 1}""", $"{quoted}{UnknownProperty} (line 1, column 16)");
+
+        // The repeated value is on line 3, after the name, its two quotes, a colon and a space.
+        int column = Encoding.UTF8.GetByteCount(name) + 5;
+        AssertFailure($"{{\"settings\": {{\n\"{name}\": 1,\n\"{name}\": 2}}}}", $"{quoted} appears more than once (line 3, column {column})");
     }
 
     [Fact]

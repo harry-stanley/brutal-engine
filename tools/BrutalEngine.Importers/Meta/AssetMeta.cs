@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
@@ -166,6 +167,9 @@ public sealed record AssetMeta
         return new Result<AssetMeta>(new EngineError(kind, $"{path}: {message}{position}"));
     }
 
+    /// <summary>The most bytes of a property name that a message quotes.</summary>
+    private const int MaxQuotedBytes = 64;
+
     private const string ImporterRule =
         "an importer id: a lower-case ASCII letter, then at most 31 lower-case ASCII letters, digits or '-'";
 
@@ -213,12 +217,13 @@ public sealed record AssetMeta
                     return new Problem("a property name isn't valid Unicode text", reader.TokenStartIndex);
                 }
 
+                ReadOnlySpan<byte> rawName = reader.ValueSpan;
                 bool repeated = !open[^1]!.Add(name);
                 bool isVersion = open.Count == 1 && name == "version";
                 _ = reader.Read();
                 if (repeated)
                 {
-                    return new Problem(name + " appears more than once", reader.TokenStartIndex);
+                    return new Problem(Quote(rawName) + " appears more than once", reader.TokenStartIndex);
                 }
 
                 if (isVersion)
@@ -268,7 +273,7 @@ public sealed record AssetMeta
             if (property == MetaProperty.None)
             {
                 return new Problem(
-                    reader.GetString() + " isn't a sidecar property; the properties are version, importer, settingsVersion, settings, compression and assets",
+                    Quote(reader.ValueSpan) + " isn't a sidecar property; the properties are version, importer, settingsVersion, settings, compression and assets",
                     reader.TokenStartIndex);
             }
 
@@ -438,6 +443,22 @@ public sealed record AssetMeta
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// A property name as a message quotes it: as the file writes it, still escaped (JSON allows no raw LF, CR, ESC or
+    /// other character below U+0020 in a name), and at most <see cref="MaxQuotedBytes"/> bytes of it, then <c>...</c>
+    /// when it is longer. The cut never splits a character.
+    /// </summary>
+    private static string Quote(ReadOnlySpan<byte> rawName)
+    {
+        int end = Math.Min(rawName.Length, MaxQuotedBytes);
+        while (end < rawName.Length && (rawName[end] & 0xC0) == 0x80)
+        {
+            end--; // The first byte left out continues a UTF-8 sequence: leave out its start too.
+        }
+
+        return Encoding.UTF8.GetString(rawName[..end]) + (end < rawName.Length ? "..." : string.Empty);
     }
 
     /// <summary>A value token's JSON type in words.</summary>
