@@ -1,4 +1,8 @@
 #nullable enable
+BrutalEngine.Assets.AssetHandle<T>
+BrutalEngine.Assets.AssetHandle<T>.AssetHandle() -> void
+BrutalEngine.Assets.AssetHandle<T>.Equals(BrutalEngine.Assets.AssetHandle<T!> other) -> bool
+BrutalEngine.Assets.AssetHandle<T>.IsNull.get -> bool
 BrutalEngine.Assets.AssetId
 BrutalEngine.Assets.AssetId.AssetId() -> void
 BrutalEngine.Assets.AssetId.CompareTo(BrutalEngine.Assets.AssetId other) -> int
@@ -41,6 +45,9 @@ BrutalEngine.Assets.Packs.PackCompression
 BrutalEngine.Assets.Packs.PackCompression.Brotli = 2 -> BrutalEngine.Assets.Packs.PackCompression
 BrutalEngine.Assets.Packs.PackCompression.Deflate = 1 -> BrutalEngine.Assets.Packs.PackCompression
 BrutalEngine.Assets.Packs.PackCompression.None = 0 -> BrutalEngine.Assets.Packs.PackCompression
+override BrutalEngine.Assets.AssetHandle<T>.Equals(object? obj) -> bool
+override BrutalEngine.Assets.AssetHandle<T>.GetHashCode() -> int
+override BrutalEngine.Assets.AssetHandle<T>.ToString() -> string!
 override BrutalEngine.Assets.AssetId.Equals(object? obj) -> bool
 override BrutalEngine.Assets.AssetId.GetHashCode() -> int
 override BrutalEngine.Assets.AssetId.ToString() -> string!
@@ -48,6 +55,8 @@ override BrutalEngine.Assets.AssetKind.Equals(object? obj) -> bool
 override BrutalEngine.Assets.AssetKind.GetHashCode() -> int
 override BrutalEngine.Assets.AssetKind.ToString() -> string!
 override BrutalEngine.Assets.Packs.AssetPackEntry.GetHashCode() -> int
+static BrutalEngine.Assets.AssetHandle<T>.operator !=(BrutalEngine.Assets.AssetHandle<T!> left, BrutalEngine.Assets.AssetHandle<T!> right) -> bool
+static BrutalEngine.Assets.AssetHandle<T>.operator ==(BrutalEngine.Assets.AssetHandle<T!> left, BrutalEngine.Assets.AssetHandle<T!> right) -> bool
 static BrutalEngine.Assets.AssetId.FromGuid(System.Guid value) -> BrutalEngine.Assets.AssetId
 static BrutalEngine.Assets.AssetId.NewId() -> BrutalEngine.Assets.AssetId
 static BrutalEngine.Assets.AssetId.Parse(string! text) -> BrutalEngine.Assets.AssetId
