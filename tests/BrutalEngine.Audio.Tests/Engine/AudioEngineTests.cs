@@ -234,7 +234,7 @@ public sealed class AudioEngineTests : IDisposable
     }
 
     [Fact]
-    public void Interface_Matches_noteMembers()
+    public void Interface_MatchesNoteMembers()
     {
         Type type = typeof(IAudioEngine);
 
