@@ -28,7 +28,7 @@ public readonly record struct CameraView2D
 {
     /// <summary>
     /// Gets the transform from world units to the clip space of the pass that draws the view: the virtual target's in
-    /// <see cref="CameraScaling.PixelPerfect"/>, the final target's otherwise.
+    /// <see cref="CameraScaling.PixelPerfect"/>, otherwise that of a pass whose viewport is <see cref="Viewport"/>.
     /// </summary>
     /// <value>A row-vector matrix.</value>
     public Matrix3x2 WorldToClip { get; init; }

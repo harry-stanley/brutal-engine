@@ -12,13 +12,16 @@ namespace BrutalEngine.Rendering2D;
 /// <remarks>
 /// <para>
 /// Plain unmanaged data with public fields, so a component or a scene can hold it. Start from <see cref="Default"/>:
-/// <c>default(Camera2D)</c> has a <see cref="Zoom"/> of 0, which shows nothing.
+/// <c>default(Camera2D)</c> has a <see cref="Zoom"/> of 0, for which <see cref="ComputeView"/> throws an
+/// <see cref="ArgumentException"/>.
 /// </para>
 /// <para>
-/// The ranges in the field docs are what each field means. The type itself stores any value and checks nothing.
+/// The ranges in the field docs are what each field means. The fields store any value, and
+/// <see cref="ComputeView"/> checks the ones its mode uses.
 /// </para>
 /// <para>
-/// A mutable value type with no synchronisation: concurrent writes to one instance race. No member allocates.
+/// A mutable value type with no synchronisation: concurrent writes to one instance race. No member allocates,
+/// except <see cref="ComputeView"/> for the exception when it throws.
 /// </para>
 /// </remarks>
 public struct Camera2D
@@ -150,7 +153,9 @@ public struct Camera2D
     /// rounds to nothing) shows nothing: only <see cref="CameraView2D.Area"/> and <see cref="CameraView2D.Viewport"/>
     /// are set, and every other field is zero, as in <c>default(CameraView2D)</c>. Extreme but valid values (a
     /// <see cref="Position"/>, <see cref="Zoom"/> or <see cref="ReferenceSize"/> near the limits of <see cref="float"/>)
-    /// can give infinite or zero matrix entries.
+    /// can give infinite or zero matrix entries and <see cref="CameraView2D.VisibleBounds"/> fields. With a
+    /// very small <see cref="Zoom"/> the bounds can start at minus infinity with an infinite size, and
+    /// <see cref="Rect2D.Intersects"/> is then false for every rectangle.
     /// </para>
     /// </returns>
     /// <remarks>
