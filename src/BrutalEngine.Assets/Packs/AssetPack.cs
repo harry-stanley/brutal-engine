@@ -76,9 +76,9 @@ namespace BrutalEngine.Assets.Packs;
 /// </para>
 /// <para>
 /// <b>Memory.</b> Opening allocates the table of contents, as one array; the dependency ids, decoded once into one
-/// array; each path's string, decoded once; and the path index, one array of entry indexes. Checking the paths
-/// allocates temporary strings too. <see cref="GetEntry"/>, <see cref="GetDependencies"/>, <see cref="TryFind"/> and
-/// <see cref="TryFindPath"/> allocate nothing.
+/// array; each path's string, decoded once; one array of references to those strings, one per entry; and the path
+/// index, one array of entry indexes. Checking the paths allocates temporary strings too. <see cref="GetEntry"/>,
+/// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> allocate nothing.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
@@ -88,8 +88,8 @@ namespace BrutalEngine.Assets.Packs;
 /// <para>
 /// <b>Thread safety.</b> <see cref="Name"/>, <see cref="EntryCount"/>, <see cref="GetEntry"/>,
 /// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> read only what opening read, which
-/// never changes, so they may be called from any thread. <see cref="Dispose"/> may be called from any thread, any number of times. It closes only
-/// the stream: those members read no stream, so they keep answering after it.
+/// never changes, so they may be called from any thread. <see cref="Dispose"/> may be called from any thread, any
+/// number of times. It closes only the stream: those members read no stream, so they keep answering after it.
 /// </para>
 /// </remarks>
 public sealed class AssetPack : IDisposable
