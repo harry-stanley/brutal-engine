@@ -36,7 +36,7 @@ public sealed class InputMap
     /// <summary>The number of actions in the map, across all its contexts: 0 to 4,096.</summary>
     public int ActionCount { get; }
 
-    /// <summary>Copies a definition and checks the map-level rules, creating a map from the copy.</summary>
+    /// <summary>Copies a definition and checks the map's and its actions' rules, creating a map from the copy.</summary>
     /// <remarks>
     /// <para>
     /// The definition records are immutable, but the lists they hold may not be, so the copy is a new definition whose
@@ -46,13 +46,20 @@ public sealed class InputMap
     /// <para>
     /// The rules, checked in this order so the first failure is always the same one: the map's name; 1 to 64
     /// contexts; at most 4,096 actions across all contexts; then context by context, its name and that no earlier
-    /// context has it, followed by its actions one by one, each action's name and that no earlier action in the map,
-    /// in any context, has it. Names (the map's, each context's and each action's) match
+    /// context has it, followed by its actions one by one, each action's name, that no earlier action in the map, in
+    /// any context, has it, and the action's own rules below. Names (the map's, each context's and each action's) match
     /// <c>[a-z0-9][a-z0-9._-]{0,63}</c>. A context and an action, or the map and either, may share a name.
     /// </para>
     /// <para>
+    /// An action's own rules, each checked over the whole action before the next: at most 16 bindings; at most 4
+    /// modifiers in each binding; at most 8 processors in the action's list, then in each binding's;
+    /// <see cref="InputActionDefinition.PressThreshold"/> above 0 and at most 1, whatever the action's kind; and
+    /// <see cref="InputActionDefinition.KeyRepeat"/> on a <see cref="ActionKind.Button"/> only.
+    /// </para>
+    /// <para>
     /// A failure's message starts with the map and where the rule failed, then names the rule, for example
-    /// <c>input map 'player': context 'gameplay' action 3: name 'Jump' doesn't match [a-z0-9][a-z0-9._-]{0,63}</c>.
+    /// <c>input map 'player': context 'gameplay' action 3: name 'Jump' doesn't match [a-z0-9][a-z0-9._-]{0,63}</c> or
+    /// <c>input map 'player': context 'gameplay' action 3 binding 0: 5 modifiers, expected at most 4</c>.
     /// </para>
     /// </remarks>
     /// <param name="definition">The definition. Not changed, and not kept.</param>

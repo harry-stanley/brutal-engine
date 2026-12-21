@@ -38,8 +38,8 @@ public sealed record InputActionDefinition
     public IReadOnlyList<InputBinding> Bindings { get; init; } = [];
 
     /// <summary>
-    /// The processors that run on the action's value, in order, after its bindings' own processors. Empty, the default,
-    /// for none.
+    /// The processors that run on the action's value, in order, after its bindings' own processors, at most 8. Empty,
+    /// the default, for none.
     /// </summary>
     public IReadOnlyList<InputProcessor> Processors { get; init; } = [];
 

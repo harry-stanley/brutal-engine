@@ -314,7 +314,7 @@ public sealed class InputMapTests
                 Modifiers = Modifiers,
                 Processors = BindingProcessors,
             });
-            Actions.Add(new() { Name = "jump", Kind = ActionKind.Button });
+            Actions.Add(new() { Name = "jump", Kind = ActionKind.Button, KeyRepeat = true });
             Actions.Add(new()
             {
                 Name = "move",
@@ -323,7 +323,6 @@ public sealed class InputMapTests
                 Processors = ActionProcessors,
                 PassThrough = true,
                 PressThreshold = 0.25f,
-                KeyRepeat = true,
             });
             Contexts.Add(new()
             {
@@ -386,13 +385,14 @@ public sealed class InputMapTests
             Assert.Equal(2, gameplay.Actions.Count);
             Assert.Equal("jump", gameplay.Actions[0].Name);
             Assert.Equal(ActionKind.Button, gameplay.Actions[0].Kind);
+            Assert.True(gameplay.Actions[0].KeyRepeat);
 
             InputActionDefinition move = gameplay.Actions[1];
             Assert.Equal("move", move.Name);
             Assert.Equal(ActionKind.Axis1D, move.Kind);
             Assert.True(move.PassThrough);
             Assert.Equal(0.25f, move.PressThreshold);
-            Assert.True(move.KeyRepeat);
+            Assert.False(move.KeyRepeat);
             Assert.NotSame(ActionProcessors, move.Processors);
             Assert.Equal([InputProcessor.Deadzone(0.1f, 0.9f), InputProcessor.Normalize()], move.Processors);
             Assert.NotSame(Bindings, move.Bindings);

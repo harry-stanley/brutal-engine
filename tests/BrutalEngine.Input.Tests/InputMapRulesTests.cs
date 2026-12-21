@@ -1,15 +1,22 @@
 using System;
 using System.Globalization;
 using BrutalEngine.Core;
+using BrutalEngine.Platform;
 using Xunit;
 
 namespace BrutalEngine.Input.Tests;
 
-// The map-level rules of InputMap.Create, one table per rule. Each fixture puts the name under test after a valid
+// The rules of InputMap.Create, one table per rule. Each fixture puts the name or action under test after a valid
 // context and a valid action, so a check that stops after the first element fails.
 public sealed class InputMapRulesTests
 {
     private const string Grammar = "[a-z0-9][a-z0-9._-]{0,63}";
+
+    // Where ActionFixture puts the action under test.
+    private const string ActionPlace = "input map 'player': context 'gameplay' action 1";
+
+    private static readonly InputControl _key = InputControl.ForKey(Scancode.Space);
+    private static readonly InputControl _ctrl = InputControl.ForKey(Scancode.Lctrl);
 
     private static readonly string[] _targets = ["map", "context", "action"];
 
@@ -83,6 +90,12 @@ public sealed class InputMapRulesTests
             "duplicate action in a context",
             "input map 'player': context 'gameplay' action 2: name 'jump' is already used by context 'gameplay' action 1"
         },
+        { "17 bindings", $"{ActionPlace}: 17 bindings, expected at most 16" },
+        { "5 modifiers", $"{ActionPlace} binding 2: 5 modifiers, expected at most 4" },
+        { "9 action processors", $"{ActionPlace}: 9 processors, expected at most 8" },
+        { "9 binding processors", $"{ActionPlace} binding 2: 9 processors, expected at most 8" },
+        { "threshold 0", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
+        { "KeyRepeat on Axis1D", $"{ActionPlace}: KeyRepeat set on kind Axis1D, expected only on Button" },
     };
 
     // Fixtures that break two rules: the one that runs first is reported.
@@ -96,6 +109,17 @@ public sealed class InputMapRulesTests
         { "context name, its action", $"input map 'player': context 'Menu': name 'Menu' doesn't match {Grammar}" },
         { "action name, then its duplicate", $"input map 'player': context 'gameplay' action 1: name 'Jump' doesn't match {Grammar}" },
         { "duplicate context, its bad action", "input map 'player': context 1 'gameplay': name 'gameplay' is already used by context 0" },
+        { "bad action name, 17 bindings", $"{ActionPlace}: name 'Jump' doesn't match {Grammar}" },
+        { "duplicate action name, 17 bindings", $"{ActionPlace}: name 'fire' is already used by context 'gameplay' action 0" },
+        { "17 bindings, 5 modifiers", $"{ActionPlace}: 17 bindings, expected at most 16" },
+        { "5 modifiers, 9 action processors", $"{ActionPlace} binding 1: 5 modifiers, expected at most 4" },
+        { "9 action processors, 9 binding processors", $"{ActionPlace}: 9 processors, expected at most 8" },
+        { "9 binding processors, threshold 0", $"{ActionPlace} binding 1: 9 processors, expected at most 8" },
+        { "threshold 0, KeyRepeat on Axis1D", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
+        { "binding 0 processors, binding 1 modifiers", $"{ActionPlace} binding 1: 5 modifiers, expected at most 4" },
+        { "bindings 1 and 2, 5 and 6 modifiers", $"{ActionPlace} binding 1: 5 modifiers, expected at most 4" },
+        { "action 1 threshold, action 2 name", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
+        { "context 1 threshold, context 2 name", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
     };
 
     [Theory]
@@ -278,6 +302,186 @@ public sealed class InputMapRulesTests
         Assert.Equal("input map 'player': 4097 actions, expected at most 4096", InputMap.Create(rejected).Error.Message);
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(15, true)]
+    [InlineData(16, true)]
+    [InlineData(17, false)]
+    [InlineData(32, false)]
+    public void BindingCount_Limits(int count, bool valid)
+    {
+        Result<InputMap> result = InputMap.Create(ActionFixture(Action(ActionKind.Button, Repeat(Simple(_key), count))));
+
+        AssertResult(result, valid, $"{ActionPlace}: {count} bindings, expected at most 16");
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(3, true)]
+    [InlineData(4, true)]
+    [InlineData(5, false)]
+    [InlineData(8, false)]
+    public void ModifierCount_Limits(int count, bool valid)
+    {
+        InputActionDefinition action = Action(ActionKind.Button, Simple(_key), WithModifiers(count));
+
+        Result<InputMap> result = InputMap.Create(ActionFixture(action));
+
+        AssertResult(result, valid, $"{ActionPlace} binding 1: {count} modifiers, expected at most 4");
+    }
+
+    [Theory]
+    [InlineData("action", 0, true)]
+    [InlineData("action", 1, true)]
+    [InlineData("action", 7, true)]
+    [InlineData("action", 8, true)]
+    [InlineData("action", 9, false)]
+    [InlineData("action", 16, false)]
+    [InlineData("binding", 0, true)]
+    [InlineData("binding", 1, true)]
+    [InlineData("binding", 7, true)]
+    [InlineData("binding", 8, true)]
+    [InlineData("binding", 9, false)]
+    [InlineData("binding", 16, false)]
+    public void ProcessorCount_Limits(string list, int count, bool valid)
+    {
+        bool onAction = list == "action";
+        InputActionDefinition action = onAction
+            ? Action(ActionKind.Button, Simple(_key)) with { Processors = Processors(count) }
+            : Action(ActionKind.Button, Simple(_key), WithProcessors(count));
+
+        Result<InputMap> result = InputMap.Create(ActionFixture(action));
+
+        string place = onAction ? ActionPlace : $"{ActionPlace} binding 1";
+        AssertResult(result, valid, $"{place}: {count} processors, expected at most 8");
+    }
+
+    [Fact]
+    public void ListLimits_EveryListFull_Pass()
+    {
+        // Each limit is one list's, not a total over the action, the context or the map.
+        InputBinding binding = Simple(_key) with { Modifiers = Repeat(_ctrl, 4), Processors = Processors(8) };
+        InputActionDefinition action = Action(ActionKind.Button, Repeat(binding, 16)) with { Processors = Processors(8) };
+
+        AssertCreated(InputMap.Create(Gameplay(action, action with { Name = "other" })));
+    }
+
+    [Theory]
+    [InlineData(1f, true, "1")]
+    [InlineData(float.Epsilon, true, "1E-45")]
+    [InlineData(0.5f, true, "0.5")]
+    [InlineData(0.99999994f, true, "0.99999994")]
+    [InlineData(0f, false, "0")]
+    [InlineData(-0f, false, "-0")]
+    [InlineData(-float.Epsilon, false, "-1E-45")]
+    [InlineData(-0.1f, false, "-0.1")]
+    [InlineData(1.0000001f, false, "1.0000001")]
+    [InlineData(2f, false, "2")]
+    [InlineData(float.NaN, false, "NaN")]
+    [InlineData(float.PositiveInfinity, false, "Infinity")]
+    [InlineData(float.NegativeInfinity, false, "-Infinity")]
+    public void PressThreshold_Limits(float threshold, bool valid, string text)
+    {
+        InputActionDefinition action = Action(ActionKind.Button, Simple(_key)) with { PressThreshold = threshold };
+
+        Result<InputMap> result = InputMap.Create(ActionFixture(action));
+
+        AssertResult(result, valid, $"{ActionPlace}: PressThreshold {text}, expected above 0 and at most 1");
+    }
+
+    [Fact]
+    public void PressThreshold_Default_Passes()
+    {
+        InputMap map = InputMap.Create(ActionFixture(Action(ActionKind.Button, Simple(_key)))).Value;
+
+        Assert.Equal(0.5f, map.Definition.Contexts[1].Actions[1].PressThreshold);
+    }
+
+    [Theory]
+    [InlineData(ActionKind.Axis1D)]
+    [InlineData(ActionKind.Axis2D)]
+    public void PressThreshold_OtherKinds_CheckedToo(ActionKind kind)
+    {
+        InputActionDefinition valid = Action(kind, Valid(kind)) with { PressThreshold = 1f };
+        InputActionDefinition broken = valid with { PressThreshold = 0f };
+
+        AssertCreated(InputMap.Create(ActionFixture(valid)));
+        AssertResult(
+            InputMap.Create(ActionFixture(broken)), false, $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1");
+    }
+
+    [Fact]
+    public void PressThreshold_OtherCulture_MessageIsInvariant()
+    {
+        InputMapDefinition definition = ActionFixture(Action(ActionKind.Button) with { PressThreshold = -0.1f });
+        CultureInfo original = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            Result<InputMap> result = InputMap.Create(definition);
+
+            AssertResult(result, false, $"{ActionPlace}: PressThreshold -0.1, expected above 0 and at most 1");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Theory]
+    [InlineData(ActionKind.Button, true)]
+    [InlineData(ActionKind.Axis1D, false)]
+    [InlineData(ActionKind.Axis2D, false)]
+    public void KeyRepeat_ButtonOnly(ActionKind kind, bool valid)
+    {
+        InputActionDefinition without = Action(kind, Valid(kind));
+        InputActionDefinition with = without with { KeyRepeat = true };
+
+        AssertCreated(InputMap.Create(ActionFixture(without)));
+        AssertResult(
+            InputMap.Create(ActionFixture(with)), valid, $"{ActionPlace}: KeyRepeat set on kind {kind}, expected only on Button");
+    }
+
+    [Theory]
+    [InlineData("modifiers", 0)]
+    [InlineData("modifiers", 15)]
+    [InlineData("processors", 0)]
+    [InlineData("processors", 15)]
+    public void Failure_NamesBindingIndex(string rule, int index)
+    {
+        // Sixteen bindings, so 0 is the first and 15 the last; every other one is valid.
+        (InputBinding broken, string expected) = rule switch
+        {
+            "modifiers" => (WithModifiers(5), "5 modifiers, expected at most 4"),
+            _ => (WithProcessors(9), "9 processors, expected at most 8"),
+        };
+        InputBinding[] bindings = Repeat(Simple(_key), 16);
+        bindings[index] = broken;
+
+        Result<InputMap> result = InputMap.Create(ActionFixture(Action(ActionKind.Button, bindings)));
+
+        AssertResult(result, false, $"{ActionPlace} binding {index}: {expected}");
+    }
+
+    private static void AssertCreated(Result<InputMap> result) =>
+        Assert.True(result.IsSuccess, result.IsFailure ? result.Error.Message : null);
+
+    private static void AssertResult(Result<InputMap> result, bool valid, FormattableString message)
+    {
+        if (valid)
+        {
+            AssertCreated(result);
+            return;
+        }
+
+        string expected = message.ToString(CultureInfo.InvariantCulture);
+        Assert.True(result.IsFailure, $"The map was created, expected: {expected}");
+        Assert.Equal(ErrorKind.InvalidData, result.Error.Kind);
+        Assert.Equal(expected, result.Error.Message);
+    }
+
     private static TheoryData<string, string> Cross(string[] names)
     {
         TheoryData<string, string> data = [];
@@ -337,8 +541,124 @@ public sealed class InputMapRulesTests
         "context name, its action" => Map("player", Context("gameplay", "jump"), Context("Menu", "Back")),
         "action name, then its duplicate" => Map("player", Context("gameplay", "fire", "Jump", "fire")),
         "duplicate context, its bad action" => Map("player", Context("gameplay", "jump"), Context("gameplay", "Fire")),
+        _ => ActionFixture(fixture),
+    };
+
+    // The fixtures of the rules on one action, by the rules they break.
+    private static InputMapDefinition ActionFixture(string fixture) => fixture switch
+    {
+        "17 bindings" => ActionFixture(Action(ActionKind.Button, Repeat(Simple(_key), 17))),
+        "5 modifiers" => ActionFixture(Third(ActionKind.Button, WithModifiers(5))),
+        "9 action processors" => ActionFixture(Action(ActionKind.Button, Simple(_key)) with { Processors = Processors(9) }),
+        "9 binding processors" => ActionFixture(Third(ActionKind.Button, WithProcessors(9))),
+        "threshold 0" => ActionFixture(Action(ActionKind.Button, Simple(_key)) with { PressThreshold = 0f }),
+        "KeyRepeat on Axis1D" => ActionFixture(Action(ActionKind.Axis1D, Simple(_key)) with { KeyRepeat = true }),
+        "bad action name, 17 bindings" =>
+            ActionFixture(Action(ActionKind.Button, Repeat(Simple(_key), 17)) with { Name = "Jump" }),
+        "duplicate action name, 17 bindings" =>
+            ActionFixture(Action(ActionKind.Button, Repeat(Simple(_key), 17)) with { Name = "fire" }),
+        "17 bindings, 5 modifiers" => ActionFixture(Action(ActionKind.Button, Repeat(WithModifiers(5), 17))),
+        "5 modifiers, 9 action processors" =>
+            ActionFixture(Action(ActionKind.Button, Simple(_key), WithModifiers(5)) with { Processors = Processors(9) }),
+        "9 action processors, 9 binding processors" =>
+            ActionFixture(Action(ActionKind.Button, WithProcessors(9)) with { Processors = Processors(9) }),
+        "9 binding processors, threshold 0" =>
+            ActionFixture(Action(ActionKind.Button, Simple(_key), WithProcessors(9)) with { PressThreshold = 0f }),
+        "threshold 0, KeyRepeat on Axis1D" =>
+            ActionFixture(Action(ActionKind.Axis1D, Simple(_key)) with { PressThreshold = 0f, KeyRepeat = true }),
+        "binding 0 processors, binding 1 modifiers" =>
+            ActionFixture(Action(ActionKind.Button, WithProcessors(9), WithModifiers(5))),
+        "bindings 1 and 2, 5 and 6 modifiers" =>
+            ActionFixture(Action(ActionKind.Button, Simple(_key), WithModifiers(5), WithModifiers(6))),
+        "action 1 threshold, action 2 name" => Gameplay(
+            Action(ActionKind.Button) with { Name = "fire" },
+            Action(ActionKind.Button) with { PressThreshold = 0f },
+            Action(ActionKind.Button) with { Name = "Jump" }),
+        "context 1 threshold, context 2 name" => new()
+        {
+            Name = "player",
+            Contexts = [.. ActionFixture("threshold 0").Contexts, Context("Hud")],
+        },
         _ => throw new ArgumentOutOfRangeException(nameof(fixture), fixture, "no such fixture"),
     };
+
+    // A valid map but for the action, the second of the second context.
+    private static InputMapDefinition ActionFixture(InputActionDefinition action) =>
+        Gameplay(Action(ActionKind.Button, Simple(_key)) with { Name = "fire" }, action);
+
+    private static InputMapDefinition Gameplay(params InputActionDefinition[] actions) =>
+        Map("player", Context("menu", "back"), new InputContextDefinition { Name = "gameplay", Actions = actions });
+
+    private static InputActionDefinition Action(ActionKind kind, params InputBinding[] bindings) =>
+        new() { Name = "act", Kind = kind, Bindings = bindings };
+
+    // An action whose third binding is the given one, after two valid ones.
+    private static InputActionDefinition Third(ActionKind kind, InputBinding binding) =>
+        Action(kind, Valid(kind), Valid(kind), binding);
+
+    // A binding the action kind takes.
+    private static InputBinding Valid(ActionKind kind) =>
+        kind == ActionKind.Axis2D ? Composite(CompositeKind.Axis2D) : Simple(_key);
+
+    private static InputBinding Simple(InputControl control) => new() { Control = control };
+
+    private static InputBinding WithModifiers(int count) => Simple(_key) with { Modifiers = Repeat(_ctrl, count) };
+
+    private static InputBinding WithProcessors(int count) => Simple(_key) with { Processors = Processors(count) };
+
+    private static InputProcessor[] Processors(int count) => Repeat(InputProcessor.Normalize(), count);
+
+    // A complete composite of the given kind; None is a simple binding.
+    private static InputBinding Composite(CompositeKind kind) => kind switch
+    {
+        CompositeKind.None => Simple(_key),
+        CompositeKind.Axis1D => new()
+        {
+            Composite = kind,
+            Parts = [new(CompositePart.Negative, _key), new(CompositePart.Positive, _ctrl)],
+        },
+        CompositeKind.Axis2D => new()
+        {
+            Composite = kind,
+            Parts =
+            [
+                new(CompositePart.Up, _key),
+                new(CompositePart.Down, _ctrl),
+                new(CompositePart.Left, OfKind(ControlKind.Keycode)),
+                new(CompositePart.Right, OfKind(ControlKind.MouseButton)),
+            ],
+        },
+        CompositeKind.Vector2 => new()
+        {
+            Composite = kind,
+            Parts =
+            [
+                new(CompositePart.X, InputControl.ForMouseDelta(AxisComponent.X)),
+                new(CompositePart.Y, InputControl.ForMouseDelta(AxisComponent.Y)),
+            ],
+        },
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "no such composite"),
+    };
+
+    private static InputControl OfKind(ControlKind kind) => kind switch
+    {
+        ControlKind.None => default,
+        ControlKind.Key => _key,
+        ControlKind.Keycode => InputControl.ForKeycode(new Keycode('i')),
+        ControlKind.MouseButton => InputControl.ForMouseButton(MouseButton.Left),
+        ControlKind.MouseDelta => InputControl.ForMouseDelta(AxisComponent.X),
+        ControlKind.MouseWheel => InputControl.ForMouseWheel(AxisComponent.Y),
+        ControlKind.MouseWheelStep => InputControl.ForMouseWheelStep(AxisComponent.Y, negative: false),
+        ControlKind.MousePosition => InputControl.ForMousePosition(AxisComponent.X),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "no such control kind"),
+    };
+
+    private static T[] Repeat<T>(T item, int count)
+    {
+        var items = new T[count];
+        Array.Fill(items, item);
+        return items;
+    }
 
     private static InputMapDefinition Map(string name, params InputContextDefinition[] contexts) =>
         new() { Name = name, Contexts = contexts };
