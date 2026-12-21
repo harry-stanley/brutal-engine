@@ -26,6 +26,27 @@ BrutalEngine.Tilemaps.TileFrame.Tile.get -> int
 BrutalEngine.Tilemaps.TileFrame.Tile.init -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame() -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame(int Tile, int DurationMs) -> void
+BrutalEngine.Tilemaps.TileObject
+BrutalEngine.Tilemaps.TileObject.Class.get -> string!
+BrutalEngine.Tilemaps.TileObject.Id.get -> int
+BrutalEngine.Tilemaps.TileObject.Layer.get -> int
+BrutalEngine.Tilemaps.TileObject.Name.get -> string!
+BrutalEngine.Tilemaps.TileObject.Points.get -> System.ReadOnlySpan<System.Numerics.Vector2>
+BrutalEngine.Tilemaps.TileObject.Position.get -> System.Numerics.Vector2
+BrutalEngine.Tilemaps.TileObject.Properties.get -> BrutalEngine.Tilemaps.TileProperties
+BrutalEngine.Tilemaps.TileObject.Rotation.get -> float
+BrutalEngine.Tilemaps.TileObject.Shape.get -> BrutalEngine.Tilemaps.TileObjectShape
+BrutalEngine.Tilemaps.TileObject.Size.get -> System.Numerics.Vector2
+BrutalEngine.Tilemaps.TileObject.Tile.get -> BrutalEngine.Tilemaps.TileCell
+BrutalEngine.Tilemaps.TileObject.TileObject() -> void
+BrutalEngine.Tilemaps.TileObject.Visible.get -> bool
+BrutalEngine.Tilemaps.TileObjectShape
+BrutalEngine.Tilemaps.TileObjectShape.Ellipse = 2 -> BrutalEngine.Tilemaps.TileObjectShape
+BrutalEngine.Tilemaps.TileObjectShape.Point = 1 -> BrutalEngine.Tilemaps.TileObjectShape
+BrutalEngine.Tilemaps.TileObjectShape.Polygon = 3 -> BrutalEngine.Tilemaps.TileObjectShape
+BrutalEngine.Tilemaps.TileObjectShape.Polyline = 4 -> BrutalEngine.Tilemaps.TileObjectShape
+BrutalEngine.Tilemaps.TileObjectShape.Rectangle = 0 -> BrutalEngine.Tilemaps.TileObjectShape
+BrutalEngine.Tilemaps.TileObjectShape.Tile = 5 -> BrutalEngine.Tilemaps.TileObjectShape
 BrutalEngine.Tilemaps.TileProperties
 BrutalEngine.Tilemaps.TileProperties.Count.get -> int
 BrutalEngine.Tilemaps.TileProperties.FindAll(System.ReadOnlySpan<char> name, out int first) -> int
