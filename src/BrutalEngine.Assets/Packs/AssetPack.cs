@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Platform.Vfs;
@@ -43,14 +44,27 @@ namespace BrutalEngine.Assets.Packs;
 /// <c>FirstDependency</c> is the sum of the previous entries' <c>DependencyCount</c>, and the entry's
 /// <c>DependencyCount</c> is at most the header's <c>DependencyCount</c> - <c>FirstDependency</c>; then each of the
 /// entry's dependency ids, in table order, isn't all zero, is above the entry's previous dependency id (strictly
-/// ascending), and isn't the entry's own <c>Id</c>.
+/// ascending), and isn't the entry's own <c>Id</c>; then <c>PathLength</c> is at most 1,024; <c>PathOffset</c> is the
+/// sum of the previous entries' <c>PathLength</c>; <c>PathLength</c> is at most the header's <c>PathTableLength</c> -
+/// <c>PathOffset</c>; and, unless <c>PathLength</c> is 0 (no path), the path's bytes are strict UTF-8 (invalid
+/// sequences, overlong forms and encoded surrogates fail) and the path is normalised:
+/// <see cref="VfsPath.TryParse"/> of <c>res://</c> and the path succeeds, and its <see cref="VfsPath.RelativePath"/>
+/// equals the path. That limit makes 1,018 bytes the longest path that passes, because <see cref="VfsPath"/>'s
+/// 1,024-byte limit counts the 6 bytes of <c>res://</c>.
 /// </para>
 /// <para>
-/// <b>Table totals.</b> After the last entry: the sum of the entries' <c>DependencyCount</c> equals the header's
-/// <c>DependencyCount</c>, so no dependency id is unused, and the last entry's data ends at <c>FileLength</c> (with no
-/// entries, <c>DataStart</c> equals <c>FileLength</c>). The path table and the entries' <c>PathLength</c> and
-/// <c>PathOffset</c> are read only as bytes for <c>TocCrc32</c>: their rules aren't checked yet. <c>DataCrc32</c>
-/// isn't checked at open.
+/// <b>Table totals.</b> After the last entry, in this order: the sum of the entries' <c>DependencyCount</c> equals the
+/// header's <c>DependencyCount</c>, and the sum of their <c>PathLength</c> the header's <c>PathTableLength</c>, so no
+/// dependency id or path byte is unused; and the last entry's data ends at <c>FileLength</c> (with no entries,
+/// <c>DataStart</c> equals <c>FileLength</c>). <c>DataCrc32</c> isn't checked at open.
+/// </para>
+/// <para>
+/// <b>Path rules.</b> Last, the paths are sorted ordinally (by UTF-16 code unit, ties by entry index) into the path
+/// index <see cref="TryFindPath"/> searches, and checked in that order: no two paths are equal, and no path is a
+/// directory prefix of another (<c>a</c> and <c>a/b</c>; <c>ab</c> and <c>a/b</c> pass). For each path in that order,
+/// an equal next path is reported before a path inside it, and the first such path in that order is the one named:
+/// <c>game.bepack: entry 7 Path "a/b" is also entry 2's Path</c>, or
+/// <c>game.bepack: entry 2 Path "a" is a directory prefix of entry 5's Path "a/b"</c>.
 /// </para>
 /// <para>
 /// Every failure other than the two <see cref="ErrorKind.Unsupported"/> ones is <see cref="ErrorKind.InvalidData"/>.
@@ -61,8 +75,10 @@ namespace BrutalEngine.Assets.Packs;
 /// <c>0x</c> prefix (<c>0x01</c>); counts, offsets, lengths, indexes and codes such as <c>Compression</c> in decimal.
 /// </para>
 /// <para>
-/// <b>Memory.</b> Opening allocates the table of contents, as one array, and the dependency ids, decoded once into
-/// one array. <see cref="GetEntry"/>, <see cref="GetDependencies"/> and <see cref="TryFind"/> allocate nothing.
+/// <b>Memory.</b> Opening allocates the table of contents, as one array; the dependency ids, decoded once into one
+/// array; each path's string, decoded once; one array of references to those strings, one per entry; and the path
+/// index, one array of entry indexes. Checking the paths allocates temporary strings too. <see cref="GetEntry"/>,
+/// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> allocate nothing.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
@@ -71,9 +87,9 @@ namespace BrutalEngine.Assets.Packs;
 /// </para>
 /// <para>
 /// <b>Thread safety.</b> <see cref="Name"/>, <see cref="EntryCount"/>, <see cref="GetEntry"/>,
-/// <see cref="GetDependencies"/> and <see cref="TryFind"/> read only what opening read, which never changes, so they may
-/// be called from any thread. <see cref="Dispose"/> may be called from any thread, any number of times. It closes only
-/// the stream: those members read no stream, so they keep answering after it.
+/// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> read only what opening read, which
+/// never changes, so they may be called from any thread. <see cref="Dispose"/> may be called from any thread, any
+/// number of times. It closes only the stream: those members read no stream, so they keep answering after it.
 /// </para>
 /// </remarks>
 public sealed class AssetPack : IDisposable
@@ -109,24 +125,41 @@ public sealed class AssetPack : IDisposable
     private const int LengthOffset = 40;
     private const int FirstDependencyOffset = 52;
     private const int EntryDependencyCountOffset = 56;
+    private const int PathLengthOffset = 58;
+    private const int PathOffsetOffset = 60;
     private const int KindSize = 4;
+
+    // An entry's PathLength limit, in bytes.
+    private const int MaxPathLength = 1024;
 
     // The only format version this reader reads.
     private const uint SupportedFormatVersion = 1;
 
+    // Decodes paths as strict UTF-8: invalid sequences, overlongs and encoded surrogates throw instead of becoming
+    // U+FFFD. Immutable after construction.
+    private static readonly UTF8Encoding _strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     // Every entry's dependency ids, in table order, decoded at open.
     private readonly AssetId[] _dependencies;
+
+    // Every entry's path, decoded at open; null for an entry with none.
+    private readonly string?[] _paths;
+
+    // The path index: the indexes of the entries with a path, sorted by path, ordinally.
+    private readonly int[] _pathOrder;
 
     // Null once disposed.
     private Stream? _stream;
 
-    private AssetPack(Stream stream, string name, int entryCount, ReadOnlyMemory<byte> tableOfContents, AssetId[] dependencies)
+    private AssetPack(Stream stream, string name, ReadOnlyMemory<byte> tableOfContents, AssetId[] dependencies, string?[] paths, int[] pathOrder)
     {
         _stream = stream;
         Name = name;
-        EntryCount = entryCount;
+        EntryCount = paths.Length;
         TableOfContents = tableOfContents;
         _dependencies = dependencies;
+        _paths = paths;
+        _pathOrder = pathOrder;
     }
 
     // 89 42 45 50 4B 0D 0A 1A: "\x89BEPK\r\n\x1a".
@@ -225,6 +258,7 @@ public sealed class AssetPack : IDisposable
             Compression = (PackCompression)entry[CompressionOffset],
             Length = (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[LengthOffset..]),
             StoredLength = (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[StoredLengthOffset..]),
+            Path = _paths[index],
         };
     }
 
@@ -284,6 +318,32 @@ public sealed class AssetPack : IDisposable
         return false;
     }
 
+    /// <summary>Finds the entry with a path, by binary search over the path index built at open.</summary>
+    /// <param name="path">
+    /// The path to find, relative to <c>res://</c> as <see cref="AssetPackEntry.Path"/> holds it, for example
+    /// <c>textures/hero.png</c>. Compared ordinally, so case-sensitive; only a whole path matches.
+    /// </param>
+    /// <param name="index">The entry's index when found; -1 otherwise.</param>
+    /// <returns>
+    /// <see langword="true"/> when an entry has <paramref name="path"/> as its <see cref="AssetPackEntry.Path"/>. An
+    /// entry with no path is never found, so the empty string never is. Allocates nothing, and keeps answering after
+    /// <see cref="Dispose"/>, as <see cref="GetEntry"/> does.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="path"/> is <see langword="null"/>.</exception>
+    public bool TryFindPath(string path, out int index)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        int found = LowerBound(_paths, _pathOrder, path);
+        if (found < _pathOrder.Length && string.Equals(_paths[_pathOrder[found]], path, StringComparison.Ordinal))
+        {
+            index = _pathOrder[found];
+            return true;
+        }
+
+        index = -1;
+        return false;
+    }
+
     /// <summary>Closes the pack's stream. Calling it again does nothing.</summary>
     public void Dispose() => Interlocked.Exchange(ref _stream, null)?.Dispose();
 
@@ -323,16 +383,23 @@ public sealed class AssetPack : IDisposable
         }
 
         int entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header[EntryCountOffset..]);
-        Result entriesRead = CheckEntries(header, table, entryCount, name);
+        string?[] paths = new string?[entryCount];
+        Result entriesRead = CheckEntries(header, table, paths, name);
         if (entriesRead.TryGetError(out error))
         {
             return error;
         }
 
+        Result<int[]> indexed = IndexPaths(paths, name);
+        if (!indexed.TryGetValue(out int[]? pathOrder))
+        {
+            return indexed.Error;
+        }
+
         // At most 16,777,216 by the limit.
         int dependencyCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header[DependencyCountOffset..]);
         AssetId[] dependencies = ReadDependencies(table.AsSpan(entryCount * (int)EntrySize), dependencyCount);
-        return new AssetPack(stream, name, entryCount, table.AsMemory(0, tocEnd - HeaderSize), dependencies);
+        return new AssetPack(stream, name, table.AsMemory(0, tocEnd - HeaderSize), dependencies, paths, pathOrder);
     }
 
     // Reads the header from the stream's start into header and runs the header checks in the documented order.
@@ -472,19 +539,26 @@ public sealed class AssetPack : IDisposable
         return Result.Success;
     }
 
-    // Checks each entry, in table order, in the documented order, then the table totals. table starts with the
-    // entries, followed by the dependency ids.
-    private static Result CheckEntries(ReadOnlySpan<byte> header, ReadOnlySpan<byte> table, int entryCount, string name)
+    // Checks each entry, in table order, in the documented order, then the table totals, and decodes each entry's
+    // path into paths, which has one element per entry. table starts with the entries, followed by the dependency
+    // ids and the path table.
+    private static Result CheckEntries(ReadOnlySpan<byte> header, ReadOnlySpan<byte> table, string?[] paths, string name)
     {
+        int entryCount = paths.Length;
         ulong fileLength = BinaryPrimitives.ReadUInt64LittleEndian(header[FileLengthOffset..]);
         uint dependencyTotal = BinaryPrimitives.ReadUInt32LittleEndian(header[DependencyCountOffset..]);
         ReadOnlySpan<byte> dependencyIds = table[(entryCount * (int)EntrySize)..];
+
+        // CheckLayout proved the path table, at most 67,108,864 bytes, ends at TocEnd, inside table.
+        int pathTableLength = (int)BinaryPrimitives.ReadUInt32LittleEndian(header[PathTableLengthOffset..]);
+        ReadOnlySpan<byte> pathTable = dependencyIds.Slice((int)dependencyTotal * (int)DependencySize, pathTableLength);
 
         // default(AssetId) is below every id that isn't all zero, so entry 0 needs no special case. Nor does its
         // DataOffset: DataStart is a multiple of 16, so rounding it up keeps it.
         AssetId previous = default;
         ulong dataEnd = BinaryPrimitives.ReadUInt64LittleEndian(header[DataStartOffset..]);
         uint dependencySum = 0;
+        int pathSum = 0;
         for (int index = 0; index < entryCount; index++)
         {
             ReadOnlySpan<byte> entry = table.Slice(index * (int)EntrySize, (int)EntrySize);
@@ -500,17 +574,23 @@ public sealed class AssetPack : IDisposable
                 entryRead = CheckDependencies(entry, id, dependencyIds, dependencySum, dependencyTotal, index, name);
             }
 
+            if (entryRead.IsSuccess)
+            {
+                entryRead = CheckPath(entry, pathTable, pathSum, index, name, out paths[index]);
+            }
+
             if (entryRead.IsFailure)
             {
                 return entryRead;
             }
 
-            // CheckData proved DataOffset + StoredLength is at most FileLength, and CheckDependencies that the sum
-            // stays at most the header's DependencyCount.
+            // CheckData proved DataOffset + StoredLength is at most FileLength, CheckDependencies that the sum stays
+            // at most the header's DependencyCount, and CheckPath that the path sum stays at most PathTableLength.
             previous = id;
             dataEnd = BinaryPrimitives.ReadUInt64LittleEndian(entry[DataOffsetOffset..])
                 + BinaryPrimitives.ReadUInt64LittleEndian(entry[StoredLengthOffset..]);
             dependencySum += BinaryPrimitives.ReadUInt16LittleEndian(entry[EntryDependencyCountOffset..]);
+            pathSum += BinaryPrimitives.ReadUInt16LittleEndian(entry[PathLengthOffset..]);
         }
 
         if (dependencySum != dependencyTotal)
@@ -519,6 +599,14 @@ public sealed class AssetPack : IDisposable
                 ErrorKind.InvalidData,
                 name,
                 $"the entries' DependencyCount sum {dependencySum}, expected {dependencyTotal} (the header's DependencyCount)");
+        }
+
+        if (pathSum != pathTableLength)
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                name,
+                $"the entries' PathLength sum {pathSum}, expected {pathTableLength} (the header's PathTableLength)");
         }
 
         if (dataEnd == fileLength)
@@ -677,6 +765,133 @@ public sealed class AssetPack : IDisposable
         }
 
         return Result.Success;
+    }
+
+    // Checks PathLength against the limit, PathOffset against the previous entries' sum, the range against the path
+    // table, then decodes the path as strict UTF-8 and checks that it is normalised, in that order. path is the
+    // decoded path, or null for a PathLength of 0 or a failure.
+    private static Result CheckPath(ReadOnlySpan<byte> entry, ReadOnlySpan<byte> pathTable, int expectedOffset, int index, string name, out string? path)
+    {
+        path = null;
+        int length = BinaryPrimitives.ReadUInt16LittleEndian(entry[PathLengthOffset..]);
+        if (length > MaxPathLength)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} PathLength {length} is above the limit {MaxPathLength}");
+        }
+
+        uint offset = BinaryPrimitives.ReadUInt32LittleEndian(entry[PathOffsetOffset..]);
+        if (offset != (uint)expectedOffset)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} PathOffset {offset}, expected {expectedOffset}");
+        }
+
+        // Every earlier range was inside the table, so their sum, offset, is at most its length: no wrap.
+        int available = pathTable.Length - expectedOffset;
+        if (length > available)
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                name,
+                $"entry {index} PathLength {length}, expected at most {available} (PathTableLength {pathTable.Length} - PathOffset {offset})");
+        }
+
+        if (length == 0)
+        {
+            return Result.Success;
+        }
+
+        string text;
+        try
+        {
+            text = _strictUtf8.GetString(pathTable.Slice(expectedOffset, length));
+        }
+        catch (DecoderFallbackException)
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} Path bytes are not valid UTF-8");
+        }
+
+        // Normalised means VfsPath leaves it unchanged (docs/design/assets.md, section 6, the "Path table" bullet).
+        if (!VfsPath.TryParse("res://" + text, out VfsPath parsed) || !string.Equals(parsed.RelativePath, text, StringComparison.Ordinal))
+        {
+            return Fail(ErrorKind.InvalidData, name, $"entry {index} Path \"{text}\" is not a normalised res:// path");
+        }
+
+        path = text;
+        return Result.Success;
+    }
+
+    // Builds the path index: the indexes of the entries with a path, sorted by path ordinally, ties by index. Then
+    // walks it in that order and, for each path, checks that the next path isn't equal to it, then that no path
+    // starts with it and "/": a binary search for that prefix, because paths such as "a-b" sort between "a" and "a/b".
+    private static Result<int[]> IndexPaths(string?[] paths, string name)
+    {
+        int count = 0;
+        foreach (string? path in paths)
+        {
+            count += path is null ? 0 : 1;
+        }
+
+        int[] order = new int[count];
+        int next = 0;
+        for (int index = 0; index < paths.Length; index++)
+        {
+            if (paths[index] is not null)
+            {
+                order[next++] = index;
+            }
+        }
+
+        Array.Sort(order, (a, b) =>
+        {
+            int byPath = paths[a].AsSpan().SequenceCompareTo(paths[b]);
+            return byPath != 0 ? byPath : a.CompareTo(b);
+        });
+
+        // A path is at most 1,024 bytes, so at most 1,024 UTF-16 characters; one more for the "/".
+        Span<char> directory = stackalloc char[MaxPathLength + 1];
+        for (int k = 0; k < order.Length; k++)
+        {
+            string path = paths[order[k]]!;
+            if (k + 1 < order.Length && string.Equals(paths[order[k + 1]], path, StringComparison.Ordinal))
+            {
+                return Fail(ErrorKind.InvalidData, name, $"entry {order[k + 1]} Path \"{path}\" is also entry {order[k]}'s Path");
+            }
+
+            path.CopyTo(directory);
+            directory[path.Length] = '/';
+            ReadOnlySpan<char> prefix = directory[..(path.Length + 1)];
+            int child = LowerBound(paths, order, prefix);
+            if (child < order.Length && paths[order[child]].AsSpan().StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return Fail(
+                    ErrorKind.InvalidData,
+                    name,
+                    $"entry {order[k]} Path \"{path}\" is a directory prefix of entry {order[child]}'s Path \"{paths[order[child]]}\"");
+            }
+        }
+
+        return order;
+    }
+
+    // The first position in order whose path is at or after key, ordinally; order.Length when none is.
+    private static int LowerBound(string?[] paths, int[] order, ReadOnlySpan<char> key)
+    {
+        int low = 0;
+        int high = order.Length;
+        while (low < high)
+        {
+            int middle = low + ((high - low) / 2);
+            if (paths[order[middle]].AsSpan().SequenceCompareTo(key) < 0)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        return low;
     }
 
     // Decodes the dependency table's count ids, which open has checked.

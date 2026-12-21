@@ -42,7 +42,7 @@ internal enum PackCompression : byte
 /// <summary>
 /// One asset for <see cref="PackWriter.Write"/>: its id in GUID text form, its four-character kind and its uncompressed
 /// bytes, stored with <see cref="Compression"/>, depending on <see cref="Dependencies"/> (ids in text form, in any
-/// order), with an optional source <see cref="Path"/>.
+/// order), with an optional source <see cref="Path"/>, or raw <see cref="PathBytes"/> for the path rejection rows.
 /// </summary>
 internal sealed record PackEntry(string Id, string Kind, byte[] Content)
 {
@@ -51,6 +51,9 @@ internal sealed record PackEntry(string Id, string Kind, byte[] Content)
     public IReadOnlyList<string> Dependencies { get; init; } = [];
 
     public string? Path { get; init; }
+
+    /// <summary>The path table bytes to write instead of <see cref="Path"/> in UTF-8, when set: invalid UTF-8 included.</summary>
+    public byte[]? PathBytes { get; init; }
 }
 
 /// <summary>
@@ -76,7 +79,7 @@ internal static class PackWriter
     {
         PackEntry[] sorted = [.. entries.OrderBy(e => IdBytes(e.Id), _idOrder)];
         byte[][] stored = [.. sorted.Select(e => Compress(e.Content, e.Compression))];
-        byte[][] paths = [.. sorted.Select(e => Encoding.UTF8.GetBytes(e.Path ?? string.Empty))];
+        byte[][] paths = [.. sorted.Select(e => e.PathBytes ?? Encoding.UTF8.GetBytes(e.Path ?? string.Empty))];
         int dependencyCount = sorted.Sum(e => e.Dependencies.Count);
         int pathTableLength = paths.Sum(p => p.Length);
         int tocEnd = HeaderSize + (EntrySize * sorted.Length) + (IdSize * dependencyCount) + pathTableLength;

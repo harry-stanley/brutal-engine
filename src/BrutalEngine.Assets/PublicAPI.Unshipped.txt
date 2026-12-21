@@ -21,6 +21,7 @@ BrutalEngine.Assets.Packs.AssetPack.GetDependencies(int index) -> System.ReadOnl
 BrutalEngine.Assets.Packs.AssetPack.GetEntry(int index) -> BrutalEngine.Assets.Packs.AssetPackEntry
 BrutalEngine.Assets.Packs.AssetPack.Name.get -> string!
 BrutalEngine.Assets.Packs.AssetPack.TryFind(BrutalEngine.Assets.AssetId id, out int index) -> bool
+BrutalEngine.Assets.Packs.AssetPack.TryFindPath(string! path, out int index) -> bool
 BrutalEngine.Assets.Packs.AssetPackEntry
 BrutalEngine.Assets.Packs.AssetPackEntry.AssetPackEntry() -> void
 BrutalEngine.Assets.Packs.AssetPackEntry.Compression.get -> BrutalEngine.Assets.Packs.PackCompression
@@ -32,6 +33,8 @@ BrutalEngine.Assets.Packs.AssetPackEntry.Kind.get -> BrutalEngine.Assets.AssetKi
 BrutalEngine.Assets.Packs.AssetPackEntry.Kind.init -> void
 BrutalEngine.Assets.Packs.AssetPackEntry.Length.get -> long
 BrutalEngine.Assets.Packs.AssetPackEntry.Length.init -> void
+BrutalEngine.Assets.Packs.AssetPackEntry.Path.get -> string?
+BrutalEngine.Assets.Packs.AssetPackEntry.Path.init -> void
 BrutalEngine.Assets.Packs.AssetPackEntry.StoredLength.get -> long
 BrutalEngine.Assets.Packs.AssetPackEntry.StoredLength.init -> void
 BrutalEngine.Assets.Packs.PackCompression

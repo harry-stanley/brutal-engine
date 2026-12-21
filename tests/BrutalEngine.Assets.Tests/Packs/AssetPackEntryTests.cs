@@ -253,6 +253,7 @@ public sealed class AssetPackEntryTests
                 Compression = ReaderCompression.None,
                 Length = 12,
                 StoredLength = 12,
+                Path = "hello.txt",
             },
             pack.GetEntry(0));
         Assert.Equal(
@@ -263,6 +264,7 @@ public sealed class AssetPackEntryTests
                 Compression = ReaderCompression.Deflate,
                 Length = 32,
                 StoredLength = 5,
+                Path = "greet/b.bin",
             },
             pack.GetEntry(1));
     }
@@ -369,7 +371,8 @@ public sealed class AssetPackEntryTests
         for (int i = 0; i < pack.EntryCount; i++)
         {
             AssetPackEntry entry = pack.GetEntry(i);
-            checksum += entry.Id.GetHashCode() + entry.Kind.Value + (byte)entry.Compression + entry.Length + entry.StoredLength;
+            checksum += entry.Id.GetHashCode() + entry.Kind.Value + (byte)entry.Compression + entry.Length + entry.StoredLength
+                + (entry.Path?.Length ?? 0);
         }
 
         return checksum;
