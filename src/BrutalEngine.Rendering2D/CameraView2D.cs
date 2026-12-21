@@ -5,9 +5,9 @@ namespace BrutalEngine.Rendering2D;
 
 /// <summary>
 /// One camera's view of a render target: the transforms between world units and pixels, the world bounds the view
-/// shows and the target pixels it covers (docs/design/rendering2d.md, section 2, "Cameras"). It holds the result of
-/// computing a view from a <see cref="Camera2D"/>, the target's size in pixels and the view's viewport; this type
-/// doesn't compute it, and the computation isn't part of the engine yet.
+/// shows and the target pixels it covers (docs/design/rendering2d.md, section 2, "Cameras").
+/// <see cref="Camera2D.ComputeView"/> computes it from a <see cref="Camera2D"/>, the target's size in pixels and the
+/// view's viewport; this type only holds the result.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -28,7 +28,7 @@ public readonly record struct CameraView2D
 {
     /// <summary>
     /// Gets the transform from world units to the clip space of the pass that draws the view: the virtual target's in
-    /// <see cref="CameraScaling.PixelPerfect"/>, the final target's otherwise.
+    /// <see cref="CameraScaling.PixelPerfect"/>, otherwise that of a pass whose viewport is <see cref="Viewport"/>.
     /// </summary>
     /// <value>A row-vector matrix.</value>
     public Matrix3x2 WorldToClip { get; init; }

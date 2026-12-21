@@ -1,0 +1,264 @@
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Numerics;
+using BrutalEngine.Graphics;
+
+namespace BrutalEngine.Rendering2D.Internal;
+
+/// <summary>
+/// The view computation behind <see cref="Camera2D.ComputeView"/> (docs/design/rendering2d.md, section 2, "Cameras").
+/// </summary>
+/// <remarks>
+/// Pure and allocation-free except on the throwing paths. It works in <see cref="double"/> and rounds each output
+/// field to <see cref="float"/> once, so the matrices and bounds don't collect rounding from intermediate products.
+/// </remarks>
+internal static class CameraMath
+{
+    /// <summary>Validates the input and computes the view; <see cref="Camera2D.ComputeView"/> documents the rules.</summary>
+    internal static CameraView2D ComputeView(
+        in Camera2D camera, int targetWidth, int targetHeight, in Rect2D normalizedViewport)
+    {
+        if (targetWidth < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(targetWidth), targetWidth, "The target width must be at least 1 pixel.");
+        }
+
+        if (targetHeight < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(targetHeight), targetHeight, "The target height must be at least 1 pixel.");
+        }
+
+        ValidateViewport(normalizedViewport);
+        ValidateCamera(camera);
+
+        ScissorRect area = Area(targetWidth, targetHeight, normalizedViewport);
+        if (camera.Scaling == CameraScaling.Screen)
+        {
+            // One world unit is Zoom pixels and the position is the area's top-left corner.
+            return Build(camera, area, area, camera.Zoom, 1.0, 0.0, area.X, area.Y);
+        }
+
+        double fitX = area.Width / (double)camera.ReferenceSize.X;
+        double fitY = area.Height / (double)camera.ReferenceSize.Y;
+        double fit = camera.Scaling == CameraScaling.HdCrop ? Math.Max(fitX, fitY) : Math.Min(fitX, fitY);
+        ScissorRect viewport = camera.Scaling == CameraScaling.HdLetterbox ? Letterbox(area, camera.ReferenceSize, fit) : area;
+
+        // The position is the viewport's centre, and the view turns by Rotation about it.
+        return Build(
+            camera,
+            area,
+            viewport,
+            fit * camera.Zoom,
+            Math.Cos(camera.Rotation),
+            Math.Sin(camera.Rotation),
+            viewport.X + (viewport.Width * 0.5),
+            viewport.Y + (viewport.Height * 0.5));
+    }
+
+    /// <summary>
+    /// The viewport times the target size, each edge rounded to the nearest pixel with halves away from zero; an empty
+    /// viewport is the whole target.
+    /// </summary>
+    private static ScissorRect Area(int targetWidth, int targetHeight, in Rect2D viewport)
+    {
+        if (viewport.IsEmpty)
+        {
+            return new ScissorRect(0, 0, targetWidth, targetHeight);
+        }
+
+        // Each edge comes from its own normalised value, so a view whose X + Width equals the next view's X gets the
+        // same pixel edge. A float times an int is exact in double for any target size a GPU can have.
+        int x0 = RoundEdge(viewport.X, targetWidth);
+        int y0 = RoundEdge(viewport.Y, targetHeight);
+        int x1 = RoundEdge(viewport.MaxX, targetWidth);
+        int y1 = RoundEdge(viewport.MaxY, targetHeight);
+        return new ScissorRect(x0, y0, x1 - x0, y1 - y0);
+    }
+
+    // `normalized` is in 0..1 (validated), so the result is in 0..size.
+    private static int RoundEdge(float normalized, int size) =>
+        (int)Math.Round(normalized * (double)size, MidpointRounding.AwayFromZero);
+
+    /// <summary>
+    /// HdLetterbox's drawn rectangle: the reference size at <paramref name="fit"/> pixels per unit, rounded, centred in
+    /// the area with its left and top offsets rounded down.
+    /// </summary>
+    private static ScissorRect Letterbox(in ScissorRect area, Vector2 referenceSize, double fit)
+    {
+        // `fit` is the smaller of the two fits, so each product is at most the area's side; the Min only absorbs
+        // rounding in the division that made `fit`.
+        int width = (int)Math.Min(Math.Round(referenceSize.X * fit, MidpointRounding.AwayFromZero), area.Width);
+        int height = (int)Math.Min(Math.Round(referenceSize.Y * fit, MidpointRounding.AwayFromZero), area.Height);
+        return new ScissorRect(area.X + ((area.Width - width) / 2), area.Y + ((area.Height - height) / 2), width, height);
+    }
+
+    /// <summary>
+    /// Builds the view: world to pixels is "subtract the position, turn by -rotation, scale, add the origin", pixels to
+    /// world is its exact inverse, and world to clip maps the viewport onto (-1, 1)..(1, -1), y-up.
+    /// </summary>
+    private static CameraView2D Build(
+        in Camera2D camera,
+        ScissorRect area,
+        ScissorRect viewport,
+        double scale,
+        double cos,
+        double sin,
+        double originX,
+        double originY)
+    {
+        if (viewport.Width == 0 || viewport.Height == 0)
+        {
+            // No pixel to draw or pick: the view shows nothing.
+            return new CameraView2D { Area = area, Viewport = viewport };
+        }
+
+        double px = camera.Position.X;
+        double py = camera.Position.Y;
+
+        // World to pixels (row vectors): the rotation by -Rotation, times the scale, then the translation that puts
+        // the position on the origin.
+        double m11 = scale * cos;
+        double m12 = -scale * sin;
+        double m21 = scale * sin;
+        double m22 = scale * cos;
+        double m31 = originX - ((px * m11) + (py * m21));
+        double m32 = originY - ((px * m12) + (py * m22));
+
+        // Pixels to world: the inverse, built directly rather than by inverting a float matrix.
+        double n11 = cos / scale;
+        double n12 = sin / scale;
+        double n21 = -sin / scale;
+        double n22 = cos / scale;
+        double n31 = px - ((originX * n11) + (originY * n21));
+        double n32 = py - ((originX * n12) + (originY * n22));
+
+        // World to clip: pixels relative to the viewport, scaled to 2 / size, with y flipped because clip space is
+        // y-up (docs/design/graphics.md, section 7) while pixels grow down.
+        double clipX = 2.0 / viewport.Width;
+        double clipY = -2.0 / viewport.Height;
+
+        // The visible bounds: the viewport's centre in world units, and the half-extents of the turned viewport.
+        double halfWidth = viewport.Width / (2.0 * scale);
+        double halfHeight = viewport.Height / (2.0 * scale);
+        double centreX = viewport.X + (viewport.Width * 0.5) - originX;
+        double centreY = viewport.Y + (viewport.Height * 0.5) - originY;
+        double worldX = px + (centreX * n11) + (centreY * n21);
+        double worldY = py + (centreX * n12) + (centreY * n22);
+        double extentX = (Math.Abs(cos) * halfWidth) + (Math.Abs(sin) * halfHeight);
+        double extentY = (Math.Abs(sin) * halfWidth) + (Math.Abs(cos) * halfHeight);
+
+        return new CameraView2D
+        {
+            WorldToPixels = new Matrix3x2((float)m11, (float)m12, (float)m21, (float)m22, (float)m31, (float)m32),
+            PixelsToWorld = new Matrix3x2((float)n11, (float)n12, (float)n21, (float)n22, (float)n31, (float)n32),
+            WorldToClip = new Matrix3x2(
+                (float)(m11 * clipX),
+                (float)(m12 * clipY),
+                (float)(m21 * clipX),
+                (float)(m22 * clipY),
+                (float)(((m31 - viewport.X) * clipX) - 1.0),
+                (float)(((m32 - viewport.Y) * clipY) + 1.0)),
+            VisibleBounds = new Rect2D(
+                (float)(worldX - extentX), (float)(worldY - extentY), (float)(2.0 * extentX), (float)(2.0 * extentY)),
+            Viewport = viewport,
+            Area = area,
+        };
+    }
+
+    private static void ValidateViewport(in Rect2D normalizedViewport)
+    {
+        ReadOnlySpan<float> values = [normalizedViewport.X, normalizedViewport.Y, normalizedViewport.Width, normalizedViewport.Height];
+        for (int i = 0; i < values.Length; i++)
+        {
+            // Written so that NaN fails it.
+            if (!(values[i] is >= 0f and <= 1f))
+            {
+                throw new ArgumentException(
+                    string.Create(CultureInfo.InvariantCulture, $"normalizedViewport.{ViewportField(i)} is {values[i]}: it must be a finite value from 0 to 1."),
+                    nameof(normalizedViewport));
+            }
+        }
+
+        // The sums are taken in float, as Rect2D.MaxX and MaxY are, so (x, 1 - x) always passes.
+        if (normalizedViewport.MaxX > 1f)
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"normalizedViewport.X + Width is {normalizedViewport.MaxX}: the viewport's right edge must be at most 1."),
+                nameof(normalizedViewport));
+        }
+
+        if (normalizedViewport.MaxY > 1f)
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"normalizedViewport.Y + Height is {normalizedViewport.MaxY}: the viewport's bottom edge must be at most 1."),
+                nameof(normalizedViewport));
+        }
+    }
+
+    [SuppressMessage(
+        "Usage",
+        "CA2208:Instantiate argument exceptions correctly",
+        Justification = "The camera is the instance Camera2D.ComputeView runs on, not a parameter: each exception names the invalid field as its ParamName, as the design note asks.")]
+    private static void ValidateCamera(in Camera2D camera)
+    {
+        if ((uint)camera.Scaling > (uint)CameraScaling.PixelPerfect)
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.Scaling is {(int)camera.Scaling}: not a defined CameraScaling."), nameof(Camera2D.Scaling));
+        }
+
+        if (camera.Scaling == CameraScaling.PixelPerfect)
+        {
+            // TODO(#755): compute PixelPerfect views (the integer scale, snapping and the sub-pixel offset).
+            throw new NotSupportedException("Camera2D.ComputeView doesn't compute PixelPerfect views yet (issue #755).");
+        }
+
+        if (!float.IsFinite(camera.Position.X) || !float.IsFinite(camera.Position.Y))
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.Position is {camera.Position}: both components must be finite."), nameof(Camera2D.Position));
+        }
+
+        if (!float.IsFinite(camera.Rotation))
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.Rotation is {camera.Rotation}: it must be finite."), nameof(Camera2D.Rotation));
+        }
+
+        if (!(camera.Zoom > 0f && float.IsFinite(camera.Zoom)))
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.Zoom is {camera.Zoom}: it must be finite and greater than 0."), nameof(Camera2D.Zoom));
+        }
+
+        if (camera.Scaling == CameraScaling.Screen)
+        {
+            // Exactly 0 (either sign) is required; the rotation is finite here, so a non-zero magnitude is the test.
+            if (MathF.Abs(camera.Rotation) > 0f)
+            {
+                throw new ArgumentException(
+                    string.Create(CultureInfo.InvariantCulture, $"Camera2D.Rotation is {camera.Rotation}: it must be 0 in Screen, which doesn't rotate."),
+                    nameof(Camera2D.Rotation));
+            }
+
+            return;
+        }
+
+        Vector2 reference = camera.ReferenceSize;
+        if (!(reference.X > 0f && reference.Y > 0f && float.IsFinite(reference.X) && float.IsFinite(reference.Y)))
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.ReferenceSize is {reference}: in the HD modes both components must be finite and greater than 0."),
+                nameof(Camera2D.ReferenceSize));
+        }
+    }
+
+    private static string ViewportField(int index) => index switch
+    {
+        0 => "X",
+        1 => "Y",
+        2 => "Width",
+        _ => "Height",
+    };
+}

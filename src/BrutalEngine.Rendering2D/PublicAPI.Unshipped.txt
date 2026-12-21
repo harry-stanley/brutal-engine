@@ -1,6 +1,7 @@
 #nullable enable
 BrutalEngine.Rendering2D.Camera2D
 BrutalEngine.Rendering2D.Camera2D.Camera2D() -> void
+BrutalEngine.Rendering2D.Camera2D.ComputeView(int targetWidth, int targetHeight, in BrutalEngine.Rendering2D.Rect2D normalizedViewport) -> BrutalEngine.Rendering2D.CameraView2D
 BrutalEngine.Rendering2D.Camera2D.Limits -> BrutalEngine.Rendering2D.Rect2D
 BrutalEngine.Rendering2D.Camera2D.PixelsPerUnit -> float
 BrutalEngine.Rendering2D.Camera2D.Position -> System.Numerics.Vector2
