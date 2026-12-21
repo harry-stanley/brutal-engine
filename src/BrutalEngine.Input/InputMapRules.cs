@@ -58,7 +58,8 @@ internal static class InputMapRules
             if (!contextNames.TryAdd(contextName, c))
             {
                 return Fail(
-                    mapName, $"context '{contextName}': name '{contextName}' is already used by context {contextNames[contextName]}");
+                    mapName,
+                    $"context {c} '{contextName}': name '{contextName}' is already used by context {contextNames[contextName]}");
             }
 
             IReadOnlyList<InputActionDefinition> actions = contexts[c].Actions;

@@ -74,7 +74,7 @@ public sealed class InputMapRulesTests
         { "no contexts", "input map 'player': 0 contexts, expected 1 to 64" },
         { "65 contexts", "input map 'player': 65 contexts, expected 1 to 64" },
         { "4097 actions", "input map 'player': 4097 actions, expected at most 4096" },
-        { "duplicate context", "input map 'player': context 'gameplay': name 'gameplay' is already used by context 1" },
+        { "duplicate context", "input map 'player': context 3 'gameplay': name 'gameplay' is already used by context 1" },
         {
             "duplicate action across contexts",
             "input map 'player': context 'menu' action 0: name 'jump' is already used by context 'gameplay' action 1"
@@ -95,7 +95,7 @@ public sealed class InputMapRulesTests
         { "context 0 action, context 1 name", $"input map 'player': context 'gameplay' action 1: name 'Fire' doesn't match {Grammar}" },
         { "context name, its action", $"input map 'player': context 'Menu': name 'Menu' doesn't match {Grammar}" },
         { "action name, then its duplicate", $"input map 'player': context 'gameplay' action 1: name 'Jump' doesn't match {Grammar}" },
-        { "duplicate context, its bad action", "input map 'player': context 'gameplay': name 'gameplay' is already used by context 0" },
+        { "duplicate context, its bad action", "input map 'player': context 1 'gameplay': name 'gameplay' is already used by context 0" },
     };
 
     [Theory]
@@ -188,7 +188,7 @@ public sealed class InputMapRulesTests
         Result<InputMap> result = InputMap.Create(Fixture("duplicate first context"));
 
         Assert.Equal(
-            "input map 'player': context 'gameplay': name 'gameplay' is already used by context 0",
+            "input map 'player': context 2 'gameplay': name 'gameplay' is already used by context 0",
             result.Error.Message);
     }
 
