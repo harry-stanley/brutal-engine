@@ -1,0 +1,253 @@
+using System;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Memory;
+using BrutalEngine.Text.Interop;
+
+namespace BrutalEngine.Text;
+
+/// <summary>
+/// The text subsystem: one FreeType library and the memory it uses (docs/design/text.md, sections 1 and 2).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Each text system has a FreeType library of its own, so several can exist at once, on the same thread or on different
+/// ones, and share nothing. FreeType is set up without reading the environment: the <c>FREETYPE_PROPERTIES</c>
+/// variable has no effect.
+/// </para>
+/// <para>
+/// Ownership: whoever calls <see cref="Create"/> disposes the system. Every block of unmanaged memory it uses, FreeType's
+/// included, comes from <see cref="TextSystemOptions.Allocator"/> and is freed by <see cref="Dispose"/>; the allocator
+/// and the logger belong to the caller and must outlive the system. There is no finalizer: a system that is never
+/// disposed keeps its memory.
+/// </para>
+/// <para>
+/// Thread-safety: the system belongs to the thread that created it. Every member but <see cref="Dispose"/> throws
+/// <see cref="ObjectDisposedException"/> once the system is disposed.
+/// </para>
+/// <para>
+/// Allocation: <see cref="Create"/> allocates. The other members allocate no managed bytes, except the exception when one
+/// throws and what logging a failed <see cref="Dispose"/> takes.
+/// </para>
+/// </remarks>
+public sealed unsafe class TextSystem : IDisposable
+{
+    private readonly TextSystemOptions _options;
+    private readonly LogCategory _log;
+    private readonly FreeTypeAllocator _allocator;
+    private readonly FtMemoryRec* _memory;
+    private readonly nint _library;
+    private readonly string _freeTypeVersion;
+    private bool _disposed;
+
+    private TextSystem(TextSystemOptions options, LogCategory log, FreeTypeAllocator allocator, FtMemoryRec* memory, nint library, string freeTypeVersion)
+    {
+        _options = options;
+        _log = log;
+        _allocator = allocator;
+        _memory = memory;
+        _library = library;
+        _freeTypeVersion = freeTypeVersion;
+    }
+
+    /// <summary>The options the system was created with.</summary>
+    /// <value>The record passed to <see cref="Create"/>.</value>
+    /// <exception cref="ObjectDisposedException">The system is disposed.</exception>
+    public TextSystemOptions Options
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _options;
+        }
+    }
+
+    /// <summary>The version of the FreeType library in use, such as <c>2.14.3</c>.</summary>
+    /// <value>Major, minor and patch, as the library reported them when the system was created.</value>
+    /// <exception cref="ObjectDisposedException">The system is disposed.</exception>
+    public string FreeTypeVersion
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _freeTypeVersion;
+        }
+    }
+
+    /// <summary>Creates a text system, owned by the calling thread.</summary>
+    /// <param name="options">The system's settings.</param>
+    /// <returns>
+    /// The system; or an error, with nothing left allocated:
+    /// <see cref="ErrorKind.Unavailable"/> when the FreeType library, one it needs or a function in it is missing (the
+    /// message names it); <see cref="ErrorKind.OutOfMemory"/> when the allocator can't provide the memory;
+    /// <see cref="ErrorKind.Native"/> when FreeType doesn't answer as the version the engine ships does.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="options"/> or its <see cref="TextSystemOptions.Allocator"/> is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Another option is outside its documented range; the message names the option.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException"><see cref="TextSystemOptions.Logger"/> is disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="TextSystemOptions.Logger"/> has no <c>Text</c> category yet and no room for one more.
+    /// </exception>
+    /// <remarks>
+    /// Load-time work: it loads FreeType on first use and allocates managed and unmanaged memory. Exceptions for misuse
+    /// are thrown before anything is allocated from the allocator. Any thread may call it.
+    /// </remarks>
+    public static Result<TextSystem> Create(TextSystemOptions options) =>
+        CreateCore(options, ImportBinding.BindDoneLibrary, ImportBinding.BindAll);
+
+    // The tests' seam: the two delegates stand in for ImportBinding's steps, to fail as a missing or different library
+    // would.
+    internal static Result<TextSystem> CreateCore(TextSystemOptions options, Func<Result> bindDoneLibrary, Func<nint, Result> bindImports)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        LogCategory log = options.Logger?.CreateCategory("Text") ?? default;
+
+        FreeTypeAllocator allocator = new(options.Allocator);
+        FtMemoryRec* memory = null;
+        nint library = 0;
+        TextSystem? system = null;
+        try
+        {
+            // First, so that whatever fails after FT_New_Library, the library can be closed.
+            if (bindDoneLibrary().TryGetError(out EngineError error))
+            {
+                return error;
+            }
+
+            // Sound: the record stays at its address until Destroy, after the library is gone; FreeType writes the local
+            // during the call, and only on success.
+            memory = FreeTypeMemory.Create(allocator);
+            if (FtCheck.Check(FreeTypeNative.NewLibrary(memory, &library), "FT_New_Library").TryGetError(out error))
+            {
+                return error;
+            }
+
+            // Not FT_Init_FreeType, which reads FREETYPE_PROPERTIES from the environment. This call skips a module it
+            // can't allocate and returns nothing, so the allocator is asked instead.
+            FreeTypeNative.AddDefaultModules(library);
+            if (allocator.AllocationFailed)
+            {
+                return new EngineError(
+                    ErrorKind.OutOfMemory, "FT_Add_Default_Modules failed: the allocator refused memory for a FreeType module.");
+            }
+
+            string version = ReadVersion(library);
+            if (bindImports(library).TryGetError(out error))
+            {
+                return error;
+            }
+
+            system = new TextSystem(options, log, allocator, memory, library, version);
+            return system;
+        }
+        catch (OutOfMemoryException exception)
+        {
+            return new EngineError(ErrorKind.OutOfMemory, "The text system could not be allocated: " + exception.Message);
+        }
+        catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return new EngineError(ErrorKind.Unavailable, "FreeType library missing: " + exception.Message);
+        }
+        finally
+        {
+            if (system is null)
+            {
+                if (library != 0)
+                {
+                    CloseLibrary(library, allocator, log);
+                }
+
+                if (memory != null)
+                {
+                    FreeTypeMemory.Destroy(memory);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Closes the FreeType library and frees its memory. Later calls do nothing; every other member then throws.
+    /// </summary>
+    /// <remarks>
+    /// Logs an error, and still releases the rest, if FreeType fails to close or if the allocator refused a free FreeType
+    /// asked for. Doesn't dispose the options' allocator or logger.
+    /// </remarks>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        CloseLibrary(_library, _allocator, _log);
+        FreeTypeMemory.Destroy(_memory);
+    }
+
+    private static string ReadVersion(nint library)
+    {
+        // Sound: the library is live, and FreeType writes the three locals during the call.
+        int major, minor, patch;
+        FreeTypeNative.LibraryVersion(library, &major, &minor, &patch);
+        return string.Create(CultureInfo.InvariantCulture, $"{major}.{minor}.{patch}");
+    }
+
+    private static void CloseLibrary(nint library, FreeTypeAllocator allocator, LogCategory log)
+    {
+        if (FtCheck.Check(FreeTypeNative.DoneLibrary(library), "FT_Done_Library").TryGetError(out EngineError error))
+        {
+            log.Error($"The FreeType library was not closed: {error.Message}");
+        }
+
+        if (allocator.FreeFailure is { } failure)
+        {
+            log.Error($"The text system's allocator refused to free FreeType's memory: {failure.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The options' allocator as FreeType's callbacks reach it: passes every call on, and remembers the failures that
+    /// can't get out through FreeType.
+    /// </summary>
+    private sealed class FreeTypeAllocator(INativeAllocator inner) : INativeAllocator
+    {
+        /// <summary>Whether an allocation ever failed.</summary>
+        public bool AllocationFailed { get; private set; }
+
+        /// <summary>What the first refused free threw; null when none was refused.</summary>
+        public Exception? FreeFailure { get; private set; }
+
+        public void* Allocate(nuint byteCount, nuint alignment, [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
+        {
+            try
+            {
+                return inner.Allocate(byteCount, alignment, callerFile, callerLine);
+            }
+            catch
+            {
+                AllocationFailed = true;
+                throw;
+            }
+        }
+
+        public void Free(void* memory)
+        {
+            try
+            {
+                inner.Free(memory);
+            }
+            catch (Exception exception)
+            {
+                FreeFailure ??= exception;
+                throw;
+            }
+        }
+    }
+}

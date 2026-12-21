@@ -12,9 +12,13 @@ namespace BrutalEngine.Text;
 /// <remarks>
 /// <para>
 /// An immutable record, safe to share between threads. Setting a property checks nothing: the ranges in the property
-/// docs are the ones a text system is to check when it's created from these options.
+/// docs are checked when a text system is created from these options.
 /// </para>
-/// <para>There is no text system yet, so nothing uses these options so far.</para>
+/// <para>
+/// The text system loads no fonts and has no atlases yet, so <see cref="AtlasPageSize"/>,
+/// <see cref="MaxDynamicPages"/>, <see cref="MaxCachedGlyphs"/> and <see cref="MaxFontBytes"/> are checked and kept,
+/// but limit nothing so far.
+/// </para>
 /// </remarks>
 public sealed record TextSystemOptions
 {
