@@ -5,8 +5,9 @@ namespace BrutalEngine.Input;
 
 /// <summary>
 /// The rules <see cref="InputMap.Create"/> checks on one action, after its name. In order: the number of bindings,
-/// each binding's modifiers, the action's processors and then each binding's, the press threshold and the key repeat.
-/// Every binding passes a rule before the next rule runs. Allocates only the error. Stateless and thread-safe.
+/// each binding's modifiers, the action's processors and then each binding's, the press threshold, the key repeat, and
+/// whether the action's kind takes each binding. Every binding passes a rule before the next rule runs. Allocates only
+/// the error. Stateless and thread-safe.
 /// </summary>
 internal static class InputActionRules
 {
@@ -67,9 +68,49 @@ internal static class InputActionRules
             return (null, $"KeyRepeat set on kind {action.Kind}, expected only on {ActionKind.Button}");
         }
 
+        for (int b = 0; b < bindings.Count; b++)
+        {
+            if (KindError(action.Kind, bindings[b]) is { } rule)
+            {
+                return (b, rule);
+            }
+        }
+
         return null;
     }
 
     private static FormattableString TooManyProcessors(int count) =>
         $"{count} processors, expected at most {MaxProcessors}";
+
+    // Whether an action kind takes a binding. Only what a kind is known to take passes, so an undefined composite or
+    // action kind fails. The control's own validity isn't checked here.
+    private static FormattableString? KindError(ActionKind kind, InputBinding binding)
+    {
+        CompositeKind composite = binding.Composite;
+        switch (kind)
+        {
+            case ActionKind.Button when composite != CompositeKind.None:
+                return $"{composite} composite, expected a simple binding for a Button action";
+
+            // Of the kinds there are, the button-like ones are what a button takes: a press threshold means nothing
+            // for an amount moved (a delta) or a place in the window (MousePosition).
+            case ActionKind.Button when !binding.Control.IsButtonLike:
+                return $"{binding.Control.Kind} control, expected a button-like control for a Button action";
+
+            case ActionKind.Axis1D when composite is not (CompositeKind.None or CompositeKind.Axis1D):
+                return $"{composite} composite, expected a simple binding or an Axis1D composite for an Axis1D action";
+
+            case ActionKind.Axis2D when composite == CompositeKind.None:
+                return $"simple binding, expected an Axis2D or Vector2 composite for an Axis2D action";
+
+            case ActionKind.Axis2D when composite is not (CompositeKind.Axis2D or CompositeKind.Vector2):
+                return $"{composite} composite, expected an Axis2D or Vector2 composite for an Axis2D action";
+
+            case ActionKind.Button or ActionKind.Axis1D or ActionKind.Axis2D:
+                return null;
+
+            default:
+                return $"undefined action kind {(byte)kind}, which takes no binding";
+        }
+    }
 }

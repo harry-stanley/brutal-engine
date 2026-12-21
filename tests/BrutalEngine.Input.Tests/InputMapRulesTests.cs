@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using BrutalEngine.Core;
 using BrutalEngine.Platform;
@@ -17,6 +18,30 @@ public sealed class InputMapRulesTests
 
     private static readonly InputControl _key = InputControl.ForKey(Scancode.Space);
     private static readonly InputControl _ctrl = InputControl.ForKey(Scancode.Lctrl);
+
+    // Which action kinds take a simple binding, by its control's kind. A new ControlKind has no verdict until it gets a
+    // row here, and SimpleBinding_ByActionKind fails for it. An unbound control (None) isn't button-like; an Axis1D
+    // takes every simple binding, whatever its control.
+    private static readonly Dictionary<ControlKind, Verdicts> _simpleVerdicts = new()
+    {
+        [ControlKind.None] = new(Button: false, Axis1D: true, Axis2D: false),
+        [ControlKind.Key] = new(Button: true, Axis1D: true, Axis2D: false),
+        [ControlKind.Keycode] = new(Button: true, Axis1D: true, Axis2D: false),
+        [ControlKind.MouseButton] = new(Button: true, Axis1D: true, Axis2D: false),
+        [ControlKind.MouseDelta] = new(Button: false, Axis1D: true, Axis2D: false),
+        [ControlKind.MouseWheel] = new(Button: false, Axis1D: true, Axis2D: false),
+        [ControlKind.MouseWheelStep] = new(Button: true, Axis1D: true, Axis2D: false),
+        [ControlKind.MousePosition] = new(Button: false, Axis1D: true, Axis2D: false),
+    };
+
+    // The same for composites, by their kind; None is a simple binding of a key.
+    private static readonly Dictionary<CompositeKind, Verdicts> _compositeVerdicts = new()
+    {
+        [CompositeKind.None] = new(Button: true, Axis1D: true, Axis2D: false),
+        [CompositeKind.Axis1D] = new(Button: false, Axis1D: true, Axis2D: false),
+        [CompositeKind.Axis2D] = new(Button: false, Axis1D: false, Axis2D: true),
+        [CompositeKind.Vector2] = new(Button: false, Axis1D: false, Axis2D: true),
+    };
 
     private static readonly string[] _targets = ["map", "context", "action"];
 
@@ -72,6 +97,10 @@ public sealed class InputMapRulesTests
 
     public static TheoryData<string, string> Rejected => Cross(_rejectedNames);
 
+    public static TheoryData<ControlKind, ActionKind> ControlsByAction => ByAction<ControlKind>();
+
+    public static TheoryData<CompositeKind, ActionKind> CompositesByAction => ByAction<CompositeKind>();
+
     // A fixture per row of a rule's message, built by Fixture. Later rules add their rows here.
     public static TheoryData<string, string> FailureMessages => new()
     {
@@ -96,6 +125,23 @@ public sealed class InputMapRulesTests
         { "9 binding processors", $"{ActionPlace} binding 2: 9 processors, expected at most 8" },
         { "threshold 0", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
         { "KeyRepeat on Axis1D", $"{ActionPlace}: KeyRepeat set on kind Axis1D, expected only on Button" },
+        {
+            "MouseWheel on Button",
+            $"{ActionPlace} binding 2: MouseWheel control, expected a button-like control for a Button action"
+        },
+        { "Vector2 on Button", $"{ActionPlace} binding 2: Vector2 composite, expected a simple binding for a Button action" },
+        {
+            "Vector2 on Axis1D",
+            $"{ActionPlace} binding 2: Vector2 composite, expected a simple binding or an Axis1D composite for an Axis1D action"
+        },
+        {
+            "Axis1D on Axis2D",
+            $"{ActionPlace} binding 2: Axis1D composite, expected an Axis2D or Vector2 composite for an Axis2D action"
+        },
+        {
+            "simple binding on Axis2D",
+            $"{ActionPlace} binding 2: simple binding, expected an Axis2D or Vector2 composite for an Axis2D action"
+        },
     };
 
     // Fixtures that break two rules: the one that runs first is reported.
@@ -116,7 +162,9 @@ public sealed class InputMapRulesTests
         { "9 action processors, 9 binding processors", $"{ActionPlace}: 9 processors, expected at most 8" },
         { "9 binding processors, threshold 0", $"{ActionPlace} binding 1: 9 processors, expected at most 8" },
         { "threshold 0, KeyRepeat on Axis1D", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
+        { "KeyRepeat on Axis1D, Vector2 on Axis1D", $"{ActionPlace}: KeyRepeat set on kind Axis1D, expected only on Button" },
         { "binding 0 processors, binding 1 modifiers", $"{ActionPlace} binding 1: 5 modifiers, expected at most 4" },
+        { "binding 0 kind, binding 1 processors", $"{ActionPlace} binding 1: 9 processors, expected at most 8" },
         { "bindings 1 and 2, 5 and 6 modifiers", $"{ActionPlace} binding 1: 5 modifiers, expected at most 4" },
         { "action 1 threshold, action 2 name", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
         { "context 1 threshold, context 2 name", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
@@ -445,17 +493,82 @@ public sealed class InputMapRulesTests
     }
 
     [Theory]
+    [MemberData(nameof(ControlsByAction))]
+    public void SimpleBinding_ByActionKind(ControlKind control, ActionKind kind)
+    {
+        Assert.True(_simpleVerdicts.TryGetValue(control, out Verdicts verdicts), $"ControlKind.{control} has no verdict.");
+        InputActionDefinition action = Action(kind, Valid(kind), Simple(OfKind(control)));
+
+        Result<InputMap> result = InputMap.Create(ActionFixture(action));
+
+        string rule = kind == ActionKind.Button
+            ? $"{control} control, expected a button-like control for a Button action"
+            : "simple binding, expected an Axis2D or Vector2 composite for an Axis2D action";
+        AssertResult(result, verdicts.For(kind), $"{ActionPlace} binding 1: {rule}");
+    }
+
+    [Theory]
+    [MemberData(nameof(CompositesByAction))]
+    public void Composite_ByActionKind(CompositeKind composite, ActionKind kind)
+    {
+        Assert.True(_compositeVerdicts.TryGetValue(composite, out Verdicts verdicts), $"CompositeKind.{composite} has no verdict.");
+        InputActionDefinition action = Action(kind, Valid(kind), Composite(composite));
+
+        Result<InputMap> result = InputMap.Create(ActionFixture(action));
+
+        AssertResult(result, verdicts.For(kind), $"{ActionPlace} binding 1: {CompositeRule(composite, kind)}");
+    }
+
+    [Theory]
+    [InlineData(ActionKind.Button, 4)]
+    [InlineData(ActionKind.Button, 255)]
+    [InlineData(ActionKind.Axis1D, 4)]
+    [InlineData(ActionKind.Axis1D, 255)]
+    [InlineData(ActionKind.Axis2D, 4)]
+    [InlineData(ActionKind.Axis2D, 255)]
+    public void Composite_UndefinedKind_NoActionTakesIt(ActionKind kind, byte value)
+    {
+        var composite = (CompositeKind)value;
+        InputActionDefinition action = Action(kind, Valid(kind), new InputBinding { Composite = composite });
+
+        Result<InputMap> result = InputMap.Create(ActionFixture(action));
+
+        AssertResult(result, false, $"{ActionPlace} binding 1: {CompositeRule(composite, kind)}");
+    }
+
+    [Theory]
+    [InlineData(3, CompositeKind.None)]
+    [InlineData(3, CompositeKind.Vector2)]
+    [InlineData(255, CompositeKind.None)]
+    public void UndefinedActionKind_TakesNoBinding(byte value, CompositeKind composite)
+    {
+        InputActionDefinition action = Action((ActionKind)value, Composite(composite));
+
+        Result<InputMap> result = InputMap.Create(ActionFixture(action));
+
+        AssertResult(result, false, $"{ActionPlace} binding 0: undefined action kind {value}, which takes no binding");
+    }
+
+    [Theory]
     [InlineData("modifiers", 0)]
     [InlineData("modifiers", 15)]
     [InlineData("processors", 0)]
     [InlineData("processors", 15)]
+    [InlineData("control kind", 0)]
+    [InlineData("control kind", 15)]
+    [InlineData("composite kind", 0)]
+    [InlineData("composite kind", 15)]
     public void Failure_NamesBindingIndex(string rule, int index)
     {
         // Sixteen bindings, so 0 is the first and 15 the last; every other one is valid.
         (InputBinding broken, string expected) = rule switch
         {
             "modifiers" => (WithModifiers(5), "5 modifiers, expected at most 4"),
-            _ => (WithProcessors(9), "9 processors, expected at most 8"),
+            "processors" => (WithProcessors(9), "9 processors, expected at most 8"),
+            "control kind" => (
+                Simple(OfKind(ControlKind.MouseDelta)),
+                "MouseDelta control, expected a button-like control for a Button action"),
+            _ => (Composite(CompositeKind.Axis1D), "Axis1D composite, expected a simple binding for a Button action"),
         };
         InputBinding[] bindings = Repeat(Simple(_key), 16);
         bindings[index] = broken;
@@ -480,6 +593,35 @@ public sealed class InputMapRulesTests
         Assert.True(result.IsFailure, $"The map was created, expected: {expected}");
         Assert.Equal(ErrorKind.InvalidData, result.Error.Kind);
         Assert.Equal(expected, result.Error.Message);
+    }
+
+    // The rule a composite of the given kind breaks on an action kind that doesn't take it.
+    private static string CompositeRule(CompositeKind composite, ActionKind kind)
+    {
+        string found = composite == CompositeKind.None ? "simple binding" : $"{composite} composite";
+        string taken = kind switch
+        {
+            ActionKind.Button => "a simple binding for a Button action",
+            ActionKind.Axis1D => "a simple binding or an Axis1D composite for an Axis1D action",
+            _ => "an Axis2D or Vector2 composite for an Axis2D action",
+        };
+        return $"{found}, expected {taken}";
+    }
+
+    // Every member of an enum with every action kind.
+    private static TheoryData<T, ActionKind> ByAction<T>()
+        where T : struct, Enum
+    {
+        TheoryData<T, ActionKind> data = [];
+        foreach (T value in Enum.GetValues<T>())
+        {
+            foreach (ActionKind kind in Enum.GetValues<ActionKind>())
+            {
+                data.Add(value, kind);
+            }
+        }
+
+        return data;
     }
 
     private static TheoryData<string, string> Cross(string[] names)
@@ -553,6 +695,11 @@ public sealed class InputMapRulesTests
         "9 binding processors" => ActionFixture(Third(ActionKind.Button, WithProcessors(9))),
         "threshold 0" => ActionFixture(Action(ActionKind.Button, Simple(_key)) with { PressThreshold = 0f }),
         "KeyRepeat on Axis1D" => ActionFixture(Action(ActionKind.Axis1D, Simple(_key)) with { KeyRepeat = true }),
+        "MouseWheel on Button" => ActionFixture(Third(ActionKind.Button, Simple(OfKind(ControlKind.MouseWheel)))),
+        "Vector2 on Button" => ActionFixture(Third(ActionKind.Button, Composite(CompositeKind.Vector2))),
+        "Vector2 on Axis1D" => ActionFixture(Third(ActionKind.Axis1D, Composite(CompositeKind.Vector2))),
+        "Axis1D on Axis2D" => ActionFixture(Third(ActionKind.Axis2D, Composite(CompositeKind.Axis1D))),
+        "simple binding on Axis2D" => ActionFixture(Third(ActionKind.Axis2D, Simple(_key))),
         "bad action name, 17 bindings" =>
             ActionFixture(Action(ActionKind.Button, Repeat(Simple(_key), 17)) with { Name = "Jump" }),
         "duplicate action name, 17 bindings" =>
@@ -566,8 +713,12 @@ public sealed class InputMapRulesTests
             ActionFixture(Action(ActionKind.Button, Simple(_key), WithProcessors(9)) with { PressThreshold = 0f }),
         "threshold 0, KeyRepeat on Axis1D" =>
             ActionFixture(Action(ActionKind.Axis1D, Simple(_key)) with { PressThreshold = 0f, KeyRepeat = true }),
+        "KeyRepeat on Axis1D, Vector2 on Axis1D" =>
+            ActionFixture(Action(ActionKind.Axis1D, Composite(CompositeKind.Vector2)) with { KeyRepeat = true }),
         "binding 0 processors, binding 1 modifiers" =>
             ActionFixture(Action(ActionKind.Button, WithProcessors(9), WithModifiers(5))),
+        "binding 0 kind, binding 1 processors" =>
+            ActionFixture(Action(ActionKind.Button, Composite(CompositeKind.Vector2), WithProcessors(9))),
         "bindings 1 and 2, 5 and 6 modifiers" =>
             ActionFixture(Action(ActionKind.Button, Simple(_key), WithModifiers(5), WithModifiers(6))),
         "action 1 threshold, action 2 name" => Gameplay(
@@ -710,5 +861,17 @@ public sealed class InputMapRulesTests
         }
 
         return names;
+    }
+
+    // Whether each action kind takes a binding.
+    private readonly record struct Verdicts(bool Button, bool Axis1D, bool Axis2D)
+    {
+        public bool For(ActionKind kind) => kind switch
+        {
+            ActionKind.Button => Button,
+            ActionKind.Axis1D => Axis1D,
+            ActionKind.Axis2D => Axis2D,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "no verdict for the action kind"),
+        };
     }
 }
