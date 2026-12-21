@@ -61,40 +61,44 @@ public sealed record AssetMeta
     /// <returns>
     /// <para>The sidecar, or a failure whose message is <c>&lt;path&gt;: &lt;problem&gt; (line L, column C)</c>: the path, the
     /// problem in the importer's words naming the property, and the 1-based line and column (columns count bytes) of the
-    /// offending token. The size limit has no position. The failures:</para>
-    /// <list type="bullet">
+    /// offending token. That is the property's value (the second one for a repeated property), the name itself when it
+    /// is unknown or isn't text, and the object's <c>{</c> when a property is missing. The size limit has no position.
+    /// The name of an unknown or repeated property is quoted as the file writes it, escapes included, and cut to 64
+    /// bytes. The failures, in the order they are checked (<see cref="ErrorKind.InvalidData"/> unless stated):</para>
+    /// <list type="number">
     /// <item><description>
-    /// <see cref="ErrorKind.InvalidData"/>, the input: more than 1 MiB (checked before anything is parsed), a leading
-    /// UTF-8 byte-order mark, malformed JSON, nesting deeper than 32 objects or arrays, a property that appears twice in
-    /// one object (at any depth), or a root that isn't an object.
+    /// Before anything is parsed: more than 1 MiB, then a leading UTF-8 byte-order mark.
     /// </description></item>
     /// <item><description>
-    /// <see cref="ErrorKind.InvalidData"/>, the properties: an unknown top-level property; <c>version</c>,
-    /// <c>importer</c>, <c>settingsVersion</c>, <c>settings</c> or <c>assets</c> missing; <c>version</c> not a whole
-    /// number, or below 1; <c>importer</c> not a string matching <c>^[a-z][a-z0-9-]{0,31}$</c>; <c>settingsVersion</c>
-    /// not a JSON integer from 1 to <see cref="int.MaxValue"/> (<c>1.0</c> and <c>"1"</c> included); <c>settings</c> not
-    /// an object; <c>compression</c>, when present, not exactly <c>auto</c>, <c>none</c>, <c>deflate</c> or
-    /// <c>brotli</c>; <c>assets</c> not an array; or an <c>assets</c> entry that isn't an object, whose <c>name</c>,
-    /// <c>id</c> or <c>kind</c> is missing, whose <c>name</c> isn't a string, whose <c>id</c> isn't an
-    /// <see cref="AssetId"/> text form or whose <c>kind</c> isn't an <see cref="AssetKind"/> code. A JSON <c>null</c> is
-    /// never a value of these properties.
+    /// While the whole input is read once, the first of these reached: malformed JSON, a root that isn't an object,
+    /// nesting deeper than 32 objects or arrays, a property that appears twice in one object (at any depth), a property
+    /// name that isn't valid Unicode text (at any depth), or a <c>version</c> that isn't a whole number.
     /// </description></item>
     /// <item><description>
-    /// <see cref="ErrorKind.Unsupported"/>: <c>version</c> above 1. The version is checked as soon as the JSON is known
-    /// to be well formed, before the properties, so a newer sidecar whose other properties this reader doesn't know is
+    /// <c>version</c> missing, below 1, or above 1 (<see cref="ErrorKind.Unsupported"/>). This comes before the other
+    /// properties, wherever <c>version</c> is, so a newer sidecar whose other properties this reader doesn't know is
     /// reported as newer.
     /// </description></item>
+    /// <item><description>
+    /// The other properties, in document order: an unknown top-level property; <c>importer</c> not a string matching
+    /// <c>^[a-z][a-z0-9-]{0,31}$</c>; <c>settingsVersion</c> not a JSON integer from 1 to <see cref="int.MaxValue"/>
+    /// (<c>1.0</c> and <c>"1"</c> included); <c>settings</c> not an object; <c>compression</c>, when present, not exactly
+    /// <c>auto</c>, <c>none</c>, <c>deflate</c> or <c>brotli</c>; <c>assets</c> not an array; or an <c>assets</c> entry
+    /// that isn't an object, whose <c>name</c>, <c>id</c> or <c>kind</c> is missing, whose <c>name</c> isn't a string of
+    /// valid Unicode text, whose <c>id</c> isn't an <see cref="AssetId"/> text form or whose <c>kind</c> isn't an
+    /// <see cref="AssetKind"/> code. A JSON <c>null</c> is never a value of these properties.
+    /// </description></item>
+    /// <item><description>
+    /// The first missing of <c>importer</c>, <c>settingsVersion</c>, <c>settings</c> and <c>assets</c>.
+    /// </description></item>
     /// </list>
-    /// <para>The input is checked in that order; among the properties, the first problem in document order is
-    /// reported, and a missing property only after every present one has passed (the first missing in the table's
-    /// order).</para>
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
     /// <remarks>
     /// <para>
     /// Not checked here: whether the importer is in the registry, the settings version against the importer's, the
-    /// settings against the importer's schema, unknown properties inside <c>settings</c> or an entry, and the
-    /// <c>assets</c> entry rules (their count, names, order and unique ids).
+    /// settings against the importer's schema, unknown properties inside <c>settings</c> or an entry, whether the strings
+    /// in those are valid Unicode text, and the <c>assets</c> entry rules (their count, names, order and unique ids).
     /// </para>
     /// <para>
     /// Deserialisation goes through source-generated metadata, never reflection, so it works under NativeAOT. Safe to
@@ -135,7 +139,8 @@ public sealed record AssetMeta
             {
                 diagnostic = default;
 
-                // Check has proved the shape the document type declares, so this neither fails nor returns null.
+                // Check has proved the shape the document type declares, and that its names and strings are text, so
+                // this neither fails nor returns null.
                 MetaDocument document = JsonSerializer.Deserialize(utf8Json, MetaJsonContext.Default.MetaDocument)!;
                 return new Result<AssetMeta>(FromDocument(document));
             }
