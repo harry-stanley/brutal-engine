@@ -1,3 +1,5 @@
+using System;
+
 namespace BrutalEngine.Audio;
 
 /// <summary>
@@ -83,4 +85,59 @@ public readonly record struct AudioPlayOptions
     /// <summary>Whether the voice starts paused, ready to be resumed later.</summary>
     /// <value><see langword="false"/> by default.</value>
     public bool StartPaused { get; init; }
+
+    /// <summary>
+    /// Throws if an option is outside its documented range; returns normally otherwise. The checks run in the order
+    /// <see cref="Volume"/>, <see cref="Pitch"/>, <see cref="Pan"/>, <see cref="Loops"/>, <see cref="LoopStartFrame"/>,
+    /// <see cref="StartFrame"/>, <see cref="FadeInSeconds"/>, so the first one broken is named. The other options accept
+    /// any value.
+    /// </summary>
+    /// <remarks>
+    /// Checks what the options alone can show, not the frames against a source's length. Nothing calls it until the
+    /// engine has <c>Play</c>. Allocates only when it throws. Safe to call from any thread.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// An option is outside its range, or is NaN or infinite. The message names the option and
+    /// <see cref="ArgumentOutOfRangeException.ActualValue"/> is its value. For a <see cref="Pitch"/> of 0, which
+    /// <c>default(AudioPlayOptions)</c> has, the message also says to start from <c>new AudioPlayOptions()</c>.
+    /// </exception>
+    internal void Validate()
+    {
+        const string Parameter = "options";
+        ThrowIfOutside(Volume, 0f, 4f, "AudioPlayOptions.Volume must be from 0 to 4.");
+        ThrowIfOutside(
+            Pitch,
+            0.25f,
+            4f,
+            Pitch == 0f
+                ? "AudioPlayOptions.Pitch must be from 0.25 to 4. default(AudioPlayOptions) has a pitch of 0: start from new AudioPlayOptions()."
+                : "AudioPlayOptions.Pitch must be from 0.25 to 4.");
+        ThrowIfOutside(Pan, -1f, 1f, "AudioPlayOptions.Pan must be from -1 to 1.");
+        if (Loops < -1)
+        {
+            throw new ArgumentOutOfRangeException(Parameter, Loops, "AudioPlayOptions.Loops must be -1 (until stopped) or more.");
+        }
+
+        if (LoopStartFrame < -1)
+        {
+            throw new ArgumentOutOfRangeException(
+                Parameter, LoopStartFrame, "AudioPlayOptions.LoopStartFrame must be -1 (the source's own loop start) or more.");
+        }
+
+        if (StartFrame < 0)
+        {
+            throw new ArgumentOutOfRangeException(Parameter, StartFrame, "AudioPlayOptions.StartFrame must be 0 or more.");
+        }
+
+        ThrowIfOutside(FadeInSeconds, 0f, 60f, "AudioPlayOptions.FadeInSeconds must be from 0 to 60.");
+
+        static void ThrowIfOutside(float value, float min, float max, string message)
+        {
+            // Accepts what is inside rather than rejecting what is outside: every comparison with NaN is false.
+            if (!(value >= min && value <= max))
+            {
+                throw new ArgumentOutOfRangeException(Parameter, value, message);
+            }
+        }
+    }
 }
