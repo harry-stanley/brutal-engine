@@ -32,6 +32,8 @@ BrutalEngine.Assets.Packs.AssetPackEntry.Kind.get -> BrutalEngine.Assets.AssetKi
 BrutalEngine.Assets.Packs.AssetPackEntry.Kind.init -> void
 BrutalEngine.Assets.Packs.AssetPackEntry.Length.get -> long
 BrutalEngine.Assets.Packs.AssetPackEntry.Length.init -> void
+BrutalEngine.Assets.Packs.AssetPackEntry.Path.get -> string?
+BrutalEngine.Assets.Packs.AssetPackEntry.Path.init -> void
 BrutalEngine.Assets.Packs.AssetPackEntry.StoredLength.get -> long
 BrutalEngine.Assets.Packs.AssetPackEntry.StoredLength.init -> void
 BrutalEngine.Assets.Packs.PackCompression
