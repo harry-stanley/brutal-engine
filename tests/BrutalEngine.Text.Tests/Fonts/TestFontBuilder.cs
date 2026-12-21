@@ -109,17 +109,51 @@ internal sealed class TestFontBuilder
         {
             int offset = fontsOffset + fonts.Length;
             header.U32((uint)offset);
-            fonts.Bytes(face.Build(offset));
+            fonts.Bytes(face.Build(offset, unicodeCmap: true));
         }
 
         return header.Bytes(fonts.ToArray()).ToArray();
     }
 
+    /// <summary>
+    /// Writes a Type 1 font in its binary (PFB) form cut after the first line: the marker and length of a text segment,
+    /// and the line that names the format.
+    /// </summary>
+    public static byte[] Type1Header()
+    {
+        ReadOnlySpan<byte> text = "%!PS-AdobeFont-1.0: BrutalTest 001.000\n"u8;
+        return [0x80, 0x01, (byte)text.Length, 0, 0, 0, .. text];
+    }
+
+    /// <summary>
+    /// Writes a bitmap font in the BDF text format that ends before the one glyph it announces. A complete BDF file isn't
+    /// malformed: the pinned FreeType has a BDF driver, which opens it.
+    /// </summary>
+    public static byte[] BdfWithoutGlyphs() =>
+    [
+        .. "STARTFONT 2.1\nFONT BrutalTest\nSIZE 8 75 75\nFONTBOUNDINGBOX 8 8 0 0\n"u8,
+        .. "STARTPROPERTIES 2\nFONT_ASCENT 8\nFONT_DESCENT 0\nENDPROPERTIES\nCHARS 1\n"u8,
+    ];
+
     /// <summary>Writes the font file.</summary>
-    public byte[] Build() => Build(fileOffset: 0);
+    public byte[] Build() => Build(fileOffset: 0, unicodeCmap: true);
+
+    /// <summary>Writes the first <paramref name="length"/> bytes of the font file.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The font is shorter, or the length is negative.</exception>
+    /// <remarks>
+    /// FreeType 2.14.3 refuses a font cut before <c>maxp</c>. It opens one cut inside that table, without glyphs, or
+    /// after it.
+    /// </remarks>
+    public byte[] BuildTruncated(int length) => Build()[..length];
+
+    /// <summary>
+    /// Writes the font with a symbol character map (Windows, encoding 0) instead of the Unicode one, with each character
+    /// at U+F000 plus its code, as symbol fonts have them. For characters up to U+00FF.
+    /// </summary>
+    public byte[] BuildWithoutUnicodeCmap() => Build(fileOffset: 0, unicodeCmap: false);
 
     // Writes the font for a place in a file, because a table directory holds offsets from the start of the file.
-    private byte[] Build(int fileOffset)
+    private byte[] Build(int fileOffset, bool unicodeCmap)
     {
         Glyph[] glyphs = [NotDef, .. _glyphs];
         (byte[] glyf, byte[] loca) = WriteOutlines(glyphs);
@@ -128,7 +162,7 @@ internal sealed class TestFontBuilder
         SortedDictionary<string, byte[]> tables = new(StringComparer.Ordinal)
         {
             ["OS/2"] = WriteOs2(glyphs),
-            ["cmap"] = WriteCmap(),
+            ["cmap"] = WriteCmap(unicodeCmap),
             ["glyf"] = glyf,
             ["head"] = WriteHead(glyphs),
             ["hhea"] = WriteHhea(glyphs),
@@ -230,17 +264,18 @@ internal sealed class TestFontBuilder
         glyf.Align();
     }
 
-    // Version 0 with one subtable: format 4 for Windows (platform 3), encoding 1 (Unicode BMP).
-    private byte[] WriteCmap()
+    // Version 0 with one subtable: format 4 for Windows (platform 3), encoding 1 (Unicode BMP) or 0 (symbol).
+    private byte[] WriteCmap(bool unicode)
     {
         // One segment per character, in character order, then the end marker, which maps U+FFFF to glyph 0.
+        int firstCode = unicode ? 0 : 0xF000;
         (int Code, int Glyph)[] segments =
         [
-            .. _glyphs.Select(glyph => ((int)glyph.Character, GlyphIndex(glyph.Character))).Order(),
+            .. _glyphs.Select(glyph => (firstCode + glyph.Character, GlyphIndex(glyph.Character))).Order(),
             (CmapEnd, 0),
         ];
         Writer cmap = new();
-        cmap.U16(0).U16(1).U16(3).U16(1).U32(12);
+        cmap.U16(0).U16(1).U16(3).U16(unicode ? 1 : 0).U32(12);
         cmap.U16(4).U16(16 + (8 * segments.Length)).U16(0).U16(2 * segments.Length).SearchFields(segments.Length, 2);
 
         // The segments' last characters, a reserved 0, their first characters, what to add to a character to get its

@@ -13,7 +13,12 @@ namespace BrutalEngine.Text.Tests.Fonts;
 /// </summary>
 public sealed unsafe class TestFontBuilderTests
 {
-    private const int InvalidArgument = 0x06; // freetype/fterrdef.h:71 in Ahwoo.Brutal.FreeType 2026.10.2.
+    // FreeType error codes (freetype/fterrdef.h:71 and :121 in Ahwoo.Brutal.FreeType 2026.10.2).
+    private const int InvalidArgument = 0x06;
+    private const int InvalidCharMapHandle = 0x26;
+
+    // FT_ENCODING_UNICODE, FT_ENC_TAG('u', 'n', 'i', 'c') (freetype/freetype.h:932).
+    private const uint EncodingUnicode = 0x756E6963;
 
     // Flags and modes from that package's freetype/freetype.h (lines 1419, 3502, 3504, 3791 and 3951).
     private const int FaceFlagKerning = 1 << 6;
@@ -181,6 +186,70 @@ public sealed unsafe class TestFontBuilderTests
 
         Assert.Equal(0, font.Face->FaceFlags.Value & FaceFlagKerning);
         Assert.Equal(0, Kerning(font, 'A', 'V'));
+    }
+
+    // The statuses are the ones the pinned FreeType 2.14.3 returned on linux-x64: Invalid_Stream_Operation,
+    // Unknown_File_Format, Horiz_Header_Missing, Locations_Missing, and Corrupted_Font_Glyphs from its BDF driver.
+    [Theory]
+    [InlineData("cut in the table directory", 0x55)]
+    [InlineData("cut in glyf", 0x02)]
+    [InlineData("cut in hhea", 0x8F)]
+    [InlineData("cut in loca", 0x90)]
+    [InlineData("Type 1 header", 0x55)]
+    [InlineData("BDF without its glyphs", 0xBA)]
+    public void Malformed_FailsWithStatus(string form, int status)
+    {
+        byte[] file = form switch
+        {
+            "cut in the table directory" => ReferenceFont().BuildTruncated(100),
+            "cut in glyf" => ReferenceFont().BuildTruncated(400),
+            "cut in hhea" => ReferenceFont().BuildTruncated(550),
+            "cut in loca" => ReferenceFont().BuildTruncated(600),
+            "Type 1 header" => TestFontBuilder.Type1Header(),
+            "BDF without its glyphs" => TestFontBuilder.BdfWithoutGlyphs(),
+            _ => throw new ArgumentOutOfRangeException(nameof(form), form, "Not a malformed form."),
+        };
+        using FreeTypeTestFace font = new(file);
+
+        Assert.Equal(status, font.Status);
+    }
+
+    // Cut in maxp, which holds the glyph count, and in name, after it.
+    [Theory]
+    [InlineData(620, 0)]
+    [InlineData(700, 5)]
+    public void Truncated_InMaxpOrLater_Opens(int length, int glyphs)
+    {
+        using FreeTypeTestFace font = new(ReferenceFont().BuildTruncated(length));
+
+        Assert.Equal((0, glyphs), (font.Status, font.Face->NumGlyphs.Value));
+    }
+
+    [Fact]
+    public void BuildTruncated_KeepsTheFirstBytes()
+    {
+        byte[] whole = ReferenceFont().Build();
+
+        Assert.Equal(whole[..700], ReferenceFont().BuildTruncated(700));
+        Assert.Equal(whole, ReferenceFont().BuildTruncated(whole.Length));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ReferenceFont().BuildTruncated(whole.Length + 1));
+    }
+
+    [Fact]
+    public void NoUnicodeCmap_MapsNothing()
+    {
+        byte[] file = ReferenceFont().BuildWithoutUnicodeCmap();
+        using FreeTypeTestFace font = new(file);
+
+        Assert.Equal((0, 5, 1), (font.Status, font.Face->NumGlyphs.Value, font.Face->NumCharmaps));
+        Assert.Equal(0, font.Face->Charmap);
+        Assert.Equal([0, 0, 0], "VA".Select(font.GetCharIndex));
+        Assert.Equal(InvalidCharMapHandle, FreeTypeNative.SelectCharmap(font.Face, EncodingUnicode));
+
+        // The one character map is the symbol one: Windows (platform 3), encoding 0.
+        int cmap = ReadDirectory(file).Single(table => table.Tag == "cmap").Offset;
+        Assert.Equal((1, 3, 0), (U16(file, cmap + 2), U16(file, cmap + 4), U16(file, cmap + 6)));
+        AssertTableChecksums(file, 0);
     }
 
     [Fact]
