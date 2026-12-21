@@ -207,7 +207,12 @@ public sealed record AssetMeta
         {
             if (reader.TokenType == JsonTokenType.PropertyName)
             {
-                string name = reader.GetString()!;
+                string? name = Text(ref reader);
+                if (name is null)
+                {
+                    return new Problem("a property name isn't valid Unicode text", reader.TokenStartIndex);
+                }
+
                 bool repeated = !open[^1]!.Add(name);
                 bool isVersion = open.Count == 1 && name == "version";
                 _ = reader.Read();
@@ -292,17 +297,19 @@ public sealed record AssetMeta
         return missing is null ? null : new Problem(missing + " is missing", rootAt);
     }
 
-    private static MetaProperty Identify(ref Utf8JsonReader reader) =>
-        reader.ValueTextEquals("version"u8) ? MetaProperty.Version
-        : reader.ValueTextEquals("importer"u8) ? MetaProperty.Importer
-        : reader.ValueTextEquals("settingsVersion"u8) ? MetaProperty.SettingsVersion
-        : reader.ValueTextEquals("settings"u8) ? MetaProperty.Settings
-        : reader.ValueTextEquals("compression"u8) ? MetaProperty.Compression
-        : reader.ValueTextEquals("assets"u8) ? MetaProperty.Assets
-        : MetaProperty.None;
+    private static MetaProperty Identify(ref Utf8JsonReader reader) => Text(ref reader) switch
+    {
+        "version" => MetaProperty.Version,
+        "importer" => MetaProperty.Importer,
+        "settingsVersion" => MetaProperty.SettingsVersion,
+        "settings" => MetaProperty.Settings,
+        "compression" => MetaProperty.Compression,
+        "assets" => MetaProperty.Assets,
+        _ => MetaProperty.None,
+    };
 
     private static Problem? CheckImporter(ref Utf8JsonReader reader) =>
-        reader.TokenType == JsonTokenType.String && IsImporterId(reader.GetString()!)
+        Text(ref reader) is { } id && IsImporterId(id)
             ? null
             : Expected(ref reader, "importer", ImporterRule, JsonTokenType.String);
 
@@ -342,8 +349,7 @@ public sealed record AssetMeta
     }
 
     private static Problem? CheckCompression(ref Utf8JsonReader reader) =>
-        reader.TokenType == JsonTokenType.String
-        && (reader.ValueTextEquals("auto"u8) || reader.ValueTextEquals("none"u8) || reader.ValueTextEquals("deflate"u8) || reader.ValueTextEquals("brotli"u8))
+        Text(ref reader) is "auto" or "none" or "deflate" or "brotli"
             ? null
             : Expected(ref reader, "compression", "\"auto\", \"none\", \"deflate\" or \"brotli\"", JsonTokenType.String);
 
@@ -379,43 +385,26 @@ public sealed record AssetMeta
         bool kind = false;
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
-            if (reader.ValueTextEquals("name"u8))
+            string? property = Text(ref reader);
+            _ = reader.Read();
+            string? expected = property switch
             {
-                name = true;
-                _ = reader.Read();
-                if (reader.TokenType != JsonTokenType.String)
-                {
-                    return Expected(ref reader, Invariant($"assets[{index}].name"), "a string", JsonTokenType.String);
-                }
-            }
-            else if (reader.ValueTextEquals("id"u8))
+                "name" => Text(ref reader) is null ? "a string" : null,
+                "id" => AssetId.TryParse(Text(ref reader), out _)
+                    ? null
+                    : "an asset id: 32 hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero",
+                "kind" => AssetKind.TryFromCode(Text(ref reader), out _) ? null : "an asset kind: four ASCII letters or digits",
+                _ => null, // Other entry properties aren't checked here.
+            };
+            if (expected is not null)
             {
-                id = true;
-                _ = reader.Read();
-                if (reader.TokenType != JsonTokenType.String || !AssetId.TryParse(reader.GetString(), out _))
-                {
-                    return Expected(
-                        ref reader,
-                        Invariant($"assets[{index}].id"),
-                        "an asset id: 32 hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero",
-                        JsonTokenType.String);
-                }
+                return Expected(ref reader, Invariant($"assets[{index}].{property}"), expected, JsonTokenType.String);
             }
-            else if (reader.ValueTextEquals("kind"u8))
-            {
-                kind = true;
-                _ = reader.Read();
-                if (reader.TokenType != JsonTokenType.String || !AssetKind.TryFromCode(reader.GetString(), out _))
-                {
-                    return Expected(ref reader, Invariant($"assets[{index}].kind"), "an asset kind: four ASCII letters or digits", JsonTokenType.String);
-                }
-            }
-            else
-            {
-                // Other entry properties aren't checked here.
-                _ = reader.Read();
-                reader.Skip();
-            }
+
+            name |= property == "name";
+            id |= property == "id";
+            kind |= property == "kind";
+            reader.Skip();
         }
 
         string? missing = !name ? "name" : !id ? "id" : !kind ? "kind" : null;
@@ -424,12 +413,31 @@ public sealed record AssetMeta
 
     /// <summary>
     /// The problem at the reader's current value: "<paramref name="property"/> must be <paramref name="expected"/>", and
-    /// what was found when the value isn't a <paramref name="type"/> token.
+    /// what was found when the value isn't a <paramref name="type"/> token or is a string that isn't text.
     /// </summary>
     private static Problem Expected(ref Utf8JsonReader reader, string property, string expected, JsonTokenType type)
     {
-        string found = reader.TokenType == type ? string.Empty : ", found " + Describe(reader.TokenType);
+        string found = reader.TokenType != type ? ", found " + Describe(reader.TokenType)
+            : type == JsonTokenType.String && Text(ref reader) is null ? ", found text that isn't valid Unicode"
+            : string.Empty;
         return new Problem($"{property} must be {expected}{found}", reader.TokenStartIndex);
+    }
+
+    /// <summary>
+    /// The text of the reader's current name or string, or <see langword="null"/> when the token is neither or isn't
+    /// valid Unicode: the reader accepts an escaped lone surrogate and bytes that aren't UTF-8, and only throws when the
+    /// text is asked for. Every name and string is read through this, so that such text fails at its position.
+    /// </summary>
+    private static string? Text(ref Utf8JsonReader reader)
+    {
+        try
+        {
+            return reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName ? reader.GetString() : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     /// <summary>A value token's JSON type in words.</summary>

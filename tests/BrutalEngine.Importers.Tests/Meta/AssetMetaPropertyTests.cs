@@ -25,6 +25,17 @@ public sealed class AssetMetaPropertyTests
 
     private const string CompressionRule = "compression must be \"auto\", \"none\", \"deflate\" or \"brotli\"";
 
+    private const string NameNotText = "a property name isn't valid Unicode text";
+
+    private const string FoundNotText = ", found text that isn't valid Unicode";
+
+    private const string NameRule = "assets[0].name must be a string";
+
+    private const string IdRule =
+        "assets[0].id must be an asset id: 32 hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero";
+
+    private const string KindRule = "assets[0].kind must be an asset kind: four ASCII letters or digits";
+
     private const string OneEntry = """[{"name": "", "id": "0f8fad5b-d9cb-469f-a165-70867728950e", "kind": "TXTR"}]""";
 
     private static readonly VfsPath _path = VfsPath.Parse(PathText);
@@ -89,6 +100,7 @@ public sealed class AssetMetaPropertyTests
     [InlineData("{}")]
     [InlineData("""{"a": {"b": [1, {"c": null}]}, "d": "e"}""")]
     [InlineData("""{"version": 2, "importer": 5, "assets": null}""")]
+    [InlineData("""{"a": "\ud800"}""")]
     public void Settings_MustBeObject(string settings)
     {
         AssetMeta meta = ReadSuccess(Sidecar(settings: settings));
@@ -264,6 +276,32 @@ public sealed class AssetMetaPropertyTests
         Assert.DoesNotContain(".NET", result.Error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Strings that JSON allows but that aren't text: an escaped lone surrogate, and a byte that is never UTF-8. The rows
+    /// are encoded as Latin-1, so a ÿ is the byte FF. The columns are the names' own, or those of the values.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"version": 1, "\ud800": 1}""", NameNotText, 16)]
+    [InlineData("""{"version": 1, "ÿ": 1}""", NameNotText, 16)]
+    [InlineData("""{"version": 2, "\ud800": 1}""", NameNotText, 16)]
+    [InlineData("""{"version": 1, "settings": {"\ud800": 1}}""", NameNotText, 29)]
+    [InlineData("""{"version": 1, "settings": {"ÿ": 1}}""", NameNotText, 29)]
+    [InlineData("""{"version": 1, "assets": [{"\udc00": 1}]}""", NameNotText, 28)]
+    [InlineData("""{"version": 1, "importer": "\ud800"}""", ImporterRule + FoundNotText, 28)]
+    [InlineData("""{"version": 1, "importer": "ÿ"}""", ImporterRule + FoundNotText, 28)]
+    [InlineData("""{"version": 1, "compression": "\ud800"}""", CompressionRule + FoundNotText, 31)]
+    [InlineData("""{"version": 1, "compression": "ÿ"}""", CompressionRule + FoundNotText, 31)]
+    [InlineData("""{"version": 1, "assets": [{"name": "", "id": "\ud800"}]}""", IdRule + FoundNotText, 46)]
+    [InlineData("""{"version": 1, "assets": [{"name": "", "id": "ÿ"}]}""", IdRule + FoundNotText, 46)]
+    [InlineData("""{"version": 1, "assets": [{"name": "", "kind": "\ud800"}]}""", KindRule + FoundNotText, 48)]
+    [InlineData("""{"version": 1, "assets": [{"name": "", "kind": "ÿ"}]}""", KindRule + FoundNotText, 48)]
+    [InlineData("""{"version": 1, "importer": "png", "settingsVersion": 1, "settings": {}, "assets": [{"name": "\ud800", "id": "0f8fad5b-d9cb-469f-a165-70867728950e", "kind": "TXTR"}]}""", NameRule + FoundNotText, 93)]
+    [InlineData("""{"version": 1, "importer": "png", "settingsVersion": 1, "settings": {}, "assets": [{"name": "ÿ", "id": "0f8fad5b-d9cb-469f-a165-70867728950e", "kind": "TXTR"}]}""", NameRule + FoundNotText, 93)]
+    public void Read_TextNotUnicode_InvalidDataAtTheToken(string json, string message, int column)
+    {
+        AssertFailure(Encoding.Latin1.GetBytes(json), $"{message} (line 1, column {column})");
+    }
+
     [Fact]
     public void Failure_NewerVersion_IsUnsupportedWithItsOwnCode()
     {
@@ -356,9 +394,11 @@ public sealed class AssetMetaPropertyTests
     }
 
     /// <summary>Asserts an <see cref="ErrorKind.InvalidData"/> failure whose message is exactly the path, then <paramref name="message"/>.</summary>
-    private static void AssertFailure(string json, string message)
+    private static void AssertFailure(string json, string message) => AssertFailure(Encoding.UTF8.GetBytes(json), message);
+
+    private static void AssertFailure(byte[] json, string message)
     {
-        Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
+        Result<AssetMeta> result = AssetMeta.Read(json, _path);
 
         Assert.True(result.IsFailure, "Read succeeded.");
         Assert.Equal(ErrorKind.InvalidData, result.Error.Kind);
