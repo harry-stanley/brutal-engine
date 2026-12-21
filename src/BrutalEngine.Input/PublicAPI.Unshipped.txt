@@ -107,6 +107,10 @@ BrutalEngine.Input.InputControl.InputControl() -> void
 BrutalEngine.Input.InputControl.IsButtonLike.get -> bool
 BrutalEngine.Input.InputControl.IsDelta.get -> bool
 BrutalEngine.Input.InputControl.Kind.get -> BrutalEngine.Input.ControlKind
+BrutalEngine.Input.InputMap
+BrutalEngine.Input.InputMap.ActionCount.get -> int
+BrutalEngine.Input.InputMap.Definition.get -> BrutalEngine.Input.InputMapDefinition!
+BrutalEngine.Input.InputMap.Name.get -> string!
 BrutalEngine.Input.InputMapDefinition
 BrutalEngine.Input.InputMapDefinition.<Clone>$() -> BrutalEngine.Input.InputMapDefinition!
 BrutalEngine.Input.InputMapDefinition.Contexts.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputContextDefinition!>!
@@ -173,6 +177,7 @@ static BrutalEngine.Input.InputControl.ForMouseWheelStep(BrutalEngine.Input.Axis
 static BrutalEngine.Input.InputControl.TryParse(System.ReadOnlySpan<char> text, out BrutalEngine.Input.InputControl control) -> bool
 static BrutalEngine.Input.InputControl.operator !=(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
 static BrutalEngine.Input.InputControl.operator ==(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
+static BrutalEngine.Input.InputMap.Create(BrutalEngine.Input.InputMapDefinition! definition) -> BrutalEngine.Core.Result<BrutalEngine.Input.InputMap!>
 static BrutalEngine.Input.InputMapDefinition.operator !=(BrutalEngine.Input.InputMapDefinition? left, BrutalEngine.Input.InputMapDefinition? right) -> bool
 static BrutalEngine.Input.InputMapDefinition.operator ==(BrutalEngine.Input.InputMapDefinition? left, BrutalEngine.Input.InputMapDefinition? right) -> bool
 static BrutalEngine.Input.InputProcessor.Deadzone(float lower, float upper) -> BrutalEngine.Input.InputProcessor
