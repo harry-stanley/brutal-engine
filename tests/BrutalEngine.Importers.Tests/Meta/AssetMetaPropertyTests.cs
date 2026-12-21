@@ -103,6 +103,7 @@ public sealed class AssetMetaPropertyTests
     [InlineData("{}")]
     [InlineData("""{"a": {"b": [1, {"c": null}]}, "d": "e"}""")]
     [InlineData("""{"version": 2, "importer": 5, "assets": null}""")]
+    [InlineData("""{"a": 1, "A": 2}""")]
     [InlineData("""{"a": "\ud800"}""")]
     public void Settings_MustBeObject(string settings)
     {
@@ -242,6 +243,18 @@ public sealed class AssetMetaPropertyTests
 
         // A repeated property, at the repeated value: line 3 is "  \"settings\": {\"a\": 1, \"a\": 2}", the 2 is byte 29.
         { "{\n  \"version\": 1,\n  \"settings\": {\"a\": 1, \"a\": 2}\n}", "a appears more than once", 3, 29 },
+
+        // Repeated names are compared as text and quoted as written: the 2 is byte 47. Case makes a different name.
+        { """{"version": 1, "settings": {"a": 1, "\u0061": 2}}""", "\\u0061 appears more than once", 1, 47 },
+        { """{"version": 1, "Version": 1}""", $"Version{UnknownProperty}", 1, 16 },
+
+        // Columns are bytes, not characters: the 5 is byte 54 and character 51, because é is 2 bytes and € is 3.
+        { """{"version": 1, "settings": {"é€": 1}, "importer": 5}""", $"{ImporterRule}, found a number", 1, 54 },
+
+        // The version is judged before the other properties, wherever it is; as a type error, even before the rest is read.
+        { """{"importer": "A"}""", "version is missing", 1, 1 },
+        { """{"importer": "A", "version": 0}""", "version 0 isn't a sidecar version; the first is 1", 1, 30 },
+        { """{"version": "1", "importer": "A",}""", "version must be a whole number", 1, 13 },
 
         // Malformed JSON: the '}' after the trailing comma is the first byte of line 3.
         { "{\n  \"version\": 1,\n}", "malformed JSON", 3, 1 },
