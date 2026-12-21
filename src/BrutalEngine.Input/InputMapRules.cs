@@ -6,19 +6,27 @@ using BrutalEngine.Core;
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// The rules <see cref="InputMap.Create"/> checks, in a fixed order: the map's name, then context by context its
-/// name, followed by its actions' names one by one. Allocates (any error message); not used in a frame. Stateless and
+/// The rules <see cref="InputMap.Create"/> checks, in a fixed order: the map's name, the number of contexts, the
+/// number of actions, then context by context its name and its uniqueness, and action by action its name and its
+/// uniqueness. Allocates (the uniqueness tables and any error message); not used in a frame. Stateless and
 /// thread-safe.
 /// </summary>
 internal static class InputMapRules
 {
+    /// <summary>The most contexts a map has.</summary>
+    public const int MaxContexts = 64;
+
+    /// <summary>The most actions a map has, across all its contexts.</summary>
+    public const int MaxActions = 4096;
+
     private const int MaxNameLength = 64;
     private const string NameGrammar = "[a-z0-9][a-z0-9._-]{0,63}";
 
     /// <summary>Checks a copied definition.</summary>
     /// <param name="map">The definition, with no null in it.</param>
+    /// <param name="actionCount">The number of actions across all its contexts.</param>
     /// <returns>The first failure, an <see cref="ErrorKind.InvalidData"/> error, or <see langword="null"/>.</returns>
-    public static EngineError? FirstError(InputMapDefinition map)
+    public static EngineError? FirstError(InputMapDefinition map, int actionCount)
     {
         string mapName = map.Name;
         if (!IsName(mapName))
@@ -27,12 +35,30 @@ internal static class InputMapRules
         }
 
         IReadOnlyList<InputContextDefinition> contexts = map.Contexts;
+        if (contexts.Count is < 1 or > MaxContexts)
+        {
+            return Fail(mapName, $"{contexts.Count} contexts, expected 1 to {MaxContexts}");
+        }
+
+        if (actionCount > MaxActions)
+        {
+            return Fail(mapName, $"{actionCount} actions, expected at most {MaxActions}");
+        }
+
+        Dictionary<string, int> contextNames = new(contexts.Count, StringComparer.Ordinal);
+        Dictionary<string, (int Context, int Action)> actionNames = new(actionCount, StringComparer.Ordinal);
         for (int c = 0; c < contexts.Count; c++)
         {
             string contextName = contexts[c].Name;
             if (!IsName(contextName))
             {
                 return Fail(mapName, $"context '{contextName}': name '{contextName}' doesn't match {NameGrammar}");
+            }
+
+            if (!contextNames.TryAdd(contextName, c))
+            {
+                return Fail(
+                    mapName, $"context '{contextName}': name '{contextName}' is already used by context {contextNames[contextName]}");
             }
 
             IReadOnlyList<InputActionDefinition> actions = contexts[c].Actions;
@@ -43,6 +69,14 @@ internal static class InputMapRules
                 {
                     return Fail(
                         mapName, $"context '{contextName}' action {a}: name '{actionName}' doesn't match {NameGrammar}");
+                }
+
+                if (!actionNames.TryAdd(actionName, (c, a)))
+                {
+                    (int otherContext, int otherAction) = actionNames[actionName];
+                    return Fail(
+                        mapName,
+                        $"context '{contextName}' action {a}: name '{actionName}' is already used by context '{contexts[otherContext].Name}' action {otherAction}");
                 }
             }
         }

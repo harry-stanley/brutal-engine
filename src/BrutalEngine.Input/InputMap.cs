@@ -31,7 +31,7 @@ public sealed class InputMap
     /// <summary>The map's name, <see cref="InputMapDefinition.Name"/> of <see cref="Definition"/>.</summary>
     public string Name => Definition.Name;
 
-    /// <summary>The number of actions in the map, across all its contexts.</summary>
+    /// <summary>The number of actions in the map, across all its contexts: 0 to 4,096.</summary>
     public int ActionCount { get; }
 
     /// <summary>Copies a definition and checks the map-level rules, creating a map from the copy.</summary>
@@ -42,9 +42,11 @@ public sealed class InputMap
     /// modifiers and processors) is an array the map owns; every other property is kept as given.
     /// </para>
     /// <para>
-    /// The rules, checked in this order so the first failure is always the same one: the map's name; then context by
-    /// context, its name, followed by its actions' names one by one. Names (the map's, each context's and each
-    /// action's) match <c>[a-z0-9][a-z0-9._-]{0,63}</c>.
+    /// The rules, checked in this order so the first failure is always the same one: the map's name; 1 to 64
+    /// contexts; at most 4,096 actions across all contexts; then context by context, its name and that no earlier
+    /// context has it, followed by its actions one by one, each action's name and that no earlier action in the map,
+    /// in any context, has it. Names (the map's, each context's and each action's) match
+    /// <c>[a-z0-9][a-z0-9._-]{0,63}</c>. A context and an action, or the map and either, may share a name.
     /// </para>
     /// <para>
     /// A failure's message starts with the map and where the rule failed, then names the rule, for example
@@ -61,7 +63,7 @@ public sealed class InputMap
     {
         ArgumentNullException.ThrowIfNull(definition);
         InputMapDefinition copy = InputMapCopy.Copy(definition, out int actionCount);
-        if (InputMapRules.FirstError(copy) is { } error)
+        if (InputMapRules.FirstError(copy, actionCount) is { } error)
         {
             return error;
         }
