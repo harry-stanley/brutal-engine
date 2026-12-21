@@ -1,0 +1,10 @@
+<Project>
+  <!-- Chain to a parent Directory.Build.targets, as src/Directory.Build.targets does. There is none today. -->
+  <PropertyGroup>
+    <_BrutalEngineParentBuildTargets>$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))</_BrutalEngineParentBuildTargets>
+  </PropertyGroup>
+  <Import Project="$(_BrutalEngineParentBuildTargets)" Condition="'$(_BrutalEngineParentBuildTargets)' != ''" />
+
+  <!-- The ship gate (ADR-0016), for every project here: a template without a BrutalEngineMilestone fails the build. -->
+  <Import Project="$(MSBuildThisFileDirectory)../src/BrutalEngine.ShipGate.targets" />
+</Project>

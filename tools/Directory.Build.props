@@ -3,12 +3,21 @@
 
   <!--
     Build-time tools (docs/04-repo-layout.md): programs that run on a developer machine or in CI, never inside a game.
-    They live in BrutalEngine.Tools.slnx, not BrutalEngine.slnx, so the build and test jobs never restore their
-    natives (the Slang native is about 99 MB, ADR-0012). Tools aren't packed (dotnet-tool packaging is M2 work), so
-    they set no BrutalEngineMilestone, and their code is internal: no tracked public API and no XML docs required.
+    The importer libraries (BrutalEngine.Importers*) are the exception: a game's Debug build references and runs them
+    (docs/design/asset-pipeline.md, section 7). Tools live in BrutalEngine.Tools.slnx, not BrutalEngine.slnx, so the
+    build and test jobs never restore their natives (the Slang native is about 99 MB, ADR-0012). Their code is internal,
+    with no tracked public API and no XML docs required; the importer libraries turn those rules back on in their csproj.
   -->
   <PropertyGroup>
+    <!-- A tool packs only when its csproj sets BrutalEngineMilestone, which opts it into the ship gate (tools/Directory.Build.targets). -->
     <IsPackable>false</IsPackable>
+
+    <!--
+      The ship gate's release milestone (ADR-0016), read from src/Directory.Build.props, the one place that sets it. Read
+      as text, because importing that file would apply every library setting here. An element that is missing, repeated in
+      any case or conditional reads as empty, which the gate rejects as it does any other malformed value.
+    -->
+    <BrutalEngineReleaseMilestone>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../src/Directory.Build.props')), '(?is)\A(?!(?:.*&lt;BrutalEngineReleaseMilestone\b){2}).*&lt;BrutalEngineReleaseMilestone&gt;([^&lt;]*)&lt;/BrutalEngineReleaseMilestone&gt;').Groups[1].Value)</BrutalEngineReleaseMilestone>
 
     <!-- Every supported RID in each lock file, as in src/Directory.Build.props, so a RID-specific publish or restore of a tool works in locked mode. -->
     <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>

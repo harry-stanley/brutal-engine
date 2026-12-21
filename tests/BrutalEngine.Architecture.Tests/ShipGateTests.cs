@@ -2,14 +2,38 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using BrutalEngine.Architecture.Tests.Fakes;
 using Xunit;
 
 namespace BrutalEngine.Architecture.Tests;
 
-/// <summary>ADR-0016: a library packs only when its milestone is released, and every library declares its milestone.</summary>
+/// <summary>
+/// ADR-0016: a library packs only when its milestone is released, and every library declares its milestone. The same
+/// gate covers the tools that declare a milestone, and every template.
+/// </summary>
 public sealed class ShipGateTests
 {
+    /// <summary>
+    /// Every invalid form a tool's milestone can take: the ones the libraries' theory below uses, except the missing one,
+    /// which makes the tool unpackable instead.
+    /// </summary>
+    public static TheoryData<string, string> InvalidToolMilestones => new()
+    {
+        { ShipGateFixtures.WithMilestone(""), "isn't a non-negative integer" },
+        { ShipGateFixtures.WithMilestone("two"), "isn't a non-negative integer" },
+        { ShipGateFixtures.WithMilestone("-1"), "isn't a non-negative integer" },
+        { ShipGateFixtures.WithMilestone("1.5"), "isn't a non-negative integer" },
+        { ShipGateFixtures.WithMilestone(" 1"), "isn't a non-negative integer" },
+        { ShipGateFixtures.WithMilestone("1000000000"), "isn't a non-negative integer" },
+        { ShipGateFixtures.TwoMilestones, "declares BrutalEngineMilestone 2 times" },
+        { ShipGateFixtures.ConditionalMilestone, "sets BrutalEngineMilestone under a condition" },
+        { ShipGateFixtures.ConditionalMilestoneElement, "sets BrutalEngineMilestone under a condition" },
+        { ShipGateFixtures.NotXml, "isn't a readable project file" },
+        { ShipGateFixtures.MixedCaseMilestones, "spells BrutalEngineMilestone as \"brutalEngineMilestone\"" },
+        { ShipGateFixtures.UpperCaseMilestone, "spells BrutalEngineMilestone as \"BRUTALENGINEMILESTONE\"" },
+    };
+
     [Fact]
     public void EngineLibraries_EachDeclareOneIntegerMilestone()
     {
@@ -259,6 +283,233 @@ public sealed class ShipGateTests
 
         Assert.Contains(path, exception.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void ShippedProjects_KeepTheShipGateRule()
+    {
+        ShipGateRule.Report report = ShipGateRule.Check(Repository.ShippedProjects(), File.ReadAllText);
+
+        Assert.Contains("BrutalEngine.Core", report.Milestones.Keys);
+        Violations.AssertNone(
+            ShipGateRule.Name,
+            [.. report.MilestoneViolations, .. report.IsPackableViolations, .. report.ReleaseMilestoneViolations]);
+    }
+
+    [Fact]
+    public void ShippedProjects_ListsToolsWithMilestoneAndTemplates()
+    {
+        using ShipGateTree tree = new();
+        string shipped = ShipGateFixtures.WithMilestone("1");
+        string unshipped = ShipGateFixtures.Library("");
+        ProjectFile templateB = tree.Add("templates", "Fixture.TemplateB", shipped);
+        ProjectFile templateA = tree.Add("templates", "Fixture.TemplateA", unshipped);
+        ProjectFile toolB = tree.Add("tools", "Fixture.ToolB", shipped);
+        ProjectFile toolA = tree.Add("tools", "Fixture.ToolA", shipped);
+        _ = tree.Add("tools", "Fixture.BuildOnly", unshipped);
+        ProjectFile library = tree.Add("src", "Fixture.Zero", shipped);
+        _ = tree.Add("src", "Fixture.Analyzers", unshipped);
+
+        // A template's content is a project too, one folder deeper: it's packed inside the template, not on its own.
+        _ = tree.Add("templates/Fixture.TemplateB/content", "Fixture.Game", shipped);
+
+        Assert.Equal([library, toolA, toolB, templateA, templateB], Repository.ShippedProjectsIn(tree.Root));
+    }
+
+    [Fact]
+    public void Tools_ValidMilestone_Passes()
+    {
+        using ShipGateTree tree = new();
+        _ = tree.Add("tools", "Fixture.Tool", ShipGateFixtures.WithMilestone("2"));
+
+        ShipGateRule.Report report = CheckTree(tree);
+
+        Assert.Empty(report.MilestoneViolations);
+        Assert.Empty(report.IsPackableViolations);
+        Assert.Empty(report.ReleaseMilestoneViolations);
+        Assert.Empty(report.Expected(1));
+        Assert.Equal(["Fixture.Tool"], report.Expected(2));
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidToolMilestones))]
+    public void Tools_InvalidMilestone_Reported(string text, string expected)
+    {
+        using ShipGateTree tree = new();
+        ProjectFile tool = tree.Add("tools", "Fixture.Tool", text);
+
+        ShipGateRule.Report report = CheckTree(tree);
+
+        string violation = Assert.Single(report.MilestoneViolations);
+        Assert.StartsWith($"Fixture.Tool ({tool.Path}): ", violation, StringComparison.Ordinal);
+        Assert.Contains(expected, violation, StringComparison.Ordinal);
+        Assert.Empty(report.Milestones);
+    }
+
+    [Fact]
+    public void Tools_SettingIsPackable_Reported()
+    {
+        using ShipGateTree tree = new();
+        ProjectFile tool = tree.Add("tools", "Fixture.Tool", ShipGateFixtures.SettingIsPackable);
+
+        ShipGateRule.Report report = CheckTree(tree);
+
+        string violation = Assert.Single(report.IsPackableViolations);
+        Assert.StartsWith($"Fixture.Tool ({tool.Path}): sets IsPackable.", violation, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Tools_SettingReleaseMilestone_Reported()
+    {
+        using ShipGateTree tree = new();
+        ProjectFile tool = tree.Add(
+            "tools", "Fixture.Tool", ShipGateFixtures.SettingReleaseMilestoneAs(ShipGateRule.ReleaseMilestoneProperty, conditioned: false));
+
+        ShipGateRule.Report report = CheckTree(tree);
+
+        string violation = Assert.Single(report.ReleaseMilestoneViolations);
+        Assert.StartsWith($"Fixture.Tool ({tool.Path}): sets BrutalEngineReleaseMilestone.", violation, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<PackageTags>gamedev</PackageTags>")]
+    [InlineData("<!-- It sets no BrutalEngineMilestone yet. -->")]
+    [InlineData("<!-- <BrutalEngineMilestone>2</BrutalEngineMilestone> -->")]
+    public void Tools_WithoutMilestone_Skipped(string properties)
+    {
+        // MSBuild ignores a comment, so a tool that only names the property in one has no milestone.
+        using ShipGateTree tree = new();
+        ProjectFile library = tree.Add("src", "Fixture.Library", ShipGateFixtures.WithMilestone("1"));
+        _ = tree.Add("tools", "Fixture.BuildOnly", ShipGateFixtures.Library(properties));
+
+        Assert.Equal([library], Repository.ShippedProjectsIn(tree.Root));
+        Assert.Empty(CheckTree(tree).MilestoneViolations);
+    }
+
+    [Fact]
+    public void Templates_WithoutMilestone_Reported()
+    {
+        using ShipGateTree tree = new();
+        ProjectFile template = tree.Add("templates", "Fixture.Templates", ShipGateFixtures.Library(""));
+
+        string violation = Assert.Single(CheckTree(tree).MilestoneViolations);
+
+        Assert.StartsWith(
+            $"Fixture.Templates ({template.Path}): declares no BrutalEngineMilestone.", violation, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Templates_WithMilestone_Passes()
+    {
+        using ShipGateTree tree = new();
+        _ = tree.Add("templates", "Fixture.Templates", ShipGateFixtures.WithMilestone("2"));
+
+        ShipGateRule.Report report = CheckTree(tree);
+
+        Assert.Empty(report.MilestoneViolations);
+        Assert.Empty(report.IsPackableViolations);
+        Assert.Empty(report.ReleaseMilestoneViolations);
+        Assert.Empty(report.Expected(1));
+        Assert.Equal(["Fixture.Templates"], report.Expected(2));
+    }
+
+    [Theory]
+    [InlineData("tools")]
+    [InlineData("templates")]
+    public async Task ReleaseMilestone_ToolsAndTemplates_ReadFromSrcProps(string folder)
+    {
+        // Not the value src/Directory.Build.props has today, so a copy of that value in the folder's props fails.
+        using ShipGateTree tree = new();
+        tree.CopyBuildFiles(ReleaseMilestone("41"));
+        ProjectFile project = tree.Add(folder, "Fixture.Project", ShipGateFixtures.WithMilestone("1"));
+
+        Assert.Equal("41", await ShipGateTree.GetPropertyAsync(project, ShipGateRule.ReleaseMilestoneProperty));
+    }
+
+    [Theory]
+    [InlineData("tools", "two")]
+    [InlineData("tools", "missing")]
+    [InlineData("tools", "twice")]
+    [InlineData("tools", "conditional")]
+    [InlineData("templates", "two")]
+    [InlineData("templates", "missing")]
+    [InlineData("templates", "twice")]
+    [InlineData("templates", "conditional")]
+    public async Task ReleaseMilestone_MalformedInSrcProps_FailsTheGateTarget(string folder, string form)
+    {
+        // "twice" spells the second one in another case, which MSBuild reads as the same property.
+        string element = form switch
+        {
+            "two" => ReleaseMilestone("two"),
+            "missing" => "",
+            "twice" => ReleaseMilestone("41") + "<brutalEngineReleaseMilestone>42</brutalEngineReleaseMilestone>",
+            "conditional" => "<BrutalEngineReleaseMilestone Condition=\"true\">41</BrutalEngineReleaseMilestone>",
+            _ => throw new ArgumentOutOfRangeException(nameof(form), form, null),
+        };
+        using ShipGateTree tree = new();
+        tree.CopyBuildFiles(element);
+        ProjectFile project = tree.Add(folder, "Fixture.Project", ShipGateFixtures.WithMilestone("1"));
+
+        (int exitCode, string output) = await ShipGateTree.MSBuildAsync(project, "-target:BrutalEngineCheckMilestone");
+
+        Assert.True(exitCode != 0, output);
+        string value = form == "two" ? "two" : "";
+        Assert.Contains($"BrutalEngineReleaseMilestone is '{value}', which isn't a non-negative integer", output, StringComparison.Ordinal);
+        Assert.Contains(Path.Combine(tree.Root, "src", "Directory.Build.props"), output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("src", "41", "true")]
+    [InlineData("src", "42", "false")]
+    [InlineData("tools", "41", "true")]
+    [InlineData("tools", "42", "false")]
+    [InlineData("tools", null, "false")]
+    [InlineData("templates", "41", "true")]
+    [InlineData("templates", "42", "false")]
+    public async Task IsPackable_EachFolder_DerivedFromTheMilestone(string folder, string? milestone, string expected)
+    {
+        using ShipGateTree tree = new();
+        tree.CopyBuildFiles(ReleaseMilestone("41"));
+        ProjectFile project = tree.Add(
+            folder, "Fixture.Project", milestone is null ? ShipGateFixtures.Library("") : ShipGateFixtures.WithMilestone(milestone));
+
+        Assert.Equal(expected, await ShipGateTree.GetPropertyAsync(project, "IsPackable"));
+    }
+
+    [Theory]
+    [InlineData("src")]
+    [InlineData("templates")]
+    public async Task CheckMilestoneTarget_ProjectWithoutMilestone_Fails(string folder)
+    {
+        using ShipGateTree tree = new();
+        tree.CopyBuildFiles(ReleaseMilestone("41"));
+        ProjectFile project = tree.Add(folder, "Fixture.Project", ShipGateFixtures.Library(""));
+
+        (int exitCode, string output) = await ShipGateTree.MSBuildAsync(project, "-target:BrutalEngineCheckMilestone");
+
+        Assert.True(exitCode != 0, output);
+        Assert.Contains("Fixture.Project doesn't set BrutalEngineMilestone.", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("tools")]
+    [InlineData("templates")]
+    public async Task BuildTargets_ToolsAndTemplates_ChainToAParentFile(string folder)
+    {
+        using ShipGateTree tree = new();
+        tree.CopyBuildFiles(ReleaseMilestone("41"));
+        File.WriteAllText(
+            Path.Combine(tree.Root, "Directory.Build.targets"),
+            "<Project><PropertyGroup><FixtureParent>imported</FixtureParent></PropertyGroup></Project>");
+        ProjectFile project = tree.Add(folder, "Fixture.Project", ShipGateFixtures.WithMilestone("1"));
+
+        Assert.Equal("imported", await ShipGateTree.GetPropertyAsync(project, "FixtureParent"));
+    }
+
+    private static string ReleaseMilestone(string value) =>
+        $"<{ShipGateRule.ReleaseMilestoneProperty}>{value}</{ShipGateRule.ReleaseMilestoneProperty}>";
+
+    private static ShipGateRule.Report CheckTree(ShipGateTree tree) =>
+        ShipGateRule.Check(Repository.ShippedProjectsIn(tree.Root), File.ReadAllText);
 
     private static ShipGateRule.Report CheckRepository() =>
         ShipGateRule.Check(Repository.EngineSourceProjects(), File.ReadAllText);

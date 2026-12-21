@@ -1,0 +1,17 @@
+<Project>
+  <!-- Chain to a parent Directory.Build.targets, as src/Directory.Build.targets does. There is none today. -->
+  <PropertyGroup>
+    <_BrutalEngineParentBuildTargets>$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))</_BrutalEngineParentBuildTargets>
+  </PropertyGroup>
+  <Import Project="$(_BrutalEngineParentBuildTargets)" Condition="'$(_BrutalEngineParentBuildTargets)' != ''" />
+
+  <!--
+    The ship gate (ADR-0016) for tools: a csproj opts into packing by setting BrutalEngineMilestone. Only a targets file
+    sees that, because it's evaluated after the csproj body. IsPackable turns true before the import, so the gate can
+    turn it off again for a later milestone. A tool without a milestone keeps the props file's false and isn't gated.
+  -->
+  <PropertyGroup>
+    <IsPackable Condition="'$(BrutalEngineMilestone)' != ''">true</IsPackable>
+  </PropertyGroup>
+  <Import Project="$(MSBuildThisFileDirectory)../src/BrutalEngine.ShipGate.targets" Condition="'$(BrutalEngineMilestone)' != ''" />
+</Project>

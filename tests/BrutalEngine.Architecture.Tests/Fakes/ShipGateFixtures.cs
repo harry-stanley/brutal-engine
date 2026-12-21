@@ -1,3 +1,11 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+
 namespace BrutalEngine.Architecture.Tests.Fakes;
 
 /// <summary>Project file text in the shape of src/*/*.csproj, for the ship-gate rule's unit tests.</summary>
@@ -125,4 +133,124 @@ internal static class ShipGateFixtures
 
     /// <summary>Text that isn't XML.</summary>
     public const string NotXml = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>";
+}
+
+/// <summary>
+/// A repository tree in a fresh temporary folder, with empty src/, tools/ and templates/ folders, for the ship gate's
+/// discovery and for evaluating the repository's own build files over fixture projects.
+/// </summary>
+internal sealed class ShipGateTree : IDisposable
+{
+    /// <summary>The build files that decide what packs, except src/Directory.Build.props.</summary>
+    private static readonly string[] _buildFiles =
+    [
+        "Directory.Build.props",
+        "src/Directory.Build.targets",
+        "src/BrutalEngine.ShipGate.targets",
+        "tools/Directory.Build.props",
+        "tools/Directory.Build.targets",
+        "templates/Directory.Build.props",
+        "templates/Directory.Build.targets",
+    ];
+
+    private static readonly TimeSpan _timeout = TimeSpan.FromMinutes(3);
+
+    public ShipGateTree()
+    {
+        Root = Path.Combine(Path.GetTempPath(), "BrutalEngine.Architecture.Tests", "ship-gate-" + Guid.NewGuid().ToString("N"));
+        foreach (string folder in (string[])["src", "tools", "templates"])
+        {
+            _ = Directory.CreateDirectory(Path.Combine(Root, folder));
+        }
+    }
+
+    /// <summary>The full path of the tree's root.</summary>
+    public string Root { get; }
+
+    /// <summary>Writes <c>folder/name/name.csproj</c> and returns it.</summary>
+    public ProjectFile Add(string folder, string name, string text)
+    {
+        string directory = Path.Combine(Root, folder, name);
+        _ = Directory.CreateDirectory(directory);
+        ProjectFile project = new(name, Path.GetFullPath(Path.Combine(directory, name + ".csproj")));
+        File.WriteAllText(project.Path, text);
+        return project;
+    }
+
+    /// <summary>
+    /// Copies the repository's build files into the tree, with src/Directory.Build.props' BrutalEngineReleaseMilestone
+    /// element replaced by <paramref name="releaseMilestone"/>, any XML that fits in a property group.
+    /// </summary>
+    public void CopyBuildFiles(string releaseMilestone)
+    {
+        foreach (string file in _buildFiles)
+        {
+            File.Copy(Path.Combine(Repository.Root(), file), Path.Combine(Root, file));
+        }
+
+        const string PropsFile = "src/Directory.Build.props";
+        string props = File.ReadAllText(Path.Combine(Repository.Root(), PropsFile));
+        int current = ShipGateRule.ReadReleaseMilestone(PropsFile, props);
+        string element = $"<{ShipGateRule.ReleaseMilestoneProperty}>{current}</{ShipGateRule.ReleaseMilestoneProperty}>";
+        Assert.Contains(element, props, StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(Root, PropsFile), props.Replace(element, releaseMilestone, StringComparison.Ordinal));
+    }
+
+    /// <summary>Evaluates <paramref name="project"/> and returns the value of <paramref name="property"/>.</summary>
+    public static async Task<string> GetPropertyAsync(ProjectFile project, string property)
+    {
+        (int exitCode, string output) = await MSBuildAsync(project, "-getProperty:" + property);
+        Assert.True(exitCode == 0, output);
+        return output.Trim();
+    }
+
+    /// <summary>
+    /// Runs <c>dotnet msbuild</c> on <paramref name="project"/> and returns its exit code and output. No restore runs:
+    /// the tests only evaluate a project or run the gate's own target. It runs from the repository root, so the SDK that
+    /// global.json pins is the one that runs. A run that outlives the timeout, or a cancelled test, kills the whole
+    /// process tree and fails the test.
+    /// </summary>
+    public static async Task<(int ExitCode, string Output)> MSBuildAsync(ProjectFile project, params string[] arguments)
+    {
+        ProcessStartInfo start = new("dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = Repository.Root(),
+        };
+        foreach (string argument in (IEnumerable<string>)["msbuild", project.Path, "-nologo", "-nodeReuse:false", "-terminalLogger:off", .. arguments])
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        // MSBuild starts no node or server that outlives the run (and keeps files in the temporary folder open).
+        start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        start.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
+        start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+        start.Environment["DOTNET_NOLOGO"] = "1";
+
+        using Process process = Process.Start(start)!;
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync(token);
+        Task<string> stderr = process.StandardError.ReadToEndAsync(token);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(_timeout);
+        try
+        {
+            await process.WaitForExitAsync(limit.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync(CancellationToken.None);
+            token.ThrowIfCancellationRequested();
+            Assert.Fail($"dotnet {string.Join(' ', start.ArgumentList)} didn't finish in {_timeout}.");
+        }
+
+        return (process.ExitCode, await stdout + await stderr);
+    }
+
+    /// <summary>Deletes the tree.</summary>
+    public void Dispose() => Directory.Delete(Root, recursive: true);
 }
