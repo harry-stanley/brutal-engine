@@ -11,7 +11,7 @@ using Xunit;
 
 namespace BrutalEngine.Importers.Tests.Meta;
 
-/// <summary>The JSON plumbing behind <see cref="AssetMeta.Read"/>: no reflection-based serialisation (AC6), and the converters.</summary>
+/// <summary>The JSON plumbing behind <see cref="AssetMeta.Read(System.ReadOnlySpan{byte}, BrutalEngine.Platform.Vfs.VfsPath)"/>: no reflection-based serialisation (AC6), and the converters.</summary>
 public sealed class MetaJsonTests
 {
     [Fact]
@@ -65,6 +65,49 @@ public sealed class MetaJsonTests
         string json = Write(writer => new AssetKindJsonConverter().Write(writer, AssetKind.FromCode("ab12"), JsonSerializerOptions.Default));
 
         Assert.Equal("\"ab12\"", json);
+    }
+
+    [Theory]
+    [InlineData("\"7C9E6679-7425-40DE-944B-E07FC1F90AE7\"", true)]
+    [InlineData("\"nope\"", false)]
+    [InlineData("5", false)]
+    public void AssetIdConverter_Read_AcceptsWhatTryParseAccepts(string json, bool accepted)
+    {
+        // AssetMeta.Read checks ids before deserialising, so the refusal is defence in depth: pinned here directly.
+        Utf8JsonReader reader = new(Encoding.UTF8.GetBytes(json));
+        _ = reader.Read();
+        try
+        {
+            AssetId id = new AssetIdJsonConverter().Read(ref reader, typeof(AssetId), JsonSerializerOptions.Default);
+            Assert.True(accepted, "The converter accepted the value.");
+            Assert.Equal(AssetId.Parse("7c9e6679-7425-40de-944b-e07fc1f90ae7"), id);
+        }
+        catch (JsonException exception)
+        {
+            Assert.False(accepted, exception.Message);
+            Assert.StartsWith("is not an asset id", exception.Message, System.StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("\"ab12\"", true)]
+    [InlineData("\"TXT\"", false)]
+    [InlineData("1", false)]
+    public void AssetKindConverter_Read_AcceptsWhatTryFromCodeAccepts(string json, bool accepted)
+    {
+        Utf8JsonReader reader = new(Encoding.UTF8.GetBytes(json));
+        _ = reader.Read();
+        try
+        {
+            AssetKind kind = new AssetKindJsonConverter().Read(ref reader, typeof(AssetKind), JsonSerializerOptions.Default);
+            Assert.True(accepted, "The converter accepted the value.");
+            Assert.Equal(AssetKind.FromCode("ab12"), kind);
+        }
+        catch (JsonException exception)
+        {
+            Assert.False(accepted, exception.Message);
+            Assert.StartsWith("is not an asset kind", exception.Message, System.StringComparison.Ordinal);
+        }
     }
 
     private static string Write(System.Action<Utf8JsonWriter> write)
