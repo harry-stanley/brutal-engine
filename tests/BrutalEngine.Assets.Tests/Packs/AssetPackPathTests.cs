@@ -250,6 +250,8 @@ public sealed class AssetPackPathTests
     [InlineData("a-b|a/b|a.b")]
     [InlineData("a/b|a/bc|a/b-c")]
     [InlineData("a/b|a/c")]
+    [InlineData("A|a")] // Paths are case-sensitive: these two aren't duplicates.
+    [InlineData("A|a/b")] // Nor is "A" a directory prefix of "a/b".
     public void Open_SiblingNotPrefix_Opens(string paths)
     {
         string[] split = paths.Split('|');
