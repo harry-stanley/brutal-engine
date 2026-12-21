@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 using CsCheck;
@@ -25,6 +26,8 @@ public sealed class AssetPackPathTests
     private const int FirstDependencyOffset = 52;
     private const int PathLengthOffset = 58;
     private const int PathOffsetOffset = 60;
+
+    private const int AllocationIterations = 1_000;
 
     // The property tests run these PCG streams of one pinned seed, in order, so every run sees the same samples.
     private const ulong Seed = 0x0744_9A75_0000_0001;
@@ -322,6 +325,191 @@ public sealed class AssetPackPathTests
         Assert.True(
             stream < MaxStreams,
             Text($"Reached {opened} opened, {duplicates} duplicate, {prefixes} prefix and {prefixesWithPathsBetween} prefix-with-paths-between samples in {stream} streams."));
+    }
+
+    [Fact]
+    public void TryFindPath_FindsAndMisses()
+    {
+        // In ordinal order the typical pack's paths are entries 1, 0 and 2, so an index by position fails these.
+        using AssetPack pack = Open(Typical()).Value;
+
+        AssertFinds(pack, "hello.txt", 0);
+        AssertFinds(pack, "greet/b.bin", 1);
+        AssertFinds(pack, "levels/01.map", 2);
+        string[] misses =
+        [
+            "absent.txt", "a", "zzz", string.Empty,
+            "greet", "greet/", "levels", // Directories: prefixes of paths only.
+            "Hello.txt", "HELLO.TXT", "Greet/b.bin", // Case.
+            "hello.tx", "hello.txt/", "hello.txt/a", "greet/b.bin ", "/hello.txt",
+        ];
+        foreach (string miss in misses)
+        {
+            AssertMisses(pack, miss);
+        }
+    }
+
+    [Theory]
+    [InlineData("only", 0)]
+    [InlineData("|only|", 1)] // Between two entries with no path.
+    public void TryFindPath_OnePath_Finds(string paths, int index)
+    {
+        using AssetPack pack = Open(Write([.. paths.Split('|').Select(p => p.Length == 0 ? null : p)])).Value;
+
+        AssertFinds(pack, "only", index);
+        AssertMisses(pack, string.Empty);
+        AssertMisses(pack, "onl");
+        AssertMisses(pack, "only2");
+    }
+
+    [Fact]
+    public void TryFindPath_EmptyPack_Misses()
+    {
+        using AssetPack pack = Open(PackWriter.Write([])).Value;
+
+        AssertMisses(pack, "a");
+        AssertMisses(pack, string.Empty);
+    }
+
+    [Fact]
+    public void TryFindPath_WorkedExample_Finds()
+    {
+        using AssetPack pack = Open(TestPacks.WorkedExampleFixture()).Value;
+
+        AssertFinds(pack, "hello.txt", 0);
+        AssertFinds(pack, "greet/b.bin", 1);
+        AssertMisses(pack, "greet");
+    }
+
+    [Fact]
+    public void TryFindPath_Null_Throws()
+    {
+        using AssetPack pack = Open(Typical()).Value;
+
+        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => pack.TryFindPath(null!, out _));
+
+        Assert.Equal("path", exception.ParamName);
+    }
+
+    [Fact]
+    public void TryFindPath_AfterDispose_KeepsAnswering()
+    {
+        AssetPack pack = Open(Typical()).Value;
+
+        pack.Dispose();
+
+        AssertFinds(pack, "greet/b.bin", 1);
+        AssertMisses(pack, "greet");
+        Assert.Equal("greet/b.bin", pack.GetEntry(1).Path);
+    }
+
+    [Fact]
+    public void TryFindPath_DoesNotAllocate()
+    {
+        using AssetPack pack = Open(Typical()).Value;
+        string[] lookups = ["hello.txt", "greet/b.bin", "levels/01.map", "greet", "Hello.txt", "zzz", string.Empty];
+
+        // Warm up the measured call, so first-use runtime work stays out of the window.
+        long checksum = Exercise(pack, lookups);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < AllocationIterations; i++)
+        {
+            checksum += Exercise(pack, lookups);
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+
+        // Per pass: indexes 0, 1 and 2 found (1 + 2 + 3), four misses (-4), and 9 + 11 + 13 path characters.
+        Assert.Equal(35L * (AllocationIterations + 1), checksum);
+    }
+
+    [Fact]
+    public void RandomPacks_PathsRoundTrip()
+    {
+        int found = 0;
+        int directories = 0;
+        uint stream = 0;
+        for (; stream < MaxStreams && (stream < MinStreams || directories < 500); stream++)
+        {
+            string?[] paths = Valid(_paths.Generate(new PCG(stream, Seed + 1), null, out _));
+
+            using AssetPack pack = Open(Write(paths)).Value;
+
+            Assert.Equal(paths.Length, pack.EntryCount);
+            for (int i = 0; i < paths.Length; i++)
+            {
+                string? path = paths[i];
+                Assert.Equal(path, pack.GetEntry(i).Path);
+                if (path is null)
+                {
+                    continue;
+                }
+
+                AssertFinds(pack, path, i);
+                AssertMisses(pack, path + "/a");
+                found++;
+                for (int slash = path.IndexOf('/', StringComparison.Ordinal); slash >= 0; slash = path.IndexOf('/', slash + 1))
+                {
+                    AssertMisses(pack, path[..slash]);
+                    directories++;
+                }
+            }
+        }
+
+        Assert.True(stream < MaxStreams, Text($"Reached {found} paths and {directories} directories in {stream} streams."));
+    }
+
+    // Reads every path, finding or missing each lookup, and folds the results into a checksum.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long Exercise(AssetPack pack, string[] lookups)
+    {
+        long checksum = 0;
+        foreach (string path in lookups)
+        {
+            checksum += pack.TryFindPath(path, out int index) ? index + 1 : -1;
+        }
+
+        for (int i = 0; i < pack.EntryCount; i++)
+        {
+            checksum += pack.GetEntry(i).Path?.Length ?? 0;
+        }
+
+        return checksum;
+    }
+
+    // Keeps each path that isn't equal to, a directory prefix of, or inside a path kept before it; the rest become null.
+    private static string?[] Valid(string?[] paths)
+    {
+        var kept = new List<string>();
+        string?[] valid = new string?[paths.Length];
+        for (int i = 0; i < paths.Length; i++)
+        {
+            string? path = paths[i];
+            if (path is null || kept.Any(k => k == path || k.StartsWith(path + "/", StringComparison.Ordinal) || path.StartsWith(k + "/", StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            kept.Add(path);
+            valid[i] = path;
+        }
+
+        return valid;
+    }
+
+    private static void AssertFinds(AssetPack pack, string path, int expected)
+    {
+        Assert.True(pack.TryFindPath(path, out int index), Text($"Expected to find \"{path}\"."));
+        Assert.Equal(expected, index);
+    }
+
+    private static void AssertMisses(AssetPack pack, string path)
+    {
+        Assert.False(pack.TryFindPath(path, out int index), Text($"Expected not to find \"{path}\"."));
+        Assert.Equal(-1, index);
     }
 
     // The tests' model of the uniqueness and directory-prefix rules, over every pair of entries: null when the paths

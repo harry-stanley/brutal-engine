@@ -60,7 +60,7 @@ namespace BrutalEngine.Assets.Packs;
 /// </para>
 /// <para>
 /// <b>Path rules.</b> Last, the paths are sorted ordinally (by UTF-16 code unit, ties by entry index) into the path
-/// index, and checked in that order: no two paths are equal, and no path is a
+/// index <see cref="TryFindPath"/> searches, and checked in that order: no two paths are equal, and no path is a
 /// directory prefix of another (<c>a</c> and <c>a/b</c>; <c>ab</c> and <c>a/b</c> pass). For each path in that order,
 /// an equal next path is reported before a path inside it, and the first such path in that order is the one named:
 /// <c>game.bepack: entry 7 Path "a/b" is also entry 2's Path</c>, or
@@ -77,8 +77,8 @@ namespace BrutalEngine.Assets.Packs;
 /// <para>
 /// <b>Memory.</b> Opening allocates the table of contents, as one array; the dependency ids, decoded once into one
 /// array; each path's string, decoded once; and the path index, one array of entry indexes. Checking the paths
-/// allocates temporary strings too. <see cref="GetEntry"/>, <see cref="GetDependencies"/> and <see cref="TryFind"/>
-/// allocate nothing.
+/// allocates temporary strings too. <see cref="GetEntry"/>, <see cref="GetDependencies"/>, <see cref="TryFind"/> and
+/// <see cref="TryFindPath"/> allocate nothing.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
@@ -87,8 +87,8 @@ namespace BrutalEngine.Assets.Packs;
 /// </para>
 /// <para>
 /// <b>Thread safety.</b> <see cref="Name"/>, <see cref="EntryCount"/>, <see cref="GetEntry"/>,
-/// <see cref="GetDependencies"/> and <see cref="TryFind"/> read only what opening read, which never changes, so they may
-/// be called from any thread. <see cref="Dispose"/> may be called from any thread, any number of times. It closes only
+/// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> read only what opening read, which
+/// never changes, so they may be called from any thread. <see cref="Dispose"/> may be called from any thread, any number of times. It closes only
 /// the stream: those members read no stream, so they keep answering after it.
 /// </para>
 /// </remarks>
@@ -312,6 +312,32 @@ public sealed class AssetPack : IDisposable
             {
                 high = middle - 1;
             }
+        }
+
+        index = -1;
+        return false;
+    }
+
+    /// <summary>Finds the entry with a path, by binary search over the path index built at open.</summary>
+    /// <param name="path">
+    /// The path to find, relative to <c>res://</c> as <see cref="AssetPackEntry.Path"/> holds it, for example
+    /// <c>textures/hero.png</c>. Compared ordinally, so case-sensitive; only a whole path matches.
+    /// </param>
+    /// <param name="index">The entry's index when found; -1 otherwise.</param>
+    /// <returns>
+    /// <see langword="true"/> when an entry has <paramref name="path"/> as its <see cref="AssetPackEntry.Path"/>. An
+    /// entry with no path is never found, so the empty string never is. Allocates nothing, and keeps answering after
+    /// <see cref="Dispose"/>, as <see cref="GetEntry"/> does.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="path"/> is <see langword="null"/>.</exception>
+    public bool TryFindPath(string path, out int index)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        int found = LowerBound(_paths, _pathOrder, path);
+        if (found < _pathOrder.Length && string.Equals(_paths[_pathOrder[found]], path, StringComparison.Ordinal))
+        {
+            index = _pathOrder[found];
+            return true;
         }
 
         index = -1;
