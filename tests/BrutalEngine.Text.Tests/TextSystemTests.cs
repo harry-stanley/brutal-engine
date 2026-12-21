@@ -48,7 +48,7 @@ public sealed class TextSystemTests
         "FT_Set_Pixel_Sizes 0x23",
     ];
 
-    /// <summary>Every public member of a text system.</summary>
+    /// <summary>Every member that checks the owner thread and disposal, by the name its exception gives.</summary>
     public static TheoryData<string> Members => ["TextSystem.Options", "TextSystem.FreeTypeVersion", DisposeMember];
 
     /// <summary>1 to the number of allocations a successful Create makes: the call that fails, row by row.</summary>
@@ -279,6 +279,21 @@ public sealed class TextSystemTests
 
     [Theory]
     [MemberData(nameof(Members))]
+    public void Members_OtherThread_Throw(string member)
+    {
+        TrackingAllocator allocator = NewAllocator();
+        using TextSystem system = Create(allocator);
+
+        AssertWrongThread(system, member);
+        Assert.Equal(PinnedVersion, system.FreeTypeVersion);
+
+        // The thread check comes before the disposed check.
+        system.Dispose();
+        AssertWrongThread(system, member);
+    }
+
+    [Theory]
+    [MemberData(nameof(Members))]
     public void Members_AfterDispose_ThrowExceptDispose(string member)
     {
         TextSystem system = Create(NewAllocator());
@@ -419,6 +434,15 @@ public sealed class TextSystemTests
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, "Not a member of TextSystem.");
         }
+    }
+
+    private static void AssertWrongThread(TextSystem system, string member)
+    {
+        Exception? error = null;
+        Thread thread = new(() => error = Record.Exception(() => Call(system, member)));
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)));
+        Assert.Equal(member, Assert.IsType<WrongThreadException>(error).ApiName);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

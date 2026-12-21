@@ -24,8 +24,9 @@ namespace BrutalEngine.Text;
 /// disposed keeps its memory.
 /// </para>
 /// <para>
-/// Thread-safety: the system belongs to the thread that created it. Every member but <see cref="Dispose"/> throws
-/// <see cref="ObjectDisposedException"/> once the system is disposed.
+/// Thread-safety: the system belongs to the thread that created it. Every member, <see cref="Dispose"/> included, checks
+/// that thread first in every build and throws <see cref="WrongThreadException"/> naming the member; then every member
+/// but <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the system is disposed.
 /// </para>
 /// <para>
 /// Allocation: <see cref="Create"/> allocates. The other members allocate no managed bytes, except the exception when one
@@ -34,6 +35,7 @@ namespace BrutalEngine.Text;
 /// </remarks>
 public sealed unsafe class TextSystem : IDisposable
 {
+    private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly TextSystemOptions _options;
     private readonly LogCategory _log;
     private readonly FreeTypeAllocator _allocator;
@@ -54,24 +56,26 @@ public sealed unsafe class TextSystem : IDisposable
 
     /// <summary>The options the system was created with.</summary>
     /// <value>The record passed to <see cref="Create"/>.</value>
+    /// <exception cref="WrongThreadException">Called from a thread other than the creating thread.</exception>
     /// <exception cref="ObjectDisposedException">The system is disposed.</exception>
     public TextSystemOptions Options
     {
         get
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfUnusable("TextSystem.Options");
             return _options;
         }
     }
 
     /// <summary>The version of the FreeType library in use, such as <c>2.14.3</c>.</summary>
     /// <value>Major, minor and patch, as the library reported them when the system was created.</value>
+    /// <exception cref="WrongThreadException">Called from a thread other than the creating thread.</exception>
     /// <exception cref="ObjectDisposedException">The system is disposed.</exception>
     public string FreeTypeVersion
     {
         get
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ThrowIfUnusable("TextSystem.FreeTypeVersion");
             return _freeTypeVersion;
         }
     }
@@ -179,8 +183,12 @@ public sealed unsafe class TextSystem : IDisposable
     /// Logs an error, and still releases the rest, if FreeType fails to close or if the allocator refused a free FreeType
     /// asked for. Doesn't dispose the options' allocator or logger.
     /// </remarks>
+    /// <exception cref="WrongThreadException">
+    /// Called from a thread other than the creating thread, even when the system is already disposed.
+    /// </exception>
     public void Dispose()
     {
+        _owner.ThrowIfNotCurrentThread("TextSystem.Dispose");
         if (_disposed)
         {
             return;
@@ -210,6 +218,12 @@ public sealed unsafe class TextSystem : IDisposable
         {
             log.Error($"The text system's allocator refused to free FreeType's memory: {failure.Message}");
         }
+    }
+
+    private void ThrowIfUnusable(string apiName)
+    {
+        _owner.ThrowIfNotCurrentThread(apiName);
+        ObjectDisposedException.ThrowIf(_disposed, this);
     }
 
     /// <summary>
