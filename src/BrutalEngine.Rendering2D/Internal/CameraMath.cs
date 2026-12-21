@@ -175,7 +175,7 @@ internal static class CameraMath
             if (!(values[i] is >= 0f and <= 1f))
             {
                 throw new ArgumentException(
-                    Format("normalizedViewport.{1} is {0}: it must be a finite value from 0 to 1.", values[i], i switch { 0 => "X", 1 => "Y", 2 => "Width", _ => "Height" }),
+                    string.Create(CultureInfo.InvariantCulture, $"normalizedViewport.{ViewportField(i)} is {values[i]}: it must be a finite value from 0 to 1."),
                     nameof(normalizedViewport));
             }
         }
@@ -184,14 +184,14 @@ internal static class CameraMath
         if (normalizedViewport.MaxX > 1f)
         {
             throw new ArgumentException(
-                Format("normalizedViewport.X + Width is {0}: the viewport's right edge must be at most 1.", normalizedViewport.MaxX),
+                string.Create(CultureInfo.InvariantCulture, $"normalizedViewport.X + Width is {normalizedViewport.MaxX}: the viewport's right edge must be at most 1."),
                 nameof(normalizedViewport));
         }
 
         if (normalizedViewport.MaxY > 1f)
         {
             throw new ArgumentException(
-                Format("normalizedViewport.Y + Height is {0}: the viewport's bottom edge must be at most 1.", normalizedViewport.MaxY),
+                string.Create(CultureInfo.InvariantCulture, $"normalizedViewport.Y + Height is {normalizedViewport.MaxY}: the viewport's bottom edge must be at most 1."),
                 nameof(normalizedViewport));
         }
     }
@@ -205,7 +205,7 @@ internal static class CameraMath
         if ((uint)camera.Scaling > (uint)CameraScaling.PixelPerfect)
         {
             throw new ArgumentException(
-                Format("Camera2D.Scaling is {0}: not a defined CameraScaling.", (int)camera.Scaling), nameof(Camera2D.Scaling));
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.Scaling is {(int)camera.Scaling}: not a defined CameraScaling."), nameof(Camera2D.Scaling));
         }
 
         if (camera.Scaling == CameraScaling.PixelPerfect)
@@ -217,27 +217,28 @@ internal static class CameraMath
         if (!float.IsFinite(camera.Position.X) || !float.IsFinite(camera.Position.Y))
         {
             throw new ArgumentException(
-                Format("Camera2D.Position is {0}: both components must be finite.", camera.Position), nameof(Camera2D.Position));
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.Position is {camera.Position}: both components must be finite."), nameof(Camera2D.Position));
         }
 
         if (!float.IsFinite(camera.Rotation))
         {
             throw new ArgumentException(
-                Format("Camera2D.Rotation is {0}: it must be finite.", camera.Rotation), nameof(Camera2D.Rotation));
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.Rotation is {camera.Rotation}: it must be finite."), nameof(Camera2D.Rotation));
         }
 
         if (!(camera.Zoom > 0f && float.IsFinite(camera.Zoom)))
         {
             throw new ArgumentException(
-                Format("Camera2D.Zoom is {0}: it must be finite and greater than 0.", camera.Zoom), nameof(Camera2D.Zoom));
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.Zoom is {camera.Zoom}: it must be finite and greater than 0."), nameof(Camera2D.Zoom));
         }
 
         if (camera.Scaling == CameraScaling.Screen)
         {
-            if (camera.Rotation != 0f)
+            // Exactly 0 (either sign) is required; the rotation is finite here, so a non-zero magnitude is the test.
+            if (MathF.Abs(camera.Rotation) > 0f)
             {
                 throw new ArgumentException(
-                    Format("Camera2D.Rotation is {0}: it must be 0 in Screen, which doesn't rotate.", camera.Rotation),
+                    string.Create(CultureInfo.InvariantCulture, $"Camera2D.Rotation is {camera.Rotation}: it must be 0 in Screen, which doesn't rotate."),
                     nameof(Camera2D.Rotation));
             }
 
@@ -248,11 +249,16 @@ internal static class CameraMath
         if (!(reference.X > 0f && reference.Y > 0f && float.IsFinite(reference.X) && float.IsFinite(reference.Y)))
         {
             throw new ArgumentException(
-                Format("Camera2D.ReferenceSize is {0}: in the HD modes both components must be finite and greater than 0.", reference),
+                string.Create(CultureInfo.InvariantCulture, $"Camera2D.ReferenceSize is {reference}: in the HD modes both components must be finite and greater than 0."),
                 nameof(Camera2D.ReferenceSize));
         }
     }
 
-    private static string Format<T>(string format, T value, string? field = null) =>
-        string.Format(CultureInfo.InvariantCulture, format, value, field);
+    private static string ViewportField(int index) => index switch
+    {
+        0 => "X",
+        1 => "Y",
+        2 => "Width",
+        _ => "Height",
+    };
 }
