@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Input;
@@ -23,8 +24,9 @@ public sealed class InputMap
     }
 
     /// <summary>
-    /// The definition the map was created from, as copied by <see cref="Create"/>: every list in it is an array the map
-    /// owns, so changing the lists given to <see cref="Create"/> doesn't change it.
+    /// The definition the map was created from, as copied by <see cref="Create"/>: every list in it is a read-only copy
+    /// the map owns, so changing the lists given to <see cref="Create"/> doesn't change it, and writing to a list
+    /// through a cast to <see cref="IList{T}"/> throws <see cref="NotSupportedException"/>.
     /// </summary>
     public InputMapDefinition Definition { get; }
 
@@ -39,7 +41,7 @@ public sealed class InputMap
     /// <para>
     /// The definition records are immutable, but the lists they hold may not be, so the copy is a new definition whose
     /// every list (the contexts, each context's actions, each action's bindings and processors, each binding's parts,
-    /// modifiers and processors) is an array the map owns; every other property is kept as given.
+    /// modifiers and processors) is a read-only copy the map owns; every other property is kept as given.
     /// </para>
     /// <para>
     /// The rules, checked in this order so the first failure is always the same one: the map's name; 1 to 64

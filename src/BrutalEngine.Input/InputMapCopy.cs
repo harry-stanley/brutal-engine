@@ -5,8 +5,8 @@ using System.Globalization;
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// Copies an input map definition into arrays the map owns, throwing on a null on the way. Allocates; not used in a
-/// frame. Stateless and thread-safe.
+/// Copies an input map definition into read-only lists the map owns, throwing on a null on the way. Allocates; not
+/// used in a frame. Stateless and thread-safe.
 /// </summary>
 internal static class InputMapCopy
 {
@@ -15,7 +15,7 @@ internal static class InputMapCopy
     /// <summary>Copies every list of a definition, keeping every other property through <see langword="with"/>.</summary>
     /// <param name="definition">The definition to copy.</param>
     /// <param name="actionCount">The number of actions across all contexts.</param>
-    /// <returns>A new definition over arrays nothing else references.</returns>
+    /// <returns>A new definition whose every list is a read-only copy, which no cast can write to.</returns>
     /// <exception cref="ArgumentNullException">
     /// A name, a list, or a context, action or binding in a list is <see langword="null"/>; the message names it.
     /// </exception>
@@ -35,10 +35,11 @@ internal static class InputMapCopy
             }
 
             actionCount += actions.Length;
-            contexts[c] = context with { Actions = actions };
+            contexts[c] = context with { Actions = Array.AsReadOnly(actions) };
         }
 
-        return definition with { Contexts = contexts };
+        // Wrapped, here and for the other lists: a bare array could be cast back and written after the checks.
+        return definition with { Contexts = Array.AsReadOnly(contexts) };
     }
 
     private static InputActionDefinition CopyAction(InputActionDefinition? action, int c, int a)
@@ -59,7 +60,7 @@ internal static class InputMapCopy
 
         IReadOnlyList<InputProcessor> processors =
             action.Processors ?? throw Null($"definition.Contexts[{c}].Actions[{a}].Processors");
-        return action with { Bindings = bindings, Processors = [.. processors] };
+        return action with { Bindings = Array.AsReadOnly(bindings), Processors = [.. processors] };
     }
 
     // Every null is reported against InputMap.Create's parameter, with the path to it in the message.

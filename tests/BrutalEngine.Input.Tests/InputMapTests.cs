@@ -93,6 +93,47 @@ public sealed class InputMapTests
     }
 
     [Theory]
+    [InlineData(nameof(Lists.Contexts))]
+    [InlineData(nameof(Lists.Actions))]
+    [InlineData(nameof(Lists.ActionProcessors))]
+    [InlineData(nameof(Lists.Bindings))]
+    [InlineData(nameof(Lists.Parts))]
+    [InlineData(nameof(Lists.Modifiers))]
+    [InlineData(nameof(Lists.BindingProcessors))]
+    public void Definition_WriteThroughListCast_Throws(string list)
+    {
+        InputMapDefinition definition = InputMap.Create(new Lists().Definition()).Value.Definition;
+        InputContextDefinition gameplay = definition.Contexts[1];
+        InputActionDefinition move = gameplay.Actions[1];
+        InputBinding composite = move.Bindings[1];
+
+        switch (list)
+        {
+            case nameof(Lists.Contexts):
+                AssertWriteThrows(definition.Contexts);
+                break;
+            case nameof(Lists.Actions):
+                AssertWriteThrows(gameplay.Actions);
+                break;
+            case nameof(Lists.ActionProcessors):
+                AssertWriteThrows(move.Processors);
+                break;
+            case nameof(Lists.Bindings):
+                AssertWriteThrows(move.Bindings);
+                break;
+            case nameof(Lists.Parts):
+                AssertWriteThrows(composite.Parts);
+                break;
+            case nameof(Lists.Modifiers):
+                AssertWriteThrows(composite.Modifiers);
+                break;
+            default:
+                AssertWriteThrows(composite.Processors);
+                break;
+        }
+    }
+
+    [Theory]
     [InlineData("definition")]
     [InlineData("definition.Name")]
     [InlineData("definition.Contexts")]
@@ -132,6 +173,20 @@ public sealed class InputMapTests
 
         Assert.Equal("definition", exception.ParamName);
         Assert.Contains(path + " is null", exception.Message, StringComparison.Ordinal);
+    }
+
+    // Writes the list's second element over its first through IList<T>. IsReadOnly isn't asserted: an array reports
+    // true there, yet its indexer still writes.
+    private static void AssertWriteThrows<T>(IReadOnlyList<T> list)
+    {
+        T first = list[0];
+        T second = list[1];
+        Assert.NotEqual(first, second);
+        var writable = (IList<T>)list;
+
+        Assert.Throws<NotSupportedException>(() => writable[0] = second);
+
+        Assert.Equal(first, list[0]);
     }
 
     // Reads every member of the map, folding each result into the checksum.
