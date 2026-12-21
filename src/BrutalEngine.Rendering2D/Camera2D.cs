@@ -1,5 +1,7 @@
+using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using BrutalEngine.Rendering2D.Internal;
 
 namespace BrutalEngine.Rendering2D;
 
@@ -105,4 +107,77 @@ public struct Camera2D
     /// </summary>
     /// <value>A new value on every read, built from constants, so every read is equal.</value>
     public static Camera2D Default => new() { Zoom = 1f, Scaling = CameraScaling.Screen };
+
+    /// <summary>
+    /// Computes the camera's view of a render target: the area it covers in the target's pixels, the transforms
+    /// between world units and pixels, and the world bounds it shows (docs/design/rendering2d.md, section 2).
+    /// </summary>
+    /// <param name="targetWidth">The render target's width in pixels, at least 1.</param>
+    /// <param name="targetHeight">The render target's height in pixels, at least 1.</param>
+    /// <param name="normalizedViewport">
+    /// The part of the target the view covers, as fractions of its size: every field from 0 to 1, with
+    /// <c>X + Width</c> and <c>Y + Height</c> at most 1. An empty rectangle (<see cref="Rect2D.IsEmpty"/>, such as
+    /// <c>default</c>) is the whole target.
+    /// </param>
+    /// <returns>
+    /// <para>
+    /// The view. <see cref="CameraView2D.Area"/> is the viewport times the target size with each edge rounded to the
+    /// nearest pixel, halves away from zero (<c>x0 = round(X * targetWidth)</c>,
+    /// <c>x1 = round((X + Width) * targetWidth)</c>, the same for y), so two views that share an edge share it exactly.
+    /// </para>
+    /// <para>
+    /// <see cref="CameraScaling.Screen"/>: one world unit is <see cref="Zoom"/> pixels, <see cref="Position"/> is the
+    /// area's top-left corner and <see cref="CameraView2D.Viewport"/> is the area. The HD modes use
+    /// <c>s = min(areaWidth / ReferenceSize.X, areaHeight / ReferenceSize.Y) * Zoom</c> pixels per world unit
+    /// (<c>max</c> in <see cref="CameraScaling.HdCrop"/>), put <see cref="Position"/> at the centre of the viewport and
+    /// turn the view by <see cref="Rotation"/>: the rectangle of world the view shows turns clockwise on screen, so
+    /// the world appears to turn the other way. <see cref="CameraScaling.HdLetterbox"/>'s viewport is a
+    /// <c>round(ReferenceSize.X * s / Zoom)</c> by <c>round(ReferenceSize.Y * s / Zoom)</c> pixel rectangle centred in
+    /// the area, its left and top offsets rounded down, with bars around it; <see cref="CameraScaling.HdCrop"/> and
+    /// <see cref="CameraScaling.HdExpand"/> draw the whole area.
+    /// </para>
+    /// <para>
+    /// <see cref="CameraView2D.WorldToPixels"/> maps world units to the target's pixels (top-left origin),
+    /// <see cref="CameraView2D.PixelsToWorld"/> is its inverse, and <see cref="CameraView2D.WorldToClip"/> maps world
+    /// units to the clip space of a pass whose viewport is <see cref="CameraView2D.Viewport"/>: its top-left corner
+    /// goes to (-1, 1) and its bottom-right corner to (1, -1), because clip space is y-up
+    /// (docs/design/graphics.md, section 7). <see cref="CameraView2D.VisibleBounds"/> is the world bounds of the
+    /// viewport's corners. <see cref="CameraView2D.VirtualWidth"/>, <see cref="CameraView2D.VirtualHeight"/>,
+    /// <see cref="CameraView2D.UpscaleFactor"/> and <see cref="CameraView2D.SubpixelOffset"/> are 0.
+    /// </para>
+    /// <para>
+    /// A viewport with no pixels along an axis (an area narrower than half a pixel, or a letterbox rectangle that
+    /// rounds to nothing) shows nothing: only <see cref="CameraView2D.Area"/> and <see cref="CameraView2D.Viewport"/>
+    /// are set, and every other field is zero, as in <c>default(CameraView2D)</c>. Extreme but valid values (a
+    /// <see cref="Position"/>, <see cref="Zoom"/> or <see cref="ReferenceSize"/> near the limits of <see cref="float"/>)
+    /// can give infinite or zero matrix entries.
+    /// </para>
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Only the fields the mode uses are checked: <see cref="Position"/>, <see cref="Rotation"/>, <see cref="Zoom"/>
+    /// and <see cref="Scaling"/> always, <see cref="ReferenceSize"/> in the HD modes. <see cref="Limits"/> isn't
+    /// applied or checked; limits, snapping and <see cref="CameraScaling.PixelPerfect"/> are issue #755's.
+    /// </para>
+    /// <para>
+    /// A pure function of the camera and the arguments, safe to call from any thread while nothing writes the camera.
+    /// Allocates nothing, except the exception when it throws.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="targetWidth"/> or <paramref name="targetHeight"/> is less than 1.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// A field of <paramref name="normalizedViewport"/> is NaN, infinite or outside 0 to 1, or its right or bottom
+    /// edge is past 1 (the parameter is <paramref name="normalizedViewport"/>); or a camera field is invalid, and the
+    /// exception names it: <see cref="Scaling"/> isn't a defined <see cref="CameraScaling"/>; <see cref="Position"/>
+    /// or <see cref="Rotation"/> isn't finite; <see cref="Zoom"/> isn't finite and greater than 0;
+    /// <see cref="Rotation"/> isn't 0 in <see cref="CameraScaling.Screen"/>; or, in an HD mode, a component of
+    /// <see cref="ReferenceSize"/> isn't finite and greater than 0.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// <see cref="Scaling"/> is <see cref="CameraScaling.PixelPerfect"/>, which issue #755 adds.
+    /// </exception>
+    public readonly CameraView2D ComputeView(int targetWidth, int targetHeight, in Rect2D normalizedViewport) =>
+        CameraMath.ComputeView(this, targetWidth, targetHeight, normalizedViewport);
 }
