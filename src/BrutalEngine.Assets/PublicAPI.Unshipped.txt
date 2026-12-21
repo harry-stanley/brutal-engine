@@ -1,4 +1,7 @@
 #nullable enable
+BrutalEngine.Assets.AssetContentMode
+BrutalEngine.Assets.AssetContentMode.Bytes = 0 -> BrutalEngine.Assets.AssetContentMode
+BrutalEngine.Assets.AssetContentMode.Stream = 1 -> BrutalEngine.Assets.AssetContentMode
 BrutalEngine.Assets.AssetHandle<T>
 BrutalEngine.Assets.AssetHandle<T>.AssetHandle() -> void
 BrutalEngine.Assets.AssetHandle<T>.Equals(BrutalEngine.Assets.AssetHandle<T!> other) -> bool
@@ -18,6 +21,18 @@ BrutalEngine.Assets.AssetKind.AssetKind() -> void
 BrutalEngine.Assets.AssetKind.Equals(BrutalEngine.Assets.AssetKind other) -> bool
 BrutalEngine.Assets.AssetKind.IsDefault.get -> bool
 BrutalEngine.Assets.AssetKind.Value.get -> uint
+BrutalEngine.Assets.AssetLoadThread
+BrutalEngine.Assets.AssetLoadThread.OwnerThread = 1 -> BrutalEngine.Assets.AssetLoadThread
+BrutalEngine.Assets.AssetLoadThread.Worker = 0 -> BrutalEngine.Assets.AssetLoadThread
+BrutalEngine.Assets.AssetReleaseReason
+BrutalEngine.Assets.AssetReleaseReason.DatabaseDisposed = 3 -> BrutalEngine.Assets.AssetReleaseReason
+BrutalEngine.Assets.AssetReleaseReason.DeviceLost = 2 -> BrutalEngine.Assets.AssetReleaseReason
+BrutalEngine.Assets.AssetReleaseReason.Replaced = 1 -> BrutalEngine.Assets.AssetReleaseReason
+BrutalEngine.Assets.AssetReleaseReason.Unloaded = 0 -> BrutalEngine.Assets.AssetReleaseReason
+BrutalEngine.Assets.AssetState
+BrutalEngine.Assets.AssetState.Failed = 3 -> BrutalEngine.Assets.AssetState
+BrutalEngine.Assets.AssetState.Loaded = 2 -> BrutalEngine.Assets.AssetState
+BrutalEngine.Assets.AssetState.Loading = 1 -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.Packs.AssetPack
 BrutalEngine.Assets.Packs.AssetPack.Dispose() -> void
 BrutalEngine.Assets.Packs.AssetPack.EntryCount.get -> int
