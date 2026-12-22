@@ -1,10 +1,14 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core;
+using CsCheck;
 using Xunit;
 using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 
@@ -483,6 +487,209 @@ public sealed class VoiceStealingTests
         }
     }
 
+    [Fact]
+    public void RandomPlays_MatchModel()
+    {
+        int steals = 0;
+        int rejections = 0;
+        int full = 0;
+        int reused = 0;
+
+        // What a step does, a number that picks its values, and how seldom the mixer runs.
+        Gen.Select(Gen.Select(Gen.Int[0, 9], Gen.Int[0, 9_999]).Array[150], Gen.Int[1, 12]).Sample(
+            (steps, seldom) =>
+            {
+                using EngineRig rig = new(maxVoices: 3);
+                AudioClip[] clips = [Side(rig, 0, 100), Side(rig, 0, 300), Side(rig, 0, 2_000)];
+
+                // Every voice so far, and those of them whose clip still has their reference: 2 x 3 + 8 at most.
+                List<Voice> all = [];
+                List<Voice> held = [];
+                (int Stolen, int Rejected) count = (0, 0);
+                foreach ((int step, int number) in steps)
+                {
+                    if (step < 5)
+                    {
+                        Play(clips[number % 3], number / 3 % 3 * 127);
+                    }
+                    else if (step == 5 && all.Count > 0)
+                    {
+                        Voice voice = all[number % all.Count];
+                        Assert.Equal(voice.IsLive && !voice.IsDone, rig.Engine.Stop(voice.Handle));
+                        voice.IsEnding = true;
+                    }
+                    else if (step is 6 or 7)
+                    {
+                        // The mixer hears of the plays, the stops and the steals so far.
+                        rig.Engine.Update();
+                        held.ForEach(voice => (voice.IsPublished, voice.EndIsPublished) = (true, voice.IsEnding));
+                        Collect();
+                    }
+                    else if (number % seldom == 0)
+                    {
+                        // A voice that is stopped or stolen is silent within a block, however it ends.
+                        _ = rig.Render(BlockFrames);
+                        foreach (Voice voice in held.Where(voice => voice.IsPublished && !voice.IsDone))
+                        {
+                            voice.FramesLeft -= BlockFrames;
+                            voice.IsDone = voice.EndIsPublished || voice.FramesLeft <= 0;
+                        }
+                    }
+
+                    Assert.Equal(all.Count(voice => voice.IsLive), rig.Engine.LiveVoices);
+                    Assert.Equal(clips.Select(clip => (long)held.Count(voice => voice.Clip == clip)), clips.Select(EngineRig.VoiceReferences));
+                    Assert.All(all, voice => Assert.Equal(voice.IsLive && !voice.IsDone, rig.Engine.IsPlaying(voice.Handle)));
+                    Assert.Equal(count, (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
+                }
+
+                rig.Engine.Dispose();
+                Assert.All(clips, clip => Assert.Equal(0, EngineRig.VoiceReferences(clip)));
+                steals += count.Stolen;
+                rejections += count.Rejected;
+
+                void Play(AudioClip clip, int priority)
+                {
+                    int live = all.Count(voice => voice.IsLive);
+                    if (live == 3 || held.Count == 14)
+                    {
+                        Collect();
+                    }
+
+                    // The list is in the order of the plays, and OrderBy keeps it among equals.
+                    Voice[] living = [.. all.Where(voice => voice.IsLive)];
+                    reused += living.Length < live ? 1 : 0;
+                    Voice? stolen = living.Length < 3 ? null : living.OrderBy(voice => voice.Priority).First();
+                    bool rejected = held.Count == 14 || stolen?.Priority > priority;
+                    full += held.Count == 14 ? 1 : 0;
+                    AudioVoice handle = rig.Engine.Play(clip, new AudioPlayOptions { Priority = (byte)priority });
+                    if (rejected)
+                    {
+                        count.Rejected++;
+                        Assert.Equal((3u, AudioVoiceState.Finished), (handle.Value.Index, rig.Engine.GetState(handle)));
+                        return;
+                    }
+
+                    if (stolen is not null)
+                    {
+                        count.Stolen++;
+                        Assert.Equal(stolen.Handle.Value.Index, handle.Value.Index);
+                        (stolen.IsLive, stolen.IsEnding) = (false, true);
+                    }
+
+                    Voice voice = new(handle, clip, priority) { FramesLeft = (int)clip.FrameCount };
+                    all.Add(voice);
+                    held.Add(voice);
+                }
+
+                void Collect()
+                {
+                    held.Where(voice => voice.IsDone).ToList().ForEach(voice => voice.IsLive = false);
+                    _ = held.RemoveAll(voice => voice.IsDone);
+                }
+            },
+            iter: 300,
+            threads: 1);
+
+        Assert.True(steals > 1_000, $"Only {steals} steals.");
+        Assert.True(rejections > 1_000, $"Only {rejections} rejections.");
+        Assert.True(full > 100, $"Only {full} plays met a full table.");
+        Assert.True(reused > 100, $"Only {reused} plays met a finished voice.");
+    }
+
+    [Fact]
+    public void OwnerAndRenderThread_NoLeak()
+    {
+        // The other thread renders 20,000 blocks and never waits. This one plays and steals until it's done, and lets go of
+        // each clip as soon as its voice reads finished, which a stolen one does while the mixer still fades it out. The
+        // samples are 1, and NaN once they are freed. Four voices and eight fading ones sound at once at most.
+        const int Blocks = 20_000;
+        using KeepingAllocator memory = new(reuse: false);
+        using EngineRig rig = new(maxVoices: 4);
+        List<(AudioVoice Voice, AudioClip Clip)> playing = [];
+        long outside = 0;
+        double sum = 0;
+        Exception? failure = null;
+        var watch = Stopwatch.StartNew();
+        Thread audio = new(() =>
+        {
+            try
+            {
+                float[] block = new float[BlockFrames * 2];
+                for (int i = 0; i < Blocks && watch.Elapsed < TimeSpan.FromSeconds(30); i++)
+                {
+                    rig.Engine.Mixer.Render(block);
+                    foreach (float sample in block)
+                    {
+                        outside += sample is >= 0f and <= 12.001f ? 0 : 1;
+                        sum += sample;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+        });
+        audio.Start();
+        AudioClip kept = rig.Clip(ClipPayloadWriter.Float32(2, Ones(300)));
+        AudioClip? next = null;
+        int created = 0;
+        for (int i = 0; audio.IsAlive; i++)
+        {
+            // One new clip for five blocks, because the memory of all of them is kept. A rejected one is played again.
+            if (next is null && created * 5L * BlockFrames <= rig.Engine.Time.Frame)
+            {
+                next = AudioClip.Create(Ones(1 + (created * 37 % 600)), new AudioFormat(48_000, 2), memory);
+                created++;
+            }
+
+            AudioClip clip = next ?? kept;
+            AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = (i % 3) - 1, Priority = (byte)(i % 5) });
+            if (rig.Engine.IsPlaying(voice))
+            {
+                playing.Add((voice, clip));
+                next = null;
+            }
+
+            if (i % 3 == 0)
+            {
+                rig.Engine.Update();
+            }
+
+            LetGo();
+        }
+
+        audio.Join();
+        Assert.Null(failure);
+        Assert.Equal(new AudioTime(Blocks * BlockFrames), rig.Engine.Mixer.NextFrame);
+        Assert.Equal(0, outside);
+        Assert.True(sum > 0);
+        Assert.True(rig.Engine.VoicesStolen > 1_000, $"Only {rig.Engine.VoicesStolen} steals.");
+        Assert.True(created > 100, $"Only {created} new clips.");
+
+        // Whatever still plays or fades, the engine lets go of every clip.
+        rig.Engine.Dispose();
+        playing.ForEach(played => played.Clip.Dispose());
+        next?.Dispose();
+        Assert.Equal((0, 0), (memory.Live, EngineRig.VoiceReferences(kept)));
+
+        void LetGo()
+        {
+            for (int i = playing.Count - 1; i >= 0; i--)
+            {
+                if (rig.Engine.GetState(playing[i].Voice) == AudioVoiceState.Finished)
+                {
+                    if (playing[i].Clip != kept)
+                    {
+                        playing[i].Clip.Dispose();
+                    }
+
+                    playing.RemoveAt(i);
+                }
+            }
+        }
+    }
+
     // A clip that is 1 everywhere on one side and 0 on the other.
     private static AudioClip Side(EngineRig rig, int side, int frames = 3_000) =>
         rig.Clip(ClipPayloadWriter.Float32(2, [.. Enumerable.Range(0, frames * 2).Select(i => i % 2 == side ? 1f : 0f)]));
@@ -510,4 +717,27 @@ public sealed class VoiceStealingTests
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SetGenerationForTesting")]
     private static extern void SetGeneration(HandleAllocator handles, int index, uint generation);
+
+    /// <summary>A voice of the model. It is live while it has its slot, and done once the mixer won't read its clip again.</summary>
+    private sealed class Voice(AudioVoice handle, AudioClip clip, int priority)
+    {
+        public AudioVoice Handle { get; } = handle;
+
+        public AudioClip Clip { get; } = clip;
+
+        public int Priority { get; } = priority;
+
+        public int FramesLeft { get; set; }
+
+        public bool IsLive { get; set; } = true;
+
+        public bool IsPublished { get; set; }
+
+        /// <summary>Whether a stop or another voice's play is to end it, and whether the mixer has been told.</summary>
+        public bool IsEnding { get; set; }
+
+        public bool EndIsPublished { get; set; }
+
+        public bool IsDone { get; set; }
+    }
 }
