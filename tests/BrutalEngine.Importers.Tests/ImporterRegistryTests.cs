@@ -37,6 +37,8 @@ public sealed class ImporterRegistryTests
     [InlineData("res://b.j\u017Fon", null)] // The long s: its upper case is an ASCII S.
     [InlineData("res://png", null)]
     [InlineData("res://.png", null)]
+    [InlineData("res://deep/.png", null)]
+    [InlineData("res://deep/.atlas.json", "json")]
     [InlineData("res://a.pngx", null)]
     [InlineData("res://a.png.bak", null)]
     [InlineData("res://a.png/b", null)]
@@ -70,11 +72,13 @@ public sealed class ImporterRegistryTests
         // Few parts, so that extensions are often the ends of each other and names often end in several of them.
         string[] extensionParts = [".a", ".b", ".ab", ".k", ".b-", "._k"];
         string[] nameParts = ["a", "B", ".a", ".A", ".b", ".aB", ".K", ".k", ".\u212A", ".b-", "._k", ".x"];
+        string[] folders = ["a/", ".b/"];
         Gen<string> extension = Joined(extensionParts, 1, 3);
         int contested = 0;
+        int bareInFolder = 0;
 
-        Gen.Select(extension.Array[1, 3].Array[0, 6], Joined(nameParts, 0, 5)).Sample(
-            (claims, name) =>
+        Gen.Select(extension.Array[1, 3].Array[0, 6], Joined(folders, 0, 2), Joined(nameParts, 0, 5)).Sample(
+            (claims, folder, name) =>
             {
                 Dictionary<string, IImporter> owners = new(StringComparer.Ordinal);
                 ImporterRegistry registry = new();
@@ -93,7 +97,9 @@ public sealed class ImporterRegistryTests
                 string lower = string.Concat(name.Select(c => c is >= 'A' and <= 'Z' ? (char)(c + 32) : c));
                 string[] matches = [.. owners.Keys.Where(e => lower.Length > e.Length && lower.EndsWith(e, StringComparison.Ordinal))];
 
-                bool found = registry.TryGetForPath(VfsPath.Parse("res://" + name), out IImporter? actual);
+                // Without a name the last folder would be the name, so only the root goes without one.
+                string path = name.Length > 0 ? folder + name : "";
+                bool found = registry.TryGetForPath(VfsPath.Parse("res://" + path), out IImporter? actual);
 
                 Assert.Equal(matches.Length > 0, found);
                 Assert.Same(matches.MaxBy(e => e.Length) is { } longest ? owners[longest] : null, actual);
@@ -101,10 +107,16 @@ public sealed class ImporterRegistryTests
                 {
                     _ = Interlocked.Increment(ref contested);
                 }
+
+                if (path.Length > name.Length && owners.ContainsKey(lower))
+                {
+                    _ = Interlocked.Increment(ref bareInFolder);
+                }
             },
             iter: 2_000);
 
         Assert.True(contested > 0, "No name ended in two extensions.");
+        Assert.True(bareInFolder > 0, "No file in a folder was called just like an extension.");
 
         static Gen<string> Joined(string[] parts, int fewest, int most) =>
             Gen.Int[0, parts.Length - 1].Array[fewest, most].Select(picks => string.Concat(picks.Select(i => parts[i])));
