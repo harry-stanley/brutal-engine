@@ -51,23 +51,26 @@ public sealed class AssetDatabasePackTests : IDisposable
     [InlineData(9)]
     public void DuplicateId_MountsNothing(int duplicate)
     {
-        // The refused pack has the ids 1, 5 and 9, so the duplicate is its first, middle or last.
+        // The refused pack has the ids 1, 5 and 9, so the duplicate is its first, middle or last. The pack that has the id
+        // already is neither the first mounted nor the last.
         AssetPack other = Open("other.bepack", (4, "BLOB"));
         AssetPack mounted = Open("mounted.bepack", (duplicate, "TXTR"), (7, "BLOB"));
+        AssetPack later = Open("later.bepack", (3, "BLOB"));
         AssetPack refused = Open("refused.bepack", (1, "hero"), (5, "hero"), (9, "hero"));
         Mount(other);
         Mount(mounted);
+        Mount(later);
 
         Assert.True(_database.MountPack(refused).TryGetError(out EngineError error));
 
         Assert.Equal(ErrorKind.InvalidData, error.Kind);
         Assert.StartsWith($"refused.bepack: asset {Id(duplicate)} is also in mounted.bepack,", error.Message, StringComparison.Ordinal);
-        AssertCatalogue((4, "BLOB"), (duplicate, "TXTR"), (7, "BLOB"));
+        AssertCatalogue((3, "BLOB"), (4, "BLOB"), (duplicate, "TXTR"), (7, "BLOB"));
         Assert.Throws<InvalidOperationException>(() => _database.UnmountPack(refused));
 
         _database.UnmountPack(mounted);
         Mount(refused);
-        AssertCatalogue((1, "hero"), (4, "BLOB"), (5, "hero"), (9, "hero"));
+        AssertCatalogue((1, "hero"), (3, "BLOB"), (4, "BLOB"), (5, "hero"), (9, "hero"));
     }
 
     [Fact]

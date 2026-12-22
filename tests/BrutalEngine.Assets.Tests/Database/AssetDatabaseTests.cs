@@ -296,6 +296,51 @@ public sealed class AssetDatabaseTests : IDisposable
         Assert.True(valid ? own is null : own is ArgumentException, own?.ToString());
     }
 
+    // MountPack is given the pack that is mounted, and UnmountPack the one that isn't: what the database holds refuses
+    // both, but only after the thread and disposal. The exact type matters, because all three exceptions are
+    // InvalidOperationExceptions.
+    [Theory]
+    [InlineData(nameof(AssetDatabase.MountPack), true, false)]
+    [InlineData(nameof(AssetDatabase.MountPack), false, true)]
+    [InlineData(nameof(AssetDatabase.MountPack), true, true)]
+    [InlineData(nameof(AssetDatabase.UnmountPack), true, false)]
+    [InlineData(nameof(AssetDatabase.UnmountPack), false, true)]
+    [InlineData(nameof(AssetDatabase.UnmountPack), true, true)]
+    public void PackMembers_CheckThreadAndDisposalBeforeThePacks(string member, bool otherThread, bool disposed)
+    {
+        using AssetDatabase database = CreateWithPack();
+        if (disposed)
+        {
+            database.Dispose();
+        }
+
+        Exception? failure = null;
+        if (otherThread)
+        {
+            Thread thread = new(CallMember);
+            thread.Start();
+            Assert.True(thread.Join(_timeout));
+        }
+        else
+        {
+            CallMember();
+        }
+
+        Assert.IsType(otherThread ? typeof(WrongThreadException) : typeof(ObjectDisposedException), failure);
+
+        void CallMember() => failure = Record.Exception(() =>
+        {
+            if (member == nameof(AssetDatabase.MountPack))
+            {
+                database.MountPack(_mounted).ThrowIfFailed();
+            }
+            else
+            {
+                database.UnmountPack(_unmounted);
+            }
+        });
+    }
+
     // Calls a member of Members, with arguments a database of CreateWithPack takes, or with ones the member refuses.
     private void Call(AssetDatabase database, string member, bool valid)
     {
