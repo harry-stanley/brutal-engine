@@ -193,6 +193,7 @@ public sealed class RecordTests
     [Theory]
     [InlineData(640, 400)]
     [InlineData(40, 30)]
+    [InlineData(320, 400)]
     public void ResizedImage_IsReplanned(int width, int height)
     {
         using RendererRig rig = new();

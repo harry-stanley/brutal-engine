@@ -31,7 +31,8 @@ internal sealed class RendererRig : IDisposable
 
     /// <summary>Makes the device. The renderer comes with the first read of <see cref="Renderer"/>.</summary>
     /// <param name="pushConstantBytes">The push-constant limit the device reports.</param>
-    public RendererRig(int pushConstantBytes = 128)
+    /// <param name="uploadRingBytes">What a frame has for instances before the device makes another buffer.</param>
+    public RendererRig(int pushConstantBytes = 128, long uploadRingBytes = 8 << 20)
     {
         GraphicsCapabilities defaults = FakeBackendScript.DefaultCapabilities;
         Script = new FakeBackendScript
@@ -42,7 +43,7 @@ internal sealed class RendererRig : IDisposable
         Backend = new FakeGraphicsBackend(Script);
         Recorder = new RecordingBackend(Backend);
         _logger = new Logger(new LoggerOptions { Sinks = [new ListSink(Log)], MinimumLevel = LogLevel.Trace });
-        Device = GraphicsDevice.Create(Recorder, new GraphicsDeviceOptions { Logger = _logger, Allocator = DeviceMemory, CompatibleWindow = NewWindow(320, 200) }).Value;
+        Device = GraphicsDevice.Create(Recorder, new GraphicsDeviceOptions { Logger = _logger, Allocator = DeviceMemory, CompatibleWindow = NewWindow(320, 200), UploadRingBytesPerFrame = uploadRingBytes }).Value;
         Options = new Renderer2DOptions
         {
             Device = Device,

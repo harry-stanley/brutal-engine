@@ -55,6 +55,50 @@ public sealed class RecordFailureTests
     }
 
     [Theory]
+    [InlineData("error")]
+    [InlineData("loss")]
+    [InlineData("loss, then Prepare")]
+    [InlineData("loss, then Dispose")]
+    public void FailedSpritesAfterTheClearQuad_KeepTheClear(string failure)
+    {
+        // The smallest ring holds 1,365 instances: the quad of the large view fits, and its 1,400 sprites need another buffer.
+        using RendererRig rig = new(uploadRingBytes: 64 * 1024);
+        rig.Options = rig.Options with { MaxInstancesPerFrame = 2_000 };
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        Sprite2D sprite = RendererRig.At(0f, rig.Renderer.WhiteTexture);
+        RenderView2D small = RendererRig.View(swapchain, rig.NewPacket(sprite)) with { Clear = _clear, Viewport = new Rect2D(0f, 0f, 0.5f, 1f) };
+        RenderView2D large = small with { Packet = rig.NewPacket([.. Enumerable.Repeat(sprite, 1_400)]) };
+
+        // Every frame slot makes its ring, so the next buffer is the one for the sprites.
+        for (int frame = 0; frame < 3; frame++)
+        {
+            Assert.True(rig.Draw(small).Result.IsSuccess);
+        }
+
+        rig.Device.DeviceLost += (_, _) =>
+        {
+            if (failure.EndsWith("Prepare", StringComparison.Ordinal))
+            {
+                rig.Renderer.Prepare([small, small]);
+            }
+            else if (failure.EndsWith("Dispose", StringComparison.Ordinal))
+            {
+                rig.Renderer.Dispose();
+                rig.DestroySwapchains();
+            }
+        };
+        bool isLost = failure != "error";
+        rig.Script.FailNext(FakeBackendOperation.CreateBuffer, new EngineError(isLost ? ErrorKind.Unavailable : ErrorKind.OutOfMemory, "no memory for the sprites"));
+
+        RecordedFrame drawn = rig.Draw(large, small);
+
+        // The quad alone, then the other view with both; and no pass at all on a lost device.
+        (LoadOp Load, int Draws, ColorValue First)[] expected = isLost ? [] : [(LoadOp.Load, 1, _clear), (LoadOp.Load, 2, _clear)];
+        Assert.Equal((isLost, "no memory for the sprites"), (rig.Device.IsLost, drawn.Result.Error.Message));
+        Assert.Equal(expected, drawn.Passes.Select(pass => (pass.Target.Load, pass.Draws.Count, pass.Draws[0].Push.Color)));
+    }
+
+    [Theory]
     [InlineData("before", false)]
     [InlineData("before", true)]
     [InlineData("bind group", false)]
