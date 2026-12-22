@@ -20,11 +20,18 @@ BrutalEngine.Importers.ImportDiagnostic.Offset.get -> long
 BrutalEngine.Importers.ImportDiagnostic.Offset.init -> void
 BrutalEngine.Importers.ImportDiagnostic.Severity.get -> BrutalEngine.Importers.DiagnosticSeverity
 BrutalEngine.Importers.ImportDiagnostic.Severity.init -> void
+BrutalEngine.Importers.Meta.AssetCompression
+BrutalEngine.Importers.Meta.AssetCompression.Auto = 0 -> BrutalEngine.Importers.Meta.AssetCompression
+BrutalEngine.Importers.Meta.AssetCompression.Brotli = 3 -> BrutalEngine.Importers.Meta.AssetCompression
+BrutalEngine.Importers.Meta.AssetCompression.Deflate = 2 -> BrutalEngine.Importers.Meta.AssetCompression
+BrutalEngine.Importers.Meta.AssetCompression.None = 1 -> BrutalEngine.Importers.Meta.AssetCompression
 BrutalEngine.Importers.Meta.AssetMeta
 BrutalEngine.Importers.Meta.AssetMeta.<Clone>$() -> BrutalEngine.Importers.Meta.AssetMeta!
 BrutalEngine.Importers.Meta.AssetMeta.AssetMeta() -> void
 BrutalEngine.Importers.Meta.AssetMeta.Assets.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Importers.Meta.AssetMetaEntry>!
 BrutalEngine.Importers.Meta.AssetMeta.Assets.init -> void
+BrutalEngine.Importers.Meta.AssetMeta.Compression.get -> BrutalEngine.Importers.Meta.AssetCompression
+BrutalEngine.Importers.Meta.AssetMeta.Compression.init -> void
 BrutalEngine.Importers.Meta.AssetMeta.Equals(BrutalEngine.Importers.Meta.AssetMeta? other) -> bool
 BrutalEngine.Importers.Meta.AssetMeta.Importer.get -> string!
 BrutalEngine.Importers.Meta.AssetMeta.Importer.init -> void

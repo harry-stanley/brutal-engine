@@ -126,16 +126,16 @@ public sealed class AssetMetaPropertyTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("auto")]
-    [InlineData("none")]
-    [InlineData("deflate")]
-    [InlineData("brotli")]
-    public void Compression_Values(string? compression)
+    [InlineData(null, AssetCompression.Auto)]
+    [InlineData("auto", AssetCompression.Auto)]
+    [InlineData("none", AssetCompression.None)]
+    [InlineData("deflate", AssetCompression.Deflate)]
+    [InlineData("brotli", AssetCompression.Brotli)]
+    public void Compression_Values(string? compression, AssetCompression expected)
     {
         AssetMeta meta = ReadSuccess(Sidecar(compression: compression is null ? null : Quoted(compression)));
 
-        Assert.Equal("png", meta.Importer);
+        Assert.Equal(expected, meta.Compression);
     }
 
     [Theory]

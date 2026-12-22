@@ -42,6 +42,12 @@ public sealed record AssetMeta
     /// </value>
     public required ReadOnlyMemory<byte> Settings { get; init; }
 
+    /// <summary>Gets how the source's cooked assets are compressed in a pack.</summary>
+    /// <value>
+    /// The <c>compression</c> property of the sidecar; <see cref="AssetCompression.Auto"/>, the default, when it has none.
+    /// </value>
+    public AssetCompression Compression { get; init; }
+
     /// <summary>Gets the assets the source cooks to.</summary>
     /// <value>
     /// The <c>assets</c> list of the sidecar, the main asset (name <c>""</c>) first. As returned by
@@ -657,6 +663,13 @@ public sealed record AssetMeta
             Importer = document.Importer,
             SettingsVersion = document.SettingsVersion,
             Settings = JsonMarshal.GetRawUtf8Value(document.Settings).ToArray(),
+            Compression = document.Compression switch
+            {
+                "none" => AssetCompression.None,
+                "deflate" => AssetCompression.Deflate,
+                "brotli" => AssetCompression.Brotli,
+                _ => AssetCompression.Auto, // "auto" or left out: Check has refused any other text.
+            },
             Assets = Array.AsReadOnly(assets),
         };
     }
