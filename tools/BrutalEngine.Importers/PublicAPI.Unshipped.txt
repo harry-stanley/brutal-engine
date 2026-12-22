@@ -78,6 +78,7 @@ BrutalEngine.Importers.ImportReadKind
 BrutalEngine.Importers.ImportReadKind.Absent = 1 -> BrutalEngine.Importers.ImportReadKind
 BrutalEngine.Importers.ImportReadKind.File = 0 -> BrutalEngine.Importers.ImportReadKind
 BrutalEngine.Importers.ImportReadKind.Listing = 2 -> BrutalEngine.Importers.ImportReadKind
+BrutalEngine.Importers.ImportReads
 BrutalEngine.Importers.ImporterInfo
 BrutalEngine.Importers.ImporterInfo.<Clone>$() -> BrutalEngine.Importers.ImporterInfo!
 BrutalEngine.Importers.ImporterInfo.CreatesMetaAutomatically.get -> bool
@@ -158,6 +159,7 @@ static BrutalEngine.Importers.ImportOutput.operator !=(BrutalEngine.Importers.Im
 static BrutalEngine.Importers.ImportOutput.operator ==(BrutalEngine.Importers.ImportOutput left, BrutalEngine.Importers.ImportOutput right) -> bool
 static BrutalEngine.Importers.ImportRead.operator !=(BrutalEngine.Importers.ImportRead left, BrutalEngine.Importers.ImportRead right) -> bool
 static BrutalEngine.Importers.ImportRead.operator ==(BrutalEngine.Importers.ImportRead left, BrutalEngine.Importers.ImportRead right) -> bool
+static BrutalEngine.Importers.ImportReads.Matches(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Importers.ImportRead read) -> BrutalEngine.Core.Result<bool>
 static BrutalEngine.Importers.ImporterInfo.operator !=(BrutalEngine.Importers.ImporterInfo? left, BrutalEngine.Importers.ImporterInfo? right) -> bool
 static BrutalEngine.Importers.ImporterInfo.operator ==(BrutalEngine.Importers.ImporterInfo? left, BrutalEngine.Importers.ImporterInfo? right) -> bool
 static BrutalEngine.Importers.Meta.AssetMeta.CreateNew(BrutalEngine.Importers.ImporterInfo! importer) -> BrutalEngine.Importers.Meta.AssetMeta!

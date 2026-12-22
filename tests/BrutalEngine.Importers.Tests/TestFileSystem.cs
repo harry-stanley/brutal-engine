@@ -30,11 +30,17 @@ internal sealed class TestFileSystem : IFileSystem
     /// <summary>How often <see cref="List"/> was called, successful or not.</summary>
     public int Lists { get; private set; }
 
+    /// <summary>The most bytes that one read of a stream asked for.</summary>
+    public int LargestRead { get; private set; }
+
     /// <summary>What <see cref="OpenRead"/> fails with instead of opening anything.</summary>
     public EngineError? OpenError { get; set; }
 
     /// <summary>What <see cref="OpenRead"/> throws, which a file system shouldn't do for a failure.</summary>
     public Exception? OpenException { get; set; }
+
+    /// <summary>What <see cref="GetEntryKind"/> fails with.</summary>
+    public EngineError? KindError { get; set; }
 
     /// <summary>What <see cref="List"/> gives for a directory, given its entries in ordinal order, or what it throws.</summary>
     public Func<IReadOnlyList<VfsEntry>, Result<IReadOnlyList<VfsEntry>>>? Listed { get; set; }
@@ -50,6 +56,9 @@ internal sealed class TestFileSystem : IFileSystem
     /// claims none.
     /// </summary>
     public Func<int, long>? ClaimedLength { get; set; }
+
+    /// <summary>How many zero bytes every file has instead of its own, made as they are read. Null: it has its own.</summary>
+    public long? GeneratedLength { get; set; }
 
     /// <summary>The most bytes one read gives.</summary>
     public int MaxRead { get; set; } = int.MaxValue;
@@ -85,7 +94,7 @@ internal sealed class TestFileSystem : IFileSystem
 
     public Result<byte[]> ReadAllBytes(string relativePath) => _files.ReadAllBytes(relativePath);
 
-    public Result<VfsEntryKind> GetEntryKind(string relativePath) => _files.GetEntryKind(relativePath);
+    public Result<VfsEntryKind> GetEntryKind(string relativePath) => KindError is { } error ? error : _files.GetEntryKind(relativePath);
 
     public Result WriteAllBytes(string relativePath, ReadOnlySpan<byte> contents) => _files.WriteAllBytes(relativePath, contents);
 
@@ -104,6 +113,7 @@ internal sealed class TestFileSystem : IFileSystem
     private sealed class TestStream(TestFileSystem owner, byte[] contents) : Stream
     {
         private int _position;
+        private long _generated;
         private bool _isAfterGap;
         private bool _isDisposed;
 
@@ -124,6 +134,15 @@ internal sealed class TestFileSystem : IFileSystem
         public override int Read(byte[] buffer, int offset, int count)
         {
             owner.Reads++;
+            owner.LargestRead = Math.Max(owner.LargestRead, count);
+            if (owner.GeneratedLength is { } length)
+            {
+                int zeros = (int)Math.Min(count, length - _generated);
+                buffer.AsSpan(offset, zeros).Clear();
+                _generated += zeros;
+                return zeros;
+            }
+
             int end = contents.Length;
             if (owner.ReadError is { } error)
             {

@@ -17,8 +17,10 @@ namespace BrutalEngine.Importers;
 /// </param>
 /// <param name="Sha256">
 /// A SHA-256, 32 bytes long: for a file of its bytes, and for a directory of its entries in ordinal order of their names,
-/// each as its name in UTF-8, one zero byte and the value of its <see cref="VfsEntryKind"/> as one byte. Empty for
-/// <see cref="ImportReadKind.Absent"/> and for a file that was too long to read.
+/// each as its name in UTF-8, one zero byte and the value of its <see cref="VfsEntryKind"/> as one byte. A UTF-16
+/// surrogate without its pair, which Windows allows in a file name, counts as the three bytes its code point would have,
+/// <c>ED A0 80</c> to <c>ED BF BF</c>. Empty for <see cref="ImportReadKind.Absent"/> and for a file that was too long to
+/// read.
 /// </param>
 /// <remarks>
 /// <para>
