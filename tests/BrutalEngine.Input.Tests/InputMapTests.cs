@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Platform;
@@ -131,6 +132,36 @@ public sealed class InputMapTests
                 AssertWriteThrows(composite.Processors);
                 break;
         }
+    }
+
+    [Theory]
+    [InlineData(nameof(Lists.Contexts))]
+    [InlineData(nameof(Lists.Actions))]
+    [InlineData(nameof(Lists.ActionProcessors))]
+    [InlineData(nameof(Lists.Bindings))]
+    [InlineData(nameof(Lists.Parts))]
+    [InlineData(nameof(Lists.Modifiers))]
+    [InlineData(nameof(Lists.BindingProcessors))]
+    public void Definition_ListSyncRoot_IsNotAnArray(string list)
+    {
+        // Array.AsReadOnly's wrapper refuses a write through IList<T>, yet its SyncRoot is the array it wraps.
+        InputMapDefinition definition = InputMap.Create(new Lists().Definition()).Value.Definition;
+        InputActionDefinition move = definition.Contexts[1].Actions[1];
+        InputBinding composite = move.Bindings[1];
+        object exposed = list switch
+        {
+            nameof(Lists.Contexts) => definition.Contexts,
+            nameof(Lists.Actions) => definition.Contexts[1].Actions,
+            nameof(Lists.ActionProcessors) => move.Processors,
+            nameof(Lists.Bindings) => move.Bindings,
+            nameof(Lists.Parts) => composite.Parts,
+            nameof(Lists.Modifiers) => composite.Modifiers,
+            _ => composite.Processors,
+        };
+
+        object root = ((ICollection)exposed).SyncRoot;
+
+        Assert.IsNotAssignableFrom<Array>(root);
     }
 
     [Theory]
@@ -283,7 +314,7 @@ public sealed class InputMapTests
                 Modifiers = Modifiers,
                 Processors = BindingProcessors,
             });
-            Actions.Add(new() { Name = "jump", Kind = ActionKind.Button });
+            Actions.Add(new() { Name = "jump", Kind = ActionKind.Button, KeyRepeat = true });
             Actions.Add(new()
             {
                 Name = "move",
@@ -292,7 +323,6 @@ public sealed class InputMapTests
                 Processors = ActionProcessors,
                 PassThrough = true,
                 PressThreshold = 0.25f,
-                KeyRepeat = true,
             });
             Contexts.Add(new()
             {
@@ -355,13 +385,14 @@ public sealed class InputMapTests
             Assert.Equal(2, gameplay.Actions.Count);
             Assert.Equal("jump", gameplay.Actions[0].Name);
             Assert.Equal(ActionKind.Button, gameplay.Actions[0].Kind);
+            Assert.True(gameplay.Actions[0].KeyRepeat);
 
             InputActionDefinition move = gameplay.Actions[1];
             Assert.Equal("move", move.Name);
             Assert.Equal(ActionKind.Axis1D, move.Kind);
             Assert.True(move.PassThrough);
             Assert.Equal(0.25f, move.PressThreshold);
-            Assert.True(move.KeyRepeat);
+            Assert.False(move.KeyRepeat);
             Assert.NotSame(ActionProcessors, move.Processors);
             Assert.Equal([InputProcessor.Deadzone(0.1f, 0.9f), InputProcessor.Normalize()], move.Processors);
             Assert.NotSame(Bindings, move.Bindings);

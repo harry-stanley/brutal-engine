@@ -7,9 +7,9 @@ namespace BrutalEngine.Input;
 
 /// <summary>
 /// The rules <see cref="InputMap.Create"/> checks, in a fixed order: the map's name, the number of contexts, the
-/// number of actions, then context by context its name and its uniqueness, and action by action its name and its
-/// uniqueness. Allocates (the uniqueness tables and any error message); not used in a frame. Stateless and
-/// thread-safe.
+/// number of actions, then context by context its name and its uniqueness, and action by action its name, its
+/// uniqueness and the rules of <see cref="InputActionRules"/>. Allocates (the uniqueness tables and any error message);
+/// not used in a frame. Stateless and thread-safe.
 /// </summary>
 internal static class InputMapRules
 {
@@ -78,6 +78,14 @@ internal static class InputMapRules
                     return Fail(
                         mapName,
                         $"context '{contextName}' action {a}: name '{actionName}' is already used by context '{contexts[otherContext].Name}' action {otherAction}");
+                }
+
+                if (InputActionRules.FirstError(actions[a]) is { } error)
+                {
+                    string rule = error.Rule.ToString(CultureInfo.InvariantCulture);
+                    return error.Binding is int b
+                        ? Fail(mapName, $"context '{contextName}' action {a} binding {b}: {rule}")
+                        : Fail(mapName, $"context '{contextName}' action {a}: {rule}");
                 }
             }
         }

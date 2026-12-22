@@ -35,11 +35,13 @@ internal static class InputMapCopy
             }
 
             actionCount += actions.Length;
-            contexts[c] = context with { Actions = Array.AsReadOnly(actions) };
+            contexts[c] = context with { Actions = [.. actions] };
         }
 
-        // Wrapped, here and for the other lists: a bare array could be cast back and written after the checks.
-        return definition with { Contexts = Array.AsReadOnly(contexts) };
+        // Collection expressions, here and for the other lists: the compiler's read-only list never hands out its
+        // array. A bare array could be cast back and written after the checks, and Array.AsReadOnly's wrapper returns
+        // its array as SyncRoot.
+        return definition with { Contexts = [.. contexts] };
     }
 
     private static InputActionDefinition CopyAction(InputActionDefinition? action, int c, int a)
@@ -60,7 +62,7 @@ internal static class InputMapCopy
 
         IReadOnlyList<InputProcessor> processors =
             action.Processors ?? throw Null($"definition.Contexts[{c}].Actions[{a}].Processors");
-        return action with { Bindings = Array.AsReadOnly(bindings), Processors = [.. processors] };
+        return action with { Bindings = [.. bindings], Processors = [.. processors] };
     }
 
     // Every null is reported against InputMap.Create's parameter, with the path to it in the message.

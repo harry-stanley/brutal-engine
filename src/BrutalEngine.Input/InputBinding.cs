@@ -39,14 +39,14 @@ public sealed record InputBinding
     public IReadOnlyList<CompositeControl> Parts { get; init; } = [];
 
     /// <summary>
-    /// The button-like controls that must all be held for the binding to read anything: while any isn't held, the
-    /// binding reads 0. Empty, the default, for none.
+    /// The button-like controls that must all be held for the binding to read anything, at most 4: while any isn't
+    /// held, the binding reads 0. Empty, the default, for none.
     /// </summary>
     public IReadOnlyList<InputControl> Modifiers { get; init; } = [];
 
     /// <summary>
-    /// The processors that run on the binding's value, in order, after the modifiers are checked. Empty, the default,
-    /// for none.
+    /// The processors that run on the binding's value, in order, after the modifiers are checked, at most 8. Empty, the
+    /// default, for none.
     /// </summary>
     public IReadOnlyList<InputProcessor> Processors { get; init; } = [];
 }
