@@ -286,6 +286,6 @@ public sealed class ResamplerTests
         return output[..(filled * 2)];
     }
 
-    // Numbers from -1 to 1 without a pattern, each of which an Int16 sample holds exactly.
-    private static float[] Noise(int samples) => [.. Enumerable.Range(1, samples).Select(i => ((i * 7_919 % 2_003) - 1_001) / 1_024f)];
+    /// <summary>Numbers from -1 to 1 without a pattern, each of which an <c>Int16</c> sample holds exactly.</summary>
+    internal static float[] Noise(int samples) => [.. Enumerable.Range(1, samples).Select(i => ((i * 7_919 % 2_003) - 1_001) / 1_024f)];
 }

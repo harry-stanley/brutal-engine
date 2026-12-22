@@ -8,8 +8,7 @@ namespace BrutalEngine.Audio.Mixing;
 /// </summary>
 /// <remarks>
 /// Three gains are multiplied: each side's own (the volume times the pan law), the fade's and the pause's. The sides' ramps
-/// run over a whole block, whether the voice sounds in it or not; the other two move with the clip. Audio thread only. A
-/// zeroed record is a slot with no voice. Allocates nothing.
+/// run over a whole block, whether the voice sounds in it or not; the other two go on only while it plays. Audio thread only. A zeroed record is a slot with no voice. Allocates nothing.
 /// </remarks>
 internal unsafe struct MixVoice
 {
@@ -25,17 +24,14 @@ internal unsafe struct MixVoice
     /// <summary>The clip's channels: 1 or 2.</summary>
     internal int Channels;
 
-    /// <summary>The clip's length in frames.</summary>
-    internal long FrameCount;
+    /// <summary>The number of the clip's samples, on all of its channels.</summary>
+    internal int SampleCount;
 
-    /// <summary>The clip's frame a repeat starts from; less than <see cref="FrameCount"/>.</summary>
-    internal long LoopStartFrame;
+    /// <summary>The place in the clip that plays next.</summary>
+    internal ClipCursor Cursor;
 
-    /// <summary>The repeats still to come; -1 for until stopped.</summary>
-    internal int LoopsLeft;
-
-    /// <summary>The clip's frame that plays next; less than <see cref="FrameCount"/>.</summary>
-    internal long Position;
+    /// <summary>How far the place moves on behind each output frame, in 32.32 fixed point.</summary>
+    internal ulong Step;
 
     /// <summary>
     /// The output frame the voice was asked to start at, which has passed for a late voice. When it passes while the voice is
@@ -76,10 +72,10 @@ internal unsafe struct MixVoice
     /// <summary>The gain of the right side, its frames counted from the block's first one.</summary>
     internal GainRamp Right;
 
-    /// <summary>The gain of the fade-in, then of the fade-out, its frames counted from <see cref="Position"/>.</summary>
+    /// <summary>The gain of the fade-in, then of the fade-out, its frames counted from the one that plays next.</summary>
     internal GainRamp Fade;
 
-    /// <summary>The gain of pausing and resuming, its frames counted from <see cref="Position"/>.</summary>
+    /// <summary>The gain of pausing and resuming, its frames counted from the one that plays next.</summary>
     internal GainRamp Pause;
 
     /// <summary>Gets whether the voice is paused and silent: its clip doesn't move until it's resumed.</summary>
@@ -95,9 +91,8 @@ internal unsafe struct MixVoice
         : HasStarted ? AudioVoiceState.Playing
         : AudioVoiceState.Pending;
 
-    /// <summary>Gets how many frames can play in a row: up to the clip's end, or to the end of a pause's ramp.</summary>
-    internal readonly long FramesInARow =>
-        IsPaused ? Math.Min(FrameCount - Position, Pause.FramesLeft) : FrameCount - Position;
+    /// <summary>Gets how many output frames can play in a row before a pause has silenced the voice.</summary>
+    internal readonly int FramesInARow => IsPaused ? Pause.FramesLeft : int.MaxValue;
 
     /// <summary>Takes a gain to another value: with a ramp, or at once while nothing of the voice has been heard.</summary>
     /// <param name="ramp">The gain, one of this voice's.</param>
@@ -114,60 +109,39 @@ internal unsafe struct MixVoice
         return HasStarted && Pause.Current > 0f;
     }
 
-    /// <summary>Adds the clip's frames from <see cref="Position"/> on to a stretch of the output, without moving on.</summary>
-    /// <param name="output">Whole stereo frames, at most <see cref="FramesInARow"/>.</param>
-    /// <param name="blockFrame">The place of its first frame in the block.</param>
-    internal readonly void AddTo(Span<float> output, int blockFrame)
+    /// <summary>Plays the clip from the voice's place on, adds it to a stretch of the output and moves the voice on.</summary>
+    /// <param name="output">Whole stereo frames, at most <see cref="FramesInARow"/>. What comes behind the clip's end stays as it is.</param>
+    /// <param name="samples">Room for as many samples, which the voice's own are worked out in.</param>
+    /// <param name="blockFrame">The place of the first frame in the block.</param>
+    internal void AddTo(Span<float> output, Span<float> samples, int blockFrame)
     {
-        // A mono clip's one sample plays on both sides.
-        int right = Channels - 1;
-        long sample = Position * Channels;
+        // Sound: the clip holds SampleCount samples of its format, for as long as the voice has its reference.
+        int frames = Format == AudioSampleFormat.Int16
+            ? Resampler.Fill(samples, new ReadOnlySpan<short>(Samples, SampleCount), Channels, ref Cursor, Step)
+            : Resampler.Fill(samples, new ReadOnlySpan<float>(Samples, SampleCount), Channels, ref Cursor, Step);
         bool ramps = Left.FramesLeft > 0 || Right.FramesLeft > 0 || Fade.FramesLeft > 0 || Pause.FramesLeft > 0;
         (float leftGain, float rightGain) = GainsAt(blockFrame, 0);
-        for (int i = 0; i + 1 < output.Length; i += 2)
+        for (int i = 0; i < frames; i++)
         {
             if (ramps)
             {
-                (leftGain, rightGain) = GainsAt(blockFrame, i / 2);
+                (leftGain, rightGain) = GainsAt(blockFrame, i);
             }
 
-            output[i] += SampleAt(sample) * leftGain;
-            output[i + 1] += SampleAt(sample + right) * rightGain;
-            sample += Channels;
+            output[i * 2] += samples[i * 2] * leftGain;
+            output[(i * 2) + 1] += samples[(i * 2) + 1] * rightGain;
         }
-    }
 
-    /// <summary>
-    /// Moves the clip on by any number of frames, from its end to the loop start for as long as repeats are left, and the
-    /// fade and the pause's ramp with it.
-    /// </summary>
-    /// <param name="frames">The frames, 0 or more.</param>
-    /// <returns><see langword="false"/> when that goes past the voice's last frame: the voice has ended.</returns>
-    internal bool Advance(long frames)
-    {
         Fade.Advance(frames);
         Pause.Advance(frames);
-        long left = FrameCount - Position;
-        if (frames < left)
-        {
-            Position += frames;
-            return true;
-        }
+    }
 
-        // The whole repeats that lie behind, and how far into the one after them.
-        (long repeats, long into) = Math.DivRem(frames - left, FrameCount - LoopStartFrame);
-        if (LoopsLeft >= 0)
-        {
-            if (repeats >= LoopsLeft)
-            {
-                return false;
-            }
-
-            LoopsLeft -= (int)repeats + 1;
-        }
-
-        Position = LoopStartFrame + into;
-        return true;
+    /// <summary>Moves on by the output frames a voice is late, before its first one, at the speed it starts with.</summary>
+    /// <param name="frames">The frames, 0 or more.</param>
+    internal void Skip(long frames)
+    {
+        Fade.Advance(frames);
+        Cursor.Advance((UInt128)frames * Step);
     }
 
     private readonly (float Left, float Right) GainsAt(int blockFrame, int ahead)
@@ -175,9 +149,4 @@ internal unsafe struct MixVoice
         float gain = Fade.At(ahead) * Pause.At(ahead);
         return (Left.At(blockFrame + ahead) * gain, Right.At(blockFrame + ahead) * gain);
     }
-
-    // Sound: the clip holds FrameCount * Channels samples of its format, and AddTo reads no frame past the last one.
-    private readonly float SampleAt(long index) => Format == AudioSampleFormat.Int16
-        ? ((short*)Samples)[index] * (1f / 32_768f)
-        : ((float*)Samples)[index];
 }

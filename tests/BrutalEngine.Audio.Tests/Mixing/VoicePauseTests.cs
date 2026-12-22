@@ -219,14 +219,17 @@ public sealed class VoicePauseTests
         Assert.Equal(late > 0 ? 1 : 0, rig.Engine.Mixer.LateStarts);
     }
 
-    [Fact]
-    public void Change_WhilePaused_IsInPlaceAtTheResume()
+    [Theory]
+    [InlineData(48_000)]
+    [InlineData(44_100)]
+    [InlineData(192_000)]
+    public void Change_WhilePaused_IsInPlaceAtTheResume(int clipRate)
     {
         // Nothing of the change is left to ramp when the voice sounds again, so only the resume's own ramp is heard. The
         // fade-in of 480 frames is half over at the pause and goes on from there.
         using EngineRig rig = new();
-        AudioPlayOptions options = new() { FadeInSeconds = 0.01f };
-        AudioVoice voice = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, Ones(4_000))), options);
+        AudioPlayOptions options = new() { FadeInSeconds = 0.01f, StartFrame = 1 };
+        AudioVoice voice = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, Ones(4_000)), clipRate), options);
         Assert.True(rig.Engine.SetPaused(voice, false));
         rig.Engine.Update();
         _ = rig.Render(BlockFrames);

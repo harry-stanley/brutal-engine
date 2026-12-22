@@ -84,12 +84,14 @@ public sealed class VoiceStopTests
     [InlineData(new[] { 512, 9_600, 5_000, 480 }, new[] { 512, 9_600, 5_000, 480 })]
     [InlineData(new[] { 512, 9_600, 5_000, 480, 6_000, 240 }, new[] { 512, 9_600, 5_000, 480 })]
     [InlineData(new[] { 512, 9_600, 5_000, 480, 4_000, 240 }, new[] { 512, 9_600, 4_000, 240 })]
-    public void SecondStop_OnlyShortens(int[] stops, int[] fades)
+    [InlineData(new[] { 512, 9_600, 5_000, 480, 4_000, 240 }, new[] { 512, 9_600, 4_000, 240 }, 44_100)]
+    [InlineData(new[] { 512, 9_600, 5_000, 480, 4_000, 240 }, new[] { 512, 9_600, 4_000, 240 }, 192_000)]
+    public void SecondStop_OnlyShortens(int[] stops, int[] fades, int clipRate = 48_000)
     {
         const int Frames = 11_000;
         using EngineRig rig = new();
-        AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, Ones(700)));
-        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 });
+        AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, Ones(700)), clipRate);
+        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1, StartFrame = 1 });
         rig.Engine.Update();
         List<float> samples = [.. rig.Render(512)];
         Stop(0);

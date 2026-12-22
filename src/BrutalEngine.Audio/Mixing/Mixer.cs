@@ -24,6 +24,10 @@ namespace BrutalEngine.Audio.Mixing;
 /// so it sounds as if it had started on time. A start at frame 0 or before is as soon as possible, and never late.
 /// </para>
 /// <para>
+/// A clip plays at its own rate times the voice's pitch, whatever the output's rate (<see cref="Resampler"/>). Fades,
+/// ramps and stops count output frames, at any pitch. A paused voice keeps its place to the fraction of a frame.
+/// </para>
+/// <para>
 /// A change of volume or pan ramps over the block that takes it, to the last value it brings. A fade-in counts the
 /// voice's own frames, those a late start skips included. Pausing and resuming ramp over 5 ms from the gain they find:
 /// the clip plays on during the ramp down, then keeps its place. No ramp is needed where nothing is heard, so whatever
@@ -36,16 +40,16 @@ namespace BrutalEngine.Audio.Mixing;
 /// it ends sooner. A voice that makes no sound at that frame, or that a pause silences later, finishes without the rest.
 /// </para>
 /// <para>
-/// What it doesn't do yet: a pitch is taken and dropped. A clip advances one of its frames per output frame, whatever its
-/// rate. The voices add up straight into the output, which isn't clamped.
+/// What it doesn't do yet: a change of the pitch is taken and dropped. The voices add up straight into the output, which
+/// isn't clamped.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
 /// The owner thread creates the mixer, reads <see cref="NextFrame"/>, and disposes it once no call can come any more.
 /// </para>
 /// <para>
-/// Memory: one 64-byte aligned block from the allocator, the last rendered block followed by a <see cref="MixVoice"/> per
-/// voice slot. Only the constructor allocates.
+/// Memory: one 64-byte aligned block from the allocator: the last rendered block, a second one for the voice at hand, and a
+/// <see cref="MixVoice"/> per voice slot. Only the constructor allocates.
 /// </para>
 /// </remarks>
 internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
@@ -83,9 +87,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         _sampleRate = sampleRate;
         _shortestFade = (sampleRate + ShortestFadesPerSecond - 1) / ShortestFadesPerSecond;
 
-        // Sound: the size is a whole block of samples and one record per slot, and Allocate never returns null. The
+        // Sound: the size is two whole blocks of samples and one record per slot, and Allocate never returns null. The
         // samples take a multiple of 64 bytes, so the records after them are aligned too. Clear leaves no voice in any slot.
-        _memory = (float*)allocator.Allocate((nuint)((BlockSamples * sizeof(float)) + (table.Slots * sizeof(MixVoice))), BlockAlignment);
+        _memory = (float*)allocator.Allocate((nuint)((2 * BlockSamples * sizeof(float)) + (table.Slots * sizeof(MixVoice))), BlockAlignment);
         Voices.Clear();
     }
 
@@ -99,11 +103,13 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// </summary>
     internal long LateStarts { get; private set; }
 
-    // Sound, both: _memory is live until Dispose, after which no member is used, and holds a block of samples, then
-    // Slots records.
+    // Sound, all three: _memory is live until Dispose, after which no member is used, and holds two blocks of samples, then
+    // Slots records. The second block is written before it's read, voice by voice.
     private Span<float> Block => new(_memory, BlockSamples);
 
-    private Span<MixVoice> Voices => new(_memory + BlockSamples, _table.Slots);
+    private Span<float> VoiceBlock => new(_memory + BlockSamples, BlockSamples);
+
+    private Span<MixVoice> Voices => new(_memory + (2 * BlockSamples), _table.Slots);
 
     /// <inheritdoc />
     /// <remarks>
@@ -185,10 +191,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             Samples = clip.SampleData,
             Format = clip.SampleFormat,
             Channels = clip.Format.Channels,
-            FrameCount = clip.FrameCount,
-            LoopStartFrame = entry.LoopStartFrame,
-            LoopsLeft = entry.Loops,
-            Position = entry.StartFrame,
+            SampleCount = (int)clip.SampleCount,
+            Cursor = new ClipCursor(clip.FrameCount, entry.StartFrame, entry.LoopStartFrame, entry.Loops),
+            Step = Resampler.Step(clip.Format.SampleRate, _sampleRate, command.GetParameter(AudioCommand.PitchWord)),
             StartAt = command.Frame > 0 ? command.Frame : blockStart,
             StopAt = long.MaxValue,
             Reported = AudioVoiceState.Pending,
@@ -273,15 +278,16 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         if (!voice.HasStarted && !voice.IsPaused && voice.StartAt < blockStart)
         {
             LateStarts++;
-            if (!voice.Advance(blockStart - voice.StartAt))
+            voice.Skip(blockStart - voice.StartAt);
+            if (voice.Cursor.HasEnded)
             {
                 Finish(ref voice);
                 return;
             }
         }
 
-        // Each turn goes up to the frame where something changes: the voice's start or stop, the clip's end, the silence of a
-        // pause or the block's end. A repeat goes on right behind the clip's end.
+        // Each turn goes up to the frame where something changes: the voice's start or stop, the silence of a pause or the
+        // block's end. The clip's repeats go on inside a turn, and its end cuts one short.
         for (int done = 0; done < BlockFrames;)
         {
             long now = blockStart + done;
@@ -300,8 +306,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             {
                 voice.HasStarted = true;
                 count = Math.Min(count, voice.FramesInARow);
-                voice.AddTo(Block.Slice(done * Channels, (int)count * Channels), done);
-                if (!voice.Advance(count) || voice.HasFadedOut)
+                int samples = (int)count * Channels;
+                voice.AddTo(Block.Slice(done * Channels, samples), VoiceBlock[..samples], done);
+                if (voice.Cursor.HasEnded || voice.HasFadedOut)
                 {
                     Finish(ref voice);
                     return;

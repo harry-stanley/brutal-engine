@@ -20,7 +20,7 @@ internal static class Resampler
     /// <param name="sourceRate">The clip's frames per second.</param>
     /// <param name="mixRate">The output's frames per second.</param>
     /// <param name="pitch">The speed as a factor.</param>
-    /// <returns>The step in 32.32 fixed point, rounded to the nearest unit.</returns>
+    /// <returns>The step in 32.32 fixed point, right to one unit: the quotient is rounded as a <see cref="double"/> first.</returns>
     internal static ulong Step(int sourceRate, int mixRate, float pitch) =>
         (ulong)Math.Round((double)sourceRate / mixRate * pitch * One, MidpointRounding.AwayFromZero);
 

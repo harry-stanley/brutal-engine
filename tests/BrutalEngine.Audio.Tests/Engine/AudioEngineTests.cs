@@ -386,7 +386,7 @@ public sealed class AudioEngineTests : IDisposable
     }
 
     // One block of 256 stereo float frames, then a record for each voice.
-    private static nuint MixerBytes(int maxVoices) => (nuint)((256 * 2 * sizeof(float)) + (maxVoices * Unsafe.SizeOf<MixVoice>()));
+    private static nuint MixerBytes(int maxVoices) => (nuint)((2 * 256 * 2 * sizeof(float)) + (maxVoices * Unsafe.SizeOf<MixVoice>()));
 
     private AudioEngineOptions Options() => new() { Logger = _logger, Allocator = _tracking };
 }

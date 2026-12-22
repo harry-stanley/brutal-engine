@@ -59,9 +59,13 @@ internal sealed class EngineRig : IDisposable
     public AudioClip Clip(int frames = 100, int loopStart = 0) =>
         Clip(ClipPayloadWriter.Int16(2, new short[frames * 2]) with { LoopStart = (uint)loopStart });
 
-    /// <summary>A clip of the samples in a payload. The rig disposes it, once.</summary>
-    public AudioClip Clip(ClipPayloadWriter payload)
+    /// <summary>
+    /// A clip of the samples in a payload, at the mixer's own rate unless another is given: then its frames are the output's,
+    /// one by one. The rig disposes it, once.
+    /// </summary>
+    public AudioClip Clip(ClipPayloadWriter payload, int? sampleRate = null)
     {
+        payload = payload with { SampleRate = (uint)(sampleRate ?? Engine.OutputFormat.SampleRate) };
         AudioClip clip = AudioClip.Load(payload.Write(), ClipMemory, null).Value;
         _clips.Add(clip);
         return clip;

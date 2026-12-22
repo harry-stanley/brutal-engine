@@ -15,8 +15,8 @@ namespace BrutalEngine.Audio.Tests.Mixing;
 public sealed class VoiceRampTests
 {
     // The clip is 1 everywhere, so a sample is the gain of its side: at first 1, or the square root of 1/2 for a mono clip.
-    // It repeats every 100 frames, so a ramp goes on over the clip's end. The voice starts at frame 300, and the change is
-    // made when `mixed` frames are mixed.
+    // It repeats every 100 frames, so a ramp goes on over the clip's end, and it starts at its second frame, so the silence
+    // before the first one isn't heard. The voice starts at frame 300, and the change is made when `mixed` frames are mixed.
     [Theory]
     [InlineData(2, 512, 0f, 0f, 0f, 0f)]
     [InlineData(2, 512, 4f, 0f, 4f, 4f)]
@@ -26,11 +26,14 @@ public sealed class VoiceRampTests
     [InlineData(1, 512, 0.5f, -1f, 0.5f, 0f)]
     [InlineData(2, 256, 0.5f, -0.5f, 0.5f, 0.25f)]     // in the block of the voice's first frame: no ramp
     [InlineData(2, 0, 0.5f, -0.5f, 0.5f, 0.25f)]       // before that block
-    public void Parameters_RampOverABlock(int channels, int mixed, float volume, float pan, float left, float right)
+    [InlineData(2, 512, 0.5f, -0.5f, 0.5f, 0.25f, 44_100)]     // at any rate
+    [InlineData(1, 512, 1f, 1f, 0f, 1f, 96_000)]
+    public void Parameters_RampOverABlock(
+        int channels, int mixed, float volume, float pan, float left, float right, int clipRate = 48_000)
     {
         using EngineRig rig = new();
-        AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(channels, Ones(100)[..(100 * channels)]));
-        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { StartAt = new AudioTime(300), Loops = -1 });
+        AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(channels, Ones(100)[..(100 * channels)]), clipRate);
+        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { StartAt = new AudioTime(300), StartFrame = 1, Loops = -1 });
         rig.Engine.Update();
         List<float> samples = [.. rig.Render(mixed)];
 
@@ -191,7 +194,7 @@ public sealed class VoiceRampTests
         rig.Engine.Update();
         _ = rig.Render(BlockFrames);
         rig.Engine.Update();
-        AudioVoice voice = rig.Engine.Play(Ramp(rig, 1_000), new AudioPlayOptions { Volume = 0.5f });
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, 2_000), new AudioPlayOptions { Volume = 0.5f, Pitch = 2f });
         rig.Engine.Update();
         List<float> samples = [.. rig.Render(BlockFrames)];
         AudioCommand command = new() { Kind = (AudioCommandKind)kind, Voice = old.Value };
@@ -202,7 +205,7 @@ public sealed class VoiceRampTests
         samples.AddRange(rig.Render(2 * BlockFrames));
 
         Assert.Equal(old.Value.Index, voice.Value.Index);
-        AssertFrames(3 * BlockFrames, t => RampFrame(t, 0.5f), [.. samples]);
+        AssertFrames(3 * BlockFrames, t => RampFrame(2 * t, 0.5f), [.. samples]);
         Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
     }
 }
