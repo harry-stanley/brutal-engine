@@ -41,7 +41,7 @@ internal static class SpritePlanner
         ReadOnlySpan<uint> visible = Cull(sprites, visibleBounds, pixelsPerUnit, scratch);
         ReadOnlySpan<uint> order = Sort(sprites, visible, layerModes, scratch);
         CutBatches(sprites, order, scratch);
-        return new SpritePlan(order, scratch.Batches);
+        return new SpritePlan(sprites, order, scratch.Batches, pixelsPerUnit);
     }
 
     /// <summary>
@@ -146,9 +146,13 @@ internal static class SpritePlanner
         return indices;
     }
 
-    // The quad mirrored about the pivot by the entry's flips. A mirrored side has a negative size and starts at the edge the
-    // quad's left or top went to, so the rectangle still starts at the corner the texture's top-left is drawn at.
-    private static Rect2D FlippedQuad(in Sprite2D sprite)
+    /// <summary>Mirrors an entry's quad about its pivot by the entry's flips: section 4's <c>Q * F</c>.</summary>
+    /// <param name="sprite">The entry.</param>
+    /// <returns>
+    /// The quad. A mirrored side has a negative size and starts at the edge the quad's left or top went to, so the rectangle
+    /// still starts at the corner the texture's top-left is drawn at.
+    /// </returns>
+    internal static Rect2D FlippedQuad(in Sprite2D sprite)
     {
         Rect2D quad = sprite.Quad;
         if ((sprite.Flags & SpriteFlags.FlipX) != 0)
