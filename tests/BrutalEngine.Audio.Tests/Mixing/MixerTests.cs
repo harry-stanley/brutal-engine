@@ -471,8 +471,8 @@ public sealed class MixerTests
     public void Render_DoesNotAllocate()
     {
         // 64 voices are live in every block, in each format. They wait, start, start late, fade in, repeat and end all the
-        // time, and a new play takes each free slot. In every block one voice is paused, one is resumed and one gets another
-        // volume and pan, so the window covers everything a block does.
+        // time, and a new play takes each free slot. In every block one voice is paused, one is resumed, one gets another
+        // volume and pan and two are stopped, so the window covers everything a block does.
         const int Blocks = 10_000;
         using EngineRig rig = new(maxVoices: 64);
         AudioClip[] clips =
@@ -495,7 +495,7 @@ public sealed class MixerTests
         Assert.Equal(0, allocated);
         Assert.Equal(64, rig.Engine.LiveVoices);
         Assert.True(plays > 5 * Blocks, $"Only {plays} voices played.");
-        Assert.True(changed > 3 * Blocks, $"Only {changed} changes of a live voice.");
+        Assert.True(changed > 4 * Blocks, $"Only {changed} changes of a live voice.");
         Assert.True(rig.Engine.Mixer.LateStarts > Blocks, $"Only {rig.Engine.Mixer.LateStarts} voices started late.");
 
         int RunBlocks(int count)
@@ -524,6 +524,8 @@ public sealed class MixerTests
                 changed += rig.Engine.SetPaused(voices[(i + 62) % 64], false) ? 1 : 0;
                 changed += rig.Engine.SetVolume(voices[(i + 32) % 64], i % 3) ? 1 : 0;
                 changed += rig.Engine.SetPan(voices[(i + 32) % 64], (i % 3) - 1) ? 1 : 0;
+                changed += rig.Engine.Stop(voices[(i + 16) % 64], new AudioTime(rig.Engine.Time.Frame + (i % 300)), i % 3 * 0.01f) ? 1 : 0;
+                changed += rig.Engine.Stop(voices[(i + 15) % 64]) ? 1 : 0;
 
                 rig.Engine.Update();
                 rig.Engine.Mixer.Render(block);

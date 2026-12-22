@@ -36,6 +36,12 @@ internal struct AudioCommand
     /// <summary>The word that holds whether the voice is paused: 1 or 0.</summary>
     internal const int PausedWord = 4;
 
+    /// <summary>
+    /// The word that holds why a stop ends its voice, as an <see cref="AudioFinishReason"/>; 0 for a stop the game asked for,
+    /// which is <see cref="AudioFinishReason.Stopped"/>.
+    /// </summary>
+    internal const int ReasonWord = 5;
+
     /// <summary>What the command does.</summary>
     internal AudioCommandKind Kind;
 

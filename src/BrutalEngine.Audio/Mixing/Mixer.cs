@@ -31,8 +31,13 @@ namespace BrutalEngine.Audio.Mixing;
 /// the voice starts with the block that takes the resume, from its first frame.
 /// </para>
 /// <para>
-/// What it doesn't do yet: a stop is taken and dropped, and so is a pitch. A clip advances one of its frames per output
-/// frame, whatever its rate. The voices add up straight into the output, which isn't clamped.
+/// A stop fades out from exactly its frame, or from the next block when that has passed, and from the gain the fade-in or
+/// an earlier fade-out has reached. Until its fade-out begins, a later stop replaces it; from then on, one counts only if
+/// it ends sooner. A voice that makes no sound at that frame, or that a pause silences later, finishes without the rest.
+/// </para>
+/// <para>
+/// What it doesn't do yet: a pitch is taken and dropped. A clip advances one of its frames per output frame, whatever its
+/// rate. The voices add up straight into the output, which isn't clamped.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
@@ -185,6 +190,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             LoopsLeft = entry.Loops,
             Position = entry.StartFrame,
             StartAt = command.Frame > 0 ? command.Frame : blockStart,
+            StopAt = long.MaxValue,
             Reported = AudioVoiceState.Pending,
             Volume = command.GetParameter(AudioCommand.VolumeWord),
             Pan = command.GetParameter(AudioCommand.PanWord),
@@ -198,6 +204,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     {
         switch (command.Kind)
         {
+            case AudioCommandKind.Stop:
+                Stop(ref voice, in command, blockStart);
+                break;
             case AudioCommandKind.SetPaused:
                 ChangePause(ref voice, in command, blockStart);
                 break;
@@ -212,6 +221,24 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             default:
                 break;
         }
+    }
+
+    // A disposed clip's stop holds like a fade-out that has begun: the clip's memory waits for the voice, so no later stop
+    // of the block can put it off.
+    private void Stop(ref MixVoice voice, in AudioCommand command, long blockStart)
+    {
+        // Low enough for the sums below, and no voice gets that far.
+        int frames = FadeFrames(command.GetParameter(AudioCommand.FadeWord));
+        long at = Math.Clamp(command.Frame, blockStart, long.MaxValue - frames);
+        if ((voice.IsStopping || voice.StopReason == AudioFinishReason.ClipDisposed) && at + frames >= voice.StopAt + voice.StopFrames)
+        {
+            return;
+        }
+
+        uint reason = command.Parameters[AudioCommand.ReasonWord];
+        voice.StopAt = at;
+        voice.StopFrames = frames;
+        voice.StopReason = reason == 0 ? AudioFinishReason.Stopped : (AudioFinishReason)reason;
     }
 
     private static void ChangeSides(ref MixVoice voice)
@@ -253,20 +280,35 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             }
         }
 
-        // Each turn plays up to the clip's end, the silence of a pause or the block's end; a repeat goes on right behind the
-        // clip's end.
-        int done = (int)Math.Clamp(voice.StartAt - blockStart, 0, BlockFrames);
-        while (done < BlockFrames && !voice.IsHeld)
+        // Each turn goes up to the frame where something changes: the voice's start or stop, the clip's end, the silence of a
+        // pause or the block's end. A repeat goes on right behind the clip's end.
+        for (int done = 0; done < BlockFrames;)
         {
-            voice.HasStarted = true;
-            int count = (int)Math.Min(BlockFrames - done, voice.FramesInARow);
-            voice.AddTo(Block.Slice(done * Channels, count * Channels), done);
-            done += count;
-            if (!voice.Advance(count))
+            long now = blockStart + done;
+            if (now == voice.StopAt && !voice.FadeOut())
             {
                 Finish(ref voice);
                 return;
             }
+
+            long count = Math.Min(BlockFrames - done, voice.StopAt > now ? voice.StopAt - now : BlockFrames);
+            if (now < voice.StartAt)
+            {
+                count = Math.Min(count, voice.StartAt - now);
+            }
+            else if (!voice.IsHeld)
+            {
+                voice.HasStarted = true;
+                count = Math.Min(count, voice.FramesInARow);
+                voice.AddTo(Block.Slice(done * Channels, (int)count * Channels), done);
+                if (!voice.Advance(count) || voice.HasFadedOut)
+                {
+                    Finish(ref voice);
+                    return;
+                }
+            }
+
+            done += (int)count;
         }
 
         voice.Left.Advance(BlockFrames);
@@ -281,7 +323,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     // The mixer is done with the clip before it reports: the owner thread may free the samples as soon as it reads that.
     private void Finish(ref MixVoice voice)
     {
-        _table.Report(voice.Voice, AudioVoiceState.Finished, AudioFinishReason.Ended);
+        _table.Report(voice.Voice, AudioVoiceState.Finished, voice.IsStopping ? voice.StopReason : AudioFinishReason.Ended);
         voice = default;
     }
 

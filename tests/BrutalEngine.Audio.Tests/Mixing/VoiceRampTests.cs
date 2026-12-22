@@ -104,6 +104,7 @@ public sealed class VoiceRampTests
     [InlineData((int)AudioCommandKind.SetVolume)]
     [InlineData((int)AudioCommandKind.SetPan)]
     [InlineData((int)AudioCommandKind.SetPaused)]
+    [InlineData((int)AudioCommandKind.Stop)]
     public void CommandForTheSlotsOldVoice_IsDropped(int kind)
     {
         // The engine queues no command for a voice it knows has finished, so the test queues one, behind the play of the

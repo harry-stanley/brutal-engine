@@ -12,7 +12,10 @@ internal enum AudioCommandKind
     /// </summary>
     Play = 1,
 
-    /// <summary>Fades the voice out over the fade word's seconds, from the command's frame, then finishes it.</summary>
+    /// <summary>
+    /// Fades the voice out over the fade word's seconds, from the command's frame, then finishes it for the reason word's
+    /// reason.
+    /// </summary>
     Stop = 2,
 
     /// <summary>Pauses or resumes the voice: the paused word.</summary>
