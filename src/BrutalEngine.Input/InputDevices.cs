@@ -11,7 +11,8 @@ namespace BrutalEngine.Input;
 /// <para>
 /// Presses, motion and wheel amounts count while the input window has the focus, from that window and from events that
 /// name no window. Releases always count, from any window, so a key pressed in the game's window and released over another
-/// one doesn't stay down.
+/// one doesn't stay down. The window is taken to have the focus at first, and again after a skipped batch, which may have
+/// held the event that gave it back.
 /// </para>
 /// <para>
 /// A release that never arrives must not leave a control down either. So everything held is released, in scancode order
@@ -70,14 +71,14 @@ internal sealed class InputDevices
     public Keycode KeycodeOf(Scancode scancode) => IsTracked(scancode) ? _keycodes[(int)scancode] : default;
 
     /// <summary>
-    /// Notes that a batch was lost: the next <see cref="Apply"/> releases everything held before its first event. Several
-    /// calls before it are one.
+    /// Notes that a batch was lost: before its first event, the next <see cref="Apply"/> releases everything held and takes
+    /// the input window to have the focus. Several calls before it are one.
     /// </summary>
     public void MarkSkipped() => _isSkipPending = true;
 
     /// <summary>
-    /// Starts a frame: zeroes <see cref="Motion"/> and <see cref="Wheel"/>, releases everything held if a batch was
-    /// skipped, then applies the batch's events in order.
+    /// Starts a frame: zeroes <see cref="Motion"/> and <see cref="Wheel"/>, puts right what a skipped batch may have left
+    /// wrong (see <see cref="MarkSkipped"/>), then applies the batch's events in order.
     /// </summary>
     /// <typeparam name="TListener">The listener's type.</typeparam>
     /// <param name="events">The batch. Read here and not kept.</param>
@@ -90,6 +91,7 @@ internal sealed class InputDevices
         if (_isSkipPending)
         {
             _isSkipPending = false;
+            _isFocused = true;
             ReleaseAll(ref listener);
         }
 

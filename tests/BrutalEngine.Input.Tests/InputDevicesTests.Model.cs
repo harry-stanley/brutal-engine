@@ -116,6 +116,7 @@ public sealed partial class InputDevicesTests
             (Motion, Wheel) = (default, default);
             if (wasSkipped)
             {
+                _isFocused = true;
                 ReleaseEverything();
             }
 

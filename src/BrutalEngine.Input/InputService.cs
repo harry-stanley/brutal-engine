@@ -18,8 +18,8 @@ namespace BrutalEngine.Input;
 /// <para>
 /// Give every batch of events the platform pumps to <see cref="BeginFrame"/>, one per frame, and read the raw state it
 /// leaves with <see cref="IsKeyDown"/> and <see cref="Mouse"/>. Nothing works out the state of the actions yet. Presses,
-/// motion and wheel amounts count from the input window (<see cref="InputOptions.Window"/>) while it has the focus, which
-/// a new service assumes it has.
+/// motion and wheel amounts count from the input window (<see cref="InputOptions.Window"/>) while it has the focus. The
+/// service assumes that it has the focus at first, and after <see cref="MarkBatchesSkipped"/>.
 /// </para>
 /// <para>
 /// No key or button stays down because its release was lost. Releases count from any window, focused or not, and
@@ -139,9 +139,17 @@ public sealed class InputService
     /// next <see cref="BeginFrame"/> releases everything held before it applies its first event.
     /// </summary>
     /// <remarks>
-    /// Several calls before one <see cref="BeginFrame"/> count as one, and the state doesn't change until then. Only held
-    /// keys and buttons are put right. A focus change in the lost batch stays unknown until the input window's next one,
-    /// and the pointer entering or leaving likewise. Allocates nothing.
+    /// <para>
+    /// That <see cref="BeginFrame"/> also takes the input window to have the focus, until an event says that it lost it:
+    /// the lost batch may have held the event that gave the focus back, and without it all input would be ignored. If the
+    /// window doesn't have the focus, the OS sends its keys elsewhere, and only the mouse over the window counts until the
+    /// next focus event.
+    /// </para>
+    /// <para>
+    /// Several calls before one <see cref="BeginFrame"/> count as one, and the state doesn't change until then. The
+    /// pointer stays as it was: where it moved, entered or left in the lost batch is unknown until the next event about
+    /// it. Allocates nothing.
+    /// </para>
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public void MarkBatchesSkipped()

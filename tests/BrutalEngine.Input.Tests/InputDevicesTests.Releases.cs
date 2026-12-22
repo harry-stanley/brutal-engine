@@ -97,16 +97,42 @@ public sealed partial class InputDevicesTests
         Assert.Equal([Scancode.W], rig.KeysDown);
     }
 
+    // The skipped batch may have held the focus gain. The last focus event that did arrive is a loss, each time.
     [Fact]
-    public void MarkBatchesSkipped_LeavesFocusAndPointer()
+    public void MarkBatchesSkipped_AssumesFocus_LeavesPointer()
     {
         DeviceRig rig = new(_game);
-        rig.Frame(new InputBatch().In(_game).Add(Entered).Motion(1, 1, 3, 4).Add(FocusLost));
+        rig.Frame(new InputBatch().In(_game).Add(Entered).Motion(1, 1, 3, 4).Add(FocusLost).Down(Scancode.S));
+        Assert.Empty(rig.Changes);
 
         rig.Devices.MarkSkipped();
-        rig.Frame(new InputBatch().Down(Scancode.W));
-
-        Assert.Empty(rig.Changes);
+        rig.Frame(new InputBatch().In(_game).Down(Scancode.W, 'w').Wheel(5, 6));
+        Assert.Equal(["+W:119"], rig.Changes);
+        Assert.Equal(new Vector2(5, 6), rig.Devices.Wheel);
         Assert.Equal(new MouseSnapshot(new Vector2(3, 4), MouseButtons.None, true), rig.Devices.Mouse);
+
+        // The assumption holds after that frame too, until the next loss.
+        rig.Frame(new InputBatch().In(_game).Down(Scancode.D, 'd').Add(FocusLost));
+        Assert.Equal(["+D:100", "-D:100", "-W:119"], rig.Changes);
+
+        rig.Devices.MarkSkipped();
+        rig.Frame(new InputBatch().In(_game).Motion(1, 2, 7, 8));
+        Assert.Equal(new Vector2(1, 2), rig.Devices.Motion);
+        Assert.Equal(new Vector2(7, 8), rig.Devices.Mouse.Position);
+    }
+
+    [Fact]
+    public void MarkBatchesSkipped_ThenFocusLost_LosesFocus()
+    {
+        DeviceRig rig = new(_game);
+        rig.Frame(new InputBatch().In(_game).Add(FocusLost));
+
+        rig.Devices.MarkSkipped();
+        rig.Frame(new InputBatch().In(_game).Down(Scancode.A, 'a').Add(FocusLost).Down(Scancode.S).Motion(1, 2, 3, 4));
+        Assert.Equal(["+A:97", "-A:97"], rig.Changes);
+        Assert.Equal(Vector2.Zero, rig.Devices.Motion);
+
+        rig.Frame(new InputBatch().In(_game).Down(Scancode.S));
+        Assert.Empty(rig.Changes);
     }
 }
