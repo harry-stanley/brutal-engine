@@ -46,7 +46,9 @@ public sealed record AudioEngineOptions
     /// lists don't reach the engine.
     /// </value>
     /// <remarks>
-    /// Sounds are played on these buses, but nothing of a bus is applied to them yet: neither its volume and pan nor the rest.
+    /// The mixer applies <see cref="AudioBusSetup.Volume"/>. <see cref="AudioBusSetup.Pan"/>, <see cref="AudioBusSetup.Mute"/>
+    /// and <see cref="AudioBusSetup.Solo"/> aren't applied yet, and no kind of effect runs yet: the limiter of the default
+    /// setup doesn't limit anything.
     /// </remarks>
     public AudioMixerSetup Setup { get; init; } = AudioMixerSetup.Default;
 

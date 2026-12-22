@@ -1,12 +1,19 @@
 using System;
 using System.Linq;
+using BrutalEngine.Audio.Internal;
+using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
 using Xunit;
+using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 
 namespace BrutalEngine.Audio.Tests.Mixing;
 
-/// <summary>The buses: their names and handles.</summary>
+/// <summary>
+/// The buses: their names and handles, and what the voices on them come to at the output. The gains are powers of two, so
+/// every expected sample is exact.
+/// </summary>
 public sealed class BusTests
 {
     private static readonly string[] _builtIns = ["master", "music", "sfx", "ui", "voice"];
@@ -89,6 +96,122 @@ public sealed class BusTests
     }
 
     [Theory]
+    [InlineData(null, 0.25f)]
+    [InlineData("master", 1f)]
+    [InlineData("music", 0.5f)]
+    [InlineData("sfx", 0.25f)]
+    [InlineData("ui", 0.125f)]
+    [InlineData("voice", 2f)]
+    [InlineData("steps", 4f)]
+    [InlineData("quiet", 0f)]
+    public void Voice_PlaysOnItsBus(string? name, float gain)
+    {
+        // Every bus has a volume of its own, so the output tells which one the voice is on.
+        using EngineRig rig = new(setup: Setup(
+            new() { Name = "steps", Volume = 4f },
+            new() { Name = "voice", Volume = 2f },
+            new() { Name = "ui", Volume = 0.125f },
+            new() { Name = "quiet", Volume = 0f },
+            new() { Name = "sfx", Volume = 0.25f },
+            new() { Name = "music", Volume = 0.5f }));
+
+        Play(rig, name);
+
+        AssertFrames(400, t => t < 300 ? RampFrame(t, gain) : default, rig.Render(400));
+    }
+
+    [Theory]
+    [InlineData("leaf side middle top master")]
+    [InlineData("master top middle side leaf")]
+    [InlineData("side middle master leaf top")]
+    [InlineData("middle leaf top side master")]
+    public void Buses_AddUpToMaster(string declared)
+    {
+        // leaf and side feed middle, middle feeds top, and top feeds master. One voice plays on each of the four.
+        AudioBusSetup[] buses =
+        [
+            new() { Name = "leaf", Parent = "middle", Volume = 4f },
+            new() { Name = "side", Parent = "middle", Volume = 0.5f },
+            new() { Name = "middle", Parent = "top", Volume = 0.25f },
+            new() { Name = "top", Volume = 2f },
+            new() { Name = "master", Volume = 0.5f },
+        ];
+        using EngineRig rig = new(setup: Setup([.. declared.Split(' ').Select(name => buses.Single(bus => bus.Name == name))]));
+
+        Play(rig, "leaf", volume: 1f);
+        Play(rig, "side", volume: 2f);
+        Play(rig, "middle", volume: 0.5f);
+        Play(rig, "top", volume: 4f);
+
+        const float Middle = (1f * 4f) + (2f * 0.5f) + 0.5f;
+        const float Top = (Middle * 0.25f) + 4f;
+        AssertFrames(400, t => t < 300 ? RampFrame(t, Top * 2f * 0.5f) : default, rig.Render(400));
+    }
+
+    [Theory]
+    [InlineData("a>b b>c c", "a b c music sfx ui voice master")]
+    [InlineData("master c b>c a>b", "a b c music sfx ui voice master")]
+    [InlineData("x p d>p", "x d p music sfx ui voice master")]
+    [InlineData("ui>sfx sfx>music music>voice", "ui sfx music voice master")]
+    public void Order_ChildrenFirst(string declared, string expected)
+    {
+        // Of the buses that could come next, the first of the setup does: x, though d is deeper.
+        AudioMixerSetup setup = Setup([.. declared.Split(' ').Select(bus => bus.Split('>')).Select(
+            bus => new AudioBusSetup { Name = bus[0], Parent = bus.Length > 1 ? bus[1] : null })]);
+        ResolvedBus[] resolved = setup.Resolve().Value;
+        using BusGraph graph = new(resolved, new HeapAllocator());
+
+        Assert.Equal(expected.Split(' '), graph.Order.ToArray().Select(slot => resolved[slot].Bus.Name));
+    }
+
+    [Fact]
+    public void SixtyFourBuses_InARow_Play()
+    {
+        using EngineRig rig = new(setup: LongestRow());
+
+        Play(rig, "b58");
+
+        AssertFrames(400, t => t < 300 ? RampFrame(t) : default, rig.Render(400));
+    }
+
+    [Fact]
+    public void QuietBus_LeavesNothingBehind()
+    {
+        // The bus has 100 frames of sound in the first block, none in the second, and 100 others in the third.
+        using EngineRig rig = new(setup: Setup(new AudioBusSetup { Name = "steps", Parent = "ui" }));
+        AudioClip clip = Ramp(rig, 100);
+        AudioBus steps = rig.Engine.GetBus("steps");
+        _ = rig.Engine.Play(clip, new AudioPlayOptions { Bus = steps });
+        _ = rig.Engine.Play(clip, new AudioPlayOptions { Bus = steps, StartAt = new AudioTime(640) });
+        rig.Engine.Update();
+
+        AssertFrames(1_024, t => t < 100 ? RampFrame(t) : t is >= 640 and < 740 ? RampFrame(t - 640) : default, rig.Render(1_024));
+    }
+
+    [Fact]
+    public void StolenVoice_FadesOnItsOwnBus()
+    {
+        // The new voice is on a silent bus. What is heard is the stolen one's fade, at the volume of the bus it was on.
+        float[] full = Steal(1f);
+
+        Assert.True(full[0] > 0.9f);
+        Assert.Equal(full.Select(sample => sample * 0.5f), Steal(0.5f));
+
+        static float[] Steal(float musicVolume)
+        {
+            using EngineRig rig = new(maxVoices: 1, setup: Setup(new() { Name = "music", Volume = musicVolume }, new() { Name = "ui", Volume = 0f }));
+            AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, Ones(1_000)));
+            _ = rig.Engine.Play(clip, new AudioPlayOptions { Bus = rig.Engine.GetBus("music") });
+            rig.Engine.Update();
+            _ = rig.Render(BlockFrames);
+            _ = rig.Engine.Play(clip, new AudioPlayOptions { Bus = rig.Engine.GetBus("ui") });
+            rig.Engine.Update();
+            Assert.Equal(1, rig.Engine.VoicesStolen);
+            return rig.Render(BlockFrames);
+        }
+    }
+
+    [Theory]
     [InlineData(5u, 1u)]
     [InlineData(uint.MaxValue, 1u)]
     [InlineData(2u, 2u)]
@@ -110,5 +233,32 @@ public sealed class BusTests
         Assert.Equal(0, EngineRig.VoiceReferences(other));
     }
 
+    [Fact]
+    public void Play_ForeignBus_NamesTheSlotOrThrows()
+    {
+        using EngineRig foreign = new(setup: Setup([.. _builtIns.Append("steps").Select(name => new AudioBusSetup { Name = name })]));
+        using EngineRig rig = new(setup: Setup(new AudioBusSetup { Name = "ui", Volume = 0f }));
+        AudioClip clip = Ramp(rig, 300);
+
+        // Slot 0 is master in the foreign engine, and the silent ui in this one.
+        Assert.Equal(foreign.Engine.Master, rig.Engine.GetBus("ui"));
+        _ = rig.Engine.Play(clip, new AudioPlayOptions { Bus = foreign.Engine.Master });
+        rig.Engine.Update();
+        Assert.All(rig.Render(BlockFrames), sample => Assert.Equal(0f, sample));
+        AudioPlayOptions options = new() { Bus = foreign.Engine.GetBus("steps") };
+        _ = Assert.Throws<StaleHandleException>(() => rig.Engine.Play(clip, options));
+    }
+
+    /// <summary>All 64 buses: b58 feeds b57, and so on to b0, which feeds master as the built-in ones do.</summary>
+    internal static AudioMixerSetup LongestRow() =>
+        Setup([.. Enumerable.Range(0, 59).Select(i => new AudioBusSetup { Name = $"b{i}", Parent = i == 0 ? null : $"b{i - 1}" })]);
+
     private static AudioMixerSetup Setup(params AudioBusSetup[] buses) => new() { Buses = buses };
+
+    /// <summary>Plays 300 frames of <see cref="Ramp"/> on a bus from the next block on; null for no bus.</summary>
+    private static void Play(EngineRig rig, string? bus, float volume = 1f)
+    {
+        _ = rig.Engine.Play(Ramp(rig, 300), new AudioPlayOptions { Bus = bus is null ? default : rig.Engine.GetBus(bus), Volume = volume });
+        rig.Engine.Update();
+    }
 }
