@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Platform;
 using Xunit;
 
 namespace BrutalEngine.Input.Tests;
@@ -20,17 +21,19 @@ public sealed partial class InputServiceTests
     private static readonly (string Name, ActionKind Kind)[] _driving =
         [("throttle", ActionKind.Axis1D), ("horn", ActionKind.Button), ("steer", ActionKind.Axis1D)];
 
-    // A row per public member, read by reflection: a member without a case in Call fails its rows.
+    // A row per public member, read by reflection and named with its parameter types, so an overload is a member of its
+    // own: a member without a case in Call fails its rows. A second row has invalid arguments, where there are any.
     public static TheoryData<string, bool> Members()
     {
         TheoryData<string, bool> rows = [];
         const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly;
         foreach (MethodInfo method in typeof(InputService).GetMethods(Declared))
         {
-            rows.Add(method.Name, true);
-            if (method.GetParameters().Length > 0)
+            string member = $"{method.Name}({string.Join(',', method.GetParameters().Select(p => p.ParameterType.Name))})";
+            rows.Add(member, true);
+            if (method.GetParameters().Length > 0 && member != "IsKeyDown(Scancode)")
             {
-                rows.Add(method.Name, false);
+                rows.Add(member, false);
             }
         }
 
@@ -178,7 +181,8 @@ public sealed partial class InputServiceTests
 
         Assert.True(thread.Join(_timeout));
         WrongThreadException e = Assert.IsType<WrongThreadException>(failure);
-        Assert.Equal("InputService." + member.Replace("get_", "", StringComparison.Ordinal), e.ApiName);
+        string name = member[..member.IndexOf('(', StringComparison.Ordinal)];
+        Assert.Equal("InputService." + name.Replace("get_", "", StringComparison.Ordinal), e.ApiName);
         Assert.Equal(Environment.CurrentManagedThreadId, e.ExpectedThreadId);
 
         // On the service's own thread the call succeeds, or its arguments are refused.
@@ -226,13 +230,17 @@ public sealed partial class InputServiceTests
     {
         _ = member switch
         {
-            "get_Map" => service.Map,
-            nameof(InputService.SetMap) => SetMap(service, valid ? map : null!),
-            nameof(InputService.GetButton) => service.GetButton(valid ? "jump" : null!),
-            nameof(InputService.GetAxis1D) => service.GetAxis1D(valid ? "steer" : null!),
-            nameof(InputService.GetAxis2D) => service.GetAxis2D(valid ? "move" : null!),
-            nameof(InputService.TryGetAction) => service.TryGetAction(valid ? "jump" : null!, out _),
-            nameof(InputService.GetName) => (object)service.GetName(valid ? id : default),
+            "get_Map()" => service.Map,
+            "get_FrameCount()" => service.FrameCount,
+            "get_Mouse()" => service.Mouse,
+            "SetMap(InputMap)" => SetMap(service, valid ? map : null!),
+            "BeginFrame(PlatformEventBatch,TimeSpan)" => BeginFrame(service, valid ? TimeSpan.Zero : TimeSpan.MinValue),
+            "IsKeyDown(Scancode)" => service.IsKeyDown(Scancode.A),
+            "GetButton(String)" => service.GetButton(valid ? "jump" : null!),
+            "GetAxis1D(String)" => service.GetAxis1D(valid ? "steer" : null!),
+            "GetAxis2D(String)" => service.GetAxis2D(valid ? "move" : null!),
+            "TryGetAction(String,ActionId&)" => service.TryGetAction(valid ? "jump" : null!, out _),
+            "GetName(ActionId)" => (object)service.GetName(valid ? id : default),
             _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Add a case for this member."),
         };
     }
@@ -266,7 +274,8 @@ public sealed partial class InputServiceTests
         return results;
     }
 
-    private static InputService Player() => new(new() { Map = Map("player", _onFoot, _driving) });
+    private static InputService Player(WindowId window = default) =>
+        new(new() { Map = Map("player", _onFoot, _driving), Window = window });
 
     private static ActionId Get(InputService service, ActionKind kind, string name) => kind switch
     {
