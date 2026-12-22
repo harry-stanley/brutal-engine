@@ -224,6 +224,25 @@ public sealed class ImportContextLookupTests
         AssertRecord("res://deep", ImportReadKind.Listing, 1, Convert.FromHexString(sha256));
     }
 
+    // No directory has one name twice, but a file system can report it: file names on Linux are bytes, and two that aren't
+    // UTF-8 can come out as the same text. By hand: printf 'a\0\1a\0\2' | sha256sum
+    [Fact]
+    public void ListDirectory_SameName_IsOrderedByKind()
+    {
+        Put("res://deep", string.Empty);
+        VfsEntry[] given = [new("a", VfsEntryKind.Directory, 0), new("a", VfsEntryKind.File, 1)];
+        _files.Listed = _ => new([.. given]);
+        ImportContext context = Context();
+
+        IReadOnlyList<VfsEntry> first = context.ListDirectory(VfsPath.Parse("res://deep")).Value;
+        Array.Reverse(given);
+        IReadOnlyList<VfsEntry> second = context.ListDirectory(VfsPath.Parse("res://deep")).Value;
+
+        Assert.Equal([VfsEntryKind.File, VfsEntryKind.Directory], first.Select(e => e.Kind));
+        Assert.Equal(first, second);
+        AssertRecord("res://deep", ImportReadKind.Listing, 2, Convert.FromHexString("e7a9ced46dcac7af110c2413d14f20f4fd7591e31e7628e780b3435c0a5ecd4a"));
+    }
+
     /// <summary>How many entries a directory has; null: it isn't found.</summary>
     [Theory]
     [InlineData("res://deep/empty", 0)]

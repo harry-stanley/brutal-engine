@@ -13,16 +13,20 @@ namespace BrutalEngine.Importers;
 /// </summary>
 internal static class DirectoryListing
 {
-    /// <summary>Sorts a directory's entries by name.</summary>
+    /// <summary>Sorts a directory's entries by name, then by kind.</summary>
     /// <param name="entries">The entries as a file system gave them. Not changed.</param>
     /// <returns>
-    /// A new array in ordinal order of the names. File systems promise that order too, but anyone can write one, and the
-    /// hash and an importer's output depend on it.
+    /// A new array in ordinal order of the names, with a file before a directory of the same name. File systems promise the
+    /// order of the names too, but anyone can write one, and the hash and an importer's output depend on it.
     /// </returns>
     public static VfsEntry[] Sort(IReadOnlyList<VfsEntry> entries)
     {
         VfsEntry[] sorted = [.. entries];
-        Array.Sort(sorted, static (x, y) => string.CompareOrdinal(x.Name, y.Name));
+        Array.Sort(sorted, static (x, y) =>
+        {
+            int byName = string.CompareOrdinal(x.Name, y.Name);
+            return byName != 0 ? byName : x.Kind.CompareTo(y.Kind);
+        });
         return sorted;
     }
 
