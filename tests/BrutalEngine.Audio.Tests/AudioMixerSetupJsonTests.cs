@@ -263,6 +263,32 @@ public sealed class AudioMixerSetupJsonTests
         Assert.Equal(copy, setup.ToJson());
     }
 
+    // As many buses and effects as a setup may have, with the longest names and numbers: far below the 1 MiB FromJson takes.
+    [Fact]
+    public void LargestSetup_IsReadBack()
+    {
+        var effect = AudioEffectSettings.Compressor(new(-12.345678f, 12.345678f, 12.345678f, 1234.5678f, 12.345678f));
+        AudioBusSetup[] buses =
+        [
+            .. Enumerable.Range(0, MixerSetups.MaxUserBuses).Select(i => new AudioBusSetup
+            {
+                Name = $"{i}".PadLeft(64, 'a'),
+                Parent = "0".PadLeft(64, 'a'),
+                Volume = 0.12345678f,
+                Pan = -0.12345678f,
+                Mute = true,
+                Solo = true,
+                Effects = [effect, effect, effect, effect],
+            }),
+        ];
+        buses[0] = buses[0] with { Parent = null };
+
+        byte[] written = new AudioMixerSetup { Buses = buses }.ToJson();
+
+        AssertSame(buses, AssertRead(Encoding.UTF8.GetString(written)).Buses);
+        Assert.InRange(written.Length, 50_000, MaxBytes / 8);
+    }
+
     // What the mapping refuses, after the serializer has read the whole file: without a position.
     [Theory]
     [InlineData("null", "null, expected an object")]
@@ -520,6 +546,20 @@ public sealed class AudioMixerSetupJsonTests
 
         Assert.All(outcomes, outcome => Assert.True(outcome.Value >= 10, $"{outcome.Key}: {outcome.Value} runs"));
     }
+
+    [Fact]
+    public void RandomSetups_RoundTrip() =>
+        MixerSetups.Valid.Sample(
+            setup =>
+            {
+                byte[] written = setup.ToJson();
+
+                AudioMixerSetup read = AssertRead(Encoding.UTF8.GetString(written));
+
+                AssertSame(setup.Buses, read.Buses);
+                Assert.Equal(written, read.ToJson());
+            },
+            iter: 2_000);
 
     // A valid setup with the given buses, or properties of a bus, after a first one.
     private static string InBuses(string buses) => $$"""{"version": 1, "buses": [{"name": "sfx"}, {{buses}}]}""";
