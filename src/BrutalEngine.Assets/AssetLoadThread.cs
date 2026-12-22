@@ -4,8 +4,9 @@ namespace BrutalEngine.Assets;
 public enum AssetLoadThread
 {
     /// <summary>
-    /// A worker thread of the asset database (value 0, the default), or the calling thread when the asset is loaded with
-    /// the database's <c>LoadNow</c> or the database has no workers. Several threads may call the loader at once, so it
+    /// A worker thread of the asset database (value 0, the default). The thread that owns the database calls the loader
+    /// instead when the asset is loaded with <c>LoadNow</c>, when the database has no workers, and when the asset is
+    /// loaded again while the graphics device recovers from a loss. Several threads may call the loader at once, so it
     /// must be thread-safe.
     /// </summary>
     Worker = 0,

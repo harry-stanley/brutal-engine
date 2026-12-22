@@ -14,9 +14,13 @@ namespace BrutalEngine.Assets;
 /// </para>
 /// <para>
 /// <b>Threads.</b> <see cref="Load"/> runs where <see cref="AssetLoaderTraits.Thread"/> says. With
-/// <see cref="AssetLoadThread.Worker"/> several threads may call it at once, for different assets, so it must be
-/// thread-safe. <see cref="Release"/> always runs on the database's owner thread, possibly while a worker is in
-/// <see cref="Load"/> for another asset.
+/// <see cref="AssetLoadThread.Worker"/> several threads may call it at once, so it must be thread-safe.
+/// <see cref="Release"/> always runs on the database's owner thread, possibly while a worker is in <see cref="Load"/>.
+/// </para>
+/// <para>
+/// Calls that overlap can be for the same asset: when an asset is released while it loads and then loaded again, the
+/// cancelled call can still be running when the new one starts. A loader that keeps state per asset between calls must
+/// make that state safe for this.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The database holds a registered loader and never disposes it. It owns every object
@@ -39,9 +43,10 @@ public interface IAssetLoader<T>
     /// <summary>Loads one asset.</summary>
     /// <param name="context">The asset, its content and its dependencies. Valid only during this call.</param>
     /// <returns>
-    /// The new object, never <see langword="null"/>; or why the asset can't be loaded:
-    /// <see cref="ErrorKind.InvalidData"/> for bad content, <see cref="ErrorKind.Unsupported"/> for valid content this
-    /// version or this device can't use, or the error of a graphics device call that failed.
+    /// The new object, never <see langword="null"/>; or why there is none: <see cref="ErrorKind.InvalidData"/> for bad
+    /// content, <see cref="ErrorKind.Unsupported"/> for valid content this version or this device can't use,
+    /// <see cref="ErrorKind.Cancelled"/> for a load that stopped early because its
+    /// <see cref="AssetLoadContext.CancellationToken"/> was cancelled, or the error of a graphics device call that failed.
     /// </returns>
     /// <remarks>
     /// Bad content is a failed result, not an exception. An exception is a bug in the loader: the database fails the
