@@ -66,6 +66,19 @@ public sealed class ImporterContractTests
         Assert.Equal(output, new ImportOutput("page-0", AssetKind.Texture, data, dependencies));
         Assert.NotEqual(output, output with { Data = data.ToArray() });
         Assert.NotEqual(output, output with { Dependencies = [_id] });
+
+        ImportRead read = new(VfsPath.Parse("res://a"), ImportReadKind.File, 2, data);
+        Assert.Equal(read, new ImportRead(VfsPath.Parse("res://a"), ImportReadKind.File, 2, data));
+        Assert.NotEqual(read, read with { Sha256 = data.ToArray() });
+    }
+
+    [Fact]
+    public void ReadKind_MatchesTable()
+    {
+        // Written from the note's section 2.
+        Assert.Equal(
+            [("File", 0), ("Absent", 1), ("Listing", 2)],
+            Enum.GetValues<ImportReadKind>().Select(k => (k.ToString(), (int)k)));
     }
 
     [Fact]
