@@ -489,7 +489,7 @@ public sealed class ImportContext
     /// <summary>Gives the length a stream claims, which may be wrong.</summary>
     /// <param name="stream">The stream.</param>
     /// <returns>The length, or a negative number when the stream doesn't know it.</returns>
-    private static long ClaimedLength(Stream stream)
+    internal static long ClaimedLength(Stream stream)
     {
         try
         {
