@@ -13,7 +13,7 @@ public enum AudioFinishReason
     /// </summary>
     Ended = 1,
 
-    /// <summary>A stop request ended the voice, after its declick or fade-out.</summary>
+    /// <summary>A stop request ended the voice, after its declick or fade-out, or at once if it made no sound.</summary>
     Stopped = 2,
 
     /// <summary>

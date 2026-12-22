@@ -21,7 +21,8 @@ namespace BrutalEngine.Audio;
 /// <para>
 /// Disposal while playing is safe: the clip counts references, one for its owner and one per voice playing it.
 /// <see cref="Dispose"/> drops the owner's reference and marks the clip disposed at once; the block stays until the
-/// last voice releases its reference too.
+/// last voice releases its reference too. Each engine that plays the clip stops its voices at its next
+/// <see cref="IAudioEngine.Update"/>.
 /// </para>
 /// <para>
 /// Threading: immutable once created; every member may be called from any thread. No member allocates managed memory

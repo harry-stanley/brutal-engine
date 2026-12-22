@@ -51,17 +51,23 @@ public interface IAudioEngine : IDisposable
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced.
     /// </summary>
     /// <remarks>
-    /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost.
+    /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost. A
+    /// voice whose clip was disposed since the last update is stopped here, over 5 ms.
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The stops of disposed clips were more than the queue holds, and it couldn't grow. The calls made before are handed to
+    /// the mixer all the same, and the next update stops the voices that are left.
+    /// </exception>
     public void Update();
 
     /// <summary>Plays <paramref name="clip"/> on a new voice, from the next <see cref="Update"/> on.</summary>
     /// <param name="clip">
     /// The clip, which any number of voices can play at once. The caller still owns it. Each voice holds its own reference
     /// on the clip's samples until the <see cref="Update"/> that sees the voice finish, or the engine's disposal, so
-    /// disposing the clip while it plays is safe: its samples are freed with the last reference.
+    /// disposing the clip while it plays is safe: the next <see cref="Update"/> stops its voices with a fade of 5 ms
+    /// (<see cref="AudioFinishReason.ClipDisposed"/>), and its samples are freed with the last reference.
     /// </param>
     /// <param name="options">
     /// How to play it; start from <c>new AudioPlayOptions()</c>. <see cref="AudioPlayOptions.Bus"/>,
@@ -108,6 +114,11 @@ public interface IAudioEngine : IDisposable
     /// </param>
     /// <param name="fadeSeconds">The length of the fade in seconds, from 0 to 60. No fade of the mixer is shorter than 5 ms.</param>
     /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <remarks>
+    /// Until the fade-out has begun, a later stop replaces this one. Then, or once the voice's clip is disposed, a stop counts
+    /// only if it ends sooner. A voice that makes no sound at that frame, because it's paused or hasn't started before it,
+    /// finishes there without a fade, and so does one that is paused during its fade-out, as soon as it's silent.
+    /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fadeSeconds"/> is NaN or outside 0 to 60.</exception>
