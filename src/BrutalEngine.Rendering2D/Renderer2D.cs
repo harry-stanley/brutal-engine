@@ -22,14 +22,14 @@ namespace BrutalEngine.Rendering2D;
 /// given allocator, none of which the renderer disposes.
 /// </para>
 /// <para>
-/// Device loss: the renderer doesn't survive one yet. Dispose it before <see cref="GraphicsDevice.Recover"/>, and create
-/// another once the device has recovered.
+/// Device loss: the renderer is a resource owner of its device. <see cref="GraphicsDevice.Recover"/> makes its GPU objects
+/// again, or returns the device's error for the first one it can't make. The layers' sort modes stay.
 /// </para>
 /// <para>
-/// Threading: the renderer belongs to the device's owner thread. Every member, <see cref="Dispose"/> included, checks
-/// that thread first in every build and throws <see cref="WrongThreadException"/> naming the member; then every member
-/// but <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the renderer is disposed; argument checks
-/// come last.
+/// Threading: the renderer belongs to the device's owner thread. Every instance member, <see cref="Dispose"/> included,
+/// checks that thread first in every build and throws <see cref="WrongThreadException"/> naming the member; then every
+/// one but <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the renderer is disposed; argument
+/// checks come last.
 /// </para>
 /// <para>
 /// Allocation: <see cref="Create"/> allocates the renderer, its GPU objects and its unmanaged memory, 24 bytes per sprite
@@ -182,7 +182,8 @@ public sealed class Renderer2D : IDisposable
     }
 
     /// <summary>
-    /// Frees the renderer's memory and destroys its GPU objects. Later calls do nothing; every other member then throws.
+    /// Frees the renderer's memory, destroys its GPU objects and unregisters it from the device. Later calls do nothing;
+    /// every other member then throws.
     /// </summary>
     /// <remarks>
     /// The device stays usable, and a frame already submitted may still use the objects: the device keeps each one until

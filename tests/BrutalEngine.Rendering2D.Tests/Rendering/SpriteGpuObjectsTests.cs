@@ -13,8 +13,9 @@ using Xunit;
 namespace BrutalEngine.Rendering2D.Tests.Rendering;
 
 /// <summary>
-/// The sprite objects on the fake backend: what is made, in which order, and what a failure or Dispose leaves. The
-/// expected values are the design note's (docs/design/rendering2d.md, sections 4 and 10).
+/// The sprite objects on the fake backend: what is made, in which order, and what a failure, Dispose or a device loss
+/// leaves. Losing a real device can't be forced from here, so the recovery rows run on the fake only. The expected values
+/// are the design note's (docs/design/rendering2d.md, sections 4 and 10).
 /// </summary>
 public sealed class SpriteGpuObjectsTests
 {
@@ -178,6 +179,103 @@ public sealed class SpriteGpuObjectsTests
     }
 
     [Fact]
+    public void Loss_RecreatesEverything()
+    {
+        using RendererRig rig = new();
+        SpriteGpuObjects? objects = null;
+        (int LiveObjects, bool Forgotten) seen = default;
+
+        // Registered before the objects, so the recovery calls it right after their OnDeviceLost.
+        using GpuOwnerRegistration probe = rig.Device.RegisterOwner(new LossProbe(device =>
+            seen = (device.Statistics.LiveObjects, objects!.PipelineLayout.IsNull && objects.GetPipeline(TextureFormat.Bgra8UnormSrgb, opaque: true).IsNull)));
+        using SpriteGpuObjects made = SpriteGpuObjects.Create(rig.Device).Value;
+        objects = made;
+        TextureViewHandle white = objects.WhiteTexture;
+        rig.LoseDevice();
+        Assert.Equal(default, objects.WhiteTexture);
+
+        Assert.True(rig.Device.Recover().IsSuccess);
+
+        // The loss forgot every handle and destroyed nothing itself; then everything was made again, in the same order.
+        Assert.Equal((12, true), seen);
+        RecordingBackend recorder = rig.Recorder;
+        Assert.Equal([.. _creations, .. _creations], recorder.Created.Select(description => description.GetType()));
+        Assert.Equal(recorder.ShaderCodes[..2], recorder.ShaderCodes[2..]);
+        Assert.Equal(recorder.All<SamplerDescription>()[..2], recorder.All<SamplerDescription>()[2..]);
+        Assert.Equal(recorder.All<TextureDescription>()[0], recorder.All<TextureDescription>()[1]);
+        Assert.Equal(
+            recorder.All<GraphicsPipelineDescription>()[..4].Select(pipeline => pipeline.DebugName),
+            recorder.All<GraphicsPipelineDescription>()[4..].Select(pipeline => pipeline.DebugName));
+
+        // The pipelines and a bind group take the new handles; the device refuses an old one.
+        Assert.All(recorder.All<GraphicsPipelineDescription>()[4..], pipeline => Assert.Equal(objects.PipelineLayout, pipeline.Layout));
+        Assert.NotEqual(white, objects.WhiteTexture);
+        Result<BindGroupHandle> group = rig.Device.CreateBindGroup(new BindGroupDescription
+        {
+            Layout = objects.BindGroupLayout,
+            Entries = [BindGroupEntry.FromTexture(0, objects.WhiteTexture), BindGroupEntry.FromSampler(1, objects.NearestSampler)],
+        });
+        Assert.True(group.IsSuccess, group.ToString());
+        rig.Device.Destroy(group.Value);
+        Assert.Equal(12, rig.Device.Statistics.LiveObjects);
+    }
+
+    [Theory]
+    [MemberData(nameof(Steps))]
+    public void FailedRecovery_IsReturned(int step)
+    {
+        using RendererRig rig = new();
+        using SpriteGpuObjects objects = SpriteGpuObjects.Create(rig.Device).Value;
+        rig.LoseDevice();
+        rig.Recorder.FailAt = _creations.Length + step;
+
+        Assert.Equal(rig.Recorder.Error, rig.Device.Recover().Error);
+
+        // What the recovery made is gone again, so Dispose has nothing to destroy: a stale handle would throw.
+        Assert.Equal(0, rig.Device.Statistics.LiveObjects);
+        Assert.Equal((default, default), (objects.WhiteTexture, objects.PipelineLayout));
+        int calls = rig.Backend.LastDevice!.Calls.Count;
+        objects.Dispose();
+        Assert.Equal(calls, rig.Backend.LastDevice.Calls.Count);
+    }
+
+    [Fact]
+    public void FailedRecovery_NextOneMakesEverything()
+    {
+        using RendererRig rig = new();
+        using SpriteGpuObjects objects = SpriteGpuObjects.Create(rig.Device).Value;
+        rig.LoseDevice();
+        rig.Recorder.FailAt = _creations.Length + 11;
+        Assert.True(rig.Device.Recover().IsFailure);
+
+        rig.LoseDevice();
+        Assert.True(rig.Device.Recover().IsSuccess);
+
+        Assert.Equal(12, rig.Device.Statistics.LiveObjects);
+        Assert.False(objects.WhiteTexture.IsNull);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Dispose_Unregisters(bool lost)
+    {
+        using RendererRig rig = new();
+        SpriteGpuObjects objects = SpriteGpuObjects.Create(rig.Device).Value;
+        if (lost)
+        {
+            rig.LoseDevice();
+        }
+
+        objects.Dispose();
+        objects.Dispose();
+
+        // Also on the lost device, which would report what is left to it as leaks.
+        Assert.Equal(0, rig.Device.Statistics.LiveObjects);
+        AssertNotRegistered(rig);
+    }
+
+    [Fact]
     public void PushData_HasTheShadersLayout()
     {
         Assert.Equal((64, 64), (SpritePushData.Size, Unsafe.SizeOf<SpritePushData>()));
@@ -193,12 +291,27 @@ public sealed class SpriteGpuObjectsTests
     }
 
     // Nothing was tried after the failed creation, and nothing is left of those before it: the device has no object at
-    // once, and the backend's go newest first.
+    // once, the backend's go newest first, and no owner is registered.
     private static void AssertUndone(RendererRig rig, int step)
     {
         Assert.Equal(_creations[..(step + 1)], rig.Recorder.Created.Select(description => description.GetType()));
         Assert.Equal(0, rig.Device.Statistics.LiveObjects);
         Assert.Equal(CreatedIds(rig).Reverse(), DestroyedIds(rig));
+        AssertNotRegistered(rig);
+    }
+
+    // A loss, unless the device is lost already, and a recovery make nothing.
+    private static void AssertNotRegistered(RendererRig rig)
+    {
+        int created = rig.Recorder.Created.Count;
+        if (!rig.Device.IsLost)
+        {
+            rig.LoseDevice();
+        }
+
+        Assert.True(rig.Device.Recover().IsSuccess);
+        Assert.Equal(created, rig.Recorder.Created.Count);
+        Assert.Equal(0, rig.Device.Statistics.LiveObjects);
     }
 
     // The words of each instruction of one kind in a SPIR-V module, after checking its magic number and version 1.6.
@@ -244,5 +357,13 @@ public sealed class SpriteGpuObjectsTests
                 .Where(call => call.Operation == FakeBackendOperation.Destroy && call.Kind != BackendObjectKind.Buffer)
                 .Select(call => call.Id),
         ];
+    }
+
+    // An owner that looks at the device when it is lost.
+    private sealed class LossProbe(Action<GraphicsDevice> onLost) : IGpuResourceOwner
+    {
+        public void OnDeviceLost(GraphicsDevice device) => onLost(device);
+
+        public Result OnDeviceRecreated(GraphicsDevice device) => Result.Success;
     }
 }

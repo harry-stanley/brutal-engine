@@ -290,12 +290,18 @@ public sealed class Renderer2DTests
         Assert.NotEqual(0, rig.RendererMemory.LiveAllocations);
     }
 
-    [Fact]
-    public void Dispose_LostDevice_FreesEverything()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Dispose_AfterALoss_FreesEverything(bool recovered)
     {
         using RendererRig rig = new();
         Renderer2D renderer = rig.Renderer;
         rig.LoseDevice();
+        if (recovered)
+        {
+            Assert.True(rig.Device.Recover().IsSuccess);
+        }
 
         renderer.Dispose();
 
