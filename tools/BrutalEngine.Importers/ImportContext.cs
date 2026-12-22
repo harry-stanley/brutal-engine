@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Threading;
@@ -20,20 +21,23 @@ namespace BrutalEngine.Importers;
 /// </para>
 /// <para>
 /// <b>Reads.</b> <see cref="ReadSource"/> and <see cref="ReadFile"/> read a whole file into new memory, which belongs to
-/// the caller: the context keeps no file contents. <see cref="ResolveAsset"/> reads the sidecar of another source.
-/// Each file they read or refuse for its length, and each path where they found no file, is recorded as an
-/// <see cref="ImportRead"/>, once however often it is read. What is recorded is what the outputs depend on.
+/// the caller: the context keeps no file contents. <see cref="ResolveAsset"/> reads the sidecar of another source, and
+/// <see cref="ListDirectory"/> the entries of a directory. Each file they read or refuse for its length, each directory
+/// they list, and each path where they didn't find what they looked for is recorded as an <see cref="ImportRead"/>, once
+/// however often it is read. What is recorded is what the outputs depend on.
 /// </para>
 /// <para>
 /// <b>Limits.</b> A successful <see cref="ReadSource"/> or <see cref="ReadFile"/> costs its bytes of
 /// <see cref="ImportLimits.MaxReadBytes"/>, every time the file is read; a failed one costs none, so a file that is too
-/// long for what is left doesn't stop a shorter one after it. A <see cref="ResolveAsset"/> costs no bytes. Each <see cref="ReadFile"/>
-/// and <see cref="ResolveAsset"/> costs one of <see cref="ImportLimits.MaxReadFiles"/> as soon as it tries to open the
-/// file, whatever comes of it. One that is refused before that costs none, and neither does <see cref="ReadSource"/>.
+/// long for what is left doesn't stop a shorter one after it. The other two cost no bytes. Each <see cref="ReadFile"/>,
+/// <see cref="ResolveAsset"/> and <see cref="ListDirectory"/> costs one of <see cref="ImportLimits.MaxReadFiles"/> as soon
+/// as it asks the file system for the file or the directory, whatever comes of it. One that is refused before that costs
+/// none, and neither does <see cref="ReadSource"/>.
 /// </para>
 /// <para>
-/// <b>Changes.</b> A file that is read again must still be what it was. If it has other bytes, is gone or has appeared
-/// since, the read fails, because the outputs would mix two versions; the record stays as it was.
+/// <b>Changes.</b> What is read again must still be what it was. If a file has other bytes, a directory has other entries,
+/// or either is gone or has appeared since, the read fails, because the outputs would mix two versions; the record stays
+/// as it was.
 /// </para>
 /// <para><b>Allocation.</b> The reads allocate; the properties don't.</para>
 /// </remarks>
@@ -248,6 +252,61 @@ public sealed class ImportContext
         return new EngineError(
             ErrorKind.NotFound,
             isQuotable ? $"'{sidecar}' lists no asset named '{name}'" : $"'{sidecar}' lists no asset with the name that was asked for");
+    }
+
+    /// <summary>Lists a directory's direct children, such as the images that an atlas takes from a folder.</summary>
+    /// <param name="directory">
+    /// The directory's path; <c>res://</c> for the root. Only <c>res://</c> directories can be listed in an import.
+    /// </param>
+    /// <returns>
+    /// The entries, in ordinal order of their names whatever order the file system gives them in, in a new list that
+    /// belongs to the caller; empty for an empty directory. Or a failure:
+    /// <list type="bullet">
+    /// <item><description>
+    /// <see cref="ErrorKind.NotFound"/>, the file system's own: there is no directory at the path (nothing, or a file), or
+    /// nothing is mounted at <c>res://</c>. Recorded as <see cref="ImportReadKind.Absent"/>.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="ErrorKind.InvalidData"/>, <see cref="ErrorKind.Unavailable"/> and <see cref="ErrorKind.Cancelled"/>, as
+    /// <see cref="ReadFile"/> returns them: another scheme than <c>res://</c>, too many reads, a directory whose entries
+    /// changed during the import, and a cancelled import.
+    /// </description></item>
+    /// <item><description>
+    /// Any other failure, as the file system gives it, such as <see cref="ErrorKind.Io"/>. Nothing is recorded.
+    /// </description></item>
+    /// </list>
+    /// </returns>
+    /// <exception cref="ArgumentException"><paramref name="directory"/> is <c>default(VfsPath)</c>.</exception>
+    /// <remarks>
+    /// <para>
+    /// Recorded as an <see cref="ImportReadKind.Listing"/> of the entries' names and kinds. What the files hold and how
+    /// long they are isn't part of it: a file the import uses is read, and so recorded, on its own. Temporary files that
+    /// another program hasn't renamed yet are entries like any other.
+    /// </para>
+    /// <para>
+    /// Don't ask for one path both as a file and as a directory in one import. The first call records what it found or
+    /// that it found nothing, and the second then fails with <see cref="ErrorKind.Unavailable"/>, "... changed during the
+    /// import", in either order and although nothing changed: a directory that <see cref="ReadFile"/> didn't find as a file
+    /// can't be told from one that has just appeared.
+    /// </para>
+    /// <para>An exception that the file system throws reaches the caller, and nothing is recorded.</para>
+    /// </remarks>
+    public Result<IReadOnlyList<VfsEntry>> ListDirectory(VfsPath directory)
+    {
+        ThrowIfDefault(directory, nameof(directory));
+        if (RefuseCall(directory, isCounted: true) is { } refused)
+        {
+            return refused;
+        }
+
+        Result<IReadOnlyList<VfsEntry>> listed = _files.List(directory);
+        if (!listed.TryGetValue(out IReadOnlyList<VfsEntry>? entries))
+        {
+            return RecordIfAbsent(directory, listed.Error);
+        }
+
+        VfsEntry[] sorted = DirectoryListing.Sort(entries);
+        return _reads.AddListing(directory, sorted).TryGetError(out EngineError changed) ? changed : sorted;
     }
 
     /// <summary>What a file is read as, which decides the limits it is held to.</summary>

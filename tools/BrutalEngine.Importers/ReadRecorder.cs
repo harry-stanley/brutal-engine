@@ -8,21 +8,21 @@ using BrutalEngine.Platform.Vfs;
 namespace BrutalEngine.Importers;
 
 /// <summary>
-/// The files one import read, or looked for in vain. Whoever runs the import creates it and reads it afterwards. Files
-/// are hashed here and nowhere else.
+/// The files one import read, the directories it listed, and what it looked for in vain. Whoever runs the import creates
+/// it and reads it afterwards. What an import reads is hashed here and nowhere else.
 /// </summary>
 /// <remarks>
 /// <para>
 /// A path can be recorded several times, and stays one record. What was found the later times has to agree with what was
-/// found before, as far as both are known: the lengths, and the hashes when both have one. If it doesn't, the file
-/// changed during the import: recording it fails with <see cref="ErrorKind.Unavailable"/> and changes nothing. Otherwise
-/// the record keeps the most that is known.
+/// found before, as far as both are known: the kinds, the lengths, and the hashes when both have one. If it doesn't, what
+/// is at the path changed during the import: recording it fails with <see cref="ErrorKind.Unavailable"/> and changes
+/// nothing. Otherwise the record keeps the most that is known.
 /// </para>
 /// <para>Not thread-safe: it belongs to one import, on one thread.</para>
 /// </remarks>
 internal sealed class ReadRecorder
 {
-    // With each record, the most bytes the file can have: the record's own length when that is exact.
+    // With each record, the most bytes or entries there can be: the record's own length when that is exact.
     private readonly Dictionary<VfsPath, (ImportRead Read, long MaxLength)> _reads = [];
 
     /// <summary>Records a file that was read: its length and the SHA-256 of its bytes.</summary>
@@ -40,9 +40,16 @@ internal sealed class ReadRecorder
     public Result AddTooLong(VfsPath path, long length, bool isExact) =>
         Add(new ImportRead(path, ImportReadKind.File, length, default), isExact ? length : long.MaxValue);
 
-    /// <summary>Records that there is no file at a path.</summary>
+    /// <summary>Records a directory that was listed: how many entries it has and their hash.</summary>
+    /// <param name="directory">The directory's path.</param>
+    /// <param name="sorted">Its entries as <see cref="DirectoryListing.Sort"/> gives them. Not kept.</param>
+    /// <returns>Success, or <see cref="ErrorKind.Unavailable"/> when the entries changed.</returns>
+    public Result AddListing(VfsPath directory, ReadOnlySpan<VfsEntry> sorted) =>
+        Add(new ImportRead(directory, ImportReadKind.Listing, sorted.Length, DirectoryListing.Hash(sorted)), sorted.Length);
+
+    /// <summary>Records that what was looked for isn't at a path.</summary>
     /// <param name="path">The path.</param>
-    /// <returns>Success, or <see cref="ErrorKind.Unavailable"/> when there was a file before.</returns>
+    /// <returns>Success, or <see cref="ErrorKind.Unavailable"/> when it was there before.</returns>
     public Result AddAbsent(VfsPath path) => Add(new ImportRead(path, ImportReadKind.Absent, 0, default), 0);
 
     /// <summary>Gives everything recorded so far.</summary>
