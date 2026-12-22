@@ -7,8 +7,9 @@ namespace BrutalEngine.Audio.Mixing;
 /// The mixer's own record of the voice in a slot: all it needs to play the voice's clip, in native memory.
 /// </summary>
 /// <remarks>
-/// Three gains are multiplied: each side's own (the volume times the pan law), the fade's and the pause's. The sides' ramps
-/// run over a whole block, whether the voice sounds in it or not; the other two go on only while it plays. Audio thread only. A zeroed record is a slot with no voice. Allocates nothing.
+/// Three gains are multiplied: each side's own (the volume times the pan law), the fade's and the pause's. The ramps of the
+/// sides and of the step run over a whole block, whether the voice sounds in it or not; the other two go on only while it
+/// plays. Audio thread only. A zeroed record is a slot with no voice. Allocates nothing.
 /// </remarks>
 internal unsafe struct MixVoice
 {
@@ -27,11 +28,14 @@ internal unsafe struct MixVoice
     /// <summary>The number of the clip's samples, on all of its channels.</summary>
     internal int SampleCount;
 
+    /// <summary>The clip's frames per second.</summary>
+    internal int SampleRate;
+
     /// <summary>The place in the clip that plays next.</summary>
     internal ClipCursor Cursor;
 
-    /// <summary>How far the place moves on behind each output frame, in 32.32 fixed point.</summary>
-    internal ulong Step;
+    /// <summary>How far the place moves on behind each output frame, its ramp counted from the block's first one.</summary>
+    internal StepRamp Step;
 
     /// <summary>
     /// The output frame the voice was asked to start at, which has passed for a late voice. When it passes while the voice is
@@ -100,6 +104,10 @@ internal unsafe struct MixVoice
     /// <param name="frames">The ramp's length.</param>
     internal readonly void Change(ref GainRamp ramp, float gain, int frames) => ramp = HasStarted ? ramp.To(gain, frames) : new(gain);
 
+    /// <summary>Takes the voice to another speed: with a ramp over the block, or at once while nothing has been heard.</summary>
+    /// <param name="step">The step the block ends with.</param>
+    internal void ChangeStep(ulong step) => Step = HasStarted ? Step.To(step) : new StepRamp(step);
+
     /// <summary>Starts the fade-out of the last stop, from the gain the fade has reached.</summary>
     /// <returns><see langword="false"/> when the voice makes no sound, so there is nothing to fade.</returns>
     internal bool FadeOut()
@@ -117,8 +125,8 @@ internal unsafe struct MixVoice
     {
         // Sound: the clip holds SampleCount samples of its format, for as long as the voice has its reference.
         int frames = Format == AudioSampleFormat.Int16
-            ? Resampler.Fill(samples, new ReadOnlySpan<short>(Samples, SampleCount), Channels, ref Cursor, Step)
-            : Resampler.Fill(samples, new ReadOnlySpan<float>(Samples, SampleCount), Channels, ref Cursor, Step);
+            ? Resampler.Fill(samples, new ReadOnlySpan<short>(Samples, SampleCount), Channels, ref Cursor, Step, blockFrame)
+            : Resampler.Fill(samples, new ReadOnlySpan<float>(Samples, SampleCount), Channels, ref Cursor, Step, blockFrame);
         bool ramps = Left.FramesLeft > 0 || Right.FramesLeft > 0 || Fade.FramesLeft > 0 || Pause.FramesLeft > 0;
         (float leftGain, float rightGain) = GainsAt(blockFrame, 0);
         for (int i = 0; i < frames; i++)
@@ -141,7 +149,7 @@ internal unsafe struct MixVoice
     internal void Skip(long frames)
     {
         Fade.Advance(frames);
-        Cursor.Advance((UInt128)frames * Step);
+        Cursor.Advance((UInt128)frames * Step.Last);
     }
 
     private readonly (float Left, float Right) GainsAt(int blockFrame, int ahead)

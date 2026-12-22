@@ -81,6 +81,9 @@ internal sealed class EngineRig : IDisposable
         return samples;
     }
 
+    /// <summary>The place in its clip that a voice plays next, in 32.32 fixed point.</summary>
+    public ulong PlaceOf(AudioVoice voice) => Voices(Engine.Mixer)[(int)voice.Value.Index].Cursor.Position;
+
     /// <summary>Moves the mixer on to a frame, a multiple of 256, as if it had mixed every one before it.</summary>
     public void SkipTo(long frame) => NextFrame(Engine.Mixer) = frame;
 
@@ -136,6 +139,10 @@ internal sealed class EngineRig : IDisposable
     // No test can render that far: this binds to the mixer's private field by name at run time.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_nextFrame")]
     private static extern ref long NextFrame(Mixer mixer);
+
+    // A sample tells a place to a few digits only: this binds to the mixer's private property by name at run time.
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Voices")]
+    private static extern Span<MixVoice> Voices(Mixer mixer);
 
     // The engine queues only what its calls ask for: this binds to its private field by name at run time.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_staging")]

@@ -183,6 +183,7 @@ public sealed class VoiceRampTests
     [Theory]
     [InlineData((int)AudioCommandKind.SetVolume)]
     [InlineData((int)AudioCommandKind.SetPan)]
+    [InlineData((int)AudioCommandKind.SetPitch)]
     [InlineData((int)AudioCommandKind.SetPaused)]
     [InlineData((int)AudioCommandKind.Stop)]
     public void CommandForTheSlotsOldVoice_IsDropped(int kind)

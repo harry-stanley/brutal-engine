@@ -154,7 +154,10 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public bool SetVolume(AudioVoice voice, float volume);
 
-    /// <summary>Sets a voice's playback speed, which moves its pitch with it.</summary>
+    /// <summary>
+    /// Sets a voice's playback speed, which moves its pitch with it. A playing voice reaches it in an even ramp over the
+    /// mixer's next 256 frames.
+    /// </summary>
     /// <param name="voice">The voice.</param>
     /// <param name="pitch">The speed as a factor from 0.25 to 4: 2 is twice as fast, an octave up.</param>
     /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
