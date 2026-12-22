@@ -27,13 +27,17 @@ namespace BrutalEngine.Rendering2D;
 public readonly record struct CameraView2D
 {
     /// <summary>
-    /// Gets the transform from world units to the clip space of the pass that draws the view: the virtual target's in
-    /// <see cref="CameraScaling.PixelPerfect"/>, otherwise that of a pass whose viewport is <see cref="Viewport"/>.
+    /// Gets the transform from world units to the clip space of the pass that draws the view: that of the whole virtual
+    /// target in <see cref="CameraScaling.PixelPerfect"/>, otherwise that of a pass whose viewport is
+    /// <see cref="Viewport"/>.
     /// </summary>
     /// <value>A row-vector matrix.</value>
     public Matrix3x2 WorldToClip { get; init; }
 
-    /// <summary>Gets the transform from world units to the final target's pixels.</summary>
+    /// <summary>
+    /// Gets the transform from world units to the final target's pixels: where a point is seen, after the shift by
+    /// <see cref="SubpixelOffset"/>.
+    /// </summary>
     /// <value>A row-vector matrix; pixels have a top-left origin.</value>
     public Matrix3x2 WorldToPixels { get; init; }
 
@@ -44,7 +48,12 @@ public readonly record struct CameraView2D
     /// <value>A row-vector matrix.</value>
     public Matrix3x2 PixelsToWorld { get; init; }
 
-    /// <summary>Gets the axis-aligned world bounds of what the view shows: the culling bounds.</summary>
+    /// <summary>
+    /// Gets the axis-aligned world bounds of what the view draws: the culling bounds. In
+    /// <see cref="CameraScaling.PixelPerfect"/> they cover the whole virtual target, so with
+    /// <see cref="Camera2D.SubpixelSmoothing"/> they are two virtual pixels larger along each axis than what is seen at a
+    /// time: 0.5 to 1.5 on a side, because <see cref="SubpixelOffset"/> shifts the seen window.
+    /// </summary>
     /// <value>A rectangle in world units.</value>
     public Rect2D VisibleBounds { get; init; }
 
@@ -57,11 +66,17 @@ public readonly record struct CameraView2D
     public ScissorRect Area { get; init; }
 
     /// <summary>Gets the virtual target's width in pixels in <see cref="CameraScaling.PixelPerfect"/>.</summary>
-    /// <value>The width in <see cref="CameraScaling.PixelPerfect"/>; 0 in the other modes.</value>
+    /// <value>
+    /// The width of <see cref="Camera2D.ReferenceSize"/>, plus 2 with <see cref="Camera2D.SubpixelSmoothing"/>, in
+    /// <see cref="CameraScaling.PixelPerfect"/>; 0 in the other modes.
+    /// </value>
     public int VirtualWidth { get; init; }
 
     /// <summary>Gets the virtual target's height in pixels in <see cref="CameraScaling.PixelPerfect"/>.</summary>
-    /// <value>The height in <see cref="CameraScaling.PixelPerfect"/>; 0 in the other modes.</value>
+    /// <value>
+    /// The height of <see cref="Camera2D.ReferenceSize"/>, plus 2 with <see cref="Camera2D.SubpixelSmoothing"/>, in
+    /// <see cref="CameraScaling.PixelPerfect"/>; 0 in the other modes.
+    /// </value>
     public int VirtualHeight { get; init; }
 
     /// <summary>
@@ -78,6 +93,9 @@ public readonly record struct CameraView2D
     /// Gets the camera's rounding remainder that <see cref="CameraScaling.PixelPerfect"/> with
     /// <see cref="Camera2D.SubpixelSmoothing"/> shifts the upscale by, so a slow camera pans smoothly.
     /// </summary>
-    /// <value>Virtual pixels, each component in [-0.5, 0.5).</value>
+    /// <value>
+    /// Virtual pixels, each component from -0.5 to 0.5 with both ends included, because halves round away from zero:
+    /// half a pixel right leaves -0.5 and half a pixel left 0.5. Zero without smoothing.
+    /// </value>
     public Vector2 SubpixelOffset { get; init; }
 }
