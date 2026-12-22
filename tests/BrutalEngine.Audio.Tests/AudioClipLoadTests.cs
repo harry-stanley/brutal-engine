@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -66,6 +67,8 @@ public sealed unsafe class AudioClipLoadTests : IDisposable
         ["LoopStart one below FrameCount"] = Valid(_int16 with { LoopStart = 2 }),
         ["LoopStart one below FrameCount, past 16 bits"] = Valid(ClipPayloadWriter.Int16(1, new short[70_000]) with { LoopStart = 69_999 }),
         ["LoopStart equal to FrameCount"] = Invalid(_int16 with { LoopStart = 3 }, "LoopStart 3,"),
+        // Two stereo frames hold four samples: the limit counts frames.
+        ["LoopStart equal to FrameCount, stereo"] = Invalid(_float32 with { LoopStart = 2 }, "LoopStart 2,"),
         ["LoopStart uint.MaxValue"] = Invalid(_int16 with { LoopStart = uint.MaxValue }, "LoopStart 4294967295,"),
 
         ["Reserved byte 16"] = Invalid(_int16 with { Reserved = 0x0000_0001 }, "Reserved 0x00000001,"),
@@ -238,6 +241,39 @@ public sealed unsafe class AudioClipLoadTests : IDisposable
         Assert.Equal(0, _allocator.AllocateCalls);
         Assert.Equal(0, _allocator.FreeCalls);
         Assert.Equal(0, _tracking.TotalAllocationCount);
+    }
+
+    [Theory]
+    [InlineData(float.PositiveInfinity, "Infinity")]
+    [InlineData(float.NegativeInfinity, "-Infinity")]
+    [InlineData(float.NaN, "NaN")]
+    public void Load_FailureMessage_IgnoresTheCulture(float sample, string text)
+    {
+        // A culture that writes every number its own way, so the row doesn't depend on the host's locale.
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.PositiveInfinitySymbol = "inf";
+        culture.NumberFormat.NegativeInfinitySymbol = "~inf";
+        culture.NumberFormat.NaNSymbol = "none";
+        culture.NumberFormat.NegativeSign = "~";
+        culture.NumberFormat.NumberGroupSeparator = "_";
+        culture.NumberFormat.NumberGroupSizes = [2];
+        float[] samples = new float[1_235];
+        samples[1_234] = sample;
+        byte[] payload = ClipPayloadWriter.Float32(1, samples).Write();
+        CultureInfo saved = CultureInfo.CurrentCulture;
+        Result<AudioClip> loaded;
+        CultureInfo.CurrentCulture = culture;
+        try
+        {
+            loaded = AudioClip.Load(payload, _allocator, "clip");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = saved;
+        }
+
+        Assert.True(loaded.TryGetError(out EngineError error), "the payload loaded");
+        Assert.Equal($"clip payload: sample 1234 is {text}, expected a finite value", error.Message);
     }
 
     [Theory]
