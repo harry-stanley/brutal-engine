@@ -208,6 +208,27 @@ public sealed class AssetDatabaseTests : IDisposable
         Assert.Equal(typeof(MapLoader), LoaderType(database, "TILE"));
     }
 
+    // The second row's traits are undefined and the third row's kind is taken, but the disposal is reported.
+    [Theory]
+    [InlineData("hero", 0)]
+    [InlineData("hero", 9)]
+    [InlineData("BLOB", 0)]
+    public void RegisterLoader_GetterDisposesTheDatabase_Throws(string kind, int thread)
+    {
+        AssetDatabase database = Create();
+        TestLoader loader = new(kind)
+        {
+            TraitsToGive = new() { Thread = (AssetLoadThread)thread },
+            OnTraits = database.Dispose,
+        };
+
+        Exception? failure = Record.Exception(() => database.RegisterLoader(loader));
+
+        Assert.Equal(typeof(AssetDatabase).FullName, Assert.IsType<ObjectDisposedException>(failure).ObjectName);
+        Assert.Null(LoaderType(database, "hero"));
+        Assert.Equal(typeof(BytesLoader), LoaderType(database, "BLOB"));
+    }
+
     [Fact]
     public void LoaderSlot_PassesCallsToItsLoader()
     {

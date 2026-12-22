@@ -70,7 +70,9 @@ public sealed partial class AssetDatabase : IDisposable
     /// When this throws, the loader isn't registered, and the loaders that were stay. Allocates.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
-    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The database is disposed, or reading the loader's kind or traits disposed it.
+    /// </exception>
     /// <exception cref="ArgumentNullException"><paramref name="loader"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
     /// The loader's kind is <c>default(AssetKind)</c>, or its traits have an undefined <see cref="AssetLoadThread"/> or
@@ -88,9 +90,10 @@ public sealed partial class AssetDatabase : IDisposable
         ArgumentNullException.ThrowIfNull(loader);
 
         // Read once, before any check of the table: a getter is the game's code, which can answer differently the next
-        // time, throw, or register a loader itself.
+        // time, throw, register a loader itself, or dispose the database, which is why that is checked again.
         AssetKind kind = loader.Kind;
         AssetLoaderTraits traits = loader.Traits;
+        ObjectDisposedException.ThrowIf(_disposed, this);
         ThrowIfInvalid(loader, kind, traits);
         if (_loaders.TryGetValue(kind, out LoaderSlot? registered))
         {
