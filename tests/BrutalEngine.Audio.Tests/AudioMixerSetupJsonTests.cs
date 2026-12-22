@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Core;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Audio.Tests;
@@ -13,6 +14,10 @@ namespace BrutalEngine.Audio.Tests;
 // it. Columns count bytes from 1.
 public sealed class AudioMixerSetupJsonTests
 {
+    private const int MaxBytes = 1024 * 1024;
+
+    private const string Malformed = "malformed JSON, or nested deeper than 32 levels";
+
     private const string Shape = "an unknown or repeated property, or a value of the wrong type";
 
     private const string Kinds = "expected none, lowPass, highPass, reverb, compressor, limiter or custom";
@@ -234,6 +239,79 @@ public sealed class AudioMixerSetupJsonTests
         }
     }
 
+    [Theory]
+    [InlineData("empty", "", 1, 1)]
+    [InlineData("white space", "", 2, 2)]
+    [InlineData("byte order mark", "", 1, 1)]
+    [InlineData("trailing comma", "", 1, 15)]
+    [InlineData("comment", "", 1, 15)]
+    [InlineData("two roots", "", 1, 16)]
+    // Before the version is judged: a newer setup that isn't JSON further on.
+    [InlineData("newer version", "buses: ", 1, 26)]
+    [InlineData("33 levels", "a: ", 1, 52)]
+    public void BrokenInput_NeverThrows(string input, string path, int line, int column)
+    {
+        string json = input switch
+        {
+            "empty" => "",
+            "white space" => "  \n ",
+            "byte order mark" => "\uFEFF{\"version\": 1}",
+            "trailing comma" => "{\"version\": 1,}",
+            "comment" => "{\"version\": 1 // one",
+            "two roots" => "{\"version\": 1} x",
+            "newer version" => "{\"version\": 2, \"buses\": [}",
+            _ => Nested(32),
+        };
+
+        AssertRefused(json, $"{path}{Malformed} (line {line}, column {column})");
+    }
+
+    [Fact]
+    public void Limits_AreInclusive()
+    {
+        string example = Example();
+        AssertSame(AssertRead(example).Buses, AssertRead(example + new string(' ', MaxBytes - example.Length)).Buses);
+
+        // Not JSON at all past the limit, so this message says that nothing was parsed.
+        AssertRefused(new string('x', MaxBytes), $"{Malformed} (line 1, column 1)");
+        AssertRefused(new string('x', MaxBytes + 1), "1048577 bytes, expected at most 1048576");
+
+        // The root object and 31 arrays. A newer setup, so that the property itself isn't unknown.
+        AssertRefused(Nested(31), "version 2 is newer than 1, the newest this engine reads", ErrorKind.Unsupported);
+    }
+
+    [Fact]
+    public void Example_CutOffAnywhere_GivesAPosition()
+    {
+        byte[] example = Encoding.UTF8.GetBytes(Example());
+        for (int length = 0; length < example.Length; length++)
+        {
+            Assert.True(AudioMixerSetup.FromJson(example.AsSpan(0, length)).TryGetError(out EngineError error), $"read {length} bytes");
+            Assert.Equal(ErrorKind.InvalidData, error.Kind);
+            Assert.Matches(@"\Amixer setup JSON: ([a-zA-Z0-9.\[\]]+: )?" + Malformed + @" \(line \d+, column \d+\)\z", error.Message);
+        }
+    }
+
+    // ÿ stands for the byte 0xFF, which UTF-8 never holds; the reader's own strings throw on it and on a lone surrogate.
+    [Theory]
+    [InlineData("""{"version": 1, "*": 1}""", "")]
+    [InlineData("""{"version": 1, "buses": [{"*": 1}]}""", "buses[0]")]
+    [InlineData("""{"version": 1, "buses": [{"name": "*"}]}""", "buses[0].name")]
+    [InlineData("""{"version": 1, "buses": [{"parent": "*"}]}""", "buses[0].parent")]
+    [InlineData("""{"version": 1, "buses": [{"effects": [{"kind": "*"}]}]}""", "buses[0].effects[0].kind")]
+    [InlineData("""{"version": 1, "buses": [{"effects": [{"name": "*"}]}]}""", "buses[0].effects[0].name")]
+    public void InvalidText_IsRefused(string json, string path)
+    {
+        foreach (string text in (string[])["\u00FF", "\\ud800"])
+        {
+            Assert.True(
+                AudioMixerSetup.FromJson(Encoding.Latin1.GetBytes(json.Replace("*", text, StringComparison.Ordinal))).TryGetError(out EngineError error));
+            Assert.Equal(ErrorKind.InvalidData, error.Kind);
+            Assert.StartsWith($"mixer setup JSON: {path}", error.Message, StringComparison.Ordinal);
+            Assert.Matches(@" \(line 1, column \d+\)\z", error.Message);
+        }
+    }
+
     // The rules themselves have their tests in AudioMixerSetupTests.
     [Theory]
     [InlineData("""{"name": "wind", "volume": 5}""", "bus 1 'wind': Volume is 5, expected 0 to 4")]
@@ -277,6 +355,52 @@ public sealed class AudioMixerSetupJsonTests
         }
     }
 
+    [Fact]
+    public void RandomMutations_NeverThrow()
+    {
+        const int Runs = 10_000;
+        const ulong Seed = 849;
+        byte[] valid = Encoding.UTF8.GetBytes(Example());
+        byte[][] inserts = [.. ((string[])
+        [
+            "\\ud800", "\\u000a", "\"", "null", "{", "}", "[", "]", ",", ":", "\"kind\": ", "\"q\": 1, ", "e999", "-", "9", "true",
+        ]).Select(Encoding.UTF8.GetBytes)];
+        Gen<(int Edit, int At, int Length, byte Value)[]> edits =
+            Gen.Select(Gen.Int[0, 2], Gen.Int[0, valid.Length - 1], Gen.Int[1, 12], Gen.Byte).Array[1, 3];
+        Dictionary<string, int> outcomes = new() { ["read"] = 0, [Malformed] = 0, [Shape] = 0, ["mapping"] = 0, ["rule"] = 0 };
+
+        // One PCG stream of a fixed seed for each run, so every run of the test sees the same inputs.
+        for (uint stream = 0; stream < Runs; stream++)
+        {
+            List<byte> json = [.. valid];
+            foreach ((int edit, int at, int length, byte value) in edits.Generate(new PCG(stream, Seed), null, out _))
+            {
+                int index = Math.Min(at, json.Count - 1);
+                switch (edit)
+                {
+                    case 0:
+                        json[index] = value;
+                        break;
+                    case 1:
+                        json.InsertRange(index, inserts[value % inserts.Length]);
+                        break;
+                    default:
+                        json.RemoveRange(index, Math.Min(length, json.Count - index));
+                        break;
+                }
+            }
+
+            string message = AudioMixerSetup.FromJson(json.ToArray()).TryGetError(out EngineError error) ? error.Message : "";
+            outcomes[message.Length == 0 ? "read"
+                : message.Contains(Malformed, StringComparison.Ordinal) ? Malformed
+                : message.Contains(Shape, StringComparison.Ordinal) ? Shape
+                : message.StartsWith("mixer setup JSON: ", StringComparison.Ordinal) ? "mapping" : "rule"]++;
+            AssertClean(message);
+        }
+
+        Assert.All(outcomes, outcome => Assert.True(outcome.Value >= 10, $"{outcome.Key}: {outcome.Value} runs"));
+    }
+
     // A valid setup with the given buses, or properties of a bus, after a first one.
     private static string InBuses(string buses) => $$"""{"version": 1, "buses": [{"name": "sfx"}, {{buses}}]}""";
 
@@ -290,6 +414,9 @@ public sealed class AudioMixerSetupJsonTests
     // An effect from properties like kind="lowPass" and q=1.
     private static string Effect(IEnumerable<string> properties) =>
         $"{{{string.Join(", ", properties.Select(property => $"\"{property.Replace("=", "\": ", StringComparison.Ordinal)}"))}}}";
+
+    // A newer setup with arrays in arrays.
+    private static string Nested(int arrays) => $$"""{"version": 2, "a": {{new string('[', arrays)}}{{new string(']', arrays)}}}""";
 
     private static string Example()
     {
