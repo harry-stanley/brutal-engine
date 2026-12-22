@@ -353,7 +353,8 @@ public sealed record AssetMeta
     /// <summary>What <c>version</c> and <c>settingsVersion</c> must be.</summary>
     private const string VersionRule = "a whole number from 1 to 2147483647";
 
-    private const string ImporterRule =
+    /// <summary>What an importer's id must be, after "must be".</summary>
+    internal const string ImporterRule =
         "an importer id: a lower-case ASCII letter, then at most 31 lower-case ASCII letters, digits or '-'";
 
     private const string AssetNameRule =
@@ -682,9 +683,9 @@ public sealed record AssetMeta
             : Expected(ref reader, "importer", ImporterRule, JsonTokenType.String);
 
     /// <summary>Whether <paramref name="id"/> matches <c>^[a-z][a-z0-9-]{0,31}$</c>.</summary>
-    private static bool IsImporterId(string id)
+    internal static bool IsImporterId(string? id)
     {
-        if (id.Length is 0 or > 32 || !char.IsAsciiLetterLower(id[0]))
+        if (id is not { Length: >= 1 and <= 32 } || !char.IsAsciiLetterLower(id[0]))
         {
             return false;
         }
