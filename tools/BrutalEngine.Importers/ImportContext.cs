@@ -284,6 +284,11 @@ public sealed class ImportContext
     /// another program hasn't renamed yet are entries like any other.
     /// </para>
     /// <para>
+    /// The list holds every name that the file system reports, also one that no <see cref="VfsPath"/> can have, such as
+    /// <c>a:b.png</c>, <c>nul.png</c> or <c>end.</c> on Linux. <see cref="VfsPath.Combine"/> throws for such a name, so
+    /// build an entry's path with <see cref="VfsPath.TryParse"/>. No import can read such a file.
+    /// </para>
+    /// <para>
     /// Don't ask for one path both as a file and as a directory in one import. The first call records what it found or
     /// that it found nothing, and the second then fails with <see cref="ErrorKind.Unavailable"/>, "... changed during the
     /// import", in either order and although nothing changed: a directory that <see cref="ReadFile"/> didn't find as a file
