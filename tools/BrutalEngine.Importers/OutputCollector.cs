@@ -8,12 +8,15 @@ using BrutalEngine.Importers.Meta;
 namespace BrutalEngine.Importers;
 
 /// <summary>
-/// What one import made: its outputs, the ids of their names, and why it can't have one of them. An
+/// What one import made: its outputs, the ids of their names, why it can't have one of them, and what it reported. An
 /// <see cref="ImportContext"/> fills it, and whoever runs the import reads it afterwards.
 /// </summary>
 /// <remarks>Not thread-safe: it belongs to one import, on one thread.</remarks>
 internal sealed class OutputCollector
 {
+    /// <summary>The most diagnostics that are kept.</summary>
+    internal const int MaxDiagnostics = 1000;
+
     private readonly IReadOnlyList<AssetMetaEntry> _sidecar;
     private readonly AssetKind _mainKind;
     private readonly bool _allowNewOutputs;
@@ -45,8 +48,11 @@ internal sealed class OutputCollector
     /// <value>The failure of the import, whatever its importer returns; <see langword="null"/> when none was refused.</value>
     public EngineError? Failure { get; private set; }
 
-    /// <summary>Gets what was reported, in that order.</summary>
+    /// <summary>Gets what was reported first, in that order: at most <see cref="MaxDiagnostics"/>.</summary>
     public IReadOnlyList<ImportDiagnostic> Diagnostics => _diagnostics;
+
+    /// <summary>Gets how many diagnostics were reported after those.</summary>
+    public int DroppedDiagnostics { get; private set; }
 
     /// <summary>Gives the id of an output's name.</summary>
     /// <param name="name">The name.</param>
@@ -74,7 +80,7 @@ internal sealed class OutputCollector
             _ids.Add(name, id);
             if (id.IsNone)
             {
-                _diagnostics.Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC1011", Message = NoId(name) });
+                Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC1011", Message = NoId(name) });
             }
         }
 
@@ -116,6 +122,30 @@ internal sealed class OutputCollector
         }
 
         _outputs.Add(name, output with { Dependencies = dependencies });
+    }
+
+    /// <summary>Keeps a diagnostic, or counts it when there are enough.</summary>
+    /// <param name="diagnostic">The diagnostic.</param>
+    /// <exception cref="ArgumentException">As <see cref="ImportContext.Report"/> documents.</exception>
+    public void Report(ImportDiagnostic diagnostic)
+    {
+        string? mistake = !Enum.IsDefined(diagnostic.Severity) ? "severity isn't a DiagnosticSeverity"
+            : diagnostic.Code is not { Length: >= 1 and <= 32 } || !diagnostic.Code.All(char.IsAsciiLetterOrDigit) ? "code isn't 1 to 32 ASCII letters and digits"
+            : string.IsNullOrEmpty(diagnostic.Message) ? "message is null or empty"
+            : null;
+        if (mistake is not null)
+        {
+            throw new ArgumentException($"The diagnostic's {mistake}.", nameof(diagnostic));
+        }
+
+        if (_diagnostics.Count < MaxDiagnostics)
+        {
+            _diagnostics.Add(diagnostic);
+        }
+        else
+        {
+            DroppedDiagnostics++;
+        }
     }
 
     /// <summary>Gives the outputs that were kept.</summary>

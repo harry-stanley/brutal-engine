@@ -41,7 +41,8 @@ namespace BrutalEngine.Importers;
 /// </para>
 /// <para>
 /// <b>Outputs.</b> <see cref="AddOutput"/> takes what the import made, and <see cref="GetOutputId"/> gives an output's id. What is the importer's mistake, such as a name that no
-/// output can have, throws; what comes from the source, such as too many outputs, is a failure.
+/// output can have, throws; what comes from the source, such as too many outputs, is a failure. <see cref="Report"/>
+/// takes what people should know about the source.
 /// </para>
 /// <para><b>Allocation.</b> Every method may allocate; the properties don't.</para>
 /// </remarks>
@@ -380,6 +381,22 @@ public sealed class ImportContext
     /// </para>
     /// </remarks>
     public void AddOutput(ImportOutput output) => Outputs.Add(output);
+
+    /// <summary>Reports a problem that people should see: a warning, an info, or the error that a failure goes with.</summary>
+    /// <param name="diagnostic">
+    /// The problem. Its <see cref="ImportDiagnostic.Code"/> is 1 to 32 ASCII letters and digits, so an importer outside the
+    /// engine can have codes of its own. Its file, line, column and offset are kept as they are given.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// The severity isn't a <see cref="DiagnosticSeverity"/>, the code isn't such a code, or the message is
+    /// <see langword="null"/> or empty. The exception names the first of these. Nothing is kept or counted then.
+    /// </exception>
+    /// <remarks>
+    /// The first 1,000 diagnostics of an import are kept, in the order they are reported in, those of
+    /// <see cref="GetOutputId"/> included. The ones after them are only counted, because a crafted source could cause one for
+    /// every byte. Reporting an error doesn't fail the import: an importer that can't go on returns a failure as well.
+    /// </remarks>
+    public void Report(ImportDiagnostic diagnostic) => Outputs.Report(diagnostic);
 
     /// <summary>What a file is read as, which decides the limits it is held to.</summary>
     private enum FileRole

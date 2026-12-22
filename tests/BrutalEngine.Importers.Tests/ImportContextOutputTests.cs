@@ -314,6 +314,59 @@ public sealed class ImportContextOutputTests
         Assert.Equal(entries, Sidecar().WithAssets(entries).Assets);
     }
 
+    [Fact]
+    public void Report_KeepsOrderAndBounds()
+    {
+        ImportContext context = Context(allowNewOutputs: false);
+        ImportDiagnostic[] reported =
+        [
+            new() { Severity = DiagnosticSeverity.Info, Code = "x", Message = "m", File = VfsPath.Parse("res://a.png"), Line = 4, Column = 13 },
+            new() { Severity = DiagnosticSeverity.Error, Code = "Level0123456789Level0123456789AB", Message = "no\nend", Offset = 7 },
+            .. Enumerable.Range(3, 997).Select(i => new ImportDiagnostic { Severity = DiagnosticSeverity.Warning, Code = "BEC2002", Message = $"number {i}" }),
+        ];
+
+        context.Report(reported[0]);
+        Assert.True(context.GetOutputId("page-1").IsFailure);
+        Assert.All(reported[1..], context.Report);
+
+        // The 1,000th is there, and every field of each. What GetOutputId reports is in its place, and counts like the rest.
+        Assert.Equal(1000, context.Outputs.Diagnostics.Count);
+        Assert.Equal(reported, context.Outputs.Diagnostics.Where(d => d.Code != "BEC1011"));
+        Assert.Equal("BEC1011", context.Outputs.Diagnostics[1].Code);
+        Assert.Equal(0, context.Outputs.DroppedDiagnostics);
+
+        context.Report(reported[0] with { Message = "one too many" });
+        Assert.True(context.GetOutputId("page-2").IsFailure);
+        Assert.Equal(1000, context.Outputs.Diagnostics.Count);
+        Assert.Equal(reported[^1], context.Outputs.Diagnostics[^1]);
+        Assert.Equal(2, context.Outputs.DroppedDiagnostics);
+        Assert.Null(context.Outputs.Failure);
+    }
+
+    /// <summary>One field that is wrong. The message is wrong in every row but one, to show that the first is named.</summary>
+    [Theory]
+    [InlineData(-1, "BEC2002", null, "severity isn't a DiagnosticSeverity")]
+    [InlineData(3, "BEC2002", null, "severity isn't a DiagnosticSeverity")]
+    [InlineData(0, null, null, "code isn't 1 to 32 ASCII letters and digits")]
+    [InlineData(0, "", null, "code isn't 1 to 32 ASCII letters and digits")]
+    [InlineData(0, "Level0123456789Level0123456789ABC", null, "code isn't 1 to 32 ASCII letters and digits")]
+    [InlineData(0, "BEC-2002", "m", "code isn't 1 to 32 ASCII letters and digits")]
+    [InlineData(0, "BEC200\u0662", null, "code isn't 1 to 32 ASCII letters and digits")]
+    [InlineData(0, "B\u00C9C2002", null, "code isn't 1 to 32 ASCII letters and digits")]
+    [InlineData(2, "BEC2002", null, "message is null or empty")]
+    [InlineData(2, "BEC2002", "", "message is null or empty")]
+    public void Report_Invalid_Throws(int severity, string? code, string? message, string problem)
+    {
+        ImportContext context = Context();
+        ImportDiagnostic diagnostic = new() { Severity = (DiagnosticSeverity)severity, Code = code!, Message = message! };
+
+        ArgumentException thrown = Assert.Throws<ArgumentException>("diagnostic", () => context.Report(diagnostic));
+
+        Assert.Contains($"The diagnostic's {problem}.", thrown.Message, StringComparison.Ordinal);
+        Assert.Empty(context.Outputs.Diagnostics);
+        Assert.Equal(0, context.Outputs.DroppedDiagnostics);
+    }
+
     /// <summary>A sidecar to put entries into, which checks them.</summary>
     private static AssetMeta Sidecar() => new()
     {
