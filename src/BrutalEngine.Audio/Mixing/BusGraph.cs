@@ -14,6 +14,10 @@ namespace BrutalEngine.Audio.Mixing;
 /// (<see cref="MixInto"/>). A bus that nothing was added to is left out of that block.
 /// </para>
 /// <para>
+/// While any bus is soloed, a bus is audible only if it is soloed itself, or is on the way from a soloed one to
+/// <c>master</c>, or has a soloed one on its own way there. A muted bus is silent whatever is soloed.
+/// </para>
+/// <para>
 /// Threading: the owner thread makes the graph and disposes it once the mixer can't use it any more. Everything else runs
 /// on the audio thread.
 /// </para>
@@ -49,12 +53,16 @@ internal sealed unsafe class BusGraph : IDisposable
         for (int i = 0; i < _count; i++)
         {
             int parent = buses[i].ParentIndex;
-            Buses[i] = new MixBus { Parent = parent, Volume = buses[i].Bus.Volume };
+            AudioBusSetup bus = buses[i].Bus;
+            (float left, float right) = Mixer.Balance(bus.Pan);
+            Buses[i] = new MixBus { Parent = parent, Left = bus.Volume * left, Right = bus.Volume * right, IsSilent = bus.Mute };
             if (parent >= 0)
             {
                 waitsFor[parent]++;
             }
         }
+
+        Solo(buses);
 
         // Without a cycle, one that waits for none is always left. All lead to master, so it comes last.
         foreach (ref int place in Order)
@@ -97,7 +105,7 @@ internal sealed unsafe class BusGraph : IDisposable
         return samples;
     }
 
-    /// <summary>Ends the block: adds every bus to the one it feeds, and <c>master</c> to the output, at its volume.</summary>
+    /// <summary>Ends the block: adds every bus to the one it feeds, and <c>master</c> to the output, at its volume and balance.</summary>
     /// <param name="output"><see cref="Mixer.BlockFrames"/> stereo frames.</param>
     internal void MixInto(Span<float> output)
     {
@@ -110,12 +118,18 @@ internal sealed unsafe class BusGraph : IDisposable
             }
 
             bus.HasSound = false;
+            if (bus.IsSilent)
+            {
+                continue;
+            }
+
             ReadOnlySpan<float> samples = SamplesOf(slot);
             Span<float> fed = bus.Parent < 0 ? output : Open(bus.Parent);
-            float volume = bus.Volume;
-            for (int i = 0; i < samples.Length; i++)
+            (float left, float right) = (bus.Left, bus.Right);
+            for (int i = 0; i < samples.Length; i += 2)
             {
-                fed[i] += samples[i] * volume;
+                fed[i] += samples[i] * left;
+                fed[i + 1] += samples[i + 1] * right;
             }
         }
     }
@@ -126,6 +140,28 @@ internal sealed unsafe class BusGraph : IDisposable
         // Sound: the memory came from this allocator; Free ignores the null left by an earlier Dispose.
         _allocator.Free(_memory);
         _memory = null;
+    }
+
+    private void Solo(ReadOnlySpan<ResolvedBus> buses)
+    {
+        Span<bool> audible = stackalloc bool[_count];
+        bool any = false;
+        for (int i = 0; i < _count; i++)
+        {
+            // The way from a bus to master: a soloed bus on it makes this one audible, and if this one is soloed, all of them.
+            for (int at = i; at >= 0; at = buses[at].ParentIndex)
+            {
+                audible[i] |= buses[at].Bus.Solo;
+                audible[at] |= buses[i].Bus.Solo;
+            }
+
+            any |= buses[i].Bus.Solo;
+        }
+
+        for (int i = 0; any && i < _count; i++)
+        {
+            Buses[i].IsSilent |= !audible[i];
+        }
     }
 
     private Span<float> SamplesOf(int slot) => Samples.Slice(slot * Mixer.BlockSamples, Mixer.BlockSamples);

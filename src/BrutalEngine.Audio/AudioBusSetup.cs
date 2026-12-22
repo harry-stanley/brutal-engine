@@ -42,17 +42,19 @@ public sealed record AudioBusSetup
     /// <value>1 by default; from 0 to 4 (about +12 dB).</value>
     public float Volume { get; init; } = 1f;
 
-    /// <summary>The bus's place between the speakers: -1 is left, 0 the centre and 1 right.</summary>
-    /// <value>0 by default; from -1 to 1.</value>
+    /// <summary>
+    /// The bus's balance: -1 is left, 0 the centre and 1 right. It only turns the other side down, evenly to silence.
+    /// </summary>
+    /// <value>0 by default, which leaves the sound as it is; from -1 to 1.</value>
     public float Pan { get; init; }
 
-    /// <summary>Whether the bus is muted.</summary>
+    /// <summary>Whether the bus is muted: nothing of it is heard, nor of the buses below it.</summary>
     /// <value><see langword="false"/> by default.</value>
     public bool Mute { get; init; }
 
     /// <summary>
-    /// Whether the bus is soloed: while any bus is, only the soloed ones, the buses below them and the buses they feed
-    /// are meant to be heard.
+    /// Whether the bus is soloed: while any bus is, only the soloed ones, the buses below them and the buses they feed, up to
+    /// <c>master</c>, are heard. A muted bus stays muted.
     /// </summary>
     /// <value><see langword="false"/> by default.</value>
     public bool Solo { get; init; }

@@ -149,6 +149,78 @@ public sealed class BusTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("music")]
+    [InlineData("sfx")]
+    [InlineData("ui")]
+    [InlineData("voice")]
+    public void Mute_SilencesTheBusItself(string? name)
+    {
+        // Each built-in bus is muted in turn: only the voice's own and master silence it.
+        foreach (string muted in _builtIns)
+        {
+            using EngineRig rig = new(setup: Setup(new AudioBusSetup { Name = muted, Mute = true }));
+            Play(rig, name);
+            bool silent = muted == "master" || muted == (name ?? "sfx");
+            AssertFrames(400, t => t < 300 && !silent ? RampFrame(t) : default, rig.Render(400));
+        }
+    }
+
+    // Worked out by hand: a balance only turns the other side down.
+    [Theory]
+    [InlineData("music", -1f, 1f, 0f)]
+    [InlineData("music", -0.5f, 1f, 0.5f)]
+    [InlineData("music", 0f, 1f, 1f)]
+    [InlineData("music", 0.5f, 0.5f, 1f)]
+    [InlineData("music", 1f, 0f, 1f)]
+    [InlineData("master", 0.25f, 0.75f, 1f)]
+    [InlineData("master", -0.25f, 1f, 0.75f)]
+    public void Balance_MatchesTheLaw(string name, float pan, float left, float right)
+    {
+        using EngineRig rig = new(setup: Setup(new AudioBusSetup { Name = name, Volume = 2f, Pan = pan }));
+
+        Play(rig, "music");
+
+        AssertFrames(400, t => t < 300 ? ((t + 1) * 2f * left, -(t + 1) * 2f * right) : default, rig.Render(400));
+    }
+
+    // leaf and side feed middle, middle feeds top, and top and other feed master.
+    [Theory]
+    [InlineData("", "", "master top middle leaf side other")]
+    [InlineData("leaf", "", "master top middle leaf")]
+    [InlineData("middle", "", "master top middle leaf side")]
+    [InlineData("master", "", "master top middle leaf side other")]
+    [InlineData("leaf other", "", "master top middle leaf other")]
+    [InlineData("top side", "", "master top middle leaf side")]
+    [InlineData("leaf", "top", "master")]
+    [InlineData("leaf", "leaf", "master top middle")]
+    [InlineData("leaf", "other", "master top middle leaf")]
+    [InlineData("", "middle", "master top other")]
+    [InlineData("", "side", "master top middle leaf other")]
+    [InlineData("", "master", "")]
+    public void Solo_FollowsTheTree(string soloed, string muted, string audible)
+    {
+        // A voice plays on each bus, each at half the volume of the one before, so the output tells which ones are heard.
+        string[] names = ["master", "top", "middle", "leaf", "side", "other"];
+        string?[] parents = [null, null, "top", "middle", "middle", null];
+        AudioBusSetup[] buses = [.. names.Zip(parents, (name, parent) => new AudioBusSetup
+        {
+            Name = name, Parent = parent, Solo = soloed.Split(' ').Contains(name), Mute = muted.Split(' ').Contains(name),
+        })];
+        using EngineRig rig = new(setup: Setup([buses[3], buses[1], buses[5], buses[2], buses[0], buses[4]]));
+
+        for (int i = 0; i < names.Length; i++)
+        {
+            Play(rig, names[i], VolumeOf(i));
+        }
+
+        float gain = Enumerable.Range(0, names.Length).Where(i => audible.Split(' ').Contains(names[i])).Sum(VolumeOf);
+        AssertFrames(400, t => t < 300 ? RampFrame(t, gain) : default, rig.Render(400));
+
+        static float VolumeOf(int voice) => 4f / (1 << voice);
+    }
+
+    [Theory]
     [InlineData("a>b b>c c", "a b c music sfx ui voice master")]
     [InlineData("master c b>c a>b", "a b c music sfx ui voice master")]
     [InlineData("x p d>p", "x d p music sfx ui voice master")]

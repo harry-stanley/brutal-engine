@@ -418,6 +418,10 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         voice = default;
     }
 
+    /// <summary>Gets what each side of a stereo sound, a clip's or a bus's, is turned down to.</summary>
+    /// <param name="pan">Its pan, from -1 to 1.</param>
+    internal static (float Left, float Right) Balance(float pan) => (pan > 0f ? 1f - pan : 1f, pan < 0f ? 1f + pan : 1f);
+
     private int FadeFrames(float seconds) =>
         Math.Max(_shortestFade, (int)Math.Round((double)seconds * _sampleRate, MidpointRounding.AwayFromZero));
 
@@ -431,6 +435,6 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             return ((float)cos, (float)sin);
         }
 
-        return (pan > 0f ? 1f - pan : 1f, pan < 0f ? 1f + pan : 1f);
+        return Balance(pan);
     }
 }

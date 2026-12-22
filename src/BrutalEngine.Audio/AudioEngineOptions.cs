@@ -38,7 +38,7 @@ public sealed record AudioEngineOptions
     /// <value><see cref="TimeProvider.System"/> by default; must not be <see langword="null"/>.</value>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
-    /// <summary>The mixer's buses: which there are, which bus each one feeds, and how loud each one is.</summary>
+    /// <summary>The mixer's buses: which there are, which bus each one feeds, and what is heard of each one.</summary>
     /// <value>
     /// <see cref="AudioMixerSetup.Default"/> by default, a new object for every options object, so two of these are equal only
     /// when they share a setup. Must not be <see langword="null"/>, and must keep the rules of a valid
@@ -46,9 +46,9 @@ public sealed record AudioEngineOptions
     /// lists don't reach the engine.
     /// </value>
     /// <remarks>
-    /// The mixer applies <see cref="AudioBusSetup.Volume"/>. <see cref="AudioBusSetup.Pan"/>, <see cref="AudioBusSetup.Mute"/>
-    /// and <see cref="AudioBusSetup.Solo"/> aren't applied yet, and no kind of effect runs yet: the limiter of the default
-    /// setup doesn't limit anything.
+    /// The mixer applies <see cref="AudioBusSetup.Volume"/>, <see cref="AudioBusSetup.Pan"/>, <see cref="AudioBusSetup.Mute"/>
+    /// and <see cref="AudioBusSetup.Solo"/>. No kind of effect runs yet: the limiter of the default setup doesn't limit
+    /// anything.
     /// </remarks>
     public AudioMixerSetup Setup { get; init; } = AudioMixerSetup.Default;
 
