@@ -115,6 +115,14 @@
           "Microsoft.Extensions.Logging.Console": "10.0.0"
         }
       },
+      "Ahwoo.BRUTAL.Sdl.Mixer.Native": {
+        "type": "Transitive",
+        "resolved": "2026.10.3",
+        "contentHash": "2w4Q6oRqjdjVzTc6CqFO4LsML9SrokoogNtlqJPe9UfajM53qewCTk5kH0lriNCp3artTiKUQKzNi6pMq7HhKQ==",
+        "dependencies": {
+          "Ahwoo.BRUTAL.Sdl.Native": "2026.10.3"
+        }
+      },
       "Ahwoo.BRUTAL.Sdl.Native": {
         "type": "Transitive",
         "resolved": "2026.10.3",
@@ -344,6 +352,15 @@
           "BrutalEngine.Core": "[1.0.0, )"
         }
       },
+      "brutalengine.audio.sdl3": {
+        "type": "Project",
+        "dependencies": {
+          "Ahwoo.Brutal.Sdl": "[2026.10.3, )",
+          "Ahwoo.Brutal.Sdl.Mixer": "[2026.10.3, )",
+          "BrutalEngine.Audio": "[1.0.0, )",
+          "BrutalEngine.Core": "[1.0.0, )"
+        }
+      },
       "brutalengine.core": {
         "type": "Project"
       },
@@ -476,6 +493,19 @@
           "Ahwoo.BRUTAL.Interop": "2026.10.2",
           "Ahwoo.BRUTAL.Logging": "2026.10.3",
           "Ahwoo.BRUTAL.Sdl.Native": "2026.10.3"
+        }
+      },
+      "Ahwoo.BRUTAL.Sdl.Mixer": {
+        "type": "CentralTransitive",
+        "requested": "[2026.10.3, )",
+        "resolved": "2026.10.3",
+        "contentHash": "AAymGgjXb3hZlHJb0pnu108qLO8qD3QkzxBxUR8LhRnJREvzstLrKaccNK6n4RtV1wi2iQICV1HHnJ32FDju+g==",
+        "dependencies": {
+          "Ahwoo.BRUTAL.Core": "2026.10.4",
+          "Ahwoo.BRUTAL.Interop": "2026.10.2",
+          "Ahwoo.BRUTAL.Logging": "2026.10.3",
+          "Ahwoo.BRUTAL.Sdl": "2026.10.3",
+          "Ahwoo.BRUTAL.Sdl.Mixer.Native": "2026.10.3"
         }
       },
       "Ahwoo.BRUTAL.Vulkan": {
