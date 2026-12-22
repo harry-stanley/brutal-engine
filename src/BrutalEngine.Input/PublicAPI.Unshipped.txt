@@ -142,6 +142,17 @@ BrutalEngine.Input.InputService.InputService(BrutalEngine.Input.InputOptions! op
 BrutalEngine.Input.InputService.Map.get -> BrutalEngine.Input.InputMap!
 BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
 BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Input.ActionId action) -> bool
+BrutalEngine.Input.MouseSnapshot
+BrutalEngine.Input.MouseSnapshot.Buttons.get -> BrutalEngine.Platform.MouseButtons
+BrutalEngine.Input.MouseSnapshot.Buttons.init -> void
+BrutalEngine.Input.MouseSnapshot.Deconstruct(out System.Numerics.Vector2 Position, out BrutalEngine.Platform.MouseButtons Buttons, out bool IsInWindow) -> void
+BrutalEngine.Input.MouseSnapshot.Equals(BrutalEngine.Input.MouseSnapshot other) -> bool
+BrutalEngine.Input.MouseSnapshot.IsInWindow.get -> bool
+BrutalEngine.Input.MouseSnapshot.IsInWindow.init -> void
+BrutalEngine.Input.MouseSnapshot.MouseSnapshot() -> void
+BrutalEngine.Input.MouseSnapshot.MouseSnapshot(System.Numerics.Vector2 Position, BrutalEngine.Platform.MouseButtons Buttons, bool IsInWindow) -> void
+BrutalEngine.Input.MouseSnapshot.Position.get -> System.Numerics.Vector2
+BrutalEngine.Input.MouseSnapshot.Position.init -> void
 BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.ProcessorKind.Deadzone = 1 -> BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.ProcessorKind.Invert = 3 -> BrutalEngine.Input.ProcessorKind
@@ -171,6 +182,7 @@ override BrutalEngine.Input.InputOptions.Equals(object? obj) -> bool
 override BrutalEngine.Input.InputOptions.GetHashCode() -> int
 override BrutalEngine.Input.InputOptions.ToString() -> string!
 override BrutalEngine.Input.InputProcessor.GetHashCode() -> int
+override BrutalEngine.Input.MouseSnapshot.GetHashCode() -> int
 static BrutalEngine.Input.ActionId.operator !=(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.ActionId.operator ==(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.Axis1DAction.operator !=(BrutalEngine.Input.Axis1DAction left, BrutalEngine.Input.Axis1DAction right) -> bool
@@ -209,6 +221,8 @@ static BrutalEngine.Input.InputProcessor.Normalize() -> BrutalEngine.Input.Input
 static BrutalEngine.Input.InputProcessor.Scale(float x, float y) -> BrutalEngine.Input.InputProcessor
 static BrutalEngine.Input.InputProcessor.operator !=(BrutalEngine.Input.InputProcessor left, BrutalEngine.Input.InputProcessor right) -> bool
 static BrutalEngine.Input.InputProcessor.operator ==(BrutalEngine.Input.InputProcessor left, BrutalEngine.Input.InputProcessor right) -> bool
+static BrutalEngine.Input.MouseSnapshot.operator !=(BrutalEngine.Input.MouseSnapshot left, BrutalEngine.Input.MouseSnapshot right) -> bool
+static BrutalEngine.Input.MouseSnapshot.operator ==(BrutalEngine.Input.MouseSnapshot left, BrutalEngine.Input.MouseSnapshot right) -> bool
 ~override BrutalEngine.Input.ActionId.Equals(object obj) -> bool
 ~override BrutalEngine.Input.ActionId.ToString() -> string
 ~override BrutalEngine.Input.Axis1DAction.Equals(object obj) -> bool
@@ -222,3 +236,5 @@ static BrutalEngine.Input.InputProcessor.operator ==(BrutalEngine.Input.InputPro
 ~override BrutalEngine.Input.InputControl.Equals(object obj) -> bool
 ~override BrutalEngine.Input.InputProcessor.Equals(object obj) -> bool
 ~override BrutalEngine.Input.InputProcessor.ToString() -> string
+~override BrutalEngine.Input.MouseSnapshot.Equals(object obj) -> bool
+~override BrutalEngine.Input.MouseSnapshot.ToString() -> string
