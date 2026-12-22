@@ -60,6 +60,9 @@ public sealed class SpriteShaderGpuTests(ITestOutputHelper output)
 
             // The white texel, half transparent: x 14 to 22 and y 32 to 48, the pixels (36..52, 30..46).
             new(new Vector2(8, 0), new Vector2(0, 16), new Vector2(14, 32), new Vector4(0, 0, 0.25f, 0.25f), 0xFF804080, 7),
+
+            // The translucent texel (100, 60, 20, 204) in the same colour: x 14 to 22 and y 4 to 20, the pixels (8..24, 30..46).
+            new(new Vector2(8, 0), new Vector2(0, 16), new Vector2(14, 4), new Vector4(0.5f, 0.5f, 0.75f, 0.75f), 0xFF804080, 7),
         ];
         TextureHandle texture = device.CreateTexture(new TextureDescription { Format = TextureFormat.Rgba8UnormSrgb, Width = 4, Height = 4, Usage = TextureUsage.Sampled | TextureUsage.CopyDestination }).Value;
         Assert.True(device.WriteTexture(new TextureWrite { Target = new TextureLocation(texture), Region = new TextureRegion(0, 0, 4, 4) }, _texels).IsSuccess);
@@ -128,6 +131,12 @@ public sealed class SpriteShaderGpuTests(ITestOutputHelper output)
         // Over 0.49804 of the clear colour (0.12451, 0.24902, 0.06225, 0.12451): (0.62647, 0.35737, 0.08799) encodes to
         // (207.4, 161.2, 83.7), and alpha is 0.62647, 159.75.
         ( >= 36 and < 52, >= 30 and < 46) => [207, 161, 84, 160],
+
+        // That texel times that colour, channel by channel: (0.12744, 0.04519, 0.00700) times (0.50196, 0.10835, 0.02574)
+        // is (0.06397, 0.00490, 0.00018), and alpha is 0.8 times 0.50196 = 0.40157. Over 0.59843 of the clear colour
+        // (0.14961, 0.29922, 0.07480, 0.14961): (0.21358, 0.30411, 0.07498) encodes to (127.4, 149.8, 77.4), and alpha is
+        // 0.55118, 140.55.
+        ( >= 8 and < 24, >= 30 and < 46) => [127, 150, 77, 141],
 
         // The clear colour (0.25, 0.5, 0.125) encodes to (137.0, 187.5, 99.1), and alpha 0.25 is 63.75.
         _ => [137, 188, 99, 64],
