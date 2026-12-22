@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Core;
@@ -150,7 +151,7 @@ internal static class MixerSetupJson
     private static float Finite(float number, string path) =>
         float.IsFinite(number) ? number : throw Problem(path, "the number is too large");
 
-    private static T[] Map<TDocument, T>(TDocument[] documents, string path, Func<TDocument, string, T> map)
+    private static IReadOnlyList<T> Map<TDocument, T>(TDocument[] documents, string path, Func<TDocument, string, T> map)
     {
         var items = new T[documents.Length];
         for (int i = 0; i < items.Length; i++)
@@ -160,7 +161,8 @@ internal static class MixerSetupJson
             items[i] = documents[i] is { } document ? map(document, itemPath) : throw Problem(itemPath, "unexpected null");
         }
 
-        return items;
+        // Not the array itself, which a cast of the setup's list would make writable.
+        return [.. items];
     }
 
     // A problem the serializer can't see. Without a position: the documents don't keep any.

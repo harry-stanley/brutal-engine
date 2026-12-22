@@ -63,6 +63,20 @@ public sealed class AudioMixerSetupJsonTests
         Assert.DoesNotContain((byte)'\r', written);
     }
 
+    // Like the lists of AudioMixerSetup.Default: a cast doesn't make them writable.
+    [Fact]
+    public void ReadSetup_HasReadOnlyLists()
+    {
+        AudioBusSetup master = AssertRead(Example()).Buses[0];
+        var buses = (IList<AudioBusSetup>)AssertRead(Example()).Buses;
+        var effects = (IList<AudioEffectSettings>)master.Effects;
+
+        _ = Assert.Throws<NotSupportedException>(() => buses[0] = _wind);
+        _ = Assert.Throws<NotSupportedException>(() => effects[0] = default);
+        Assert.Equal("master", buses[0].Name);
+        Assert.Equal(AudioEffectKind.Limiter, effects[0].Kind);
+    }
+
     // Each property on a bus of its own, so a reader that swaps two of them fails, and none in declaration order.
     [Fact]
     public void BusProperties_AreRead()

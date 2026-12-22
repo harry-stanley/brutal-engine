@@ -116,8 +116,8 @@ public sealed record AudioMixerSetup
     /// </remarks>
     /// <param name="utf8">The mixer setup as UTF-8 JSON, without a byte order mark. Not kept.</param>
     /// <returns>
-    /// The setup with the buses the file lists, in its order, without adding the built-in ones it leaves out; or an error
-    /// naming the first failure.
+    /// The setup with the buses the file lists, in its order, without adding the built-in ones it leaves out, and with
+    /// lists that can't be changed; or an error naming the first failure.
     /// </returns>
     public static Result<AudioMixerSetup> FromJson(ReadOnlySpan<byte> utf8)
     {
