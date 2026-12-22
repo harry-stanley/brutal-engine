@@ -183,6 +183,7 @@ override BrutalEngine.Audio.Backend.AudioDeviceRequest.GetHashCode() -> int
 static BrutalEngine.Audio.AudioBus.operator !=(BrutalEngine.Audio.AudioBus left, BrutalEngine.Audio.AudioBus right) -> bool
 static BrutalEngine.Audio.AudioBus.operator ==(BrutalEngine.Audio.AudioBus left, BrutalEngine.Audio.AudioBus right) -> bool
 static BrutalEngine.Audio.AudioClip.Create(System.ReadOnlySpan<float> interleaved, BrutalEngine.Audio.AudioFormat format, BrutalEngine.Core.Memory.INativeAllocator! allocator) -> BrutalEngine.Audio.AudioClip!
+static BrutalEngine.Audio.AudioClip.Load(System.ReadOnlySpan<byte> payload, BrutalEngine.Core.Memory.INativeAllocator! allocator, string? name) -> BrutalEngine.Core.Result<BrutalEngine.Audio.AudioClip!>
 static BrutalEngine.Audio.AudioEngine.Create(BrutalEngine.Audio.Backend.IAudioBackend? backend, BrutalEngine.Audio.AudioEngineOptions! options) -> BrutalEngine.Audio.AudioEngine!
 static BrutalEngine.Audio.AudioEngineOptions.operator !=(BrutalEngine.Audio.AudioEngineOptions? left, BrutalEngine.Audio.AudioEngineOptions? right) -> bool
 static BrutalEngine.Audio.AudioEngineOptions.operator ==(BrutalEngine.Audio.AudioEngineOptions? left, BrutalEngine.Audio.AudioEngineOptions? right) -> bool

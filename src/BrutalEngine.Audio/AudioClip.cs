@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
 using System.Threading;
+using BrutalEngine.Audio.Internal;
+using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
 
 namespace BrutalEngine.Audio;
@@ -11,9 +13,10 @@ namespace BrutalEngine.Audio;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Memory: the samples live in one 16-byte-aligned block from the allocator given to <see cref="Create"/>, freed
-/// through the same allocator exactly once, by whichever thread drops the clip's last reference. The allocator must
-/// therefore be safe to call from every thread that may dispose the clip or release a voice's reference.
+/// Memory: the samples live in one 16-byte-aligned block from the allocator given to <see cref="Create"/> or
+/// <see cref="Load"/>, freed through the same allocator exactly once, by whichever thread drops the clip's last
+/// reference. The allocator must therefore be safe to call from every thread that may dispose the clip or release a
+/// voice's reference.
 /// </para>
 /// <para>
 /// Disposal while playing is safe: the clip counts references, one for its owner and one per voice playing it.
@@ -22,13 +25,17 @@ namespace BrutalEngine.Audio;
 /// </para>
 /// <para>
 /// Threading: immutable once created; every member may be called from any thread. No member allocates managed memory
-/// except <see cref="Create"/> and a member that throws (its exception).
+/// except <see cref="Create"/>, <see cref="Load"/> and a member that throws (its exception).
 /// </para>
 /// </remarks>
 public sealed unsafe class AudioClip : IDisposable
 {
-    private const int MinSampleRate = 8_000;
-    private const int MaxSampleRate = 192_000;
+    /// <summary>The lowest sample rate a clip can have, in Hz.</summary>
+    internal const int MinSampleRate = 8_000;
+
+    /// <summary>The highest sample rate a clip can have, in Hz.</summary>
+    internal const int MaxSampleRate = 192_000;
+
     private const nuint BlockAlignment = 16;
 
     // The reference count: bit 0 is the owner's reference, set until Dispose; the bits above count the voices' references
@@ -45,19 +52,25 @@ public sealed unsafe class AudioClip : IDisposable
     // Sound: the caller checked that sampleCount is at least 1 and a whole number of frames, so the size is above 0;
     // Allocate returns a block of exactly SizeBytes bytes, 16-byte aligned (more than any sample needs) and never null.
     // The block isn't initialised: the caller fills all of it before it hands the clip out.
-    private AudioClip(AudioFormat format, AudioSampleFormat sampleFormat, long sampleCount, INativeAllocator allocator)
+    private AudioClip(
+        AudioFormat format, AudioSampleFormat sampleFormat, long sampleCount, long loopStartFrame, string? name, INativeAllocator allocator)
     {
         _allocator = allocator;
         _sampleCount = sampleCount;
+        Name = name;
         Format = format;
         SampleFormat = sampleFormat;
         FrameCount = sampleCount / format.Channels;
+        LoopStartFrame = loopStartFrame;
         SizeBytes = sampleCount * SampleSize(sampleFormat);
         _samples = allocator.Allocate((nuint)SizeBytes, BlockAlignment);
     }
 
     /// <summary>Gets the clip's name, for diagnostics.</summary>
-    /// <value>Always <see langword="null"/> for a clip made by <see cref="Create"/>.</value>
+    /// <value>
+    /// The name given to <see cref="Load"/>, which may be <see langword="null"/>; always <see langword="null"/> for a
+    /// clip made by <see cref="Create"/>.
+    /// </value>
     public string? Name { get; }
 
     /// <summary>Gets the clip's sample rate and channel count.</summary>
@@ -65,7 +78,10 @@ public sealed unsafe class AudioClip : IDisposable
     public AudioFormat Format { get; }
 
     /// <summary>Gets how each sample is stored in the block.</summary>
-    /// <value><see cref="AudioSampleFormat.Float32"/> for a clip made by <see cref="Create"/>.</value>
+    /// <value>
+    /// <see cref="AudioSampleFormat.Float32"/> for a clip made by <see cref="Create"/>; the payload's own format for one
+    /// made by <see cref="Load"/>, which converts nothing.
+    /// </value>
     public AudioSampleFormat SampleFormat { get; }
 
     /// <summary>Gets the number of frames: one sample per channel each.</summary>
@@ -73,7 +89,10 @@ public sealed unsafe class AudioClip : IDisposable
     public long FrameCount { get; }
 
     /// <summary>Gets the frame a looping voice jumps back to when it reaches the end.</summary>
-    /// <value>0 for a clip made by <see cref="Create"/>; always less than <see cref="FrameCount"/>.</value>
+    /// <value>
+    /// 0 for a clip made by <see cref="Create"/>, the payload's loop start for one made by <see cref="Load"/>; always
+    /// less than <see cref="FrameCount"/>.
+    /// </value>
     public long LoopStartFrame { get; }
 
     /// <summary>Gets how long the clip plays at its own rate.</summary>
@@ -152,10 +171,55 @@ public sealed unsafe class AudioClip : IDisposable
             }
         }
 
-        AudioClip clip = new(format, AudioSampleFormat.Float32, interleaved.Length, allocator);
+        AudioClip clip = new(format, AudioSampleFormat.Float32, interleaved.Length, loopStartFrame: 0, name: null, allocator);
 
         // Sound: the clip's block holds exactly interleaved.Length floats, and the copy fills it.
         interleaved.CopyTo(new Span<float>(clip._samples, interleaved.Length));
+        return clip;
+    }
+
+    /// <summary>Loads a clip from a cooked clip payload (kind <c>ACLP</c>), copying its samples into native memory.</summary>
+    /// <param name="payload">
+    /// The whole payload and nothing else, at any address: a 20-byte little-endian header, then the interleaved samples.
+    /// The clip keeps a copy, so the span may change afterwards.
+    /// </param>
+    /// <param name="allocator">Where the PCM block comes from; it must outlive the clip's last reference.</param>
+    /// <param name="name">The clip's <see cref="Name"/>, kept as given; <see langword="null"/> for none.</param>
+    /// <returns>
+    /// The clip, with the payload's format, sample format, loop start and exact samples; the caller owns it and disposes
+    /// it. Otherwise an error whose message names the field that is wrong and its value:
+    /// <see cref="ErrorKind.Unsupported"/> for a version above 1, more than 2 channels or a sample rate outside 8,000 to
+    /// 192,000 Hz, and <see cref="ErrorKind.InvalidData"/> for everything else.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="allocator"/> is <see langword="null"/> (checked first).</exception>
+    /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
+    /// <remarks>
+    /// <para>
+    /// The checks run in this order, and the first that fails is the one reported: the payload holds a header; the
+    /// version is 1; the sample format is 1 (<see cref="AudioSampleFormat.Int16"/>) or 2
+    /// (<see cref="AudioSampleFormat.Float32"/>); 1 or 2 channels; the sample rate; at least 1 frame, and at most 1 GiB
+    /// of samples; the loop start is less than the frame count; the reserved field is 0; the payload is exactly as long
+    /// as the header says.
+    /// </para>
+    /// <para>
+    /// Native memory is allocated only after every check has passed, so a bad payload never reaches the allocator. Any
+    /// thread may call it.
+    /// </para>
+    /// </remarks>
+    public static Result<AudioClip> Load(ReadOnlySpan<byte> payload, INativeAllocator allocator, string? name)
+    {
+        ArgumentNullException.ThrowIfNull(allocator);
+        Result<ClipPayload> read = ClipPayload.Read(payload);
+        if (read.TryGetError(out EngineError error))
+        {
+            return error;
+        }
+
+        ClipPayload header = read.Value;
+        AudioClip clip = new(header.Format, header.SampleFormat, header.SampleCount, header.LoopStartFrame, name, allocator);
+
+        // Sound: the clip's block holds exactly SizeBytes bytes, at most 1 GiB, and the copy fills it.
+        header.CopySamples(payload, new Span<byte>(clip._samples, (int)clip.SizeBytes));
         return clip;
     }
 
