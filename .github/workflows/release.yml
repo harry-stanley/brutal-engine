@@ -298,8 +298,8 @@ jobs:
     permissions:
       contents: write # creates the release
       actions: read # downloads this run's artifacts
+    # GH_TOKEN isn't here: only the two steps that call gh have it.
     env:
-      GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       TAG: ${{ needs.check.outputs.tag }}
       LABEL: ${{ needs.check.outputs.label }}
@@ -314,6 +314,7 @@ jobs:
         run: bash .github/scripts/release-checksums-test.sh
       - name: Download the notes and the sample archives
         env:
+          GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -351,6 +352,8 @@ jobs:
           sha256sum --check --strict SHA256SUMS
       - name: Create the release
         if: needs.check.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           flags=(--verify-tag --title "$TAG" --notes-file release/notes/release-body.md)
