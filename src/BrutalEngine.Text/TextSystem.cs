@@ -14,8 +14,12 @@ namespace BrutalEngine.Text;
 /// <remarks>
 /// <para>
 /// Each text system has a FreeType library of its own, so several can exist at once, on the same thread or on different
-/// ones, and share nothing. FreeType is set up without reading the environment: the <c>FREETYPE_PROPERTIES</c>
-/// variable has no effect.
+/// ones. They share only the allocator and the logger, when they were created with the same ones. Systems on different
+/// threads can share an allocator only if it's thread-safe, which its own docs say
+/// (<see cref="INativeAllocator"/> doesn't promise it); every <see cref="Logger"/> is.
+/// </para>
+/// <para>
+/// FreeType is set up without reading the environment: the <c>FREETYPE_PROPERTIES</c> variable has no effect.
 /// </para>
 /// <para>
 /// Ownership: whoever calls <see cref="Create"/> disposes the system. Every block of unmanaged memory it uses, FreeType's
@@ -101,7 +105,8 @@ public sealed unsafe class TextSystem : IDisposable
     /// </exception>
     /// <remarks>
     /// Load-time work: it loads FreeType on first use and allocates managed and unmanaged memory. Exceptions for misuse
-    /// are thrown before anything is allocated from the allocator. Any thread may call it.
+    /// are thrown before anything is allocated from the allocator. Any thread may call it. If the allocator refuses a
+    /// free while a failed creation cleans up, that is logged as an error, and the original error is still returned.
     /// </remarks>
     public static Result<TextSystem> Create(TextSystemOptions options) =>
         CreateCore(options, ImportBinding.BindDoneLibrary, ImportBinding.BindAll);
@@ -167,13 +172,15 @@ public sealed unsafe class TextSystem : IDisposable
             {
                 if (library != 0)
                 {
-                    CloseLibrary(library, allocator, log);
+                    CloseLibrary(library, log);
                 }
 
                 if (memory != null)
                 {
                     FreeTypeMemory.Destroy(memory);
                 }
+
+                LogRefusedFree(allocator, log);
             }
         }
     }
@@ -182,8 +189,9 @@ public sealed unsafe class TextSystem : IDisposable
     /// Closes the FreeType library and frees its memory. Later calls do nothing; every other member then throws.
     /// </summary>
     /// <remarks>
-    /// Logs an error, and still releases the rest, if FreeType fails to close or if the allocator refused a free FreeType
-    /// asked for. Doesn't dispose the options' allocator or logger.
+    /// Logs an error, and still releases the rest, if FreeType fails to close or if the allocator refuses a free; of
+    /// several refused frees, it logs the first. Doesn't throw for either, and doesn't dispose the options' allocator or
+    /// logger.
     /// </remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the creating thread, even when the system is already disposed.
@@ -197,8 +205,9 @@ public sealed unsafe class TextSystem : IDisposable
         }
 
         _disposed = true;
-        CloseLibrary(_library, _allocator, _log);
+        CloseLibrary(_library, _log);
         FreeTypeMemory.Destroy(_memory);
+        LogRefusedFree(_allocator, _log);
     }
 
     private static string ReadVersion(nint library)
@@ -209,16 +218,20 @@ public sealed unsafe class TextSystem : IDisposable
         return string.Create(CultureInfo.InvariantCulture, $"{major}.{minor}.{patch}");
     }
 
-    private static void CloseLibrary(nint library, FreeTypeAllocator allocator, LogCategory log)
+    private static void CloseLibrary(nint library, LogCategory log)
     {
         if (FtCheck.Check(FreeTypeNative.DoneLibrary(library), "FT_Done_Library").TryGetError(out EngineError error))
         {
             log.Error($"The FreeType library was not closed: {error.Message}");
         }
+    }
 
+    // Called last, once the memory record is freed too: that free can be the one that was refused.
+    private static void LogRefusedFree(FreeTypeAllocator allocator, LogCategory log)
+    {
         if (allocator.FreeFailure is { } failure)
         {
-            log.Error($"The text system's allocator refused to free FreeType's memory: {failure.Message}");
+            log.Error($"The text system's allocator refused to free memory: {failure.Message}");
         }
     }
 
@@ -229,8 +242,8 @@ public sealed unsafe class TextSystem : IDisposable
     }
 
     /// <summary>
-    /// The options' allocator as FreeType's callbacks reach it: passes every call on, and remembers the failures that
-    /// can't get out through FreeType.
+    /// The options' allocator as the memory record and FreeType's callbacks reach it: passes every call on, and remembers
+    /// the failures that <see cref="FreeTypeMemory"/> and FreeType don't report.
     /// </summary>
     private sealed class FreeTypeAllocator(INativeAllocator inner) : INativeAllocator
     {

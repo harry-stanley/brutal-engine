@@ -20,7 +20,7 @@ namespace BrutalEngine.Text.Tests;
 /// The text system's life on the real FreeType library: creation, its failures, the owner thread and disposal
 /// (docs/design/text.md, sections 1, 2 and 12).
 /// </summary>
-public sealed class TextSystemTests
+public sealed partial class TextSystemTests
 {
     private const string PinnedVersion = "2.14.3";
     private const string DisposeMember = "TextSystem.Dispose";
@@ -217,6 +217,23 @@ public sealed class TextSystemTests
         allocator.ThrowIfLeaks();
     }
 
+    [Fact]
+    public void Create_FailsAndTheRecordCannotBeFreed_ReturnsItsErrorAndLogsTheFree()
+    {
+        TrackingAllocator tracking = NewAllocator();
+        ScriptedAllocator allocator = new(tracking) { RefuseRecordFree = true };
+        RecordingSink sink = new();
+        using Logger logger = NewLogger(sink);
+        var expected = EngineError.Native(7, "A binding call failed.");
+
+        Result<TextSystem> result = TextSystem.CreateCore(
+            new TextSystemOptions { Allocator = allocator, Logger = logger }, ImportBinding.BindDoneLibrary, _ => expected);
+
+        Assert.Equal(expected, result.Error);
+        AssertRefusedFreeLogged(sink, "Injected free failure 1.");
+        AssertOnlyTheRecordIsLeft(tracking, allocator);
+    }
+
     // A missing library, or a missing FT_Done_Library, must show before there's a library to close.
     [Theory]
     [InlineData(typeof(DllNotFoundException), true)]
@@ -313,6 +330,26 @@ public sealed class TextSystemTests
     public Task Create_WithFreetypePropertiesSet_Succeeds() =>
         RunAloneInAChildProcess(nameof(Create_Succeeds_ReportsVersion), "truetype:interpreter-version=x ::= cff");
 
+    // FreeType ignores a malformed value, so only a valid one that isn't the default shows whether it was read.
+    [Fact]
+    public Task Create_WithInterpreterVersionInTheEnvironment_KeepsTheDefault() =>
+        RunAloneInAChildProcess(nameof(Create_InterpreterVersionIsTheDefault), "truetype:interpreter-version=35");
+
+    [Fact]
+    public unsafe void Create_InterpreterVersionIsTheDefault()
+    {
+        using TextSystem system = Create(NewAllocator());
+        uint version = 0;
+
+        // Sound: the library is live, the UTF-8 literals are zero-terminated, and FreeType writes one FT_UInt.
+        fixed (byte* module = "truetype"u8, property = "interpreter-version"u8)
+        {
+            Assert.Equal(0, PropertyGet(LibraryOf(system), module, property, &version));
+        }
+
+        Assert.Equal(40u, version);
+    }
+
     [Theory]
     [MemberData(nameof(Members))]
     public void Members_OtherThread_Throw(string member)
@@ -383,9 +420,10 @@ public sealed class TextSystemTests
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
-    public void DisposeOrFailedCreate_LetsTheAllocatorGo(int failingCall)
+    [InlineData(0, true)]
+    public void DisposeOrFailedCreate_LetsTheAllocatorGo(int failingCall, bool refuseRecordFree = false)
     {
-        WeakReference allocator = CreateAndDispose(failingCall);
+        WeakReference allocator = CreateAndDispose(failingCall, refuseRecordFree);
 
         for (int i = 0; i < 10 && allocator.IsAlive; i++)
         {
@@ -424,14 +462,44 @@ public sealed class TextSystemTests
         using Logger logger = NewLogger(sink);
         TextSystem system = TextSystem.Create(new TextSystemOptions { Allocator = allocator, Logger = logger }).Value;
 
-        allocator.RefuseNextFree = true;
+        allocator.FreesToRefuse = 1;
         system.Dispose();
 
-        (LogLevel level, string category, string message) = Assert.Single(sink.Entries);
-        Assert.Equal((LogLevel.Error, "Text"), (level, category));
-        Assert.Contains("Injected free failure.", message, StringComparison.Ordinal);
+        AssertRefusedFreeLogged(sink, "Injected free failure 1.");
         Assert.Equal(1, tracking.LiveAllocationCount);
         Assert.Equal(allocator.FirstAllocated, allocator.Freed[^1]);
+    }
+
+    [Fact]
+    public void Dispose_AllocatorRefusesTwoFrees_LogsTheFirstOnce()
+    {
+        TrackingAllocator tracking = NewAllocator();
+        ScriptedAllocator allocator = new(tracking);
+        RecordingSink sink = new();
+        using Logger logger = NewLogger(sink);
+        TextSystem system = TextSystem.Create(new TextSystemOptions { Allocator = allocator, Logger = logger }).Value;
+
+        allocator.FreesToRefuse = 2;
+        system.Dispose();
+
+        AssertRefusedFreeLogged(sink, "Injected free failure 1.");
+        Assert.Equal(2, tracking.LiveAllocationCount);
+    }
+
+    // The record is the last block freed, after FreeType has closed.
+    [Fact]
+    public void Dispose_AllocatorRefusesToFreeTheRecord_LogsItAndFreesTheRest()
+    {
+        TrackingAllocator tracking = NewAllocator();
+        ScriptedAllocator allocator = new(tracking) { RefuseRecordFree = true };
+        RecordingSink sink = new();
+        using Logger logger = NewLogger(sink);
+        TextSystem system = TextSystem.Create(new TextSystemOptions { Allocator = allocator, Logger = logger }).Value;
+
+        system.Dispose();
+
+        AssertRefusedFreeLogged(sink, "Injected free failure 1.");
+        AssertOnlyTheRecordIsLeft(tracking, allocator);
     }
 
     [Fact]
@@ -446,6 +514,10 @@ public sealed class TextSystemTests
     // Sound: a ref to a private field of a live object; the field is the library handle TextSystem keeps.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_library")]
     private static extern ref nint LibraryOf(TextSystem system);
+
+    // FT_Error FT_Property_Get(FT_Library, const FT_String*, const FT_String*, void*): freetype/ftmodapi.h:476-479.
+    [LibraryImport("freetype", EntryPoint = "FT_Property_Get")]
+    private static unsafe partial int PropertyGet(nint library, byte* module, byte* property, void* value);
 
     private static TrackingAllocator NewAllocator() => new(new HeapAllocator(), nameof(TextSystemTests));
 
@@ -481,10 +553,20 @@ public sealed class TextSystemTests
         Assert.Equal(member, Assert.IsType<WrongThreadException>(error).ApiName);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference CreateAndDispose(int failingCall)
+    private static void AssertRefusedFreeLogged(RecordingSink sink, string failure)
     {
-        ScriptedAllocator allocator = new(new HeapAllocator()) { FailingCall = failingCall };
+        (LogLevel level, string category, string message) = Assert.Single(sink.Entries);
+        Assert.Equal((LogLevel.Error, "Text"), (level, category));
+        Assert.Contains(failure, message, StringComparison.Ordinal);
+    }
+
+    private static void AssertOnlyTheRecordIsLeft(TrackingAllocator tracking, ScriptedAllocator allocator) =>
+        Assert.Equal(allocator.FirstAllocated, Assert.Single(tracking.GetLiveAllocations()).Address);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference CreateAndDispose(int failingCall, bool refuseRecordFree)
+    {
+        ScriptedAllocator allocator = new(new HeapAllocator()) { FailingCall = failingCall, RefuseRecordFree = refuseRecordFree };
         Result<TextSystem> result = TextSystem.Create(new TextSystemOptions { Allocator = allocator });
         Assert.Equal(failingCall == 0, result.IsSuccess);
         result.GetValueOrDefault(null!)?.Dispose();
@@ -561,6 +643,7 @@ public sealed class TextSystemTests
     private sealed unsafe class ScriptedAllocator(INativeAllocator inner) : INativeAllocator
     {
         private int _calls;
+        private int _refusedFrees;
 
         /// <summary>The allocation that throws, counted from 1; 0 fails none.</summary>
         public int FailingCall { get; init; }
@@ -570,7 +653,11 @@ public sealed class TextSystemTests
 
         public bool Failed { get; private set; }
 
-        public bool RefuseNextFree { get; set; }
+        /// <summary>How many of the next frees throw. Each message has its number, counted from 1.</summary>
+        public int FreesToRefuse { get; set; }
+
+        /// <summary>Whether freeing the first block, which is the memory record, throws.</summary>
+        public bool RefuseRecordFree { get; init; }
 
         public nint FirstAllocated { get; private set; }
 
@@ -595,10 +682,10 @@ public sealed class TextSystemTests
 
         public void Free(void* memory)
         {
-            if (RefuseNextFree)
+            if (FreesToRefuse > 0 || (RefuseRecordFree && (nint)memory == FirstAllocated))
             {
-                RefuseNextFree = false;
-                throw new InvalidOperationException("Injected free failure.");
+                FreesToRefuse--;
+                throw new InvalidOperationException($"Injected free failure {++_refusedFrees}.");
             }
 
             Freed.Add((nint)memory);
