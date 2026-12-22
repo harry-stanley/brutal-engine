@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -82,6 +83,8 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
         }
     }
 
+    // A row looks for this method in a logged stack, and an inlined one has no line there.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public Result<Hero> Load(in AssetLoadContext context)
     {
         Calls.Add(new(
