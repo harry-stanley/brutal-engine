@@ -32,6 +32,9 @@ public interface IPlatform : IDisposable
     IReadOnlyList<DisplayInfo> Displays { get; }
     Result<IReadOnlyList<DisplayMode>> GetFullscreenModes(DisplayId display);
 
+    IReadOnlyList<GamepadInfo> Gamepads { get; }        // in the order they were connected
+    Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble);
+
     Result<string> GetClipboardText();
     Result SetClipboardText(string text);
     Result SetCursor(SystemCursor cursor);
@@ -43,8 +46,9 @@ public interface IPlatform : IDisposable
 - **Created by a backend, owned by the host.** `SdlPlatform.Create` ([section 11](#11-what-platformsdl3-exposes)) returns it; the host (Runtime, a sample or a test) disposes it after every window and after the graphics device. There is no global instance.
 - **One per process.** SDL's video subsystem and hints are process-wide, so a second live `SdlPlatform` is misuse (`InvalidOperationException`). The backend counts live instances in a `static int`, which the static-state rule allows (primitive).
 - **Thread-safety:** main thread only, except `BackendName`, `VideoDriver`, `Headless`, `Clock` and `BaseDirectory` (immutable, any thread).
-- **Allocation:** in steady state, `PumpEvents`, `Events`, `WaitForEvents`, `Displays` and every `IWindow` getter allocate nothing (a pumped display event rebuilds `Displays`, which allocates). `CreateWindow`, clipboard, cursor creation (first use of each shape), display changes, message boxes, `GetFullscreenModes`, `IWindow.SetExclusiveFullscreen` (the SDL backend re-reads the display's mode list) and failures (the error message) allocate.
-- **Dispose** destroys any window the host forgot (logging a warning for each), then stops SDL's video subsystem, and SDL itself only when no other SDL subsystem is running ([section 10](#10-native-status-checks-and-the-brutal-log-bridge)). A second `Dispose` does nothing; every other member then throws `ObjectDisposedException`.
+- **Allocation:** in steady state, `PumpEvents`, `Events`, `WaitForEvents`, `Displays`, `Gamepads`, `RumbleGamepad` and every `IWindow` getter allocate nothing (a pumped display or gamepad event rebuilds `Displays` or `Gamepads`, which allocates). `CreateWindow`, clipboard, cursor creation (first use of each shape), display changes, message boxes, `GetFullscreenModes`, `IWindow.SetExclusiveFullscreen` (the SDL backend re-reads the display's mode list) and failures (the error message) allocate.
+- **Gamepad failures:** `RumbleGamepad` returns `NotFound` for a gamepad that isn't in `Gamepads`, `Unsupported` for one without rumble and `Native` when SDL or the device refuses; a strength outside 0 to 1 or a negative duration throws. When SDL can't start its gamepad subsystem, the platform logs a warning and runs with `Gamepads` empty.
+- **Dispose** destroys any window the host forgot (logging a warning for each), closes the gamepads, then stops SDL's gamepad and video subsystems, and SDL itself only when no other SDL subsystem is running ([section 10](#10-native-status-checks-and-the-brutal-log-bridge)). A second `Dispose` does nothing; every other member then throws `ObjectDisposedException`.
 
 ### Windows: an object, not a handle
 
