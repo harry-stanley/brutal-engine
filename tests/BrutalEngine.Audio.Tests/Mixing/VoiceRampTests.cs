@@ -90,18 +90,20 @@ public sealed class VoiceRampTests
     }
 
     [Theory]
-    [InlineData(1_000, 24)]
-    [InlineData(784, 240)]
-    [InlineData(700, 324)]
-    public void FadeIn_OfALateStart_IsThatFarOn(int startAt, int late)
+    [InlineData(1_000, 24, 1)]
+    [InlineData(1_000, 24, 2)]
+    [InlineData(784, 240, 1)]
+    [InlineData(700, 324, 1)]
+    public void FadeIn_OfALateStart_IsThatFarOn(int startAt, int late, int pitch)
     {
-        // 1,024 frames are mixed when the play arrives; its fade-in is 240 frames long.
+        // 1,024 frames are mixed when the play arrives; its fade-in is 240 output frames long, at any pitch.
         using EngineRig rig = new();
         _ = rig.Render(1_024);
-        _ = rig.Engine.Play(Ramp(rig, 1_000), new AudioPlayOptions { StartAt = new AudioTime(startAt), FadeInSeconds = 0.001f });
+        AudioPlayOptions options = new() { StartAt = new AudioTime(startAt), FadeInSeconds = 0.001f, Pitch = pitch };
+        _ = rig.Engine.Play(Ramp(rig, 2_000), options);
         rig.Engine.Update();
 
-        AssertFrames(512, t => RampFrame(late + t, Math.Min((late + t + 1) / 240f, 1f)), rig.Render(512));
+        AssertFrames(512, t => RampFrame(pitch * (late + t), Math.Min((late + t + 1) / 240f, 1f)), rig.Render(512));
     }
 
     [Fact]

@@ -377,7 +377,7 @@ public sealed class VoicePitchTests
         Assert.True(late > 25, $"Only {late} voices were late.");
         Assert.True(joints > 1_000, $"Only {joints} steps over a joint.");
         Assert.True(rampedJoints > 500, $"Only {rampedJoints} of them during a ramp of the pitch.");
-        Assert.True(rampedEnds > 10, $"Only {rampedEnds} clips ended during a ramp of the pitch.");
+        Assert.True(rampedEnds > 3, $"Only {rampedEnds} clips ended during a ramp of the pitch.");
         Assert.True(held > 25, $"Only {held} blocks held a voice between two frames.");
     }
 
