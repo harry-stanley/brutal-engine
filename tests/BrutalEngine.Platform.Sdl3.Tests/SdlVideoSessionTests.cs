@@ -16,6 +16,8 @@ public sealed class SdlVideoSessionTests
     private const string VideoDriverVariable = "SDL_VIDEO_DRIVER";
     private const string VulkanLibraryVariable = "SDL_VULKAN_LIBRARY";
     private const string UnrelatedHint = "BRUTALENGINE_TEST_UNRELATED_HINT";
+    private const string BackgroundEventsVariable = "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS";
+    private const SdlInitFlags VideoAndGamepad = SdlInitFlags.Video | SdlInitFlags.Gamepad;
 
     // A driver name SDL doesn't have, so SDL_Init(SDL_INIT_VIDEO) fails.
     private const string MissingVideoDriver = "brutalengine-missing-driver";
@@ -197,7 +199,115 @@ public sealed class SdlVideoSessionTests
         SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value.Dispose();
 
         Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+        Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(VideoAndGamepad | SdlInitFlags.Joystick));
+    }
+
+    [Fact]
+    public void Start_StartsVideoAndGamepad()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
+
+        using SdlVideoSession session = SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value;
+
+        Assert.Equal(VideoAndGamepad, Sdl.PInvoke.WasInit(VideoAndGamepad));
+        Assert.Equal("1", Sdl.PInvoke.GetHint(BackgroundEventsVariable));
+    }
+
+    // Audio keeps SDL running, so SDL_Quit doesn't stop the gamepads or clear the hint: only the session's own stop can.
+    [Fact]
+    public void Dispose_StopsGamepadAndResetsTheHint()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
+        using RunningAudio audio = new();
+        using SdlVideoSession session = SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null).Value;
+        Assert.Equal(SdlInitFlags.Gamepad, Sdl.PInvoke.WasInit(SdlInitFlags.Gamepad));
+
+        session.Dispose();
+
+        AssertGamepadsStopped();
+    }
+
+    // Refused before the gamepads start; a platform that fails after they did; and a gamepad failure whose warning
+    // throws, after the hint was set.
+    [Theory]
+    [InlineData("headless refused")]
+    [InlineData("platform fails")]
+    [InlineData("warning throws")]
+    public void FailedStart_StopsGamepad(string failure)
+    {
+        InvalidOperationException clockFailure = new("clock failure");
+        using Logger logger = new(new LoggerOptions { Sinks = [new MemoryLogSink(16, 4096)], TimeProvider = new ThrowingClock(1, clockFailure) });
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, failure == "headless refused" ? "dummy" : null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
+        using RunningAudio audio = new();
+
+        switch (failure)
+        {
+            case "headless refused":
+                AssertFails(SdlVideoSession.Start(Options(HeadlessMode.Offscreen), null), ErrorKind.Unsupported);
+                break;
+            case "platform fails":
+                SdlInitFlags startedBefore = 0;
+                Assert.True(SdlPlatform.Create(Options(HeadlessMode.NoSurface), null, () =>
+                {
+                    startedBefore = Sdl.PInvoke.WasInit(VideoAndGamepad);
+                    return new EngineError(ErrorKind.Native, "scripted");
+                }).IsFailure);
+                Assert.Equal(VideoAndGamepad, startedBefore);
+                break;
+            default:
+                Assert.Same(clockFailure, Assert.Throws<InvalidOperationException>(() =>
+                    SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), null, () => 0).Value.Dispose()));
+                break;
+        }
+
+        AssertGamepadsStopped();
         Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+    }
+
+    [Fact]
+    public void Start_GamepadFails_WarnsAndContinues()
+    {
+        MemoryLogSink sink = new(16, 4096);
+        using Logger logger = new(new LoggerOptions { Sinks = [sink] });
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+
+        // The seam fails as SDL does: a 0 status with an error text set, here by opening a gamepad that doesn't exist.
+        string? sdlError = null;
+        using SdlPlatform platform = SdlPlatform.Create(Options(HeadlessMode.NoSurface, logger), null, SdlDisplays.Build, startGamepads: () =>
+        {
+            Assert.True(Sdl.PInvoke.OpenGamepad(uint.MaxValue).IsNull());
+            sdlError = Sdl.PInvoke.GetError();
+            return 0;
+        }).Value;
+
+        Assert.Equal(0, platform.PumpEvents().Events.Length);
+        Assert.Equal(SdlInitFlags.Video, Sdl.PInvoke.WasInit(VideoAndGamepad));
+        (LogLevel level, string category, string message) = Assert.Single(Records(logger, sink));
+        Assert.Equal((LogLevel.Warning, "Platform"), (level, category));
+        Assert.False(string.IsNullOrEmpty(sdlError));
+        Assert.EndsWith("SDL_InitSubSystem failed: " + sdlError, message, StringComparison.Ordinal);
+    }
+
+    // A session that never started the gamepads doesn't stop someone else's.
+    [Fact]
+    public void Dispose_GamepadFailed_LeavesAnotherOwnersGamepadRunning()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        Assert.NotEqual(0, Sdl.PInvoke.InitSubSystem(SdlInitFlags.Gamepad));
+        try
+        {
+            SdlVideoSession.Start(Options(HeadlessMode.NoSurface), null, () => 0).Value.Dispose();
+
+            Assert.Equal(SdlInitFlags.Gamepad, Sdl.PInvoke.WasInit(VideoAndGamepad));
+        }
+        finally
+        {
+            Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Gamepad);
+            Sdl.PInvoke.Quit();
+        }
     }
 
     [Fact]
@@ -466,6 +576,12 @@ public sealed class SdlVideoSessionTests
         Assert.Equal(LogLevel.Information, record.Level);
         Assert.Equal("Platform", record.Category);
         Assert.Contains("SDL_VULKAN_LIBRARY", Encoding.UTF8.GetString(record.Message.Span), StringComparison.Ordinal);
+    }
+
+    private static void AssertGamepadsStopped()
+    {
+        Assert.Equal((SdlInitFlags)0, Sdl.PInvoke.WasInit(SdlInitFlags.Gamepad | SdlInitFlags.Joystick));
+        Assert.Null(Sdl.PInvoke.GetHint(BackgroundEventsVariable));
     }
 
     private static void AssertFails(Result<SdlVideoSession> result, ErrorKind kind)

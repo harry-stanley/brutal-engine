@@ -7,8 +7,9 @@ using BrutalEngine.Core.Logging;
 namespace BrutalEngine.Platform.Sdl3;
 
 /// <summary>
-/// SDL's video subsystem, started for one platform (docs/design/platform.md sections 3, 9 and 11): validates the
-/// options, picks the video driver for the headless mode, starts SDL video and reports the driver really in use.
+/// SDL's video and gamepad subsystems, started for one platform (docs/design/platform.md sections 3, 9 and 11):
+/// validates the options, picks the video driver for the headless mode, starts SDL video, reports the driver really in
+/// use, then starts the gamepads.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,9 +17,14 @@ namespace BrutalEngine.Platform.Sdl3;
 /// is a primitive static updated with <see cref="Interlocked"/>, so concurrent starts can't both win.
 /// </para>
 /// <para>
-/// Stopping (<see cref="Dispose"/>, or a failed start) undoes only what the session did: it releases the video
-/// subsystem reference its <c>SDL_Init</c> took and resets the hints it set, and stops SDL (<c>SDL_Quit</c>) only when
-/// no other SDL subsystem is running, so a subsystem another module started (an audio backend's) keeps running.
+/// <b>Gamepads are optional.</b> When SDL can't start its gamepad subsystem, the session logs a warning with SDL's
+/// message and starts without gamepads. The session sets <c>SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS</c>, because by
+/// default SDL disables gamepad input while the game is in the background; the input system applies its own focus rule.
+/// </para>
+/// <para>
+/// Stopping (<see cref="Dispose"/>, or a failed start) undoes only what the session did: it releases the subsystem
+/// references it took and resets the hints it set, and stops SDL (<c>SDL_Quit</c>) only when no other SDL subsystem is
+/// running, so a subsystem another module started (an audio backend's) keeps running.
 /// </para>
 /// <para>
 /// Not thread-safe otherwise. The owner starts and disposes it on its main thread (on macOS with <c>cocoa</c>, the
@@ -53,6 +59,8 @@ internal sealed class SdlVideoSession : IDisposable
         VideoDriverHint = 1,
         VulkanLibraryHint = 2,
         Video = 4,
+        BackgroundEventsHint = 8,
+        Gamepad = 16,
     }
 
     /// <summary>The name of the video driver SDL is using, from <c>SDL_GetCurrentVideoDriver</c>.</summary>
@@ -61,15 +69,20 @@ internal sealed class SdlVideoSession : IDisposable
     /// <summary>The headless mode the driver in use gives, which can differ from the one requested.</summary>
     public HeadlessMode Headless { get; }
 
-    /// <summary>Starts SDL video for <paramref name="options"/>.</summary>
+    /// <summary>Starts SDL video, then SDL's gamepads, for <paramref name="options"/>.</summary>
     /// <param name="options">The platform options; validated first.</param>
     /// <param name="sdlOptions">The SDL-specific options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="startGamepads">
+    /// Starts SDL's gamepad subsystem and returns SDL's status: a test seam. <see langword="null"/> for
+    /// <c>SDL_InitSubSystem(SDL_INIT_GAMEPAD)</c>.
+    /// </param>
     /// <returns>
     /// The session, or a failure: <see cref="ErrorKind.Unsupported"/> when the requested headless mode isn't the one
     /// the driver in use gives, or (on macOS) when the <c>cocoa</c> driver would start off the process's main thread;
     /// <see cref="ErrorKind.Native"/> with SDL's message when an SDL call fails. A failed start, or one that throws,
-    /// leaves SDL's video subsystem stopped, the hints it set reset and no session live; any other SDL subsystem keeps
-    /// running, and SDL itself is stopped only when none is.
+    /// leaves SDL's video and gamepad subsystems stopped, the hints it set reset and no session live; any other SDL
+    /// subsystem keeps running, and SDL itself is stopped only when none is. A gamepad subsystem that can't start isn't
+    /// a failure.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">An option breaks its rule (see <see cref="OptionsValidator"/>).</exception>
@@ -82,7 +95,7 @@ internal sealed class SdlVideoSession : IDisposable
     /// Whatever the logger's <see cref="LoggerOptions.TimeProvider"/> throws while the start or its undo writes a log
     /// line, propagated after SDL video is stopped as for a failed start; no session is left live.
     /// </exception>
-    public static Result<SdlVideoSession> Start(PlatformOptions options, SdlPlatformOptions? sdlOptions)
+    public static Result<SdlVideoSession> Start(PlatformOptions options, SdlPlatformOptions? sdlOptions, Func<byte>? startGamepads = null)
     {
         OptionsValidator.Validate(options, sdlOptions);
         if (Interlocked.CompareExchange(ref _liveSessions, 1, 0) != 0)
@@ -96,7 +109,7 @@ internal sealed class SdlVideoSession : IDisposable
         Result<SdlVideoSession> result;
         try
         {
-            result = StartVideo(options, sdlOptions, ref steps, ref log);
+            result = StartVideo(options, sdlOptions, startGamepads, ref steps, ref log);
         }
         catch
         {
@@ -144,10 +157,10 @@ internal sealed class SdlVideoSession : IDisposable
     }
 
     /// <summary>
-    /// Stops SDL's video subsystem (<c>SDL_QuitSubSystem</c>), resets the hints the session set (<c>SDL_ResetHint</c>),
-    /// then stops SDL (<c>SDL_Quit</c>) only when no other SDL subsystem is running, and ends the session; once, later
-    /// calls do nothing. A hint SDL doesn't have to reset (the environment variable of the same name refused it) is
-    /// logged at <see cref="LogLevel.Debug"/>, after every SDL call. Whatever the logger's
+    /// Stops SDL's gamepad and video subsystems (<c>SDL_QuitSubSystem</c>), resets the hints the session set
+    /// (<c>SDL_ResetHint</c>), then stops SDL (<c>SDL_Quit</c>) only when no other SDL subsystem is running, and ends the
+    /// session; once, later calls do nothing. A hint SDL doesn't have to reset (the environment variable of the same name
+    /// refused it) is logged at <see cref="LogLevel.Debug"/>, after every SDL call. Whatever the logger's
     /// <see cref="LoggerOptions.TimeProvider"/> throws for that line propagates, after SDL video is stopped and the
     /// session ended, so another session can start.
     /// </summary>
@@ -168,12 +181,18 @@ internal sealed class SdlVideoSession : IDisposable
         }
     }
 
-    // Releases the video subsystem reference SDL_Init took and resets the hints the start set, then stops SDL only when
-    // no subsystem is left: SDL_Quit stops every subsystem, another module's included. Teardown returns nothing to
-    // check (section 10). Every SDL call comes before the log lines, so a log call that throws (the logger's
+    // Releases the subsystem references the start took and resets the hints it set, the gamepads' first, then stops SDL
+    // only when no subsystem is left: SDL_Quit stops every subsystem, another module's included. Teardown returns
+    // nothing to check (section 10). Every SDL call comes before the log lines, so a log call that throws (the logger's
     // TimeProvider) can't skip one.
     private static void Stop(StartSteps steps, LogCategory log)
     {
+        if ((steps & StartSteps.Gamepad) != 0)
+        {
+            Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Gamepad);
+        }
+
+        bool backgroundEventsHintMissing = (steps & StartSteps.BackgroundEventsHint) != 0 && Sdl.PInvoke.ResetHint(Sdl.Constants.HintJoystickAllowBackgroundEvents) == 0;
         if ((steps & StartSteps.Video) != 0)
         {
             Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Video);
@@ -186,6 +205,11 @@ internal sealed class SdlVideoSession : IDisposable
         if (Sdl.PInvoke.WasInit(0) == 0)
         {
             Sdl.PInvoke.Quit();
+        }
+
+        if (backgroundEventsHintMissing)
+        {
+            LogNoHintToReset(Sdl.Constants.HintJoystickAllowBackgroundEvents, log);
         }
 
         if (videoDriverHintMissing)
@@ -205,6 +229,7 @@ internal sealed class SdlVideoSession : IDisposable
     private static Result<SdlVideoSession> StartVideo(
         PlatformOptions options,
         SdlPlatformOptions? sdlOptions,
+        Func<byte>? startGamepads,
         ref StartSteps steps,
         ref LogCategory log)
     {
@@ -268,7 +293,24 @@ internal sealed class SdlVideoSession : IDisposable
                 $"The requested headless mode needs SDL's '{requestedDriver}' video driver, but SDL is using '{videoDriver}': the {VideoDriverVariable} environment variable overrides the request. Unset it, or request HeadlessMode.None.");
         }
 
+        StartGamepads(startGamepads, ref steps, log);
         return new SdlVideoSession(videoDriver, headless, steps, log);
+    }
+
+    // Runs last, so a start refused for its video never touches the gamepads.
+    private static void StartGamepads(Func<byte>? start, ref StartSteps steps, LogCategory log)
+    {
+        steps |= StartSteps.BackgroundEventsHint;
+        SetHint(Sdl.Constants.HintJoystickAllowBackgroundEvents, "1", log);
+        byte status = start is null ? Sdl.PInvoke.InitSubSystem(SdlInitFlags.Gamepad) : start();
+        if (SdlCheck.Check(status, "SDL_InitSubSystem").TryGetError(out EngineError error))
+        {
+            log.Warning($"Gamepads won't work, because SDL can't start its gamepad subsystem: {error.Message}");
+            return;
+        }
+
+        // Recorded only on success: a failed call took no reference, and releasing one would stop another module's.
+        steps |= StartSteps.Gamepad;
     }
 
     // A refused hint is not an error: the environment variable of the same name overrides it (section 3).
