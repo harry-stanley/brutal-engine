@@ -26,8 +26,6 @@ public sealed class SdlAudioBackendTests : IDisposable
 
     private const SdlInitFlags Nothing = 0;
 
-    // The host's own SDL_AUDIO_DRIVER would win over every driver these tests name.
-    private readonly NativeEnvironmentVariable _environment = NativeEnvironmentVariable.Set(DriverVariable, null);
     private readonly RecordingSink _sink = new();
     private readonly Logger _logger;
 
@@ -36,11 +34,7 @@ public sealed class SdlAudioBackendTests : IDisposable
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Debug });
     }
 
-    public void Dispose()
-    {
-        _logger.Dispose();
-        _environment.Dispose();
-    }
+    public void Dispose() => _logger.Dispose();
 
     [Fact]
     public void Create_Dummy_StartsAudioAndLogsTheDriver()
