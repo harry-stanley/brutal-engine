@@ -1,5 +1,8 @@
+using System;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core;
 using Xunit;
@@ -7,57 +10,477 @@ using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 
 namespace BrutalEngine.Audio.Tests.Mixing;
 
-/// <summary>What a play does when every voice is in use.</summary>
+/// <summary>
+/// What a play does when every voice is in use: which voice it takes the slot of, how that one falls silent and lets go of
+/// its clip, and when the play is rejected. The voices that lose their slot sound on the left side, the new ones on the right.
+/// </summary>
 public sealed class VoiceStealingTests
 {
+    // The voices' priorities in the order they were played, the new voice's, and the number of the voice it takes; -1 is none.
+    [Theory]
+    [InlineData(new[] { 10, 5, 5, 20 }, 5, 1)]
+    [InlineData(new[] { 10, 5, 5, 20 }, 4, -1)]
+    [InlineData(new[] { 10, 5, 5, 20 }, 20, 1)]
+    [InlineData(new[] { 5, 10, 20, 4 }, 255, 3)]
+    [InlineData(new[] { 4, 10, 20, 5 }, 4, 0)]
+    [InlineData(new[] { 255, 0, 255, 0 }, 0, 1)]
+    [InlineData(new[] { 1, 1, 1, 1 }, 0, -1)]
+    [InlineData(new[] { 255, 255, 255, 255 }, 255, 0)]
+    [InlineData(new[] { 255, 255, 255, 255 }, 254, -1)]
+    public void Candidate_LowestThenOldest(int[] priorities, int priority, int taken)
+    {
+        // Four voices before them end one by one, so the slots come up in another order than theirs: 2, 0, 3, 1.
+        using EngineRig rig = new(maxVoices: 4);
+        AudioClip clip = rig.Clip();
+        AudioVoice[] before = rig.PlayMany(clip, 4);
+        foreach (int slot in (int[])[2, 0, 3, 1])
+        {
+            rig.Finish(before[slot]);
+            rig.Engine.Update();
+        }
+
+        AudioVoice[] voices = [.. priorities.Select(p => rig.Engine.Play(clip, new AudioPlayOptions { Priority = (byte)p }))];
+        Assert.Equal([2u, 0u, 3u, 1u], voices.Select(voice => voice.Value.Index));
+
+        AudioVoice next = rig.Engine.Play(clip, new AudioPlayOptions { Priority = (byte)priority });
+
+        Assert.Equal(taken >= 0, rig.Engine.IsPlaying(next));
+        Assert.Equal(taken >= 0 ? new Handle(voices[taken].Value.Index, 3) : new Handle(4, 1), next.Value);
+        Assert.Equal(Enumerable.Range(0, 4).Where(i => i != taken), Enumerable.Range(0, 4).Where(i => rig.Engine.IsPlaying(voices[i])));
+        Assert.Equal(taken >= 0 ? (1, 0) : (0, 1), (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
+        Assert.Equal(4, rig.Engine.LiveVoices);
+    }
+
+    [Theory]
+    [InlineData(48_000)]
+    [InlineData(192_000)]
+    public void StolenHandle_IsFinished(int sampleRate)
+    {
+        using EngineRig rig = new(maxVoices: 1, sampleRate: sampleRate);
+        AudioVoice stolen = rig.Engine.Play(Side(rig, 0), new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(stolen));
+
+        AudioVoice next = rig.Engine.Play(Side(rig, 1), new AudioPlayOptions());
+
+        // The same slot under another handle. The game can't reach the stolen voice any more.
+        Assert.Equal(new Handle(0, 2), next.Value);
+        Assert.Equal(1, rig.Engine.StagedCommands);
+        AssertFinished(rig, stolen);
+        Assert.Equal(1, rig.Engine.StagedCommands);
+
+        // The mixer goes on with it until it takes the play, and what it reports by then isn't the new voice's.
+        AssertFrames(BlockFrames, _ => (1f, 0f), rig.Render(BlockFrames));
+        Assert.Equal(AudioVoiceState.Pending, rig.Engine.GetState(next));
+
+        // The fade takes one block at 48 kHz and four at 192 kHz, and leaves the slot's completion word alone all the time.
+        rig.Engine.Update();
+        for (int i = 0; i < 5; i++)
+        {
+            _ = rig.Render(BlockFrames);
+            rig.Engine.Update();
+            Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(next));
+            Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(stolen));
+        }
+
+        Assert.Equal(1, rig.Engine.LiveVoices);
+        Assert.True(rig.Engine.SetPaused(next, true));
+        rig.Engine.Update();
+        _ = rig.Render(4 * BlockFrames);
+        Assert.Equal(AudioVoiceState.Paused, rig.Engine.GetState(next));
+    }
+
+    [Fact]
+    public void StolenVoice_EndsBeforeTheMixerKnows()
+    {
+        // The clip ends in a block that is mixed after the steal and before its play is published. The word then says that the
+        // slot's last voice has finished, and the new one isn't that.
+        using EngineRig rig = new(maxVoices: 1);
+        AudioClip clip = Side(rig, 0, frames: 300);
+        _ = rig.Engine.Play(clip, new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        AudioVoice next = rig.Engine.Play(Side(rig, 1), new AudioPlayOptions());
+
+        AssertFrames(BlockFrames, t => (t < 44 ? 1f : 0f, 0f), rig.Render(BlockFrames));
+        rig.Engine.Update();
+
+        Assert.Equal(AudioVoiceState.Pending, rig.Engine.GetState(next));
+        Assert.Equal((1, 0), (rig.Engine.LiveVoices, EngineRig.VoiceReferences(clip)));
+        AssertFrames(BlockFrames, _ => (0f, 1f), rig.Render(BlockFrames));
+    }
+
+    // What the voice does when its slot is taken 256 frames after its start, its gain by then, and the frames it falls in.
+    [Theory]
+    [InlineData("plays", 48_000, 1f, 240)]
+    [InlineData("plays", 44_100, 1f, 221)]
+    [InlineData("plays", 192_000, 1f, 960)]                             // over four blocks
+    [InlineData("quiet", 48_000, 0.5f, 240)]
+    [InlineData("fades in", 48_000, 256f / 480f, 240)]
+    [InlineData("fades out over 2 s", 48_000, 1f - (255f / 96_000f), 240)]
+    [InlineData("fades out for 184 more", 48_000, 184f / 240f, 184)]    // its own end comes sooner
+    [InlineData("stop to come", 48_000, 1f, 240)]
+    [InlineData("stopped with the steal", 48_000, 1f, 240)]
+    [InlineData("disposed with the steal", 48_000, 1f, 240)]
+    public void StolenVoice_FadesOut(string what, int sampleRate, float gain, int frames)
+    {
+        using EngineRig rig = new(maxVoices: 1, sampleRate: sampleRate);
+        AudioClip clip = Side(rig, 0);
+        AudioPlayOptions options = new() { Volume = what == "quiet" ? 0.5f : 1f, FadeInSeconds = what == "fades in" ? 0.01f : 0f };
+        AudioVoice stolen = rig.Engine.Play(clip, options);
+        (long at, float seconds) = what switch
+        {
+            "fades out over 2 s" => (1, 2f),
+            "fades out for 184 more" => (200, 0f),
+            "stop to come" => (300, 0f),
+            _ => (long.MaxValue, 0f),
+        };
+        Assert.True(rig.Engine.Stop(stolen, new AudioTime(at), seconds));
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        Assert.True(what != "stopped with the steal" || rig.Engine.Stop(stolen, AudioTime.Immediate, 2f));
+        if (what == "disposed with the steal")
+        {
+            clip.Dispose();
+            rig.Engine.Update();
+        }
+
+        _ = rig.Engine.Play(Side(rig, 1), new AudioPlayOptions());
+
+        // Commands for the stolen voice behind the steal: they reach neither its fade nor the new voice.
+        AudioCommand late = new() { Kind = AudioCommandKind.SetVolume, Voice = stolen.Value };
+        rig.Queue(in late);
+        late.Kind = AudioCommandKind.Stop;
+        rig.Queue(in late);
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(1_024);
+
+        for (int t = 0; t < 1_024; t++)
+        {
+            Assert.Equal(t < frames - 1 ? gain * (1f - ((t + 1) / (float)frames)) : 0f, samples[t * 2], 1e-6f);
+            Assert.Equal(1f, samples[(t * 2) + 1]);
+        }
+    }
+
+    [Fact]
+    public void Fades_EndInAnyOrder()
+    {
+        // At 192 kHz a fade takes 960 frames. The first of the three stolen voices ends its own fade-out after 193 more.
+        using EngineRig rig = new(maxVoices: 3, sampleRate: 192_000);
+        AudioClip clip = Side(rig, 0);
+        AudioVoice first = rig.Engine.Play(clip, new AudioPlayOptions());
+        _ = rig.Engine.Play(clip, new AudioPlayOptions { Volume = 0.5f });
+        _ = rig.Engine.Play(clip, new AudioPlayOptions { Volume = 0.25f });
+        Assert.True(rig.Engine.Stop(first, new AudioTime(1), 0f));
+        rig.Engine.Update();
+        _ = rig.Render(768);
+        for (int i = 0; i < 3; i++)
+        {
+            _ = rig.Engine.Play(Side(rig, 1), new AudioPlayOptions());
+        }
+
+        rig.Engine.Update();
+        float[] samples = rig.Render(1_024);
+
+        for (int t = 0; t < 1_024; t++)
+        {
+            float expected = (0.75f * Math.Max(1f - ((t + 1) / 960f), 0f)) + Math.Max((192 - t) / 960f, 0f);
+            Assert.Equal(expected, samples[t * 2], 1e-5f);
+            Assert.Equal(3f, samples[(t * 2) + 1]);
+        }
+
+        rig.Engine.Update();
+        Assert.Equal(0, EngineRig.VoiceReferences(clip));
+    }
+
+    [Theory]
+    [InlineData(16, 8)]
+    [InlineData(40, 10)]
+    [InlineData(64, 16)]
+    public void NoFadeSlot_Cuts(int maxVoices, int fadeSlots)
+    {
+        // One voice more than there are fade slots is stolen in one block. The last of them has another volume.
+        using EngineRig rig = new(maxVoices);
+        AudioClip clip = Side(rig, 0);
+        AudioClip next = Side(rig, 1);
+        for (int i = 0; i < maxVoices; i++)
+        {
+            _ = rig.Engine.Play(clip, new AudioPlayOptions { Volume = i == fadeSlots ? 0.5f : 1f });
+        }
+
+        rig.Engine.Update();
+        AssertBlock(_ => maxVoices - 0.5f, 0);
+        Steal(fadeSlots + 1);
+        int left = maxVoices - fadeSlots - 1;
+        AssertBlock(gain => left + (fadeSlots * gain), fadeSlots + 1);
+
+        // All of them are done by now, so the next one has a slot to fade in.
+        Assert.Equal(maxVoices, EngineRig.VoiceReferences(clip));
+        rig.Engine.Update();
+        Assert.Equal(left, EngineRig.VoiceReferences(clip));
+        Steal(1);
+        AssertBlock(gain => left - 1 + gain, fadeSlots + 2);
+
+        void Steal(int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                _ = rig.Engine.Play(next, new AudioPlayOptions());
+            }
+
+            rig.Engine.Update();
+        }
+
+        void AssertBlock(Func<float, float> leftSide, int rightSide)
+        {
+            float[] samples = rig.Render(BlockFrames);
+            for (int t = 0; t < BlockFrames; t++)
+            {
+                Assert.Equal(leftSide(Math.Max(1f - ((t + 1) / 240f), 0f)), samples[t * 2], 1e-4f);
+                Assert.Equal(rightSide, samples[(t * 2) + 1]);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("in one block")]
+    [InlineData("start to come")]
+    [InlineData("start paused")]
+    [InlineData("paused")]
+    [InlineData("resumed with the steal")]
+    public void NeverHeard_IsDropped(string what)
+    {
+        // Eight voices are silent, and eight more are heard. All lose their slots in one block, the silent ones first, and the
+        // eight fade slots are enough: a silent voice takes none.
+        using EngineRig rig = new(maxVoices: 16);
+        AudioClip silent = Side(rig, 0);
+        AudioClip heard = Side(rig, 0);
+        AudioPlayOptions options = new() { Priority = 0, StartPaused = what == "start paused", StartAt = new AudioTime(what == "start to come" ? 1_025 : 0) };
+        Play(8, heard, new AudioPlayOptions { Priority = 1 });
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        AudioVoice[] voices = Play(8, silent, options);
+        if (what != "in one block")
+        {
+            rig.Engine.Update();
+            _ = rig.Render(BlockFrames);
+            SetPaused(what is "paused" or "resumed with the steal");
+            rig.Engine.Update();
+            _ = rig.Render(BlockFrames);
+            SetPaused(false, what == "resumed with the steal");
+        }
+
+        _ = Play(16, Side(rig, 1), new AudioPlayOptions { Priority = 2 });
+        rig.Engine.Update();
+        float[] samples = rig.Render(2 * BlockFrames);
+
+        for (int t = 0; t < 2 * BlockFrames; t++)
+        {
+            Assert.Equal(8f * Math.Max(1f - ((t + 1) / 240f), 0f), samples[t * 2], 1e-5f);
+            Assert.Equal(16f, samples[(t * 2) + 1]);
+        }
+
+        rig.Engine.Update();
+        Assert.Equal((0, 0), (EngineRig.VoiceReferences(silent), EngineRig.VoiceReferences(heard)));
+
+        AudioVoice[] Play(int count, AudioClip clip, AudioPlayOptions options) =>
+            [.. Enumerable.Range(0, count).Select(_ => rig.Engine.Play(clip, options))];
+
+        void SetPaused(bool paused, bool applies = true)
+        {
+            foreach (AudioVoice voice in applies && (paused || what == "resumed with the steal") ? voices : [])
+            {
+                Assert.True(rig.Engine.SetPaused(voice, paused));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(48_000, 1)]
+    [InlineData(192_000, 4)]
+    public void ClipReference_OutlivesTheHandle(int sampleRate, int blocks)
+    {
+        // The game disposes the clip right behind the steal, and the voice plays it for as many blocks as its fade takes.
+        using EngineRig rig = new(maxVoices: 1, sampleRate: sampleRate);
+        AudioClip clip = Side(rig, 0);
+        _ = rig.Engine.Play(clip, new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        Assert.Equal(new Handle(0, 2), rig.Engine.Play(Side(rig, 1), new AudioPlayOptions()).Value);
+        clip.Dispose();
+        for (int i = 0; i < blocks; i++)
+        {
+            rig.Engine.Update();
+            Assert.Equal((1, 2), (EngineRig.VoiceReferences(clip), rig.ClipMemory.LiveAllocationCount));
+            Assert.InRange(rig.Render(BlockFrames)[0], 0.01f, 1f);
+        }
+
+        // The mixer is done with the samples, but it is the owner thread that frees them.
+        Assert.Equal((1, 2), (EngineRig.VoiceReferences(clip), rig.ClipMemory.LiveAllocationCount));
+        rig.Engine.Update();
+        Assert.Equal((0, 1), (EngineRig.VoiceReferences(clip), rig.ClipMemory.LiveAllocationCount));
+    }
+
+    [Fact]
+    public void Dispose_DuringAFade_ReleasesTheReference()
+    {
+        using EngineRig rig = new(maxVoices: 1, sampleRate: 192_000);
+        AudioClip clip = Side(rig, 0);
+        _ = rig.Engine.Play(clip, new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        Assert.Equal(new Handle(0, 2), rig.Engine.Play(Side(rig, 1), new AudioPlayOptions()).Value);
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        rig.Engine.Update();
+        Assert.Equal(1, EngineRig.VoiceReferences(clip));
+
+        rig.Engine.Dispose();
+
+        Assert.Equal(0, EngineRig.VoiceReferences(clip));
+    }
+
     [Fact]
     public void Rejected_StaysFinished()
     {
         using EngineRig rig = new(maxVoices: 2);
-        AudioClip clip = Side(rig, 0, frames: 100);
+        AudioClip clip = Side(rig, 0);
         AudioClip unheard = Side(rig, 0);
-        _ = rig.PlayMany(clip, 2);
+        _ = rig.Engine.Play(clip, new AudioPlayOptions { Priority = 10 });
+        _ = rig.Engine.Play(clip, new AudioPlayOptions { Priority = 10 });
 
-        AudioVoice rejected = rig.Engine.Play(unheard, new AudioPlayOptions());
-        AudioVoice other = rig.Engine.Play(unheard, new AudioPlayOptions());
+        AudioVoice rejected = rig.Engine.Play(unheard, new AudioPlayOptions { Priority = 9 });
+        AudioVoice other = rig.Engine.Play(unheard, new AudioPlayOptions { Priority = 0 });
 
         Assert.False(rejected.IsNone);
         Assert.NotEqual(rejected, other);
         AssertFinished(rig, rejected);
         AssertFinished(rig, other);
         Assert.Equal((2, 0), (rig.Engine.StagedCommands, EngineRig.VoiceReferences(unheard)));
-        for (int i = 0; i < 500; i++)
+        for (int i = 0; i < 1_000; i++)
         {
-            // Both voices end in the block, and make room for the next two.
+            Assert.True(rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Priority = 10 })));
             rig.Engine.Update();
             _ = rig.Render(BlockFrames);
-            _ = rig.PlayMany(clip, 2);
             Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(rejected));
         }
 
         AssertFinished(rig, rejected);
-        Assert.Equal(2, rig.Engine.VoicesRejected);
+        Assert.Equal((1_000, 2), (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
     }
 
     [Fact]
     public void FinishedVoice_IsReusedFirst()
     {
-        // The first voice has finished, and no update has seen it yet.
+        // The first voice has finished, and no update has seen it yet. Both have a higher priority than the new one, which
+        // steals neither.
         using EngineRig rig = new(maxVoices: 2);
         AudioClip clip = Side(rig, 0, frames: 100);
-        AudioVoice finished = rig.Engine.Play(clip, new AudioPlayOptions());
-        AudioVoice playing = rig.Engine.Play(Side(rig, 0), new AudioPlayOptions());
+        AudioVoice finished = rig.Engine.Play(clip, new AudioPlayOptions { Priority = 200 });
+        AudioVoice playing = rig.Engine.Play(Side(rig, 0), new AudioPlayOptions { Priority = 100 });
         rig.Engine.Update();
         _ = rig.Render(BlockFrames);
 
-        AudioVoice next = rig.Engine.Play(Side(rig, 1), new AudioPlayOptions());
+        AudioVoice next = rig.Engine.Play(Side(rig, 1), new AudioPlayOptions { Priority = 0 });
 
         Assert.Equal(new Handle(finished.Value.Index, 2), next.Value);
         Assert.True(rig.Engine.IsPlaying(playing));
-        Assert.Equal(0, rig.Engine.VoicesRejected);
+        Assert.Equal((0, 0), (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
         Assert.Equal(0, EngineRig.VoiceReferences(clip));
         rig.Engine.Update();
         AssertFrames(BlockFrames, _ => (1f, 1f), rig.Render(BlockFrames));
+    }
+
+    [Fact]
+    public void FullSourceTable_Rejects()
+    {
+        // The table has 2 x 4 + 8 places, and none is free again before the mixer has run.
+        using EngineRig rig = new(maxVoices: 4);
+        AudioClip clip = Side(rig, 0);
+        Assert.Equal(16, PlayAll());
+        Assert.Equal((12, 9_984), (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
+        Assert.Equal((4, 16), (rig.Engine.LiveVoices, EngineRig.VoiceReferences(clip)));
+
+        // The mixer takes all 16 plays, drops the 12 stolen voices and plays the other four. No update has seen that yet.
+        rig.Engine.Update();
+        AssertFrames(BlockFrames, _ => (4f, 0f), rig.Render(BlockFrames));
+
+        Assert.Equal(12, PlayAll());
+        Assert.Equal((4, 16), (rig.Engine.LiveVoices, EngineRig.VoiceReferences(clip)));
+
+        int PlayAll() => Enumerable.Range(0, 10_000).Count(_ => rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions())));
+    }
+
+    [Fact]
+    public void QueueCantGrow_StealsNothing()
+    {
+        using EngineRig rig = new(maxVoices: 256, commandCapacity: 256);
+        AudioClip clip = rig.Clip();
+        AudioClip next = rig.Clip();
+        AudioVoice[] voices = rig.PlayMany(clip, 256);
+        rig.Allocator.FailAfter = 0;
+
+        _ = Assert.Throws<InsufficientMemoryException>(() => rig.Engine.Play(next, new AudioPlayOptions()));
+
+        Assert.All(voices, voice => Assert.True(rig.Engine.IsPlaying(voice)));
+        Assert.Equal((0, 0), (rig.Engine.VoicesStolen, EngineRig.VoiceReferences(next)));
+        Assert.Equal(new Handle(0, 2), rig.Engine.Play(next, new AudioPlayOptions()).Value);
+    }
+
+    [Fact]
+    public void LastGeneration_KeepsItsSlot()
+    {
+        // The first voice has the last handle of its slot, which would be no use to a new one: it takes the second one's.
+        using EngineRig rig = new(maxVoices: 2);
+        AudioClip clip = rig.Clip();
+        rig.Finish(rig.Engine.Play(clip, new AudioPlayOptions()));
+        rig.Engine.Update();
+        SetGeneration(Handles(Table(rig.Engine)), 0, uint.MaxValue);
+        AudioVoice last = rig.Engine.Play(clip, new AudioPlayOptions());
+        Assert.Equal(new Handle(0, uint.MaxValue), last.Value);
+        _ = rig.Engine.Play(clip, new AudioPlayOptions());
+
+        Assert.Equal(new Handle(1, 2), rig.Engine.Play(clip, new AudioPlayOptions()).Value);
+        Assert.True(rig.Engine.IsPlaying(last));
+    }
+
+    [Fact]
+    public void StealsAndRejections_DoNotAllocate()
+    {
+        const int Blocks = 1_000;
+        using EngineRig rig = new(maxVoices: 16);
+        AudioClip clip = Side(rig, 0);
+        float[] block = new float[BlockFrames * 2];
+        _ = rig.PlayMany(clip, 16);
+
+        // Warm up the exact calls first, so first-use runtime work isn't counted.
+        int playing = Run(20);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        playing += Run(Blocks);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+
+        // Two of the three plays of a block steal a voice, and the third is rejected.
+        Assert.Equal(2 * (Blocks + 20), playing);
+        Assert.Equal((2 * (Blocks + 20), Blocks + 20), (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
+
+        int Run(int blocks)
+        {
+            int playing = 0;
+            for (int i = 0; i < blocks; i++)
+            {
+                playing += rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 })) ? 1 : 0;
+                playing += rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 })) ? 1 : 0;
+                playing += rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Priority = 1 })) ? 1 : 0;
+                rig.Engine.Update();
+                rig.Engine.Mixer.Render(block);
+            }
+
+            return playing;
+        }
     }
 
     // A clip that is 1 everywhere on one side and 0 on the other.
@@ -77,4 +500,14 @@ public sealed class VoiceStealingTests
         ];
         Assert.All(results, Assert.False);
     }
+
+    // No test can play 4 billion voices: these bind to private and internal members by name at run time.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_voices")]
+    private static extern ref VoiceTable Table(AudioEngine engine);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_handles")]
+    private static extern ref HandleAllocator Handles(VoiceTable table);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SetGenerationForTesting")]
+    private static extern void SetGeneration(HandleAllocator handles, int index, uint generation);
 }

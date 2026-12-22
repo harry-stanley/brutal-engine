@@ -386,8 +386,8 @@ public sealed class AudioEngineTests : IDisposable
         return failure;
     }
 
-    // Two blocks of 256 stereo float frames, then a record for each voice.
-    private static nuint MixerBytes(int maxVoices) => (nuint)((2 * 256 * 2 * sizeof(float)) + (maxVoices * Unsafe.SizeOf<MixVoice>()));
+    // Two blocks of 256 stereo float frames, then a record for each voice and each fade slot.
+    private static nuint MixerBytes(int maxVoices) => (nuint)((2 * 256 * 2 * sizeof(float)) + ((maxVoices + Math.Max(8, maxVoices / 4)) * Unsafe.SizeOf<MixVoice>()));
 
     private AudioEngineOptions Options() => new() { Logger = _logger, Allocator = _tracking };
 }

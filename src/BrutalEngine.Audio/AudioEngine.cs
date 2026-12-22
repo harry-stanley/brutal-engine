@@ -32,10 +32,11 @@ namespace BrutalEngine.Audio;
 /// Memory: <see cref="Create"/> allocates everything the engine keeps: the command ring and the staging buffer
 /// (<see cref="AudioEngineOptions.CommandCapacity"/> commands of 64 bytes each), the audio-event ring (2 x
 /// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two), one 8-byte completion word per
-/// voice, and the mixer's block of 256 stereo frames and its record of each voice in native memory, and the
-/// worker-to-owner ring (4 x <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice
-/// and scope tables and the table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places, and a
-/// quarter of that number or 8 more, whichever is larger) in managed memory. Only the staging buffer, which holds the calls made since the last
+/// voice, and the mixer's two blocks of 256 stereo frames and its record of each voice and each fade slot (a quarter of
+/// <see cref="AudioEngineOptions.MaxVoices"/>, at least 8) in native memory, and the worker-to-owner ring (4 x
+/// <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice and scope tables and the
+/// table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places and one per fade slot) in managed
+/// memory. Only the staging buffer, which holds the calls made since the last
 /// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call, or the
 /// stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take them), keeps its
 /// new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a growth and a
@@ -56,10 +57,9 @@ public sealed class AudioEngine : IAudioEngine
     private const int ExtraEventSlots = 64;
     private const int StreamEventSlotsPerStream = 4;
 
-    // The source table of the same section: a voice's slot can be free again before the mixer is done with its clip.
+    // The source table of the same section has room for the live voices, for as many stolen ones that the mixer still has to
+    // hear of, and for those in the fade slots.
     private const int SourcesPerVoice = 2;
-    private const int MinExtraSources = 8;
-    private const int VoicesPerExtraSource = 4;
 
     private const string LogCategoryName = "Audio";
 
@@ -90,7 +90,7 @@ public sealed class AudioEngine : IAudioEngine
         int streamSlots = (int)BitOperations.RoundUpToPowerOf2((uint)(StreamEventSlotsPerStream * options.MaxStreams));
         _streamEvents = new ManagedRing<StreamEventEntry>(streamSlots);
         _scopes = new HandleAllocator(options.MaxScopes, options.MaxScopes);
-        _sources = new SourceTable((SourcesPerVoice * options.MaxVoices) + Math.Max(MinExtraSources, options.MaxVoices / VoicesPerExtraSource));
+        _sources = new SourceTable((SourcesPerVoice * options.MaxVoices) + Mixer.FadeSlotsFor(options.MaxVoices));
         _voices = new VoiceTable(options.MaxVoices, allocator);
         try
         {
@@ -177,9 +177,9 @@ public sealed class AudioEngine : IAudioEngine
     {
         ThrowIfUnusable("AudioEngine.Update");
 
-        // Publishing first gets this frame's commands to the audio thread sooner. A slot freed after it can't mix up two
-        // voices: only a later Play takes the slot, and its command is staged behind every command of the voice before. What
-        // is staged is published even when a stop finds no room, which makes room for it in the next Update.
+        // Publishing first gets this frame's commands to the audio thread sooner. A slot that is freed after it, or stolen,
+        // can't mix up two voices: only a later Play takes the slot, and its command is staged behind every command of the
+        // voice before. What is staged is published even when a stop finds no room, which makes room for it in the next Update.
         try
         {
             _voices.StopDisposed(_staging);
@@ -203,19 +203,22 @@ public sealed class AudioEngine : IAudioEngine
         ThrowIfPastEnd(clip, options);
         if (!_voices.HasFreeSlot || !_sources.HasFreePlace)
         {
-            // What has finished since the last Update makes room.
+            // What has finished since the last Update makes room before a voice is stolen.
             Collect();
-            if (!_voices.HasFreeSlot || !_sources.HasFreePlace)
-            {
-                return new AudioVoice(_voices.Reject());
-            }
         }
 
-        // What can fail comes first, so a call that throws leaves no command, reference or handle behind: the staging
-        // buffer's growth, then the reference, which a Dispose of the clip on another thread can still refuse.
+        Handle stolen = _voices.HasFreeSlot ? default : _voices.FindCandidate(options.Priority);
+        if (!_sources.HasFreePlace || (!_voices.HasFreeSlot && stolen.IsNull))
+        {
+            return new AudioVoice(_voices.Reject());
+        }
+
+        // What can fail comes first, so a call that throws steals no voice and leaves no command, reference or handle behind:
+        // the staging buffer's growth, then the reference, which a Dispose of the clip on another thread can still refuse.
         _staging.EnsureRoom();
         clip.AddVoiceReference();
-        Handle voice = _voices.Add(new VoiceEntry { Clip = clip });
+        VoiceEntry entry = new() { Clip = clip, Priority = options.Priority };
+        Handle voice = stolen.IsNull ? _voices.Add(in entry) : _voices.Steal(stolen, in entry);
         int source = _sources.Add(new VoiceSource
         {
             Voice = voice,
@@ -347,6 +350,9 @@ public sealed class AudioEngine : IAudioEngine
 
     /// <summary>Gets the number of live voices.</summary>
     internal int LiveVoices => _voices.LiveCount;
+
+    /// <summary>Gets the number of voices that lost their slot to a new one.</summary>
+    internal long VoicesStolen => _voices.StolenCount;
 
     /// <summary>Gets the number of voices <see cref="Play"/> rejected.</summary>
     internal long VoicesRejected => _voices.RejectedCount;

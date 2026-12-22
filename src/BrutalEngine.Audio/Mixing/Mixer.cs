@@ -41,6 +41,11 @@ namespace BrutalEngine.Audio.Mixing;
 /// it ends sooner. A voice that makes no sound at that frame, or that a pause silences later, finishes without the rest.
 /// </para>
 /// <para>
+/// A play for a slot that still has a voice has stolen the slot. The voice before it moves to a fade slot, where it fades
+/// out over 5 ms from the gain it has, or sooner if its own fade-out ends sooner. It is dropped at once when it makes no
+/// sound, and cut when no fade slot is free.
+/// </para>
+/// <para>
 /// The voices add up straight into the output, which isn't clamped.
 /// </para>
 /// <para>
@@ -49,7 +54,7 @@ namespace BrutalEngine.Audio.Mixing;
 /// </para>
 /// <para>
 /// Memory: one 64-byte aligned block from the allocator: the last rendered block, a second one for the voice at hand, and a
-/// <see cref="MixVoice"/> per voice slot. Only the constructor allocates.
+/// <see cref="MixVoice"/> per voice slot and per fade slot. Only the constructor allocates.
 /// </para>
 /// </remarks>
 internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
@@ -61,6 +66,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private const int BlockSamples = BlockFrames * Channels;
     private const nuint BlockAlignment = 64;
 
+    private const int MinFadeSlots = 8;
+    private const int VoicesPerFadeSlot = 4;
+
     // No fade is shorter than 1/200 s: 5 ms.
     private const int ShortestFadesPerSecond = 200;
 
@@ -70,7 +78,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private readonly INativeAllocator _allocator;
     private readonly int _sampleRate;
     private readonly int _shortestFade;
+    private readonly int _fadeSlots;
     private float* _memory;
+    private int _fading;
     private int _unread;
     private long _nextFrame;
 
@@ -90,9 +100,13 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         _sampleRate = sampleRate;
         _shortestFade = (sampleRate + ShortestFadesPerSecond - 1) / ShortestFadesPerSecond;
 
-        // Sound: the size is two whole blocks of samples and one record per slot, and Allocate never returns null. The
-        // samples take a multiple of 64 bytes, so the records after them are aligned too. Clear leaves no voice in any slot.
-        _memory = (float*)allocator.Allocate((nuint)((2 * BlockSamples * sizeof(float)) + (table.Slots * sizeof(MixVoice))), BlockAlignment);
+        _fadeSlots = FadeSlotsFor(table.Slots);
+
+        // Sound: the size is two whole blocks of samples and one record per slot of both kinds, and Allocate never returns
+        // null. The samples take a multiple of 64 bytes, so the records after them are aligned too. Clear leaves no voice in
+        // any voice slot, and a fade slot is written before it's read.
+        int records = (table.Slots + _fadeSlots) * sizeof(MixVoice);
+        _memory = (float*)allocator.Allocate((nuint)((2 * BlockSamples * sizeof(float)) + records), BlockAlignment);
         Voices.Clear();
     }
 
@@ -106,13 +120,20 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// </summary>
     internal long LateStarts { get; private set; }
 
-    // Sound, all three: _memory is live until Dispose, after which no member is used, and holds two blocks of samples, then
-    // Slots records. The second block is written before it's read, voice by voice.
+    // Sound, all four: _memory is live until Dispose, after which no member is used, and holds two blocks of samples, then
+    // Slots records, then _fadeSlots. The second block is written before it's read, voice by voice.
     private Span<float> Block => new(_memory, BlockSamples);
 
     private Span<float> VoiceBlock => new(_memory + BlockSamples, BlockSamples);
 
     private Span<MixVoice> Voices => new(_memory + (2 * BlockSamples), _table.Slots);
+
+    // The first _fading of them have a voice.
+    private Span<MixVoice> FadeSlots => new((MixVoice*)(_memory + (2 * BlockSamples)) + _table.Slots, _fadeSlots);
+
+    /// <summary>Gets the number of stolen voices that can fade out at once.</summary>
+    /// <param name="voices">The number of voice slots.</param>
+    internal static int FadeSlotsFor(int voices) => Math.Max(MinFadeSlots, voices / VoicesPerFadeSlot);
 
     /// <inheritdoc />
     /// <remarks>
@@ -175,6 +196,17 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             }
         }
 
+        // From the last one down: a voice that is done leaves its slot to the last one, which is mixed already.
+        for (int i = _fading - 1; i >= 0; i--)
+        {
+            ref MixVoice voice = ref FadeSlots[i];
+            Mix(ref voice, blockStart);
+            if (voice.Voice.IsNull)
+            {
+                voice = FadeSlots[--_fading];
+            }
+        }
+
         _unread = BlockSamples;
         Volatile.Write(ref _nextFrame, blockStart + BlockFrames);
     }
@@ -187,7 +219,11 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         ref readonly VoiceSource source = ref _sources[place];
         AudioClip? clip = source.Clip;
         Debug.Assert(clip is not null && source.Voice == command.Voice, "The owner thread fills in the source before it queues the play.");
-        Debug.Assert(voice.Voice.IsNull, "The owner thread reuses a slot only once its voice was reported finished.");
+        if (!voice.Voice.IsNull)
+        {
+            GiveWay(ref voice, blockStart);
+        }
+
         float fadeIn = command.GetParameter(AudioCommand.FadeWord);
         voice = new MixVoice
         {
@@ -209,6 +245,20 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         ChangeSides(ref voice);
         ChangePitch(ref voice, in command);
         ChangePause(ref voice, in command, blockStart);
+    }
+
+    // The voice's slot goes to another one, whose record the caller writes over this one.
+    private void GiveWay(ref MixVoice voice, long blockStart)
+    {
+        if (!voice.IsHeard || _fading == _fadeSlots)
+        {
+            _sources.Finish(voice.Source);
+            return;
+        }
+
+        voice.IsStolen = true;
+        Stop(ref voice, blockStart, _shortestFade, AudioFinishReason.Stolen);
+        FadeSlots[_fading++] = voice;
     }
 
     private void Change(ref MixVoice voice, in AudioCommand command, long blockStart)
@@ -237,22 +287,27 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         }
     }
 
-    // A disposed clip's stop holds like a fade-out that has begun: the clip's memory waits for the voice, so no later stop
-    // of the block can put it off.
     private void Stop(ref MixVoice voice, in AudioCommand command, long blockStart)
     {
-        // Low enough for the sums below, and no voice gets that far.
+        // Low enough for the sums that follow, and no voice gets that far.
         int frames = FadeFrames(command.GetParameter(AudioCommand.FadeWord));
         long at = Math.Clamp(command.Frame, blockStart, long.MaxValue - frames);
+        uint reason = command.Parameters[AudioCommand.ReasonWord];
+        Stop(ref voice, at, frames, reason == 0 ? AudioFinishReason.Stopped : (AudioFinishReason)reason);
+    }
+
+    // A disposed clip's stop holds like a fade-out that has begun: the clip's memory waits for the voice, so no later stop
+    // of the block can put it off.
+    private static void Stop(ref MixVoice voice, long at, int frames, AudioFinishReason reason)
+    {
         if ((voice.IsStopping || voice.StopReason == AudioFinishReason.ClipDisposed) && at + frames >= voice.StopAt + voice.StopFrames)
         {
             return;
         }
 
-        uint reason = command.Parameters[AudioCommand.ReasonWord];
         voice.StopAt = at;
         voice.StopFrames = frames;
-        voice.StopReason = reason == 0 ? AudioFinishReason.Stopped : (AudioFinishReason)reason;
+        voice.StopReason = reason;
     }
 
     private static void ChangeSides(ref MixVoice voice)
@@ -334,7 +389,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         voice.Left.Advance(BlockFrames);
         voice.Right.Advance(BlockFrames);
         voice.Step = new StepRamp(voice.Step.Last);
-        if (voice.State != voice.Reported)
+        if (voice.State != voice.Reported && !voice.IsStolen)
         {
             voice.Reported = voice.State;
             _table.Report(voice.Voice, voice.State, AudioFinishReason.None);
@@ -346,7 +401,11 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private void Finish(ref MixVoice voice)
     {
         _sources.Finish(voice.Source);
-        _table.Report(voice.Voice, AudioVoiceState.Finished, voice.IsStopping ? voice.StopReason : AudioFinishReason.Ended);
+        if (!voice.IsStolen)
+        {
+            _table.Report(voice.Voice, AudioVoiceState.Finished, voice.IsStopping ? voice.StopReason : AudioFinishReason.Ended);
+        }
+
         voice = default;
     }
 

@@ -64,6 +64,12 @@ internal unsafe struct MixVoice
     /// <summary>Whether a stop's frame has come: the voice fades out, and finishes for the stop's reason however it ends.</summary>
     internal bool IsStopping;
 
+    /// <summary>
+    /// Whether another voice has taken the slot: this one fades out in a fade slot and reports nothing, because the slot's
+    /// completion word is the other one's.
+    /// </summary>
+    internal bool IsStolen;
+
     /// <summary>The state the owner thread was last told.</summary>
     internal AudioVoiceState Reported;
 
@@ -84,6 +90,9 @@ internal unsafe struct MixVoice
 
     /// <summary>The gain of pausing and resuming, its frames counted from the one that plays next.</summary>
     internal GainRamp Pause;
+
+    /// <summary>Gets whether the voice makes a sound that has to fade out: it has started, and no pause has silenced it.</summary>
+    internal readonly bool IsHeard => HasStarted && Pause.Current > 0f;
 
     /// <summary>Gets whether the voice is paused and silent: its clip doesn't move until it's resumed.</summary>
     internal readonly bool IsHeld => IsPaused && Pause.FramesLeft == 0;
@@ -117,7 +126,7 @@ internal unsafe struct MixVoice
     {
         IsStopping = true;
         Fade = Fade.To(0f, StopFrames);
-        return HasStarted && Pause.Current > 0f;
+        return IsHeard;
     }
 
     /// <summary>Plays the clip from the voice's place on, adds it to a stretch of the output and moves the voice on.</summary>

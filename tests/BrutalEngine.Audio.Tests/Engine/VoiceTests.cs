@@ -177,19 +177,19 @@ public sealed class VoiceTests
     [Fact]
     public void Play_NoFreeVoice_ReturnsNone_ChangesNothing()
     {
-        // As many voices as the staging buffer holds commands, so the refused play finds the buffer full too. What it
-        // returns is no voice, and reads finished.
+        // As many voices as the staging buffer holds commands, so the refused play finds the buffer full too. None of them
+        // has a priority as low as its own. What it returns is no voice, and reads finished.
         using EngineRig rig = new(maxVoices: 256, commandCapacity: 256);
         AudioClip clip = rig.Clip();
         AudioVoice[] voices = rig.PlayMany(clip, 256);
         Assert.Equal(256, voices.Distinct().Count());
 
-        AudioVoice refused = rig.Engine.Play(clip, new AudioPlayOptions());
+        AudioVoice refused = rig.Engine.Play(clip, new AudioPlayOptions { Priority = 127 });
 
         Assert.Equal(new Handle(256, 1), refused.Value);
         Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(refused));
         Assert.All(voices, voice => Assert.True(rig.Engine.IsPlaying(voice)));
-        Assert.Equal(1, rig.Engine.VoicesRejected);
+        Assert.Equal((0, 1), (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
         Assert.Equal(256, rig.Engine.LiveVoices);
         Assert.Equal(256, rig.Engine.StagedCommands);
         Assert.Equal(256, rig.Engine.StagingCapacity);
@@ -530,7 +530,7 @@ public sealed class VoiceTests
         }
 
         Assert.Equal((0, 0), (rig.Engine.LiveVoices, rig.Engine.StagedCommands));
-        Assert.Equal(10_000, rig.Engine.VoicesRejected);
+        Assert.Equal((0, 10_000), (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
         Assert.Equal(10, EngineRig.VoiceReferences(clip));
 
         // One place is enough for the next voice, on the handle no refused play has taken.
@@ -770,7 +770,7 @@ public sealed class VoiceTests
 
         static int RunFrame(AudioEngine engine, AudioClip clip)
         {
-            int refused = engine.IsPlaying(engine.Play(clip, new AudioPlayOptions())) ? 0 : 1;
+            int refused = engine.IsPlaying(engine.Play(clip, new AudioPlayOptions { Priority = 127 })) ? 0 : 1;
             engine.Update();
             return refused;
         }
