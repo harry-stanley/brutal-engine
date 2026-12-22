@@ -9,6 +9,7 @@ BrutalEngine.Importers.IImporter.Info.get -> BrutalEngine.Importers.ImporterInfo
 BrutalEngine.Importers.IImporter.NormalizeSettings(System.Text.Json.JsonElement settings, int settingsVersion) -> BrutalEngine.Core.Result<System.ReadOnlyMemory<byte>>
 BrutalEngine.Importers.ImportContext
 BrutalEngine.Importers.ImportContext.CancellationToken.get -> System.Threading.CancellationToken
+BrutalEngine.Importers.ImportContext.GetOutputId(string! name) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetId>
 BrutalEngine.Importers.ImportContext.Id.get -> BrutalEngine.Assets.AssetId
 BrutalEngine.Importers.ImportContext.Limits.get -> BrutalEngine.Importers.ImportLimits!
 BrutalEngine.Importers.ImportContext.ListDirectory(BrutalEngine.Platform.Vfs.VfsPath directory) -> BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.Vfs.VfsEntry>!>

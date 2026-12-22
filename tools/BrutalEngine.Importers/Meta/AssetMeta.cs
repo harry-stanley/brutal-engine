@@ -894,7 +894,7 @@ public sealed record AssetMeta
     private static string? ExpectedKind(AssetKind kind) => kind.IsDefault ? "an asset kind: four ASCII letters or digits" : null;
 
     /// <summary>Whether <paramref name="name"/> matches <c>^[a-z0-9][a-z0-9._-]{0,63}$</c>.</summary>
-    private static bool IsAssetName(string name)
+    internal static bool IsAssetName(string name)
     {
         if (name.Length is 0 or > 64 || name[0] is '.' or '_' or '-')
         {
