@@ -6,12 +6,12 @@ using BrutalEngine.Graphics;
 namespace BrutalEngine.Rendering2D;
 
 /// <summary>
-/// The settings of a <c>Renderer2D</c>: the device it draws with, its logger and allocator, and how much one frame may
+/// The settings of a <see cref="Renderer2D"/>: the device it draws with, its logger and allocator, and how much one frame may
 /// draw (docs/design/rendering2d.md, section 1).
 /// </summary>
 /// <remarks>
 /// An immutable record that any thread may read; the device it names stays bound to its own thread. Setting a property
-/// checks nothing: <c>Renderer2D.Create</c> checks the ranges in the property docs before it allocates anything.
+/// checks nothing: <see cref="Renderer2D.Create"/> checks the ranges in the property docs before it allocates anything.
 /// </remarks>
 public sealed record Renderer2DOptions
 {

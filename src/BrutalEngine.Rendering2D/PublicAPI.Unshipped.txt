@@ -158,6 +158,9 @@ BrutalEngine.Rendering2D.RenderLayer.Equals(BrutalEngine.Rendering2D.RenderLayer
 BrutalEngine.Rendering2D.RenderLayer.RenderLayer() -> void
 BrutalEngine.Rendering2D.RenderLayer.RenderLayer(int value) -> void
 BrutalEngine.Rendering2D.RenderLayer.Value.get -> int
+BrutalEngine.Rendering2D.Renderer2D
+BrutalEngine.Rendering2D.Renderer2D.Device.get -> BrutalEngine.Graphics.GraphicsDevice!
+BrutalEngine.Rendering2D.Renderer2D.Dispose() -> void
 BrutalEngine.Rendering2D.Renderer2DOptions
 BrutalEngine.Rendering2D.Renderer2DOptions.<Clone>$() -> BrutalEngine.Rendering2D.Renderer2DOptions!
 BrutalEngine.Rendering2D.Renderer2DOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
@@ -248,6 +251,7 @@ static BrutalEngine.Rendering2D.Rect2D.operator !=(BrutalEngine.Rendering2D.Rect
 static BrutalEngine.Rendering2D.Rect2D.operator ==(BrutalEngine.Rendering2D.Rect2D left, BrutalEngine.Rendering2D.Rect2D right) -> bool
 static BrutalEngine.Rendering2D.RenderLayer.operator !=(BrutalEngine.Rendering2D.RenderLayer left, BrutalEngine.Rendering2D.RenderLayer right) -> bool
 static BrutalEngine.Rendering2D.RenderLayer.operator ==(BrutalEngine.Rendering2D.RenderLayer left, BrutalEngine.Rendering2D.RenderLayer right) -> bool
+static BrutalEngine.Rendering2D.Renderer2D.Create(BrutalEngine.Rendering2D.Renderer2DOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.Rendering2D.Renderer2D!>
 static BrutalEngine.Rendering2D.Renderer2DOptions.operator !=(BrutalEngine.Rendering2D.Renderer2DOptions? left, BrutalEngine.Rendering2D.Renderer2DOptions? right) -> bool
 static BrutalEngine.Rendering2D.Renderer2DOptions.operator ==(BrutalEngine.Rendering2D.Renderer2DOptions? left, BrutalEngine.Rendering2D.Renderer2DOptions? right) -> bool
 static BrutalEngine.Rendering2D.TexelRect.operator !=(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool

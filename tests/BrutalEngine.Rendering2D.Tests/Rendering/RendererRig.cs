@@ -12,14 +12,15 @@ using Xunit;
 namespace BrutalEngine.Rendering2D.Tests.Rendering;
 
 /// <summary>
-/// A device over the fake backend and a 2D renderer's options for it: the shared set-up of the renderer's tests.
-/// Disposing the rig disposes the device and checks both allocators, and the device's objects, for leaks.
+/// A 2D renderer on a device over the fake backend: the shared set-up of the renderer's tests. Disposing the rig disposes
+/// the renderer and the device and checks both allocators, and the device's objects, for leaks.
 /// </summary>
 internal sealed class RendererRig : IDisposable
 {
     private readonly Logger _logger;
+    private Renderer2D? _renderer;
 
-    /// <summary>Makes the device and the options.</summary>
+    /// <summary>Makes the device. The renderer comes with the first read of <see cref="Renderer"/>.</summary>
     /// <param name="pushConstantBytes">The push-constant limit the device reports.</param>
     public RendererRig(int pushConstantBytes = 128)
     {
@@ -46,8 +47,11 @@ internal sealed class RendererRig : IDisposable
 
     public GraphicsDevice Device { get; }
 
-    /// <summary>The settings for a renderer: the rig's device, logger and allocator, and 1,000 sprites.</summary>
+    /// <summary>What <see cref="Renderer"/> is created from: the rig's device, logger and allocator, and 1,000 sprites.</summary>
     public Renderer2DOptions Options { get; }
+
+    /// <summary>The renderer, created on the first read.</summary>
+    public Renderer2D Renderer => _renderer ??= Renderer2D.Create(Options).Value;
 
     public TrackingAllocator DeviceMemory { get; } = new(new HeapAllocator(), "device");
 
@@ -69,6 +73,7 @@ internal sealed class RendererRig : IDisposable
     {
         try
         {
+            _renderer?.Dispose();
             Device.ThrowIfLeaks();
             Device.Dispose();
             RendererMemory.ThrowIfLeaks();
