@@ -46,12 +46,13 @@ internal sealed class ButtonRig(InputMap map)
         Map([.. buttons.Select(button => Button(button.Name, button.Bindings))]);
 
     /// <summary>A map with one context.</summary>
-    public static InputMap Map(params InputActionDefinition[] actions) =>
-        InputMap.Create(new()
-        {
-            Name = "map",
-            Contexts = [new() { Name = "game", Actions = actions }],
-        }).Value;
+    public static InputMap Map(params InputActionDefinition[] actions) => MapOf(Context("game", actions));
+
+    public static InputMap MapOf(params InputContextDefinition[] contexts) =>
+        InputMap.Create(new() { Name = "map", Contexts = contexts }).Value;
+
+    public static InputContextDefinition Context(string name, params InputActionDefinition[] actions) =>
+        new() { Name = name, Actions = actions };
 
     public static InputBatch Keys(string events)
     {

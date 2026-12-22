@@ -137,7 +137,7 @@ public sealed partial class InputServiceTests
         ActionId own = service.GetButton("jump").Id;
         ActionId foreign = other.GetButton("jump").Id;
 
-        ArgumentException noAction = Assert.Throws<ArgumentException>(() => service.GetName(default));
+        ArgumentException noAction = Assert.Throws<ArgumentException>(() => service.GetName(default(ActionId)));
         ArgumentException notOurs = Assert.Throws<ArgumentException>(() => service.GetName(foreign));
         ArgumentException notTheirs = Assert.Throws<ArgumentException>(() => other.GetName(own));
 
@@ -177,9 +177,10 @@ public sealed partial class InputServiceTests
         InputView view = service.Frame;
         InputMap map = service.Map;
         ActionId[] ids = [service.GetButton("jump").Id, service.GetAxis1D("steer").Id, service.GetAxis2D("move").Id];
+        InputContextId[] contexts = [service.GetContext("context0"), service.GetContext("context1")];
         Exception? failure = null;
 
-        Thread thread = new(() => failure = Record.Exception(() => Call(service, view, member, valid, map, ids)));
+        Thread thread = new(() => failure = Record.Exception(() => Call(service, view, member, valid, map, ids, contexts)));
         thread.Start();
 
         Assert.True(thread.Join(_timeout));
@@ -189,7 +190,7 @@ public sealed partial class InputServiceTests
         Assert.Equal(Environment.CurrentManagedThreadId, e.ExpectedThreadId);
 
         // On the service's own thread the call succeeds, or its arguments are refused.
-        Exception? own = Record.Exception(() => Call(service, view, member, valid, map, ids));
+        Exception? own = Record.Exception(() => Call(service, view, member, valid, map, ids, contexts));
         Assert.True(valid ? own is null : own is ArgumentException);
     }
 
@@ -229,10 +230,12 @@ public sealed partial class InputServiceTests
         return checksum;
     }
 
-    // The ids are a button's, a 1D axis's and a 2D axis's.
-    private static void Call(InputService service, InputView view, string member, bool valid, InputMap map, ActionId[] ids)
+    // The ids are a button's, a 1D axis's and a 2D axis's, the contexts the one in the stack and one that isn't.
+    private static void Call(
+        InputService service, InputView view, string member, bool valid, InputMap map, ActionId[] ids, InputContextId[] contexts)
     {
         ButtonAction button = valid ? new(ids[0]) : default;
+        InputContextId top = valid ? contexts[0] : default;
         _ = member switch
         {
             "get_Map()" => service.Map,
@@ -252,6 +255,8 @@ public sealed partial class InputServiceTests
             "GetAxis2D(String)" => service.GetAxis2D(valid ? "move" : null!),
             "TryGetAction(String,ActionId&)" => service.TryGetAction(valid ? "jump" : null!, out _),
             "GetName(ActionId)" => (object)service.GetName(button.Id),
+            "GetName(InputContextId)" => service.GetName(top),
+            "GetContext(String)" => service.GetContext(valid ? "context1" : null!),
             "get_Kind()" => view.Kind,
             "IsPressed(ButtonAction)" => view.IsPressed(button),
             "WasPressed(ButtonAction)" => view.WasPressed(button),

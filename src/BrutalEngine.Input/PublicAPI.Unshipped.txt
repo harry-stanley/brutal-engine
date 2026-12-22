@@ -100,6 +100,10 @@ BrutalEngine.Input.InputContextDefinition.Name.get -> string!
 BrutalEngine.Input.InputContextDefinition.Name.init -> void
 BrutalEngine.Input.InputContextDefinition.TextEntry.get -> bool
 BrutalEngine.Input.InputContextDefinition.TextEntry.init -> void
+BrutalEngine.Input.InputContextId
+BrutalEngine.Input.InputContextId.Equals(BrutalEngine.Input.InputContextId other) -> bool
+BrutalEngine.Input.InputContextId.InputContextId() -> void
+BrutalEngine.Input.InputContextId.IsDefault.get -> bool
 BrutalEngine.Input.InputControl
 BrutalEngine.Input.InputControl.Code.get -> uint
 BrutalEngine.Input.InputControl.Equals(BrutalEngine.Input.InputControl other) -> bool
@@ -145,7 +149,9 @@ BrutalEngine.Input.InputService.FrameCount.get -> long
 BrutalEngine.Input.InputService.GetAxis1D(string! name) -> BrutalEngine.Input.Axis1DAction
 BrutalEngine.Input.InputService.GetAxis2D(string! name) -> BrutalEngine.Input.Axis2DAction
 BrutalEngine.Input.InputService.GetButton(string! name) -> BrutalEngine.Input.ButtonAction
+BrutalEngine.Input.InputService.GetContext(string! name) -> BrutalEngine.Input.InputContextId
 BrutalEngine.Input.InputService.GetName(BrutalEngine.Input.ActionId action) -> string!
+BrutalEngine.Input.InputService.GetName(BrutalEngine.Input.InputContextId context) -> string!
 BrutalEngine.Input.InputService.InputService(BrutalEngine.Input.InputOptions! options) -> void
 BrutalEngine.Input.InputService.IsKeyDown(BrutalEngine.Platform.Scancode scancode) -> bool
 BrutalEngine.Input.InputService.Map.get -> BrutalEngine.Input.InputMap!
@@ -197,6 +203,7 @@ override BrutalEngine.Input.InputBinding.ToString() -> string!
 override BrutalEngine.Input.InputContextDefinition.Equals(object? obj) -> bool
 override BrutalEngine.Input.InputContextDefinition.GetHashCode() -> int
 override BrutalEngine.Input.InputContextDefinition.ToString() -> string!
+override BrutalEngine.Input.InputContextId.GetHashCode() -> int
 override BrutalEngine.Input.InputControl.GetHashCode() -> int
 override BrutalEngine.Input.InputControl.ToString() -> string!
 override BrutalEngine.Input.InputMapDefinition.Equals(object? obj) -> bool
@@ -223,6 +230,8 @@ static BrutalEngine.Input.InputBinding.operator !=(BrutalEngine.Input.InputBindi
 static BrutalEngine.Input.InputBinding.operator ==(BrutalEngine.Input.InputBinding? left, BrutalEngine.Input.InputBinding? right) -> bool
 static BrutalEngine.Input.InputContextDefinition.operator !=(BrutalEngine.Input.InputContextDefinition? left, BrutalEngine.Input.InputContextDefinition? right) -> bool
 static BrutalEngine.Input.InputContextDefinition.operator ==(BrutalEngine.Input.InputContextDefinition? left, BrutalEngine.Input.InputContextDefinition? right) -> bool
+static BrutalEngine.Input.InputContextId.operator !=(BrutalEngine.Input.InputContextId left, BrutalEngine.Input.InputContextId right) -> bool
+static BrutalEngine.Input.InputContextId.operator ==(BrutalEngine.Input.InputContextId left, BrutalEngine.Input.InputContextId right) -> bool
 static BrutalEngine.Input.InputControl.ForKey(BrutalEngine.Platform.Scancode scancode) -> BrutalEngine.Input.InputControl
 static BrutalEngine.Input.InputControl.ForKeycode(BrutalEngine.Platform.Keycode keycode) -> BrutalEngine.Input.InputControl
 static BrutalEngine.Input.InputControl.ForMouseButton(BrutalEngine.Platform.MouseButton button) -> BrutalEngine.Input.InputControl
@@ -257,6 +266,8 @@ static BrutalEngine.Input.MouseSnapshot.operator ==(BrutalEngine.Input.MouseSnap
 ~override BrutalEngine.Input.ButtonAction.ToString() -> string
 ~override BrutalEngine.Input.CompositeControl.Equals(object obj) -> bool
 ~override BrutalEngine.Input.CompositeControl.ToString() -> string
+~override BrutalEngine.Input.InputContextId.Equals(object obj) -> bool
+~override BrutalEngine.Input.InputContextId.ToString() -> string
 ~override BrutalEngine.Input.InputControl.Equals(object obj) -> bool
 ~override BrutalEngine.Input.InputProcessor.Equals(object obj) -> bool
 ~override BrutalEngine.Input.InputProcessor.ToString() -> string
