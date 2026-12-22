@@ -1,1 +1,22 @@
 #nullable enable
+BrutalEngine.Text.TextSystemOptions
+BrutalEngine.Text.TextSystemOptions.<Clone>$() -> BrutalEngine.Text.TextSystemOptions!
+BrutalEngine.Text.TextSystemOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator!
+BrutalEngine.Text.TextSystemOptions.Allocator.init -> void
+BrutalEngine.Text.TextSystemOptions.AtlasPageSize.get -> int
+BrutalEngine.Text.TextSystemOptions.AtlasPageSize.init -> void
+BrutalEngine.Text.TextSystemOptions.Equals(BrutalEngine.Text.TextSystemOptions? other) -> bool
+BrutalEngine.Text.TextSystemOptions.Logger.get -> BrutalEngine.Core.Logging.Logger?
+BrutalEngine.Text.TextSystemOptions.Logger.init -> void
+BrutalEngine.Text.TextSystemOptions.MaxCachedGlyphs.get -> int
+BrutalEngine.Text.TextSystemOptions.MaxCachedGlyphs.init -> void
+BrutalEngine.Text.TextSystemOptions.MaxDynamicPages.get -> int
+BrutalEngine.Text.TextSystemOptions.MaxDynamicPages.init -> void
+BrutalEngine.Text.TextSystemOptions.MaxFontBytes.get -> long
+BrutalEngine.Text.TextSystemOptions.MaxFontBytes.init -> void
+BrutalEngine.Text.TextSystemOptions.TextSystemOptions() -> void
+override BrutalEngine.Text.TextSystemOptions.Equals(object? obj) -> bool
+override BrutalEngine.Text.TextSystemOptions.GetHashCode() -> int
+override BrutalEngine.Text.TextSystemOptions.ToString() -> string!
+static BrutalEngine.Text.TextSystemOptions.operator !=(BrutalEngine.Text.TextSystemOptions? left, BrutalEngine.Text.TextSystemOptions? right) -> bool
+static BrutalEngine.Text.TextSystemOptions.operator ==(BrutalEngine.Text.TextSystemOptions? left, BrutalEngine.Text.TextSystemOptions? right) -> bool
