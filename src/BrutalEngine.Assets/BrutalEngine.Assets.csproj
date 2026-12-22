@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>BrutalEngine assets: stable 128-bit asset ids, the identity every asset and asset reference uses, and the reader of cooked asset packs.</Description>
+    <Description>BrutalEngine assets: stable 128-bit asset ids, the identity every asset and asset reference uses, the reader of cooked asset packs, and the asset database, which loads assets through a loader for each kind.</Description>
     <PackageTags>gamedev;game-engine;2d;brutal;assets</PackageTags>
     <BrutalEngineMilestone>2</BrutalEngineMilestone>
   </PropertyGroup>
