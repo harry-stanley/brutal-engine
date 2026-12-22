@@ -26,7 +26,8 @@ namespace BrutalEngine.Audio;
 /// <para>
 /// The engine opens no device yet, so nothing asks its mixer for sound: <see cref="Play"/>, the calls that change a voice
 /// and <see cref="Update"/> queue and publish what the mixer will read, but nothing is heard, <see cref="Time"/> stays 0,
-/// every voice stays <see cref="AudioVoiceState.Pending"/> and the published commands stay in their ring.
+/// every voice stays <see cref="AudioVoiceState.Pending"/> unless it is stolen or rejected, and the published commands stay
+/// in their ring.
 /// </para>
 /// <para>
 /// Memory: <see cref="Create"/> allocates everything the engine keeps: the command ring and the staging buffer

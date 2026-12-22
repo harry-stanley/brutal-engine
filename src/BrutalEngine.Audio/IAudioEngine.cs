@@ -48,7 +48,9 @@ public interface IAudioEngine : IDisposable
 
     /// <summary>
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
-    /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced.
+    /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
+    /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update
+    /// after that lets go of it, unless a play already has.
     /// </summary>
     /// <remarks>
     /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost. A
@@ -67,8 +69,9 @@ public interface IAudioEngine : IDisposable
     /// <param name="clip">
     /// The clip, which any number of voices can play at once. The caller still owns it. Each voice holds its own reference
     /// on the clip's samples until the mixer is done with them and an <see cref="Update"/>, or a play that finds every voice
-    /// in use, has seen that; or until the engine's disposal. So disposing the clip while it plays is safe: the next <see cref="Update"/> stops its voices with a fade of 5 ms
-    /// (<see cref="AudioFinishReason.ClipDisposed"/>), and its samples are freed with the last reference.
+    /// in use, has seen that; or until the engine's disposal. So disposing the clip while it plays is safe: the next
+    /// <see cref="Update"/> stops its voices with a fade of 5 ms (<see cref="AudioFinishReason.ClipDisposed"/>), and its
+    /// samples are freed with the last reference.
     /// </param>
     /// <param name="options">
     /// How to play it; start from <c>new AudioPlayOptions()</c>. <see cref="AudioPlayOptions.Bus"/>
@@ -85,8 +88,9 @@ public interface IAudioEngine : IDisposable
     /// <see cref="AudioPlayOptions.Priority"/>, the one played first among equals, whether that one has started or not. The
     /// stolen voice is <see cref="AudioVoiceState.Finished"/> at once, and what is heard of it fades out over 5 ms from the
     /// block of the mixer that takes the new voice, or is cut when too many others are fading out. When every live voice has
-    /// a higher priority, the new one is rejected; so it is when the mixer has fallen behind and isn't done with more than
-    /// <see cref="AudioEngineOptions.MaxVoices"/> stolen voices.
+    /// a higher priority, the new one is rejected; so it is when the mixer has fallen behind and still has to finish as many
+    /// stolen voices as <see cref="AudioEngineOptions.MaxVoices"/> and a quarter of that, at least 8, together: 80 with the
+    /// default of 64.
     /// </para>
     /// <para>
     /// The checks run in the order the exceptions are listed, before anything changes: a call that throws leaves no voice,
