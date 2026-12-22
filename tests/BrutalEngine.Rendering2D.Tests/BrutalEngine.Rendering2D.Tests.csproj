@@ -12,5 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/BrutalEngine.Rendering2D/BrutalEngine.Rendering2D.csproj" />
+    <!-- The fake graphics backend the renderer's tests run on. -->
+    <ProjectReference Include="../TestUtilities/TestUtilities.csproj" />
   </ItemGroup>
 </Project>

@@ -158,6 +158,27 @@ BrutalEngine.Rendering2D.RenderLayer.Equals(BrutalEngine.Rendering2D.RenderLayer
 BrutalEngine.Rendering2D.RenderLayer.RenderLayer() -> void
 BrutalEngine.Rendering2D.RenderLayer.RenderLayer(int value) -> void
 BrutalEngine.Rendering2D.RenderLayer.Value.get -> int
+BrutalEngine.Rendering2D.Renderer2D
+BrutalEngine.Rendering2D.Renderer2D.Device.get -> BrutalEngine.Graphics.GraphicsDevice!
+BrutalEngine.Rendering2D.Renderer2D.Dispose() -> void
+BrutalEngine.Rendering2D.Renderer2D.GetLayerSort(BrutalEngine.Rendering2D.RenderLayer layer) -> BrutalEngine.Rendering2D.LayerSortMode
+BrutalEngine.Rendering2D.Renderer2D.SetLayerSort(BrutalEngine.Rendering2D.RenderLayer layer, BrutalEngine.Rendering2D.LayerSortMode mode) -> void
+BrutalEngine.Rendering2D.Renderer2DOptions
+BrutalEngine.Rendering2D.Renderer2DOptions.<Clone>$() -> BrutalEngine.Rendering2D.Renderer2DOptions!
+BrutalEngine.Rendering2D.Renderer2DOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
+BrutalEngine.Rendering2D.Renderer2DOptions.Allocator.init -> void
+BrutalEngine.Rendering2D.Renderer2DOptions.Device.get -> BrutalEngine.Graphics.GraphicsDevice!
+BrutalEngine.Rendering2D.Renderer2DOptions.Device.init -> void
+BrutalEngine.Rendering2D.Renderer2DOptions.Equals(BrutalEngine.Rendering2D.Renderer2DOptions? other) -> bool
+BrutalEngine.Rendering2D.Renderer2DOptions.Logger.get -> BrutalEngine.Core.Logging.Logger!
+BrutalEngine.Rendering2D.Renderer2DOptions.Logger.init -> void
+BrutalEngine.Rendering2D.Renderer2DOptions.MaxInstancesPerFrame.get -> int
+BrutalEngine.Rendering2D.Renderer2DOptions.MaxInstancesPerFrame.init -> void
+BrutalEngine.Rendering2D.Renderer2DOptions.MaxViews.get -> int
+BrutalEngine.Rendering2D.Renderer2DOptions.MaxViews.init -> void
+BrutalEngine.Rendering2D.Renderer2DOptions.Renderer2DOptions() -> void
+BrutalEngine.Rendering2D.Renderer2DOptions.SpriteFilter.get -> BrutalEngine.Graphics.Filter
+BrutalEngine.Rendering2D.Renderer2DOptions.SpriteFilter.init -> void
 BrutalEngine.Rendering2D.Sprite2D
 BrutalEngine.Rendering2D.Sprite2D.Color -> uint
 BrutalEngine.Rendering2D.Sprite2D.Flags -> BrutalEngine.Rendering2D.SpriteFlags
@@ -206,6 +227,9 @@ override BrutalEngine.Rendering2D.Rect2D.GetHashCode() -> int
 override BrutalEngine.Rendering2D.RenderLayer.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.RenderLayer.GetHashCode() -> int
 override BrutalEngine.Rendering2D.RenderLayer.ToString() -> string!
+override BrutalEngine.Rendering2D.Renderer2DOptions.Equals(object? obj) -> bool
+override BrutalEngine.Rendering2D.Renderer2DOptions.GetHashCode() -> int
+override BrutalEngine.Rendering2D.Renderer2DOptions.ToString() -> string!
 override BrutalEngine.Rendering2D.TexelRect.GetHashCode() -> int
 static BrutalEngine.Rendering2D.Atlases.SpriteRegion.operator !=(BrutalEngine.Rendering2D.Atlases.SpriteRegion left, BrutalEngine.Rendering2D.Atlases.SpriteRegion right) -> bool
 static BrutalEngine.Rendering2D.Atlases.SpriteRegion.operator ==(BrutalEngine.Rendering2D.Atlases.SpriteRegion left, BrutalEngine.Rendering2D.Atlases.SpriteRegion right) -> bool
@@ -229,6 +253,9 @@ static BrutalEngine.Rendering2D.Rect2D.operator !=(BrutalEngine.Rendering2D.Rect
 static BrutalEngine.Rendering2D.Rect2D.operator ==(BrutalEngine.Rendering2D.Rect2D left, BrutalEngine.Rendering2D.Rect2D right) -> bool
 static BrutalEngine.Rendering2D.RenderLayer.operator !=(BrutalEngine.Rendering2D.RenderLayer left, BrutalEngine.Rendering2D.RenderLayer right) -> bool
 static BrutalEngine.Rendering2D.RenderLayer.operator ==(BrutalEngine.Rendering2D.RenderLayer left, BrutalEngine.Rendering2D.RenderLayer right) -> bool
+static BrutalEngine.Rendering2D.Renderer2D.Create(BrutalEngine.Rendering2D.Renderer2DOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.Rendering2D.Renderer2D!>
+static BrutalEngine.Rendering2D.Renderer2DOptions.operator !=(BrutalEngine.Rendering2D.Renderer2DOptions? left, BrutalEngine.Rendering2D.Renderer2DOptions? right) -> bool
+static BrutalEngine.Rendering2D.Renderer2DOptions.operator ==(BrutalEngine.Rendering2D.Renderer2DOptions? left, BrutalEngine.Rendering2D.Renderer2DOptions? right) -> bool
 static BrutalEngine.Rendering2D.TexelRect.operator !=(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool
 static BrutalEngine.Rendering2D.TexelRect.operator ==(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool
 ~override BrutalEngine.Rendering2D.Atlases.SpriteRegion.Equals(object obj) -> bool

@@ -8,7 +8,7 @@ namespace BrutalEngine.Rendering2D;
 /// <para>
 /// Backed by a <see langword="byte"/>, so a sprite can hold its flags in one byte. <see cref="None"/> is
 /// <c>default(SpriteFlags)</c>. The flags combine: <see cref="FlipX"/> | <see cref="FlipY"/> mirrors both ways.
-/// The flags are for the 2D renderer; nothing in this package reads them yet.
+/// The 2D renderer's planner reads them to cull sprites and to write their instances.
 /// </para>
 /// <para>The values are fixed: new flags are only ever added, never renumbered.</para>
 /// </remarks>
