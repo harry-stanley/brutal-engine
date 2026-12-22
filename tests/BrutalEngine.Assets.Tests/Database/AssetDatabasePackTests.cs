@@ -178,22 +178,26 @@ public sealed class AssetDatabasePackTests : IDisposable
     [Fact]
     public void Unmount_WithLoadedAsset_Throws()
     {
-        // The loaded asset is neither the first nor the last of its pack, and the pack is the second mounted.
+        // The loaded asset is neither the first nor the last of its pack, and the pack is the second mounted. An asset of
+        // another pack is loaded before it, and one after it.
         AssetPack unused = Open("unused.bepack", (1, "BLOB"));
         AssetPack used = Open("used.bepack", (2, "BLOB"), (3, "BLOB"), (4, "BLOB"));
         Mount(unused);
         Mount(used);
+        Mount(Open("other.bepack", (5, "BLOB"), (6, "BLOB")));
+        _ = _database.LoadNow<BytesAsset>(Id(5)).Value;
         AssetHandle<BytesAsset> handle = _database.LoadNow<BytesAsset>(Id(3)).Value;
+        _ = _database.LoadNow<BytesAsset>(Id(6)).Value;
 
         InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => _database.UnmountPack(used));
 
         Assert.Equal($"Pack used.bepack can't be unmounted, because its asset {Id(3)} is loaded.", refused.Message);
-        AssertCatalogue((1, "BLOB"), (2, "BLOB"), (3, "BLOB"), (4, "BLOB"));
+        AssertCatalogue((1, "BLOB"), (2, "BLOB"), (3, "BLOB"), (4, "BLOB"), (5, "BLOB"), (6, "BLOB"));
         Assert.Throws<InvalidOperationException>(() => _database.MountPack(used).ThrowIfFailed());
         Assert.Equal([3], _database.Get(handle).Data.ToArray());
 
         _database.UnmountPack(unused);
-        AssertCatalogue((2, "BLOB"), (3, "BLOB"), (4, "BLOB"));
+        AssertCatalogue((2, "BLOB"), (3, "BLOB"), (4, "BLOB"), (5, "BLOB"), (6, "BLOB"));
     }
 
     [Fact]

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Assets.Packs;
@@ -19,6 +20,8 @@ public sealed class LoadNowTests : IDisposable
 {
     // Rounds of the allocation window: enough that one stray allocation per call can't hide.
     private const int AllocationRounds = 1_000;
+
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(30);
 
     private readonly RecordingSink _sink = new();
     private readonly Logger _logger;
@@ -379,7 +382,8 @@ public sealed class LoadNowTests : IDisposable
         Assert.Equal(ErrorKind.Unavailable, Assert.Single(_streaming.Sources).OpenRead().Error.Kind);
     }
 
-    // From inside Load, the arguments are wrong as well: the loader's mistake is reported before them.
+    // From inside Load, the arguments are wrong as well: the loader's mistake is reported before them. And the wrong thread
+    // is reported before both.
     [Theory]
     [InlineData("LoadNow")]
     [InlineData("RegisterLoader")]
@@ -393,9 +397,13 @@ public sealed class LoadNowTests : IDisposable
         AssetPack spare = Open(Entry(4, "BLOB", [4]));
         AssetHandle<BytesAsset> bytes = _database.LoadNow<BytesAsset>(Id(2)).Value;
         Exception? thrown = null;
+        Exception? elsewhere = null;
         _heroes.OnCall = () =>
         {
             thrown = Record.Exception(() => Call(valid: false));
+            Thread helper = new(() => elsewhere = Record.Exception(() => Call(valid: false)));
+            helper.Start();
+            Assert.True(helper.Join(_timeout));
             Assert.True(_database.Contains(Id(1)));
             Assert.True(_database.TryGetKind(Id(3), out _));
             Assert.True(_database.TryGet(bytes, out BytesAsset? asset));
@@ -408,6 +416,7 @@ public sealed class LoadNowTests : IDisposable
         Assert.Equal(
             $"AssetDatabase.{member} was called by a loader, but a loader can't change the asset database that is calling its Load.",
             Assert.IsType<InvalidOperationException>(thrown).Message);
+        Assert.Equal($"AssetDatabase.{member}", Assert.IsType<WrongThreadException>(elsewhere).ApiName);
         Assert.Same(Assert.Single(_heroes.Loaded), _database.Get(hero));
         Assert.Equal((1, 1), (References(1), References(2)));
 
