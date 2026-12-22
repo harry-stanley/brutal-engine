@@ -25,12 +25,18 @@ readonly DOCS_TIER_PATHS='^(docs/|(CHANGELOG|CONTRIBUTING|CODE_OF_CONDUCT|SECURI
 # codec and the image diff) into its NativeAOT executable. The rest of TestUtilities stays fast tier.
 readonly OVERLAY_FULL_TIER_PATHS='^(tests/BrutalEngine\.DebugOverlay\.Tests/|tests/TestUtilities/(Png|ImageDiff|ImageDiffResult)\.cs$)'
 
+# The 2D renderer's shader and pipelines are proven only by the Gpu-trait tests of its test project, which only the
+# vulkan-smoke job runs.
+readonly RENDERING2D_FULL_TIER_PATHS='^(src/BrutalEngine\.Rendering2D/|tests/BrutalEngine\.Rendering2D\.Tests/)'
+
 paths=$(cat)
 if [ -z "$paths" ]; then
   echo full
 elif grep -Eq "$FULL_TIER_PATHS" <<< "$paths"; then
   echo full
 elif grep -Eq "$OVERLAY_FULL_TIER_PATHS" <<< "$paths"; then
+  echo full
+elif grep -Eq "$RENDERING2D_FULL_TIER_PATHS" <<< "$paths"; then
   echo full
 elif ! grep -Evq "$DOCS_TIER_PATHS" <<< "$paths"; then
   echo docs
