@@ -24,7 +24,7 @@ namespace BrutalEngine.Input;
 /// <para>
 /// No key or button stays down because its release was lost. Releases count from any window, focused or not, and
 /// everything held is released when the input window loses the focus, gets it back or is restored. The price is that a key
-/// still held at that moment has to be pressed again. If a batch can't be passed in for another reason, call
+/// still held at that moment has to be pressed again. If a pumped batch never reaches <see cref="BeginFrame"/>, call
 /// <see cref="MarkBatchesSkipped"/>.
 /// </para>
 /// <para>
