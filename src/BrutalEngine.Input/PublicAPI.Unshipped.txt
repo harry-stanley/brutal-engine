@@ -111,6 +111,7 @@ BrutalEngine.Input.InputMap
 BrutalEngine.Input.InputMap.ActionCount.get -> int
 BrutalEngine.Input.InputMap.Definition.get -> BrutalEngine.Input.InputMapDefinition!
 BrutalEngine.Input.InputMap.Name.get -> string!
+BrutalEngine.Input.InputMap.ToJson() -> byte[]!
 BrutalEngine.Input.InputMapDefinition
 BrutalEngine.Input.InputMapDefinition.<Clone>$() -> BrutalEngine.Input.InputMapDefinition!
 BrutalEngine.Input.InputMapDefinition.Contexts.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputContextDefinition!>!

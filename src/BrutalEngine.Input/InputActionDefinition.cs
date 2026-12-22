@@ -22,6 +22,9 @@ namespace BrutalEngine.Input;
 /// </remarks>
 public sealed record InputActionDefinition
 {
+    /// <summary>The default of <see cref="PressThreshold"/>, for the JSON form, which leaves a default out.</summary>
+    internal const float DefaultPressThreshold = 0.5f;
+
     /// <summary>
     /// The action's name, which code looks the action up by: 1 to 64 characters from <c>a-z</c>, <c>0-9</c>, <c>.</c>,
     /// <c>_</c> and <c>-</c>, starting with a letter or digit, and unique across the map. Checked when a map is created.
@@ -53,7 +56,7 @@ public sealed record InputActionDefinition
     /// For a <see cref="ActionKind.Button"/> action, the magnitude at or above which it counts as pressed: above 0 and
     /// at most 1. <c>0.5</c>, the default. The range is checked when a map is created, on an action of any kind.
     /// </summary>
-    public float PressThreshold { get; init; } = 0.5f;
+    public float PressThreshold { get; init; } = DefaultPressThreshold;
 
     /// <summary>
     /// For a <see cref="ActionKind.Button"/> action, <see langword="true"/> to count the operating system's key repeats

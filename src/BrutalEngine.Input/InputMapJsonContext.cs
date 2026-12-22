@@ -71,7 +71,7 @@ internal sealed class InputActionDocument
 
     public bool PassThrough { get; set; }
 
-    public float PressThreshold { get; set; } = 0.5f;
+    public float PressThreshold { get; set; } = InputActionDefinition.DefaultPressThreshold;
 
     public bool KeyRepeat { get; set; }
 }

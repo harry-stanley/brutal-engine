@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "name": "player",
+  "contexts": [
+    {
+      "name": "gameplay",
+      "actions": [
+        {
+          "name": "jump",
+          "kind": "button",
+          "bindings": [
+            {
+              "control": "key:Space"
+            },
+            {
+              "control": "keycode:j",
+              "modifiers": [
+                "keycode:0x4000003A",
+                "mouse:X1"
+              ]
+            },
+            {
+              "control": "mouse-wheel:Y\u002B"
+            }
+          ],
+          "passThrough": true
+        },
+        {
+          "name": "zoom",
+          "kind": "axis1d",
+          "bindings": [
+            {
+              "composite": "axis1d",
+              "negative": "key:Q",
+              "positive": "key:E"
+            },
+            {
+              "control": "mouse-wheel:Y",
+              "modifiers": [
+                "mouse-wheel:X-"
+              ],
+              "processors": [
+                {
+                  "kind": "deadzone",
+                  "lower": 0.1,
+                  "upper": 0.75
+                },
+                {
+                  "kind": "invert",
+                  "x": false,
+                  "y": true
+                }
+              ]
+            }
+          ],
+          "processors": [
+            {
+              "kind": "invert",
+              "x": true,
+              "y": false
+            },
+            {
+              "kind": "scale",
+              "x": -2.5,
+              "y": 3
+            }
+          ],
+          "pressThreshold": 0.25
+        },
+        {
+          "name": "move",
+          "kind": "axis2d",
+          "bindings": [
+            {
+              "composite": "axis2d",
+              "up": "key:W",
+              "down": "key:S",
+              "left": "key:A",
+              "right": "key:D",
+              "modifiers": [
+                "key:Lshift"
+              ],
+              "processors": [
+                {
+                  "kind": "normalize"
+                }
+              ]
+            },
+            {
+              "composite": "vector2",
+              "x": "mouse-delta:X",
+              "y": "mouse-delta:Y"
+            },
+            {
+              "composite": "vector2",
+              "x": "mouse-position:X",
+              "y": "mouse-position:Y"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "chat",
+      "actions": [
+        {
+          "name": "send",
+          "kind": "button",
+          "passThrough": true,
+          "pressThreshold": 1,
+          "keyRepeat": true
+        },
+        {
+          "name": "erase",
+          "kind": "button",
+          "keyRepeat": true
+        }
+      ],
+      "textEntry": true
+    },
+    {
+      "name": "pause",
+      "blocksLowerContexts": true
+    },
+    {
+      "name": "console",
+      "textEntry": true,
+      "blocksLowerContexts": true
+    }
+  ]
+}
