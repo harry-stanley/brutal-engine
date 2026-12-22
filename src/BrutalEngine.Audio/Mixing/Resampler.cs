@@ -20,7 +20,7 @@ internal static class Resampler
     /// <param name="sourceRate">The clip's frames per second.</param>
     /// <param name="mixRate">The output's frames per second.</param>
     /// <param name="pitch">The speed as a factor.</param>
-    /// <returns>The step in 32.32 fixed point, rounded to the nearest unit.</returns>
+    /// <returns>The step in 32.32 fixed point, right to one unit: the quotient is rounded as a <see cref="double"/> first.</returns>
     internal static ulong Step(int sourceRate, int mixRate, float pitch) =>
         (ulong)Math.Round((double)sourceRate / mixRate * pitch * One, MidpointRounding.AwayFromZero);
 
@@ -50,9 +50,11 @@ internal static class Resampler
     /// <param name="samples">All of the clip's samples.</param>
     /// <param name="channels">The clip's channels: 1 or 2.</param>
     /// <param name="cursor">The place in the clip.</param>
-    /// <param name="step">The distance between two output frames, in 32.32 fixed point.</param>
+    /// <param name="step">How far the cursor moves on behind each output frame.</param>
+    /// <param name="blockFrame">The place of the output's first frame in the block, by which <paramref name="step"/> counts.</param>
     /// <returns>The frames written: fewer than <paramref name="output"/> holds when the clip ended before.</returns>
-    internal static int Fill<TSample>(Span<float> output, ReadOnlySpan<TSample> samples, int channels, ref ClipCursor cursor, ulong step)
+    internal static int Fill<TSample>(
+        Span<float> output, ReadOnlySpan<TSample> samples, int channels, ref ClipCursor cursor, StepRamp step, int blockFrame)
         where TSample : unmanaged
     {
         int right = channels - 1;
@@ -83,7 +85,7 @@ internal static class Resampler
                 sides[1] = sides[right];
             }
 
-            cursor.Advance(step);
+            cursor.Advance(step.At(blockFrame + filled));
         }
 
         return filled;

@@ -45,44 +45,41 @@ public sealed class VoicePauseTests
             [.. samples]);
     }
 
-    [Fact]
-    public void Resume_DuringTheRamp_TurnsBack()
+    // One call per block, each in the middle of the ramp before it: 5 ms are just under two blocks, or just under four. A
+    // pause finds the gain at 0.75 in the first row and at 0.41 in the second one. The clip plays on all the time.
+    [Theory]
+    [InlineData(96_000, 480, new[] { false, true, false, true, true, true })]
+    [InlineData(192_000, 960, new[] { false, true, true, true, false, true, true, true, true, true })]
+    public void Resume_DuringTheRamp_TurnsBack(int sampleRate, int ramp, bool[] calls)
     {
-        // 5 ms are 480 frames here, so each call comes in the middle of the ramp before it. The clip plays on all the time.
-        const int Ramp = 480;
-        using EngineRig rig = new(sampleRate: 96_000);
+        using EngineRig rig = new(sampleRate: sampleRate);
         AudioVoice voice = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, Ones(4_000))), new AudioPlayOptions());
         List<float> samples = [];
-        foreach (bool paused in (bool[])[false, true, false, true, true, true])
+        List<float> gains = [];
+        (float from, float to, int done) = (1f, 1f, ramp);
+        foreach (bool paused in calls)
         {
             Assert.True(rig.Engine.SetPaused(voice, paused));
             rig.Engine.Update();
             samples.AddRange(rig.Render(BlockFrames));
-            Assert.Equal(samples.Count < 10 * BlockFrames ? AudioVoiceState.Playing : AudioVoiceState.Paused, rig.Engine.GetState(voice));
+
+            // Only a change starts a ramp, from the last gain. It takes 5 ms, whatever is left to go.
+            float asked = paused ? 0f : 1f;
+            (from, to, done) = asked == to ? (from, to, done) : (gains[^1], asked, 0);
+            for (int i = 0; i < BlockFrames; i++)
+            {
+                done++;
+                gains.Add(done < ramp ? from + ((to - from) * (done / (float)ramp)) : to);
+            }
+
+            Assert.Equal(gains[^1] == 0f ? AudioVoiceState.Paused : AudioVoiceState.Playing, rig.Engine.GetState(voice));
         }
 
-        float down = 1f - (256 / (float)Ramp);
-        float up = down + ((1f - down) * (256 / (float)Ramp));
-        AssertFrames(
-            6 * BlockFrames,
-            t =>
-            {
-                float part = ((t % 256) + 1) / (float)Ramp;
-                float gain = (t / 256) switch
-                {
-                    0 => 1f,
-                    1 => 1f - part,
-                    2 => down + ((1f - down) * part),
-                    3 => up - (up * part),
-                    4 => t - 768 < Ramp ? up - (up * ((t - 768 + 1) / (float)Ramp)) : 0f,
-                    _ => 0f,
-                };
-                return (gain, gain);
-            },
-            [.. samples]);
+        Assert.Equal(0f, gains[^1]);
+        AssertFrames(gains.Count, t => (gains[t], gains[t]), [.. samples]);
         for (int i = 2; i < samples.Count; i++)
         {
-            Assert.InRange(Math.Abs(samples[i] - samples[i - 2]), 0f, (1f / Ramp) + 1e-6f);
+            Assert.InRange(Math.Abs(samples[i] - samples[i - 2]), 0f, (1f / ramp) + 1e-6f);
         }
     }
 
@@ -222,14 +219,17 @@ public sealed class VoicePauseTests
         Assert.Equal(late > 0 ? 1 : 0, rig.Engine.Mixer.LateStarts);
     }
 
-    [Fact]
-    public void Change_WhilePaused_IsInPlaceAtTheResume()
+    [Theory]
+    [InlineData(48_000)]
+    [InlineData(44_100)]
+    [InlineData(192_000)]
+    public void Change_WhilePaused_IsInPlaceAtTheResume(int clipRate)
     {
         // Nothing of the change is left to ramp when the voice sounds again, so only the resume's own ramp is heard. The
         // fade-in of 480 frames is half over at the pause and goes on from there.
         using EngineRig rig = new();
-        AudioPlayOptions options = new() { FadeInSeconds = 0.01f };
-        AudioVoice voice = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, Ones(4_000))), options);
+        AudioPlayOptions options = new() { FadeInSeconds = 0.01f, StartFrame = 1 };
+        AudioVoice voice = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, Ones(4_000)), clipRate), options);
         Assert.True(rig.Engine.SetPaused(voice, false));
         rig.Engine.Update();
         _ = rig.Render(BlockFrames);

@@ -48,7 +48,7 @@ public readonly record struct AudioPlayOptions
     public float Volume { get; init; } = 1f;
 
     /// <summary>The playback speed as a factor, which moves the pitch with it: 2 is twice as fast, an octave up.</summary>
-    /// <value>1 by default; from 0.25 to 4.</value>
+    /// <value>1 by default, meaning the clip's own rate, whatever the engine's is; from 0.25 to 4.</value>
     public float Pitch { get; init; } = 1f;
 
     /// <summary>The voice's place between the speakers: -1 is left, 0 the centre and 1 right.</summary>

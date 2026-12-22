@@ -24,11 +24,16 @@ namespace BrutalEngine.Audio.Mixing;
 /// so it sounds as if it had started on time. A start at frame 0 or before is as soon as possible, and never late.
 /// </para>
 /// <para>
-/// A change of volume or pan ramps over the block that takes it, to the last value it brings. A fade-in counts the
+/// A clip plays at its own rate times the voice's pitch, whatever the output's rate (<see cref="Resampler"/>). Fades,
+/// ramps and stops count output frames, at any pitch. A paused voice keeps its place to the fraction of a frame.
+/// </para>
+/// <para>
+/// A change of volume, pan or pitch ramps over the block that takes it, to the last value it brings. A fade-in counts the
 /// voice's own frames, those a late start skips included. Pausing and resuming ramp over 5 ms from the gain they find:
 /// the clip plays on during the ramp down, then keeps its place. No ramp is needed where nothing is heard, so whatever
-/// changes before the voice's first frame applies at once. A start frame that passes while the voice is paused isn't late:
-/// the voice starts with the block that takes the resume, from its first frame.
+/// changes before the voice's first frame applies at once, and a pitch then counts for the frames a late start skips too.
+/// A start frame that passes while the voice is paused isn't late: the voice starts with the block that takes the resume,
+/// from its first frame.
 /// </para>
 /// <para>
 /// A stop fades out from exactly its frame, or from the next block when that has passed, and from the gain the fade-in or
@@ -36,16 +41,15 @@ namespace BrutalEngine.Audio.Mixing;
 /// it ends sooner. A voice that makes no sound at that frame, or that a pause silences later, finishes without the rest.
 /// </para>
 /// <para>
-/// What it doesn't do yet: a pitch is taken and dropped. A clip advances one of its frames per output frame, whatever its
-/// rate. The voices add up straight into the output, which isn't clamped.
+/// The voices add up straight into the output, which isn't clamped.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
 /// The owner thread creates the mixer, reads <see cref="NextFrame"/>, and disposes it once no call can come any more.
 /// </para>
 /// <para>
-/// Memory: one 64-byte aligned block from the allocator, the last rendered block followed by a <see cref="MixVoice"/> per
-/// voice slot. Only the constructor allocates.
+/// Memory: one 64-byte aligned block from the allocator: the last rendered block, a second one for the voice at hand, and a
+/// <see cref="MixVoice"/> per voice slot. Only the constructor allocates.
 /// </para>
 /// </remarks>
 internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
@@ -83,9 +87,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         _sampleRate = sampleRate;
         _shortestFade = (sampleRate + ShortestFadesPerSecond - 1) / ShortestFadesPerSecond;
 
-        // Sound: the size is a whole block of samples and one record per slot, and Allocate never returns null. The
+        // Sound: the size is two whole blocks of samples and one record per slot, and Allocate never returns null. The
         // samples take a multiple of 64 bytes, so the records after them are aligned too. Clear leaves no voice in any slot.
-        _memory = (float*)allocator.Allocate((nuint)((BlockSamples * sizeof(float)) + (table.Slots * sizeof(MixVoice))), BlockAlignment);
+        _memory = (float*)allocator.Allocate((nuint)((2 * BlockSamples * sizeof(float)) + (table.Slots * sizeof(MixVoice))), BlockAlignment);
         Voices.Clear();
     }
 
@@ -99,11 +103,13 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// </summary>
     internal long LateStarts { get; private set; }
 
-    // Sound, both: _memory is live until Dispose, after which no member is used, and holds a block of samples, then
-    // Slots records.
+    // Sound, all three: _memory is live until Dispose, after which no member is used, and holds two blocks of samples, then
+    // Slots records. The second block is written before it's read, voice by voice.
     private Span<float> Block => new(_memory, BlockSamples);
 
-    private Span<MixVoice> Voices => new(_memory + BlockSamples, _table.Slots);
+    private Span<float> VoiceBlock => new(_memory + BlockSamples, BlockSamples);
+
+    private Span<MixVoice> Voices => new(_memory + (2 * BlockSamples), _table.Slots);
 
     /// <inheritdoc />
     /// <remarks>
@@ -185,10 +191,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             Samples = clip.SampleData,
             Format = clip.SampleFormat,
             Channels = clip.Format.Channels,
-            FrameCount = clip.FrameCount,
-            LoopStartFrame = entry.LoopStartFrame,
-            LoopsLeft = entry.Loops,
-            Position = entry.StartFrame,
+            SampleCount = (int)clip.SampleCount,
+            SampleRate = clip.Format.SampleRate,
+            Cursor = new ClipCursor(clip.FrameCount, entry.StartFrame, entry.LoopStartFrame, entry.Loops),
             StartAt = command.Frame > 0 ? command.Frame : blockStart,
             StopAt = long.MaxValue,
             Reported = AudioVoiceState.Pending,
@@ -197,6 +202,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             Fade = fadeIn > 0f ? new GainRamp(0f).To(1f, FadeFrames(fadeIn)) : new GainRamp(1f),
         };
         ChangeSides(ref voice);
+        ChangePitch(ref voice, in command);
         ChangePause(ref voice, in command, blockStart);
     }
 
@@ -217,6 +223,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             case AudioCommandKind.SetPan:
                 voice.Pan = command.GetParameter(AudioCommand.PanWord);
                 ChangeSides(ref voice);
+                break;
+            case AudioCommandKind.SetPitch:
+                ChangePitch(ref voice, in command);
                 break;
             default:
                 break;
@@ -248,6 +257,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         voice.Change(ref voice.Right, voice.Volume * right, BlockFrames);
     }
 
+    private void ChangePitch(ref MixVoice voice, in AudioCommand command) =>
+        voice.ChangeStep(Resampler.Step(voice.SampleRate, _sampleRate, command.GetParameter(AudioCommand.PitchWord)));
+
     // Only a change starts a ramp: asked again and again to pause, a voice still falls silent. A pause that finds the voice
     // silent, right behind a resume in the same block, has nothing to ramp down, so the clip doesn't move.
     private void ChangePause(ref MixVoice voice, in AudioCommand command, long blockStart)
@@ -269,19 +281,21 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     // Adds a voice's part of the block, and reports its state when that has changed.
     private void Mix(ref MixVoice voice, long blockStart)
     {
-        // A late start is known only here, with all of the block's commands taken: one behind the play can have paused it.
+        // A late start is known only here, with all of the block's commands taken: one behind the play can have paused it, or
+        // changed the speed it starts with.
         if (!voice.HasStarted && !voice.IsPaused && voice.StartAt < blockStart)
         {
             LateStarts++;
-            if (!voice.Advance(blockStart - voice.StartAt))
+            voice.Skip(blockStart - voice.StartAt);
+            if (voice.Cursor.HasEnded)
             {
                 Finish(ref voice);
                 return;
             }
         }
 
-        // Each turn goes up to the frame where something changes: the voice's start or stop, the clip's end, the silence of a
-        // pause or the block's end. A repeat goes on right behind the clip's end.
+        // Each turn goes up to the frame where something changes: the voice's start or stop, the silence of a pause or the
+        // block's end. The clip's repeats go on inside a turn, and its end cuts one short.
         for (int done = 0; done < BlockFrames;)
         {
             long now = blockStart + done;
@@ -300,8 +314,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             {
                 voice.HasStarted = true;
                 count = Math.Min(count, voice.FramesInARow);
-                voice.AddTo(Block.Slice(done * Channels, (int)count * Channels), done);
-                if (!voice.Advance(count) || voice.HasFadedOut)
+                int samples = (int)count * Channels;
+                voice.AddTo(Block.Slice(done * Channels, samples), VoiceBlock[..samples], done);
+                if (voice.Cursor.HasEnded || voice.HasFadedOut)
                 {
                     Finish(ref voice);
                     return;
@@ -313,6 +328,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
         voice.Left.Advance(BlockFrames);
         voice.Right.Advance(BlockFrames);
+        voice.Step = new StepRamp(voice.Step.Last);
         if (voice.State != voice.Reported)
         {
             voice.Reported = voice.State;

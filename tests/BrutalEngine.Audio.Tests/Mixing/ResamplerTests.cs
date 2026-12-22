@@ -223,11 +223,11 @@ public sealed class ResamplerTests
             for (int i = 0; i < count; i++)
             {
                 ClipCursor cursor = new(100, 0, 50, -1);
-                filled += Resampler.Fill<float>(output, floats, 2, ref cursor, One);
-                filled += Resampler.Fill<short>(output, shorts, 2, ref cursor, One);
-                filled += Resampler.Fill<float>(output, floats, 2, ref cursor, Resampler.Step(44_100, 48_000, 1f));
+                filled += Resampler.Fill<float>(output, floats, 2, ref cursor, new StepRamp(One), 0);
+                filled += Resampler.Fill<short>(output, shorts, 2, ref cursor, new StepRamp(One, 2 * One), 0);
+                filled += Resampler.Fill<float>(output, floats, 2, ref cursor, new StepRamp(Resampler.Step(44_100, 48_000, 1f)), 0);
                 cursor.Advance((UInt128)long.MaxValue * One);
-                filled += Resampler.Fill<short>(output, shorts, 2, ref cursor, Resampler.Step(44_100, 48_000, 2f));
+                filled += Resampler.Fill<short>(output, shorts, 2, ref cursor, new StepRamp(Resampler.Step(44_100, 48_000, 2f)), 0);
             }
 
             return filled;
@@ -280,12 +280,12 @@ public sealed class ResamplerTests
     {
         float[] output = new float[frames * 2];
         Array.Fill(output, float.NaN);
-        int filled = Resampler.Fill<TSample>(output, clip, channels, ref cursor, step);
+        int filled = Resampler.Fill<TSample>(output, clip, channels, ref cursor, new StepRamp(step), 0);
         Assert.DoesNotContain(output[..(filled * 2)], float.IsNaN);
         Assert.All(output[(filled * 2)..], sample => Assert.Equal(float.NaN, sample));
         return output[..(filled * 2)];
     }
 
-    // Numbers from -1 to 1 without a pattern, each of which an Int16 sample holds exactly.
-    private static float[] Noise(int samples) => [.. Enumerable.Range(1, samples).Select(i => ((i * 7_919 % 2_003) - 1_001) / 1_024f)];
+    /// <summary>Numbers from -1 to 1 without a pattern, each of which an <c>Int16</c> sample holds exactly.</summary>
+    internal static float[] Noise(int samples) => [.. Enumerable.Range(1, samples).Select(i => ((i * 7_919 % 2_003) - 1_001) / 1_024f)];
 }

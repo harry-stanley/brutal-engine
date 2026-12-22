@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core.Logging;
@@ -76,19 +77,66 @@ public sealed class MixerTests
 
         static float[] RenderIn(int split)
         {
+            // The first voice is slowed down once it plays, and the others have clips of other rates.
             using EngineRig rig = new();
-            _ = rig.Engine.Play(Ramp(rig, 900), new AudioPlayOptions());
-            _ = rig.Engine.Play(
-                Ramp(rig, 300), new AudioPlayOptions { StartAt = new AudioTime(100), Volume = 0.5f, Loops = 9, LoopStartFrame = 290 });
-            _ = rig.Engine.Play(Ramp(rig, 2_000), new AudioPlayOptions { StartAt = new AudioTime(1_500) });
+            AudioVoice voice = rig.Engine.Play(Ramp(rig, 900), new AudioPlayOptions());
+            AudioPlayOptions options = new() { StartAt = new AudioTime(100), Volume = 0.5f, Loops = 9, LoopStartFrame = 290, Pitch = 1.3f };
+            _ = rig.Engine.Play(Ramp(rig, 300, 44_100), options);
+            _ = rig.Engine.Play(Ramp(rig, 3_000, 96_000), new AudioPlayOptions { StartAt = new AudioTime(1_500) });
             rig.Engine.Update();
-            List<float> samples = [];
+            List<float> samples = [.. rig.Render(BlockFrames)];
+            Assert.True(rig.Engine.SetPitch(voice, 0.7f));
+            rig.Engine.Update();
             while (samples.Count < Frames * 2)
             {
                 samples.AddRange(rig.Render(Math.Min(split, Frames - (samples.Count / 2))));
             }
 
             return [.. samples];
+        }
+    }
+
+    [Fact]
+    public void Render_IsTheSameOnEveryOS()
+    {
+        // Every format, at four rates, with a fade-in, a pan, a repeat, ramps of the pitch and a fade-out. The number comes
+        // from a run on Linux; Windows has to make the same bits.
+        using EngineRig rig = new();
+        float[] noise = ResamplerTests.Noise(1_200);
+        short[] shorts = [.. noise.Select(sample => (short)(sample * 32_768f))];
+        AudioVoice[] voices =
+        [
+            rig.Engine.Play(rig.Clip(ClipPayloadWriter.Int16(1, shorts), 44_100), new AudioPlayOptions { Pan = 0.3f, FadeInSeconds = 0.01f }),
+            rig.Engine.Play(rig.Clip(ClipPayloadWriter.Int16(2, shorts), 22_050), new AudioPlayOptions { Pan = -0.7f, Loops = 2 }),
+            rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(1, noise), 96_000), new AudioPlayOptions { Volume = 0.3f, Loops = -1 }),
+            rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, noise), 11_025), new AudioPlayOptions { StartAt = new AudioTime(77), Pitch = 1.7f }),
+        ];
+        rig.Engine.Update();
+        List<float> samples = [.. rig.Render(BlockFrames)];
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.True(rig.Engine.SetPitch(voices[i], 0.6f + (0.45f * i)));
+        }
+
+        Assert.True(rig.Engine.Stop(voices[2], new AudioTime(700), 0.013f));
+        rig.Engine.Update();
+        samples.AddRange(rig.Render(4 * BlockFrames));
+
+        Assert.Equal(0x7A2C_BF97u, Crc32(MemoryMarshal.AsBytes<float>(samples.ToArray())));
+
+        static uint Crc32(ReadOnlySpan<byte> bytes)
+        {
+            uint crc = uint.MaxValue;
+            foreach (byte value in bytes)
+            {
+                crc ^= value;
+                for (int bit = 0; bit < 8; bit++)
+                {
+                    crc = (crc >> 1) ^ (0xEDB8_8320u * (crc & 1));
+                }
+            }
+
+            return ~crc;
         }
     }
 
@@ -423,8 +471,17 @@ public sealed class MixerTests
     {
         // Everything the mixer keeps of the first voice differs from what the second one needs.
         using EngineRig rig = new(maxVoices: 1);
-        AudioClip first = rig.Clip(ClipPayloadWriter.Int16(1, [.. Enumerable.Repeat((short)99, 400)]));
-        AudioPlayOptions options = new() { Volume = 2f, Pan = 1f, StartFrame = 10, StartAt = new AudioTime(300), Loops = 1, LoopStartFrame = 5 };
+        AudioClip first = rig.Clip(ClipPayloadWriter.Int16(1, [.. Enumerable.Repeat((short)99, 400)]), 96_000);
+        AudioPlayOptions options = new()
+        {
+            Volume = 2f,
+            Pan = 1f,
+            Pitch = 0.75f,
+            StartFrame = 10,
+            StartAt = new AudioTime(300),
+            Loops = 1,
+            LoopStartFrame = 5,
+        };
         AudioVoice old = rig.Engine.Play(first, options);
         rig.Engine.Update();
         _ = rig.Render(5 * BlockFrames);
@@ -470,17 +527,18 @@ public sealed class MixerTests
     [Fact]
     public void Render_DoesNotAllocate()
     {
-        // 64 voices are live in every block, in each format. They wait, start, start late, fade in, repeat and end all the
-        // time, and a new play takes each free slot. In every block one voice is paused, one is resumed, one gets another
-        // volume and pan and two are stopped, so the window covers everything a block does.
+        // 64 voices are live in every block, in each format and at mixed rates and pitches. They wait, start, start late, fade
+        // in, repeat and end all the time, and a new play takes each free slot. In every block one voice is paused, one is
+        // resumed, one gets another volume and pan, one another pitch and two are stopped, so the window covers everything a
+        // block does.
         const int Blocks = 10_000;
         using EngineRig rig = new(maxVoices: 64);
         AudioClip[] clips =
         [
             rig.Clip(ClipPayloadWriter.Int16(1, new short[700])),
-            rig.Clip(ClipPayloadWriter.Int16(2, new short[1_400])),
-            rig.Clip(ClipPayloadWriter.Float32(1, new float[700])),
-            rig.Clip(ClipPayloadWriter.Float32(2, new float[1_400])),
+            rig.Clip(ClipPayloadWriter.Int16(2, new short[1_400]), 24_000),
+            rig.Clip(ClipPayloadWriter.Float32(1, new float[700]), 44_100),
+            rig.Clip(ClipPayloadWriter.Float32(2, new float[1_400]), 96_000),
         ];
         float[] block = new float[BlockFrames * 2];
         var voices = new AudioVoice[64];
@@ -495,7 +553,7 @@ public sealed class MixerTests
         Assert.Equal(0, allocated);
         Assert.Equal(64, rig.Engine.LiveVoices);
         Assert.True(plays > 5 * Blocks, $"Only {plays} voices played.");
-        Assert.True(changed > 4 * Blocks, $"Only {changed} changes of a live voice.");
+        Assert.True(changed > 5 * Blocks, $"Only {changed} changes of a live voice.");
         Assert.True(rig.Engine.Mixer.LateStarts > Blocks, $"Only {rig.Engine.Mixer.LateStarts} voices started late.");
 
         int RunBlocks(int count)
@@ -514,6 +572,7 @@ public sealed class MixerTests
                         Loops = plays % 3,
                         LoopStartFrame = 600,
                         FadeInSeconds = plays % 5 * 0.004f,
+                        Pitch = 1f + (plays % 7 * 0.25f),
                     };
                     AudioVoice voice = rig.Engine.Play(clips[plays % 4], options);
                     voices[voice.Value.Index] = voice;
@@ -524,6 +583,7 @@ public sealed class MixerTests
                 changed += rig.Engine.SetPaused(voices[(i + 62) % 64], false) ? 1 : 0;
                 changed += rig.Engine.SetVolume(voices[(i + 32) % 64], i % 3) ? 1 : 0;
                 changed += rig.Engine.SetPan(voices[(i + 32) % 64], (i % 3) - 1) ? 1 : 0;
+                changed += rig.Engine.SetPitch(voices[(i + 48) % 64], 0.5f + (i % 3)) ? 1 : 0;
                 changed += rig.Engine.Stop(voices[(i + 16) % 64], new AudioTime(rig.Engine.Time.Frame + (i % 300)), i % 3 * 0.01f) ? 1 : 0;
                 changed += rig.Engine.Stop(voices[(i + 15) % 64]) ? 1 : 0;
 
@@ -710,7 +770,7 @@ public sealed class MixerTests
     internal static float[] Ones(int frames) => [.. Enumerable.Repeat(1f, frames * 2)];
 
     /// <summary>A stereo clip in which every frame differs from the others, and its sides from each other.</summary>
-    internal static AudioClip Ramp(EngineRig rig, int frames)
+    internal static AudioClip Ramp(EngineRig rig, int frames, int? sampleRate = null)
     {
         float[] samples = new float[frames * 2];
         for (int f = 0; f < frames; f++)
@@ -718,7 +778,7 @@ public sealed class MixerTests
             (samples[f * 2], samples[(f * 2) + 1]) = RampFrame(f);
         }
 
-        return rig.Clip(ClipPayloadWriter.Float32(2, samples));
+        return rig.Clip(ClipPayloadWriter.Float32(2, samples), sampleRate);
     }
 
     /// <summary>What a frame of that clip plays as at a gain.</summary>

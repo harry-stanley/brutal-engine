@@ -84,12 +84,14 @@ public sealed class VoiceStopTests
     [InlineData(new[] { 512, 9_600, 5_000, 480 }, new[] { 512, 9_600, 5_000, 480 })]
     [InlineData(new[] { 512, 9_600, 5_000, 480, 6_000, 240 }, new[] { 512, 9_600, 5_000, 480 })]
     [InlineData(new[] { 512, 9_600, 5_000, 480, 4_000, 240 }, new[] { 512, 9_600, 4_000, 240 })]
-    public void SecondStop_OnlyShortens(int[] stops, int[] fades)
+    [InlineData(new[] { 512, 9_600, 5_000, 480, 4_000, 240 }, new[] { 512, 9_600, 4_000, 240 }, 44_100)]
+    [InlineData(new[] { 512, 9_600, 5_000, 480, 4_000, 240 }, new[] { 512, 9_600, 4_000, 240 }, 192_000)]
+    public void SecondStop_OnlyShortens(int[] stops, int[] fades, int clipRate = 48_000)
     {
         const int Frames = 11_000;
         using EngineRig rig = new();
-        AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, Ones(700)));
-        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 });
+        AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, Ones(700)), clipRate);
+        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1, StartFrame = 1 });
         rig.Engine.Update();
         List<float> samples = [.. rig.Render(512)];
         Stop(0);
@@ -112,6 +114,22 @@ public sealed class VoiceStopTests
             Assert.True(rig.Engine.Stop(voice, at, stops[i + 1] / 48_000f));
             rig.Engine.Update();
         }
+    }
+
+    [Theory]
+    [InlineData(1_124)]     // in the block that takes the play and the stop
+    [InlineData(1_400)]     // in the one after it
+    public void Stop_OfALatePlay_LeavesItInTime(int at)
+    {
+        using EngineRig rig = new();
+        _ = rig.Render(1_024);
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, 3_000), new AudioPlayOptions { StartAt = new AudioTime(924) });
+        Assert.True(rig.Engine.Stop(voice, new AudioTime(at), 0f));
+        rig.Engine.Update();
+
+        float[] gains = Gains(1_024, at - 1_024, 240);
+        AssertFrames(1_024, t => RampFrame(100 + t, gains[t]), rig.Render(1_024));
+        Assert.Equal(1, rig.Engine.Mixer.LateStarts);
     }
 
     [Fact]

@@ -59,9 +59,13 @@ internal sealed class EngineRig : IDisposable
     public AudioClip Clip(int frames = 100, int loopStart = 0) =>
         Clip(ClipPayloadWriter.Int16(2, new short[frames * 2]) with { LoopStart = (uint)loopStart });
 
-    /// <summary>A clip of the samples in a payload. The rig disposes it, once.</summary>
-    public AudioClip Clip(ClipPayloadWriter payload)
+    /// <summary>
+    /// A clip of the samples in a payload, at the mixer's own rate unless another is given: then its frames are the output's,
+    /// one by one. The rig disposes it, once.
+    /// </summary>
+    public AudioClip Clip(ClipPayloadWriter payload, int? sampleRate = null)
     {
+        payload = payload with { SampleRate = (uint)(sampleRate ?? Engine.OutputFormat.SampleRate) };
         AudioClip clip = AudioClip.Load(payload.Write(), ClipMemory, null).Value;
         _clips.Add(clip);
         return clip;
@@ -76,6 +80,9 @@ internal sealed class EngineRig : IDisposable
         Engine.Mixer.Render(samples);
         return samples;
     }
+
+    /// <summary>The place in its clip that a voice plays next, in 32.32 fixed point.</summary>
+    public ulong PlaceOf(AudioVoice voice) => Voices(Engine.Mixer)[(int)voice.Value.Index].Cursor.Position;
 
     /// <summary>Moves the mixer on to a frame, a multiple of 256, as if it had mixed every one before it.</summary>
     public void SkipTo(long frame) => NextFrame(Engine.Mixer) = frame;
@@ -132,6 +139,10 @@ internal sealed class EngineRig : IDisposable
     // No test can render that far: this binds to the mixer's private field by name at run time.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_nextFrame")]
     private static extern ref long NextFrame(Mixer mixer);
+
+    // A sample tells a place to a few digits only: this binds to the mixer's private property by name at run time.
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Voices")]
+    private static extern Span<MixVoice> Voices(Mixer mixer);
 
     // The engine queues only what its calls ask for: this binds to its private field by name at run time.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_staging")]
