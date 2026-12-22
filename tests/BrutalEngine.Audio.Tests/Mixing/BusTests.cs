@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
+using CsCheck;
 using Xunit;
 using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 
@@ -12,7 +14,7 @@ namespace BrutalEngine.Audio.Tests.Mixing;
 
 /// <summary>
 /// The buses: their names and handles, and what the voices on them come to at the output. The gains are powers of two, so
-/// every expected sample is exact.
+/// every expected sample is exact but those of the random row.
 /// </summary>
 public sealed class BusTests
 {
@@ -256,6 +258,58 @@ public sealed class BusTests
         Assert.Equal(nonFinite, rig.Engine.Mixer.NonFiniteSamples);
     }
 
+    [Fact]
+    public void RandomGraphs_MatchReference()
+    {
+        // The setups' names, trees and pans, with fewer silent buses. The reference follows each voice from bus to bus.
+        long heard = 0;
+        long silent = 0;
+        long clamped = 0;
+        Gen<(int Bus, float Left, float Right)> voice = Gen.Select(Gen.Int[0, 1_000], Gen.Float[-1f, 1f], Gen.Float[-1f, 1f]);
+        Gen.Select(MixerSetups.Valid, Gen.Int[0, 11].Array[64], Gen.Bool, voice.Array[1, 12]).Sample(
+            (given, dice, solos, voices) =>
+            {
+                AudioMixerSetup setup = new()
+                {
+                    Buses = [.. given.Buses.Select((bus, i) => bus with
+                    {
+                        Volume = dice[i] == 0 ? bus.Volume : 0.5f + (bus.Volume / 4f),
+                        Pan = dice[i] < 3 ? bus.Pan : bus.Pan / 4f,
+                        Mute = dice[i] == 1,
+                        Solo = solos && dice[i] == 2,
+                        Effects = [],
+                    })],
+                };
+                AudioBusSetup[] buses = [.. setup.Resolve().Value.Select(bus => bus.Bus)];
+                using EngineRig rig = new(setup: setup, headroom: 1f);
+                (double left, double right, double size) = (0, 0, 0);
+                foreach ((int number, float leftSample, float rightSample) in voices)
+                {
+                    AudioBusSetup bus = buses[number % buses.Length];
+                    AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, [leftSample, rightSample]));
+                    _ = rig.Engine.Play(clip, new AudioPlayOptions { Bus = rig.Engine.GetBus(bus.Name) });
+                    (double leftGain, double rightGain) = GainsToMaster(buses, bus);
+                    (left, right) = (left + (leftSample * leftGain), right + (rightSample * rightGain));
+                    size += Math.Abs(leftSample * leftGain) + Math.Abs(rightSample * rightGain);
+                    _ = leftGain + rightGain > 0 ? heard++ : silent++;
+                }
+
+                rig.Engine.Update();
+                float[] samples = rig.Render(2);
+
+                clamped += (Math.Abs(left) > 1 ? 1 : 0) + (Math.Abs(right) > 1 ? 1 : 0);
+                Assert.Equal(Math.Clamp(left, -1, 1), samples[0], 1e-9 + (1e-5 * size));
+                Assert.Equal(Math.Clamp(right, -1, 1), samples[1], 1e-9 + (1e-5 * size));
+                Assert.Equal([0f, 0f], samples[2..]);
+            },
+            iter: 500,
+            threads: 1);
+
+        Assert.True(heard > 500, $"Only {heard} voices were heard.");
+        Assert.True(silent > 500, $"Only {silent} voices were silent.");
+        Assert.True(clamped > 30, $"Only {clamped} samples were clamped.");
+    }
+
     [Theory]
     [InlineData("a>b b>c c", "a b c music sfx ui voice master")]
     [InlineData("master c b>c a>b", "a b c music sfx ui voice master")]
@@ -360,6 +414,34 @@ public sealed class BusTests
     /// <summary>All 64 buses: b58 feeds b57, and so on to b0, which feeds master as the built-in ones do.</summary>
     internal static AudioMixerSetup LongestRow() =>
         Setup([.. Enumerable.Range(0, 59).Select(i => new AudioBusSetup { Name = $"b{i}", Parent = i == 0 ? null : $"b{i - 1}" })]);
+
+    /// <summary>Multiplies the gains of every bus on the way from one to the output, by the rules as the design note has them.</summary>
+    private static (double Left, double Right) GainsToMaster(AudioBusSetup[] buses, AudioBusSetup bus)
+    {
+        (double left, double right) = (1, 1);
+        foreach (AudioBusSetup at in Way(bus))
+        {
+            bool audible = !buses.Any(other => other.Solo) || Way(at).Any(above => above.Solo)
+                || buses.Any(other => other.Solo && Way(other).Contains(at));
+            double volume = audible && !at.Mute ? at.Volume : 0;
+            left *= volume * Math.Min(1, 1 - (double)at.Pan);
+            right *= volume * Math.Min(1, 1 + (double)at.Pan);
+        }
+
+        return (left, right);
+
+        // The bus itself, the one it feeds, and so on to master.
+        List<AudioBusSetup> Way(AudioBusSetup from)
+        {
+            List<AudioBusSetup> way = [from];
+            while (way[^1].Name != "master")
+            {
+                way.Add(buses.Single(other => other.Name == (way[^1].Parent ?? "master")));
+            }
+
+            return way;
+        }
+    }
 
     private static AudioMixerSetup Setup(params AudioBusSetup[] buses) => new() { Buses = buses };
 
