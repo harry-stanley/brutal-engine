@@ -74,7 +74,10 @@ public sealed class AssetContentSource
     /// Releasing the asset doesn't end the streams that are already open. They work until the pack is disposed; their
     /// reads then throw <see cref="ObjectDisposedException"/>.
     /// </para>
-    /// <para>Opening reads nothing. It allocates the stream, or the error's message.</para>
+    /// <para>
+    /// Opening reads nothing. It allocates the stream; or, when it fails, the error's message, and the pack's exception
+    /// too unless the asset was released before the call.
+    /// </para>
     /// </remarks>
     public Result<Stream> OpenRead()
     {
