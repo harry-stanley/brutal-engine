@@ -9,8 +9,10 @@ namespace BrutalEngine.Input;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A binding reads 1 while its control and all its modifiers are held, whichever went down first, and 0 otherwise. An
-/// action takes the largest value of its bindings and is pressed while that is at least its
+/// A binding reads 1 while its control and all its modifiers are held, whichever went down first, and 0 otherwise. A key
+/// or mouse button that was already down at <see cref="InputService.SetMap"/> doesn't count as held here until it has been
+/// released and pressed again, although <see cref="InputService.IsKeyDown"/> and <see cref="InputService.Mouse"/> show it.
+/// An action takes the largest value of its bindings and is pressed while that is at least its
 /// <see cref="InputActionDefinition.PressThreshold"/>. Going from not pressed to pressed is a press edge, and the way back
 /// a release edge. Edges are found event by event, so a press and a release within one frame both show. A second binding
 /// that goes down while the action is pressed makes no edge.
