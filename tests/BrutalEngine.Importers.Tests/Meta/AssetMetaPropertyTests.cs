@@ -169,8 +169,8 @@ public sealed class AssetMetaPropertyTests
     }
 
     [Theory]
-    [InlineData("""{"assets": [], "version": 1, "settings": {}}""", "importer")]
-    [InlineData("""{"assets": [], "version": 1, "importer": "png"}""", "settingsVersion")]
+    [InlineData("{\"assets\": " + OneEntry + ", \"version\": 1, \"settings\": {}}", "importer")]
+    [InlineData("{\"assets\": " + OneEntry + ", \"version\": 1, \"importer\": \"png\"}", "settingsVersion")]
     [InlineData("""{"version": 1, "importer": "png", "settingsVersion": 1}""", "settings")]
     public void RequiredProperty_SeveralMissing_TheFirstInTableOrderIsNamed(string json, string property)
     {

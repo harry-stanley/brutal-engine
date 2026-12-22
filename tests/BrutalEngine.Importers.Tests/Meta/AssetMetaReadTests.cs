@@ -20,7 +20,7 @@ public sealed class AssetMetaReadTests
     private const string PathText = "res://hero.png.meta";
 
     // The example of the note's section 1, byte for byte (LF line endings).
-    private const string NoteExample = """
+    internal const string NoteExample = """
         {
           "version": 1,
           "importer": "aseprite",
@@ -80,12 +80,12 @@ public sealed class AssetMetaReadTests
     [Fact]
     public void SettingsVersion_ReadAsWritten()
     {
-        AssetMeta meta = ReadSuccess("""{"version": 1, "importer": "png", "settingsVersion": 7, "settings": {}, "assets": []}""");
+        AssetMeta meta = ReadSuccess($$"""{"version": 1, "importer": "png", "settingsVersion": 7, "settings": {}, {{Assets}}}""");
 
         Assert.Equal(7, meta.SettingsVersion);
         Assert.Equal("png", meta.Importer);
         Assert.Equal("{}", Encoding.UTF8.GetString(meta.Settings.Span));
-        Assert.Empty(meta.Assets);
+        Assert.Single(meta.Assets);
     }
 
     [Fact]
@@ -100,13 +100,13 @@ public sealed class AssetMetaReadTests
     public void Entries_IdAndKind_AcceptedAsTheirParsersAccept()
     {
         AssetMeta meta = ReadSuccess("""
-            {"version": 1, "importer": "png", "settingsVersion": 1, "settings": {}, "assets": [{"name": "a", "id": "7C9E6679-7425-40DE-944B-E07FC1F90AE7", "kind": "ab12"}]}
+            {"version": 1, "importer": "png", "settingsVersion": 1, "settings": {}, "assets": [{"name": "", "id": "7C9E6679-7425-40DE-944B-E07FC1F90AE7", "kind": "ab12"}]}
             """);
 
         AssetMetaEntry entry = Assert.Single(meta.Assets);
         Assert.Equal(AssetId.Parse("7c9e6679-7425-40de-944b-e07fc1f90ae7"), entry.Id);
         Assert.Equal(AssetKind.FromCode("ab12"), entry.Kind);
-        Assert.Equal("a", entry.Name);
+        Assert.Equal("", entry.Name);
     }
 
     [Fact]
