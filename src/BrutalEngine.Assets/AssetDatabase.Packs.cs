@@ -46,7 +46,7 @@ public sealed partial class AssetDatabase
             {
                 return new EngineError(
                     ErrorKind.InvalidData,
-                    $"{pack.Name}: asset {id} is also in {mounted.Pack.Name}, which is mounted, so the pack can't be");
+                    $"{pack.Name}: the pack can't be mounted, because asset {id} is also in {mounted.Pack.Name}, which is mounted");
             }
         }
 

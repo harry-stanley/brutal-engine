@@ -64,7 +64,9 @@ public sealed class AssetDatabasePackTests : IDisposable
         Assert.True(_database.MountPack(refused).TryGetError(out EngineError error));
 
         Assert.Equal(ErrorKind.InvalidData, error.Kind);
-        Assert.StartsWith($"refused.bepack: asset {Id(duplicate)} is also in mounted.bepack,", error.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            $"refused.bepack: the pack can't be mounted, because asset {Id(duplicate)} is also in mounted.bepack, which is mounted",
+            error.Message);
         AssertCatalogue((3, "BLOB"), (4, "BLOB"), (duplicate, "TXTR"), (7, "BLOB"));
         Assert.Throws<InvalidOperationException>(() => _database.UnmountPack(refused));
 
@@ -82,7 +84,9 @@ public sealed class AssetDatabasePackTests : IDisposable
         Assert.True(_database.MountPack(copy).TryGetError(out EngineError error));
 
         Assert.Equal(ErrorKind.InvalidData, error.Kind);
-        Assert.StartsWith($"game.bepack: asset {Id(1)} is also in game.bepack,", error.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            $"game.bepack: the pack can't be mounted, because asset {Id(1)} is also in game.bepack, which is mounted",
+            error.Message);
     }
 
     [Theory]
