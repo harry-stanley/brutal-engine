@@ -1,21 +1,41 @@
 using System;
+using System.Numerics;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// The state of an <see cref="InputService"/>'s button actions in the current frame: which are held, and which were
-/// pressed or released by the events of the last <see cref="InputService.BeginFrame"/>.
+/// The state of an <see cref="InputService"/>'s actions in the current frame: which buttons are held, which were pressed or
+/// released by the events of the last <see cref="InputService.BeginFrame"/>, and what the axes read after them.
 /// </summary>
 /// <remarks>
 /// <para>
-/// A binding reads 1 while its control and all its modifiers are held, whichever went down first, and 0 otherwise. A key
-/// or mouse button that was already down at <see cref="InputService.SetMap"/> doesn't count as held here until it has been
-/// released and pressed again, although <see cref="InputService.IsKeyDown"/> and <see cref="InputService.Mouse"/> show it.
-/// An action takes the largest value of its bindings and is pressed while that is at least its
+/// A key or mouse button reads 1 while it is held, and otherwise 0. <see cref="ControlKind.MouseDelta"/> and
+/// <see cref="ControlKind.MouseWheel"/> read the frame's amounts, added up over its events, and
+/// <see cref="ControlKind.MousePosition"/> the last position, which stays when the mouse doesn't move.
+/// <see cref="CompositeKind"/> says how a composite puts its parts together. A binding reads 0 unless all its modifiers are
+/// held; the order they go down in doesn't matter.
+/// </para>
+/// <para>
+/// The binding's processors then run on its value. An action takes the value with the largest magnitude, which is the
+/// absolute value of a scalar and the length of a 2D value, and runs its own processors on that. At a tie the first binding
+/// wins. Values are never added up, so two keys for one direction don't make it faster. The arithmetic is single
+/// precision. A value that overflows is infinite, and one that is not a number, such as infinity times 0, reads 0.
+/// </para>
+/// <para>
+/// A button is pressed while the absolute value of the result is at least its
 /// <see cref="InputActionDefinition.PressThreshold"/>. Going from not pressed to pressed is a press edge, and the way back
 /// a release edge. Edges are found event by event, so a press and a release within one frame both show. A second binding
 /// that goes down while the action is pressed makes no edge.
+/// </para>
+/// <para>
+/// An axis is worked out once per frame, after the last event, and its modifiers are read then too: one that was pressed
+/// and released within the frame doesn't count.
+/// </para>
+/// <para>
+/// A key or mouse button that was already down at <see cref="InputService.SetMap"/> doesn't count as held here until it has
+/// been released and pressed again, although <see cref="InputService.IsKeyDown"/> and <see cref="InputService.Mouse"/>
+/// show it. The mouse's motion, wheel and position count from the next frame on.
 /// </para>
 /// <para>
 /// What the service releases itself (on a change of the focus, when the window is restored and after a skipped batch, see
@@ -26,13 +46,14 @@ namespace BrutalEngine.Input;
 /// key's release reports doesn't matter: it can differ after a change of the keyboard layout.
 /// </para>
 /// <para>
-/// Not evaluated yet: axis actions, processors, wheel steps, and key repeats as further presses. Contexts have no effect
-/// yet either, so every button of the map is live.
+/// Not evaluated yet: wheel steps, which read as not held, and key repeats as further presses. Contexts have no effect yet
+/// either, so every action of the map is live.
 /// </para>
 /// <para>
 /// Get it once, from <see cref="InputService.Frame"/>: it belongs to the service, which keeps the same one for its life.
 /// Every member throws <see cref="WrongThreadException"/> when called from a thread other than the service's, before it
-/// checks the id. An id whose action the current map lacks is valid and reads idle: not pressed, no edges, 0. No member
+/// checks the id. An id whose action the current map lacks is valid and reads idle: not pressed, no edges, 0. So does every
+/// action between <see cref="InputService.SetMap"/> and the next <see cref="InputService.BeginFrame"/>. No member
 /// allocates, except when it throws.
 /// </para>
 /// </remarks>
@@ -78,8 +99,32 @@ public sealed class InputView
 
     /// <summary>How far an action is pressed after the frame's last event, before the press threshold is applied.</summary>
     /// <param name="action">An id the service gave out.</param>
-    /// <returns>The largest value of the action's bindings: 1 while one of them is held, otherwise 0.</returns>
+    /// <returns>
+    /// The absolute value of the action after its processors. Without any it is 1 while a binding is held, otherwise 0. It
+    /// can be above 1, and it can be above 0 while the action isn't pressed.
+    /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
     public float GetMagnitude(ButtonAction action) => _service.StateOf(action, "InputView.GetMagnitude").Magnitude;
+
+    /// <summary>The value of a 1D axis action after the frame's last event.</summary>
+    /// <param name="action">An id the service gave out.</param>
+    /// <returns>
+    /// The value after the action's processors. Any range: -1 to 1 from keys and buttons without processors, and window
+    /// coordinates or wheel amounts from the mouse.
+    /// </returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
+    /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
+    public float GetValue(Axis1DAction action) => _service.ValueOf(action.Id, "InputView.GetValue").X;
+
+    /// <summary>The value of a 2D axis action after the frame's last event.</summary>
+    /// <param name="action">An id the service gave out.</param>
+    /// <returns>
+    /// The value after the action's processors, with +X right and +Y down, as in window coordinates. Only the wheel's Y is
+    /// the other way round: positive when it is scrolled away from the user. Without a processor, two keys of an
+    /// <see cref="CompositeKind.Axis2D"/> make a diagonal longer than 1, which <see cref="ProcessorKind.Normalize"/> cuts.
+    /// </returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
+    /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
+    public Vector2 GetValue(Axis2DAction action) => _service.ValueOf(action.Id, "InputView.GetValue");
 }

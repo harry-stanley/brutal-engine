@@ -153,6 +153,8 @@ BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Inpu
 BrutalEngine.Input.InputView
 BrutalEngine.Input.InputView.GetMagnitude(BrutalEngine.Input.ButtonAction action) -> float
 BrutalEngine.Input.InputView.GetPressCount(BrutalEngine.Input.ButtonAction action) -> int
+BrutalEngine.Input.InputView.GetValue(BrutalEngine.Input.Axis1DAction action) -> float
+BrutalEngine.Input.InputView.GetValue(BrutalEngine.Input.Axis2DAction action) -> System.Numerics.Vector2
 BrutalEngine.Input.InputView.IsPressed(BrutalEngine.Input.ButtonAction action) -> bool
 BrutalEngine.Input.InputView.WasPressed(BrutalEngine.Input.ButtonAction action) -> bool
 BrutalEngine.Input.InputView.WasReleased(BrutalEngine.Input.ButtonAction action) -> bool
