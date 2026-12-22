@@ -34,6 +34,65 @@ public sealed class ShipGateTests
         { ShipGateFixtures.UpperCaseMilestone, "spells BrutalEngineMilestone as \"BRUTALENGINEMILESTONE\"" },
     };
 
+    /// <summary>
+    /// Every form of src/Directory.Build.props the release-version rule can't read, with a part of the reason. A row that
+    /// needs a group of its own closes the fixture's group and opens another.
+    /// </summary>
+    public static TheoryData<string, string> UnreadableReleaseVersions
+    {
+        get
+        {
+            string milestone = ReleaseMilestone("2");
+            string version = ReleaseVersion("0.3");
+            TheoryData<string, string> rows = new()
+            {
+                { ShipGateFixtures.Library(milestone), "declares no MinVerMinimumMajorMinor." },
+                { ShipGateFixtures.Library(milestone + version + version), "declares MinVerMinimumMajorMinor 2 times" },
+                {
+                    ShipGateFixtures.Library(milestone + "<MinVerMinimumMajorMinor Condition=\"true\">0.3</MinVerMinimumMajorMinor>"),
+                    "sets MinVerMinimumMajorMinor under a condition"
+                },
+                {
+                    ShipGateFixtures.Library($"{milestone}</PropertyGroup><PropertyGroup Condition=\"true\">{version}"),
+                    "sets MinVerMinimumMajorMinor under a condition"
+                },
+                {
+                    ShipGateFixtures.Library(
+                        $"{milestone}</PropertyGroup><Choose><When Condition=\"true\"><PropertyGroup>{version}</PropertyGroup></When></Choose><PropertyGroup>"),
+                    "sets MinVerMinimumMajorMinor under a condition"
+                },
+                {
+                    ShipGateFixtures.Library(
+                        $"{milestone}</PropertyGroup><Choose><Otherwise><PropertyGroup>{version}</PropertyGroup></Otherwise></Choose><PropertyGroup>"),
+                    "sets MinVerMinimumMajorMinor under a condition"
+                },
+                {
+                    ShipGateFixtures.Library(milestone + "<minVerMinimumMajorMinor>0.3</minVerMinimumMajorMinor>"),
+                    "spells MinVerMinimumMajorMinor as \"minVerMinimumMajorMinor\""
+                },
+                {
+                    ShipGateFixtures.Library(milestone + version + "<MINVERMINIMUMMAJORMINOR>0.4</MINVERMINIMUMMAJORMINOR>"),
+                    "spells MinVerMinimumMajorMinor as \"MINVERMINIMUMMAJORMINOR\""
+                },
+                { ShipGateFixtures.Library(version), "declares no BrutalEngineReleaseMilestone." },
+                { ShipGateFixtures.Library(ReleaseMilestone("2\n") + version), "BrutalEngineReleaseMilestone \"2\n\" isn't" },
+                { ShipGateFixtures.NotXml, "isn't a readable MSBuild file" },
+            };
+
+            // The last three: a digit outside ASCII on either side, and a number one above int.MaxValue.
+            foreach (string value in (string[])
+                [
+                    "", "0", ".3", "0.", "0.3.0", "v0.3", "0.3-alpha", "0,3", "0.03", "00.3", "+0.3", "0.+3", "-0.3", "0.-3",
+                    " 0.3", "0.3 ", "0. 3", "0.3\n", "0.\u0663", "\u0660.3", "0.2147483648",
+                ])
+            {
+                rows.Add(ShipGateFixtures.Library(milestone + ReleaseVersion(value)), $"MinVerMinimumMajorMinor \"{value}\" isn't");
+            }
+
+            return rows;
+        }
+    }
+
     [Fact]
     public void EngineLibraries_EachDeclareOneIntegerMilestone()
     {
@@ -248,6 +307,7 @@ public sealed class ShipGateTests
     [Theory]
     [InlineData("<PackageTags>gamedev</PackageTags>")]
     [InlineData("<BrutalEngineReleaseMilestone>one</BrutalEngineReleaseMilestone>")]
+    [InlineData("<BrutalEngineReleaseMilestone>2\n</BrutalEngineReleaseMilestone>")]
     [InlineData("<BrutalEngineReleaseMilestone>1</BrutalEngineReleaseMilestone><BrutalEngineReleaseMilestone>2</BrutalEngineReleaseMilestone>")]
     [InlineData("<BrutalEngineReleaseMilestone Condition=\"true\">1</BrutalEngineReleaseMilestone>")]
     public void ReadReleaseMilestone_MissingOrInvalid_ThrowsNamingTheFile(string properties)
@@ -282,6 +342,65 @@ public sealed class ShipGateTests
         InvalidDataException exception = Assert.Throws<InvalidDataException>(() => ShipGateRule.ReadReleaseMilestone(path, ShipGateFixtures.NotXml));
 
         Assert.Contains(path, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReleaseVersion_SrcBuildProps_MatchesTheMilestone()
+    {
+        string props = Path.Combine(Repository.Root(), "src", "Directory.Build.props");
+
+        string? violation = ShipGateRule.CheckReleaseVersion(props, File.ReadAllText(props));
+
+        Violations.AssertNone(ShipGateRule.ReleaseVersionName, violation is null ? [] : [violation]);
+    }
+
+    [Theory]
+    [InlineData("2", "0.2", "0.3", "bumps both")]
+    [InlineData("2", "0.4", "0.3", "bumps both")]
+    [InlineData("2", "0.30", "0.3", "bumps both")]
+    [InlineData("3", "0.3", "0.4", "bumps both")]
+    [InlineData("9", "0.1", "0.10", "bumps both")]
+    [InlineData("2", "0.2147483647", "0.3", "bumps both")]
+    [InlineData("2", "1.0", "0.3", "extend ShipGateRule.CheckReleaseVersion first")]
+    [InlineData("2", "1.3", "0.3", "extend ShipGateRule.CheckReleaseVersion first")]
+    public void ReleaseVersion_Mismatch_ReportsBothValues(string milestone, string version, string expectedVersion, string expectedFix)
+    {
+        string path = FixturePath("Directory.Build");
+
+        string? violation = ShipGateRule.CheckReleaseVersion(
+            path, ShipGateFixtures.Library(ReleaseMilestone(milestone) + ReleaseVersion(version)));
+
+        Assert.NotNull(violation);
+        Assert.StartsWith(
+            $"{path} sets BrutalEngineReleaseMilestone to {milestone} and MinVerMinimumMajorMinor to {version}, "
+            + $"but the rule expects {milestone} and {expectedVersion}: ",
+            violation,
+            StringComparison.Ordinal);
+        Assert.Contains(expectedFix, violation, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("0", "0.1")]
+    [InlineData("2", "0.3")]
+    [InlineData("3", "0.4")]
+    [InlineData("9", "0.10")]
+    [InlineData("999999999", "0.1000000000")]
+    public void ReleaseVersion_Matching_Passes(string milestone, string version)
+    {
+        Assert.Null(ShipGateRule.CheckReleaseVersion(
+            FixturePath("Directory.Build"), ShipGateFixtures.Library(ReleaseMilestone(milestone) + ReleaseVersion(version))));
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadableReleaseVersions))]
+    public void ReleaseVersion_MissingOrInvalid_ThrowsNamingTheFile(string text, string expected)
+    {
+        string path = FixturePath("Directory.Build");
+
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(() => ShipGateRule.CheckReleaseVersion(path, text));
+
+        Assert.StartsWith(path, exception.Message, StringComparison.Ordinal);
+        Assert.Contains(expected, exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -507,6 +626,9 @@ public sealed class ShipGateTests
 
     private static string ReleaseMilestone(string value) =>
         $"<{ShipGateRule.ReleaseMilestoneProperty}>{value}</{ShipGateRule.ReleaseMilestoneProperty}>";
+
+    private static string ReleaseVersion(string value) =>
+        $"<{ShipGateRule.ReleaseVersionProperty}>{value}</{ShipGateRule.ReleaseVersionProperty}>";
 
     private static ShipGateRule.Report CheckTree(ShipGateTree tree) =>
         ShipGateRule.Check(Repository.ShippedProjectsIn(tree.Root), File.ReadAllText);

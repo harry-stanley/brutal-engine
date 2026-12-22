@@ -14,7 +14,8 @@ namespace BrutalEngine.Architecture.Tests;
 /// ships it, and never sets <c>IsPackable</c>, which src/BrutalEngine.ShipGate.targets derives from the milestone. A
 /// library packs only when its milestone is at most <c>BrutalEngineReleaseMilestone</c>, which only
 /// src/Directory.Build.props sets: a csproj that set it would move the line for itself alone. The same holds for every
-/// template, and for each tool that declares a milestone, which is how a tool opts into packing.
+/// template, and for each tool that declares a milestone, which is how a tool opts into packing. The release milestone
+/// also has to match the next release's version, which src/Directory.Build.props sets as <c>MinVerMinimumMajorMinor</c>.
 /// </summary>
 /// <remarks>
 /// A milestone is 1 to 9 decimal digits, set once, unconditionally. src/BrutalEngine.ShipGate.targets and
@@ -30,6 +31,10 @@ internal static partial class ShipGateRule
     public const string MilestoneProperty = "BrutalEngineMilestone";
 
     public const string ReleaseMilestoneProperty = "BrutalEngineReleaseMilestone";
+
+    public const string ReleaseVersionName = "MinVerMinimumMajorMinor is 0.(BrutalEngineReleaseMilestone + 1)";
+
+    public const string ReleaseVersionProperty = "MinVerMinimumMajorMinor";
 
     private const string Hint = "Set it to the milestone that first ships this library; see ADR-0016.";
 
@@ -138,12 +143,85 @@ internal static partial class ShipGateRule
     }
 
     /// <summary>
+    /// Checks that src/Directory.Build.props pairs the milestone the next release ships with that release's version:
+    /// milestone n is released as 0.(n+1) (docs/06-ci-cd-and-release.md, Versioning). Returns null, or one sentence that
+    /// names the file, both properties with their values, and the pair the rule expects.
+    /// </summary>
+    /// <remarks>
+    /// The rule covers versions 0.x only. Any other major version is a violation whose sentence says to extend the rule,
+    /// so the PR that prepares 1.0 changes it on purpose.
+    /// </remarks>
+    /// <exception cref="InvalidDataException">
+    /// The text isn't XML, or doesn't set each property once, spelled exactly, unconditionally: the milestone as
+    /// <see cref="ReadReleaseMilestone"/> reads it, and the version as <c>major.minor</c>, two numbers up to
+    /// <see cref="int.MaxValue"/> in ASCII digits without a sign, spaces or leading zeros.
+    /// </exception>
+    public static string? CheckReleaseVersion(string propsPath, string propsText)
+    {
+        int milestone = ReadReleaseMilestone(propsPath, propsText);
+        Version version = ReadReleaseVersion(propsPath, propsText);
+        Version expected = new(0, milestone + 1);
+        if (version == expected)
+        {
+            return null;
+        }
+
+        string mismatch =
+            $"{propsPath} sets {ReleaseMilestoneProperty} to {milestone} and {ReleaseVersionProperty} to {version}, "
+            + $"but the rule expects {milestone} and {expected}: ";
+        return version.Major == expected.Major
+            ? mismatch + "milestone n is released as 0.(n+1), and the PR after a release tag bumps both (docs/06-ci-cd-and-release.md)."
+            : mismatch + "it covers versions 0.x only, so extend ShipGateRule.CheckReleaseVersion first.";
+    }
+
+    private static Version ReadReleaseVersion(string propsPath, string propsText)
+    {
+        // The caller has read the milestone from the same text, so it's XML.
+        string? problem = ReadSingle(XDocument.Parse(propsText), ReleaseVersionProperty, out string value);
+        if (problem is null)
+        {
+            // TryParse also takes signs, spaces, leading zeros and more parts, but none of them survives the way back to text.
+            if (Version.TryParse(value, out Version? version) && version.ToString(2) == value)
+            {
+                return version;
+            }
+
+            problem =
+                $"{ReleaseVersionProperty} \"{value}\" isn't <major>.<minor> in decimal digits, without a sign, spaces or leading zeros.";
+        }
+
+        throw new InvalidDataException($"{propsPath}: {problem} It is the next release's version; see docs/06-ci-cd-and-release.md.");
+    }
+
+    /// <summary>
     /// Returns null and the value, or the reason the property isn't one unconditional integer. The milestone-reference
     /// rule reads milestones through this method too, so the two rules can't disagree on a value.
     /// </summary>
     internal static string? ReadMilestone(XDocument document, string property, out int milestone)
     {
         milestone = 0;
+        string? problem = ReadSingle(document, property, out string value);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        if (!MilestonePattern().IsMatch(value))
+        {
+            return $"{property} \"{value}\" isn't a non-negative integer (1 to 9 digits).";
+        }
+
+        milestone = int.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture);
+        return null;
+    }
+
+    /// <summary>
+    /// Returns null and the property's text, or the reason the file doesn't set it once, spelled exactly and
+    /// unconditionally. Every property the rule reads goes through this method, so they are all held to the same form.
+    /// </summary>
+    private static string? ReadSingle(XDocument document, string property, out string value)
+    {
+        value = "";
         List<XElement> elements = Properties(document, property);
         if (elements.Count == 0)
         {
@@ -157,7 +235,7 @@ internal static partial class ShipGateRule
         if (spellings.Length != 0)
         {
             return $"spells {property} as {string.Join(", ", spellings.Select(name => $"\"{name}\""))}; MSBuild reads any case, "
-                + $"but .github/scripts/check-packages.sh reads only the exact name, so spell it {property}.";
+                + $"but .github/scripts/check-packages.sh and other readers of the file's text need the exact name, so spell it {property}.";
         }
 
         if (elements.Count > 1)
@@ -166,24 +244,19 @@ internal static partial class ShipGateRule
         }
 
         XElement element = elements[0];
-        if (element.Attribute("Condition") is not null || element.Parent?.Attribute("Condition") is not null)
+        if (element.AncestorsAndSelf().Any(e => e.Attribute("Condition") is not null || e.Name.LocalName == "Choose"))
         {
-            return $"sets {property} under a condition; set it unconditionally, so every build packs the same set.";
+            return $"sets {property} under a condition; set it unconditionally, so every build packs the same packages and versions.";
         }
 
-        if (!MilestonePattern().IsMatch(element.Value))
-        {
-            return $"{property} \"{element.Value}\" isn't a non-negative integer (1 to 9 digits).";
-        }
-
-        milestone = int.Parse(element.Value, NumberStyles.None, CultureInfo.InvariantCulture);
+        value = element.Value;
         return null;
     }
 
     private static List<XElement> Properties(XDocument document, string property) =>
         [.. document.Descendants().Where(e => string.Equals(e.Name.LocalName, property, StringComparison.OrdinalIgnoreCase))];
 
-    [GeneratedRegex("^[0-9]{1,9}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9]{1,9}\z", RegexOptions.CultureInvariant)]
     private static partial Regex MilestonePattern();
 
     /// <summary>The result of <see cref="Check"/>.</summary>
