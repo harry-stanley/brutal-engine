@@ -25,7 +25,8 @@ namespace BrutalEngine.Platform;
 /// <para>
 /// <b>Allocation:</b> in steady state <see cref="PumpEvents"/>, <see cref="Events"/>, <see cref="WaitForEvents"/>,
 /// <see cref="Displays"/>, <see cref="Gamepads"/> and <see cref="RumbleGamepad"/> allocate nothing; a pumped display or
-/// gamepad event rebuilds <see cref="Displays"/> or <see cref="Gamepads"/>, which allocates. <see cref="CreateWindow"/>, the clipboard, the first use of each cursor shape, message boxes and every failure (its
+/// gamepad event rebuilds <see cref="Displays"/> or <see cref="Gamepads"/>, which allocates.
+/// <see cref="CreateWindow"/>, the clipboard, the first use of each cursor shape, message boxes and every failure (its
 /// error message) allocate.
 /// </para>
 /// <para>
@@ -208,8 +209,9 @@ public interface IPlatform : IDisposable
     /// <remarks>
     /// A snapshot list, rebuilt (allocating) when a pump takes an event for a gamepad that was connected, disconnected or
     /// given another button mapping. Between those, reading it allocates nothing and returns the same list. It is empty
-    /// until the first <see cref="PumpEvents"/>, which also finds the gamepads connected before the platform was created.
-    /// Main thread only.
+    /// until the first <see cref="PumpEvents"/>. That pump also finds the gamepads connected before the platform was
+    /// created, but only when the platform is what started the backend's gamepad support: if other code in the process
+    /// was already running it, they can be missing. Main thread only.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>

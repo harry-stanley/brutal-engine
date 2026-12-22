@@ -8,8 +8,9 @@ using BrutalEngine.Core.Logging;
 namespace BrutalEngine.Platform.Sdl3;
 
 /// <summary>
-/// The SDL 3 platform backend's <see cref="IPlatform"/>, built from SDL's video subsystem, windows, displays, event
-/// pump, paths, clipboard, cursors and message boxes (docs/design/platform.md sections 1 and 11).
+/// The SDL 3 platform backend's <see cref="IPlatform"/>, built from SDL's video and gamepad subsystems, windows,
+/// displays, event pump, gamepads, paths, clipboard, cursors and message boxes (docs/design/platform.md sections 1 and
+/// 11).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -117,6 +118,13 @@ public sealed class SdlPlatform : IPlatform
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Main thread only. A pump that takes a gamepad event rebuilds the list, which allocates; reading it allocates
+    /// nothing and returns the same list until then. Empty before the first <see cref="PumpEvents"/>. That pump also
+    /// finds the gamepads connected before the platform was created, but only when the platform is what started SDL's
+    /// gamepad subsystem: SDL reports them once, as the subsystem starts, so if other code in the process was already
+    /// running it, they can be missing.
+    /// </remarks>
     public IReadOnlyList<GamepadInfo> Gamepads
     {
         get
