@@ -64,17 +64,38 @@ public sealed class AtlasValueTests
     }
 
     [Fact]
+    public void Tag_DefaultsAndEquality()
+    {
+        Assert.Equal(new SpriteTag(0, 0, SpriteTagDirection.Forward, 0), default);
+
+        SpriteTag tag = new(2, 5, SpriteTagDirection.PingPong, 3);
+        SpriteTag same = new(2, 5, SpriteTagDirection.PingPong, 3);
+        Assert.True(tag == same);
+        Assert.Equal(tag.GetHashCode(), same.GetHashCode());
+
+        SpriteTag[] changed =
+        [
+            tag with { FromRegion = 5 },
+            tag with { ToRegion = 2 },
+            tag with { Direction = SpriteTagDirection.PingPongReverse },
+            tag with { Repeat = 0 },
+        ];
+        Assert.All(changed, other => Assert.True(tag != other));
+    }
+
+    [Fact]
     public void Members_DoNotAllocate()
     {
         object boxedRegion = Region();
+        object boxedTag = new SpriteTag(2, 5, SpriteTagDirection.PingPong, 3);
 
         // Warm-up: every measured call once, so first-use runtime work (the equality comparers) stays outside the
         // window. A collection between warm-up and the window rebuilds any cache that only a weak handle keeps.
-        _ = Exercise(boxedRegion, 1);
+        _ = Exercise(boxedRegion, boxedTag, 1);
         GC.Collect();
         long before = GC.GetAllocatedBytesForCurrentThread();
 
-        float checksum = Exercise(boxedRegion, 1_000);
+        float checksum = Exercise(boxedRegion, boxedTag, 1_000);
 
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
@@ -109,7 +130,7 @@ public sealed class AtlasValueTests
     // Builds each value, then calls every getter and equality member, folding each result into the checksum. ToString
     // is the one member documented as allocating.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static float Exercise(object boxedRegion, int rounds)
+    private static float Exercise(object boxedRegion, object boxedTag, int rounds)
     {
         float checksum = 0f;
         for (int i = 0; i < rounds; i++)
@@ -121,6 +142,13 @@ public sealed class AtlasValueTests
             checksum += region.SourceWidth + region.SourceHeight + region.NineSlice.Width + region.DurationMs;
             checksum += (region.Equals(other) ? 1 : 0) + (region == other ? 1 : 0) + (region != other ? 1 : 0);
             checksum += (region.Equals(boxedRegion) ? 1 : 0) + (region.GetHashCode() & 0xFF);
+
+            SpriteTag tag = new(i, 5, SpriteTagDirection.PingPong, 3);
+            SpriteTag otherTag = new(2, 5, SpriteTagDirection.PingPong, 3);
+            (int from, int to, SpriteTagDirection direction, int repeat) = tag;
+            checksum += from + to + (int)direction + repeat;
+            checksum += (tag.Equals(otherTag) ? 1 : 0) + (tag == otherTag ? 1 : 0) + (tag != otherTag ? 1 : 0);
+            checksum += (tag.Equals(boxedTag) ? 1 : 0) + (tag.GetHashCode() & 0xFF);
         }
 
         return checksum;
