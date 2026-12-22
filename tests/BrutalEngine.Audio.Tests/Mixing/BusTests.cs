@@ -351,6 +351,23 @@ public sealed class BusTests
     }
 
     [Fact]
+    public void SilentBus_IsClearedForTheNextBlock()
+    {
+        // What a silent bus and its child mixed in one block must not be there in the next, although nobody hears either.
+        ResolvedBus[] buses = Setup(new() { Name = "cave", Mute = true }, new() { Name = "drops", Parent = "cave" }).Resolve().Value;
+        using BusGraph graph = new(buses, new HeapAllocator());
+        graph.Open(0).Fill(float.NaN);
+        graph.Open(1).Fill(float.NaN);
+        float[] output = new float[BlockFrames * 2];
+
+        graph.MixInto(output);
+
+        Assert.All(output, sample => Assert.Equal(0f, sample));
+        Assert.All(graph.Open(0).ToArray(), sample => Assert.Equal(0f, sample));
+        Assert.All(graph.Open(1).ToArray(), sample => Assert.Equal(0f, sample));
+    }
+
+    [Fact]
     public void StolenVoice_FadesOnItsOwnBus()
     {
         // The new voice is on a silent bus. What is heard is the stolen one's fade, at the volume of the bus it was on.

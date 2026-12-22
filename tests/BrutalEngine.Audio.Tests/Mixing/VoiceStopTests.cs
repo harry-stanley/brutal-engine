@@ -438,6 +438,7 @@ public sealed class VoiceStopTests
 
                     while (!pending && rig.Engine.GetState(voice) == AudioVoiceState.Pending && goesOn())
                     {
+                        // Spins: the rendering thread hasn't reported the voice yet.
                     }
                 }
 

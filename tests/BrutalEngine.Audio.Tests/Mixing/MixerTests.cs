@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core.Logging;
 using CsCheck;
@@ -546,9 +547,25 @@ public sealed class MixerTests
         // 64 voices are live in every block, in each format and at mixed rates and pitches. They wait, start, start late, fade
         // in, repeat and end all the time, and a new play takes each free slot. In every block one voice is paused, one is
         // resumed, one gets another volume and pan, one another pitch and two are stopped, so the window covers everything a
-        // block does. The voices take turns on 64 buses, 59 of which feed each other in a row.
+        // block does. The voices take turns on 64 buses, 59 of which feed each other in a row. Some of the buses are panned,
+        // muted or soloed, and each has an effect in every slot.
         const int Blocks = 10_000;
-        using EngineRig rig = new(maxVoices: 64, setup: BusTests.LongestRow());
+        List<TestEffect> effects = [];
+        AudioMixerSetup setup = new()
+        {
+            Buses = [.. BusTests.LongestRow().Resolve().Value.Select((bus, i) => bus.Bus with
+            {
+                Mute = i % 7 == 3,
+                Solo = i % 20 == 9,
+                Pan = ((i % 5) - 2) / 2f,
+                Effects = [.. Enumerable.Repeat(AudioEffectSettings.Custom("quieter"), 4)],
+            })],
+        };
+        using EngineRig rig = new(maxVoices: 64, setup: setup, effects: _ =>
+        {
+            effects.Add(TestEffect.Times(0.5f));
+            return effects[^1];
+        });
         AudioClip[] clips =
         [
             rig.Clip(ClipPayloadWriter.Int16(1, new short[700])),
@@ -570,6 +587,7 @@ public sealed class MixerTests
 
         Assert.Equal(0, allocated);
         Assert.Equal(64, rig.Engine.LiveVoices);
+        Assert.Equal(256, effects.Count(effect => effect.Blocks == Blocks + 20));
         Assert.True(plays > 5 * Blocks, $"Only {plays} voices played.");
         Assert.True(changed > 5 * Blocks, $"Only {changed} changes of a live voice.");
         Assert.True(rig.Engine.Mixer.LateStarts > Blocks, $"Only {rig.Engine.Mixer.LateStarts} voices started late.");

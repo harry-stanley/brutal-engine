@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
+using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Core.Logging;
@@ -27,17 +28,24 @@ internal sealed class EngineRig : IDisposable
     /// <summary>
     /// Creates the engine, without <paramref name="setup"/> with the five built-in buses and no effects. The rows' samples go
     /// far beyond 1, where the mixer clamps them: master is turned down by <paramref name="headroom"/>, and
-    /// <see cref="RenderInto"/> turns the output up again. A power of two changes no bit of a sample either way.
+    /// <see cref="RenderInto"/> turns the output up again. A power of two changes no bit of a sample either way, unless the
+    /// sample is so small that it is denormal once it's turned down. With <paramref name="effects"/>, those are what runs in
+    /// the setup's slots, on master too before it is turned down.
     /// </summary>
     public EngineRig(
-        int maxVoices = 64, int commandCapacity = 256, int sampleRate = 48_000, AudioMixerSetup? setup = null, float headroom = 65_536f)
+        int maxVoices = 64,
+        int commandCapacity = 256,
+        int sampleRate = 48_000,
+        AudioMixerSetup? setup = null,
+        float headroom = 65_536f,
+        Func<AudioEffectSettings, BusEffect?>? effects = null)
     {
         _headroom = headroom;
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Trace });
         EngineMemory = new TrackingAllocator(new HeapAllocator(), "engine");
         ClipMemory = new TrackingAllocator(new HeapAllocator(), "clips");
         Allocator = new FailingAllocator(EngineMemory);
-        Engine = AudioEngine.Create(null, new AudioEngineOptions
+        AudioEngineOptions options = new()
         {
             Logger = _logger,
             Allocator = Allocator,
@@ -46,7 +54,8 @@ internal sealed class EngineRig : IDisposable
             CommandCapacity = commandCapacity,
             SampleRate = sampleRate,
             Setup = TurnDown(setup ?? new AudioMixerSetup(), headroom),
-        });
+        };
+        Engine = AudioEngine.CreateCore(null, options, null, effects);
     }
 
     public AudioEngine Engine { get; }

@@ -2,8 +2,10 @@ using System;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Backend;
+using BrutalEngine.Audio.Tests.Mixing;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
@@ -177,19 +179,42 @@ public sealed class AudioEngineTests : IDisposable
     [InlineData(3)]
     [InlineData(4)]
     [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
     public void Create_FailsPartWay_FreesEarlierAllocations(int failAfter)
     {
+        // Three effects on two buses, each with a native block. They come behind the buses and before the mixer's block.
+        var custom = AudioEffectSettings.Custom("echo");
+        AudioMixerSetup setup = new() { Buses = [new() { Name = "music", Effects = [custom, default, custom] }, new() { Name = "ui", Effects = [custom] }] };
         FailingAllocator failing = new(_tracking) { FailAfter = failAfter };
+        AudioEngineOptions options = Options() with { Allocator = failing, Setup = setup };
 
-        _ = Assert.Throws<InsufficientMemoryException>(() => AudioEngine.Create(null, Options() with { Allocator = failing }));
+        _ = Assert.Throws<InsufficientMemoryException>(() => AudioEngine.CreateCore(null, options, null, MakeEffect));
 
         Assert.Equal(failAfter, failing.Allocations);
         Assert.Equal(failAfter, _tracking.TotalAllocationCount);
         _tracking.ThrowIfLeaks();
 
         // The allocator works again, and so does the next Create.
-        using var engine = AudioEngine.Create(null, Options() with { Allocator = failing });
-        Assert.Equal(EngineBlocks, _tracking.LiveAllocationCount);
+        using var engine = AudioEngine.CreateCore(null, options, null, MakeEffect);
+        Assert.Equal(EngineBlocks + 3, _tracking.LiveAllocationCount);
+
+        TestEffect? MakeEffect(AudioEffectSettings settings) =>
+            settings.Kind == AudioEffectKind.Custom ? new(allocator: failing) : null;
+    }
+
+    [Fact]
+    public void Create_EffectCantBeConfigured_IsDisposed()
+    {
+        // The effect was made for another kind than its slot's, whose settings it can't read.
+        AudioMixerSetup setup = new() { Buses = [new() { Name = "music", Effects = [AudioEffectSettings.Custom("echo")] }] };
+
+        _ = Assert.Throws<InvalidOperationException>(
+            () => AudioEngine.CreateCore(null, Options() with { Setup = setup }, null, _ => new TestEffect(allocator: _tracking) { ReadsAFilter = true }));
+
+        Assert.Equal(EngineBlocks, _tracking.TotalAllocationCount);
+        _tracking.ThrowIfLeaks();
     }
 
     [Fact]
