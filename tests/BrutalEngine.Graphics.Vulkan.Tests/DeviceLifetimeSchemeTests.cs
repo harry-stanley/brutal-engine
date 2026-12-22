@@ -12,8 +12,9 @@ namespace BrutalEngine.Graphics.Vulkan.Tests;
 /// <summary>
 /// No two tests of this project run at the same time (docs/design/graphics-vulkan.md section 15, "One test at a time").
 /// An instance loads every installed driver, and Mesa's lavapipe (seen in 26.3.1) crashes the process when one thread
-/// creates or destroys any instance while another asks a lavapipe device for its memory budget. VMA asks when it creates
-/// an allocator and again as it allocates and frees, so the tests can't avoid the overlap by locking creation alone.
+/// creates any instance while another asks a lavapipe device for its memory budget. Its source has the same fault when
+/// an instance is destroyed; no run has shown that crash. VMA asks when it creates an allocator and again as it
+/// allocates and frees, so the tests can't avoid the overlap by locking creation alone.
 /// </summary>
 public sealed class DeviceLifetimeSchemeTests
 {

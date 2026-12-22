@@ -63,8 +63,9 @@ public sealed class SuiteConventionTests
     }
 
     // The tests open devices, each with its own instance and VMA allocator, and lavapipe can crash when one thread
-    // creates or destroys an instance while another creates or uses an allocator (docs/design/graphics-vulkan.md section
-    // 15, "One test at a time"). xUnit lets a configuration file next to the test host override the assembly's setting.
+    // creates an instance while another creates or uses an allocator; by its source, destroying one is no safer
+    // (docs/design/graphics-vulkan.md section 15, "One test at a time"). xUnit lets a configuration file next to the
+    // test host override the assembly's setting.
     [Fact]
     public void EveryTest_RunsAlone()
     {
