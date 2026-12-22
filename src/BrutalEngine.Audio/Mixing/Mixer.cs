@@ -24,12 +24,13 @@ namespace BrutalEngine.Audio.Mixing;
 /// so it sounds as if it had started on time. A start at frame 0 or before is as soon as possible, and never late.
 /// </para>
 /// <para>
-/// A change of volume or pan ramps over the block that takes it, to the last value it brings. No ramp is needed where
-/// nothing is heard, so whatever changes before the voice's first frame applies at once.
+/// A change of volume or pan ramps over the block that takes it, to the last value it brings. A fade-in counts the
+/// voice's own frames, those a late start skips included. No ramp is needed where nothing is heard, so whatever changes
+/// before the voice's first frame applies at once.
 /// </para>
 /// <para>
-/// What it doesn't do yet: a stop, a pause, a pitch and a play's fade-in are taken and dropped. A clip advances one of
-/// its frames per output frame, whatever its rate. The voices add up straight into the output, which isn't clamped.
+/// What it doesn't do yet: a stop, a pause and a pitch are taken and dropped. A clip advances one of its frames per
+/// output frame, whatever its rate. The voices add up straight into the output, which isn't clamped.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
@@ -49,9 +50,14 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private const int BlockSamples = BlockFrames * Channels;
     private const nuint BlockAlignment = 64;
 
+    // No fade is shorter than 1/200 s: 5 ms.
+    private const int ShortestFadesPerSecond = 200;
+
     private readonly NativeRing<AudioCommand> _commands;
     private readonly VoiceTable _table;
     private readonly INativeAllocator _allocator;
+    private readonly int _sampleRate;
+    private readonly int _shortestFade;
     private float* _memory;
     private int _unread;
     private long _nextFrame;
@@ -59,13 +65,16 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// <summary>Creates a mixer at frame 0, with no voice.</summary>
     /// <param name="commands">The ring the commands come from; borrowed.</param>
     /// <param name="table">What the voices play, and where the mixer reports on them; borrowed.</param>
+    /// <param name="sampleRate">The output's frames per second, by which the lengths of fades are counted.</param>
     /// <param name="allocator">Where the mixer's memory comes from; it must outlive the mixer.</param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
-    internal Mixer(NativeRing<AudioCommand> commands, VoiceTable table, INativeAllocator allocator)
+    internal Mixer(NativeRing<AudioCommand> commands, VoiceTable table, int sampleRate, INativeAllocator allocator)
     {
         _commands = commands;
         _table = table;
         _allocator = allocator;
+        _sampleRate = sampleRate;
+        _shortestFade = (sampleRate + ShortestFadesPerSecond - 1) / ShortestFadesPerSecond;
 
         // Sound: the size is a whole block of samples and one record per slot, and Allocate never returns null. The
         // samples take a multiple of 64 bytes, so the records after them are aligned too. Clear leaves no voice in any slot.
@@ -159,6 +168,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         AudioClip? clip = entry.Clip;
         Debug.Assert(clip is not null, "The owner thread fills in the entry before it queues the play command.");
         Debug.Assert(voice.Voice.IsNull, "The owner thread reuses a slot only once its voice was reported finished.");
+        float fadeIn = command.GetParameter(AudioCommand.FadeWord);
         voice = new MixVoice
         {
             Voice = command.Voice,
@@ -173,6 +183,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             Reported = AudioVoiceState.Pending,
             Volume = command.GetParameter(AudioCommand.VolumeWord),
             Pan = command.GetParameter(AudioCommand.PanWord),
+            Fade = fadeIn > 0f ? new GainRamp(0f).To(1f, FadeFrames(fadeIn)) : new GainRamp(1f),
         };
         ChangeSides(ref voice);
         if (command.Frame > 0 && command.Frame < blockStart)
@@ -242,6 +253,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         _table.Report(voice.Voice, AudioVoiceState.Finished, AudioFinishReason.Ended);
         voice = default;
     }
+
+    private int FadeFrames(float seconds) =>
+        Math.Max(_shortestFade, (int)Math.Round((double)seconds * _sampleRate, MidpointRounding.AwayFromZero));
 
     // A mono clip pans with constant power (left^2 + right^2 is 1), a stereo one with a balance, which only turns a side
     // down. SinCosPi takes the angle in half turns: it gives exactly 0 and 1 at both ends, and the same on every OS.

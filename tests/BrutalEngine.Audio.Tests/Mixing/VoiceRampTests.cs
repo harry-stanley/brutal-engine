@@ -8,7 +8,7 @@ using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 namespace BrutalEngine.Audio.Tests.Mixing;
 
 /// <summary>
-/// The ramps of a voice's volume and pan. Every expected gain is worked out from its frame's own number,
+/// The ramps of a voice's volume and pan, and its fade-in. Every expected gain is worked out from its frame's own number,
 /// as the mixer does, and compared exactly.
 /// </summary>
 public sealed class VoiceRampTests
@@ -60,6 +60,44 @@ public sealed class VoiceRampTests
             Assert.True(rig.Engine.SetPan(voice, pan));
             rig.Engine.Update();
         }
+    }
+
+    // The voice starts at frame 100 and repeats its clip of 300 frames, so the longer fades go on through several blocks and
+    // the clip's end.
+    [Theory]
+    [InlineData(0f, 48_000, 0)]
+    [InlineData(0.001f, 48_000, 240)]
+    [InlineData(0.00505f, 48_000, 242)]     // 242.4
+    [InlineData(0.0051f, 48_000, 245)]      // 244.8
+    [InlineData(0.1f, 48_000, 4_800)]
+    [InlineData(0f, 44_100, 0)]
+    [InlineData(0.001f, 44_100, 221)]       // 5 ms are 220.5
+    [InlineData(0.1f, 44_100, 4_410)]
+    public void FadeIn_HasExactGains(float seconds, int sampleRate, int frames)
+    {
+        using EngineRig rig = new(sampleRate: sampleRate);
+        AudioPlayOptions options = new() { StartAt = new AudioTime(100), Loops = -1, LoopStartFrame = 0, FadeInSeconds = seconds };
+        _ = rig.Engine.Play(Ramp(rig, 300), options);
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(5_120);
+
+        AssertFrames(5_120, t => t < 100 ? default : RampFrame((t - 100) % 300, t - 100 < frames ? (t - 99) / (float)frames : 1f), samples);
+    }
+
+    [Theory]
+    [InlineData(1_000, 24)]
+    [InlineData(784, 240)]
+    [InlineData(700, 324)]
+    public void FadeIn_OfALateStart_IsThatFarOn(int startAt, int late)
+    {
+        // 1,024 frames are mixed when the play arrives; its fade-in is 240 frames long.
+        using EngineRig rig = new();
+        _ = rig.Render(1_024);
+        _ = rig.Engine.Play(Ramp(rig, 1_000), new AudioPlayOptions { StartAt = new AudioTime(startAt), FadeInSeconds = 0.001f });
+        rig.Engine.Update();
+
+        AssertFrames(512, t => RampFrame(late + t, Math.Min((late + t + 1) / 240f, 1f)), rig.Render(512));
     }
 
     [Theory]

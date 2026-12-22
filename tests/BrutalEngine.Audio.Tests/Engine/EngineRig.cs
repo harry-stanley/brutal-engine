@@ -22,7 +22,7 @@ internal sealed class EngineRig : IDisposable
     private readonly Logger _logger;
     private readonly List<AudioClip> _clips = [];
 
-    public EngineRig(int maxVoices = 64, int commandCapacity = 256)
+    public EngineRig(int maxVoices = 64, int commandCapacity = 256, int sampleRate = 48_000)
     {
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Trace });
         EngineMemory = new TrackingAllocator(new HeapAllocator(), "engine");
@@ -35,6 +35,7 @@ internal sealed class EngineRig : IDisposable
             MaxVoices = maxVoices,
             MaxStreams = 1,
             CommandCapacity = commandCapacity,
+            SampleRate = sampleRate,
         });
     }
 

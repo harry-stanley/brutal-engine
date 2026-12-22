@@ -90,7 +90,7 @@ public sealed class AudioEngine : IAudioEngine
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, log);
-            _mixer = new Mixer(_commands, _voices, allocator);
+            _mixer = new Mixer(_commands, _voices, _outputFormat.SampleRate, allocator);
         }
         catch
         {

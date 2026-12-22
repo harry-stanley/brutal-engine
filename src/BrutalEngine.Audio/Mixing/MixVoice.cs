@@ -7,8 +7,9 @@ namespace BrutalEngine.Audio.Mixing;
 /// The mixer's own record of the voice in a slot: all it needs to play the voice's clip, in native memory.
 /// </summary>
 /// <remarks>
-/// Each side has its own gain, the volume times the pan law, whose ramp runs over a whole block, whether the voice sounds
-/// in all of it or not. Audio thread only. A zeroed record is a slot with no voice. Allocates nothing.
+/// Two gains are multiplied: each side's own (the volume times the pan law) and the fade's. The sides' ramps run over a
+/// whole block, whether the voice sounds in all of it or not; the fade moves with the clip. Audio thread only. A zeroed
+/// record is a slot with no voice. Allocates nothing.
 /// </remarks>
 internal unsafe struct MixVoice
 {
@@ -57,6 +58,9 @@ internal unsafe struct MixVoice
     /// <summary>The gain of the right side, its frames counted from the block's first one.</summary>
     internal GainRamp Right;
 
+    /// <summary>The gain of the fade-in, its frames counted from <see cref="Position"/>.</summary>
+    internal GainRamp Fade;
+
     /// <summary>Gets the state to tell the owner thread.</summary>
     internal readonly AudioVoiceState State => HasStarted ? AudioVoiceState.Playing : AudioVoiceState.Pending;
 
@@ -74,7 +78,7 @@ internal unsafe struct MixVoice
         // A mono clip's one sample plays on both sides.
         int right = Channels - 1;
         long sample = Position * Channels;
-        bool ramps = Left.FramesLeft > 0 || Right.FramesLeft > 0;
+        bool ramps = Left.FramesLeft > 0 || Right.FramesLeft > 0 || Fade.FramesLeft > 0;
         (float leftGain, float rightGain) = GainsAt(blockFrame, 0);
         for (int i = 0; i + 1 < output.Length; i += 2)
         {
@@ -89,11 +93,15 @@ internal unsafe struct MixVoice
         }
     }
 
-    /// <summary>Moves on by any number of frames, from the clip's end to the loop start for as long as repeats are left.</summary>
+    /// <summary>
+    /// Moves the clip on by any number of frames, from its end to the loop start for as long as repeats are left, and the
+    /// fade with it.
+    /// </summary>
     /// <param name="frames">The frames, 0 or more.</param>
     /// <returns><see langword="false"/> when that goes past the voice's last frame: the voice has ended.</returns>
     internal bool Advance(long frames)
     {
+        Fade.Advance(frames);
         long left = FrameCount - Position;
         if (frames < left)
         {
@@ -117,8 +125,11 @@ internal unsafe struct MixVoice
         return true;
     }
 
-    private readonly (float Left, float Right) GainsAt(int blockFrame, int ahead) =>
-        (Left.At(blockFrame + ahead), Right.At(blockFrame + ahead));
+    private readonly (float Left, float Right) GainsAt(int blockFrame, int ahead)
+    {
+        float gain = Fade.At(ahead);
+        return (Left.At(blockFrame + ahead) * gain, Right.At(blockFrame + ahead) * gain);
+    }
 
     // Sound: the clip holds FrameCount * Channels samples of its format, and AddTo reads no frame past the last one.
     private readonly float SampleAt(long index) => Format == AudioSampleFormat.Int16
