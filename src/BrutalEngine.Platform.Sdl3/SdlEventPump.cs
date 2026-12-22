@@ -139,7 +139,7 @@ internal sealed class SdlEventPump
     /// Follows the gamepads SDL connects and disconnects. The platform implements it over its open gamepads; tests use
     /// fakes.
     /// </summary>
-    /// <remarks>Called on the pumping thread, once per event, after the event is translated. May allocate.</remarks>
+    /// <remarks>Called on the pumping thread, once per event. May allocate.</remarks>
     internal interface IGamepadEvents
     {
         /// <summary>A gamepad was connected (<c>SDL_EVENT_GAMEPAD_ADDED</c>).</summary>

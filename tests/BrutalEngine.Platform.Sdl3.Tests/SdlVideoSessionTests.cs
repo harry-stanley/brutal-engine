@@ -292,6 +292,26 @@ public sealed class SdlVideoSessionTests
         Assert.EndsWith("SDL_InitSubSystem failed: " + sdlError, message, StringComparison.Ordinal);
     }
 
+    // SDL makes an entry for this hint only once its gamepads start, so with those failing there is none to reset.
+    [Fact]
+    public void Dispose_BackgroundHintOverriddenByEnvironment_LogsDebug()
+    {
+        MemoryLogSink sink = new(16, 4096);
+        using Logger logger = new(new LoggerOptions { Sinks = [sink], MinimumLevel = LogLevel.Debug });
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, "0");
+
+        using (SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), null, () => 0).Value)
+        {
+            Assert.Equal("0", Sdl.PInvoke.GetHint(BackgroundEventsVariable));
+        }
+
+        (LogLevel Level, string Category, string Message)[] records = Records(logger, sink);
+        Assert.Equal([LogLevel.Information, LogLevel.Warning, LogLevel.Debug], Array.ConvertAll(records, record => record.Level));
+        Assert.Contains(BackgroundEventsVariable, records[0].Message, StringComparison.Ordinal);
+        Assert.Contains(BackgroundEventsVariable, records[2].Message, StringComparison.Ordinal);
+    }
+
     // A session that never started the gamepads doesn't stop someone else's.
     [Fact]
     public void Dispose_GamepadFailed_LeavesAnotherOwnersGamepadRunning()

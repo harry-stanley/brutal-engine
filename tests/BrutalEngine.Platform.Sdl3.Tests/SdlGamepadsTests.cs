@@ -156,7 +156,8 @@ public sealed class SdlGamepadsTests
         gamepads.Added(pad.Id);
 
         Assert.Same(list, gamepads.Gamepads);
-        _ = Assert.Single(list);
+        GamepadInfo info = Assert.Single(list);
+        _ = Assert.Throws<NotSupportedException>(() => ((IList<GamepadInfo>)list)[0] = info with { Name = "Written" });
         gamepads.Removed(pad.Id);
         Assert.False(IsOpen(pad));
         Assert.Empty(gamepads.Gamepads);
