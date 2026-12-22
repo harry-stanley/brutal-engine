@@ -328,6 +328,20 @@ public sealed class AssetMetaPropertyTests
 
         // Still escaped, so neither a line break nor an escape character reaches the message.
         { @"a\nb\u001b[31m", @"a\nb\u001b[31m" },
+
+        // An empty name, which would leave a gap in the message.
+        { "", "\"\"" },
+
+        // The characters JSON allows raw that break a line or reorder the text around them: U+007F to U+009F, U+2028,
+        // U+2029, U+202A to U+202E and U+2066 to U+2069, with the neighbours of each range kept.
+        { "~\u007f\u0080\u0085\u009f\u00a0", "~\\u007F\\u0080\\u0085\\u009F\u00a0" },
+        { "\u2027\u2028\u2029\u202a\u202c\u202e\u202f", "\u2027\\u2028\\u2029\\u202A\\u202C\\u202E\u202f" },
+        { "\u2065\u2066\u2067\u2069\u206a", "\u2065\\u2066\\u2067\\u2069\u206a" },
+
+        // The cut counts the 3 bytes the file has for U+202E, not the 6 characters the message shows.
+        { new string('n', 61) + "\u202e", new string('n', 61) + "\\u202E" },
+        { new string('n', 61) + "\u202en", new string('n', 61) + "\\u202E..." },
+        { new string('n', 62) + "\u202e", new string('n', 62) + "..." },
     };
 
     [Theory]

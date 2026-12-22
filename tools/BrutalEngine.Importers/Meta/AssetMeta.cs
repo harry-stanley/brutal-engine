@@ -77,9 +77,12 @@ public sealed record AssetMeta
     /// offending token. That is the property's value (the second one for a repeated property), the name itself when it
     /// is unknown, too long or isn't text, the object's <c>{</c> when a property is missing, the <c>[</c> of an empty
     /// <c>assets</c>, and the 1,025th entry of one with too many. The size limit has no position.
-    /// The name of an unknown or repeated property is quoted as the file writes it, escapes included, and cut to 64
-    /// bytes; one that is too long or isn't text isn't quoted, and nor is a string that is too long. The failures, in the
-    /// order they are checked (<see cref="ErrorKind.InvalidData"/> unless stated):</para>
+    /// The name of an unknown or repeated property, or of the one that holds a string that is too long (for a string in
+    /// an array, the property that holds the array), is quoted as the file writes it, escapes included, and cut to 64
+    /// bytes. In it, a character that could break the message's line or reorder its text (U+007F to U+009F, U+2028,
+    /// U+2029, U+202A to U+202E and U+2066 to U+2069) is written as <c>\uXXXX</c>, and an empty name as <c>""</c>. A name
+    /// that is too long or isn't text isn't quoted, and nor is a string that is too long. The failures, in the order they
+    /// are checked (<see cref="ErrorKind.InvalidData"/> unless stated):</para>
     /// <list type="number">
     /// <item><description>
     /// Before anything is parsed: more than 1 MiB, then a leading UTF-8 byte-order mark.
@@ -255,13 +258,16 @@ public sealed record AssetMeta
 
         // The property names of each open object or array, the innermost last; null for an array.
         List<HashSet<string>?> open = [new HashSet<string>(StringComparer.Ordinal)];
+
+        // Where the name of each open object's current property is in the input; an array has its holder's.
+        var holders = new Range[MaxDepth];
         while (reader.Read())
         {
             if (reader.TokenType == JsonTokenType.PropertyName)
             {
                 if (reader.ValueSpan.Length > MaxStringBytes)
                 {
-                    return TooLong(ref reader, "a property name");
+                    return TooLong(ref reader, "a property name is");
                 }
 
                 string? name = Text(ref reader);
@@ -270,13 +276,16 @@ public sealed record AssetMeta
                     return new Problem("a property name isn't valid Unicode text", reader.TokenStartIndex);
                 }
 
-                ReadOnlySpan<byte> rawName = reader.ValueSpan;
+                // The token starts at the name's opening quote.
+                int nameAt = (int)reader.TokenStartIndex + 1;
+                Range rawName = nameAt..(nameAt + reader.ValueSpan.Length);
+                holders[open.Count - 1] = rawName;
                 bool repeated = !open[^1]!.Add(name);
                 bool isVersion = open.Count == 1 && name == "version";
                 _ = reader.Read();
                 if (repeated)
                 {
-                    return new Problem(Quote(rawName) + " appears more than once", reader.TokenStartIndex);
+                    return new Problem(Quote(utf8Json[rawName]) + " appears more than once", reader.TokenStartIndex);
                 }
 
                 if (isVersion)
@@ -291,7 +300,7 @@ public sealed record AssetMeta
 
             if (reader.TokenType == JsonTokenType.String && reader.ValueSpan.Length > MaxStringBytes)
             {
-                return TooLong(ref reader, "a string");
+                return TooLong(ref reader, Quote(utf8Json[holders[open.Count - 1]]) + " holds a string of");
             }
 
             if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
@@ -301,6 +310,7 @@ public sealed record AssetMeta
                     return new Problem(Invariant($"the sidecar nests deeper than {MaxDepth} objects or arrays"), reader.TokenStartIndex);
                 }
 
+                holders[open.Count] = holders[open.Count - 1];
                 open.Add(reader.TokenType == JsonTokenType.StartObject ? new HashSet<string>(StringComparer.Ordinal) : null);
             }
             else if (reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray)
@@ -315,9 +325,12 @@ public sealed record AssetMeta
             : null;
     }
 
-    /// <summary>The problem of a name or string longer than <see cref="MaxStringBytes"/>, at the reader's current token.</summary>
+    /// <summary>
+    /// The problem of a name or string longer than <see cref="MaxStringBytes"/>, at the reader's current token.
+    /// <paramref name="what"/> is the message up to the length.
+    /// </summary>
     private static Problem TooLong(ref Utf8JsonReader reader, string what) =>
-        new(Invariant($"{what} is {reader.ValueSpan.Length} bytes, more than the limit of {MaxStringBytes} bytes"), reader.TokenStartIndex);
+        new(Invariant($"{what} {reader.ValueSpan.Length} bytes, more than the limit of {MaxStringBytes} bytes"), reader.TokenStartIndex);
 
     /// <summary>
     /// Checks the top-level properties of input <see cref="CheckVersion"/> has accepted: each known, of its JSON type
@@ -577,17 +590,32 @@ public sealed record AssetMeta
     /// <summary>
     /// A property name as a message quotes it: as the file writes it, still escaped (JSON allows no raw LF, CR, ESC or
     /// other character below U+0020 in a name), and at most <see cref="MaxQuotedBytes"/> bytes of it, then <c>...</c>
-    /// when it is longer. The cut never splits a character, but it can fall inside a JSON escape.
+    /// when it is longer. The cut never splits a character, but it can fall inside a JSON escape. The control characters
+    /// JSON does allow raw are escaped here, after the cut, and an empty name is <c>""</c>.
     /// </summary>
     private static string Quote(ReadOnlySpan<byte> rawName)
     {
+        if (rawName.IsEmpty)
+        {
+            return "\"\"";
+        }
+
         int end = Math.Min(rawName.Length, MaxQuotedBytes);
         while (end < rawName.Length && (rawName[end] & 0xC0) == 0x80)
         {
             end--; // The first byte left out continues a UTF-8 sequence: leave out its start too.
         }
 
-        return Encoding.UTF8.GetString(rawName[..end]) + (end < rawName.Length ? "..." : string.Empty);
+        StringBuilder quoted = new();
+        foreach (char c in Encoding.UTF8.GetString(rawName[..end]))
+        {
+            // DEL and the C1 controls, the line and paragraph separators, and the bidirectional controls.
+            _ = c is (>= '\u007F' and <= '\u009F') or '\u2028' or '\u2029' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069')
+                ? quoted.Append(Invariant($"\\u{(int)c:X4}"))
+                : quoted.Append(c);
+        }
+
+        return quoted.Append(end < rawName.Length ? "..." : string.Empty).ToString();
     }
 
     /// <summary>A value token's JSON type in words.</summary>

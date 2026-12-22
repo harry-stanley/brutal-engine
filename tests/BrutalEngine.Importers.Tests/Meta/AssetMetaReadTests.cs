@@ -176,8 +176,8 @@ public sealed class AssetMetaReadTests
     {
         // "settings" opens at byte 69: a name in it is at byte 70, the value of "a" at 75 and one in an array at 76.
         AssertLimit($$"""{"{{text}}": 1}""", $"a property name is {bytes} bytes", 70);
-        AssertLimit($$"""{"a": "{{text}}"}""", $"a string is {bytes} bytes", 75);
-        AssertLimit($$"""{"a": ["{{text}}"]}""", $"a string is {bytes} bytes", 76);
+        AssertLimit($$"""{"a": "{{text}}"}""", $"a holds a string of {bytes} bytes", 75);
+        AssertLimit($$"""{"a": ["{{text}}"]}""", $"a holds a string of {bytes} bytes", 76);
 
         void AssertLimit(string settings, string problem, int column)
         {
@@ -197,6 +197,59 @@ public sealed class AssetMetaReadTests
         }
     }
 
+    [Theory]
+    [InlineData(1024, 1024, null, 0)]
+    [InlineData(1025, 1, "a property name is 1025 bytes, more than the limit of 1024 bytes", 250)]
+    [InlineData(1, 1025, "s holds a string of 1025 bytes, more than the limit of 1024 bytes", 255)]
+    public void StringLength_Limit_AtTheDeepestLevel(int nameLength, int stringLength, string? message, int column)
+    {
+        // The root is level 1, "settings" 2, and the 30 objects in it end at level 32. "settings" opens at byte 69 and
+        // each object above the last takes 6 bytes, so the last opens at byte 249: its name is at byte 250 and, after a
+        // one-byte name, its value at 255.
+        string deepest = $$"""{"{{new string('s', nameLength)}}": "{{new string('t', stringLength)}}"}""";
+        string settings = new StringBuilder().Insert(0, "{\"a\": ", 30).Append(deepest).Append('}', 30).ToString();
+        string json = $$"""{"version": 1, "importer": "png", "settingsVersion": 1, "settings": {{settings}}, {{Assets}}}""";
+
+        Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
+
+        if (message is null)
+        {
+            Assert.Equal(settings, Encoding.UTF8.GetString(result.Value.Settings.Span));
+        }
+        else
+        {
+            AssertFailure(result, ErrorKind.InvalidData, message);
+            Assert.Equal($"{PathText}: {message} (line 1, column {column})", result.Error.Message);
+        }
+    }
+
+    // '@' stands for 1,025 letters. The string is a property's value, or in an array the property holds, whatever was
+    // opened and closed in between; the name is quoted as every message quotes one.
+    [Theory]
+    [InlineData("""{"a": {"b": "@"}}""", "b")]
+    [InlineData("""{"a": {"b": 1}, "c": "@"}""", "c")]
+    [InlineData("""{"a": [1, "@"], "b": 1}""", "a")]
+    [InlineData("""{"b": 1, "a": [[], [["@"]]]}""", "a")]
+    [InlineData("""{"a": [{"b": [{"c": 1}]}, "@"]}""", "a")]
+    [InlineData("""{"a": [{"b": "@"}]}""", "b")]
+    [InlineData("""{"": "@"}""", "\"\"")]
+    [InlineData("""{"a\nb": ["@"]}""", "a\\nb")]
+    [InlineData("""{"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz012": "@"}""", "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01...")]
+    public void StringLength_Limit_NamesTheProperty(string settings, string property)
+    {
+        // "settings" opens at byte 69, as in StringLength_Limit.
+        int column = 69 + settings.IndexOf("\"@", StringComparison.Ordinal);
+        string json = $$"""{"version": 1, "importer": "png", "settingsVersion": 1, "settings": {{settings}}, {{Assets}}}"""
+            .Replace("@", new string('s', 1025), StringComparison.Ordinal);
+
+        Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
+
+        Assert.True(result.IsFailure, "Read succeeded.");
+        Assert.Equal(
+            $"{PathText}: {property} holds a string of 1025 bytes, more than the limit of 1024 bytes (line 1, column {column})",
+            result.Error.Message);
+    }
+
     [Fact]
     public void StringLength_Limit_DoesNotApplyToNumbers()
     {
@@ -210,13 +263,13 @@ public sealed class AssetMetaReadTests
     // '@' stands for 1,025 letters. The first problem in the text is reported, before a newer version and the property
     // rules; at one token, a name's length comes before its other checks and a string's after them.
     [Theory]
-    [InlineData("""{"version": 2, "future": "@"}""", "a string is 1025 bytes, more than the limit of 1024 bytes", 26)]
+    [InlineData("""{"version": 2, "future": "@"}""", "future holds a string of 1025 bytes, more than the limit of 1024 bytes", 26)]
     [InlineData("""{"version": 2, "@": 1}""", "a property name is 1025 bytes, more than the limit of 1024 bytes", 16)]
-    [InlineData("""{"importer": "@", "version": 0}""", "a string is 1025 bytes, more than the limit of 1024 bytes", 14)]
-    [InlineData("""{"a": "@", "a": 1,}""", "a string is 1025 bytes, more than the limit of 1024 bytes", 7)]
+    [InlineData("""{"importer": "@", "version": 0}""", "importer holds a string of 1025 bytes, more than the limit of 1024 bytes", 14)]
+    [InlineData("""{"a": "@", "a": 1,}""", "a holds a string of 1025 bytes, more than the limit of 1024 bytes", 7)]
     [InlineData("""{"a": 1, "a": "@"}""", "a appears more than once", 15)]
     [InlineData("""{"version": "@"}""", "version must be a whole number from 1 to 2147483647, found a string", 13)]
-    [InlineData("""{"version": 1, "a": "\ud800@"}""", "a string is 1031 bytes, more than the limit of 1024 bytes", 21)]
+    [InlineData("""{"version": 1, "a": "\ud800@"}""", "a holds a string of 1031 bytes, more than the limit of 1024 bytes", 21)]
     [InlineData("""{"version": 1, "\ud800@": 1}""", "a property name is 1031 bytes, more than the limit of 1024 bytes", 16)]
     public void StringLength_CheckedInDocumentOrder(string json, string message, int column)
     {
