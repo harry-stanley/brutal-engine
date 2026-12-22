@@ -135,6 +135,20 @@ BrutalEngine.Rendering2D.MaterialHandle
 BrutalEngine.Rendering2D.MaterialHandle.Equals(BrutalEngine.Rendering2D.MaterialHandle other) -> bool
 BrutalEngine.Rendering2D.MaterialHandle.IsDefault.get -> bool
 BrutalEngine.Rendering2D.MaterialHandle.MaterialHandle() -> void
+BrutalEngine.Rendering2D.Materials.MaterialBlend
+BrutalEngine.Rendering2D.Materials.MaterialBlend.Additive = 1 -> BrutalEngine.Rendering2D.Materials.MaterialBlend
+BrutalEngine.Rendering2D.Materials.MaterialBlend.Opaque = 2 -> BrutalEngine.Rendering2D.Materials.MaterialBlend
+BrutalEngine.Rendering2D.Materials.MaterialBlend.PremultipliedAlpha = 0 -> BrutalEngine.Rendering2D.Materials.MaterialBlend
+BrutalEngine.Rendering2D.Materials.MaterialKind
+BrutalEngine.Rendering2D.Materials.MaterialKind.BitmapText = 1 -> BrutalEngine.Rendering2D.Materials.MaterialKind
+BrutalEngine.Rendering2D.Materials.MaterialKind.Custom = 0 -> BrutalEngine.Rendering2D.Materials.MaterialKind
+BrutalEngine.Rendering2D.Materials.MaterialKind.SdfText = 2 -> BrutalEngine.Rendering2D.Materials.MaterialKind
+BrutalEngine.Rendering2D.Materials.MaterialParameterType
+BrutalEngine.Rendering2D.Materials.MaterialParameterType.Color = 3 -> BrutalEngine.Rendering2D.Materials.MaterialParameterType
+BrutalEngine.Rendering2D.Materials.MaterialParameterType.Float = 0 -> BrutalEngine.Rendering2D.Materials.MaterialParameterType
+BrutalEngine.Rendering2D.Materials.MaterialParameterType.Float2 = 1 -> BrutalEngine.Rendering2D.Materials.MaterialParameterType
+BrutalEngine.Rendering2D.Materials.MaterialParameterType.Float4 = 2 -> BrutalEngine.Rendering2D.Materials.MaterialParameterType
+BrutalEngine.Rendering2D.Materials.MaterialParameterType.Int = 4 -> BrutalEngine.Rendering2D.Materials.MaterialParameterType
 BrutalEngine.Rendering2D.Rect2D
 BrutalEngine.Rendering2D.Rect2D.Contains(System.Numerics.Vector2 point) -> bool
 BrutalEngine.Rendering2D.Rect2D.Deconstruct(out float X, out float Y, out float Width, out float Height) -> void
