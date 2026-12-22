@@ -34,6 +34,15 @@ BrutalEngine.Assets.AssetLoadContext.Name.get -> string!
 BrutalEngine.Assets.AssetLoadThread
 BrutalEngine.Assets.AssetLoadThread.OwnerThread = 1 -> BrutalEngine.Assets.AssetLoadThread
 BrutalEngine.Assets.AssetLoadThread.Worker = 0 -> BrutalEngine.Assets.AssetLoadThread
+BrutalEngine.Assets.AssetLoaderTraits
+BrutalEngine.Assets.AssetLoaderTraits.AssetLoaderTraits() -> void
+BrutalEngine.Assets.AssetLoaderTraits.Content.get -> BrutalEngine.Assets.AssetContentMode
+BrutalEngine.Assets.AssetLoaderTraits.Content.init -> void
+BrutalEngine.Assets.AssetLoaderTraits.Equals(BrutalEngine.Assets.AssetLoaderTraits other) -> bool
+BrutalEngine.Assets.AssetLoaderTraits.RecreateOnDeviceLoss.get -> bool
+BrutalEngine.Assets.AssetLoaderTraits.RecreateOnDeviceLoss.init -> void
+BrutalEngine.Assets.AssetLoaderTraits.Thread.get -> BrutalEngine.Assets.AssetLoadThread
+BrutalEngine.Assets.AssetLoaderTraits.Thread.init -> void
 BrutalEngine.Assets.AssetReleaseReason
 BrutalEngine.Assets.AssetReleaseReason.DatabaseDisposed = 3 -> BrutalEngine.Assets.AssetReleaseReason
 BrutalEngine.Assets.AssetReleaseReason.DeviceLost = 2 -> BrutalEngine.Assets.AssetReleaseReason
@@ -80,6 +89,7 @@ override BrutalEngine.Assets.AssetId.ToString() -> string!
 override BrutalEngine.Assets.AssetKind.Equals(object? obj) -> bool
 override BrutalEngine.Assets.AssetKind.GetHashCode() -> int
 override BrutalEngine.Assets.AssetKind.ToString() -> string!
+override BrutalEngine.Assets.AssetLoaderTraits.GetHashCode() -> int
 override BrutalEngine.Assets.Packs.AssetPackEntry.GetHashCode() -> int
 static BrutalEngine.Assets.AssetHandle<T>.operator !=(BrutalEngine.Assets.AssetHandle<T!> left, BrutalEngine.Assets.AssetHandle<T!> right) -> bool
 static BrutalEngine.Assets.AssetHandle<T>.operator ==(BrutalEngine.Assets.AssetHandle<T!> left, BrutalEngine.Assets.AssetHandle<T!> right) -> bool
@@ -103,9 +113,13 @@ static BrutalEngine.Assets.AssetKind.Texture.get -> BrutalEngine.Assets.AssetKin
 static BrutalEngine.Assets.AssetKind.TryFromCode(System.ReadOnlySpan<char> code, out BrutalEngine.Assets.AssetKind kind) -> bool
 static BrutalEngine.Assets.AssetKind.operator !=(BrutalEngine.Assets.AssetKind left, BrutalEngine.Assets.AssetKind right) -> bool
 static BrutalEngine.Assets.AssetKind.operator ==(BrutalEngine.Assets.AssetKind left, BrutalEngine.Assets.AssetKind right) -> bool
+static BrutalEngine.Assets.AssetLoaderTraits.operator !=(BrutalEngine.Assets.AssetLoaderTraits left, BrutalEngine.Assets.AssetLoaderTraits right) -> bool
+static BrutalEngine.Assets.AssetLoaderTraits.operator ==(BrutalEngine.Assets.AssetLoaderTraits left, BrutalEngine.Assets.AssetLoaderTraits right) -> bool
 static BrutalEngine.Assets.Packs.AssetPack.Open(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Packs.AssetPack!>
 static BrutalEngine.Assets.Packs.AssetPack.Open(System.IO.Stream! stream, string! name) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Packs.AssetPack!>
 static BrutalEngine.Assets.Packs.AssetPackEntry.operator !=(BrutalEngine.Assets.Packs.AssetPackEntry left, BrutalEngine.Assets.Packs.AssetPackEntry right) -> bool
 static BrutalEngine.Assets.Packs.AssetPackEntry.operator ==(BrutalEngine.Assets.Packs.AssetPackEntry left, BrutalEngine.Assets.Packs.AssetPackEntry right) -> bool
+~override BrutalEngine.Assets.AssetLoaderTraits.Equals(object obj) -> bool
+~override BrutalEngine.Assets.AssetLoaderTraits.ToString() -> string
 ~override BrutalEngine.Assets.Packs.AssetPackEntry.Equals(object obj) -> bool
 ~override BrutalEngine.Assets.Packs.AssetPackEntry.ToString() -> string

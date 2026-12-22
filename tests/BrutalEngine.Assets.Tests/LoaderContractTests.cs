@@ -34,6 +34,55 @@ public sealed class LoaderContractTests
     ];
 
     [Fact]
+    public void Traits_MatchesNote()
+    {
+        Type type = typeof(AssetLoaderTraits);
+
+        Assert.True(type.IsPublic && type.IsValueType && type.IsDefined(typeof(IsReadOnlyAttribute)));
+
+        // The three properties of the note; the rest is what the compiler generates for a record struct.
+        Assert.Equal(
+            [
+                "BrutalEngine.Assets.AssetContentMode Content { get; init; }",
+                "BrutalEngine.Assets.AssetLoadThread Thread { get; init; }",
+                "System.Boolean Equals(BrutalEngine.Assets.AssetLoaderTraits other)",
+                "System.Boolean Equals(System.Object obj)",
+                "System.Boolean RecreateOnDeviceLoss { get; init; }",
+                "System.Int32 GetHashCode()",
+                "System.String ToString()",
+            ],
+            Members(type, PublicDeclared));
+    }
+
+    [Fact]
+    public void Traits_Defaults()
+    {
+        foreach (AssetLoaderTraits traits in new[] { default, new AssetLoaderTraits() })
+        {
+            Assert.Equal(AssetLoadThread.Worker, traits.Thread);
+            Assert.Equal(AssetContentMode.Bytes, traits.Content);
+            Assert.False(traits.RecreateOnDeviceLoss);
+        }
+    }
+
+    [Fact]
+    public void Traits_EachProperty_KeepsItsOwnValue()
+    {
+        Assert.Equal(
+            (AssetLoadThread.OwnerThread, AssetContentMode.Bytes, false),
+            Values(new AssetLoaderTraits { Thread = AssetLoadThread.OwnerThread }));
+        Assert.Equal(
+            (AssetLoadThread.Worker, AssetContentMode.Stream, false),
+            Values(new AssetLoaderTraits { Content = AssetContentMode.Stream }));
+        Assert.Equal(
+            (AssetLoadThread.Worker, AssetContentMode.Bytes, true),
+            Values(new AssetLoaderTraits { RecreateOnDeviceLoss = true }));
+
+        static (AssetLoadThread, AssetContentMode, bool) Values(AssetLoaderTraits traits) =>
+            (traits.Thread, traits.Content, traits.RecreateOnDeviceLoss);
+    }
+
+    [Fact]
     public void Context_MatchesNote()
     {
         Type type = typeof(AssetLoadContext);
@@ -262,8 +311,8 @@ public sealed class LoaderContractTests
     }
 
     /// <summary>
-    /// Reads every property of a context and looks up every dependency both ways, folding each result into a checksum so
-    /// none is dropped.
+    /// Reads every property of a context, looks up every dependency both ways, and reads and compares traits, folding
+    /// each result into a checksum so none is dropped.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static long Exercise(int iterations, in AssetLoadContext context, FakeDatabase database)
@@ -284,6 +333,11 @@ public sealed class LoaderContractTests
 
             // Within the capacity reserved before the window.
             database.Asked.Clear();
+
+            AssetLoaderTraits traits = new() { Thread = (AssetLoadThread)(i & 1), RecreateOnDeviceLoss = true };
+            checksum += (int)traits.Thread + (int)traits.Content + (traits.RecreateOnDeviceLoss ? 1 : 2);
+            checksum += traits == default ? 1 : 2;
+            checksum += traits.GetHashCode();
         }
 
         return checksum;
