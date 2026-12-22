@@ -77,6 +77,7 @@ internal sealed unsafe class FrameSlots : IDisposable
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="framesInFlight"/> is outside 1 to 3.</exception>
     /// <exception cref="ArgumentException"><paramref name="descriptors"/> has a chain count other than <paramref name="framesInFlight"/>.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="core"/> is disposed.</exception>
+    /// <remarks>Allocates. An exception part-way through, from running out of memory say, leaves nothing behind either.</remarks>
     public static Result<FrameSlots> Create(VulkanDeviceCore core, int framesInFlight, INativeAllocator allocator, VulkanCallGate gate, FramePools? descriptors = null)
     {
         ArgumentNullException.ThrowIfNull(core);
@@ -91,17 +92,29 @@ internal sealed unsafe class FrameSlots : IDisposable
 
         Device device = core.Device;
         FrameSlots slots = new(core, gate, framesInFlight, allocator, descriptors);
-        foreach (FrameSlot slot in slots._slots)
+        bool keep = false;
+        try
         {
-            Result created = slots.CreateObjects(device, slot);
-            if (created.IsFailure)
+            foreach (FrameSlot slot in slots._slots)
+            {
+                Result created = slots.CreateObjects(device, slot);
+                if (created.IsFailure)
+                {
+                    return created.Error;
+                }
+            }
+
+            keep = true;
+            return slots;
+        }
+        finally
+        {
+            // A failed call or an exception part-way through: destroy exactly what was created so far.
+            if (!keep)
             {
                 slots.Dispose();
-                return created.Error;
             }
         }
-
-        return slots;
     }
 
     /// <summary>Gets a slot's fence and pool, for tests that read the fence through the driver or destroy what a timeout loss kept.</summary>

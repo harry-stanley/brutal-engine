@@ -138,6 +138,10 @@ Changes for the milestone after the next release go in the *Next* section below 
 - Docs: gameplay can be written as per-entity C# scripts over the ECS, with systems as the fast path ([ADR-0023](docs/adr/0023-script-layer.md)).
 - Docs: games and the editor share one UI core with separate widget libraries; the editor isn't built on ImGui ([ADR-0024](docs/adr/0024-ui-core.md)).
 
+### Fixed
+
+- `BrutalEngine.Graphics.Vulkan`: when an exception, such as running out of memory, stops the creation of a device, everything made before it is destroyed. Only failed Vulkan calls were cleaned up after: an exception leaked the memory allocator, the pipeline cache and the frame and query objects made so far, and the Vulkan device was then destroyed while they were alive, which Vulkan forbids (`VUID-vkDestroyDevice-device-05137`).
+
 ### Security
 
 - The .NET SDK moves to 11.0.101 and the runtime to 11.0.1, a security release. NativeAOT builds now use the 11.0.1 compiler packs, so published games carry the patched runtime. Building the repository needs SDK 11.0.101 exactly ([ADR-0018](docs/adr/0018-pin-sdk-patch.md)).

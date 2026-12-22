@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Brutal.VulkanApi;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -339,6 +340,50 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
         });
     }
 
+    [Theory]
+    [InlineData((int)VulkanCall.CreatePipelineCache, 1)]
+    [InlineData((int)VulkanCall.CreateFence, 1)]
+    [InlineData((int)VulkanCall.CreateFence, TestDevice.FramesInFlight)]
+    [InlineData((int)VulkanCall.CreateQueryPool, 1)]
+    public void Create_StepThrows_DestroysEverythingButTheCore(int call, int occurrence)
+    {
+        List<string> ran = [];
+        OnEveryAdapter(d =>
+        {
+            if ((VulkanCall)call == VulkanCall.CreateQueryPool && !d.Core.Features.Has(GraphicsFeatures.TimestampQueries))
+            {
+                return;
+            }
+
+            ran.Add(d.Name);
+            InsufficientMemoryException injected = new("injected in the device's creation");
+            VulkanFaultInjector faults = new();
+            faults.ThrowNth((VulkanCall)call, occurrence, injected);
+            VulkanCallGate gate = new() { Faults = faults };
+            VulkanDeviceCore core = d.Created(GpuDevices.Create(fixture.Raw.Instance, Adapter(d), gate, null));
+
+            Assert.Same(injected, CreateThrows<InsufficientMemoryException>(d, core, gate));
+        });
+
+        Assert.NotEmpty(ran);
+    }
+
+    [Fact]
+    public void Create_ConstructorThrows_DestroysEverythingButTheCore()
+    {
+        OnEveryAdapter(d =>
+        {
+            VulkanCallGate gate = new();
+            VulkanDeviceCore core = d.Created(GpuDevices.Create(fixture.Raw.Instance, Adapter(d), gate, null));
+
+            // No request makes the constructor throw, so the core loses what the sampler factory insists on, after every
+            // other step has succeeded.
+            CapabilitiesOf(core) = null;
+
+            Assert.Equal("capabilities", CreateThrows<ArgumentNullException>(d, core, gate).ParamName);
+        });
+    }
+
     [Fact]
     public void Create_NullArguments_Throw()
     {
@@ -367,6 +412,30 @@ public sealed partial class VulkanDeviceTests(VulkanSwapchainTests.SurfaceFixtur
     }
 
     private static (long Errors, long Warnings) Counts(VulkanInstance instance) => (instance.ValidationErrors, instance.ValidationWarnings);
+
+    // The core's capabilities, reached with UnsafeAccessorAttribute: it binds by name when first called, so a renamed
+    // property fails the test with MissingFieldException.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Capabilities>k__BackingField")]
+    private static extern ref GraphicsCapabilities? CapabilitiesOf(VulkanDeviceCore core);
+
+    // Makes a device over the core, which must throw and leave the core alive, then destroys the core: the layer reports
+    // every object left on it, all but VMA's allocator, which it can't see.
+    private TException CreateThrows<TException>(TestDevice d, VulkanDeviceCore core, VulkanCallGate gate)
+        where TException : Exception
+    {
+        VulkanInstance instance = fixture.Raw.Instance;
+        int start = fixture.Sink.Entries.Count;
+        (long Errors, long Warnings) before = Counts(instance);
+        TException thrown;
+        using (core)
+        {
+            thrown = Assert.Throws<TException>(() => VulkanDevice.Create(d.Parts(instance) with { Core = core, Gate = gate }, d.Request, d.Handles.Table));
+            Assert.False(core.IsDisposed);
+        }
+
+        Assert.True(Counts(instance) == before, $"{d.Name}: {string.Join('\n', fixture.Sink.Entries.Skip(start).Select(e => e.Message))}");
+        return thrown;
+    }
 
     // The adapter a test device was made on, found again by name among the presenting ones.
     private GpuDevices.Adapter Adapter(TestDevice d) => fixture.Raw.Presenting().First(a => a.Candidate.Name == d.Name);

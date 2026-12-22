@@ -158,7 +158,11 @@ internal sealed partial class VulkanDevice : IBackendDevice
     /// <exception cref="ArgumentNullException">A reference in <paramref name="parts"/>, <paramref name="request"/> or <paramref name="objects"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The request's frames in flight are outside 1 to 3 (a front-end bug).</exception>
     /// <exception cref="ObjectDisposedException">The core is disposed.</exception>
-    /// <remarks>Allocates. <c>VulkanBackend.CreateDevice</c> makes its devices through it, and so do the device tests.</remarks>
+    /// <remarks>
+    /// Allocates. An exception part-way through, from running out of memory say, leaves nothing behind either: everything
+    /// made so far is destroyed, and the core and instance stay the caller's. <c>VulkanBackend.CreateDevice</c> makes its
+    /// devices through it, and so do the device tests.
+    /// </remarks>
     internal static Result<VulkanDevice> Create(in Parts parts, BackendDeviceRequest request, BackendObjectTable objects)
     {
         ArgumentNullException.ThrowIfNull(parts.Instance, "parts.Instance");
@@ -172,38 +176,53 @@ internal sealed partial class VulkanDevice : IBackendDevice
             return vma.Error;
         }
 
-        Result<PipelineCache> cache = PipelineCache.Create(parts.Core, parts.Gate);
-        if (cache.IsFailure)
-        {
-            allocator.Destroy();
-            return cache.Error;
-        }
-
-        FramePools framePools = new(parts.Core, parts.Gate, request.FramesInFlight, request.Allocator, parts.Log);
-        Result<FrameSlots> slots = FrameSlots.Create(parts.Core, request.FramesInFlight, request.Allocator, parts.Gate, framePools);
-        if (slots.IsFailure)
-        {
-            framePools.Dispose();
-            cache.Value.Dispose();
-            allocator.Destroy();
-            return slots.Error;
-        }
-
+        PipelineCache? cache = null;
+        FramePools? framePools = null;
+        FrameSlots? slots = null;
         QueryPools? queries = null;
-        if (parts.Core.Features.Has(GraphicsFeatures.TimestampQueries))
+        bool keep = false;
+        try
         {
-            Result<QueryPools> pools = QueryPools.Create(parts.Core, parts.Gate, request.FramesInFlight);
-            if (!pools.TryGetValue(out queries))
+            Result<PipelineCache> madeCache = PipelineCache.Create(parts.Core, parts.Gate);
+            if (!madeCache.TryGetValue(out cache))
             {
-                slots.Value.Dispose();
-                framePools.Dispose();
-                cache.Value.Dispose();
+                return madeCache.Error;
+            }
+
+            framePools = new FramePools(parts.Core, parts.Gate, request.FramesInFlight, request.Allocator, parts.Log);
+            Result<FrameSlots> madeSlots = FrameSlots.Create(parts.Core, request.FramesInFlight, request.Allocator, parts.Gate, framePools);
+            if (!madeSlots.TryGetValue(out slots))
+            {
+                return madeSlots.Error;
+            }
+
+            if (parts.Core.Features.Has(GraphicsFeatures.TimestampQueries))
+            {
+                Result<QueryPools> madeQueries = QueryPools.Create(parts.Core, parts.Gate, request.FramesInFlight);
+                if (!madeQueries.TryGetValue(out queries))
+                {
+                    return madeQueries.Error;
+                }
+            }
+
+            VulkanDevice device = new(parts, request, objects, allocator, cache, framePools, slots, queries);
+
+            // Only now: until the constructor has returned, nothing else owns what was made.
+            keep = true;
+            return device;
+        }
+        finally
+        {
+            // A failed step or an exception: destroy what was made so far, in the order Dispose does.
+            if (!keep)
+            {
+                slots?.Dispose();
+                queries?.Dispose();
+                framePools?.Dispose();
+                cache?.Dispose();
                 allocator.Destroy();
-                return pools.Error;
             }
         }
-
-        return new VulkanDevice(parts, request, objects, allocator, cache.Value, framePools, slots.Value, queries);
     }
 
     /// <summary>

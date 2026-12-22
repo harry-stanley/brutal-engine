@@ -503,6 +503,34 @@ public sealed unsafe partial class FrameSlotTests(GpuResourceFixture fixture) : 
         }
     }
 
+    [Theory]
+    [InlineData((int)VulkanCall.CreateFence, 1)]
+    [InlineData((int)VulkanCall.CreateFence, 3)]
+    [InlineData((int)VulkanCall.CreateCommandPool, 1)]
+    [InlineData((int)VulkanCall.CreateCommandPool, 3)]
+    [InlineData((int)VulkanCall.AllocateCommandBuffers, 1)]
+    [InlineData((int)VulkanCall.AllocateCommandBuffers, 3)]
+    public void Create_StepThrows_DestroysPartialState(int call, int occurrence)
+    {
+        // Each row on a device of its own, as above. A throw at the first fence leaves nothing to destroy.
+        List<GpuDevices.Adapter> adapters = GpuDevices.Suitable(fixture.Instance);
+        Assert.NotEmpty(adapters);
+        foreach (GpuDevices.Adapter adapter in adapters)
+        {
+            (long Errors, long Warnings) counts = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
+            using (VulkanDeviceCore core = GpuAllocators.CreateDevice(fixture.Instance, adapter, withoutBudget: false))
+            {
+                InsufficientMemoryException injected = new("injected in the slots' creation");
+                VulkanFaultInjector faults = new();
+                faults.ThrowNth((VulkanCall)call, occurrence, injected);
+
+                Assert.Same(injected, Assert.Throws<InsufficientMemoryException>(() => FrameSlots.Create(core, 3, new HeapAllocator(), new VulkanCallGate { Faults = faults })));
+            }
+
+            Assert.Equal(counts, (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings));
+        }
+    }
+
     [Fact]
     public void Create_InvalidArguments_Throw()
     {
