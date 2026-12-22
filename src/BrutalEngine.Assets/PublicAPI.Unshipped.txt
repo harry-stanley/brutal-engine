@@ -2,6 +2,9 @@
 BrutalEngine.Assets.AssetContentMode
 BrutalEngine.Assets.AssetContentMode.Bytes = 0 -> BrutalEngine.Assets.AssetContentMode
 BrutalEngine.Assets.AssetContentMode.Stream = 1 -> BrutalEngine.Assets.AssetContentMode
+BrutalEngine.Assets.AssetContentSource
+BrutalEngine.Assets.AssetContentSource.Length.get -> long
+BrutalEngine.Assets.AssetContentSource.OpenRead() -> BrutalEngine.Core.Result<System.IO.Stream!>
 BrutalEngine.Assets.AssetHandle<T>
 BrutalEngine.Assets.AssetHandle<T>.AssetHandle() -> void
 BrutalEngine.Assets.AssetHandle<T>.Equals(BrutalEngine.Assets.AssetHandle<T!> other) -> bool
@@ -24,6 +27,7 @@ BrutalEngine.Assets.AssetKind.Value.get -> uint
 BrutalEngine.Assets.AssetLoadContext
 BrutalEngine.Assets.AssetLoadContext.AssetLoadContext() -> void
 BrutalEngine.Assets.AssetLoadContext.CancellationToken.get -> System.Threading.CancellationToken
+BrutalEngine.Assets.AssetLoadContext.Content.get -> BrutalEngine.Assets.AssetContentSource?
 BrutalEngine.Assets.AssetLoadContext.Data.get -> System.ReadOnlySpan<byte>
 BrutalEngine.Assets.AssetLoadContext.Dependencies.get -> System.ReadOnlySpan<BrutalEngine.Assets.AssetId>
 BrutalEngine.Assets.AssetLoadContext.GetDependency<TDep>(BrutalEngine.Assets.AssetId id) -> TDep!
@@ -57,6 +61,14 @@ BrutalEngine.Assets.IAssetLoader<T>.Kind.get -> BrutalEngine.Assets.AssetKind
 BrutalEngine.Assets.IAssetLoader<T>.Load(in BrutalEngine.Assets.AssetLoadContext context) -> BrutalEngine.Core.Result<T!>
 BrutalEngine.Assets.IAssetLoader<T>.Release(T! asset, BrutalEngine.Assets.AssetReleaseReason reason) -> void
 BrutalEngine.Assets.IAssetLoader<T>.Traits.get -> BrutalEngine.Assets.AssetLoaderTraits
+BrutalEngine.Assets.Loaders.BytesAsset
+BrutalEngine.Assets.Loaders.BytesAsset.Data.get -> System.ReadOnlyMemory<byte>
+BrutalEngine.Assets.Loaders.BytesLoader
+BrutalEngine.Assets.Loaders.BytesLoader.BytesLoader() -> void
+BrutalEngine.Assets.Loaders.BytesLoader.Kind.get -> BrutalEngine.Assets.AssetKind
+BrutalEngine.Assets.Loaders.BytesLoader.Load(in BrutalEngine.Assets.AssetLoadContext context) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Loaders.BytesAsset!>
+BrutalEngine.Assets.Loaders.BytesLoader.Release(BrutalEngine.Assets.Loaders.BytesAsset! asset, BrutalEngine.Assets.AssetReleaseReason reason) -> void
+BrutalEngine.Assets.Loaders.BytesLoader.Traits.get -> BrutalEngine.Assets.AssetLoaderTraits
 BrutalEngine.Assets.Packs.AssetPack
 BrutalEngine.Assets.Packs.AssetPack.Dispose() -> void
 BrutalEngine.Assets.Packs.AssetPack.EntryCount.get -> int

@@ -19,7 +19,8 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// Valid only during the load call it's passed to, on the thread that call runs on; being a <see langword="ref"/>
 /// struct keeps it out of fields. A loader copies what it needs later out of <see cref="Data"/> and
-/// <see cref="Dependencies"/>, whose memory the database owns.
+/// <see cref="Dependencies"/>, whose memory the database owns. <see cref="Content"/> is the exception: a loader may keep
+/// it for as long as the asset is loaded.
 /// </para>
 /// <para>No member allocates, except the exceptions they throw.</para>
 /// </remarks>
@@ -32,6 +33,7 @@ public readonly ref struct AssetLoadContext
     private readonly AssetKind _kind;
     private readonly string _name;
     private readonly ReadOnlySpan<byte> _data;
+    private readonly AssetContentSource? _content;
     private readonly ReadOnlySpan<AssetId> _dependencies;
     private readonly CancellationToken _cancellationToken;
 
@@ -40,6 +42,10 @@ public readonly ref struct AssetLoadContext
     /// <param name="kind">The asset's kind.</param>
     /// <param name="name">The asset's source path, or its id's text when it has none.</param>
     /// <param name="data">The uncompressed cooked content; empty in <see cref="AssetContentMode.Stream"/> mode.</param>
+    /// <param name="content">
+    /// The source of the content in <see cref="AssetContentMode.Stream"/> mode; <see langword="null"/> in
+    /// <see cref="AssetContentMode.Bytes"/> mode.
+    /// </param>
     /// <param name="dependencies">
     /// The ids the asset depends on, strictly ascending by <see cref="AssetId.CompareTo"/> (not checked: the lookups
     /// miss ids in a list that isn't).
@@ -54,6 +60,7 @@ public readonly ref struct AssetLoadContext
         AssetKind kind,
         string name,
         ReadOnlySpan<byte> data,
+        AssetContentSource? content,
         ReadOnlySpan<AssetId> dependencies,
         IDependencyResolver resolver,
         CancellationToken cancellationToken)
@@ -64,6 +71,7 @@ public readonly ref struct AssetLoadContext
         _kind = kind;
         _name = name;
         _data = data;
+        _content = content;
         _dependencies = dependencies;
         _resolver = resolver;
         _cancellationToken = cancellationToken;
@@ -86,10 +94,21 @@ public readonly ref struct AssetLoadContext
     /// <summary>The asset's cooked content, uncompressed, for a loader in <see cref="AssetContentMode.Bytes"/> mode.</summary>
     /// <value>
     /// The bytes, valid only during the load call. Empty for an asset with no content, and always empty in
-    /// <see cref="AssetContentMode.Stream"/> mode, whose content source this type has no member for yet.
+    /// <see cref="AssetContentMode.Stream"/> mode, which has <see cref="Content"/> instead.
     /// </value>
     /// <exception cref="InvalidOperationException">This is <c>default(AssetLoadContext)</c>.</exception>
     public ReadOnlySpan<byte> Data => _resolver is null ? throw NotCreated() : _data;
+
+    /// <summary>
+    /// The source of the asset's cooked content, for a loader in <see cref="AssetContentMode.Stream"/> mode. The loader
+    /// may keep it after the load call and open streams from it, on any thread, while the asset is loaded.
+    /// </summary>
+    /// <value>
+    /// The source, which the database owns; <see langword="null"/> in <see cref="AssetContentMode.Bytes"/> mode, which has
+    /// <see cref="Data"/> instead.
+    /// </value>
+    /// <exception cref="InvalidOperationException">This is <c>default(AssetLoadContext)</c>.</exception>
+    public AssetContentSource? Content => _resolver is null ? throw NotCreated() : _content;
 
     /// <summary>
     /// The ids of the assets this one depends on, in ascending order (<see cref="AssetId.CompareTo"/>). Each of them is

@@ -10,9 +10,8 @@ public enum AssetContentMode
     Bytes = 0,
 
     /// <summary>
-    /// As a source the loader keeps and opens streams from while the asset is loaded, for content such as long audio.
-    /// Nothing is read up front, and a pack must store the asset uncompressed. Reserved for now:
-    /// <see cref="AssetLoadContext"/> has no member for that source yet.
+    /// As a source the loader keeps and opens streams from while the asset is loaded, for content such as long audio
+    /// (<see cref="AssetLoadContext.Content"/>). Nothing is read up front, and a pack must store the asset uncompressed.
     /// </summary>
     Stream = 1,
 }

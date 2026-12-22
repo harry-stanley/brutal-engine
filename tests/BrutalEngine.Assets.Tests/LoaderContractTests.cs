@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using BrutalEngine.Assets.Packs;
+using BrutalEngine.Assets.Tests.Packs;
 using BrutalEngine.Core;
 using Xunit;
 
@@ -117,9 +120,9 @@ public sealed class LoaderContractTests
         // Only the database makes contexts, so no constructor is public.
         Assert.Empty(type.GetConstructors());
 
-        // The note's members without Content, whose type comes with stream content.
         Assert.Equal(
             [
+                "BrutalEngine.Assets.AssetContentSource Content { get; }",
                 "BrutalEngine.Assets.AssetHandle`1[TDep] GetDependencyHandle(BrutalEngine.Assets.AssetId id)",
                 "BrutalEngine.Assets.AssetId Id { get; }",
                 "BrutalEngine.Assets.AssetKind Kind { get; }",
@@ -145,7 +148,9 @@ public sealed class LoaderContractTests
         var kind = AssetKind.FromCode("levl");
         byte[] data = [3, 1, 2];
         AssetId[] dependencies = SortedIds();
-        AssetLoadContext context = new(id, kind, "levels/one.json", data, dependencies, new FakeDatabase(), source.Token);
+        using AssetPack pack = AssetPack.Open(new MemoryStream(PackWriter.Write(TestPacks.WorkedExample)), "game.bepack").Value;
+        AssetContentSource content = new(pack, 0);
+        AssetLoadContext context = new(id, kind, "levels/one.json", data, content, dependencies, new FakeDatabase(), source.Token);
 
         Assert.Equal(id, context.Id);
         Assert.Equal(kind, context.Kind);
@@ -153,6 +158,7 @@ public sealed class LoaderContractTests
 
         // Span equality is the same memory, so neither is a copy.
         Assert.True(context.Data == new ReadOnlySpan<byte>(data));
+        Assert.Same(content, context.Content);
         Assert.True(context.Dependencies == new ReadOnlySpan<AssetId>(dependencies));
         Assert.Equal(source.Token, context.CancellationToken);
 
@@ -165,12 +171,13 @@ public sealed class LoaderContractTests
     public void Context_NoDataNoDependencies_ReadsAsEmpty()
     {
         AssetLoadContext context = new(
-            default, default, string.Empty, [], [], new FakeDatabase(), TestContext.Current.CancellationToken);
+            default, default, string.Empty, [], null, [], new FakeDatabase(), TestContext.Current.CancellationToken);
 
         Assert.Equal(default, context.Id);
         Assert.Equal(default, context.Kind);
         Assert.Equal(string.Empty, context.Name);
         Assert.True(context.Data.IsEmpty);
+        Assert.Null(context.Content);
         Assert.True(context.Dependencies.IsEmpty);
         Assert.Equal(TestContext.Current.CancellationToken, context.CancellationToken);
     }
@@ -182,7 +189,7 @@ public sealed class LoaderContractTests
         Assert.Throws<ArgumentNullException>("resolver", static () => Create("a.bin", null!));
 
         static void Create(string name, FakeDatabase resolver) =>
-            _ = new AssetLoadContext(default, default, name, [], [], resolver, TestContext.Current.CancellationToken);
+            _ = new AssetLoadContext(default, default, name, [], null, [], resolver, TestContext.Current.CancellationToken);
     }
 
     [Theory]
@@ -385,6 +392,7 @@ public sealed class LoaderContractTests
             checksum += context.Kind.Value;
             checksum += context.Name.Length;
             checksum += context.Data.Length;
+            checksum += context.Content is null ? 1 : 2;
             checksum += context.CancellationToken.CanBeCanceled ? 1 : 2;
             foreach (AssetId id in context.Dependencies)
             {
@@ -421,6 +429,9 @@ public sealed class LoaderContractTests
                 break;
             case nameof(AssetLoadContext.Data):
                 _ = context.Data;
+                break;
+            case nameof(AssetLoadContext.Content):
+                _ = context.Content;
                 break;
             case nameof(AssetLoadContext.Dependencies):
                 _ = context.Dependencies;
@@ -472,14 +483,14 @@ public sealed class LoaderContractTests
     }
 
     private static AssetLoadContext Context(FakeDatabase database, AssetId[] dependencies) => new(
-        Id(SubjectText), AssetKind.Bytes, "data/subject.bin", [1, 2, 3], dependencies, database, TestContext.Current.CancellationToken);
+        Id(SubjectText), AssetKind.Bytes, "data/subject.bin", [1, 2, 3], null, dependencies, database, TestContext.Current.CancellationToken);
 
     // Through the interface, as the database calls a loader.
     private static Result<T> Load<T>(
         IAssetLoader<T> loader, string name, byte[] data, AssetId[] dependencies, FakeDatabase database, CancellationToken token)
         where T : class
     {
-        AssetLoadContext context = new(Id(SubjectText), loader.Kind, name, data, dependencies, database, token);
+        AssetLoadContext context = new(Id(SubjectText), loader.Kind, name, data, null, dependencies, database, token);
         return loader.Load(in context);
     }
 

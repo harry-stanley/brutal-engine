@@ -41,7 +41,10 @@ public interface IAssetLoader<T>
     public AssetLoaderTraits Traits { get; }
 
     /// <summary>Loads one asset.</summary>
-    /// <param name="context">The asset, its content and its dependencies. Valid only during this call.</param>
+    /// <param name="context">
+    /// The asset, its content and its dependencies. Valid only during this call, except for the source in
+    /// <see cref="AssetLoadContext.Content"/>, which the loader may keep while the asset is loaded.
+    /// </param>
     /// <returns>
     /// The new object, never <see langword="null"/>; or why there is none: <see cref="ErrorKind.InvalidData"/> for bad
     /// content, <see cref="ErrorKind.Unsupported"/> for valid content this version or this device can't use,
