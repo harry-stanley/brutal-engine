@@ -101,7 +101,7 @@ public sealed class AssetContentSource
     }
 
     /// <summary>
-    /// Ends the source, when its asset is released: every later <see cref="OpenRead"/> returns
+    /// Ends the source, when its asset is released or its load fails: every later <see cref="OpenRead"/> returns
     /// <see cref="ErrorKind.Unavailable"/>, and the streams that are open keep working. Calling it again does nothing.
     /// </summary>
     internal void Release() => _pack = null;
