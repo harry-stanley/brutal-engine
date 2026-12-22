@@ -172,6 +172,56 @@ public sealed class AssetPackReadConcurrencyTests
     }
 
     [Fact]
+    public void WaitingView_IsServedBeforeTheNextRead()
+    {
+        // A view that waits during one content read goes before the first chunk of the next one, which the same thread
+        // starts at once. The entry is tiny, so that the next read nearly always asks for the lock before the view has
+        // woken up. Sometimes the view is faster, and then a read that doesn't give way shows nothing: hence the rounds.
+        const int Rounds = 100;
+        byte[] content = Noise(16, 1);
+        byte[] bytes = PackOfContentAndView(content);
+        var stream = new TrackingStream(bytes);
+        using AssetPack pack = AssetPack.Open(stream, PackName).Value;
+        ConcurrentQueue<string> failures = [];
+        List<long> reads = [];
+        int waited = 0;
+        int inOrder = 0;
+        Thread reader = Worker(failures, () =>
+        {
+            byte[] read = new byte[content.Length];
+            for (int round = 0; round < Rounds; round++)
+            {
+                using Stream view = pack.OpenContent(1).Value;
+                Thread viewer = Worker(failures, () => Assert.Equal(ViewSize, view.Read(new byte[ViewSize])));
+                reads.Clear();
+                stream.BeforeRead = (position, _) =>
+                {
+                    reads.Add(position);
+                    if (reads.Count == 1)
+                    {
+                        // The first content read holds the lock here.
+                        viewer.Start();
+                        waited += WaitsForLock(viewer) ? 1 : 0;
+                    }
+                };
+
+                pack.ReadContent(0, read).ThrowIfFailed();
+                pack.ReadContent(0, read).ThrowIfFailed();
+
+                Assert.True(viewer.Join(_timeout));
+                inOrder += reads.Count == 3 && reads[1] == bytes.Length - ViewSize ? 1 : 0; // Content, view, content.
+            }
+        });
+
+        reader.Start();
+
+        Assert.True(reader.Join(_timeout), "The content reads didn't end.");
+        Assert.Empty(failures);
+        Assert.Equal(Rounds, waited);
+        Assert.Equal(Rounds, inOrder);
+    }
+
+    [Fact]
     public void TwoWaitingViews_ContentReadStillEnds()
     {
         byte[] content = Noise(600_000, 1);
