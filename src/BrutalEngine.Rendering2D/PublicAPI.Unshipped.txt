@@ -161,6 +161,8 @@ BrutalEngine.Rendering2D.RenderLayer.Value.get -> int
 BrutalEngine.Rendering2D.Renderer2D
 BrutalEngine.Rendering2D.Renderer2D.Device.get -> BrutalEngine.Graphics.GraphicsDevice!
 BrutalEngine.Rendering2D.Renderer2D.Dispose() -> void
+BrutalEngine.Rendering2D.Renderer2D.GetLayerSort(BrutalEngine.Rendering2D.RenderLayer layer) -> BrutalEngine.Rendering2D.LayerSortMode
+BrutalEngine.Rendering2D.Renderer2D.SetLayerSort(BrutalEngine.Rendering2D.RenderLayer layer, BrutalEngine.Rendering2D.LayerSortMode mode) -> void
 BrutalEngine.Rendering2D.Renderer2DOptions
 BrutalEngine.Rendering2D.Renderer2DOptions.<Clone>$() -> BrutalEngine.Rendering2D.Renderer2DOptions!
 BrutalEngine.Rendering2D.Renderer2DOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?

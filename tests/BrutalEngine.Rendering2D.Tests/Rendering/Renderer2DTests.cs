@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -12,8 +13,9 @@ namespace BrutalEngine.Rendering2D.Tests.Rendering;
 
 public sealed class Renderer2DTests
 {
-    // The members that throw after Dispose, by the name the thread and disposal rows call them with.
-    public static TheoryData<string> MembersButDispose => ["Device"];
+    // The members that throw after Dispose, by the name the thread and disposal rows call them with. The undefined mode
+    // shows that the thread and disposal checks run before the argument check.
+    public static TheoryData<string> MembersButDispose => ["Device", "GetLayerSort", "SetLayerSort", "SetLayerSort(undefined)"];
 
     public static TheoryData<string> Members => ["Create", "Dispose", .. MembersButDispose.Select(row => row.Data)];
 
@@ -159,6 +161,57 @@ public sealed class Renderer2DTests
         Assert.Equal((LogLevel.Information, "Rendering2D", "A message."), rig.Log[^1]);
     }
 
+    [Fact]
+    public void LayerSort_IsPerLayer()
+    {
+        using RendererRig rig = new();
+        var expected = new LayerSortMode[64];
+        Assert.Equal(expected, Modes(rig.Renderer));
+
+        for (int layer = 0; layer < expected.Length; layer++)
+        {
+            expected[layer] = layer % 2 == 0 ? LayerSortMode.YSort : LayerSortMode.Submission;
+            rig.Renderer.SetLayerSort(new RenderLayer(layer), expected[layer]);
+            Assert.Equal(expected, Modes(rig.Renderer));
+        }
+
+        expected[40] = LayerSortMode.Batched;
+        rig.Renderer.SetLayerSort(new RenderLayer(40), LayerSortMode.Batched);
+        Assert.Equal(expected, Modes(rig.Renderer));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(3)]
+    public void SetLayerSort_UndefinedMode_ThrowsAndChangesNothing(int mode)
+    {
+        using RendererRig rig = new();
+        rig.Renderer.SetLayerSort(new RenderLayer(5), LayerSortMode.YSort);
+        LayerSortMode[] before = Modes(rig.Renderer);
+
+        ArgumentOutOfRangeException e = Assert.Throws<ArgumentOutOfRangeException>(
+            () => rig.Renderer.SetLayerSort(new RenderLayer(5), (LayerSortMode)mode));
+
+        Assert.Equal("mode", e.ParamName);
+        Assert.Equal((LayerSortMode)mode, e.ActualValue);
+        Assert.Equal(before, Modes(rig.Renderer));
+    }
+
+    [Fact]
+    public void LayerSort_DoesNotAllocate()
+    {
+        using RendererRig rig = new();
+        _ = Exercise(rig.Renderer, 3);
+        GC.Collect();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        long checksum = Exercise(rig.Renderer, 1_000);
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.NotEqual(0, checksum);
+    }
+
     [Theory]
     [MemberData(nameof(Members))]
     public void OtherThread_Throws(string member)
@@ -169,8 +222,9 @@ public sealed class Renderer2DTests
 
         AssertWrongThread();
 
-        // Nothing changed, by Dispose included.
+        // Nothing changed, by Dispose and SetLayerSort included.
         Assert.Equal(memory, Memory());
+        Assert.All(Modes(renderer), mode => Assert.Equal(LayerSortMode.Batched, mode));
 
         // The thread check comes before the disposal check.
         renderer.Dispose();
@@ -181,7 +235,8 @@ public sealed class Renderer2DTests
         void AssertWrongThread()
         {
             WrongThreadException e = Assert.IsType<WrongThreadException>(RunOnOtherThread(() => Call(rig, renderer, member)));
-            Assert.Equal(member == "Create" ? "GraphicsDevice.IsLost" : $"Renderer2D.{member}", e.ApiName);
+            string api = member.Replace("(undefined)", string.Empty, StringComparison.Ordinal);
+            Assert.Equal(member == "Create" ? "GraphicsDevice.IsLost" : $"Renderer2D.{api}", e.ApiName);
             Assert.Equal(Environment.CurrentManagedThreadId, e.ExpectedThreadId);
         }
     }
@@ -218,6 +273,24 @@ public sealed class Renderer2DTests
         Assert.NotEqual(0, rig.RendererMemory.LiveAllocations);
     }
 
+    private static LayerSortMode[] Modes(Renderer2D renderer) =>
+        [.. Enumerable.Range(0, 64).Select(layer => renderer.GetLayerSort(new RenderLayer(layer)))];
+
+    // Every member documented as allocating nothing.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long Exercise(Renderer2D renderer, int rounds)
+    {
+        long checksum = 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            var layer = new RenderLayer(i % 64);
+            renderer.SetLayerSort(layer, (LayerSortMode)(i % 3));
+            checksum += (int)renderer.GetLayerSort(layer) + (renderer.Device is null ? 0 : 1);
+        }
+
+        return checksum;
+    }
+
     private static void Call(RendererRig rig, Renderer2D renderer, string member)
     {
         switch (member)
@@ -227,6 +300,15 @@ public sealed class Renderer2DTests
                 break;
             case "Device":
                 _ = renderer.Device;
+                break;
+            case "GetLayerSort":
+                _ = renderer.GetLayerSort(default);
+                break;
+            case "SetLayerSort":
+                renderer.SetLayerSort(default, LayerSortMode.YSort);
+                break;
+            case "SetLayerSort(undefined)":
+                renderer.SetLayerSort(default, (LayerSortMode)3);
                 break;
             case "Dispose":
                 renderer.Dispose();

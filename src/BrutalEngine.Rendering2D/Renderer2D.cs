@@ -11,7 +11,8 @@ namespace BrutalEngine.Rendering2D;
 /// <summary>The 2D renderer of one graphics device (docs/design/rendering2d.md, section 1).</summary>
 /// <remarks>
 /// <para>
-/// The renderer doesn't draw yet: it holds the working memory that sorting and batching a frame's sprites needs.
+/// The renderer doesn't draw yet: it holds how each layer sorts and the working memory that sorting and batching a
+/// frame's sprites needs.
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the renderer and disposes it before the device, the logger and a
@@ -20,11 +21,13 @@ namespace BrutalEngine.Rendering2D;
 /// <para>
 /// Threading: the renderer belongs to the device's owner thread. Every member, <see cref="Dispose"/> included, checks
 /// that thread first in every build and throws <see cref="WrongThreadException"/> naming the member; then every member
-/// but <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the renderer is disposed.
+/// but <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the renderer is disposed; argument checks
+/// come last.
 /// </para>
 /// <para>
 /// Allocation: <see cref="Create"/> allocates the renderer and its unmanaged memory, 24 bytes per sprite of
-/// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part.
+/// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part. <see cref="Device"/>,
+/// <see cref="GetLayerSort"/> and <see cref="SetLayerSort"/> allocate nothing, except the exception when one throws.
 /// </para>
 /// </remarks>
 public sealed class Renderer2D : IDisposable
@@ -35,6 +38,9 @@ public sealed class Renderer2D : IDisposable
     private readonly ThreadAffinity _owner;
     private readonly GraphicsDevice _device;
     private readonly SpritePlanScratch _scratch;
+
+    // One mode per layer, by the layer's value. Batched is 0, so a new array holds the default.
+    private readonly LayerSortMode[] _layerSort = new LayerSortMode[RenderLayer.Count];
     private bool _disposed;
 
     // The caller checked the options and the device, on the device's thread.
@@ -118,6 +124,40 @@ public sealed class Renderer2D : IDisposable
         }
 
         return new Renderer2D(options);
+    }
+
+    /// <summary>Returns how a layer orders the sprites that share an order value.</summary>
+    /// <param name="layer">The layer.</param>
+    /// <returns>The mode set last with <see cref="SetLayerSort"/>; <see cref="LayerSortMode.Batched"/> at first.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The renderer is disposed.</exception>
+    public LayerSortMode GetLayerSort(RenderLayer layer)
+    {
+        ThrowIfUnusable("Renderer2D.GetLayerSort");
+        return _layerSort[layer.Value];
+    }
+
+    /// <summary>Sets how a layer orders the sprites that share an order value. The other layers keep their modes.</summary>
+    /// <param name="layer">The layer.</param>
+    /// <param name="mode">The mode.</param>
+    /// <remarks>
+    /// Takes effect at the next <c>Prepare</c>, the call that will sort a frame's sprites; the package doesn't have it
+    /// yet.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The renderer is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="mode"/> isn't a defined value; the layer keeps its mode.
+    /// </exception>
+    public void SetLayerSort(RenderLayer layer, LayerSortMode mode)
+    {
+        ThrowIfUnusable("Renderer2D.SetLayerSort");
+        if (mode is < LayerSortMode.Batched or > LayerSortMode.YSort)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "Not a defined LayerSortMode.");
+        }
+
+        _layerSort[layer.Value] = mode;
     }
 
     /// <summary>Frees the renderer's memory. Later calls do nothing; every other member then throws.</summary>
