@@ -10,7 +10,8 @@ namespace BrutalEngine.Assets;
 /// <typeparam name="T">The type of the loaded object.</typeparam>
 /// <remarks>
 /// <para>
-/// The asset database that will call loaders doesn't exist yet; this is the contract it will call them under.
+/// A loader is registered with the asset database (<see cref="AssetDatabase.RegisterLoader"/>), which loads nothing yet:
+/// this is the contract it will call loaders under.
 /// </para>
 /// <para>
 /// <b>Threads.</b> <see cref="Load"/> runs where <see cref="AssetLoaderTraits.Thread"/> says. With

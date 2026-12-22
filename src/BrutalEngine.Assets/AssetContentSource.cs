@@ -13,8 +13,8 @@ namespace BrutalEngine.Assets;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Only the asset database will create sources, and there is no database yet. The database owns a source: it stays
-/// usable while its asset is loaded, and ends when the asset is released. Nothing disposes a source.
+/// Only the asset database will create sources; it loads nothing yet, so it makes none. The database owns a source: it
+/// stays usable while its asset is loaded, and ends when the asset is released. Nothing disposes a source.
 /// </para>
 /// <para>
 /// Thread-safe: any thread may use any member, also while the database releases the asset. Each stream belongs to one

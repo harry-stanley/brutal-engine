@@ -1,0 +1,151 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using BrutalEngine.Assets.Internal;
+using BrutalEngine.Assets.Loaders;
+using BrutalEngine.Core;
+
+namespace BrutalEngine.Assets;
+
+/// <summary>
+/// The asset database, which holds the loader of each kind of asset (docs/design/assets.md section 3). It loads nothing
+/// yet.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A game creates a database with <see cref="Create"/> and registers a loader for each kind of asset of its own
+/// (<see cref="RegisterLoader"/>). The engine's <see cref="BytesLoader"/>, for the kind <see cref="AssetKind.Bytes"/>, is
+/// registered from the start.
+/// </para>
+/// <para>
+/// <b>Threads.</b> The thread that calls <see cref="Create"/> owns the database. Every other member,
+/// <see cref="Dispose"/> included, throws <see cref="WrongThreadException"/> naming it when called from another thread,
+/// in every build.
+/// </para>
+/// <para>
+/// <b>Order of checks.</b> A member checks the thread first, then whether the database is disposed, then its arguments,
+/// then what the database holds.
+/// </para>
+/// <para>
+/// <b>Ownership.</b> The caller of <see cref="Create"/> owns the database and disposes it. The database holds the loaders
+/// registered with it and never disposes one.
+/// </para>
+/// </remarks>
+public sealed class AssetDatabase : IDisposable
+{
+    private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
+    private readonly Dictionary<AssetKind, LoaderSlot> _loaders = [];
+    private bool _disposed;
+
+    private AssetDatabase() => RegisterLoader(new BytesLoader());
+
+    /// <summary>Creates a database. The calling thread owns it.</summary>
+    /// <param name="options">The settings. Read here and not kept.</param>
+    /// <returns>The new database, which the caller disposes. No option makes it fail yet.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="options"/> or its <see cref="AssetDatabaseOptions.Logger"/> is <see langword="null"/>.
+    /// </exception>
+    public static Result<AssetDatabase> Create(AssetDatabaseOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        return new AssetDatabase();
+    }
+
+    /// <summary>Registers the loader of one kind of asset, the only one for that kind.</summary>
+    /// <typeparam name="T">The type of the objects the loader makes.</typeparam>
+    /// <param name="loader">
+    /// The loader. The database holds it and never disposes it. Its <see cref="IAssetLoader{T}.Kind"/> and
+    /// <see cref="IAssetLoader{T}.Traits"/> are read once, here, and an exception from either reaches the caller.
+    /// </param>
+    /// <remarks>
+    /// When this throws, the loader isn't registered, and the loaders that were stay. Allocates.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="loader"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// The loader's kind is <c>default(AssetKind)</c>, or its traits have an undefined <see cref="AssetLoadThread"/> or
+    /// <see cref="AssetContentMode"/>. The message says which.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The kind already has a loader; the message names the kind and the types of both loaders. Or the loader's traits set
+    /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/>, which needs a graphics device, and a database can't be given
+    /// one yet.
+    /// </exception>
+    public void RegisterLoader<T>(IAssetLoader<T> loader)
+        where T : class
+    {
+        ThrowIfUnusable("AssetDatabase.RegisterLoader");
+        ArgumentNullException.ThrowIfNull(loader);
+
+        // Read once, before any check of the table: a getter is the game's code, which can answer differently the next
+        // time, throw, or register a loader itself.
+        AssetKind kind = loader.Kind;
+        AssetLoaderTraits traits = loader.Traits;
+        ThrowIfInvalid(loader, kind, traits);
+        if (_loaders.TryGetValue(kind, out LoaderSlot? registered))
+        {
+            throw new InvalidOperationException(
+                $"Asset loader {loader.GetType()} can't be registered for kind {kind}: a kind has one loader, and {registered.LoaderType} is registered already.");
+        }
+
+        if (traits.RecreateOnDeviceLoss)
+        {
+            throw new InvalidOperationException(
+                $"Asset loader {loader.GetType()} can't be registered for kind {kind}: its traits set RecreateOnDeviceLoss, which needs a graphics device, and this database has none.");
+        }
+
+        _loaders.Add(kind, new LoaderSlot<T>(loader, traits));
+    }
+
+    /// <summary>
+    /// Ends the database: every other member then throws <see cref="ObjectDisposedException"/>. It disposes no loader.
+    /// Calling it again does nothing.
+    /// </summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    public void Dispose()
+    {
+        _owner.ThrowIfNotCurrentThread("AssetDatabase.Dispose");
+        _disposed = true;
+    }
+
+    /// <summary>Finds the loader of a kind. It checks neither the thread nor whether the database is disposed.</summary>
+    /// <param name="kind">The kind.</param>
+    /// <param name="loader">The loader's slot, when this returns <see langword="true"/>.</param>
+    /// <returns><see langword="true"/> when a loader is registered for <paramref name="kind"/>.</returns>
+    internal bool TryGetLoader(AssetKind kind, [NotNullWhen(true)] out LoaderSlot? loader) =>
+        _loaders.TryGetValue(kind, out loader);
+
+    private static void ThrowIfInvalid<T>(IAssetLoader<T> loader, AssetKind kind, AssetLoaderTraits traits)
+        where T : class
+    {
+        if (kind.IsDefault)
+        {
+            throw new ArgumentException(
+                $"Asset loader {loader.GetType()} has no kind: its Kind is default(AssetKind).", nameof(loader));
+        }
+
+        if (!Enum.IsDefined(traits.Thread))
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"Asset loader {loader.GetType()} for kind {kind} has traits with an undefined Thread: {(int)traits.Thread}."),
+                nameof(loader));
+        }
+
+        if (!Enum.IsDefined(traits.Content))
+        {
+            throw new ArgumentException(
+                string.Create(CultureInfo.InvariantCulture, $"Asset loader {loader.GetType()} for kind {kind} has traits with an undefined Content: {(int)traits.Content}."),
+                nameof(loader));
+        }
+    }
+
+    // The checks every member but Dispose starts with, in this order.
+    private void ThrowIfUnusable(string apiName)
+    {
+        _owner.ThrowIfNotCurrentThread(apiName);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+    }
+}

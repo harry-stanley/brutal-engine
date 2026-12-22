@@ -5,6 +5,15 @@ BrutalEngine.Assets.AssetContentMode.Stream = 1 -> BrutalEngine.Assets.AssetCont
 BrutalEngine.Assets.AssetContentSource
 BrutalEngine.Assets.AssetContentSource.Length.get -> long
 BrutalEngine.Assets.AssetContentSource.OpenRead() -> BrutalEngine.Core.Result<System.IO.Stream!>
+BrutalEngine.Assets.AssetDatabase
+BrutalEngine.Assets.AssetDatabase.Dispose() -> void
+BrutalEngine.Assets.AssetDatabase.RegisterLoader<T>(BrutalEngine.Assets.IAssetLoader<T!>! loader) -> void
+BrutalEngine.Assets.AssetDatabaseOptions
+BrutalEngine.Assets.AssetDatabaseOptions.<Clone>$() -> BrutalEngine.Assets.AssetDatabaseOptions!
+BrutalEngine.Assets.AssetDatabaseOptions.AssetDatabaseOptions() -> void
+BrutalEngine.Assets.AssetDatabaseOptions.Equals(BrutalEngine.Assets.AssetDatabaseOptions? other) -> bool
+BrutalEngine.Assets.AssetDatabaseOptions.Logger.get -> BrutalEngine.Core.Logging.Logger!
+BrutalEngine.Assets.AssetDatabaseOptions.Logger.init -> void
 BrutalEngine.Assets.AssetHandle<T>
 BrutalEngine.Assets.AssetHandle<T>.AssetHandle() -> void
 BrutalEngine.Assets.AssetHandle<T>.Equals(BrutalEngine.Assets.AssetHandle<T!> other) -> bool
@@ -98,6 +107,9 @@ BrutalEngine.Assets.Packs.PackCompression
 BrutalEngine.Assets.Packs.PackCompression.Brotli = 2 -> BrutalEngine.Assets.Packs.PackCompression
 BrutalEngine.Assets.Packs.PackCompression.Deflate = 1 -> BrutalEngine.Assets.Packs.PackCompression
 BrutalEngine.Assets.Packs.PackCompression.None = 0 -> BrutalEngine.Assets.Packs.PackCompression
+override BrutalEngine.Assets.AssetDatabaseOptions.Equals(object? obj) -> bool
+override BrutalEngine.Assets.AssetDatabaseOptions.GetHashCode() -> int
+override BrutalEngine.Assets.AssetDatabaseOptions.ToString() -> string!
 override BrutalEngine.Assets.AssetHandle<T>.Equals(object? obj) -> bool
 override BrutalEngine.Assets.AssetHandle<T>.GetHashCode() -> int
 override BrutalEngine.Assets.AssetHandle<T>.ToString() -> string!
@@ -109,6 +121,9 @@ override BrutalEngine.Assets.AssetKind.GetHashCode() -> int
 override BrutalEngine.Assets.AssetKind.ToString() -> string!
 override BrutalEngine.Assets.AssetLoaderTraits.GetHashCode() -> int
 override BrutalEngine.Assets.Packs.AssetPackEntry.GetHashCode() -> int
+static BrutalEngine.Assets.AssetDatabase.Create(BrutalEngine.Assets.AssetDatabaseOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetDatabase!>
+static BrutalEngine.Assets.AssetDatabaseOptions.operator !=(BrutalEngine.Assets.AssetDatabaseOptions? left, BrutalEngine.Assets.AssetDatabaseOptions? right) -> bool
+static BrutalEngine.Assets.AssetDatabaseOptions.operator ==(BrutalEngine.Assets.AssetDatabaseOptions? left, BrutalEngine.Assets.AssetDatabaseOptions? right) -> bool
 static BrutalEngine.Assets.AssetHandle<T>.operator !=(BrutalEngine.Assets.AssetHandle<T!> left, BrutalEngine.Assets.AssetHandle<T!> right) -> bool
 static BrutalEngine.Assets.AssetHandle<T>.operator ==(BrutalEngine.Assets.AssetHandle<T!> left, BrutalEngine.Assets.AssetHandle<T!> right) -> bool
 static BrutalEngine.Assets.AssetId.FromGuid(System.Guid value) -> BrutalEngine.Assets.AssetId

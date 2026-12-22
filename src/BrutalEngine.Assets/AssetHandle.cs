@@ -11,9 +11,9 @@ namespace BrutalEngine.Assets;
 /// <typeparam name="T">The type of the loaded object.</typeparam>
 /// <remarks>
 /// <para>
-/// Only the asset database will create handles; until it exists, code outside this library can only make the null
-/// handle, <c>default(AssetHandle&lt;T&gt;)</c> (<see cref="IsNull"/>), which the database will never hand out. A handle
-/// is a non-owning value: copying one doesn't keep the asset loaded, and it isn't disposable
+/// Only the asset database will create handles; it loads nothing yet, so it makes none. Code outside this library can
+/// only make the null handle, <c>default(AssetHandle&lt;T&gt;)</c> (<see cref="IsNull"/>), which the database will never
+/// hand out. A handle is a non-owning value: copying one doesn't keep the asset loaded, and it isn't disposable
 /// (docs/design/assets.md section 2).
 /// </para>
 /// <para>

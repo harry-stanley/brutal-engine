@@ -12,9 +12,8 @@ namespace BrutalEngine.Assets;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Only the asset database will create contexts, so code outside this library can only make
-/// <c>default(AssetLoadContext)</c>, every member of which throws <see cref="InvalidOperationException"/>. There is no
-/// database yet.
+/// Only the asset database will create contexts; it loads nothing yet, so it makes none. Code outside this library can
+/// only make <c>default(AssetLoadContext)</c>, every member of which throws <see cref="InvalidOperationException"/>.
 /// </para>
 /// <para>
 /// Valid only during the load call it's passed to, on the thread that call runs on; being a <see langword="ref"/>
