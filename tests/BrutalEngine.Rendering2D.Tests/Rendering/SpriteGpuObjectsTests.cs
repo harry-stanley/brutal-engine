@@ -114,11 +114,7 @@ public sealed class SpriteGpuObjectsTests
         Assert.Equal($"Rendering2D {(opaque ? "opaque" : "sprite")} pipeline ({format})", pipeline.DebugName);
 
         // Four pipelines, one per format and blending.
-        GraphicsPipelineHandle[] all =
-        [
-            objects.GetPipeline(TextureFormat.Rgba8UnormSrgb, false), objects.GetPipeline(TextureFormat.Rgba8UnormSrgb, true),
-            objects.GetPipeline(TextureFormat.Bgra8UnormSrgb, false), objects.GetPipeline(TextureFormat.Bgra8UnormSrgb, true),
-        ];
+        GraphicsPipelineHandle[] all = Pipelines(objects);
         Assert.Equal(4, all.Distinct().Count());
         Assert.All(all, made => Assert.False(made.IsNull));
     }
@@ -146,8 +142,13 @@ public sealed class SpriteGpuObjectsTests
 
         Result<SpriteGpuObjects> created = SpriteGpuObjects.Create(rig.Device);
 
-        Assert.Equal(rig.Recorder.Error, created.Error);
-        AssertUndone(rig, step);
+        // A creation that succeeds by mistake is disposed, so the rig's leak check doesn't hide this row's own failure.
+        _ = created.TryGetValue(out SpriteGpuObjects? unexpected);
+        using (unexpected)
+        {
+            Assert.Equal(rig.Recorder.Error, created.Error);
+            AssertUndone(rig, step);
+        }
     }
 
     [Theory]
@@ -233,7 +234,10 @@ public sealed class SpriteGpuObjectsTests
 
         // What the recovery made is gone again, so Dispose has nothing to destroy: a stale handle would throw.
         Assert.Equal(0, rig.Device.Statistics.LiveObjects);
-        Assert.Equal((default, default), (objects.WhiteTexture, objects.PipelineLayout));
+        Assert.Equal(
+            (default, default, default, default, default),
+            (objects.BindGroupLayout, objects.PipelineLayout, objects.NearestSampler, objects.LinearSampler, objects.WhiteTexture));
+        Assert.All(Pipelines(objects), pipeline => Assert.True(pipeline.IsNull));
         int calls = rig.Backend.LastDevice!.Calls.Count;
         objects.Dispose();
         Assert.Equal(calls, rig.Backend.LastDevice.Calls.Count);
@@ -289,6 +293,12 @@ public sealed class SpriteGpuObjectsTests
         using SpriteGpuObjects objects = SpriteGpuObjects.Create(rig.Device).Value;
         Assert.Equal([0u, 24u, 48u], Instructions(rig.Recorder.ShaderCodes[0], 72).Where(words => words[3] == 35).Select(words => words[4]).Order());
     }
+
+    private static GraphicsPipelineHandle[] Pipelines(SpriteGpuObjects objects) =>
+    [
+        objects.GetPipeline(TextureFormat.Rgba8UnormSrgb, false), objects.GetPipeline(TextureFormat.Rgba8UnormSrgb, true),
+        objects.GetPipeline(TextureFormat.Bgra8UnormSrgb, false), objects.GetPipeline(TextureFormat.Bgra8UnormSrgb, true),
+    ];
 
     // Nothing was tried after the failed creation, and nothing is left of those before it: the device has no object at
     // once, the backend's go newest first, and no owner is registered.
