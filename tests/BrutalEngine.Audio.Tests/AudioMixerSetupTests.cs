@@ -1,15 +1,27 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using BrutalEngine.Audio.Effects;
+using BrutalEngine.Audio.Internal;
+using BrutalEngine.Core;
 using Xunit;
 
 namespace BrutalEngine.Audio.Tests;
 
 public sealed class AudioMixerSetupTests
 {
+    private const string NameRule = "the name must be 1 to 64 characters from a-z, 0-9, '.', '_' and '-'";
+
     private static readonly string[] _builtIns = ["master", "music", "sfx", "ui", "voice"];
 
     private static readonly AudioEffectSettings _limiter = AudioEffectSettings.Limiter(new(CeilingDb: -1f, ReleaseMs: 100f));
+
+    // In range but for the cutoff, which starts at 10 Hz.
+    private static readonly AudioEffectSettings _badFilter = AudioEffectSettings.LowPass(new(CutoffHz: 9f, Q: 1f));
+
+    // In range but for the ceiling, which ends at 0 dBFS.
+    private static readonly AudioEffectSettings _badLimiter = AudioEffectSettings.Limiter(new(CeilingDb: 1f, ReleaseMs: 100f));
 
     private static readonly AudioBusSetup _wind = new() { Name = "wind" };
 
@@ -59,4 +71,260 @@ public sealed class AudioMixerSetupTests
         Assert.StartsWith("AudioBusSetup { Name = master, ", AudioMixerSetup.Default.Buses[0].ToString(), StringComparison.Ordinal);
         Assert.StartsWith("AudioMixerSetup { Buses = ", AudioMixerSetup.Default.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Default_AndEmpty_Resolve()
+    {
+        ResolvedBus[] defaults = AudioMixerSetup.Default.Resolve().Value;
+        ResolvedBus[] empty = new AudioMixerSetup().Resolve().Value;
+
+        foreach (ResolvedBus[] resolved in (ResolvedBus[][])[defaults, empty])
+        {
+            Assert.Equal(_builtIns, resolved.Select(bus => bus.Bus.Name));
+            Assert.Equal([-1, 0, 0, 0, 0], resolved.Select(bus => bus.ParentIndex));
+            Assert.All(resolved, bus => Assert.Equal((1f, 0f), (bus.Bus.Volume, bus.Bus.Pan)));
+            Assert.All(resolved, bus => Assert.False(bus.Bus.Mute || bus.Bus.Solo));
+            Assert.All(resolved[1..], bus => Assert.Empty(bus.Bus.Effects));
+        }
+
+        Assert.Equal([_limiter], defaults[0].Bus.Effects);
+        Assert.Empty(empty[0].Bus.Effects);
+    }
+
+    [Fact]
+    public void MissingBuiltIns_AreAdded()
+    {
+        AudioMixerSetup setup = new()
+        {
+            Buses =
+            [
+                new() { Name = "boots", Parent = "steps", Solo = true },
+                new() { Name = "sfx", Parent = "world", Volume = 0.5f, Pan = -0.25f, Mute = true, Effects = [default, _limiter] },
+                new() { Name = "steps", Parent = "sfx" },
+                new() { Name = "world" },
+                new() { Name = "menu", Parent = "ui" },
+                new() { Name = "radio", Parent = "master" },
+            ],
+        };
+
+        ResolvedBus[] resolved = setup.Resolve().Value;
+
+        // A null parent and "master" are the same bus, here the first of the four added ones.
+        Assert.Equal(
+            [
+                ("boots", 2), ("sfx", 3), ("steps", 1), ("world", 6), ("menu", 8), ("radio", 6),
+                ("master", -1), ("music", 6), ("ui", 6), ("voice", 6),
+            ],
+            resolved.Select(bus => (bus.Bus.Name, bus.ParentIndex)));
+        Assert.True(resolved[0].Bus.Solo);
+        AudioBusSetup sfx = resolved[1].Bus;
+        Assert.Equal((0.5f, -0.25f, true, false), (sfx.Volume, sfx.Pan, sfx.Mute, sfx.Solo));
+        Assert.Equal([default, _limiter], sfx.Effects);
+        Assert.Equal(new AudioBusSetup { Name = "voice" }, resolved[9].Bus);
+    }
+
+    // Each setup breaks one rule. The culture writes numbers its own way, so the rows don't depend on the host's locale.
+    [Theory]
+    [InlineData("null list", "Buses is null")]
+    [InlineData("null bus", "bus 1 is null")]
+    [InlineData("null name", "bus 1 (no name): " + NameRule)]
+    [InlineData("empty name", "bus 1 '': " + NameRule)]
+    [InlineData("built-in name in upper case", "bus 1 'SFX': " + NameRule)]
+    [InlineData("letter outside ASCII", "bus 1 'caf\\u00E9': " + NameRule)]
+    [InlineData("digit outside ASCII", "bus 1 'wind\\u0663': " + NameRule)]
+    [InlineData("used name", "bus 1 'sfx': the name is already used by bus 0")]
+    [InlineData("volume below", "bus 1 'wind': Volume is -0.5, expected 0 to 4")]
+    [InlineData("volume above", "bus 1 'wind': Volume is 4.5, expected 0 to 4")]
+    [InlineData("volume NaN", "bus 1 'wind': Volume is NaN, expected 0 to 4")]
+    [InlineData("pan below", "bus 1 'wind': Pan is -1.5, expected -1 to 1")]
+    [InlineData("pan above", "bus 1 'wind': Pan is 1.5, expected -1 to 1")]
+    [InlineData("pan NaN", "bus 1 'wind': Pan is NaN, expected -1 to 1")]
+    [InlineData("null effects", "bus 1 'wind': Effects is null")]
+    [InlineData("effect setting", "bus 1 'wind': effect 2 (LowPass): CutoffHz isn't valid")]
+    [InlineData("custom effect name", "bus 1 'wind': effect 0 (Custom): CustomName isn't valid")]
+    [InlineData("unknown parent", "bus 1 'wind': its parent 'rain' isn't a bus of the setup")]
+    [InlineData("parent in upper case", "bus 1 'wind': its parent 'SFX' isn't a bus of the setup")]
+    [InlineData("empty parent", "bus 1 'wind': its parent '' isn't a bus of the setup")]
+    [InlineData("master under a bus", "bus 1 'master': it must have no parent")]
+    [InlineData("master under itself", "bus 1 'master': it must have no parent")]
+    public void EachRule_NamesTheBus(string rule, string problem)
+    {
+        AudioBusSetup master = new() { Name = "master" };
+        AudioMixerSetup setup = rule switch
+        {
+            "null list" => new() { Buses = null! },
+            "null bus" => Between(null!),
+            "null name" => Between(_wind with { Name = null! }),
+            "empty name" => Between(_wind with { Name = "" }),
+            "built-in name in upper case" => Between(_wind with { Name = "SFX" }),
+            "letter outside ASCII" => Between(_wind with { Name = "caf\u00E9" }),
+            "digit outside ASCII" => Between(_wind with { Name = "wind\u0663" }),
+            "used name" => Between(_wind with { Name = "sfx" }),
+            "volume below" => Between(_wind with { Volume = -0.5f }),
+            "volume above" => Between(_wind with { Volume = 4.5f }),
+            "volume NaN" => Between(_wind with { Volume = float.NaN }),
+            "pan below" => Between(_wind with { Pan = -1.5f }),
+            "pan above" => Between(_wind with { Pan = 1.5f }),
+            "pan NaN" => Between(_wind with { Pan = float.NaN }),
+            "null effects" => Between(_wind with { Effects = null! }),
+            "effect setting" => Between(_wind with { Effects = [_limiter, default, _badFilter] }),
+            "custom effect name" => Between(_wind with { Effects = [AudioEffectSettings.Custom("Echo")] }),
+            "unknown parent" => Between(_wind with { Parent = "rain" }),
+            "parent in upper case" => Between(_wind with { Parent = "SFX" }),
+            "empty parent" => Between(_wind with { Parent = "" }),
+            "master under a bus" => Between(master with { Parent = "sfx" }),
+            "master under itself" => Between(master with { Parent = "master" }),
+            _ => throw new ArgumentOutOfRangeException(nameof(rule), rule, "No such rule."),
+        };
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NumberDecimalSeparator = ",";
+        culture.NumberFormat.NegativeSign = "~";
+        culture.NumberFormat.NaNSymbol = "none";
+        CultureInfo saved = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = culture;
+        try
+        {
+            AssertInvalid(setup, problem);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = saved;
+        }
+    }
+
+    [Theory]
+    [InlineData("59 user buses", 64, null)]
+    [InlineData("60 user buses", 0, "65 buses with the built-in ones, expected at most 64")]
+    [InlineData("59 user buses and the built-in ones", 64, null)]
+    [InlineData("60 user buses and the built-in ones", 0, "65 buses with the built-in ones, expected at most 64")]
+    [InlineData("4 effects", 7, null)]
+    [InlineData("5 effects", 0, "bus 1 'wind': 5 effects, expected at most 4")]
+    [InlineData("4 empty slots", 7, null)]
+    [InlineData("5 empty slots", 0, "bus 1 'wind': 5 effects, expected at most 4")]
+    [InlineData("lowest volume and pan", 7, null)]
+    [InlineData("highest volume and pan", 7, null)]
+    [InlineData("name of 64", 7, null)]
+    public void Limits_AreInclusive(string limit, int resolvedBuses, string? problem)
+    {
+        AudioMixerSetup setup = limit switch
+        {
+            "59 user buses" => new() { Buses = UserBuses(59) },
+            "60 user buses" => new() { Buses = UserBuses(60) },
+            "59 user buses and the built-in ones" => new() { Buses = [.. UserBuses(59), .. AudioMixerSetup.Default.Buses] },
+            "60 user buses and the built-in ones" => new() { Buses = [.. UserBuses(60), .. AudioMixerSetup.Default.Buses] },
+            "4 effects" => Between(_wind with { Effects = [_limiter, _limiter, _limiter, _limiter] }),
+            "5 effects" => Between(_wind with { Effects = [_limiter, _limiter, _limiter, _limiter, _limiter] }),
+            "4 empty slots" => Between(_wind with { Effects = new AudioEffectSettings[4] }),
+            "5 empty slots" => Between(_wind with { Effects = new AudioEffectSettings[5] }),
+            "lowest volume and pan" => Between(_wind with { Volume = 0f, Pan = -1f }),
+            "highest volume and pan" => Between(_wind with { Volume = 4f, Pan = 1f }),
+            "name of 64" => Between(_wind with { Name = new string('w', 64) }),
+            _ => throw new ArgumentOutOfRangeException(nameof(limit), limit, "No such limit."),
+        };
+
+        if (problem is null)
+        {
+            Assert.Equal(resolvedBuses, setup.Resolve().Value.Length);
+        }
+        else
+        {
+            AssertInvalid(setup, problem);
+        }
+    }
+
+    // The order: the rules of one bus as in the first rows, for one bus after another; the number of buses; every parent.
+    [Theory]
+    [InlineData("name, volume", "bus 0 'Wind': " + NameRule)]
+    [InlineData("used name, volume", "bus 1 'wind': the name is already used by bus 0")]
+    [InlineData("volume, pan", "bus 0 'wind': Volume is 5, expected 0 to 4")]
+    [InlineData("pan, null effects", "bus 0 'wind': Pan is 2, expected -1 to 1")]
+    [InlineData("pan, 5 effects", "bus 0 'wind': Pan is 2, expected -1 to 1")]
+    [InlineData("5 effects, bad effect", "bus 0 'wind': 5 effects, expected at most 4")]
+    [InlineData("two bad effects", "bus 0 'wind': effect 1 (LowPass): CutoffHz isn't valid")]
+    [InlineData("two bad buses", "bus 0 'wind': effect 0 (LowPass): CutoffHz isn't valid")]
+    [InlineData("null bus, bad name", "bus 1 is null")]
+    [InlineData("parent, a later bus's pan", "bus 1 'rain': Pan is 2, expected -1 to 1")]
+    [InlineData("count, the last bus's volume", "bus 60 'wind': Volume is 5, expected 0 to 4")]
+    [InlineData("count, parent", "66 buses with the built-in ones, expected at most 64")]
+    [InlineData("two bad parents", "bus 0 'wind': its parent 'x' isn't a bus of the setup")]
+    [InlineData("parent, master's parent", "bus 0 'wind': its parent 'x' isn't a bus of the setup")]
+    public void TwoFaults_FirstReported(string faults, string problem)
+    {
+        AudioBusSetup rain = new() { Name = "rain" };
+        AudioBusSetup loud = _wind with { Volume = 5f };
+        AudioBusSetup orphan = _wind with { Parent = "x" };
+        AudioBusSetup[] buses = faults switch
+        {
+            "name, volume" => [loud with { Name = "Wind" }],
+            "used name, volume" => [_wind, loud],
+            "volume, pan" => [loud with { Pan = 2f }],
+            "pan, null effects" => [_wind with { Pan = 2f, Effects = null! }],
+            "pan, 5 effects" => [_wind with { Pan = 2f, Effects = new AudioEffectSettings[5] }],
+            "5 effects, bad effect" => [_wind with { Effects = [_badFilter, default, default, default, default] }],
+            "two bad effects" => [_wind with { Effects = [default, _badFilter, _badLimiter] }],
+            "two bad buses" => [_wind with { Effects = [_badFilter] }, rain with { Volume = 5f }],
+            "null bus, bad name" => [_wind, null!, rain with { Name = "Rain" }],
+            "parent, a later bus's pan" => [orphan, rain with { Pan = 2f }],
+            "count, the last bus's volume" => [.. UserBuses(60), loud],
+            "count, parent" => [orphan, .. UserBuses(60)],
+            "two bad parents" => [orphan, rain with { Parent = "y" }],
+            "parent, master's parent" => [orphan, new() { Name = "master", Parent = "wind" }],
+            _ => throw new ArgumentOutOfRangeException(nameof(faults), faults, "No such faults."),
+        };
+
+        AssertInvalid(new() { Buses = buses }, problem);
+    }
+
+    // A name from a file can hold anything, so it must not break up a log or fill it.
+    [Fact]
+    public void BadName_IsCutAndEscaped()
+    {
+        string name = "wind\nERROR forged\u0007\u00E9 ".PadRight(300, 'x');
+        string shown = $"wind\\u000AERROR forged\\u0007\\u00E9 {new string('x', 44)}...";
+
+        Assert.Equal(300, name.Length);
+        AssertInvalid(Between(_wind with { Name = name }), $"bus 1 '{shown}': {NameRule}");
+        AssertInvalid(Between(_wind with { Parent = name }), $"bus 1 'wind': its parent '{shown}' isn't a bus of the setup");
+
+        // 64 characters are shown whole, and one more is cut.
+        string longest = new('W', 64);
+        AssertInvalid(Between(_wind with { Name = longest }), $"bus 1 '{longest}': {NameRule}");
+        AssertInvalid(Between(_wind with { Name = longest + "W" }), $"bus 1 '{longest}...': {NameRule}");
+    }
+
+    [Fact]
+    public void Resolve_CopiesTheLists()
+    {
+        List<AudioEffectSettings> effects = [_limiter];
+        List<AudioBusSetup> buses = [_wind with { Effects = effects }];
+        AudioMixerSetup setup = new() { Buses = buses };
+
+        ResolvedBus[] resolved = setup.Resolve().Value;
+        effects[0] = _badFilter;
+        effects.Add(default);
+        buses[0] = new() { Name = "rain" };
+        buses.Clear();
+
+        Assert.Equal(["wind", .. _builtIns], resolved.Select(bus => bus.Bus.Name));
+        Assert.Equal([_limiter], resolved[0].Bus.Effects);
+
+        // The copy can't be changed through a cast either.
+        var kept = (IList<AudioEffectSettings>)resolved[0].Bus.Effects;
+        _ = Assert.Throws<NotSupportedException>(() => kept[0] = _badFilter);
+        Assert.Equal([_limiter], resolved[0].Bus.Effects);
+    }
+
+    private static void AssertInvalid(AudioMixerSetup setup, string problem)
+    {
+        Assert.True(setup.Resolve().TryGetError(out EngineError error), "the setup resolved");
+        Assert.Equal(ErrorKind.InvalidData, error.Kind);
+        Assert.Equal("mixer setup: " + problem, error.Message);
+    }
+
+    /// <summary>A setup with the bus at index 1, between two valid ones, so that a message must name its index.</summary>
+    private static AudioMixerSetup Between(AudioBusSetup bus) =>
+        new() { Buses = [new() { Name = "sfx" }, bus, new() { Name = "steps" }] };
+
+    private static AudioBusSetup[] UserBuses(int count) =>
+        [.. Enumerable.Range(0, count).Select(i => new AudioBusSetup { Name = $"user{i}" })];
 }
