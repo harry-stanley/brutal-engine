@@ -206,9 +206,9 @@ public sealed class InputService
     /// </para>
     /// <para>
     /// The actions start over, even when the map is the current one: every action in <see cref="Frame"/> reads idle, with
-    /// no edges, and a part of a wheel notch is forgotten. A key or mouse button that is down at the call drives no action and makes no edge until it has been
-    /// released and pressed again, so a new map never triggers an action by itself. <see cref="IsKeyDown"/> and
-    /// <see cref="Mouse"/> still show it as held.
+    /// no edges, and a part of a wheel notch is forgotten. A key or mouse button that is down at the call drives no
+    /// action and makes no edge until it has been released and pressed again, so a new map never triggers an action by
+    /// itself. <see cref="IsKeyDown"/> and <see cref="Mouse"/> still show it as held.
     /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
