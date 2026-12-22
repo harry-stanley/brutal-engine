@@ -61,6 +61,8 @@ jobs:
         run: bash .github/scripts/release-check-test.sh
       - name: Self-test the release notes
         run: bash .github/scripts/release-notes-test.sh
+      - name: Self-test the release checksums
+        run: bash .github/scripts/release-checksums-test.sh
       # release.yml never runs from a pull request: a shell syntax error in one of its steps fails here instead.
       - name: Check the workflows' run blocks with bash -n
         run: |
