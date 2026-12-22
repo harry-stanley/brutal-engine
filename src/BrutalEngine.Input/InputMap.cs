@@ -54,12 +54,11 @@ public sealed class InputMap
     /// An action's own rules, each checked over the whole action before the next: at most 16 bindings; at most 4
     /// modifiers in each binding; at most 8 processors in the action's list, then in each binding's;
     /// <see cref="InputActionDefinition.PressThreshold"/> above 0 and at most 1, whatever the action's kind;
-    /// <see cref="InputActionDefinition.KeyRepeat"/> on a <see cref="ActionKind.Button"/> only; and bindings the action's
-    /// kind takes. A <see cref="ActionKind.Button"/> takes simple bindings of button-like controls
-    /// (<see cref="InputControl.IsButtonLike"/>), an <see cref="ActionKind.Axis1D"/> simple bindings and
+    /// <see cref="InputActionDefinition.KeyRepeat"/> on a <see cref="ActionKind.Button"/> only; a defined
+    /// <see cref="ActionKind"/>; and bindings that kind takes. A <see cref="ActionKind.Button"/> takes simple bindings of
+    /// button-like controls (<see cref="InputControl.IsButtonLike"/>), an <see cref="ActionKind.Axis1D"/> simple bindings and
     /// <see cref="CompositeKind.Axis1D"/> composites, and an <see cref="ActionKind.Axis2D"/>
-    /// <see cref="CompositeKind.Axis2D"/> and <see cref="CompositeKind.Vector2"/> composites. An undefined action
-    /// kind takes no binding.
+    /// <see cref="CompositeKind.Axis2D"/> and <see cref="CompositeKind.Vector2"/> composites.
     /// </para>
     /// <para>
     /// A failure's message starts with the map and where the rule failed, then names the rule, for example

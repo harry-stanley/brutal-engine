@@ -51,7 +51,7 @@ public sealed record InputActionDefinition
 
     /// <summary>
     /// For a <see cref="ActionKind.Button"/> action, the magnitude at or above which it counts as pressed: above 0 and
-    /// at most 1. <c>0.5</c>, the default. Checked when a map is created.
+    /// at most 1. <c>0.5</c>, the default. The range is checked when a map is created, on an action of any kind.
     /// </summary>
     public float PressThreshold { get; init; } = 0.5f;
 

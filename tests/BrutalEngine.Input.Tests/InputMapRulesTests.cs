@@ -168,6 +168,12 @@ public sealed class InputMapRulesTests
         { "bindings 1 and 2, 5 and 6 modifiers", $"{ActionPlace} binding 1: 5 modifiers, expected at most 4" },
         { "action 1 threshold, action 2 name", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
         { "context 1 threshold, context 2 name", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
+        { "bindings 1 and 2, 9 and 10 processors", $"{ActionPlace} binding 1: 9 processors, expected at most 8" },
+        {
+            "bindings 1 and 2, Vector2 and Axis1D on Button",
+            $"{ActionPlace} binding 1: Vector2 composite, expected a simple binding for a Button action"
+        },
+        { "KeyRepeat on kind 3", $"{ActionPlace}: KeyRepeat set on kind 3, expected only on Button" },
     };
 
     [Theory]
@@ -537,16 +543,18 @@ public sealed class InputMapRulesTests
     }
 
     [Theory]
-    [InlineData(3, CompositeKind.None)]
-    [InlineData(3, CompositeKind.Vector2)]
-    [InlineData(255, CompositeKind.None)]
-    public void UndefinedActionKind_TakesNoBinding(byte value, CompositeKind composite)
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    [InlineData(255, false)]
+    public void ActionKind_Undefined_FailsWithAndWithoutBindings(byte value, bool valid)
     {
-        InputActionDefinition action = Action((ActionKind)value, Composite(composite));
+        var kind = (ActionKind)value;
 
-        Result<InputMap> result = InputMap.Create(ActionFixture(action));
-
-        AssertResult(result, false, $"{ActionPlace} binding 0: undefined action kind {value}, which takes no binding");
+        AssertResult(InputMap.Create(ActionFixture(Action(kind))), valid, $"{ActionPlace}: undefined action kind {value}");
+        AssertResult(
+            InputMap.Create(ActionFixture(Action(kind, Valid(kind)))), valid, $"{ActionPlace}: undefined action kind {value}");
     }
 
     [Theory]
@@ -730,6 +738,11 @@ public sealed class InputMapRulesTests
             Name = "player",
             Contexts = [.. ActionFixture("threshold 0").Contexts, Context("Hud")],
         },
+        "bindings 1 and 2, 9 and 10 processors" =>
+            ActionFixture(Action(ActionKind.Button, Simple(_key), WithProcessors(9), WithProcessors(10))),
+        "bindings 1 and 2, Vector2 and Axis1D on Button" => ActionFixture(
+            Action(ActionKind.Button, Simple(_key), Composite(CompositeKind.Vector2), Composite(CompositeKind.Axis1D))),
+        "KeyRepeat on kind 3" => ActionFixture(Action((ActionKind)3) with { KeyRepeat = true }),
         _ => throw new ArgumentOutOfRangeException(nameof(fixture), fixture, "no such fixture"),
     };
 
