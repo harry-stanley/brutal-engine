@@ -1,0 +1,324 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading;
+using Brutal.SdlApi;
+using Brutal.SdlApi.Mixer;
+using BrutalEngine.Audio.Backend;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using Xunit;
+
+namespace BrutalEngine.Audio.Sdl3.Tests;
+
+/// <summary>
+/// The backend against the real SDL and SDL_mixer, on SDL's <c>dummy</c> audio driver. Each test starts from a stopped
+/// SDL and leaves it stopped.
+/// </summary>
+[Collection(SdlNativeTests.Name)]
+public sealed class SdlAudioBackendTests : IDisposable
+{
+    private const string DriverVariable = "SDL_AUDIO_DRIVER";
+    private const string MissingDriver = "brutalengine-missing-driver";
+    private const string UnrelatedHint = "BRUTALENGINE_TEST_UNRELATED_HINT";
+
+    private const string DummyRunning = "Information Audio: SDL's audio subsystem is running on the 'dummy' driver.";
+
+    private const SdlInitFlags Nothing = 0;
+
+    private readonly RecordingSink _sink = new();
+    private readonly Logger _logger;
+
+    public SdlAudioBackendTests()
+    {
+        _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Debug });
+    }
+
+    public void Dispose()
+    {
+        _logger.Dispose();
+    }
+
+    [Fact]
+    public void Create_Dummy_StartsAudioAndLogsTheDriver()
+    {
+        using IAudioBackend backend = Create("dummy");
+
+        Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+        Assert.Equal("dummy", Sdl.PInvoke.GetCurrentAudioDriver());
+        Assert.Equal("sdl3", backend.Name);
+        Assert.Equal(AudioCodecs.None, backend.Codecs);
+        Assert.Equal([DummyRunning], _sink.Entries);
+        Assert.Equal(
+            new EngineError(ErrorKind.Unavailable, "This backend doesn't open playback devices yet."),
+            backend.OpenDevice(default, new SilentRenderer()).Error);
+    }
+
+    [Fact]
+    public void Dispose_Alone_StopsSdl()
+    {
+        // A hint the backend never touches: only SDL_Quit clears it, so its absence shows SDL fully stopped.
+        Assert.NotEqual(0, Sdl.PInvoke.SetHint(UnrelatedHint, "1"));
+
+        Create("dummy").Dispose();
+
+        Assert.Equal(Nothing, Sdl.PInvoke.WasInit(0));
+        Assert.Null(Sdl.PInvoke.GetHint(UnrelatedHint));
+        Assert.Equal([DummyRunning], _sink.Entries);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Dispose_WithVideoRunning_LeavesVideoRunning(bool videoFirst)
+    {
+        using var videoDriver = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", "dummy");
+        using OtherSdlUser video = new(SdlInitFlags.Video);
+        if (videoFirst)
+        {
+            video.Start();
+        }
+
+        using IAudioBackend backend = Create("dummy");
+        if (!videoFirst)
+        {
+            video.Start();
+        }
+
+        Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+
+        backend.Dispose();
+
+        Assert.Equal(SdlInitFlags.Video, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
+        Assert.Equal(Nothing, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+    }
+
+    [Fact]
+    public void Dispose_MixerUsedElsewhere_KeepsTheMixer()
+    {
+        Assert.NotEqual(0, SdlMixer.PInvoke.Init());
+        try
+        {
+            Create("dummy").Dispose();
+
+            Assert.True(SdlMixer.PInvoke.GetNumAudioDecoders() > 0);
+        }
+        finally
+        {
+            SdlMixer.Quit();
+            Sdl.PInvoke.Quit();
+        }
+    }
+
+    [Fact]
+    public void Dispose_Alone_StopsTheMixer()
+    {
+        using (Create("dummy"))
+        {
+            Assert.True(SdlMixer.PInvoke.GetNumAudioDecoders() > 0);
+        }
+
+        Assert.Equal(-1, SdlMixer.PInvoke.GetNumAudioDecoders());
+    }
+
+    [Fact]
+    public void Dispose_Twice_StopsOnce()
+    {
+        IAudioBackend disposed = Create("dummy");
+        disposed.Dispose();
+        using IAudioBackend live = Create("dummy");
+
+        disposed.Dispose();
+
+        Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+        Assert.True(SdlMixer.PInvoke.GetNumAudioDecoders() > 0);
+    }
+
+    [Fact]
+    public void Create_MissingDriver_KeepsBackendAndReportsUnavailable()
+    {
+        using OtherSdlUser events = new(SdlInitFlags.Events);
+        events.Start();
+        using IAudioBackend backend = Create(MissingDriver);
+
+        EngineError error = backend.OpenDevice(default, new SilentRenderer()).Error;
+        Assert.Equal(ErrorKind.Unavailable, error.Kind);
+        Assert.StartsWith("SDL_InitSubSystem failed: ", error.Message, StringComparison.Ordinal);
+        Assert.Contains($"'{MissingDriver}' not available", error.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            ["Warning Audio: SDL's audio subsystem didn't start, so no playback device can be opened: " + error.Message],
+            _sink.Entries);
+
+        backend.Dispose();
+
+        Assert.Equal(SdlInitFlags.Events, Sdl.PInvoke.WasInit(0));
+        Assert.Equal(-1, SdlMixer.PInvoke.GetNumAudioDecoders());
+    }
+
+    [Fact]
+    public void Create_MixerInitFails_IsNative()
+    {
+        // Set beforehand: SDL_Quit would clear it, so it also shows that nothing was stopped.
+        Assert.NotEqual(0, Sdl.PInvoke.SetHint(UnrelatedHint, "1"));
+        try
+        {
+            string? text = null;
+            Result<IAudioBackend> result = SdlAudioBackend.CreateCore(new SdlAudioBackendOptions { Logger = _logger }, () =>
+            {
+                byte failed = Sdl.PInvoke.SetEnvironmentVariable(0, "BRUTALENGINE_TEST", "1", 1);
+                text = Sdl.PInvoke.GetError();
+                return failed;
+            });
+
+            using IAudioBackend? leaked = result.GetValueOrDefault(null!);
+            Assert.False(string.IsNullOrEmpty(text));
+            Assert.Equal(new EngineError(ErrorKind.Native, "MIX_Init failed: " + text), result.Error);
+            Assert.Equal(Nothing, Sdl.PInvoke.WasInit(0));
+            Assert.Equal("1", Sdl.PInvoke.GetHint(UnrelatedHint));
+            Assert.Empty(_sink.Entries);
+        }
+        finally
+        {
+            Sdl.PInvoke.Quit();
+        }
+    }
+
+    [Theory]
+    [InlineData("null options", typeof(ArgumentNullException))]
+    [InlineData("null logger", typeof(ArgumentNullException))]
+    [InlineData("disposed logger", typeof(ObjectDisposedException))]
+    public void Create_InvalidOptions_ThrowBeforeSdl(string invalid, Type expected)
+    {
+        Logger disposed = new(new LoggerOptions { Sinks = [] });
+        disposed.Dispose();
+        SdlAudioBackendOptions? options = invalid switch
+        {
+            "null options" => null,
+            "null logger" => new SdlAudioBackendOptions { Logger = null! },
+            _ => new SdlAudioBackendOptions { Logger = disposed },
+        };
+        int calls = 0;
+
+        Exception? thrown = Record.Exception(() => SdlAudioBackend.CreateCore(options!, () =>
+        {
+            // MIX_Init is the first native call; failing it also keeps a regression from leaving a backend behind.
+            calls++;
+            return 0;
+        }));
+
+        Assert.IsType(expected, thrown);
+        Assert.Equal(0, calls);
+        if (thrown is ArgumentException argument)
+        {
+            Assert.Equal("options", argument.ParamName);
+        }
+    }
+
+    // The null arguments show the order too: the thread and the disposal are checked before them.
+    [Theory]
+    [InlineData("Name")]
+    [InlineData("Codecs")]
+    [InlineData("OpenDevice")]
+    [InlineData("GetPlaybackDevices")]
+    [InlineData("Dispose")]
+    public void Members_OtherThreadOrDisposed_Throw(string member)
+    {
+        using IAudioBackend backend = Create("dummy");
+        Action call = member switch
+        {
+            "Name" => () => _ = backend.Name,
+            "Codecs" => () => _ = backend.Codecs,
+            "OpenDevice" => () => _ = backend.OpenDevice(default, null!),
+            "GetPlaybackDevices" => () => backend.GetPlaybackDevices(null!),
+            _ => backend.Dispose,
+        };
+
+        Assert.Equal("IAudioBackend." + member, Assert.IsType<WrongThreadException>(ThrownOnAnotherThread(call)).ApiName);
+        Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+
+        backend.Dispose();
+
+        _ = Assert.IsType<WrongThreadException>(ThrownOnAnotherThread(call));
+        if (member != "Dispose")
+        {
+            _ = Assert.Throws<ObjectDisposedException>(call);
+        }
+    }
+
+    [Fact]
+    public void Members_NullArguments_Throw()
+    {
+        using IAudioBackend backend = Create("dummy");
+
+        _ = Assert.Throws<ArgumentNullException>("renderer", () => _ = backend.OpenDevice(default, null!));
+        _ = Assert.Throws<ArgumentNullException>("destination", () => backend.GetPlaybackDevices(null!));
+    }
+
+    [Fact]
+    public void GetPlaybackDevices_ClearsTheList()
+    {
+        using IAudioBackend backend = Create("dummy");
+        List<AudioDeviceInfo> devices = [new("Left over", new AudioFormat(48_000, 2))];
+
+        backend.GetPlaybackDevices(devices);
+
+        Assert.Empty(devices);
+    }
+
+    private static Exception? ThrownOnAnotherThread(Action call)
+    {
+        Exception? thrown = null;
+        Thread thread = new(() => thrown = Record.Exception(call)) { IsBackground = true };
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The other thread didn't finish within 30 s.");
+        return thrown;
+    }
+
+    private IAudioBackend Create(string driver)
+    {
+        using var variable = NativeEnvironmentVariable.Set(DriverVariable, driver);
+        return SdlAudioBackend.Create(new SdlAudioBackendOptions { Logger = _logger }).Value;
+    }
+
+    /// <summary>Another user of SDL in the process: one subsystem from <see cref="Start"/> until its disposal.</summary>
+    private sealed class OtherSdlUser(SdlInitFlags subsystem) : IDisposable
+    {
+        private bool _started;
+
+        public void Start()
+        {
+            Assert.True(Sdl.PInvoke.InitSubSystem(subsystem) != 0, Sdl.PInvoke.GetError());
+            _started = true;
+        }
+
+        public void Dispose()
+        {
+            if (_started)
+            {
+                Sdl.PInvoke.QuitSubSystem(subsystem);
+            }
+
+            if (Sdl.PInvoke.WasInit(0) == 0)
+            {
+                Sdl.PInvoke.Quit();
+            }
+        }
+    }
+
+    private sealed class SilentRenderer : IAudioRenderer
+    {
+        public void Render(Span<float> destination) => destination.Clear();
+    }
+
+    private sealed class RecordingSink : ILogSink
+    {
+        public List<string> Entries { get; } = [];
+
+        public void Write(scoped in LogEntry entry) =>
+            Entries.Add($"{entry.Level} {entry.Category}: {Encoding.UTF8.GetString(entry.Message)}");
+
+        public void Flush()
+        {
+        }
+    }
+}
