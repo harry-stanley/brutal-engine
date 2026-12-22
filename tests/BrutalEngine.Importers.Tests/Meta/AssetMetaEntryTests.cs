@@ -13,7 +13,7 @@ namespace BrutalEngine.Importers.Tests.Meta;
 
 /// <summary>
 /// <see cref="AssetMeta.Read(ReadOnlySpan{byte}, VfsPath)"/>'s rules for the <c>assets</c> list (docs/design/asset-pipeline.md
-/// section 1): the count, the main entry, and the names and their order.
+/// section 1): the count, the main entry, the names and their order, the ids, the kinds and the entry's properties.
 /// </summary>
 /// <remarks>
 /// Expected positions are counted by hand. <c>Sidecar</c> puts entry i alone on line i + 2, from column 1, and
@@ -36,6 +36,8 @@ public sealed class AssetMetaEntryTests
         " must be an asset id: 32 hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero";
 
     private const string KindRule = " must be an asset kind: four ASCII letters or digits";
+
+    private const string UnknownProperty = " isn't an entry property; the properties are name, id and kind";
 
     private const string Letters64 = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
@@ -177,6 +179,91 @@ public sealed class AssetMetaEntryTests
         Assert.Equal(["ATLS", "TXTR"], meta.Assets.Select(entry => entry.Kind.ToString()));
     }
 
+    [Theory]
+    [InlineData("7c9e6679-7425-40de-944b-e07fc1f90ae7")]
+    [InlineData("7C9E6679-7425-40DE-944B-E07FC1F90AE7")]
+    [InlineData("7c9e6679-7425-40DE-944b-E07fc1f90aE7")]
+    public void IdText_Rules(string id)
+    {
+        AssetMeta meta = ReadSuccess(Sidecar(Entry("", 0), Entry("a", id)));
+
+        Assert.Equal(AssetId.Parse("7c9e6679-7425-40de-944b-e07fc1f90ae7"), meta.Assets[1].Id);
+    }
+
+    [Theory]
+    [InlineData("7c9e6679-7425-40de-944b-e07fc1f90ae")]
+    [InlineData("7c9e6679-7425-40de-944b-e07fc1f90ae70")]
+    [InlineData("7c9e667-97425-40de-944b-e07fc1f90ae7")]
+    [InlineData("7c9e6679-7425-40de-944be-07fc1f90ae7")]
+    [InlineData("7c9e6679-7425-40de-944b-e07fc1f90aeg")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    [InlineData("")]
+    public void IdText_Rules_Refused(string id)
+    {
+        AssertFailure(Sidecar(Entry("", 0), Entry("a", id)), "assets[1].id" + IdRule, 3, 21);
+    }
+
+    // The ids are compared as ids: the hexadecimal digits' case makes no difference.
+    [Theory]
+    [InlineData("7c9e6679-7425-40de-944b-e07fc1f90ae7", "7c9e6679-7425-40de-944b-e07fc1f90ae7", "0f8fad5b-d9cb-469f-a165-70867728950e", 1, 0)]
+    [InlineData("0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7", "7C9E6679-7425-40DE-944B-E07FC1F90AE7", 2, 1)]
+    [InlineData("7C9E6679-7425-40DE-944B-E07FC1F90AE7", "0f8fad5b-d9cb-469f-a165-70867728950e", "7c9e6679-7425-40de-944b-e07fc1f90ae7", 2, 0)]
+    public void DuplicateId_NamesBoth(string first, string second, string third, int index, int earlier)
+    {
+        string json = Sidecar(Entry("", first), Entry("a", second), Entry("b", third));
+
+        AssertFailure(json, $"assets[{index}].id must be unique, but assets[{earlier}] has the same id", index + 2, 21);
+    }
+
+    [Theory]
+    [InlineData("TXTR")]
+    [InlineData("ab12")]
+    [InlineData("0000")]
+    public void Kind_Rules(string kind)
+    {
+        AssetMeta meta = ReadSuccess(Sidecar(Entry("", 0), Entry("a", 1, $"\"{kind}\"")));
+
+        Assert.Equal(AssetKind.FromCode(kind), meta.Assets[1].Kind);
+    }
+
+    [Theory]
+    [InlineData("\"TXT\"", "")]
+    [InlineData("\"TXTRS\"", "")]
+    [InlineData("\"TX-R\"", "")]
+    [InlineData("\"TXT \"", "")]
+    [InlineData("\"TXT\u00e9\"", "")]
+    [InlineData("\"\"", "")]
+    [InlineData("null", ", found null")]
+    [InlineData("5", ", found a number")]
+    public void Kind_Rules_Refused(string kind, string found)
+    {
+        AssertFailure(Sidecar(Entry("", 0), Entry("a", 1, kind)), "assets[1].kind" + KindRule + found, 3, 69);
+    }
+
+    // Each row adds one property after a valid entry's three: the kind's value is at column 68, and it, the comma and
+    // the space take 8 bytes, so the name is at column 76. "Name" is refused although "name" is there: case counts.
+    [Theory]
+    [InlineData("extra", "extra")]
+    [InlineData("Name", "Name")]
+    [InlineData("", "")]
+    [InlineData("a\\nb\\u001b[31m", "a\\nb\\u001b[31m")]
+    [InlineData(Letters64, Letters64)]
+    [InlineData(Letters64 + "2", Letters64 + "...")]
+    public void Entry_UnknownProperty_Refused(string name, string quoted)
+    {
+        string entry = Entry("", 0)[..^1] + $", \"{name}\": [{{\"name\": 5}}]}}";
+
+        AssertFailure(Sidecar(entry), $"assets[0].{quoted}{UnknownProperty}", 2, 76);
+    }
+
+    [Fact]
+    public void Entry_PropertyNameWrittenWithAnEscape_IsThatProperty()
+    {
+        AssetMeta meta = ReadSuccess(Sidecar(Entry("", 0).Replace("\"name\"", "\"n\\u0061me\"", StringComparison.Ordinal)));
+
+        Assert.Equal("", Assert.Single(meta.Assets).Name);
+    }
+
     /// <summary>One row per rule, broken in an entry after the main one where the rule allows it: the bad entry, the message, and the column.</summary>
     public static TheoryData<string, string, int> Failures => new()
     {
@@ -188,7 +275,9 @@ public sealed class AssetMetaEntryTests
         { """{"name": "b"}""", "assets[2].name must be unique, but \"b\" is a duplicate name: assets[1] has it", 10 },
         { """{"id": "nope"}""", "assets[2].id" + IdRule, 8 },
         { """{"id": null}""", "assets[2].id" + IdRule + ", found null", 8 },
+        { """{"id": "00000000-0000-0000-0000-000000000001"}""", "assets[2].id must be unique, but assets[0] has the same id", 8 },
         { """{"kind": "TXT"}""", "assets[2].kind" + KindRule, 10 },
+        { """{"kid": "TXTR"}""", "assets[2].kid" + UnknownProperty, 2 },
         { """{}""", "assets[2].name is missing", 1 },
         { """{"name": "c", "kind": "TXTR"}""", "assets[2].id is missing", 1 },
         { """{"name": "c", "id": "00000000-0000-0000-0000-000000000003"}""", "assets[2].kind is missing", 1 },
@@ -210,11 +299,16 @@ public sealed class AssetMetaEntryTests
         // Inside one entry, in either order of its properties.
         { [Entry("", 0), """{"kind": "TXT", "name": "B"}"""], "assets[1].kind" + KindRule, 3, 10 },
         { [Entry("", 0), """{"name": "B", "kind": "TXT"}"""], "assets[1].name" + NameRule, 3, 10 },
+        { [Entry("", 0), """{"extra": 1, "id": "nope"}"""], "assets[1].extra" + UnknownProperty, 3, 2 },
+        { [Entry("", 0), """{"id": "nope", "extra": 1}"""], "assets[1].id" + IdRule, 3, 8 },
+        { [Entry("", 0), """{"extra": 1}"""], "assets[1].extra" + UnknownProperty, 3, 2 },
+        { [Entry("", 0), """{"id": "00000000-0000-0000-0000-000000000001", "kind": 5}"""], "assets[1].id must be unique, but assets[0] has the same id", 3, 8 },
 
         // The grammar comes before the order: "A" is before "b", and refused for its letter.
         { [Entry("", 0), Entry("b", 1), Entry("A", 2)], "assets[2].name" + NameRule, 4, 10 },
 
-        // Across entries: a missing property before a later entry's name.
+        // Across entries: a duplicate id, or a missing property, before a later entry's name.
+        { [Entry("", 0), Entry("b", 0), Entry("a", 2)], "assets[1].id must be unique, but assets[0] has the same id", 3, 21 },
         { [Entry("", 0), """{"name": "b"}""", Entry("a", 2)], "assets[1].id is missing", 3, 1 },
         { [Entry("", 0), Entry("b", 1), Entry("a", 0)], "assets[2].name must be after \"b\", the name of assets[1], in ordinal order", 4, 10 },
         { [Entry("a", 0), "null"], MainRule, 2, 10 },

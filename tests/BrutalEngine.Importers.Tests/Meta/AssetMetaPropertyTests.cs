@@ -189,15 +189,6 @@ public sealed class AssetMetaPropertyTests
     }
 
     [Fact]
-    public void Entry_OtherProperties_AreSkipped()
-    {
-        AssetMeta meta = ReadSuccess(Sidecar(
-            assets: """[{"name": "", "extra": {"name": 5, "x": [1, {"id": null}]}, "id": "0f8fad5b-d9cb-469f-a165-70867728950e", "kind": "TXTR", "more": null}]"""));
-
-        Assert.Equal("", Assert.Single(meta.Assets).Name);
-    }
-
-    [Fact]
     public void Properties_CheckedInDocumentOrder_BeforeMissingOnes()
     {
         // compression comes before the importer in the text, so its error is reported, not the importer's.

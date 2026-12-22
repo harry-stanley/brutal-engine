@@ -46,7 +46,7 @@ public sealed record AssetMeta
     /// <value>
     /// The <c>assets</c> list of the sidecar, the main asset (name <c>""</c>) first. As returned by
     /// <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/>, it has 1 to 1,024 entries, the others in ordinal order of their
-    /// names, and no two have the same name.
+    /// names, and no two have the same name or id.
     /// </value>
     public required IReadOnlyList<AssetMetaEntry> Assets { get; init; }
 
@@ -116,11 +116,11 @@ public sealed record AssetMeta
     /// </description></item>
     /// <item><description>An entry that isn't an object.</description></item>
     /// <item><description>
-    /// The entry's properties, in document order. A <c>name</c>
+    /// The entry's properties, in document order. One other than <c>name</c>, <c>id</c> and <c>kind</c>. A <c>name</c>
     /// that isn't a string of valid Unicode text; in the first entry, isn't <c>""</c>; in a later one, doesn't match
     /// <c>^[a-z0-9][a-z0-9._-]{0,63}$</c>, then equals the name of the entry before it or doesn't come after that name in
     /// ordinal order (<see cref="string.CompareOrdinal(string, string)"/>). An <c>id</c> that isn't an
-    /// <see cref="AssetId"/> text form. A <c>kind</c> that
+    /// <see cref="AssetId"/> text form, then is the id of an earlier entry, in either letter case. A <c>kind</c> that
     /// isn't an <see cref="AssetKind"/> code.
     /// </description></item>
     /// <item><description>The first missing of <c>name</c>, <c>id</c> and <c>kind</c>.</description></item>
@@ -130,13 +130,13 @@ public sealed record AssetMeta
     /// <remarks>
     /// <para>
     /// Not checked here: whether the importer is in the registry, the settings version against the importer's, the
-    /// settings against the importer's schema, unknown properties inside <c>settings</c> or an entry, whether the strings
-    /// in those are valid Unicode text, whether an entry's id is unique, and each entry's kind against the asset the importer produces.
+    /// settings against the importer's schema, unknown properties inside <c>settings</c>, whether the strings in it are
+    /// valid Unicode text, and each entry's kind against the asset the importer produces.
     /// </para>
     /// <para>
     /// Deserialisation goes through source-generated metadata, never reflection, so it works under NativeAOT. Safe to
     /// call from any thread. Allocates the result, a JSON document for the settings and, while checking, the names and
-    /// strings it compares.
+    /// strings it compares and a table of the ids.
     /// </para>
     /// </remarks>
     public static Result<AssetMeta> Read(ReadOnlySpan<byte> utf8Json, VfsPath path) => Read(utf8Json, path, out _);
@@ -216,6 +216,9 @@ public sealed record AssetMeta
 
     private const string AssetNameRule =
         "an asset name: a lower-case ASCII letter or digit, then at most 63 lower-case ASCII letters, digits, '.', '_' or '-'";
+
+    private const string AssetIdRule =
+        "an asset id: 32 hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero";
 
     private static ReadOnlySpan<byte> Utf8ByteOrderMark => [0xEF, 0xBB, 0xBF];
 
@@ -426,6 +429,7 @@ public sealed record AssetMeta
 
         long arrayAt = reader.TokenStartIndex;
         string previousName = string.Empty;
+        Dictionary<AssetId, int> ids = [];
         int index = 0;
         for (; reader.Read() && reader.TokenType != JsonTokenType.EndArray; index++)
         {
@@ -434,7 +438,7 @@ public sealed record AssetMeta
                 return new Problem(Invariant($"assets must have 1 to {MaxAssets} entries, found more"), reader.TokenStartIndex);
             }
 
-            if (CheckEntry(ref reader, index, ref previousName) is { } problem)
+            if (CheckEntry(ref reader, index, ref previousName, ids) is { } problem)
             {
                 return problem;
             }
@@ -443,11 +447,12 @@ public sealed record AssetMeta
         return index > 0 ? null : new Problem(Invariant($"assets must have 1 to {MaxAssets} entries, found none"), arrayAt);
     }
 
-    /// <summary>Checks one <c>assets</c> entry: an object with a <c>name</c>, an <c>id</c> and a <c>kind</c>, each following its rule.</summary>
+    /// <summary>Checks one <c>assets</c> entry: an object with exactly a <c>name</c>, an <c>id</c> and a <c>kind</c>, each following its rule.</summary>
     /// <param name="reader">The reader, at the entry's first token. On success, left at its last.</param>
     /// <param name="index">The entry's index.</param>
     /// <param name="previousName">The name of the entry before. On success, this entry's name.</param>
-    private static Problem? CheckEntry(ref Utf8JsonReader reader, int index, ref string previousName)
+    /// <param name="ids">The ids of the entries before, with their indices. This entry's id is added.</param>
+    private static Problem? CheckEntry(ref Utf8JsonReader reader, int index, ref string previousName, Dictionary<AssetId, int> ids)
     {
         if (reader.TokenType != JsonTokenType.StartObject)
         {
@@ -461,16 +466,22 @@ public sealed record AssetMeta
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
             string? property = Text(ref reader);
+            if (property is not ("name" or "id" or "kind"))
+            {
+                return new Problem(
+                    Invariant($"assets[{index}].{Quote(reader.ValueSpan)} isn't an entry property; the properties are name, id and kind"),
+                    reader.TokenStartIndex);
+            }
+
             _ = reader.Read();
             string? text = Text(ref reader);
             string? expected = property switch
             {
                 "name" => text is null ? "a string" : ExpectedName(text, index, previousName),
-                "id" => AssetId.TryParse(text, out _)
-                    ? null
-                    : "an asset id: 32 hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero",
-                "kind" => AssetKind.TryFromCode(text, out _) ? null : "an asset kind: four ASCII letters or digits",
-                _ => null, // Other entry properties aren't checked here.
+                "id" => !AssetId.TryParse(text, out AssetId id) ? AssetIdRule
+                    : ids.TryAdd(id, index) ? null
+                    : Invariant($"unique, but assets[{ids[id]}] has the same id"),
+                _ => AssetKind.TryFromCode(text, out _) ? null : "an asset kind: four ASCII letters or digits",
             };
             if (expected is not null)
             {
@@ -480,7 +491,6 @@ public sealed record AssetMeta
             name = property == "name" ? text : name;
             hasId |= property == "id";
             hasKind |= property == "kind";
-            reader.Skip();
         }
 
         if (name is null || !hasId || !hasKind)
