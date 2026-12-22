@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using BrutalEngine.Audio.Internal;
+using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using Xunit;
@@ -75,6 +76,9 @@ internal sealed class EngineRig : IDisposable
         return samples;
     }
 
+    /// <summary>Moves the mixer on to a frame, a multiple of 256, as if it had mixed every one before it.</summary>
+    public void SkipTo(long frame) => NextFrame(Engine.Mixer) = frame;
+
     /// <summary>Takes every published command.</summary>
     public List<AudioCommand> TakeCommands()
     {
@@ -120,6 +124,10 @@ internal sealed class EngineRig : IDisposable
     // AudioClip has no reference count to read: this binds to its private field by name at run time.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_references")]
     private static extern ref long References(AudioClip clip);
+
+    // No test can render that far: this binds to the mixer's private field by name at run time.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_nextFrame")]
+    private static extern ref long NextFrame(Mixer mixer);
 
     private sealed class RecordingSink : ILogSink
     {

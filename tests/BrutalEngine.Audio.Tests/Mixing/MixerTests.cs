@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core.Logging;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Audio.Tests.Mixing;
@@ -77,7 +78,8 @@ public sealed class MixerTests
         {
             using EngineRig rig = new();
             _ = rig.Engine.Play(Ramp(rig, 900), new AudioPlayOptions());
-            _ = rig.Engine.Play(Ramp(rig, 300), new AudioPlayOptions { StartAt = new AudioTime(100), Volume = 0.5f });
+            _ = rig.Engine.Play(
+                Ramp(rig, 300), new AudioPlayOptions { StartAt = new AudioTime(100), Volume = 0.5f, Loops = 9, LoopStartFrame = 290 });
             _ = rig.Engine.Play(Ramp(rig, 2_000), new AudioPlayOptions { StartAt = new AudioTime(1_500) });
             rig.Engine.Update();
             List<float> samples = [];
@@ -175,6 +177,172 @@ public sealed class MixerTests
             samples);
     }
 
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(1, 2)]
+    [InlineData(1, -1)]
+    [InlineData(3, 0)]
+    [InlineData(3, 2)]
+    [InlineData(3, -1)]
+    [InlineData(300, 0)]
+    [InlineData(300, 2)]
+    [InlineData(300, -1)]
+    public void Loops_HaveNoGap(int loopFrames, int loops)
+    {
+        // The loop is the end of a clip of 310 frames, and the first pass starts at frame 200: inside the longest loop.
+        int loopStart = 310 - loopFrames;
+        using EngineRig rig = new();
+        AudioPlayOptions options = new() { StartAt = new AudioTime(100), StartFrame = 200, LoopStartFrame = loopStart, Loops = loops };
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, 310), options);
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(1_500);
+
+        List<int> order = PlayOrder(310, 200, loopStart, loops, 1_400);
+        AssertFrames(1_500, t => t >= 100 && t - 100 < order.Count ? RampFrame(order[t - 100]) : default, samples);
+        Assert.Equal(loops < 0 ? AudioVoiceState.Playing : AudioVoiceState.Finished, rig.Engine.GetState(voice));
+    }
+
+    // The play reaches the mixer when 1,024 frames are mixed. The clip has 300 frames and loops from frame 100 on. An
+    // expected first frame of -1 is no sound at all.
+    [Theory]
+    [InlineData(924, 0, 0, 100, 1)]
+    [InlineData(725, 0, 0, 299, 1)]
+    [InlineData(724, 0, 0, -1, 1)]
+    [InlineData(724, 0, 1, 100, 1)]
+    [InlineData(924, 50, 0, 150, 1)]
+    [InlineData(274, 0, 3, 150, 1)]    // 750 late: 300 of the first pass, two repeats of 200, 50 into the third
+    [InlineData(125, 0, 3, 299, 1)]
+    [InlineData(124, 0, 3, -1, 1)]
+    [InlineData(1, 0, -1, 223, 1)]     // 1,023 late: 300, three repeats of 200, 123 into the fourth
+    [InlineData(1_023, 0, 0, 1, 1)]
+    [InlineData(1_024, 0, 0, 0, 0)]
+    [InlineData(0, 0, 0, 0, 0)]        // Immediate, and before it: as soon as possible, never late
+    [InlineData(-5, 0, 0, 0, 0)]
+    public void LateStart_SkipsAhead(int startAt, int startFrame, int loops, int firstFrame, int lateStarts)
+    {
+        using EngineRig rig = new();
+        _ = rig.Render(1_024);
+        AudioPlayOptions options = new() { StartAt = new AudioTime(startAt), StartFrame = startFrame, LoopStartFrame = 100, Loops = loops };
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, 300), options);
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(BlockFrames);
+
+        // The ramp's frame f holds f + 1, so 0 is silence.
+        Assert.Equal(firstFrame + 1f, samples[0]);
+        int late = lateStarts * (1_024 - startAt);
+        List<int> order = PlayOrder(300, startFrame, 100, loops, late + BlockFrames + 1);
+        AssertFrames(BlockFrames, t => late + t < order.Count ? RampFrame(order[late + t]) : default, samples);
+        bool ended = order.Count <= late + BlockFrames;
+        Assert.Equal(ended ? AudioVoiceState.Finished : AudioVoiceState.Playing, rig.Engine.GetState(voice));
+        rig.Engine.Update();
+        Assert.Equal(ended ? AudioFinishReason.Ended : AudioFinishReason.None, rig.Engine.GetEntry(voice.Value).FinishReason);
+        _ = rig.Render(BlockFrames);
+        Assert.Equal(lateStarts, rig.Engine.Mixer.LateStarts);
+    }
+
+    [Fact]
+    public void LateStart_ByALongTime_LandsExactly()
+    {
+        // 2^62 frames are mixed when a play for frame 1 arrives. Behind the first pass of 300 frames that leaves 2^62 - 301,
+        // which is 3 more than a multiple of the loop's 200 frames: the voice goes on at clip frame 103.
+        using EngineRig rig = new();
+        rig.SkipTo(1L << 62);
+        AudioPlayOptions options = new() { StartAt = new AudioTime(1), LoopStartFrame = 100, Loops = -1 };
+        _ = rig.Engine.Play(Ramp(rig, 300), options);
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(BlockFrames);
+
+        AssertFrames(BlockFrames, t => RampFrame(100 + ((3 + t) % 200)), samples);
+    }
+
+    [Fact]
+    public void RandomPlays_MatchReference()
+    {
+        // Each format in mono and stereo. Sample i holds i + 1; in Int16 that is a fraction of 32,768.
+        (int Channels, int Frames, bool Int16)[] kinds = [(1, 1, true), (2, 40, true), (1, 300, false), (2, 700, false)];
+        float[] pans = [-1f, -0.5f, 0f, 0.5f, 1f];
+        (float Left, float Right)[] mono = [(1f, 0f), (0.92387953f, 0.38268343f), (Centre, Centre), (0.38268343f, 0.92387953f), (0f, 1f)];
+        (float Left, float Right)[] stereo = [(1f, 0f), (1f, 0.5f), (1f, 1f), (0.5f, 1f), (0f, 1f)];
+        int late = 0;
+        int repeated = 0;
+
+        // Eight plays, two before each of four renders. The numbers of a play pick its options.
+        Gen.Select(Gen.Int[0, 999_999].Array[7].Array[8], Gen.Int[1, 900].Array[4]).Sample(
+            (plays, renders) =>
+            {
+                using EngineRig rig = new(maxVoices: 8);
+                AudioClip[] clips = [.. kinds.Select(kind => rig.Clip(Payload(kind.Channels, kind.Frames, kind.Int16)))];
+                List<(uint Slot, int[] Numbers, int MixedFrames)> voices = [];
+                List<float> samples = [];
+                for (int i = 0; i < plays.Length; i++)
+                {
+                    int[] n = plays[i];
+                    int frames = kinds[n[0] % 4].Frames;
+                    AudioVoice voice = rig.Engine.Play(clips[n[0] % 4], new AudioPlayOptions
+                    {
+                        Pan = pans[n[1] % 5],
+                        Volume = n[2] % 5 * 0.5f,
+                        StartAt = new AudioTime((n[3] % 2_000) - 100),
+                        StartFrame = n[4] % frames,
+                        LoopStartFrame = n[5] % frames,
+                        Loops = (n[6] % 6) - 1,
+                    });
+
+                    // Whole blocks are mixed, so a play now starts behind the last one.
+                    int rendered = samples.Count / 2;
+                    int blocks = (rendered + BlockFrames - 1) / BlockFrames;
+                    voices.Add((voice.Value.Index, n, blocks * BlockFrames));
+                    if (i % 2 == 1)
+                    {
+                        rig.Engine.Update();
+                        samples.AddRange(rig.Render(renders[i / 2]));
+                    }
+                }
+
+                // The mixer adds its voices up in the order of their slots. Two voices of one slot never overlap.
+                float[] expected = new float[samples.Count];
+                foreach ((_, int[] n, int mixed) in voices.OrderBy(voice => voice.Slot))
+                {
+                    (int channels, int frames, bool int16) = kinds[n[0] % 4];
+                    (float left, float right) = (channels == 1 ? mono : stereo)[n[1] % 5];
+                    float volume = n[2] % 5 * 0.5f;
+                    int startAt = (n[3] % 2_000) - 100;
+                    int skipped = startAt > 0 ? Math.Max(mixed - startAt, 0) : 0;
+                    int start = Math.Max(startAt, mixed);
+                    List<int> order = PlayOrder(frames, n[4] % frames, n[5] % frames, (n[6] % 6) - 1, skipped + samples.Count);
+                    for (int i = skipped, at = start * 2; i < order.Count && at < expected.Length; i++, at += 2)
+                    {
+                        int sample = order[i] * channels;
+                        expected[at] += Value(sample, int16) * (volume * left);
+                        expected[at + 1] += Value(sample + channels - 1, int16) * (volume * right);
+                    }
+
+                    late += skipped > 0 ? 1 : 0;
+                    repeated += order.Count > frames ? 1 : 0;
+                }
+
+                Assert.Equal(expected, samples.ToArray());
+            },
+            iter: 300,
+            threads: 1);
+
+        Assert.True(late > 100, $"Only {late} plays started late.");
+        Assert.True(repeated > 100, $"Only {repeated} plays repeated.");
+
+        static float Value(int sample, bool int16) => (sample + 1) * (int16 ? 1f / 32_768f : 1f);
+
+        static ClipPayloadWriter Payload(int channels, int frames, bool int16)
+        {
+            IEnumerable<int> values = Enumerable.Range(1, frames * channels);
+            return int16
+                ? ClipPayloadWriter.Int16(channels, [.. values.Select(value => (short)value)])
+                : ClipPayloadWriter.Float32(channels, [.. values.Select(value => (float)value)]);
+        }
+    }
+
     [Fact]
     public void States_FollowTheVoice()
     {
@@ -205,6 +373,21 @@ public sealed class MixerTests
 
         void AssertStates(params AudioVoiceState[] expected) =>
             Assert.Equal(expected, [rig.Engine.GetState(first), rig.Engine.GetState(second), rig.Engine.GetState(third)]);
+    }
+
+    [Fact]
+    public void LastRepeat_IsPlayingToItsEnd()
+    {
+        // 600 frames in all: the last repeat begins in the second block and ends in the third.
+        using EngineRig rig = new();
+        AudioVoice voice = rig.Engine.Play(rig.Clip(frames: 300), new AudioPlayOptions { Loops = 1, LoopStartFrame = 0 });
+        rig.Engine.Update();
+
+        _ = rig.Render(2 * BlockFrames);
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
+
+        _ = rig.Render(BlockFrames);
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(voice));
     }
 
     [Theory]
@@ -241,10 +424,10 @@ public sealed class MixerTests
         // Everything the mixer keeps of the first voice differs from what the second one needs.
         using EngineRig rig = new(maxVoices: 1);
         AudioClip first = rig.Clip(ClipPayloadWriter.Int16(1, [.. Enumerable.Repeat((short)99, 400)]));
-        AudioPlayOptions options = new() { Volume = 2f, Pan = 1f, StartFrame = 10, StartAt = new AudioTime(300) };
+        AudioPlayOptions options = new() { Volume = 2f, Pan = 1f, StartFrame = 10, StartAt = new AudioTime(300), Loops = 1, LoopStartFrame = 5 };
         AudioVoice old = rig.Engine.Play(first, options);
         rig.Engine.Update();
-        _ = rig.Render(3 * BlockFrames);
+        _ = rig.Render(5 * BlockFrames);
         rig.Engine.Update();
         AudioVoice voice = rig.Engine.Play(Ramp(rig, 300), new AudioPlayOptions());
         Assert.Equal((old.Value.Index, old.Value.Generation + 1), (voice.Value.Index, voice.Value.Generation));
@@ -287,8 +470,8 @@ public sealed class MixerTests
     [Fact]
     public void Render_DoesNotAllocate()
     {
-        // 64 voices are live in every block, in each format. They wait, start and end all the time, and a new play takes
-        // each free slot, so the window covers everything a block does.
+        // 64 voices are live in every block, in each format. They wait, start, start late, repeat and end all the time, and
+        // a new play takes each free slot, so the window covers everything a block does.
         const int Blocks = 10_000;
         using EngineRig rig = new(maxVoices: 64);
         AudioClip[] clips =
@@ -308,7 +491,8 @@ public sealed class MixerTests
 
         Assert.Equal(0, allocated);
         Assert.Equal(64, rig.Engine.LiveVoices);
-        Assert.True(plays > 10 * Blocks, $"Only {plays} voices played.");
+        Assert.True(plays > 5 * Blocks, $"Only {plays} voices played.");
+        Assert.True(rig.Engine.Mixer.LateStarts > Blocks, $"Only {rig.Engine.Mixer.LateStarts} voices started late.");
 
         int RunBlocks(int count)
         {
@@ -319,8 +503,9 @@ public sealed class MixerTests
                 rig.Engine.Update();
                 while (rig.Engine.LiveVoices < 64)
                 {
-                    AudioTime start = new(rig.Engine.Time.Frame + (plays % 300));
-                    _ = rig.Engine.Play(clips[plays++ % 4], new AudioPlayOptions { StartAt = start });
+                    AudioTime start = new(rig.Engine.Time.Frame + (plays % 300) - 100);
+                    _ = rig.Engine.Play(clips[plays % 4], new AudioPlayOptions { StartAt = start, Loops = plays % 3, LoopStartFrame = 600 });
+                    plays++;
                 }
 
                 rig.Engine.Update();
@@ -372,16 +557,19 @@ public sealed class MixerTests
             for (int i = 0; i < Plays && goesOn(); i++)
             {
                 int frames = 1 + (i * 37 % 600);
+                int loopStart = frames / 2;
+                AudioPlayOptions options = new() { Loops = i % 3, LoopStartFrame = loopStart };
                 using (var clip = AudioClip.Create(Ones(frames), new AudioFormat(48_000, 2), memory))
                 {
-                    while (rig.Engine.Play(clip, new AudioPlayOptions()).IsNone && goesOn())
+                    while (rig.Engine.Play(clip, options).IsNone && goesOn())
                     {
                         rig.Engine.Update();
                     }
                 }
 
                 rig.Engine.Update();
-                expected += frames;
+                int repeated = options.Loops * (frames - loopStart);
+                expected += frames + repeated;
             }
         });
 
@@ -495,6 +683,29 @@ public sealed class MixerTests
     }
 
     private static (float Left, float Right) RampFrame(long frame) => (frame + 1, -(frame + 1));
+
+    /// <summary>The frames of a clip in the order a voice plays them, stepped one by one, up to a limit.</summary>
+    private static List<int> PlayOrder(int frames, int startFrame, int loopStart, int loops, int limit)
+    {
+        List<int> order = [];
+        for (int frame = startFrame; order.Count < limit; frame++)
+        {
+            if (frame == frames)
+            {
+                if (loops == 0)
+                {
+                    break;
+                }
+
+                loops -= loops > 0 ? 1 : 0;
+                frame = loopStart;
+            }
+
+            order.Add(frame);
+        }
+
+        return order;
+    }
 
     /// <summary>Compares every sample with what <paramref name="expected"/> gives for its frame.</summary>
     private static void AssertFrames(int frames, Func<int, (float Left, float Right)> expected, float[] actual)
