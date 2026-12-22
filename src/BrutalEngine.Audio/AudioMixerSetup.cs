@@ -83,8 +83,13 @@ public sealed record AudioMixerSetup
     /// The checks, in order: <see cref="Buses"/> isn't <see langword="null"/>. For one bus after another: it isn't
     /// <see langword="null"/>; its name's grammar; no bus before it has that name; <see cref="AudioBusSetup.Volume"/>;
     /// <see cref="AudioBusSetup.Pan"/>; <see cref="AudioBusSetup.Effects"/> isn't <see langword="null"/> and holds at most
-    /// 4; the effects, one after another. Then the number of buses, the built-in ones included; and every parent, which
-    /// must exist, and which <c>master</c> must not have.
+    /// 4; the effects, one after another. Then the number of buses, the built-in ones included; every parent, which must
+    /// exist, and which <c>master</c> must not have; and last, cycles.
+    /// </para>
+    /// <para>
+    /// A cycle's message lists exactly the buses in it, each before the one it feeds, as <c>a -> b -> a</c>. It starts
+    /// with the one that comes first in <see cref="Buses"/>, whichever buses lead into the cycle; with several cycles,
+    /// that also decides which one is reported.
     /// </para>
     /// <para>
     /// A message doesn't depend on the culture. A name that breaks the grammar can hold anything, so only its first 64
@@ -133,7 +138,7 @@ public sealed record AudioMixerSetup
             : Connect(buses, indices);
     }
 
-    /// <summary>Finds every bus's parent.</summary>
+    /// <summary>Finds every bus's parent and refuses cycles.</summary>
     private static Result<ResolvedBus[]> Connect(List<AudioBusSetup> buses, Dictionary<string, int> indices)
     {
         var resolved = new ResolvedBus[buses.Count];
@@ -156,7 +161,37 @@ public sealed record AudioMixerSetup
             resolved[i] = new(bus, parent);
         }
 
+        for (int i = 0; i < resolved.Length; i++)
+        {
+            // A bus is in a cycle when following the parents from it leads back to it. A walk that gets caught in a cycle
+            // the bus isn't part of never does, so it ends after as many steps as there are buses.
+            int at = resolved[i].ParentIndex;
+            for (int steps = 1; at >= 0 && at != i && steps < resolved.Length; steps++)
+            {
+                at = resolved[at].ParentIndex;
+            }
+
+            if (at == i)
+            {
+                return Invalid(i, buses[i], $"its parents form a cycle: {DescribeCycle(resolved, i)}");
+            }
+        }
+
         return resolved;
+    }
+
+    /// <summary>Names a cycle's buses from one of them back to it, each before the one it feeds.</summary>
+    private static string DescribeCycle(ResolvedBus[] buses, int start)
+    {
+        StringBuilder names = new(buses[start].Bus.Name);
+        int at = start;
+        do
+        {
+            at = buses[at].ParentIndex;
+            _ = names.Append(" -> ").Append(buses[at].Bus.Name);
+        }
+        while (at != start);
+        return names.ToString();
     }
 
     /// <summary>Checks everything about a bus but its parent, and returns the first problem or null.</summary>

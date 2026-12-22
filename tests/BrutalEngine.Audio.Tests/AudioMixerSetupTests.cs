@@ -232,7 +232,32 @@ public sealed class AudioMixerSetupTests
         }
     }
 
-    // The order: the rules of one bus as in the first rows, for one bus after another; the number of buses; every parent.
+    // Each word is a bus, with its parent after '>'. The message starts with the cycle's first bus in the list, whichever
+    // bus leads into it.
+    [Theory]
+    [InlineData("a>a", "bus 0 'a': its parents form a cycle: a -> a")]
+    [InlineData("a>b b>a", "bus 0 'a': its parents form a cycle: a -> b -> a")]
+    [InlineData("a>c b>a c>b", "bus 0 'a': its parents form a cycle: a -> c -> b -> a")]
+    [InlineData("x>a a>a", "bus 1 'a': its parents form a cycle: a -> a")]
+    [InlineData("x>b a>b b>a", "bus 1 'a': its parents form a cycle: a -> b -> a")]
+    [InlineData("x>y y>c z>b a>b b>c c>a", "bus 3 'a': its parents form a cycle: a -> b -> c -> a")]
+    [InlineData("x>c c>d d>c a>b b>a", "bus 1 'c': its parents form a cycle: c -> d -> c")]
+    [InlineData("ok sfx>music master music>sfx", "bus 1 'sfx': its parents form a cycle: sfx -> music -> sfx")]
+    [InlineData("a>master master>a", "bus 1 'master': it must have no parent")]
+    public void Cycles_AreNamed(string graph, string problem) => AssertInvalid(Graph(graph), problem);
+
+    // Every bus but master can be in one cycle: 63 of them.
+    [Fact]
+    public void LongestCycle_IsNamed()
+    {
+        string[] names = [.. UserBuses(59).Select(bus => bus.Name), .. _builtIns[1..]];
+        AudioMixerSetup setup = Graph(string.Join(' ', names.Select((name, i) => $"{name}>{names[(i + 1) % names.Length]}")));
+
+        AssertInvalid(setup, $"bus 0 'user0': its parents form a cycle: {string.Join(" -> ", names)} -> user0");
+    }
+
+    // The order: the rules of one bus as in the first rows, for one bus after another; the number of buses; every parent;
+    // the cycles.
     [Theory]
     [InlineData("name, volume", "bus 0 'Wind': " + NameRule)]
     [InlineData("used name, volume", "bus 1 'wind': the name is already used by bus 0")]
@@ -248,6 +273,7 @@ public sealed class AudioMixerSetupTests
     [InlineData("count, parent", "66 buses with the built-in ones, expected at most 64")]
     [InlineData("two bad parents", "bus 0 'wind': its parent 'x' isn't a bus of the setup")]
     [InlineData("parent, master's parent", "bus 0 'wind': its parent 'x' isn't a bus of the setup")]
+    [InlineData("cycle, a later bus's parent", "bus 2 'hail': its parent 'x' isn't a bus of the setup")]
     public void TwoFaults_FirstReported(string faults, string problem)
     {
         AudioBusSetup rain = new() { Name = "rain" };
@@ -269,6 +295,8 @@ public sealed class AudioMixerSetupTests
             "count, parent" => [orphan, .. UserBuses(60)],
             "two bad parents" => [orphan, rain with { Parent = "y" }],
             "parent, master's parent" => [orphan, new() { Name = "master", Parent = "wind" }],
+            "cycle, a later bus's parent" =>
+                [_wind with { Parent = "rain" }, rain with { Parent = "wind" }, orphan with { Name = "hail" }],
             _ => throw new ArgumentOutOfRangeException(nameof(faults), faults, "No such faults."),
         };
 
@@ -327,4 +355,11 @@ public sealed class AudioMixerSetupTests
 
     private static AudioBusSetup[] UserBuses(int count) =>
         [.. Enumerable.Range(0, count).Select(i => new AudioBusSetup { Name = $"user{i}" })];
+
+    /// <summary>A setup from words like <c>steps</c> and <c>steps>sfx</c>: a bus, and a bus with its parent.</summary>
+    private static AudioMixerSetup Graph(string graph)
+    {
+        IEnumerable<string[]> words = graph.Split(' ').Select(word => word.Split('>'));
+        return new() { Buses = [.. words.Select(bus => new AudioBusSetup { Name = bus[0], Parent = bus.ElementAtOrDefault(1) })] };
+    }
 }
