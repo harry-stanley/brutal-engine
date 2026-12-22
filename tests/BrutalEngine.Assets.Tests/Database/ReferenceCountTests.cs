@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Assets.Tests.Packs;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Assets.Tests.Database;
@@ -17,6 +19,11 @@ namespace BrutalEngine.Assets.Tests.Database;
 /// </summary>
 public sealed class ReferenceCountTests : IDisposable
 {
+    // Rounds of the allocation windows: enough that one stray allocation per call can't hide.
+    private const int AllocationRounds = 1_000;
+
+    private const int ModelAssets = 10;
+
     private readonly RecordingSink _sink = new();
     private readonly Logger _logger;
     private readonly List<AssetPack> _opened = [];
@@ -369,6 +376,107 @@ public sealed class ReferenceCountTests : IDisposable
         }
     }
 
+    // Ten assets, and a model of them written from the design note: the counts, the handles, the objects, the order of the
+    // unloads, and what the loader saw. Every step is compared, and so is the disposal at the end.
+    [Fact]
+    public void RandomSequences_MatchModel()
+    {
+        AssetPack pack = Open(Heroes(ModelAssets));
+        int revived = 0;
+        int reloaded = 0;
+        int refused = 0;
+
+        // Of ten calls: three loads, two additions, four releases and one safe point, each of a random asset.
+        Gen.Select(Gen.Int[0, 9], Gen.Int[1, ModelAssets]).Array[1, 150].Sample(
+            steps =>
+            {
+                TestLoader loader = new("hero");
+                using AssetDatabase database = Create(loader);
+                database.MountPack(pack).ThrowIfFailed();
+                Model model = new(database, loader);
+                foreach ((int call, int number) in steps)
+                {
+                    model.Step(call, number);
+                    model.Compare();
+                }
+
+                model.DisposeAndCompare();
+                revived += model.Revived;
+                reloaded += model.Reloaded;
+                refused += model.Refused;
+            },
+            iter: 200,
+            threads: 1);
+
+        // The sequences reach what the rows above are about: each happened over 200 times in every run that was counted.
+        Assert.True(revived > 20 && reloaded > 20 && refused > 20, $"{revived} revived, {reloaded} loaded again, {refused} refused");
+    }
+
+    [Fact]
+    public void SteadyCalls_DoNotAllocate()
+    {
+        const int Pending = 256;
+        Mount(Heroes(Pending + 2));
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, Pending + 2).Select(Load)];
+        AssetHandle<Hero> kept = heroes[Pending + 1];
+
+        // Warms up every call of the windows: the last release and the unload of one asset, too.
+        _ = Exercise(kept, 1);
+        ReleaseAll(heroes.AsSpan(Pending, 1));
+        ProcessIdle(1);
+
+        // A collection between warm-up and the windows rebuilds any cache that only a weak handle keeps.
+        GC.Collect();
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        long checksum = Exercise(kept, AllocationRounds);
+        long counted = GC.GetAllocatedBytesForCurrentThread();
+        ProcessIdle(AllocationRounds);
+        long idle = GC.GetAllocatedBytesForCurrentThread();
+        ReleaseAll(heroes.AsSpan(0, Pending));
+        long released = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.Equal((0, 0, 0), (counted - start, idle - counted, released - idle));
+
+        // Per round, 2 references with the added one, and 1 without it. And all of the last releases were noticed.
+        Assert.Equal(AllocationRounds * 3L, checksum);
+        Assert.Single(_heroes.Released);
+        _database.ProcessCompletions();
+        Assert.Equal(Pending + 1, _heroes.Released.Count);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private long Exercise(AssetHandle<Hero> handle, int rounds)
+    {
+        long checksum = 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            _database.AddReference(handle);
+            checksum += _database.GetReferenceCount(handle);
+            _database.Release(handle);
+            checksum += _database.GetReferenceCount(handle);
+        }
+
+        return checksum;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ProcessIdle(int rounds)
+    {
+        for (int i = 0; i < rounds; i++)
+        {
+            _database.ProcessCompletions();
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ReleaseAll(ReadOnlySpan<AssetHandle<Hero>> handles)
+    {
+        foreach (AssetHandle<Hero> handle in handles)
+        {
+            _database.Release(handle);
+        }
+    }
+
     // Every member that takes a handle refuses this one.
     private void AssertStale(AssetHandle<Hero> handle)
     {
@@ -423,4 +531,126 @@ public sealed class ReferenceCountTests : IDisposable
 
     // The ids sort by number, so a pack's entries are in the order of theirs.
     private static AssetId Id(int number) => AssetId.Parse($"0f8fad5b-d9cb-469f-a165-70867728{number:0000}");
+
+    // Mirrors the calls of one database, with plain lists.
+    private sealed class Model(AssetDatabase database, TestLoader loader)
+    {
+        private readonly Dictionary<int, Entry> _alive = [];
+        private readonly Dictionary<int, AssetHandle<Hero>> _stale = [];
+        private readonly HashSet<AssetHandle<Hero>> _handles = [];
+        private readonly List<int> _pending = [];
+        private readonly List<int> _loaded = [];
+        private readonly List<string> _released = [];
+
+        public int Revived { get; private set; }
+
+        public int Reloaded { get; private set; }
+
+        public int Refused { get; private set; }
+
+        public void Step(int call, int number)
+        {
+            _ = _alive.TryGetValue(number, out Entry? entry);
+            if (call < 3)
+            {
+                LoadNow(number, entry);
+            }
+            else if (call == 9)
+            {
+                database.ProcessCompletions();
+                _pending.ForEach(Unload);
+                _pending.Clear();
+            }
+            else if (entry is null)
+            {
+                Refuse<StaleHandleException>(call, number);
+            }
+            else if (entry.Count == 0)
+            {
+                Refuse<InvalidOperationException>(call, number);
+            }
+            else if (call < 5)
+            {
+                database.AddReference(entry.Handle);
+                entry.Count++;
+            }
+            else
+            {
+                database.Release(entry.Handle);
+                if (--entry.Count == 0)
+                {
+                    _pending.Add(number);
+                }
+            }
+        }
+
+        public void Compare()
+        {
+            for (int number = 1; number <= ModelAssets; number++)
+            {
+                Assert.Equal(_alive.TryGetValue(number, out Entry? entry), database.TryGetRecord(Id(number), out _));
+                if (entry is not null)
+                {
+                    Assert.Equal(entry.Count, database.GetReferenceCount(entry.Handle));
+                    Assert.Same(entry.Asset, database.Get(entry.Handle));
+                    Assert.Equal(Id(number), database.GetId(entry.Handle));
+                }
+            }
+
+            Assert.Equal(_loaded.Select(number => $"{number}"), loader.Loaded.Select(hero => hero.Name));
+            Assert.Equal(_released, loader.Released.Select(released => $"{released.Asset.Name} {released.Reason}"));
+        }
+
+        public void DisposeAndCompare()
+        {
+            database.Dispose();
+
+            // The last loaded first, whether an asset has references or not.
+            _released.AddRange(_alive.OrderByDescending(pair => pair.Value.Order).Select(pair => $"{pair.Key} DatabaseDisposed"));
+            Assert.Equal(_released, loader.Released.Select(released => $"{released.Asset.Name} {released.Reason}"));
+        }
+
+        private void LoadNow(int number, Entry? entry)
+        {
+            AssetHandle<Hero> handle = database.LoadNow<Hero>(Id(number)).Value;
+            if (entry is not null)
+            {
+                Assert.Equal(entry.Handle, handle);
+                Revived += _pending.Remove(number) ? 1 : 0;
+                entry.Count++;
+                return;
+            }
+
+            // No handle is given out twice.
+            Assert.True(_handles.Add(handle));
+            _loaded.Add(number);
+            _alive.Add(number, new Entry(handle, loader.Loaded[^1], _loaded.Count) { Count = 1 });
+            Reloaded += _stale.ContainsKey(number) ? 1 : 0;
+        }
+
+        private void Unload(int number)
+        {
+            _released.Add($"{number} Unloaded");
+            _stale[number] = _alive[number].Handle;
+            _alive.Remove(number);
+        }
+
+        // An asset that was never loaded has no handle to try.
+        private void Refuse<TException>(int call, int number)
+            where TException : Exception
+        {
+            AssetHandle<Hero> handle = _alive.TryGetValue(number, out Entry? entry) ? entry.Handle : _stale.GetValueOrDefault(number);
+            if (!handle.IsNull)
+            {
+                Assert.IsType<TException>(
+                    Xunit.Record.Exception(() => (call < 5 ? (Action<AssetHandle<Hero>>)database.AddReference : database.Release)(handle)));
+                Refused++;
+            }
+        }
+
+        private sealed record Entry(AssetHandle<Hero> Handle, Hero Asset, int Order)
+        {
+            public int Count { get; set; }
+        }
+    }
 }
