@@ -280,4 +280,55 @@ public sealed class RecordTests
             GC.Collect();
         }
     }
+
+    [Fact]
+    public void SteadyFrames_DoNotAllocate()
+    {
+        using RendererRig rig = new();
+        rig.Options = rig.Options with { MaxInstancesPerFrame = 10_000 };
+        Renderer2D renderer = rig.Renderer;
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        TextureViewHandle[] textures = [renderer.WhiteTexture, rig.NewTexture().View];
+
+        // 5,000 sprites in each of two views, in 50 batches. The packet is filled again each frame.
+        Sprite2D[] sprites = [.. Enumerable.Range(0, 5_000).Select(i => RendererRig.At(i % 300, textures[i / 100 % 2]) with { Order = (short)(i / 100) })];
+        FramePacket2D packet = rig.NewPacket(sprites);
+        RenderView2D view = RendererRig.View(swapchain, packet);
+        RenderView2D[] views = [view with { Clear = new ColorValue(0, 0, 0, 1) }, view with { Camera = Camera2D.Default with { Position = new Vector2(1f, 1f) } }];
+        (rig.Script.RecordCalls, rig.Script.RecordPlans) = (false, false);
+
+        // One frame for each of the device's frame slots.
+        _ = Frames(new GraphicsDeviceOptions { Logger = rig.Options.Logger }.FramesInFlight);
+        GC.Collect();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        int drawn = Frames(1_000);
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Equal(2_000, drawn);
+        (rig.Script.RecordCalls, rig.Script.RecordPlans) = (true, true);
+        RecordedPass[] passes = rig.Draw(views).Passes;
+        Assert.Equal([(50, 5_000), (50, 5_000)], passes.Select(pass => (pass.Draws.Count, pass.Draws.Sum(draw => draw.Arguments.InstanceCount))));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        int Frames(int count)
+        {
+            int recorded = 0;
+            for (int frame = 0; frame < count; frame++)
+            {
+                packet.Clear();
+                sprites.CopyTo(packet.Append(sprites.Length));
+                renderer.Prepare(views);
+                _ = rig.Device.BeginFrame(out CommandList commands);
+                _ = commands.AcquireSwapchainImage(swapchain, out SwapchainImage image);
+                SwapchainFrame2D target = new(swapchain, image);
+                Result result = renderer.Record(commands, new ReadOnlySpan<SwapchainFrame2D>(in target));
+                _ = rig.Device.SubmitFrame(commands);
+                recorded += result.IsSuccess ? renderer.RecordedViews : 0;
+            }
+
+            return recorded;
+        }
+    }
 }
