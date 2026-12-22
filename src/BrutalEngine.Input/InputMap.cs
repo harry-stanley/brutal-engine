@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Input;
@@ -11,17 +12,20 @@ namespace BrutalEngine.Input;
 /// the same. A map holds only what passed the checks, and nothing changes it afterwards.
 /// </para>
 /// <para>
-/// Immutable and safe to use from any thread. <see cref="Create"/> allocates (the copied definition and the tables
-/// its checks use) and so do <see cref="FromJson"/> and <see cref="ToJson"/>, so none of them runs in a frame; no other
-/// member allocates.
+/// Immutable and safe to use from any thread. <see cref="Create"/> allocates (the copied definition, the tables its
+/// checks use and the JSON it hashes) and so do <see cref="FromJson"/> and <see cref="ToJson"/>, so none of them runs in
+/// a frame; no other member allocates.
 /// </para>
 /// </remarks>
 public sealed class InputMap
 {
+    private readonly byte[] _contentHash;
+
     private InputMap(InputMapDefinition definition, int actionCount)
     {
         Definition = definition;
         ActionCount = actionCount;
+        _contentHash = SHA256.HashData(InputMapJsonWriter.Write(definition));
     }
 
     /// <summary>
@@ -36,6 +40,16 @@ public sealed class InputMap
 
     /// <summary>The number of actions in the map, across all its contexts: 0 to 4,096.</summary>
     public int ActionCount { get; }
+
+    /// <summary>
+    /// The SHA-256 hash of the bytes <see cref="ToJson"/> returns, 32 bytes: it identifies the map's content. Computed
+    /// once, by <see cref="Create"/>.
+    /// </summary>
+    /// <remarks>
+    /// Maps with the same content have the same hash on every machine, whether they were created in code or read from a
+    /// file, and whatever the file's layout.
+    /// </remarks>
+    public ReadOnlySpan<byte> ContentHash => _contentHash;
 
     /// <summary>
     /// Copies a definition and checks the rules of the map, its actions and their bindings, creating a map from the copy.

@@ -9,8 +9,9 @@ namespace BrutalEngine.Input;
 
 /// <summary>
 /// Writes a checked definition as the canonical JSON of an input map (docs/design/input.md, section 9), for
-/// <see cref="InputMap.ToJson"/>: the form <see cref="InputMapJson"/> reads, with one text for each content. Allocates;
-/// not used in a frame. Stateless and thread-safe.
+/// <see cref="InputMap.ToJson"/>: the form <see cref="InputMapJson"/> reads, with one text for each content. Changing
+/// what it writes changes every map's <see cref="InputMap.ContentHash"/>. Allocates; not used in a frame. Stateless and
+/// thread-safe.
 /// </summary>
 internal static class InputMapJsonWriter
 {

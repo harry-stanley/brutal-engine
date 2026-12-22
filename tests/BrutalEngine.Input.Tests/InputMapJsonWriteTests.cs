@@ -11,10 +11,13 @@ using Xunit;
 
 namespace BrutalEngine.Input.Tests;
 
-// InputMap.ToJson: the canonical form of docs/design/input.md, section 9. The fixture,
+// InputMap.ToJson and InputMap.ContentHash: the canonical form of docs/design/input.md, section 9. The fixture,
 // Fixtures/input-map.json, and every expected text here are written by hand from its rules.
 public sealed class InputMapJsonWriteTests
 {
+    // sha256sum tests/BrutalEngine.Input.Tests/Fixtures/input-map.json
+    private const string FixtureSha256 = "8c0ffee65dba0dd68648c461e7c53f180ed2fdfbee95abdc7afb829dc468ad3b";
+
     private static readonly InputControl _wheel = InputControl.ForMouseWheel(AxisComponent.Y);
 
     // Each property with a default, as the kind of object it is in and its name.
@@ -212,6 +215,40 @@ public sealed class InputMapJsonWriteTests
             InputMap.FromJson(json).Error.Message);
     }
 
+    [Fact]
+    public void ContentHash_MatchesLiteral()
+    {
+        Assert.Equal(FixtureSha256, Hash(Create(FixtureDefinition())));
+        Assert.Equal(FixtureSha256, Hash(Read(Fixture())));
+    }
+
+    [Fact]
+    public void ContentHash_ChangesWithContent()
+    {
+        // One map with everything set, the same with one property at its default each time, and another name.
+        InputMap all = AllSet();
+        InputMap[] maps =
+        [
+            all,
+            .. _defaults.Select(property => AllSet(property.Level, property.Property)),
+            Create(all.Definition with { Name = "player2" }),
+        ];
+
+        Assert.Equal(maps.Length, maps.Select(Hash).Distinct().Count());
+    }
+
+    [Fact]
+    public void ContentHash_EqualContent_Same()
+    {
+        InputMap map = Axis(InputProcessor.Scale(0f, 1f), Part(CompositePart.Negative, Scancode.Q), Part(CompositePart.Positive, Scancode.E));
+        InputMap other = Axis(InputProcessor.Scale(-0f, 1f), Part(CompositePart.Positive, Scancode.E), Part(CompositePart.Negative, Scancode.Q));
+
+        Assert.Equal(Hash(map), Hash(other));
+
+        static InputMap Axis(InputProcessor processor, params CompositeControl[] parts) =>
+            WithBinding(ActionKind.Axis1D, new() { Composite = CompositeKind.Axis1D, Parts = parts, Processors = [processor] });
+    }
+
     // The map of the fixture. Of the two flags of a context, and of an action, one object sets each on its own and one
     // sets both, so swapping them and writing them in the other order both show.
     private static InputMapDefinition FixtureDefinition() => new()
@@ -363,6 +400,8 @@ public sealed class InputMapJsonWriteTests
         stream.CopyTo(bytes);
         return bytes.ToArray();
     }
+
+    private static string Hash(InputMap map) => Convert.ToHexStringLower(map.ContentHash);
 
     // The first context, action or binding of the map's JSON.
     private static JsonElement First(InputMap map, string level)
