@@ -6,7 +6,7 @@ namespace BrutalEngine.Graphics.Conformance.FrameGraph;
 
 /// <content>
 /// Swapchain images presented: the row opens a window (<see cref="PresentingWindow"/>), so the class runs in
-/// <see cref="SwapchainGroup"/>, alone after the parallel tests.
+/// <see cref="SwapchainGroup"/>.
 /// </content>
 [Collection(SwapchainGroup.Name)]
 public sealed partial class FrameGraphTests(ITestOutputHelper output)

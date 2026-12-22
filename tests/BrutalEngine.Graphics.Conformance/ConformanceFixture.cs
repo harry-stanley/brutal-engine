@@ -26,8 +26,8 @@ namespace BrutalEngine.Graphics.Conformance;
 /// as an error.
 /// </para>
 /// <para>
-/// Made, used and released on the test's thread, which owns the devices. Nothing is shared between tests, so tests run
-/// in parallel.
+/// Made, used and released on the test's thread, which owns the devices. Nothing is shared between tests, but they run
+/// one at a time (<see cref="SuiteConventionTests.EveryTest_RunsAlone"/>).
 /// </para>
 /// </remarks>
 internal sealed class ConformanceFixture
