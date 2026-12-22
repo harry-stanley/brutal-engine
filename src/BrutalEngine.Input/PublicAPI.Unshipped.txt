@@ -128,6 +128,8 @@ BrutalEngine.Input.InputMapDefinition.Name.init -> void
 BrutalEngine.Input.InputOptions
 BrutalEngine.Input.InputOptions.<Clone>$() -> BrutalEngine.Input.InputOptions!
 BrutalEngine.Input.InputOptions.Equals(BrutalEngine.Input.InputOptions? other) -> bool
+BrutalEngine.Input.InputOptions.InitialContexts.get -> System.Collections.Generic.IReadOnlyList<string!>?
+BrutalEngine.Input.InputOptions.InitialContexts.init -> void
 BrutalEngine.Input.InputOptions.InputOptions() -> void
 BrutalEngine.Input.InputOptions.Map.get -> BrutalEngine.Input.InputMap!
 BrutalEngine.Input.InputOptions.Map.init -> void
@@ -142,6 +144,7 @@ BrutalEngine.Input.InputProcessor.Y.get -> float
 BrutalEngine.Input.InputService
 BrutalEngine.Input.InputService.BeginFixedStep() -> void
 BrutalEngine.Input.InputService.BeginFrame(BrutalEngine.Platform.PlatformEventBatch events, System.TimeSpan frameDelta) -> void
+BrutalEngine.Input.InputService.ContextDepth.get -> int
 BrutalEngine.Input.InputService.Fixed.get -> BrutalEngine.Input.InputView!
 BrutalEngine.Input.InputService.FixedStepCount.get -> long
 BrutalEngine.Input.InputService.Frame.get -> BrutalEngine.Input.InputView!
@@ -150,13 +153,17 @@ BrutalEngine.Input.InputService.GetAxis1D(string! name) -> BrutalEngine.Input.Ax
 BrutalEngine.Input.InputService.GetAxis2D(string! name) -> BrutalEngine.Input.Axis2DAction
 BrutalEngine.Input.InputService.GetButton(string! name) -> BrutalEngine.Input.ButtonAction
 BrutalEngine.Input.InputService.GetContext(string! name) -> BrutalEngine.Input.InputContextId
+BrutalEngine.Input.InputService.GetContextAt(int depth) -> BrutalEngine.Input.InputContextId
 BrutalEngine.Input.InputService.GetName(BrutalEngine.Input.ActionId action) -> string!
 BrutalEngine.Input.InputService.GetName(BrutalEngine.Input.InputContextId context) -> string!
 BrutalEngine.Input.InputService.InputService(BrutalEngine.Input.InputOptions! options) -> void
+BrutalEngine.Input.InputService.IsContextActive(BrutalEngine.Input.InputContextId context) -> bool
 BrutalEngine.Input.InputService.IsKeyDown(BrutalEngine.Platform.Scancode scancode) -> bool
 BrutalEngine.Input.InputService.Map.get -> BrutalEngine.Input.InputMap!
 BrutalEngine.Input.InputService.MarkBatchesSkipped() -> void
 BrutalEngine.Input.InputService.Mouse.get -> BrutalEngine.Input.MouseSnapshot
+BrutalEngine.Input.InputService.PopContext(BrutalEngine.Input.InputContextId expectedTop) -> void
+BrutalEngine.Input.InputService.PushContext(BrutalEngine.Input.InputContextId context) -> void
 BrutalEngine.Input.InputService.Rebase() -> void
 BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
 BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Input.ActionId action) -> bool

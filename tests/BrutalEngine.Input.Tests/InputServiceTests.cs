@@ -257,6 +257,11 @@ public sealed partial class InputServiceTests
             "GetName(ActionId)" => (object)service.GetName(button.Id),
             "GetName(InputContextId)" => service.GetName(top),
             "GetContext(String)" => service.GetContext(valid ? "context1" : null!),
+            "PushContext(InputContextId)" => PushContext(service, valid ? contexts[1] : default),
+            "PopContext(InputContextId)" => PopContext(service, top),
+            "IsContextActive(InputContextId)" => service.IsContextActive(top),
+            "get_ContextDepth()" => service.ContextDepth,
+            "GetContextAt(Int32)" => service.GetContextAt(valid ? 0 : -1),
             "get_Kind()" => view.Kind,
             "IsPressed(ButtonAction)" => view.IsPressed(button),
             "WasPressed(ButtonAction)" => view.WasPressed(button),
@@ -267,6 +272,18 @@ public sealed partial class InputServiceTests
             "GetValue(Axis2DAction)" => view.GetValue(valid ? new Axis2DAction(ids[2]) : default),
             _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Add a case for this member."),
         };
+    }
+
+    private static object? PushContext(InputService service, InputContextId context)
+    {
+        service.PushContext(context);
+        return null;
+    }
+
+    private static object? PopContext(InputService service, InputContextId context)
+    {
+        service.PopContext(context);
+        return null;
     }
 
     // Four threads that start together call next perThread times each. Returns every result.

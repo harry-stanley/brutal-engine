@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
@@ -16,9 +17,13 @@ namespace BrutalEngine.Input.Tests;
 /// release and <c>~W</c> for a repeat, with the keycode the event reports after a slash: <c>+W/w</c>. <c>move=3,4</c> is the
 /// mouse's motion and <c>wheel=0,1</c> a turn of the wheel.
 /// </summary>
-internal sealed class ButtonRig(InputMap map)
+internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialContexts = null)
 {
-    public InputService Service { get; } = new(new() { Map = map });
+    public InputService Service { get; } = new(new() { Map = map, InitialContexts = initialContexts });
+
+    /// <summary>The names of the contexts in the stack, the bottom first, with spaces between them.</summary>
+    public string Stack => string.Join(
+        ' ', Enumerable.Range(0, Service.ContextDepth).Select(depth => Service.GetName(Service.GetContextAt(depth))));
 
     /// <summary>
     /// The five reads of a button in the frame's view as one text: <c>held</c> or <c>idle</c>, then <c>+2</c> for two press
@@ -110,7 +115,7 @@ internal sealed class ButtonRig(InputMap map)
 
     /// <summary>
     /// Makes calls, each followed by what the action must read after it in the frame's view and in that of the fixed steps:
-    /// <c>held +1 | idle</c>. A call is <c>step</c>, <c>rebase</c>, or a frame's events.
+    /// <c>held +1 | idle</c>. A call is <c>step</c>, <c>rebase</c>, <c>push menu</c>, <c>pop menu</c>, or a frame's events.
     /// </summary>
     public void AssertBothViews(string action, params string[] callsAndReads)
     {
@@ -123,8 +128,15 @@ internal sealed class ButtonRig(InputMap map)
 
     public void Call(string call)
     {
-        switch (call)
+        string[] words = call.Split(' ');
+        switch (words[0])
         {
+            case "push":
+                Service.PushContext(Service.GetContext(words[1]));
+                break;
+            case "pop":
+                Service.PopContext(Service.GetContext(words[1]));
+                break;
             case "step":
                 Service.BeginFixedStep();
                 break;

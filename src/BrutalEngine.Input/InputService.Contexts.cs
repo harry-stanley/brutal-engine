@@ -1,12 +1,33 @@
 using System;
+using System.Collections.Generic;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Input;
 
-// The contexts.
+// The context stack.
 public sealed partial class InputService
 {
+    /// <summary>The most contexts in the stack.</summary>
+    internal const int MaxContextDepth = 16;
+
     private readonly ContextTable _contexts = new();
+
+    // Slots of the context table, the bottom first. The capacity is the limit, so a push doesn't allocate.
+    private readonly List<int> _stack = new(MaxContextDepth);
+
+    // The slots of the current map's contexts, in the map's order: an index in here is a context's place in the map.
+    private int[] _mapContexts;
+
+    /// <summary>The number of contexts in the stack, 0 to 16.</summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    public int ContextDepth
+    {
+        get
+        {
+            _owner.ThrowIfNotCurrentThread("InputService.ContextDepth");
+            return _stack.Count;
+        }
+    }
 
     /// <summary>Looks up a context by name.</summary>
     /// <param name="name">The context's name, in the current map or an earlier one.</param>
@@ -36,6 +57,109 @@ public sealed partial class InputService
         return _contexts.NameOf(SlotOf(context, nameof(context)));
     }
 
+    /// <summary>Puts a context on top of the stack, so that its actions count: when a menu opens, for example.</summary>
+    /// <remarks>
+    /// <para>
+    /// The change applies at the call and shows at the next <see cref="BeginFrame"/>: <see cref="Frame"/> keeps what it read
+    /// until then. A <see cref="BeginFixedStep"/> before that already works out the axes of the new stack.
+    /// </para>
+    /// <para>
+    /// The contexts below stay in the stack, and their actions go on as before: contexts don't hide controls from each other
+    /// yet. Allocates nothing.
+    /// </para>
+    /// </remarks>
+    /// <param name="context">A context of the current map that isn't in the stack.</param>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="context"/> is <c>default(InputContextId)</c>, or another service gave it out. The message says which.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The current map lacks the context, the context is in the stack already, or the stack has 16. The stack is unchanged.
+    /// </exception>
+    public void PushContext(InputContextId context)
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.PushContext");
+        int slot = SlotOf(context, nameof(context));
+        int place = PlaceOf(slot);
+        string? problem =
+            place < 0 ? "isn't in the current map"
+            : _stack.Contains(slot) ? "is already in the stack"
+            : _stack.Count == MaxContextDepth ? "would be the 17th in the stack, which holds at most 16"
+            : null;
+        if (problem is not null)
+        {
+            throw new InvalidOperationException($"Can't push: context '{_contexts.NameOf(slot)}' {problem}.");
+        }
+
+        _stack.Add(slot);
+        _evaluator.Enter(place);
+    }
+
+    /// <summary>Takes the top context off the stack, so that its actions no longer count: when a menu closes, for example.</summary>
+    /// <remarks>
+    /// <para>
+    /// The change applies at the call and shows at the next <see cref="BeginFrame"/>: <see cref="Frame"/> keeps what it read
+    /// until then. In that frame a button of the context that was still pressed has its release edge, and from then on every
+    /// action of the context reads idle. A <see cref="BeginFixedStep"/> before that already reads 0 for the context's axes.
+    /// </para>
+    /// <para>
+    /// The presses and releases of the context's actions that no fixed step has had yet still reach the next one: they
+    /// happened while the context was in the stack.
+    /// </para>
+    /// <para>The last context can be popped too. With an empty stack every action reads idle. Allocates nothing.</para>
+    /// </remarks>
+    /// <param name="expectedTop">
+    /// The context that the caller takes to be on top, so that pushes and pops in the wrong order show at once.
+    /// </param>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="expectedTop"/> is <c>default(InputContextId)</c>, or another service gave it out. The message says which.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="expectedTop"/> isn't the top of the stack, or the stack is empty. The stack is unchanged.
+    /// </exception>
+    public void PopContext(InputContextId expectedTop)
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.PopContext");
+        int slot = SlotOf(expectedTop, nameof(expectedTop));
+        if (_stack.Count == 0 || _stack[^1] != slot)
+        {
+            string top = _stack.Count == 0 ? "empty" : $"'{_contexts.NameOf(_stack[^1])}'";
+            throw new InvalidOperationException($"Can't pop: context '{_contexts.NameOf(slot)}' isn't the top of the stack, which is {top}.");
+        }
+
+        _stack.RemoveAt(_stack.Count - 1);
+        _evaluator.Leave(PlaceOf(slot));
+    }
+
+    /// <summary>Whether a context is in the stack, at any depth.</summary>
+    /// <param name="context">An id this service gave out.</param>
+    /// <returns><see langword="true"/> when it is. Never for a context that the current map lacks.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="context"/> is <c>default(InputContextId)</c>, or another service gave it out. The message says which.
+    /// </exception>
+    public bool IsContextActive(InputContextId context)
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.IsContextActive");
+        return _stack.Contains(SlotOf(context, nameof(context)));
+    }
+
+    /// <summary>The context at a place in the stack.</summary>
+    /// <param name="depth">The place: 0 is the bottom, <see cref="ContextDepth"/> - 1 the top.</param>
+    /// <returns>The context's id.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="depth"/> is negative, or at least <see cref="ContextDepth"/>.
+    /// </exception>
+    public InputContextId GetContextAt(int depth)
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.GetContextAt");
+        ArgumentOutOfRangeException.ThrowIfNegative(depth);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(depth, _stack.Count);
+        return new InputContextId((ushort)_stack[depth], _token);
+    }
+
     private int SlotOf(InputContextId context, string paramName)
     {
         // The service's token is never 0, so this refuses a default id too.
@@ -49,5 +173,31 @@ public sealed partial class InputService
         }
 
         return context.Slot;
+    }
+
+    // Negative when the current map lacks the context.
+    private int PlaceOf(int slot) => Array.IndexOf(_mapContexts, slot);
+
+    // Drops the contexts the current map lacks. A stack that loses all it had starts over with the map's first one, or a
+    // renamed context would leave the game without input.
+    private void KeepContextsOfMap()
+    {
+        if (_stack.RemoveAll(slot => PlaceOf(slot) < 0) > 0 && _stack.Count == 0)
+        {
+            _stack.Add(_mapContexts[0]);
+        }
+    }
+
+    // An evaluator of the current map in which the stack's contexts count, and nothing that is down.
+    private ActionEvaluator CreateEvaluator()
+    {
+        ActionEvaluator evaluator = new(_map, _actions);
+        foreach (int slot in _stack)
+        {
+            evaluator.Enter(PlaceOf(slot));
+        }
+
+        evaluator.Rebase(_devices.Mouse.Position);
+        return evaluator;
     }
 }

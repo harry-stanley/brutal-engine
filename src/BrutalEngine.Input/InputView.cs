@@ -69,7 +69,11 @@ namespace BrutalEngine.Input;
 /// control, not as a modifier. An action gets one per repeat, however many of its bindings have the key.
 /// </para>
 /// <para>
-/// Contexts have no effect yet, so every action of the map is live.
+/// Only the actions of the contexts in the service's stack count, and an action of any other context reads idle. The views
+/// show a change of the stack from the next frame on (see <see cref="InputService.PushContext"/> and
+/// <see cref="InputService.PopContext"/>). Contexts in the stack don't hide controls from each other yet:
+/// <see cref="InputActionDefinition.PassThrough"/>, <see cref="InputContextDefinition.TextEntry"/> and
+/// <see cref="InputContextDefinition.BlocksLowerContexts"/> have no effect.
 /// </para>
 /// <para>
 /// Get a view once: it belongs to the service, which keeps the same two for its life. Every member throws

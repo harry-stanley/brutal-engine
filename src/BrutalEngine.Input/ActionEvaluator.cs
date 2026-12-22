@@ -26,6 +26,10 @@ namespace BrutalEngine.Input;
 /// before anything else is, the axes included.
 /// </para>
 /// <para>
+/// Only the actions of live contexts are evaluated, and the others read idle. The buttons of a context that goes are
+/// released at the start of the next frame, even when it is back by then.
+/// </para>
+/// <para>
 /// There are two sets of results: the frame's, and the last fixed step's. A frame's edges and amounts are also added to what
 /// is pending, which the next fixed step takes over whole. The levels are the same in both: the step copies the buttons as
 /// they are, and evaluates the axes again, with the pending amounts.
@@ -54,8 +58,10 @@ internal sealed class ActionEvaluator
     private readonly IndexLists<(CompositePart Part, int Control)> _partsOf;
     private readonly IndexLists<InputProcessor> _bindingProcessorsOf;
 
-    // By action, which is its slot in the service's action table. One that the map lacks has no bindings here, so it never
-    // changes and reads idle. An axis action has no state in the arrays of states, and a button no value in those of values.
+    // By action, which is its slot in the service's action table. One that the map lacks has no context and no bindings here,
+    // so it never changes and reads idle. An axis action has no state in the arrays of states, and a button no value in those
+    // of values. A context is a bit here and below: 1 shifted by its place in the map, which has 64 at most.
+    private readonly ulong[] _contextOf;
     private readonly IndexLists<int> _bindingsOf;
     private readonly IndexLists<InputProcessor> _actionProcessorsOf;
     private readonly bool[] _is2D;
@@ -70,9 +76,10 @@ internal sealed class ActionEvaluator
     private Vector2 _pendingMotion;
     private Vector2 _pendingWheel;
 
-    // The slots of the map's axis actions, and of its buttons with KeyRepeat.
-    private readonly int[] _axes;
+    // The slots of the map's buttons, of those with KeyRepeat, and of its axis actions.
+    private readonly int[] _buttons;
     private readonly int[] _repeating;
+    private readonly int[] _axes;
 
     // The scancodes, then the mouse buttons: whether the key or button is down through a press that counted.
     private readonly bool[] _isCounted = new bool[InputDevices.ScancodeCount + (int)MouseButton.X2 + 1];
@@ -80,11 +87,18 @@ internal sealed class ActionEvaluator
     // By AxisComponent: the part of a notch that the wheel has turned so far, negative the other way.
     private readonly float[] _partialNotches = new float[2];
 
-    /// <summary>Creates an evaluator with every action idle and every key and button that is down masked.</summary>
+    // The live contexts, and those that have gone since the last frame started.
+    private ulong _live;
+    private ulong _gone;
+
+    /// <summary>
+    /// Creates an evaluator without a live context, with every action idle and every key and button that is down masked.
+    /// </summary>
     /// <param name="map">The map.</param>
     /// <param name="table">The service's action table, which has the map's actions.</param>
     public ActionEvaluator(InputMap map, ActionTable table)
     {
+        _contextOf = new ulong[table.Count];
         _is2D = new bool[table.Count];
         _thresholds = new float[table.Count];
         _states = new ButtonState[table.Count];
@@ -98,7 +112,8 @@ internal sealed class ActionEvaluator
 
         List<int> axes = [];
         List<int> repeating = [];
-        List<(int Control, int Action)> buttons = [];
+        List<(int Control, int Action)> buttonsOf = [];
+        List<int> buttons = [];
         List<(int Action, int Binding)> bindings = [];
         List<(int Action, InputProcessor Processor)> actionProcessors = [];
         List<(int Binding, int Control)> modifiers = [];
@@ -112,7 +127,8 @@ internal sealed class ActionEvaluator
             actionProcessors.AddRange(action.Processors.Select(processor => ((int)slot, processor)));
             if (action.Kind == ActionKind.Button)
             {
-                buttons.AddRange(action.Bindings.SelectMany(ControlsOf).Distinct().Select(control => (IndexOf(control), (int)slot)));
+                buttons.Add(slot);
+                buttonsOf.AddRange(action.Bindings.SelectMany(ControlsOf).Distinct().Select(control => (IndexOf(control), (int)slot)));
             }
             else
             {
@@ -134,9 +150,19 @@ internal sealed class ActionEvaluator
             }
         }
 
-        _axes = [.. axes];
+        foreach ((int place, InputContextDefinition context) in map.Definition.Contexts.Index())
+        {
+            foreach (InputActionDefinition action in context.Actions)
+            {
+                _ = table.TryFind(action.Name, out ushort slot, out _);
+                _contextOf[slot] = 1UL << place;
+            }
+        }
+
+        _buttons = [.. buttons];
         _repeating = [.. repeating];
-        _buttonsOf = new(_controls.Length, buttons);
+        _axes = [.. axes];
+        _buttonsOf = new(_controls.Length, buttonsOf);
         _bindingsOf = new(table.Count, bindings);
         _actionProcessorsOf = new(table.Count, actionProcessors);
         _modifiersOf = new(bindings.Count, modifiers);
@@ -144,13 +170,41 @@ internal sealed class ActionEvaluator
         _bindingProcessorsOf = new(bindings.Count, bindingProcessors);
     }
 
-    /// <summary>Forgets the edges of the frame before and keeps the levels: the start of a frame.</summary>
+    /// <summary>Makes a context's actions live.</summary>
+    /// <param name="place">The context's place in the map.</param>
+    public void Enter(int place) => _live |= 1UL << place;
+
+    /// <summary>
+    /// Ends the time a context's actions are live. Its buttons keep their state until the next <see cref="BeginFrame"/>, and
+    /// what is pending stays.
+    /// </summary>
+    /// <param name="place">The context's place in the map.</param>
+    public void Leave(int place)
+    {
+        _live &= ~(1UL << place);
+        _gone |= 1UL << place;
+    }
+
+    /// <summary>
+    /// Starts a frame: forgets the edges of the frame before, keeps the levels, and releases the buttons of the contexts that
+    /// have gone.
+    /// </summary>
     public void BeginFrame()
     {
         foreach (ref ButtonState state in _states.AsSpan())
         {
             state.ClearEdges();
         }
+
+        foreach (int action in _buttons)
+        {
+            if ((_gone & _contextOf[action]) != 0)
+            {
+                _states[action].Update(0f, _thresholds[action]);
+            }
+        }
+
+        _gone = 0;
     }
 
     /// <summary>The state of a button action: after the last change, or as the last fixed step took it.</summary>
@@ -202,7 +256,7 @@ internal sealed class ActionEvaluator
         int secondKey = IndexOf(Pack(ControlKind.Keycode, keycode.Value));
         foreach (int action in _repeating)
         {
-            ReadOnlySpan<int> bindings = _bindingsOf[action];
+            ReadOnlySpan<int> bindings = IsLive(action) ? _bindingsOf[action] : [];
             for (int i = 0; i < bindings.Length; i++)
             {
                 int control = _partsOf[bindings[i]][0].Control;
@@ -300,6 +354,8 @@ internal sealed class ActionEvaluator
     private static Vector2 Process(ReadOnlySpan<InputProcessor> processors, Vector2 value, bool is2D) =>
         is2D ? ProcessorMath.Run(processors, value) : new(ProcessorMath.Run(processors, value.X), 0f);
 
+    private bool IsLive(int action) => (_live & _contextOf[action]) != 0;
+
     // Negative when no binding uses the control.
     private int IndexOf(ulong control) => _controls.AsSpan().BinarySearch(control);
 
@@ -334,7 +390,7 @@ internal sealed class ActionEvaluator
         SetAmounts(ControlKind.MouseWheel, wheel);
         foreach (int action in _axes)
         {
-            values[action] = Evaluate(action, _bindingsOf[action]);
+            values[action] = IsLive(action) ? Evaluate(action, _bindingsOf[action]) : Vector2.Zero;
         }
     }
 
@@ -361,7 +417,10 @@ internal sealed class ActionEvaluator
 
         foreach (int action in _buttonsOf[control])
         {
-            _states[action].Update(MagnitudeOf(action, _bindingsOf[action]), _thresholds[action]);
+            if (IsLive(action))
+            {
+                _states[action].Update(MagnitudeOf(action, _bindingsOf[action]), _thresholds[action]);
+            }
         }
     }
 
@@ -377,7 +436,7 @@ internal sealed class ActionEvaluator
             Hold(control, isDown: true);
             foreach (int action in _buttonsOf[control])
             {
-                float magnitude = MagnitudeOf(action, _bindingsOf[action]);
+                float magnitude = IsLive(action) ? MagnitudeOf(action, _bindingsOf[action]) : 0f;
                 _states[action].Pulse(magnitude, _thresholds[action], int.CreateSaturating(MathF.Abs(notches)));
             }
 
