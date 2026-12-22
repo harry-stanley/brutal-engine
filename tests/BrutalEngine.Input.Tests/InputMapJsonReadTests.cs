@@ -40,7 +40,7 @@ public sealed class InputMapJsonReadTests
             {
               "actions": [
                 {
-                  "name": "jump", "kind": "button", "passThrough": true, "pressThreshold": 0.25, "keyRepeat": true,
+                  "name": "jump", "kind": "button", "passThrough": true, "pressThreshold": 0.25,
                   "bindings": [ { "control": "key:Space" }, { "control": "keycode:j" } ]
                 },
                 { "bindings": [ { "control": "mouse-wheel:Y" } ], "kind": "axis1d", "name": "zoom" },
@@ -48,7 +48,7 @@ public sealed class InputMapJsonReadTests
               ],
               "name": "gameplay"
             },
-            { "name": "chat", "textEntry": true, "actions": [ { "name": "send", "kind": "button" } ] },
+            { "name": "chat", "textEntry": true, "actions": [ { "name": "send", "kind": "button", "keyRepeat": true } ] },
             { "name": "pause", "blocksLowerContexts": true }
           ],
           "name": "player",
@@ -59,6 +59,7 @@ public sealed class InputMapJsonReadTests
     [Fact]
     public void EveryKind_ReadsToDefinition()
     {
+        // No object sets two flags, so a reader that swaps them fails.
         InputMapDefinition expected = new()
         {
             Name = "player",
@@ -75,7 +76,6 @@ public sealed class InputMapJsonReadTests
                             Kind = ActionKind.Button,
                             PassThrough = true,
                             PressThreshold = 0.25f,
-                            KeyRepeat = true,
                             Bindings =
                             [
                                 new() { Control = InputControl.ForKey(Scancode.Space) },
@@ -91,7 +91,12 @@ public sealed class InputMapJsonReadTests
                         new() { Name = "move", Kind = ActionKind.Axis2D },
                     ],
                 },
-                new() { Name = "chat", TextEntry = true, Actions = [new() { Name = "send", Kind = ActionKind.Button }] },
+                new()
+                {
+                    Name = "chat",
+                    TextEntry = true,
+                    Actions = [new() { Name = "send", Kind = ActionKind.Button, KeyRepeat = true }],
+                },
                 new() { Name = "pause", BlocksLowerContexts = true },
             ],
         };
@@ -200,6 +205,7 @@ public sealed class InputMapJsonReadTests
     [InlineData("""{"version": 1, "contexts": [{"textEntry": null}]}""", "contexts[0].textEntry")]
     [InlineData("""{"version": 1, "contexts": [{"textEntry": 1}]}""", "contexts[0].textEntry")]
     [InlineData("""{"version": 1, "contexts": [{"blocksLowerContexts": "true"}]}""", "contexts[0].blocksLowerContexts")]
+    [InlineData("""{"version": 1, "contexts": [{"actions": [{"pressThreshold": "0.5"}]}]}""", "contexts[0].actions[0].pressThreshold")]
     public void WrongType_Rejected(string json, string path) => AssertShapeRefused(json, path);
 
     [Theory]
