@@ -52,6 +52,12 @@ public sealed record AssetMeta
     /// <summary>The deepest nesting <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> accepts: 32 objects or arrays, the root object included.</summary>
     internal const int MaxDepth = 32;
 
+    /// <summary>
+    /// The longest property name or string value <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> accepts, in bytes as
+    /// the file writes it between its quotes.
+    /// </summary>
+    internal const int MaxStringBytes = 1024;
+
     /// <summary>The sidecar format version this reader understands.</summary>
     internal const int FormatVersion = 1;
 
@@ -62,17 +68,21 @@ public sealed record AssetMeta
     /// <para>The sidecar, or a failure whose message is <c>&lt;path&gt;: &lt;problem&gt; (line L, column C)</c>: the path, the
     /// problem in the importer's words naming the property, and the 1-based line and column (columns count bytes) of the
     /// offending token. That is the property's value (the second one for a repeated property), the name itself when it
-    /// is unknown or isn't text, and the object's <c>{</c> when a property is missing. The size limit has no position.
+    /// is unknown, too long or isn't text, and the object's <c>{</c> when a property is missing. The size limit has no position.
     /// The name of an unknown or repeated property is quoted as the file writes it, escapes included, and cut to 64
-    /// bytes. The failures, in the order they are checked (<see cref="ErrorKind.InvalidData"/> unless stated):</para>
+    /// bytes; one that is too long or isn't text isn't quoted, and nor is a string that is too long. The failures, in the
+    /// order they are checked (<see cref="ErrorKind.InvalidData"/> unless stated):</para>
     /// <list type="number">
     /// <item><description>
     /// Before anything is parsed: more than 1 MiB, then a leading UTF-8 byte-order mark.
     /// </description></item>
     /// <item><description>
-    /// While the whole input is read once, the first of these reached: malformed JSON, a root that isn't an object,
-    /// nesting deeper than 32 objects or arrays, a property that appears twice in one object (at any depth), a property
-    /// name that isn't valid Unicode text (at any depth), or a <c>version</c> that isn't a whole number.
+    /// While the whole input is read once, the first of these reached, and at one token the first in this order:
+    /// malformed JSON; a root that isn't an object; a property name longer than 1,024 bytes; a property name that isn't
+    /// valid Unicode text; a property that appears twice in one object; a <c>version</c> that isn't a JSON integer or
+    /// doesn't fit an <see cref="int"/>; a string value longer than 1,024 bytes; or nesting deeper than 32 objects or
+    /// arrays. Names and strings are checked at any depth, <c>settings</c> included, and their bytes are counted as the
+    /// file writes them between the quotes, escapes included.
     /// </description></item>
     /// <item><description>
     /// <c>version</c> missing, below 1, or above 1 (<see cref="ErrorKind.Unsupported"/>). This comes before the other
@@ -175,6 +185,9 @@ public sealed record AssetMeta
     /// <summary>The most bytes of a property name that a message quotes.</summary>
     private const int MaxQuotedBytes = 64;
 
+    /// <summary>What <c>version</c> and <c>settingsVersion</c> must be.</summary>
+    private const string VersionRule = "a whole number from 1 to 2147483647";
+
     private const string ImporterRule =
         "an importer id: a lower-case ASCII letter, then at most 31 lower-case ASCII letters, digits or '-'";
 
@@ -191,9 +204,10 @@ public sealed record AssetMeta
         : CheckVersion(utf8Json) ?? CheckProperties(utf8Json);
 
     /// <summary>
-    /// Reads the whole input once, so malformed JSON throws wherever it is, and checks the nesting depth, repeated
-    /// property names in every object, that the root is an object and that its <c>version</c> is 1. The other
-    /// properties are judged only afterwards: a newer sidecar is reported as newer before this version's rules.
+    /// Reads the whole input once, so malformed JSON throws wherever it is, and checks the nesting depth, the length of
+    /// every name and string, repeated property names in every object, that the root is an object and that its
+    /// <c>version</c> is 1. The other properties are judged only afterwards: a newer sidecar is reported as newer before
+    /// this version's rules.
     /// </summary>
     /// <returns>The problem, or <see langword="null"/> when the input is well formed and its version is 1.</returns>
     /// <exception cref="JsonException">The input isn't well-formed JSON.</exception>
@@ -216,6 +230,11 @@ public sealed record AssetMeta
         {
             if (reader.TokenType == JsonTokenType.PropertyName)
             {
+                if (reader.ValueSpan.Length > MaxStringBytes)
+                {
+                    return TooLong(ref reader, "a property name");
+                }
+
                 string? name = Text(ref reader);
                 if (name is null)
                 {
@@ -236,9 +255,14 @@ public sealed record AssetMeta
                     versionAt = reader.TokenStartIndex;
                     if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt32(out version))
                     {
-                        return new Problem("version must be a whole number", versionAt);
+                        return Expected(ref reader, "version", VersionRule, JsonTokenType.Number);
                     }
                 }
+            }
+
+            if (reader.TokenType == JsonTokenType.String && reader.ValueSpan.Length > MaxStringBytes)
+            {
+                return TooLong(ref reader, "a string");
             }
 
             if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
@@ -261,6 +285,10 @@ public sealed record AssetMeta
             : version < FormatVersion ? new Problem(Invariant($"version {version} isn't a sidecar version; the first is {FormatVersion}"), versionAt)
             : null;
     }
+
+    /// <summary>The problem of a name or string longer than <see cref="MaxStringBytes"/>, at the reader's current token.</summary>
+    private static Problem TooLong(ref Utf8JsonReader reader, string what) =>
+        new(Invariant($"{what} is {reader.ValueSpan.Length} bytes, more than the limit of {MaxStringBytes} bytes"), reader.TokenStartIndex);
 
     /// <summary>
     /// Checks the top-level properties of input <see cref="CheckVersion"/> has accepted: each known, of its JSON type
@@ -345,7 +373,7 @@ public sealed record AssetMeta
     private static Problem? CheckSettingsVersion(ref Utf8JsonReader reader) =>
         reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int settingsVersion) && settingsVersion >= 1
             ? null
-            : Expected(ref reader, "settingsVersion", "a whole number from 1 to 2147483647", JsonTokenType.Number);
+            : Expected(ref reader, "settingsVersion", VersionRule, JsonTokenType.Number);
 
     private static Problem? CheckSettings(ref Utf8JsonReader reader)
     {
@@ -453,7 +481,7 @@ public sealed record AssetMeta
     /// <summary>
     /// A property name as a message quotes it: as the file writes it, still escaped (JSON allows no raw LF, CR, ESC or
     /// other character below U+0020 in a name), and at most <see cref="MaxQuotedBytes"/> bytes of it, then <c>...</c>
-    /// when it is longer. The cut never splits a character.
+    /// when it is longer. The cut never splits a character, but it can fall inside a JSON escape.
     /// </summary>
     private static string Quote(ReadOnlySpan<byte> rawName)
     {
