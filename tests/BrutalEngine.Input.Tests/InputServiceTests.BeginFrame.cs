@@ -52,6 +52,23 @@ public sealed partial class InputServiceTests
         Assert.False(service.IsKeyDown(Scancode.S));
     }
 
+    // A refused frame doesn't use the skip up.
+    [Fact]
+    public void MarkBatchesSkipped_NextFrameReleases()
+    {
+        InputService service = Player();
+        service.BeginFrame(new InputBatch().Down(Scancode.W).Down(MouseButton.Left).Events, _delta);
+
+        service.MarkBatchesSkipped();
+        _ = Assert.Throws<ArgumentOutOfRangeException>(() => service.BeginFrame(default, TimeSpan.FromTicks(-1)));
+        Assert.True(service.IsKeyDown(Scancode.W));
+        Assert.Equal(MouseButtons.Left, service.Mouse.Buttons);
+
+        service.BeginFrame(default, _delta);
+        Assert.False(service.IsKeyDown(Scancode.W));
+        Assert.Equal(MouseButtons.None, service.Mouse.Buttons);
+    }
+
     // Every kind a pump can report, the ones the service ignores included. The window's first batch is larger than any
     // batch the service has had.
     [Fact]
@@ -81,27 +98,33 @@ public sealed partial class InputServiceTests
         Assert.Equal(1002, service.FrameCount);
     }
 
+    private static object? MarkBatchesSkipped(InputService service)
+    {
+        service.MarkBatchesSkipped();
+        return null;
+    }
+
     private static object? BeginFrame(InputService service, TimeSpan frameDelta)
     {
         service.BeginFrame(default, frameDelta);
         return null;
     }
 
-    // Every PlatformEventKind, with its own payload. Each time round, W and the middle button go up and down again.
+    // Every PlatformEventKind, with its own payload. Each time round, the window's focus events release W and the middle
+    // button, which then go down, up and down again.
     private static InputBatch EveryKind(InputBatch batch)
     {
         GamepadId pad = new(1);
-        _ = batch.In(_window).Up(Scancode.W).Down(Scancode.W, 'w').Down(Scancode.W, 'w', isRepeat: true)
-            .Up(MouseButton.Middle).Down(MouseButton.Middle).Motion(1, 2, 3, 4).Wheel(0.5f, 1).Text("é");
+        _ = batch.In(_window);
         foreach (PlatformEventKind kind in Enum.GetValues<PlatformEventKind>())
         {
             PlatformEventHeader window = new(kind, _window, 0);
             PlatformEventHeader platform = new(kind, default, 0);
             _ = kind switch
             {
-                // None has no event, and the input kinds are above. The pointer enters after it left.
-                PlatformEventKind.None or PlatformEventKind.WindowMouseEntered or PlatformEventKind.KeyDown
-                    or PlatformEventKind.KeyUp or PlatformEventKind.TextInput or PlatformEventKind.MouseMotion
+                // None has no event, and the input kinds are below, after the window got its focus and the pointer back.
+                PlatformEventKind.None or PlatformEventKind.WindowFocusGained or PlatformEventKind.WindowMouseEntered
+                    or PlatformEventKind.KeyDown or PlatformEventKind.KeyUp or PlatformEventKind.TextInput or PlatformEventKind.MouseMotion
                     or PlatformEventKind.MouseButtonDown or PlatformEventKind.MouseButtonUp
                     or PlatformEventKind.MouseWheel => batch,
                 PlatformEventKind.QuitRequested => batch.Add(PlatformEvent.Create(platform)),
@@ -123,7 +146,10 @@ public sealed partial class InputServiceTests
             };
         }
 
-        return batch.Add(PlatformEventKind.WindowMouseEntered);
+        return batch.Add(PlatformEventKind.WindowFocusGained).Add(PlatformEventKind.WindowMouseEntered)
+            .Down(Scancode.W, 'w').Down(Scancode.W, 'w', isRepeat: true).Up(Scancode.W).Down(Scancode.W, 'w')
+            .Down(MouseButton.Middle).Up(MouseButton.Middle).Down(MouseButton.Middle)
+            .Motion(1, 2, 3, 4).Wheel(0.5f, 1).Text("é");
     }
 
     private static long Frames(InputService service, InputBatch batch, int frames)
@@ -131,6 +157,7 @@ public sealed partial class InputServiceTests
         long checksum = 0;
         for (int i = 0; i < frames; i++)
         {
+            service.MarkBatchesSkipped();
             service.BeginFrame(batch.Events, _delta);
             checksum += service.IsKeyDown(Scancode.W) ? 1 : 0;
             checksum += (long)(service.Mouse.Position.X + service.Mouse.Position.Y);

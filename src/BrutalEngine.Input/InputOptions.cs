@@ -16,7 +16,7 @@ public sealed record InputOptions
 
     /// <summary>
     /// The input window: key and button presses, motion and wheel amounts count only from this window, or from an event
-    /// that names no window.
+    /// that names no window, and only while this window has the focus.
     /// </summary>
     /// <value>Default, <c>default(WindowId)</c>, makes every window the input window.</value>
     public WindowId Window { get; init; }

@@ -18,8 +18,14 @@ namespace BrutalEngine.Input;
 /// <para>
 /// Give every batch of events the platform pumps to <see cref="BeginFrame"/>, one per frame, and read the raw state it
 /// leaves with <see cref="IsKeyDown"/> and <see cref="Mouse"/>. Nothing works out the state of the actions yet. Presses,
-/// motion and wheel amounts count from the input window (<see cref="InputOptions.Window"/>); releases count from any
-/// window, so a key released over another window doesn't stay down.
+/// motion and wheel amounts count from the input window (<see cref="InputOptions.Window"/>) while it has the focus, which
+/// a new service assumes it has.
+/// </para>
+/// <para>
+/// No key or button stays down because its release was lost. Releases count from any window, focused or not, and
+/// everything held is released when the input window loses the focus, gets it back or is restored. The price is that a key
+/// still held at that moment has to be pressed again. If a batch can't be passed in for another reason, call
+/// <see cref="MarkBatchesSkipped"/>.
 /// </para>
 /// <para>
 /// Ids never go stale. <see cref="SetMap"/> replaces the map, and every action name of this map or an earlier one keeps
@@ -104,6 +110,10 @@ public sealed class InputService
     /// <see cref="InputOptions.Window"/>. A motion or wheel event with a NaN or an infinite value is ignored, and so is
     /// every kind of event the service doesn't use.
     /// </para>
+    /// <para>
+    /// When the input window loses the focus, gets it back or is restored, everything held is released at that place in
+    /// the order. While it doesn't have the focus, presses, motion and wheel amounts are ignored.
+    /// </para>
     /// <para>Allocates nothing, whatever the size of the batch.</para>
     /// </remarks>
     /// <param name="events">
@@ -112,7 +122,8 @@ public sealed class InputService
     /// <param name="frameDelta">The time since the last frame, zero or more. Checked, and not used yet.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="frameDelta"/> is negative. No event was applied and the frame doesn't count.
+    /// <paramref name="frameDelta"/> is negative. No event was applied, the frame doesn't count, and a skip noted by
+    /// <see cref="MarkBatchesSkipped"/> still stands.
     /// </exception>
     public void BeginFrame(PlatformEventBatch events, TimeSpan frameDelta)
     {
@@ -121,6 +132,22 @@ public sealed class InputService
         NoActions listener = default;
         _devices.Apply(events, ref listener);
         _frameCount++;
+    }
+
+    /// <summary>
+    /// Says that a batch the platform pumped never reached <see cref="BeginFrame"/>. The releases in it are lost, so the
+    /// next <see cref="BeginFrame"/> releases everything held before it applies its first event.
+    /// </summary>
+    /// <remarks>
+    /// Several calls before one <see cref="BeginFrame"/> count as one, and the state doesn't change until then. Only held
+    /// keys and buttons are put right. A focus change in the lost batch stays unknown until the input window's next one,
+    /// and the pointer entering or leaving likewise. Allocates nothing.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    public void MarkBatchesSkipped()
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.MarkBatchesSkipped");
+        _devices.MarkSkipped();
     }
 
     /// <summary>
