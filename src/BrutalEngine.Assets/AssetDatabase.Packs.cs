@@ -73,7 +73,8 @@ public sealed partial class AssetDatabase
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="pack"/> isn't mounted in this database; or an asset of it is loaded, and the message names one; or a
-    /// loader called this, while the database is calling it. Nothing changes then.
+    /// loader called this, while the database is calling it. Nothing changes then. An asset without references is loaded
+    /// until the next <see cref="ProcessCompletions"/>, and the message says to call it when only such assets are left.
     /// </exception>
     public void UnmountPack(AssetPack pack)
     {
@@ -84,9 +85,15 @@ public sealed partial class AssetDatabase
             throw new InvalidOperationException($"Pack {pack.Name} isn't mounted in this asset database.");
         }
 
-        if (_records.Find(record => record?.Pack == pack) is AssetRecord loaded)
+        // An asset with references first: unloading the others isn't enough then.
+        AssetRecord? held = _records.Find(record => record?.Pack == pack && record.References > 0)
+            ?? _records.Find(record => record?.Pack == pack);
+        if (held is not null)
         {
-            throw new InvalidOperationException($"Pack {pack.Name} can't be unmounted, because its asset {loaded.Id} is loaded.");
+            string state = held.References > 0
+                ? "is loaded."
+                : "has no references left but isn't unloaded: call ProcessCompletions first.";
+            throw new InvalidOperationException($"Pack {pack.Name} can't be unmounted, because its asset {held.Id} {state}");
         }
 
         _packs.Remove(pack);

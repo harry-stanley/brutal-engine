@@ -409,6 +409,35 @@ public sealed class ReferenceCountTests : IDisposable
             _sink.Entries);
     }
 
+    [Fact]
+    public void Unmount_WaitsForTheUnload()
+    {
+        AssetPack pack = Mount(Heroes(3));
+        AssetPack other = Mount(Heroes(1, first: 4));
+        AssetHandle<Hero> kept = Load(4);
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(Load)];
+
+        // While one of its assets has references, the message names that one.
+        _database.Release(heroes[0]);
+        _database.Release(heroes[2]);
+        AssertRefused(pack, $"{Id(2)} is loaded.");
+
+        _database.Release(heroes[1]);
+        AssertRefused(pack, $"{Id(1)} has no references left but isn't unloaded: call ProcessCompletions first.");
+        Assert.Equal("1", _database.Get(heroes[0]).Name);
+
+        _database.ProcessCompletions();
+        _database.UnmountPack(pack);
+
+        Assert.Equal([false, false, false, true], Enumerable.Range(1, 4).Select(number => _database.Contains(Id(number))));
+        Assert.Equal("4", _database.Get(kept).Name);
+        AssertRefused(other, $"{Id(4)} is loaded.");
+
+        void AssertRefused(AssetPack refused, string reason) => Assert.Equal(
+            $"Pack game.bepack can't be unmounted, because its asset {reason}",
+            Assert.Throws<InvalidOperationException>(() => _database.UnmountPack(refused)).Message);
+    }
+
     // Ten assets, and a model of them written from the design note: the counts, the handles, the objects, the order of the
     // unloads, and what the loader saw. Every step is compared, and so is the disposal at the end.
     [Fact]
@@ -571,9 +600,9 @@ public sealed class ReferenceCountTests : IDisposable
         return loader;
     }
 
-    // Heroes 1 to count, each with its number as its name and its content.
-    private static PackEntry[] Heroes(int count) =>
-        [.. Enumerable.Range(1, count).Select(number => new PackEntry(Id(number).ToString(), "hero", [(byte)number]) { Path = $"{number}" })];
+    // Heroes from a number on, each with its number as its name and its content.
+    private static PackEntry[] Heroes(int count, int first = 1) =>
+        [.. Enumerable.Range(first, count).Select(number => new PackEntry(Id(number).ToString(), "hero", [(byte)number]) { Path = $"{number}" })];
 
     // The ids sort by number, so a pack's entries are in the order of theirs.
     private static AssetId Id(int number) => AssetId.Parse($"0f8fad5b-d9cb-469f-a165-70867728{number:0000}");
