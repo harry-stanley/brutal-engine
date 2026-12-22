@@ -74,9 +74,38 @@ internal sealed class InputActionDocument
     public bool KeyRepeat { get; set; }
 }
 
-/// <summary>A binding as JSON holds it: a control.</summary>
+/// <summary>A binding as JSON holds it: a control, or a composite with its parts as properties.</summary>
 internal sealed class InputBindingDocument
 {
     [DisallowNull]
     public string? Control { get; set; }
+
+    [DisallowNull]
+    public string? Composite { get; set; }
+
+    [DisallowNull]
+    public string? Negative { get; set; }
+
+    [DisallowNull]
+    public string? Positive { get; set; }
+
+    [DisallowNull]
+    public string? Up { get; set; }
+
+    [DisallowNull]
+    public string? Down { get; set; }
+
+    [DisallowNull]
+    public string? Left { get; set; }
+
+    [DisallowNull]
+    public string? Right { get; set; }
+
+    [DisallowNull]
+    public string? X { get; set; }
+
+    [DisallowNull]
+    public string? Y { get; set; }
+
+    public string[] Modifiers { get; set; } = [];
 }

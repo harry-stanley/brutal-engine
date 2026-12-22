@@ -33,7 +33,7 @@ public sealed class InputMapJsonReadTests
 
     private const string ControlRule = "expected a control such as key:Space";
 
-    // Every property of the format, and nothing in declaration order.
+    // Every property of the format, each part with a value of its own, and nothing in declaration order.
     private const string EveryKind = """
         {
           "contexts": [
@@ -41,10 +41,22 @@ public sealed class InputMapJsonReadTests
               "actions": [
                 {
                   "name": "jump", "kind": "button", "passThrough": true, "pressThreshold": 0.25,
-                  "bindings": [ { "control": "key:Space" }, { "control": "keycode:j" } ]
+                  "bindings": [ { "control": "key:Space" }, { "modifiers": [ "key:Lctrl", "mouse:X1" ], "control": "keycode:j" } ]
                 },
-                { "bindings": [ { "control": "mouse-wheel:Y" } ], "kind": "axis1d", "name": "zoom" },
-                { "name": "move", "kind": "axis2d" }
+                {
+                  "bindings": [
+                    { "positive": "key:E", "composite": "axis1d", "negative": "key:Q" },
+                    { "control": "mouse-wheel:Y" }
+                  ],
+                  "kind": "axis1d", "name": "zoom"
+                },
+                {
+                  "name": "move", "kind": "axis2d",
+                  "bindings": [
+                    { "composite": "axis2d", "right": "key:D", "left": "key:A", "down": "key:S", "up": "key:W" },
+                    { "composite": "vector2", "y": "mouse-delta:Y", "x": "mouse-delta:X", "modifiers": [ "mouse:Right" ] }
+                  ]
+                }
               ],
               "name": "gameplay"
             },
@@ -55,6 +67,8 @@ public sealed class InputMapJsonReadTests
           "version": 1
         }
         """;
+
+    private static readonly string[] _parts = ["negative", "positive", "up", "down", "left", "right", "x", "y"];
 
     [Fact]
     public void EveryKind_ReadsToDefinition()
@@ -79,16 +93,56 @@ public sealed class InputMapJsonReadTests
                             Bindings =
                             [
                                 new() { Control = InputControl.ForKey(Scancode.Space) },
-                                new() { Control = InputControl.ForKeycode(new Keycode('j')) },
+                                new()
+                                {
+                                    Control = InputControl.ForKeycode(new Keycode('j')),
+                                    Modifiers = [InputControl.ForKey(Scancode.Lctrl), InputControl.ForMouseButton(MouseButton.X1)],
+                                },
                             ],
                         },
                         new()
                         {
                             Name = "zoom",
                             Kind = ActionKind.Axis1D,
-                            Bindings = [new() { Control = InputControl.ForMouseWheel(AxisComponent.Y) }],
+                            Bindings =
+                            [
+                                new()
+                                {
+                                    Composite = CompositeKind.Axis1D,
+                                    Parts = [Part(CompositePart.Negative, Scancode.Q), Part(CompositePart.Positive, Scancode.E)],
+                                },
+                                new() { Control = InputControl.ForMouseWheel(AxisComponent.Y) },
+                            ],
                         },
-                        new() { Name = "move", Kind = ActionKind.Axis2D },
+                        new()
+                        {
+                            Name = "move",
+                            Kind = ActionKind.Axis2D,
+                            Bindings =
+                            [
+                                new()
+                                {
+                                    Composite = CompositeKind.Axis2D,
+                                    Parts =
+                                    [
+                                        Part(CompositePart.Up, Scancode.W),
+                                        Part(CompositePart.Down, Scancode.S),
+                                        Part(CompositePart.Left, Scancode.A),
+                                        Part(CompositePart.Right, Scancode.D),
+                                    ],
+                                },
+                                new()
+                                {
+                                    Composite = CompositeKind.Vector2,
+                                    Parts =
+                                    [
+                                        new(CompositePart.X, InputControl.ForMouseDelta(AxisComponent.X)),
+                                        new(CompositePart.Y, InputControl.ForMouseDelta(AxisComponent.Y)),
+                                    ],
+                                    Modifiers = [InputControl.ForMouseButton(MouseButton.Right)],
+                                },
+                            ],
+                        },
                     ],
                 },
                 new()
@@ -224,8 +278,13 @@ public sealed class InputMapJsonReadTests
     [Fact]
     public void BindingProperty_NullOrWrongType_Rejected()
     {
-        AssertShapeRefused(InBinding("""{"control": null}"""), BindingPath + ".control");
-        AssertShapeRefused(InBinding("""{"control": 1}"""), BindingPath + ".control");
+        foreach (string property in (string[])["control", "composite", "modifiers", .. _parts])
+        {
+            AssertShapeRefused(InBinding($$"""{"{{property}}": null}"""), $"{BindingPath}.{property}");
+            AssertShapeRefused(InBinding($$"""{"{{property}}": 1}"""), $"{BindingPath}.{property}");
+        }
+
+        AssertShapeRefused(InBinding("""{"modifiers": ["key:A", 1]}"""), BindingPath + ".modifiers[1]");
     }
 
     [Theory]
@@ -251,12 +310,34 @@ public sealed class InputMapJsonReadTests
     public void UnknownNames_Rejected(string action, string error) => AssertRefused(InAction(action), ActionPath + error);
 
     [Theory]
-    [InlineData("{}", ".control: missing")]
+    [InlineData("""{"composite": "Axis1D"}""", ".composite: 'Axis1D', expected axis1d, axis2d or vector2")]
+    [InlineData("""{"composite": "none"}""", ".composite: 'none', expected axis1d, axis2d or vector2")]
+    [InlineData("""{"composite": "a\tb"}""", ".composite: 'a\\u0009b', expected axis1d, axis2d or vector2")]
     [InlineData("""{"control": "key:Nope"}""", ".control: 'key:Nope', " + ControlRule)]
     [InlineData("""{"control": "none"}""", ".control: 'none', " + ControlRule)]
     [InlineData("""{"control": ""}""", ".control: '', " + ControlRule)]
     [InlineData("""{"control": "key:A\n"}""", ".control: 'key:A\\u000A', " + ControlRule)]
+    [InlineData("""{"control": "key:A", "modifiers": ["key:B", "Lctrl"]}""", ".modifiers[1]: 'Lctrl', " + ControlRule)]
+    [InlineData("""{"control": "key:A", "modifiers": [null]}""", ".modifiers[0]: unexpected null")]
+    // Neither, and a part without either, both, and an empty control is still one.
+    [InlineData("{}", ": neither control nor composite, expected one of them")]
+    [InlineData("""{"up": "key:W"}""", ": neither control nor composite, expected one of them")]
+    [InlineData("""{"control": "key:A", "composite": "axis2d"}""", ": both control and composite, expected one of them")]
+    [InlineData("""{"control": "", "composite": "axis2d"}""", ": both control and composite, expected one of them")]
     public void BindingShape_Rejected(string binding, string error) => AssertRefused(InBinding(binding), BindingPath + error);
+
+    [Fact]
+    public void Parts_EachNamedByItsPath()
+    {
+        foreach (string part in _parts)
+        {
+            AssertRefused(
+                InBinding($$"""{"control": "key:A", "{{part}}": "key:B"}"""),
+                $"{BindingPath}.{part}: a composite's part, expected none in a simple binding");
+            AssertRefused(
+                InBinding($$"""{"composite": "axis2d", "{{part}}": "key:"}"""), $"{BindingPath}.{part}: 'key:', {ControlRule}");
+        }
+    }
 
     [Theory]
     [InlineData("0.1", 0.1f)]
@@ -305,6 +386,14 @@ public sealed class InputMapJsonReadTests
     [InlineData("""{"version": 1, "name": "player"}""", "input map 'player': 0 contexts, expected 1 to 64")]
     [InlineData("""{"version": 1, "name": "", "contexts": [{"name": "a"}]}""", "input map '': name '' doesn't match [a-z0-9][a-z0-9._-]{0,63}")]
     public void MapLeftToCreate_FailsWithItsRule(string json, string error) => AssertError(json, error);
+
+    [Theory]
+    [InlineData("""{"composite": "axis2d", "up": "key:W", "x": "key:A"}""", " part 1: X part, expected each of Up, Down, Left, Right once")]
+    [InlineData("""{"composite": "vector2"}""", ": no X part, expected each of X, Y once")]
+    public void BindingLeftToCreate_FailsWithItsRule(string binding, string error) =>
+        AssertError(
+            InAction($$"""{"name": "move", "kind": "axis2d", "bindings": [{{binding}}]}"""),
+            "input map 'player': context 'gameplay' action 1 binding 0" + error);
 
     [Theory]
     // The JSON of the whole map before its names and kinds, those before Create's rules, and each in document order.
@@ -422,6 +511,8 @@ public sealed class InputMapJsonReadTests
             metadata.TypeReferences,
             handle => metadata.GetString(metadata.GetTypeReference(handle).Name) == nameof(DefaultJsonTypeInfoResolver));
     }
+
+    private static CompositeControl Part(CompositePart part, Scancode key) => new(part, InputControl.ForKey(key));
 
     // A valid map with the given action, or actions, after a first one.
     private static string InAction(string action) => $$"""

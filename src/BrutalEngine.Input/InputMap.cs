@@ -112,13 +112,14 @@ public sealed class InputMap
     /// <para>
     /// The root is an object with <c>version</c> (1), <c>name</c> and <c>contexts</c>. Each object in it holds the
     /// properties of its definition record under their camelCase names, in any order, and a property left out has the
-    /// record's default. Only <c>version</c>, the names, an action's <c>kind</c> (<c>button</c>, <c>axis1d</c> or
-    /// <c>axis2d</c>) and a binding's <c>control</c>, in its text form (<see cref="InputControl.TryParse"/>), must be
-    /// there. A number is read as the nearest <see cref="float"/>, an infinity when it's too large for one.
+    /// record's default. Only <c>version</c>, the names and an action's <c>kind</c> must be there. The kinds are <c>button</c>,
+    /// <c>axis1d</c> and <c>axis2d</c>. A control is its text form (<see cref="InputControl.TryParse"/>). A binding has either a <c>control</c>, or a <c>composite</c> (<c>axis1d</c>,
+    /// <c>axis2d</c> or <c>vector2</c>) and its parts, each a property named after its <see cref="CompositePart"/>
+    /// (<c>negative</c> to <c>y</c>); the map has them in that enum's order. A number is read as the nearest
+    /// <see cref="float"/>, an infinity when it's too large for one.
     /// </para>
     /// <para>
-    /// Composites, modifiers and processors aren't read yet: their properties are unknown ones, so a map that has any is
-    /// refused.
+    /// Processors aren't read yet: their properties are unknown ones, so a map that has any is refused.
     /// </para>
     /// <para>The failures, in the order they are checked, <see cref="ErrorKind.InvalidData"/> unless stated:</para>
     /// <list type="number">
@@ -137,15 +138,15 @@ public sealed class InputMap
     /// <see langword="null"/> included, or a name or string that isn't valid text.
     /// </description></item>
     /// <item><description>
-    /// A missing name, kind or control, an unknown kind, a <see langword="null"/> in a list, or a text that isn't a
-    /// control's.
+    /// A missing name or kind, an unknown kind, a <see langword="null"/> in a list, a text that isn't a control's, a
+    /// binding with both or neither of <c>control</c> and <c>composite</c>, or a part beside a <c>control</c>.
     /// </description></item>
     /// <item><description>A rule of <see cref="Create"/>, with the error it returns.</description></item>
     /// </list>
     /// <para>
     /// The message of a failure before the last starts with <c>input map JSON: </c>, then names the JSON path where it has
     /// one, then the problem, for example
-    /// <c>input map JSON: contexts[0].actions[1].bindings[0].control: 'key:Up arrow', expected a control such as key:Space</c>.
+    /// <c>input map JSON: contexts[0].actions[1].bindings[0].up: 'key:Up arrow', expected a control such as key:Space</c>.
     /// A failure of the second or fourth item, but for a root of <see langword="null"/>, also has the position where the
     /// parser stopped, as in <c>(line 3, column 14)</c>: at the bad character, just past the refused name or value or, for
     /// an object or array where another type is expected, just past its opening bracket. Both count from 1, columns in

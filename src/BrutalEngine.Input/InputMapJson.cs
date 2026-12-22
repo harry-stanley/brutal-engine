@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using BrutalEngine.Core;
 
@@ -88,8 +89,62 @@ internal static class InputMapJson
         KeyRepeat = action.KeyRepeat,
     };
 
-    private static InputBinding Binding(InputBindingDocument binding, string path) =>
-        new() { Control = Control(Required(binding.Control, path + ".control"), path + ".control") };
+    private static InputBinding Binding(InputBindingDocument binding, string path)
+    {
+        if ((binding.Control is null) == (binding.Composite is null))
+        {
+            throw Problem(
+                path,
+                binding.Control is null
+                    ? "neither control nor composite, expected one of them"
+                    : "both control and composite, expected one of them");
+        }
+
+        return new()
+        {
+            Control = binding.Control is null ? default : Control(binding.Control, path + ".control"),
+            Composite = binding.Composite switch
+            {
+                null => CompositeKind.None,
+                "axis1d" => CompositeKind.Axis1D,
+                "axis2d" => CompositeKind.Axis2D,
+                "vector2" => CompositeKind.Vector2,
+                _ => throw UnknownName(binding.Composite, path + ".composite", "axis1d, axis2d or vector2"),
+            },
+            Parts = Parts(binding, path),
+            Modifiers = Map(binding.Modifiers, path + ".modifiers", Control),
+        };
+    }
+
+    // Whether the parts are the composite's is InputMap.Create's rule. A simple binding's are refused here, by their name.
+    private static List<CompositeControl> Parts(InputBindingDocument binding, string path)
+    {
+        List<CompositeControl> parts = [];
+        Add(CompositePart.Negative, binding.Negative, ".negative");
+        Add(CompositePart.Positive, binding.Positive, ".positive");
+        Add(CompositePart.Up, binding.Up, ".up");
+        Add(CompositePart.Down, binding.Down, ".down");
+        Add(CompositePart.Left, binding.Left, ".left");
+        Add(CompositePart.Right, binding.Right, ".right");
+        Add(CompositePart.X, binding.X, ".x");
+        Add(CompositePart.Y, binding.Y, ".y");
+        return parts;
+
+        void Add(CompositePart part, string? control, string name)
+        {
+            if (control is null)
+            {
+                return;
+            }
+
+            if (binding.Composite is null)
+            {
+                throw Problem(path + name, "a composite's part, expected none in a simple binding");
+            }
+
+            parts.Add(new(part, Control(control, path + name)));
+        }
+    }
 
     private static InputControl Control(string text, string path) =>
         InputControl.TryParse(text, out InputControl control)
