@@ -121,12 +121,27 @@ BrutalEngine.Input.InputMapDefinition.Equals(BrutalEngine.Input.InputMapDefiniti
 BrutalEngine.Input.InputMapDefinition.InputMapDefinition() -> void
 BrutalEngine.Input.InputMapDefinition.Name.get -> string!
 BrutalEngine.Input.InputMapDefinition.Name.init -> void
+BrutalEngine.Input.InputOptions
+BrutalEngine.Input.InputOptions.<Clone>$() -> BrutalEngine.Input.InputOptions!
+BrutalEngine.Input.InputOptions.Equals(BrutalEngine.Input.InputOptions? other) -> bool
+BrutalEngine.Input.InputOptions.InputOptions() -> void
+BrutalEngine.Input.InputOptions.Map.get -> BrutalEngine.Input.InputMap!
+BrutalEngine.Input.InputOptions.Map.init -> void
 BrutalEngine.Input.InputProcessor
 BrutalEngine.Input.InputProcessor.Equals(BrutalEngine.Input.InputProcessor other) -> bool
 BrutalEngine.Input.InputProcessor.InputProcessor() -> void
 BrutalEngine.Input.InputProcessor.Kind.get -> BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.InputProcessor.X.get -> float
 BrutalEngine.Input.InputProcessor.Y.get -> float
+BrutalEngine.Input.InputService
+BrutalEngine.Input.InputService.GetAxis1D(string! name) -> BrutalEngine.Input.Axis1DAction
+BrutalEngine.Input.InputService.GetAxis2D(string! name) -> BrutalEngine.Input.Axis2DAction
+BrutalEngine.Input.InputService.GetButton(string! name) -> BrutalEngine.Input.ButtonAction
+BrutalEngine.Input.InputService.GetName(BrutalEngine.Input.ActionId action) -> string!
+BrutalEngine.Input.InputService.InputService(BrutalEngine.Input.InputOptions! options) -> void
+BrutalEngine.Input.InputService.Map.get -> BrutalEngine.Input.InputMap!
+BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
+BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Input.ActionId action) -> bool
 BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.ProcessorKind.Deadzone = 1 -> BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.ProcessorKind.Invert = 3 -> BrutalEngine.Input.ProcessorKind
@@ -152,6 +167,9 @@ override BrutalEngine.Input.InputControl.ToString() -> string!
 override BrutalEngine.Input.InputMapDefinition.Equals(object? obj) -> bool
 override BrutalEngine.Input.InputMapDefinition.GetHashCode() -> int
 override BrutalEngine.Input.InputMapDefinition.ToString() -> string!
+override BrutalEngine.Input.InputOptions.Equals(object? obj) -> bool
+override BrutalEngine.Input.InputOptions.GetHashCode() -> int
+override BrutalEngine.Input.InputOptions.ToString() -> string!
 override BrutalEngine.Input.InputProcessor.GetHashCode() -> int
 static BrutalEngine.Input.ActionId.operator !=(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.ActionId.operator ==(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
@@ -183,6 +201,8 @@ static BrutalEngine.Input.InputMap.Create(BrutalEngine.Input.InputMapDefinition!
 static BrutalEngine.Input.InputMap.FromJson(System.ReadOnlySpan<byte> utf8Json) -> BrutalEngine.Core.Result<BrutalEngine.Input.InputMap!>
 static BrutalEngine.Input.InputMapDefinition.operator !=(BrutalEngine.Input.InputMapDefinition? left, BrutalEngine.Input.InputMapDefinition? right) -> bool
 static BrutalEngine.Input.InputMapDefinition.operator ==(BrutalEngine.Input.InputMapDefinition? left, BrutalEngine.Input.InputMapDefinition? right) -> bool
+static BrutalEngine.Input.InputOptions.operator !=(BrutalEngine.Input.InputOptions? left, BrutalEngine.Input.InputOptions? right) -> bool
+static BrutalEngine.Input.InputOptions.operator ==(BrutalEngine.Input.InputOptions? left, BrutalEngine.Input.InputOptions? right) -> bool
 static BrutalEngine.Input.InputProcessor.Deadzone(float lower, float upper) -> BrutalEngine.Input.InputProcessor
 static BrutalEngine.Input.InputProcessor.Invert(bool x, bool y) -> BrutalEngine.Input.InputProcessor
 static BrutalEngine.Input.InputProcessor.Normalize() -> BrutalEngine.Input.InputProcessor
