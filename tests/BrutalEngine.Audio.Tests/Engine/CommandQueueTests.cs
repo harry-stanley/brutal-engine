@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using BrutalEngine.Audio.Internal;
+using BrutalEngine.Audio.Threading;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Memory;
+using CsCheck;
+using Xunit;
+
+namespace BrutalEngine.Audio.Tests.Engine;
+
+/// <summary>The way of a command from the staging buffer through the ring, whole and in order whatever has room.</summary>
+public sealed class CommandQueueTests
+{
+    private const int RingCapacity = 256;
+
+    [Fact]
+    public void AudioCommand_Layout_Is64Bytes()
+    {
+        AudioCommand command = default;
+
+        Assert.Equal(64, Unsafe.SizeOf<AudioCommand>());
+        Assert.Equal(0, Unsafe.ByteOffset(ref command, ref Unsafe.As<AudioCommandKind, AudioCommand>(ref command.Kind)));
+        Assert.Equal(8, Unsafe.ByteOffset(ref command, ref Unsafe.As<Core.Handle, AudioCommand>(ref command.Voice)));
+        Assert.Equal(16, Unsafe.ByteOffset(ref command, ref Unsafe.As<long, AudioCommand>(ref command.Frame)));
+        Assert.Equal(24, Unsafe.ByteOffset(ref command, ref Unsafe.As<uint, AudioCommand>(ref command.Parameters[0])));
+        Assert.Equal(32, Unsafe.SizeOf<AudioCommand.ParameterWords>());
+    }
+
+    [Fact]
+    public void StagingGrows_LoggedOnce_AllPublished()
+    {
+        const int Commands = 10_000;
+        using Rig rig = new(RingCapacity);
+        for (int i = 0; i < Commands; i++)
+        {
+            rig.Staging.Stage(new AudioCommand { Frame = i });
+        }
+
+        Assert.Equal(16_384, rig.Staging.Capacity);
+        Assert.Equal(Commands, rig.Staging.Count);
+        List<long> frames = [];
+        for (int update = 0; update < 40; update++)
+        {
+            Assert.Equal(Commands - frames.Count, rig.Staging.Count);
+            rig.Staging.PublishTo(rig.Ring);
+            frames.AddRange(rig.Take());
+        }
+
+        Assert.Equal(Enumerable.Range(0, Commands).Select(i => (long)i), frames);
+        Assert.Equal(0, rig.Staging.Count);
+
+        // The buffer keeps its size: one block besides the ring's.
+        Assert.Equal(16_384, rig.Staging.Capacity);
+        Assert.Equal([16_384 * 64, RingCapacity * 64], rig.Memory.GetLiveAllocations().Select(b => (int)b.ByteCount).OrderDescending());
+        Assert.All(rig.Memory.GetLiveAllocations(), b => Assert.Equal((nuint)64, b.Alignment));
+    }
+
+    [Fact]
+    public void StagingGrows_OldestMidBuffer_KeepsOrder()
+    {
+        // The first 100 commands go out, so the oldest of the next 256 sits in slot 100 and the buffer wraps when it fills.
+        using Rig rig = new(RingCapacity);
+        for (int i = 0; i < 100; i++)
+        {
+            rig.Staging.Stage(new AudioCommand { Frame = i });
+        }
+
+        rig.Staging.PublishTo(rig.Ring);
+        Assert.Equal(100, rig.Take().Count);
+        for (int i = 100; i < 357; i++)
+        {
+            Assert.Equal(256, rig.Staging.Capacity);
+            rig.Staging.Stage(new AudioCommand { Frame = i });
+        }
+
+        Assert.Equal(512, rig.Staging.Capacity);
+        rig.Staging.PublishTo(rig.Ring);
+        List<long> frames = rig.Take();
+        rig.Staging.PublishTo(rig.Ring);
+        frames.AddRange(rig.Take());
+        Assert.Equal(Enumerable.Range(100, 257).Select(i => (long)i), frames);
+    }
+
+    [Fact]
+    public void RandomOperations_MatchQueueModel()
+    {
+        int grown = 0;
+        int leftStaged = 0;
+
+        // Each step is a kind and a count: stage that many commands, publish, or take that many.
+        Gen.Select(Gen.Int[0, 9], Gen.Int[0, 12]).Array[1, 60].Sample(
+            steps =>
+            {
+                using Rig rig = new(capacity: 8);
+                Queue<long> staged = new();
+                Queue<long> published = new();
+                long next = 1;
+                foreach ((int kind, int count) in steps)
+                {
+                    if (kind < 5)
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            rig.Staging.Stage(new AudioCommand { Frame = next });
+                            staged.Enqueue(next++);
+                        }
+                    }
+                    else if (kind < 8)
+                    {
+                        rig.Staging.PublishTo(rig.Ring);
+                        while (published.Count < 8 && staged.TryDequeue(out long moved))
+                        {
+                            published.Enqueue(moved);
+                        }
+
+                        leftStaged += staged.Count > 0 ? 1 : 0;
+                    }
+                    else
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            Assert.Equal(published.TryDequeue(out long expected), rig.Ring.TryRead(out AudioCommand command));
+                            Assert.Equal(expected, command.Frame);
+                        }
+                    }
+
+                    Assert.Equal(staged.Count, rig.Staging.Count);
+                    Assert.Equal(published.Count, rig.Ring.Count);
+                }
+
+                grown += rig.Staging.Capacity > 8 ? 1 : 0;
+            },
+            iter: 1_000,
+            threads: 1);
+
+        Assert.True(grown > 100, $"only {grown} cases grew the buffer");
+        Assert.True(leftStaged > 100, $"only {leftStaged} publishes left commands staged");
+    }
+
+    /// <summary>A staging buffer and a ring of the same capacity, without an engine.</summary>
+    private sealed class Rig : IDisposable
+    {
+        public Rig(int capacity)
+        {
+            Memory = new TrackingAllocator(new HeapAllocator(), nameof(CommandQueueTests));
+            Staging = new CommandStaging(capacity, Memory, default(LogCategory));
+            Ring = new NativeRing<AudioCommand>(capacity, Memory);
+        }
+
+        public TrackingAllocator Memory { get; }
+
+        public CommandStaging Staging { get; }
+
+        public NativeRing<AudioCommand> Ring { get; }
+
+        /// <summary>Takes every published command and returns their frames.</summary>
+        public List<long> Take()
+        {
+            List<long> frames = [];
+            while (Ring.TryRead(out AudioCommand command))
+            {
+                frames.Add(command.Frame);
+            }
+
+            return frames;
+        }
+
+        public void Dispose()
+        {
+            Staging.Dispose();
+            Staging.Dispose();
+            Ring.Dispose();
+            Memory.ThrowIfLeaks();
+        }
+    }
+}
