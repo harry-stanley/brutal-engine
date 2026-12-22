@@ -38,7 +38,7 @@ public struct Camera2D
 
     /// <summary>
     /// The rotation in radians, clockwise on screen (world space is y-down). Only the HD modes rotate: in
-    /// <see cref="CameraScaling.Screen"/> and <see cref="CameraScaling.PixelPerfect"/> it is meant to be 0.
+    /// <see cref="CameraScaling.Screen"/> and <see cref="CameraScaling.PixelPerfect"/> it must be 0.
     /// </summary>
     [SuppressMessage(
         "Design",
@@ -140,16 +140,31 @@ public struct Camera2D
     /// <see cref="CameraScaling.HdExpand"/> draw the whole area.
     /// </para>
     /// <para>
+    /// <see cref="CameraScaling.PixelPerfect"/>: the scene is drawn into a virtual target of <see cref="ReferenceSize"/>
+    /// pixels at <c>k = PixelsPerUnit * Zoom</c> virtual pixels per world unit, which is then upscaled into the viewport.
+    /// <see cref="CameraView2D.UpscaleFactor"/> is the largest whole number of target pixels per virtual pixel that fits
+    /// the area, or the fraction that fits when the area is smaller than the virtual resolution; the image is then no
+    /// longer pixel-exact. The viewport is <see cref="ReferenceSize"/> times that factor, rounded and centred as in
+    /// <see cref="CameraScaling.HdLetterbox"/>, and the shown pixels fill it, so with a fraction the scales along the two
+    /// axes can differ by the rounding. The position is snapped to the nearest virtual pixel,
+    /// <c>round(p * k) / k</c> with halves away from zero. With <see cref="SubpixelSmoothing"/> the virtual target is one
+    /// pixel larger on each side and <see cref="CameraView2D.SubpixelOffset"/> is what the rounding dropped,
+    /// <c>p * k - round(p * k)</c>: the upscale shows the target's centred <see cref="ReferenceSize"/> window shifted by
+    /// it, so what is seen follows the position before snapping.
+    /// </para>
+    /// <para>
     /// <see cref="CameraView2D.WorldToPixels"/> maps world units to the target's pixels (top-left origin),
     /// <see cref="CameraView2D.PixelsToWorld"/> is its inverse, and <see cref="CameraView2D.WorldToClip"/> maps world
     /// units to the clip space of a pass whose viewport is <see cref="CameraView2D.Viewport"/>: its top-left corner
     /// goes to (-1, 1) and its bottom-right corner to (1, -1), because clip space is y-up
     /// (docs/design/graphics.md, section 7). <see cref="CameraView2D.VisibleBounds"/> is the world bounds of the
-    /// viewport's corners. <see cref="CameraView2D.VirtualWidth"/>, <see cref="CameraView2D.VirtualHeight"/>,
-    /// <see cref="CameraView2D.UpscaleFactor"/> and <see cref="CameraView2D.SubpixelOffset"/> are 0.
+    /// viewport's corners. In <see cref="CameraScaling.PixelPerfect"/> the clip space and the bounds are those of the whole
+    /// virtual target instead, its extra pixels included. In the other modes <see cref="CameraView2D.VirtualWidth"/>,
+    /// <see cref="CameraView2D.VirtualHeight"/>, <see cref="CameraView2D.UpscaleFactor"/> and
+    /// <see cref="CameraView2D.SubpixelOffset"/> are 0.
     /// </para>
     /// <para>
-    /// A viewport with no pixels along an axis (an area narrower than half a pixel, or a letterbox rectangle that
+    /// A viewport with no pixels along an axis (an area narrower than half a pixel, or a centred rectangle that
     /// rounds to nothing) shows nothing: only <see cref="CameraView2D.Area"/> and <see cref="CameraView2D.Viewport"/>
     /// are set, and every other field is zero, as in <c>default(CameraView2D)</c>. Extreme but valid values (a
     /// <see cref="Position"/>, <see cref="Zoom"/> or <see cref="ReferenceSize"/> near the limits of <see cref="float"/>)
@@ -161,8 +176,9 @@ public struct Camera2D
     /// <remarks>
     /// <para>
     /// Only the fields the mode uses are checked: <see cref="Position"/>, <see cref="Rotation"/>, <see cref="Zoom"/>
-    /// and <see cref="Scaling"/> always, <see cref="ReferenceSize"/> in the HD modes. <see cref="Limits"/> isn't
-    /// applied or checked; limits, snapping and <see cref="CameraScaling.PixelPerfect"/> are issue #755's.
+    /// and <see cref="Scaling"/> always, <see cref="ReferenceSize"/> in the HD modes and
+    /// <see cref="CameraScaling.PixelPerfect"/>, <see cref="PixelsPerUnit"/> in
+    /// <see cref="CameraScaling.PixelPerfect"/>. <see cref="Limits"/> isn't applied or checked; that is issue #755's.
     /// </para>
     /// <para>
     /// A pure function of the camera and the arguments, safe to call from any thread while nothing writes the camera.
@@ -177,11 +193,10 @@ public struct Camera2D
     /// edge is past 1 (the parameter is <paramref name="normalizedViewport"/>); or a camera field is invalid, and the
     /// exception names it: <see cref="Scaling"/> isn't a defined <see cref="CameraScaling"/>; <see cref="Position"/>
     /// or <see cref="Rotation"/> isn't finite; <see cref="Zoom"/> isn't finite and greater than 0;
-    /// <see cref="Rotation"/> isn't 0 in <see cref="CameraScaling.Screen"/>; or, in an HD mode, a component of
-    /// <see cref="ReferenceSize"/> isn't finite and greater than 0.
-    /// </exception>
-    /// <exception cref="NotSupportedException">
-    /// <see cref="Scaling"/> is <see cref="CameraScaling.PixelPerfect"/>, which issue #755 adds.
+    /// <see cref="Rotation"/> isn't 0 in <see cref="CameraScaling.Screen"/> or <see cref="CameraScaling.PixelPerfect"/>; in an HD mode, a component of
+    /// <see cref="ReferenceSize"/> isn't finite and greater than 0; or, in <see cref="CameraScaling.PixelPerfect"/>, a
+    /// component of <see cref="ReferenceSize"/> isn't a whole number from 1 to 8,192, or <see cref="PixelsPerUnit"/> isn't
+    /// finite and greater than 0.
     /// </exception>
     public readonly CameraView2D ComputeView(int targetWidth, int targetHeight, in Rect2D normalizedViewport) =>
         CameraMath.ComputeView(this, targetWidth, targetHeight, normalizedViewport);

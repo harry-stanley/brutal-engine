@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using BrutalEngine.Graphics;
+using BrutalEngine.Rendering2D.Internal;
 using Xunit;
 
 namespace BrutalEngine.Rendering2D.Tests;
@@ -36,6 +38,34 @@ public sealed class CameraViewTests
         { 0.3f, 0.2f, 0.4f, 0f },
         { 1f, 1f, 0f, 0f },
     };
+
+    // Each bound of the pixel-perfect rules, the value just past it and the non-finite values.
+    public static TheoryData<string, float, bool> PixelPerfectBounds
+    {
+        get
+        {
+            TheoryData<string, float, bool> rows = [];
+            foreach (string name in (string[])["ReferenceSize.X", "ReferenceSize.Y"])
+            {
+                AddAll(name, true, [1f, 2f, 8191f, 8192f]);
+                AddAll(name, false, [0f, -1f, 0.5f, 1.5f, 8191.5f, 8192.001f, 8193f, .. _nonFinite]);
+            }
+
+            AddAll("PixelsPerUnit", true, [float.Epsilon, 0.5f, float.MaxValue]);
+            AddAll("PixelsPerUnit", false, [0f, -0f, -float.Epsilon, -1f, .. _nonFinite]);
+            AddAll("Rotation", true, [0f, -0f]);
+            AddAll("Rotation", false, [float.Epsilon, -float.Epsilon, 1f]);
+            return rows;
+
+            void AddAll(string name, bool valid, ReadOnlySpan<float> values)
+            {
+                foreach (float value in values)
+                {
+                    rows.Add(name, value, valid);
+                }
+            }
+        }
+    }
 
     public static TheoryData<string> InvalidCases => new(_invalid.Keys);
 
@@ -194,13 +224,15 @@ public sealed class CameraViewTests
     [InlineData(CameraScaling.HdLetterbox)]
     [InlineData(CameraScaling.HdCrop)]
     [InlineData(CameraScaling.HdExpand)]
+    [InlineData(CameraScaling.PixelPerfect)]
     public void ComputeView_AreaWithNoPixel_ShowsNothing(CameraScaling scaling)
     {
-        // The left third of a 1 x 2 target: round(1/3 * 1) = 0, so the area has no column. HdLetterbox's rectangle is
-        // 0 x 0 there, centred at (0 + 0 / 2, 0 + 2 / 2) = (0, 1); the other modes draw the area itself.
+        // The left third of a 1 x 2 target: round(1/3 * 1) = 0, so the area has no column. HdLetterbox's and
+        // PixelPerfect's rectangle is 0 x 0 there, centred at (0 + 0 / 2, 0 + 2 / 2) = (0, 1); the other modes draw the
+        // area itself.
         Camera2D camera = HdCamera(scaling, 1f);
         ScissorRect area = new(0, 0, 0, 2);
-        ScissorRect viewport = scaling == CameraScaling.HdLetterbox ? new ScissorRect(0, 1, 0, 0) : area;
+        ScissorRect viewport = scaling is CameraScaling.HdLetterbox or CameraScaling.PixelPerfect ? new ScissorRect(0, 1, 0, 0) : area;
 
         CameraView2D view = camera.ComputeView(1, 2, new Rect2D(0f, 0f, 1f / 3f, 1f));
 
@@ -268,6 +300,198 @@ public sealed class CameraViewTests
     }
 
     [Theory]
+    [MemberData(nameof(PixelPerfectBounds))]
+    public void PixelPerfect_Validation(string field, float value, bool valid)
+    {
+        Camera2D camera = HdCamera(CameraScaling.PixelPerfect, 1f);
+        switch (field)
+        {
+            case "ReferenceSize.X":
+                camera.ReferenceSize.X = value;
+                break;
+            case "ReferenceSize.Y":
+                camera.ReferenceSize.Y = value;
+                break;
+            case "PixelsPerUnit":
+                camera.PixelsPerUnit = value;
+                break;
+            default:
+                camera.Rotation = value;
+                break;
+        }
+
+        if (valid)
+        {
+            CameraView2D view = camera.ComputeView(800, 600, default);
+
+            Assert.Equal(camera.ReferenceSize, new Vector2(view.VirtualWidth, view.VirtualHeight));
+            return;
+        }
+
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => camera.ComputeView(800, 600, default));
+
+        string parameter = field.Split('.')[0];
+        string rule = parameter switch
+        {
+            "ReferenceSize" => "whole numbers from 1 to 8,192",
+            "PixelsPerUnit" => "finite and greater than 0",
+            _ => "0 in PixelPerfect",
+        };
+        Assert.Equal(parameter, exception.ParamName);
+        Assert.Contains($"Camera2D.{parameter} is ", exception.Message, StringComparison.Ordinal);
+        Assert.Contains(rule, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // 1920 / 320 = 1080 / 180 = 6 exactly: no bars.
+    [InlineData(1920, 1080, 0f, 1f, 6, 0, 0)]
+    // 1366 / 320 = 4.27 and 768 / 180 = 4.27: 1280 x 720, bars of (1366 - 1280) / 2 = 43 and (768 - 720) / 2 = 24.
+    [InlineData(1366, 768, 0f, 1f, 4, 43, 24)]
+    [InlineData(1366, 768, 0f, 0.5f, 4, 43, 24)]
+    // The same window at 200 %, twice the pixels: 2732 / 320 = 8.54 and 1536 / 180 = 8.53, so twice the scale.
+    [InlineData(2732, 1536, 0f, 1f, 8, 86, 48)]
+    // Odd leftovers, 87 and 49 pixels: the left and top bars round down to 43 and 24.
+    [InlineData(1367, 769, 0f, 1f, 4, 43, 24)]
+    // The smaller of the two decides: min(6, 2) with 1280 x 40 left over, then min(2, 6) with 60 x 720.
+    [InlineData(1920, 400, 0f, 1f, 2, 640, 20)]
+    [InlineData(700, 1080, 0f, 1f, 2, 30, 360)]
+    // Exactly the virtual resolution, and one pixel short of twice it.
+    [InlineData(320, 180, 0f, 1f, 1, 0, 0)]
+    [InlineData(639, 359, 0f, 1f, 1, 159, 89)]
+    // The right half of 1280 x 720: min(640 / 320, 720 / 180) = 2, centred in the area that starts at column 640.
+    [InlineData(1280, 720, 0.5f, 2f, 2, 640, 180)]
+    public void PixelPerfect_IntegerScale_HandWorked(int targetWidth, int targetHeight, float left, float zoom, int n, int vx, int vy)
+    {
+        // 16 * zoom virtual pixels per unit, each n target pixels wide; the position (100, 50) is on the pixel grid.
+        CameraView2D view = HdCamera(CameraScaling.PixelPerfect, zoom)
+            .ComputeView(targetWidth, targetHeight, new Rect2D(left, 0f, 1f - left, 1f));
+
+        int areaX = (int)(targetWidth * left);
+        Assert.Equal(new ScissorRect(areaX, 0, targetWidth - areaX, targetHeight), view.Area);
+        AssertCentred(view, new ScissorRect(vx, vy, 320 * n, 180 * n), 16.0 * zoom * n, _hdReference / (16f * zoom));
+        Assert.Equal((float)n, view.UpscaleFactor);
+        Assert.Equal((320, 180), (view.VirtualWidth, view.VirtualHeight));
+        Assert.Equal(Vector2.Zero, view.SubpixelOffset);
+    }
+
+    [Theory]
+    // 200 / 320 = 0.625 and 100 / 180 = 0.556: 320 * 0.556 = 177.8 -> 178 columns, (200 - 178) / 2 = 11 to the left.
+    [InlineData(200, 100, 100.0 / 180.0, 11, 0, 178, 100)]
+    // 100 / 320 = 0.3125: 180 * 0.3125 = 56.25 -> 56 rows, (200 - 56) / 2 = 72 above.
+    [InlineData(100, 200, 0.3125, 0, 72, 100, 56)]
+    // One column short of factor 1: 180 * 319 / 320 = 179.4 -> 179 rows, (1000 - 179) / 2 = 410.5 -> 410 above.
+    [InlineData(319, 1000, 319.0 / 320.0, 0, 410, 319, 179)]
+    public void PixelPerfect_FractionBelowOne(int targetWidth, int targetHeight, double factor, int vx, int vy, int vw, int vh)
+    {
+        CameraView2D view = HdCamera(CameraScaling.PixelPerfect, 1f).ComputeView(targetWidth, targetHeight, default);
+
+        ScissorRect viewport = new(vx, vy, vw, vh);
+        Assert.Equal(viewport, view.Viewport);
+        Assert.Equal((float)factor, view.UpscaleFactor);
+        Assert.Equal((320, 180), (view.VirtualWidth, view.VirtualHeight));
+
+        // The whole virtual target, 320 / 16 = 20 by 180 / 16 = 11.25 units around (100, 50), fills the rounded rectangle.
+        AssertNear(new Rect2D(90f, 44.375f, 20f, 11.25f), view.VisibleBounds);
+        AssertCorners(view, viewport, new Vector2(90f, 44.375f), new Vector2(110f, 55.625f));
+    }
+
+    [Fact]
+    public void PixelPerfect_RectangleRoundsToNothing_ShowsNothing()
+    {
+        // As HdLetterbox: 1 / 100 = 0.01, so 1 column by round(0.01) = 0 rows.
+        Camera2D camera = HdCamera(CameraScaling.PixelPerfect, 1f);
+        camera.ReferenceSize = new Vector2(100f, 1f);
+
+        CameraView2D view = camera.ComputeView(1, 1, default);
+
+        Assert.Equal(new CameraView2D { Area = new ScissorRect(0, 0, 1, 1), Viewport = new ScissorRect(0, 0, 1, 0) }, view);
+    }
+
+    [Theory]
+    // 4 virtual pixels per unit, so a pixel is 0.25 units. On the grid:
+    [InlineData(3.25f, 3.25f, 0f)]
+    [InlineData(-3.25f, -3.25f, 0f)]
+    // Halves go away from zero: 0.5 -> 1 leaves -0.5, and 2.5 -> 3 (to even would give 2).
+    [InlineData(0.125f, 0.25f, -0.5f)]
+    [InlineData(-0.125f, -0.25f, 0.5f)]
+    [InlineData(0.625f, 0.75f, -0.5f)]
+    [InlineData(-0.625f, -0.75f, 0.5f)]
+    // The floats either side of 0.125 are 2^-27 below it and 2^-26 above: 0.5 - 2^-25 -> 0 and 0.5 + 2^-24 -> 1.
+    [InlineData(0.12499999f, 0f, 0.49999997f)]
+    [InlineData(-0.12499999f, 0f, -0.49999997f)]
+    [InlineData(0.12500001f, 0.25f, -0.49999994f)]
+    [InlineData(-0.12500001f, -0.25f, 0.49999994f)]
+    public void Snapping_Rounding(float position, float snapped, float remainder)
+    {
+        Assert.Equal(snapped, CameraMath.SnapToPixel(position, 4.0, out double dropped));
+        Assert.Equal(remainder, dropped);
+
+        // The same through a view, y mirroring x. The window is 320 / 4 = 80 by 45 units, 80.5 by 45.5 with the margin.
+        Camera2D camera = HdCamera(CameraScaling.PixelPerfect, 2f);
+        camera.PixelsPerUnit = 2f;
+        camera.Position = new Vector2(position, -position);
+        CameraView2D sharp = camera.ComputeView(640, 360, default);
+        camera.SubpixelSmoothing = true;
+        CameraView2D smooth = camera.ComputeView(640, 360, default);
+
+        Vector2 centre = new(320f, 180f);
+        Assert.Equal(Vector2.Zero, sharp.SubpixelOffset);
+        Assert.Equal(new Rect2D(snapped - 40f, -snapped - 22.5f, 80f, 45f), sharp.VisibleBounds);
+        AssertNear(centre, Vector2.Transform(new Vector2(snapped, -snapped), sharp.WorldToPixels));
+        AssertNear(Vector2.Zero, Vector2.Transform(new Vector2(snapped, -snapped), sharp.WorldToClip));
+
+        // With smoothing the target is still drawn on the grid, and what is seen follows the position itself.
+        Assert.Equal(new Vector2(remainder, -remainder), smooth.SubpixelOffset);
+        Assert.Equal(new Rect2D(snapped - 40.25f, -snapped - 22.75f, 80.5f, 45.5f), smooth.VisibleBounds);
+        AssertNear(centre, Vector2.Transform(camera.Position, smooth.WorldToPixels));
+        AssertNear(Vector2.Zero, Vector2.Transform(new Vector2(snapped, -snapped), smooth.WorldToClip));
+    }
+
+    [Fact]
+    public void Snapping_FarFromTheOrigin_KeepsTheFraction()
+    {
+        // 1,000,000.0625 * 100 = 100,000,006.25: the remainder is 0.25. Floats are 8 apart there, so a product in float
+        // would have none.
+        Camera2D camera = HdCamera(CameraScaling.PixelPerfect, 1f);
+        camera.PixelsPerUnit = 100f;
+        camera.Position = new Vector2(1_000_000.0625f, -1_000_000.0625f);
+        camera.SubpixelSmoothing = true;
+
+        Assert.Equal(new Vector2(0.25f, -0.25f), camera.ComputeView(640, 360, default).SubpixelOffset);
+    }
+
+    [Fact]
+    public void Smoothing_VirtualSizePlusTwo()
+    {
+        // At 16 pixels per unit (1.015625, -2.015625) is pixel (16.25, -32.25): snapped to (16, -32), which is (1, -2) in
+        // units, with (0.25, -0.25) left. 640 x 360 is twice the reference size, so a unit is 32 target pixels.
+        Camera2D camera = HdCamera(CameraScaling.PixelPerfect, 1f);
+        camera.Position = new Vector2(1.015625f, -2.015625f);
+        CameraView2D sharp = camera.ComputeView(640, 360, default);
+        camera.SubpixelSmoothing = true;
+
+        CameraView2D view = camera.ComputeView(640, 360, default);
+
+        // One virtual pixel more on each side; the drawn rectangle and its scale stay.
+        Assert.Equal((320, 180), (sharp.VirtualWidth, sharp.VirtualHeight));
+        Assert.Equal((322, 182), (view.VirtualWidth, view.VirtualHeight));
+        Assert.Equal(new ScissorRect(0, 0, 640, 360), view.Viewport);
+        Assert.Equal((2f, sharp.Viewport), (view.UpscaleFactor, view.Viewport));
+        Assert.Equal(new Vector2(0.25f, -0.25f), view.SubpixelOffset);
+
+        // The virtual target covers 322 / 16 = 20.125 by 182 / 16 = 11.375 units around the snapped (1, -2).
+        AssertNear(new Rect2D(-9.0625f, -7.6875f, 20.125f, 11.375f), view.VisibleBounds);
+        AssertNear(new Vector2(-1f, 1f), Vector2.Transform(new Vector2(-9.0625f, -7.6875f), view.WorldToClip));
+        AssertNear(new Vector2(1f, -1f), Vector2.Transform(new Vector2(11.0625f, 3.6875f), view.WorldToClip));
+
+        // What is seen is 20 by 11.25 units around the position itself. The snapped point shows a quarter of a virtual
+        // pixel, half a target pixel, to its left and below it.
+        AssertCorners(view, view.Viewport, new Vector2(-8.984375f, -7.640625f), new Vector2(11.015625f, 3.609375f), clip: false);
+        AssertNear(new Vector2(319.5f, 180.5f), Vector2.Transform(new Vector2(1f, -2f), view.WorldToPixels));
+        AssertNear(new Vector2(320f, 180f), Vector2.Transform(new Vector2(1f, -2f), sharp.WorldToPixels));
+    }
+
+    [Theory]
     [InlineData(CameraScaling.Screen)]
     [InlineData(CameraScaling.HdExpand)]
     public void Limits_NotAppliedOrCheckedYet(CameraScaling scaling)
@@ -287,17 +511,26 @@ public sealed class CameraViewTests
     }
 
     [Fact]
-    public void PixelPerfect_NotSupportedYet()
+    public void Validation_MessagesUseTheInvariantCulture()
     {
-        // A camera that is valid for the pixel-perfect rules: a whole virtual resolution and positive pixels per unit.
-        Camera2D camera = Camera2D.Default;
-        camera.Scaling = CameraScaling.PixelPerfect;
-        camera.ReferenceSize = new Vector2(320f, 180f);
-        camera.PixelsPerUnit = 16f;
-
-        NotSupportedException exception = Assert.Throws<NotSupportedException>(() => camera.ComputeView(1280, 720, default));
-
-        Assert.Contains("PixelPerfect", exception.Message, StringComparison.Ordinal);
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NumberDecimalSeparator = "@";
+        culture.NumberFormat.NegativeSign = "~";
+        Camera2D pixelsPerUnit = HdCamera(CameraScaling.PixelPerfect, 1f);
+        pixelsPerUnit.PixelsPerUnit = -0.5f;
+        Camera2D referenceSize = HdCamera(CameraScaling.PixelPerfect, 1f);
+        referenceSize.ReferenceSize = new Vector2(-1.5f, 180f);
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = culture;
+        try
+        {
+            Assert.Contains("is -0.5:", Assert.Throws<ArgumentException>(() => pixelsPerUnit.ComputeView(8, 8, default)).Message, StringComparison.Ordinal);
+            Assert.Contains("is <-1.5, 180>:", Assert.Throws<ArgumentException>(() => referenceSize.ComputeView(8, 8, default)).Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 
     [Fact]
@@ -355,6 +588,12 @@ public sealed class CameraViewTests
         CameraView2D view = camera.ComputeView(targetWidth, targetHeight, default);
 
         Assert.Equal(new ScissorRect(0, 0, targetWidth, targetHeight), view.Area);
+        AssertCentred(view, expectedViewport, scale, visibleSize);
+        AssertNoPixelPerfectFields(view);
+    }
+
+    private static void AssertCentred(in CameraView2D view, ScissorRect expectedViewport, double scale, Vector2 visibleSize)
+    {
         Assert.Equal(expectedViewport, view.Viewport);
 
         // The camera's position is the viewport's centre, and one world unit is `scale` pixels along each axis.
@@ -369,7 +608,23 @@ public sealed class CameraViewTests
         AssertNear(new Rect2D(100f - (visibleSize.X / 2f), 50f - (visibleSize.Y / 2f), visibleSize.X, visibleSize.Y), view.VisibleBounds);
         AssertNear(new Vector2(-1f, 1f), Vector2.Transform(new Vector2(view.VisibleBounds.X, view.VisibleBounds.Y), view.WorldToClip));
         AssertNear(new Vector2(1f, -1f), Vector2.Transform(new Vector2(view.VisibleBounds.MaxX, view.VisibleBounds.MaxY), view.WorldToClip));
-        AssertNoPixelPerfectFields(view);
+    }
+
+    // The world points `min` and `max` are the viewport's top-left and bottom-right corners, both ways, and (with `clip`)
+    // the corners of clip space.
+    private static void AssertCorners(in CameraView2D view, ScissorRect viewport, Vector2 min, Vector2 max, bool clip = true)
+    {
+        Vector2 topLeft = new(viewport.X, viewport.Y);
+        Vector2 bottomRight = new(viewport.X + viewport.Width, viewport.Y + viewport.Height);
+        AssertNear(topLeft, Vector2.Transform(min, view.WorldToPixels));
+        AssertNear(bottomRight, Vector2.Transform(max, view.WorldToPixels));
+        AssertNear(min, Vector2.Transform(topLeft, view.PixelsToWorld));
+        AssertNear(max, Vector2.Transform(bottomRight, view.PixelsToWorld));
+        if (clip)
+        {
+            AssertNear(new Vector2(-1f, 1f), Vector2.Transform(min, view.WorldToClip));
+            AssertNear(new Vector2(1f, -1f), Vector2.Transform(max, view.WorldToClip));
+        }
     }
 
     private static Camera2D HdCamera(CameraScaling scaling, float zoom)
@@ -381,6 +636,11 @@ public sealed class CameraViewTests
         if (scaling != CameraScaling.Screen)
         {
             camera.Position = _hdPosition;
+        }
+
+        if (scaling == CameraScaling.PixelPerfect)
+        {
+            camera.PixelsPerUnit = 16f;
         }
 
         return camera;
@@ -420,6 +680,7 @@ public sealed class CameraViewTests
         Dictionary<string, InvalidCase> rows = [];
         Camera2D screen = Camera2D.Default;
         Camera2D hd = HdCamera(CameraScaling.HdCrop, 1f);
+        Camera2D pixel = HdCamera(CameraScaling.PixelPerfect, 1f);
 
         void Target(int width, int height, string param)
         {
@@ -472,7 +733,7 @@ public sealed class CameraViewTests
             rows.Add($"Scaling {value}", new(camera, 800, 600, default, typeof(ArgumentException), "Scaling", "Camera2D.Scaling", "not a defined"));
         }
 
-        foreach ((string label, Camera2D baseCamera) in ((string, Camera2D)[])[("Screen", screen), ("HdCrop", hd)])
+        foreach ((string label, Camera2D baseCamera) in ((string, Camera2D)[])[("Screen", screen), ("HdCrop", hd), ("PixelPerfect", pixel)])
         {
             foreach (float value in _nonFinite)
             {
@@ -525,7 +786,7 @@ public sealed class CameraViewTests
         Camera2D screen = Camera2D.Default;
         ScissorRect whole = new(0, 0, 800, 600);
 
-        foreach (CameraScaling scaling in (CameraScaling[])[CameraScaling.Screen, .. _hdModes])
+        foreach (CameraScaling scaling in Enum.GetValues<CameraScaling>())
         {
             Camera2D camera = HdCamera(scaling, 1f);
             rows.Add($"{scaling} 1x1 target", new(camera, 1, 1, default, new ScissorRect(0, 0, 1, 1)));
@@ -537,9 +798,21 @@ public sealed class CameraViewTests
             camera.Position = new Vector2(-float.MaxValue, float.MaxValue);
             rows.Add($"{scaling} largest Position", new(camera, 800, 600, default, whole));
             camera = HdCamera(scaling, 1f);
-            camera.PixelsPerUnit = float.NaN;
             camera.SubpixelSmoothing = true;
-            rows.Add($"{scaling} unused PixelPerfect fields", new(camera, 800, 600, default, whole));
+            camera.PixelsPerUnit = scaling == CameraScaling.PixelPerfect ? 16f : float.NaN;
+            rows.Add($"{scaling} smoothing, unused PixelsPerUnit", new(camera, 800, 600, default, whole));
+        }
+
+        foreach (float extreme in (float[])[float.Epsilon, float.MaxValue])
+        {
+            // The virtual pixels per unit are the product, which leaves float's range at both ends.
+            Camera2D camera = HdCamera(CameraScaling.PixelPerfect, extreme);
+            camera.PixelsPerUnit = extreme;
+            camera.Position = new Vector2(-float.MaxValue, float.MaxValue);
+            camera.SubpixelSmoothing = true;
+            rows.Add($"PixelPerfect Zoom and PixelsPerUnit {extreme:R}", new(camera, 800, 600, default, whole));
+            camera.ReferenceSize = extreme < 1f ? Vector2.One : new Vector2(8192f, 8192f);
+            rows.Add($"PixelPerfect ReferenceSize {camera.ReferenceSize.X}", new(camera, 800, 600, default, whole));
         }
 
         foreach (CameraScaling scaling in _hdModes)

@@ -22,7 +22,7 @@ public sealed class CameraViewPropertyTests
     private const double RelativeTolerance = 1e-4;
 
     private static readonly CameraScaling[] _modes =
-        [CameraScaling.Screen, CameraScaling.HdLetterbox, CameraScaling.HdCrop, CameraScaling.HdExpand];
+        [CameraScaling.Screen, CameraScaling.HdLetterbox, CameraScaling.HdCrop, CameraScaling.HdExpand, CameraScaling.PixelPerfect];
 
     private static readonly Gen<int> _size = Gen.OneOf(Gen.Int[1, 8], Gen.Int[1, 4096]);
     private static readonly Gen<float> _unit = Gen.OneOf(Gen.Float[0f, 1f], Gen.Int[0, 12].Select(i => i / 12f));
@@ -94,17 +94,76 @@ public sealed class CameraViewPropertyTests
     {
         // Clip space is y-up (docs/design/graphics.md, section 7): the viewport's top-left corner goes to (-1, 1).
         Vector2[] expected = [new(-1f, 1f), new(1f, 1f), new(-1f, -1f), new(1f, -1f)];
-        int reached = RunCameras((view, _, _) =>
+        int reached = RunCameras((view, camera, _) =>
         {
+            // In PixelPerfect the viewport shows a window of the reference size: all of the virtual target, or with
+            // smoothing its centre, 2 pixels smaller and shifted by the offset (which grows down, unlike clip space).
+            bool smooth = camera.Scaling == CameraScaling.PixelPerfect && camera.SubpixelSmoothing;
+            Vector2 scale = smooth ? camera.ReferenceSize / (camera.ReferenceSize + new Vector2(2f)) : Vector2.One;
+            Vector2 shift = smooth ? new Vector2(2f, -2f) * view.SubpixelOffset / (camera.ReferenceSize + new Vector2(2f)) : Vector2.Zero;
             Vector2[] corners = Corners(view);
             for (int i = 0; i < corners.Length; i++)
             {
                 Vector2 clip = Chain(view.PixelsToWorld, view.WorldToClip, corners[i], out Vector2 terms);
-                AssertRelative(expected[i], clip, terms, $"corner {i}");
+                AssertRelative((expected[i] * scale) + shift, clip, terms, $"corner {i}");
             }
         });
 
         Assert.True(reached > Samples * 7 / 10, $"only {reached} views had pixels");
+    }
+
+    [Fact]
+    public void SubpixelOffset_InRangeAndRemainder()
+    {
+        // Positions in 1/256ths and pixels per unit in 1/128ths are exact, so round(p * k) and its remainder come from
+        // integers here: p * k = i * a * b / 32768. Coarse values are mixed in to reach the halves.
+        const long Denominator = 256 * 16 * 8;
+        var position = Gen.OneOf(Gen.Int[-(1 << 20), 1 << 20], Gen.Int[-4096, 4096].Select(i => i * 128));
+        var perUnit = Gen.OneOf(Gen.Int[1, 1024], Gen.Int[1, 64].Select(i => i * 16));
+        var zoom = Gen.OneOf(Gen.Int[1, 64], Gen.Int[8, 8]);
+        int halves = 0;
+        for (uint stream = 0; stream < Samples; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            int x = position.Generate(pcg, null, out _);
+            int y = position.Generate(pcg, null, out _);
+            int a = perUnit.Generate(pcg, null, out _);
+            int b = zoom.Generate(pcg, null, out _);
+            Camera2D camera = Camera2D.Default;
+            camera.Scaling = CameraScaling.PixelPerfect;
+            camera.ReferenceSize = new Vector2(320f, 180f);
+            camera.Position = new Vector2(x / 256f, y / 256f);
+            camera.PixelsPerUnit = a / 16f;
+            camera.Zoom = b / 8f;
+
+            CameraView2D sharp = camera.ComputeView(1280, 720, default);
+            camera.SubpixelSmoothing = true;
+            CameraView2D smooth = camera.ComputeView(1280, 720, default);
+
+            (long roundedX, float remainderX) = Round((long)x * a * b);
+            (long roundedY, float remainderY) = Round((long)y * a * b);
+            halves += MathF.Abs(remainderX) >= 0.5f ? 1 : 0;
+            string sample = $"PCG stream {stream} (seed 0x{Seed:X}): position {camera.Position}, {camera.PixelsPerUnit} pixels per unit, zoom {camera.Zoom}";
+            Vector2 offset = smooth.SubpixelOffset;
+            Assert.True(MathF.Abs(offset.X) <= 0.5f && MathF.Abs(offset.Y) <= 0.5f, $"{sample}: offset {offset} is out of range");
+            Assert.True(offset == new Vector2(remainderX, remainderY), $"{sample}: offset {offset}, expected <{remainderX}, {remainderY}>");
+            Assert.True(sharp.SubpixelOffset == Vector2.Zero, $"{sample}: offset {sharp.SubpixelOffset} without smoothing");
+
+            // The virtual target is centred on the rounded pixel in both: clip x is 0 there, 2 / width to a pixel.
+            Assert.Equal(-2.0 * roundedX / 320.0, sharp.WorldToClip.M31, 1e-6 * Math.Max(1.0, Math.Abs(roundedX)));
+            Assert.Equal(2.0 * roundedY / 180.0, sharp.WorldToClip.M32, 1e-6 * Math.Max(1.0, Math.Abs(roundedY)));
+            Assert.Equal(-2.0 * roundedX / 322.0, smooth.WorldToClip.M31, 1e-6 * Math.Max(1.0, Math.Abs(roundedX)));
+            Assert.Equal(2.0 * roundedY / 182.0, smooth.WorldToClip.M32, 1e-6 * Math.Max(1.0, Math.Abs(roundedY)));
+        }
+
+        Assert.True(halves >= 20, $"only {halves} halves");
+
+        // Halves away from zero, on integers.
+        static (long Rounded, float Remainder) Round(long numerator)
+        {
+            long rounded = Math.Sign(numerator) * (((2 * Math.Abs(numerator)) + Denominator) / (2 * Denominator));
+            return (rounded, (numerator - (rounded * Denominator)) / (float)Denominator);
+        }
     }
 
     private static bool AssertSplit(int size, float split)
@@ -149,7 +208,14 @@ public sealed class CameraViewPropertyTests
             camera.Zoom = Gen.Float[1f / 16f, 16f].Generate(pcg, null, out _);
             camera.ReferenceSize = new Vector2(Gen.Float[1f, 4096f].Generate(pcg, null, out _), Gen.Float[1f, 4096f].Generate(pcg, null, out _));
             float rotation = Gen.Float[-7f, 7f].Generate(pcg, null, out _);
-            camera.Rotation = camera.Scaling == CameraScaling.Screen ? 0f : rotation;
+            camera.Rotation = camera.Scaling is CameraScaling.Screen or CameraScaling.PixelPerfect ? 0f : rotation;
+            if (camera.Scaling == CameraScaling.PixelPerfect)
+            {
+                camera.ReferenceSize = new Vector2(MathF.Ceiling(camera.ReferenceSize.X), MathF.Ceiling(camera.ReferenceSize.Y));
+                camera.PixelsPerUnit = Gen.Float[0.25f, 64f].Generate(pcg, null, out _);
+                camera.SubpixelSmoothing = Gen.Bool.Generate(pcg, null, out _);
+            }
+
             int width = _size.Generate(pcg, null, out _);
             int height = _size.Generate(pcg, null, out _);
             Rect2D viewport = Viewport(pcg);
