@@ -5,6 +5,7 @@ using System.Linq;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Core;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Audio.Tests;
@@ -340,6 +341,154 @@ public sealed class AudioMixerSetupTests
         var kept = (IList<AudioEffectSettings>)resolved[0].Bus.Effects;
         _ = Assert.Throws<NotSupportedException>(() => kept[0] = _badFilter);
         Assert.Equal([_limiter], resolved[0].Bus.Effects);
+    }
+
+    [Fact]
+    public void RandomSetups_ResolveOrNameTheRule()
+    {
+        int full = 0;
+        int nested = 0;
+        int later = 0;
+        int[] broken = new int[11];
+        Gen.Select(MixerSetups.Valid, Gen.Int[0, broken.Length - 1], Gen.Int[0, 63]).Sample(
+            (setup, rule, pick) =>
+            {
+                ResolvedBus[] resolved = setup.Resolve().Value;
+                AssertResolves(setup, resolved);
+                full += resolved.Length == 64 ? 1 : 0;
+                nested += resolved.Any(bus => Depth(resolved, bus) > 3) ? 1 : 0;
+
+                (AudioMixerSetup invalid, string problem) = Break(setup, rule, pick);
+                AssertInvalid(invalid, problem);
+                broken[rule]++;
+
+                // The search starts at bus 0, so here it met a bus that isn't in the cycle first.
+                later += rule == 10 && !problem.StartsWith("bus 0 ", StringComparison.Ordinal) ? 1 : 0;
+            },
+            iter: 2_000,
+            threads: 1);
+
+        Assert.True(full > 200, $"only {full} setups had 64 buses");
+        Assert.True(nested > 200, $"only {nested} setups nested more than 3 deep");
+        Assert.True(later > 20, $"only {later} cycles left out the first bus");
+        Assert.All(broken, count => Assert.True(count > 50, $"a rule was broken only {count} times"));
+    }
+
+    /// <summary>Checks a resolved valid setup against the rules, worked out from the setup by name.</summary>
+    private static void AssertResolves(AudioMixerSetup setup, ResolvedBus[] resolved)
+    {
+        string[] declared = [.. setup.Buses.Select(bus => bus.Name)];
+        Assert.Equal([.. declared, .. _builtIns.Except(declared)], resolved.Select(bus => bus.Bus.Name));
+        for (int i = 0; i < resolved.Length; i++)
+        {
+            (AudioBusSetup bus, int parent) = resolved[i];
+            AudioBusSetup given = i < declared.Length ? setup.Buses[i] : new() { Name = bus.Name };
+            Assert.Equal(given with { Effects = bus.Effects }, bus);
+            Assert.Equal(given.Effects, bus.Effects);
+            Assert.Equal(bus.Name == "master" ? null : given.Parent ?? "master", parent < 0 ? null : resolved[parent].Bus.Name);
+        }
+    }
+
+    /// <summary>How many buses the sound of a bus passes, itself included, until it has passed master.</summary>
+    private static int Depth(ResolvedBus[] resolved, ResolvedBus bus)
+    {
+        int depth = 1;
+        while (bus.ParentIndex >= 0)
+        {
+            bus = resolved[bus.ParentIndex];
+            depth++;
+            Assert.True(depth <= 64, "the resolved buses hold a cycle");
+        }
+
+        return depth;
+    }
+
+    /// <summary>Breaks one rule of a valid setup, at the picked bus, and says what the message must be.</summary>
+    private static (AudioMixerSetup Setup, string Problem) Break(AudioMixerSetup setup, int rule, int pick)
+    {
+        List<AudioBusSetup> buses = setup.Buses.Count > 0 ? [.. setup.Buses] : [new() { Name = "sfx" }];
+        int at = pick % buses.Count;
+        AudioBusSetup bus = buses[at];
+        string where = $"bus {at} '{bus.Name}': ";
+        string problem;
+        switch (rule)
+        {
+            case 0:
+                buses[at] = null!;
+                problem = $"bus {at} is null";
+                break;
+            case 1:
+                buses[at] = bus with { Name = "Bus" };
+                problem = $"bus {at} 'Bus': {NameRule}";
+                break;
+            case 2:
+                problem = $"bus {buses.Count} '{bus.Name}': the name is already used by bus {at}";
+                buses.Add(bus);
+                break;
+            case 3:
+                buses[at] = bus with { Volume = 4.25f };
+                problem = where + "Volume is 4.25, expected 0 to 4";
+                break;
+            case 4:
+                buses[at] = bus with { Pan = -1.25f };
+                problem = where + "Pan is -1.25, expected -1 to 1";
+                break;
+            case 5:
+                buses[at] = bus with { Effects = new AudioEffectSettings[5] };
+                problem = where + "5 effects, expected at most 4";
+                break;
+            case 6:
+                buses[at] = bus with { Effects = [.. bus.Effects.Take(3), _badFilter] };
+                problem = where + $"effect {Math.Min(bus.Effects.Count, 3)} (LowPass): CutoffHz isn't valid";
+                break;
+            case 7:
+                buses.AddRange(UserBuses(60));
+                int all = buses.Select(declared => declared.Name).Union(_builtIns).Count();
+                problem = $"{all} buses with the built-in ones, expected at most 64";
+                break;
+            case 8:
+                buses[at] = bus with { Parent = "no-such-bus" };
+                problem = where
+                    + (bus.Name == "master" ? "it must have no parent" : "its parent 'no-such-bus' isn't a bus of the setup");
+                break;
+            case 9:
+                _ = buses.RemoveAll(declared => declared.Name == "master");
+                problem = $"bus {buses.Count} 'master': it must have no parent";
+                buses.Add(new() { Name = "master", Parent = "voice" });
+                break;
+            default:
+                problem = CloseCycle(buses, bus.Name == "master" ? "voice" : bus.Name);
+                break;
+        }
+
+        return (new() { Buses = buses }, problem);
+    }
+
+    /// <summary>
+    /// Follows the parents from a bus up to the one that feeds master, and makes that one feed the first bus instead.
+    /// </summary>
+    private static string CloseCycle(List<AudioBusSetup> buses, string start)
+    {
+        List<string> cycle = [];
+        for (string? name = start; name is not (null or "master"); name = buses.Find(bus => bus.Name == name)?.Parent)
+        {
+            cycle.Add(name);
+        }
+
+        int last = buses.FindIndex(bus => bus.Name == cycle[^1]);
+        if (last < 0)
+        {
+            last = buses.Count;
+            buses.Add(new() { Name = cycle[^1] });
+        }
+
+        buses[last] = buses[last] with { Parent = start };
+
+        // The message starts with the cycle's first bus in the list.
+        int first = buses.FindIndex(bus => cycle.Contains(bus.Name));
+        int turn = cycle.IndexOf(buses[first].Name);
+        string names = string.Join(" -> ", cycle.Skip(turn).Concat(cycle.Take(turn + 1)));
+        return $"bus {first} '{buses[first].Name}': its parents form a cycle: {names}";
     }
 
     private static void AssertInvalid(AudioMixerSetup setup, string problem)
