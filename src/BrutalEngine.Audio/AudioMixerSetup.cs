@@ -30,7 +30,7 @@ namespace BrutalEngine.Audio;
 /// <para>
 /// Safe to read from any thread while no thread changes the lists it holds. Creating a setup, with
 /// <see cref="Default"/>, <see cref="FromJson"/> or a <see langword="with"/> expression too, allocates it; no other
-/// public member allocates, except <c>ToString</c>.
+/// public member allocates, except <see cref="ToJson"/> and <c>ToString</c>.
 /// </para>
 /// </remarks>
 public sealed record AudioMixerSetup
@@ -116,13 +116,46 @@ public sealed record AudioMixerSetup
     /// </remarks>
     /// <param name="utf8">The mixer setup as UTF-8 JSON, without a byte order mark. Not kept.</param>
     /// <returns>
-    /// The setup with the buses the file lists, in its order, without adding the built-in ones it leaves out; or an error
-    /// naming the first failure.
+    /// The setup with the buses the file lists, in its order, without adding the built-in ones it leaves out, and with
+    /// lists that can't be changed; or an error naming the first failure.
     /// </returns>
     public static Result<AudioMixerSetup> FromJson(ReadOnlySpan<byte> utf8)
     {
         Result<AudioMixerSetup> setup = MixerSetupJson.Read(utf8);
         return setup.IsSuccess && setup.Value.Resolve().TryGetError(out EngineError error) ? error : setup;
+    }
+
+    /// <summary>
+    /// Writes the setup as JSON, in the form <see cref="FromJson"/> reads and always in the same layout, so saving a setup
+    /// that hasn't changed changes no bytes.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The JSON is indented by 2 spaces, with <c>\n</c> line breaks, none after the last bracket, and no byte order mark.
+    /// <c>version</c> comes first. The buses keep their order, and the built-in ones the setup leaves out aren't added. A
+    /// bus's properties come in the order <c>name</c>, <c>parent</c>, <c>volume</c>, <c>pan</c>, <c>mute</c>, <c>solo</c>,
+    /// <c>effects</c>, and an effect's settings after its <c>kind</c> in the order of its settings record. A property at
+    /// its default is left out, an empty list too, but an effect always has every setting of its kind. A number is the
+    /// shortest that reads back as the same <see cref="float"/>, and <c>-0</c>, which equals 0, is written as <c>0</c>.
+    /// </para>
+    /// <para>
+    /// <see cref="FromJson"/> always reads the result back, as a setup with equal buses that writes the same bytes.
+    /// </para>
+    /// <para>Safe to call from any thread while no thread changes the setup's lists. Allocates.</para>
+    /// </remarks>
+    /// <returns>The JSON as UTF-8, in a new array on each call.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The setup breaks a rule. The message is the one <see cref="FromJson"/> gives for a file that breaks it, and names
+    /// the bus: <c>mixer setup: bus 1 'cave': Volume is 5, expected 0 to 4</c>.
+    /// </exception>
+    public byte[] ToJson()
+    {
+        // The list is copied first, so that what is checked is what is written.
+        AudioMixerSetup setup = Buses is null ? this : this with { Buses = [.. Buses] };
+        Result<ResolvedBus[]> buses = setup.Resolve();
+        return buses.TryGetError(out EngineError error)
+            ? throw new InvalidOperationException(error.Message)
+            : MixerSetupJsonWriter.Write(buses.Value.AsSpan(0, setup.Buses.Count));
     }
 
     /// <summary>

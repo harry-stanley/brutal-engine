@@ -104,6 +104,7 @@ BrutalEngine.Audio.AudioMixerSetup.AudioMixerSetup() -> void
 BrutalEngine.Audio.AudioMixerSetup.Buses.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Audio.AudioBusSetup!>!
 BrutalEngine.Audio.AudioMixerSetup.Buses.init -> void
 BrutalEngine.Audio.AudioMixerSetup.Equals(BrutalEngine.Audio.AudioMixerSetup? other) -> bool
+BrutalEngine.Audio.AudioMixerSetup.ToJson() -> byte[]!
 BrutalEngine.Audio.AudioPlayOptions
 BrutalEngine.Audio.AudioPlayOptions.AudioPlayOptions() -> void
 BrutalEngine.Audio.AudioPlayOptions.Bus.get -> BrutalEngine.Audio.AudioBus
