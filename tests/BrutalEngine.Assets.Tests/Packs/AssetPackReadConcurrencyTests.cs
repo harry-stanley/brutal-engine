@@ -354,6 +354,36 @@ public sealed class AssetPackReadConcurrencyTests
     }
 
     [Fact]
+    public void Dispose_TwiceDuringRead_ClosesOnce()
+    {
+        byte[] content = Noise(1_000, 1);
+        var stream = new TrackingStream(PackOfContentAndView(content));
+        AssetPack pack = AssetPack.Open(stream, PackName).Value;
+        ConcurrentQueue<string> failures = [];
+        Thread[] disposers = [Worker(failures, pack.Dispose), Worker(failures, pack.Dispose)];
+        bool bothWaited = false;
+        int disposedDuringRead = -1;
+        stream.BeforeRead = (_, _) =>
+        {
+            // The reader holds the lock here.
+            Array.ForEach(disposers, disposer => disposer.Start());
+            bothWaited = disposers.All(WaitsForLock);
+            disposedDuringRead = stream.DisposeCount;
+        };
+        byte[] read = new byte[content.Length];
+
+        Result result = pack.ReadContent(0, read);
+
+        Assert.True(bothWaited, "A Dispose didn't wait for the read.");
+        Assert.Equal(0, disposedDuringRead);
+        Assert.True(result.IsSuccess);
+        AssertBytes(content, read);
+        Assert.All(disposers, disposer => Assert.True(disposer.Join(_timeout)));
+        Assert.Empty(failures);
+        Assert.Equal(1, stream.DisposeCount);
+    }
+
+    [Fact]
     public void Dispose_WhileReadWaitsForTheLock_ReadThrows()
     {
         var stream = new TrackingStream(PackWriter.Write([new(Id(0), "BLOB", Noise(1_000, 1)), new(Id(1), "BLOB", Noise(10, 2))]));

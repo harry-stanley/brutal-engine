@@ -26,7 +26,10 @@ public sealed partial class AssetPack
     private int _waitingViews;
     private long _servedViews;
 
-    /// <summary>Gets how many times reads have taken the lock, for the tests that check a large read releases it between chunks.</summary>
+    /// <summary>
+    /// Gets how many times reads have taken the lock, for the tests that check a large read releases it between chunks.
+    /// A hold inside another one of the same thread isn't counted, nor is one that finds the pack disposed.
+    /// </summary>
     internal long ReadLockHolds => _readLockHolds;
 
     /// <summary>Reads an entry's content, decompressed, into a buffer of exactly its size.</summary>
@@ -55,6 +58,11 @@ public sealed partial class AssetPack
     /// the lock, it lets one read of one of them go first. So a waiting stream waits for at most one chunk of each
     /// <see cref="ReadContent"/> already running, plus one more each time another stream's read goes first, and streams
     /// that are read without a pause can't stop a <see cref="ReadContent"/>.
+    /// </para>
+    /// <para>
+    /// An exception of the pack's stream other than an <see cref="IOException"/> or an
+    /// <see cref="UnauthorizedAccessException"/> isn't turned into a failure: it reaches the caller, and the pack stays
+    /// usable.
     /// </para>
     /// <para>
     /// Reading an uncompressed entry allocates nothing, unless the read fails, has to wait for the lock, or the pack's
