@@ -69,9 +69,10 @@ public sealed class InputMap
     /// other; a simple binding has no parts. The parts of an <see cref="CompositeKind.Axis1D"/> or
     /// <see cref="CompositeKind.Axis2D"/> are button-like. Those of a <see cref="CompositeKind.Vector2"/> aren't, and
     /// are all delta controls (<see cref="InputControl.IsDelta"/>) or all level controls
-    /// (<see cref="ControlKind.MousePosition"/>). Every control (a simple binding's own, then the parts', then the
-    /// modifiers) has a defined kind other than <see cref="ControlKind.None"/> and a code in the kind's range, as the
-    /// <see cref="InputControl"/> factories make it. Modifiers are button-like.
+    /// (<see cref="ControlKind.MousePosition"/>); a part of kind <see cref="ControlKind.None"/> or an undefined one is
+    /// left to the next rule. Every control (a simple binding's own, then the parts', then the modifiers) has a defined
+    /// kind other than <see cref="ControlKind.None"/> and a code in the kind's range, as the <see cref="InputControl"/>
+    /// factories make it. Modifiers are button-like.
     /// </para>
     /// <para>
     /// Last, the processors, the action's and then each binding's: first that every kind is defined and not
@@ -111,9 +112,9 @@ public sealed class InputMap
     /// <para>
     /// The root is an object with <c>version</c> (1), <c>name</c> and <c>contexts</c>. Each object in it holds the
     /// properties of its definition record under their camelCase names, in any order, and a property left out has the
-    /// record's default. Only the names, an action's <c>kind</c> (<c>button</c>, <c>axis1d</c> or <c>axis2d</c>) and a
-    /// binding's <c>control</c>, in its text form (<see cref="InputControl.TryParse"/>), must be there. A number is read as
-    /// the nearest <see cref="float"/>, an infinity when it's too large for one.
+    /// record's default. Only <c>version</c>, the names, an action's <c>kind</c> (<c>button</c>, <c>axis1d</c> or
+    /// <c>axis2d</c>) and a binding's <c>control</c>, in its text form (<see cref="InputControl.TryParse"/>), must be
+    /// there. A number is read as the nearest <see cref="float"/>, an infinity when it's too large for one.
     /// </para>
     /// <para>
     /// Composites, modifiers and processors aren't read yet: their properties are unknown ones, so a map that has any is
@@ -124,15 +125,16 @@ public sealed class InputMap
     /// <item><description>More than 1 MiB, before anything is parsed.</description></item>
     /// <item><description>
     /// Malformed JSON anywhere (a byte-order mark, a comment and a trailing comma included), nesting deeper than 32 objects
-    /// and arrays, a root that isn't an object or has a property name that isn't valid text, or a second <c>version</c>.
+    /// and arrays, a root that isn't an object or has a property name with an escaped lone surrogate, or a second
+    /// <c>version</c>.
     /// </description></item>
     /// <item><description>
     /// <c>version</c> missing, below 1 or not an <see cref="int"/> written as a whole number; a higher one is
     /// <see cref="ErrorKind.Unsupported"/>, whatever else the map holds.
     /// </description></item>
     /// <item><description>
-    /// An unknown property (names are case-sensitive), a repeated one, or a value of the wrong JSON type,
-    /// <see langword="null"/> included.
+    /// An unknown property (names are case-sensitive), a repeated one, a value of the wrong JSON type,
+    /// <see langword="null"/> included, or a name or string that isn't valid text.
     /// </description></item>
     /// <item><description>
     /// A missing name, kind or control, an unknown kind, a <see langword="null"/> in a list, or a text that isn't a
@@ -145,9 +147,9 @@ public sealed class InputMap
     /// one, then the problem, for example
     /// <c>input map JSON: contexts[0].actions[1].bindings[0].control: 'key:Up arrow', expected a control such as key:Space</c>.
     /// A failure of the second or fourth item, but for a root of <see langword="null"/>, also has the position where the
-    /// parser stopped, at the bad character or just past the refused name or value, as in <c>(line 3, column 14)</c>: both
-    /// count from 1, columns in bytes. A path and any other text from the file is quoted as <see cref="Create"/> quotes
-    /// a name.
+    /// parser stopped, as in <c>(line 3, column 14)</c>: at the bad character, just past the refused name or value or, for
+    /// an object or array where another type is expected, just past its opening bracket. Both count from 1, columns in
+    /// bytes. A path and any other text from the file is quoted as <see cref="Create"/> quotes a name.
     /// </para>
     /// <para>
     /// Pure and safe to call from any thread. Never throws because of the input. Reads through source-generated metadata,
