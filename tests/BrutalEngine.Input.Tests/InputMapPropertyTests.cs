@@ -20,6 +20,8 @@ public sealed class InputMapPropertyTests
     private static readonly Gen<InputControl> _buttonLike = Gen.OneOf(
         Pick([.. Enum.GetValues<Scancode>().Except([Scancode.Unknown])]).Select(InputControl.ForKey),
         Gen.UInt[1, uint.MaxValue].Select(code => InputControl.ForKeycode(new Keycode(code))),
+        // Characters, which the full range hardly reaches. Most of these are written as the character, the rest in hex.
+        Gen.UInt[0x21, 0x2FF].Select(code => InputControl.ForKeycode(new Keycode(code))),
         Gen.Int[1, 5].Select(button => InputControl.ForMouseButton((MouseButton)button)),
         Gen.Select(_component, Gen.Bool, InputControl.ForMouseWheelStep));
 

@@ -117,6 +117,20 @@ public sealed class InputMapJsonWriteTests
         }
     }
 
+    [Fact]
+    public void Modifiers_InDefinitionOrder()
+    {
+        InputMap map = WithBinding(ActionKind.Button, new()
+        {
+            Control = InputControl.ForKey(Scancode.Space),
+            Modifiers = [InputControl.ForMouseButton(MouseButton.X1), InputControl.ForKey(Scancode.Lctrl)],
+        });
+
+        IEnumerable<string?> written = First(map, "binding").GetProperty("modifiers").EnumerateArray().Select(text => text.GetString());
+
+        Assert.Equal(["mouse:X1", "key:Lctrl"], written);
+    }
+
     [Theory]
     [InlineData(ProcessorKind.Deadzone, 0f, 1f, """kind="deadzone" lower=0 upper=1""")]
     [InlineData(ProcessorKind.Scale, 0f, 0f, """kind="scale" x=0 y=0""")]
@@ -248,6 +262,18 @@ public sealed class InputMapJsonWriteTests
 
         static InputMap Axis(InputProcessor processor, params CompositeControl[] parts) =>
             WithBinding(ActionKind.Axis1D, new() { Composite = CompositeKind.Axis1D, Parts = parts, Processors = [processor] });
+    }
+
+    [Fact]
+    public void ContentHash_OtherLayout_Same()
+    {
+        // The fixture on one line: no string in it has white space.
+        string minified = string.Concat(Encoding.UTF8.GetString(Fixture()).Where(c => !char.IsWhiteSpace(c)));
+
+        InputMap read = Read(Encoding.UTF8.GetBytes(minified));
+
+        Assert.Equal(Fixture(), read.ToJson());
+        Assert.Equal(FixtureSha256, Hash(read));
     }
 
     [Fact]
