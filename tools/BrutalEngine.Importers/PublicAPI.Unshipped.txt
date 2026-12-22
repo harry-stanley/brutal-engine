@@ -39,6 +39,7 @@ BrutalEngine.Importers.Meta.AssetMeta.Settings.get -> System.ReadOnlyMemory<byte
 BrutalEngine.Importers.Meta.AssetMeta.Settings.init -> void
 BrutalEngine.Importers.Meta.AssetMeta.SettingsVersion.get -> int
 BrutalEngine.Importers.Meta.AssetMeta.SettingsVersion.init -> void
+BrutalEngine.Importers.Meta.AssetMeta.ToJson() -> byte[]!
 BrutalEngine.Importers.Meta.AssetMetaEntry
 BrutalEngine.Importers.Meta.AssetMetaEntry.AssetMetaEntry() -> void
 BrutalEngine.Importers.Meta.AssetMetaEntry.AssetMetaEntry(string! Name, BrutalEngine.Assets.AssetId Id, BrutalEngine.Assets.AssetKind Kind) -> void
