@@ -38,6 +38,23 @@ public sealed class RecordFailureTests
     }
 
     [Theory]
+    [InlineData(FakeBackendOperation.CreateBindGroup)]
+    [InlineData(FakeBackendOperation.CreateBuffer)]
+    public void FailedClearQuad_LeavesTheViewOut(FakeBackendOperation operation)
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        RenderView2D view = RendererRig.View(swapchain, rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture))) with { Clear = _clear, Viewport = new Rect2D(0f, 0f, 0.5f, 1f) };
+        EngineError error = new(ErrorKind.OutOfMemory, "no quad");
+        rig.Script.FailNext(operation, error);
+
+        RecordedFrame drawn = rig.Draw(view, view);
+
+        Assert.Equal(error, drawn.Result.Error);
+        Assert.Equal([(LoadOp.Load, 0), (LoadOp.Load, 2)], drawn.Passes.Select(pass => (pass.Target.Load, pass.Draws.Count)));
+    }
+
+    [Theory]
     [InlineData("before", false)]
     [InlineData("before", true)]
     [InlineData("bind group", false)]
@@ -146,8 +163,8 @@ public sealed class RecordFailureTests
         SwapchainImage image = rig.NewTexture(TextureUsage.Sampled | TextureUsage.ColorTarget, 320, 200);
         rig.Renderer.Prepare([RendererRig.View(swapchain, rig.NewPacket(RendererRig.At(0f, fault == "none" ? default : image.View)))]);
 
-        Exception e = Assert.ThrowsAny<Exception>(
-            () => rig.Record([new SwapchainFrame2D(swapchain, fault == "format" ? image with { Format = TextureFormat.Bgra8Unorm } : image)]));
+        image = fault == "format" ? image with { Format = TextureFormat.Bgra8Unorm } : image;
+        Exception e = Assert.ThrowsAny<Exception>(() => rig.Record([new SwapchainFrame2D(swapchain, image)]));
 
         // The device finds the target among the sprites' textures only inside the pass.
         Assert.Equal(exception, e.GetType());

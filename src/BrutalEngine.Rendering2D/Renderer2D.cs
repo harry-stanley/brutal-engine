@@ -19,9 +19,8 @@ namespace BrutalEngine.Rendering2D;
 /// white texture. Sprites blend in linear light with premultiplied alpha.
 /// </para>
 /// <para>
-/// Not drawn yet, and refused by <see cref="Prepare"/>: views in <see cref="CameraScaling.PixelPerfect"/>, and a
-/// <see cref="RenderView2D.Clear"/> together with a <see cref="RenderView2D.Viewport"/>. An image whose size isn't the one its
-/// view was prepared for is refused by <see cref="Record"/>.
+/// Not drawn yet, and refused by <see cref="Prepare"/>: views in <see cref="CameraScaling.PixelPerfect"/>. An image whose size
+/// isn't the one its view was prepared for is refused by <see cref="Record"/>.
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the renderer and disposes it before the device, the logger and a
@@ -252,8 +251,7 @@ public sealed class Renderer2D : IDisposable
     /// sprites together than <see cref="Renderer2DOptions.MaxInstancesPerFrame"/>; the message names the option.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// A view's camera is in <see cref="CameraScaling.PixelPerfect"/>, or a view has both a
-    /// <see cref="RenderView2D.Clear"/> and a <see cref="RenderView2D.Viewport"/>. The renderer can't draw either yet.
+    /// A view's camera is in <see cref="CameraScaling.PixelPerfect"/>, which the renderer can't draw yet.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// A view has no packet or no target, or <see cref="Camera2D.ComputeView"/> refuses its camera or viewport; its exception
@@ -293,7 +291,7 @@ public sealed class Renderer2D : IDisposable
     /// Success, also with views skipped. <see cref="ErrorKind.Unavailable"/> when the device is lost: the frame still has to be
     /// submitted, and draws nothing. Otherwise the device's first error for memory or a bind group that a view's sprites
     /// needed, for example <see cref="ErrorKind.OutOfMemory"/>: that view is cleared, but has no sprites this frame, and the
-    /// others are drawn.
+    /// others are drawn. A clear of a part of a target can fail like that too, and the view is then left out.
     /// </returns>
     /// <remarks>
     /// <para>
@@ -301,8 +299,9 @@ public sealed class Renderer2D : IDisposable
     /// packets. An exception leaves no pass open, so the host can still submit the frame, with the views drawn before it.
     /// </para>
     /// <para>
-    /// A view without a <see cref="RenderView2D.Clear"/> keeps what its target holds. On a swapchain image that nothing has
-    /// drawn into in this frame, that is undefined.
+    /// A <see cref="RenderView2D.Clear"/> covers the view's whole area, letterbox bars included, and nothing outside it. A
+    /// view without one keeps what its target holds. On a swapchain image that nothing has drawn into in this frame, that is
+    /// undefined, and so are the pixels that no view covers.
     /// </para>
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
@@ -399,12 +398,10 @@ public sealed class Renderer2D : IDisposable
     // size, and the plan refuses it.
     private TargetSize SizeOfTarget(in RenderView2D view, int index)
     {
-        string? missing = view.Camera.Scaling == CameraScaling.PixelPerfect ? "CameraScaling.PixelPerfect"
-            : view.Clear is not null && !view.Viewport.IsEmpty ? "a Clear with a Viewport" : null;
-        if (missing is not null)
+        if (view.Camera.Scaling == CameraScaling.PixelPerfect)
         {
             throw new NotSupportedException(string.Create(
-                CultureInfo.InvariantCulture, $"views[{index}]: the renderer can't draw {missing} yet."));
+                CultureInfo.InvariantCulture, $"views[{index}]: the renderer can't draw CameraScaling.PixelPerfect yet."));
         }
 
         if (!view.Target.IsSwapchain)

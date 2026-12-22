@@ -111,6 +111,78 @@ public sealed class RecordTests
         Assert.Equal((3, 0), (rig.Renderer.RecordedViews, rig.Renderer.SkippedViews));
     }
 
+    // A letterboxed view of 160 x 100 units on a 320 x 200 target. The drawn rectangle is inside the area by hand: in the
+    // right half, 160 pixels wide, the fit is 1, which leaves bars of 50 pixels above and below.
+    [Theory]
+    [InlineData("whole", true, 0, 0, 320, 200)]
+    [InlineData("whole, given", true, 0, 0, 320, 200)]
+    [InlineData("right half", true, 160, 50, 160, 100)]
+    [InlineData("right half", false, 160, 50, 160, 100)]
+    [InlineData("right half, empty", true, 160, 50, 160, 100)]
+    public void Clear_WholeOrPart(string area, bool clears, int x, int y, int width, int height)
+    {
+        using RendererRig rig = new();
+        ColorValue clear = new(0.25f, 0.5f, 0.75f, 0.5f);
+        bool isPart = area.StartsWith("right", StringComparison.Ordinal);
+        bool isEmpty = area.EndsWith("empty", StringComparison.Ordinal);
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        RenderView2D view = RendererRig.View(swapchain, isEmpty ? rig.NewPacket() : rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture))) with
+        {
+            Camera = new Camera2D { Scaling = CameraScaling.HdLetterbox, Zoom = 1f, ReferenceSize = new Vector2(160f, 100f) },
+            Viewport = area == "whole" ? default : new Rect2D(isPart ? 0.5f : 0f, 0f, isPart ? 0.5f : 1f, 1f),
+            Clear = clears ? clear : null,
+        };
+
+        RecordedFrame drawn = rig.Draw(view);
+
+        Assert.True(drawn.Result.IsSuccess, drawn.Result.ToString());
+        RecordedPass pass = Assert.Single(drawn.Passes);
+        Assert.Equal(clears && !isPart ? LoadOp.Clear : LoadOp.Load, pass.Target.Load);
+        if (clears && !isPart)
+        {
+            Assert.Equal(clear, pass.Target.ClearColor);
+        }
+
+        bool hasQuad = clears && isPart;
+        Assert.Equal((hasQuad ? 1 : 0) + (isEmpty ? 0 : 1), pass.Draws.Count);
+        if (hasQuad)
+        {
+            // Opaque, in the clear colour as it is, and over the whole area: its corners are those of the viewport.
+            RecordedDraw quad = pass.Draws[0];
+            Assert.Equal((new Viewport(160, 0, 160, 200), new ScissorRect(160, 0, 160, 200)), (quad.Viewport, quad.Scissor));
+            Assert.Equal((new ColorTargetState(TextureFormat.Bgra8UnormSrgb, null), rig.Renderer.WhiteTexture), (quad.Pipeline, quad.Texture));
+            Assert.Equal((clear, 0xFFFFFFFF, 6), (quad.Push.Color, Assert.Single(quad.Instances).Color, quad.Arguments.VertexCount));
+            Assert.Equal((new Vector2(-1f, -1f), new Vector2(1f, 1f)), (Corner(quad, 0f), Corner(quad, 1f)));
+        }
+
+        if (!isEmpty)
+        {
+            RecordedDraw sprite = pass.Draws[^1];
+            Assert.Equal((new Viewport(x, y, width, height), new ScissorRect(x, y, width, height)), (sprite.Viewport, sprite.Scissor));
+            Assert.Equal((new ColorTargetState(TextureFormat.Bgra8UnormSrgb, BlendState.PremultipliedAlpha), new ColorValue(1, 1, 1, 1)), (sprite.Pipeline, sprite.Push.Color));
+        }
+
+        static Vector2 Corner(RecordedDraw draw, float at) => Vector2.Transform(
+            Vector2.Transform((at * (draw.Instances[0].Row0 + draw.Instances[0].Row1)) + draw.Instances[0].Row2, draw.Push.Model), draw.Push.WorldToClip);
+    }
+
+    [Fact]
+    public void Views_InOrder()
+    {
+        using RendererRig rig = new();
+        SwapchainHandle[] swapchains = [rig.NewSwapchain(), rig.NewSwapchain()];
+
+        // View i draws one sprite at x = i. Orders 5, -1, 5, 0: the views 1, 3, 0, 2, on the swapchains 1, 1, 0, 0.
+        int[] orders = [5, -1, 5, 0];
+        RecordedFrame drawn = rig.Draw([.. orders.Select((order, i) =>
+            RendererRig.View(swapchains[i % 2], rig.NewPacket(RendererRig.At(i, rig.Renderer.WhiteTexture))) with { Order = order })]);
+
+        Assert.True(drawn.Result.IsSuccess);
+        Assert.Equal([1f, 3f, 0f, 2f], drawn.Passes.Select(pass => pass.Draws.Single().Instances.Single().Row2.X));
+        ulong[] images = [.. rig.Images.Select(image => rig.Backend.LastDevice!.Objects.GetId(image.Image.View))];
+        Assert.Equal([images[1], images[1], images[0], images[0]], drawn.Passes.Select(pass => pass.Target.View));
+    }
+
     [Fact]
     public void MissingImage_SkipsTheView()
     {
@@ -201,7 +273,6 @@ public sealed class RecordTests
     [Theory]
     [InlineData("unorm", typeof(InvalidOperationException), "views[1]: sprites can't be drawn into a swapchain of the format Bgra8Unorm. Create it with SwapchainFormat.Srgb.")]
     [InlineData("pixel perfect", typeof(NotSupportedException), "views[1]: the renderer can't draw CameraScaling.PixelPerfect yet.")]
-    [InlineData("part", typeof(NotSupportedException), "views[1]: the renderer can't draw a Clear with a Viewport yet.")]
     [InlineData("no target", typeof(ArgumentException), "views[1]: it has no target.")]
     // The targets and modes of all views come before the packet of the first, in the order given.
     [InlineData("several", typeof(NotSupportedException), "views[1]: the renderer can't draw CameraScaling.PixelPerfect yet.")]
@@ -220,7 +291,6 @@ public sealed class RecordTests
         {
             "unorm" => [view, unorm],
             "pixel perfect" => [view, pixelPerfect],
-            "part" => [view, view with { Clear = default(ColorValue), Viewport = new Rect2D(0f, 0f, 0.5f, 1f) }],
             "no target" => [view, view with { Target = default }],
             "several" => [view with { Packet = null! }, pixelPerfect, unorm],
             "stale target" => [view, view with { Target = RenderTarget2D.Swapchain(Unsafe.BitCast<ulong, SwapchainHandle>(0x9_0000_0009)) }],
@@ -290,11 +360,12 @@ public sealed class RecordTests
         SwapchainHandle swapchain = rig.NewSwapchain();
         TextureViewHandle[] textures = [renderer.WhiteTexture, rig.NewTexture().View];
 
-        // 5,000 sprites in each of two views, in 50 batches. The packet is filled again each frame.
+        // 5,000 sprites in each of two views, in 50 batches; the second needs a quad to clear its half. The packet is filled
+        // again each frame.
         Sprite2D[] sprites = [.. Enumerable.Range(0, 5_000).Select(i => RendererRig.At(i % 300, textures[i / 100 % 2]) with { Order = (short)(i / 100) })];
         FramePacket2D packet = rig.NewPacket(sprites);
         RenderView2D view = RendererRig.View(swapchain, packet);
-        RenderView2D[] views = [view with { Clear = new ColorValue(0, 0, 0, 1) }, view with { Camera = Camera2D.Default with { Position = new Vector2(1f, 1f) } }];
+        RenderView2D[] views = [view with { Clear = new ColorValue(0, 0, 0, 1) }, view with { Clear = default(ColorValue), Viewport = new Rect2D(0f, 0f, 1f, 0.5f) }];
         (rig.Script.RecordCalls, rig.Script.RecordPlans) = (false, false);
 
         // One frame for each of the device's frame slots.
@@ -309,7 +380,7 @@ public sealed class RecordTests
         Assert.Equal(2_000, drawn);
         (rig.Script.RecordCalls, rig.Script.RecordPlans) = (true, true);
         RecordedPass[] passes = rig.Draw(views).Passes;
-        Assert.Equal([(50, 5_000), (50, 5_000)], passes.Select(pass => (pass.Draws.Count, pass.Draws.Sum(draw => draw.Arguments.InstanceCount))));
+        Assert.Equal([(50, 5_000), (51, 5_001)], passes.Select(pass => (pass.Draws.Count, pass.Draws.Sum(draw => draw.Arguments.InstanceCount))));
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         int Frames(int count)
