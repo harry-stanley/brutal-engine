@@ -943,6 +943,22 @@ public sealed class InputMapRulesTests
     }
 
     [Fact]
+    public void Vector2Parts_DeltaAndLevel_ReportedBeforeAnInvalidCode()
+    {
+        InputControl delta = OfKind(ControlKind.MouseDelta);
+        InputControl level = Forged.Control(ControlKind.MousePosition, 9);
+
+        AssertResult(
+            Create(Vector2(delta, level)),
+            false,
+            $"{ActionPlace} binding 1 part 1: MousePosition control beside part 0's MouseDelta control, expected all delta or all level controls");
+        AssertResult(
+            Create(Vector2(level, delta)),
+            false,
+            $"{ActionPlace} binding 1 part 1: MouseDelta control beside part 0's MousePosition control, expected all delta or all level controls");
+    }
+
+    [Fact]
     public void SimpleBinding_ControlAndModifierInvalid_ControlReported()
     {
         InputBinding binding = Simple(Forged.Control(ControlKind.Key, 0)) with
