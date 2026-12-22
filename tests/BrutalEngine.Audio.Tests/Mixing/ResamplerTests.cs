@@ -190,9 +190,9 @@ public sealed class ResamplerTests
         ClipCursor cursor = whole;
         float[] expected = Play(clip, 2, ref whole, step, 1_000);
         List<float> samples = [];
-        for (int frames = 0; !cursor.HasEnded; frames = (frames + 3) % 7)
+        for (int piece = 0; piece < 1_000 && !cursor.HasEnded; piece++)
         {
-            samples.AddRange(Play(clip, 2, ref cursor, step, frames));
+            samples.AddRange(Play(clip, 2, ref cursor, step, piece * 3 % 7));
         }
 
         Assert.Equal(expected, samples);
