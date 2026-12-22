@@ -17,8 +17,12 @@ internal abstract class BusEffect : IDisposable
     /// <param name="settings">Checked settings.</param>
     /// <param name="sampleRate">The mixer's sample rate, in Hz.</param>
     /// <returns>The effect, or <see langword="null"/> for an empty slot and for a kind that doesn't run yet.</returns>
-    internal static BusEffect? Create(AudioEffectSettings settings, int sampleRate) =>
-        settings.Kind is AudioEffectKind.LowPass or AudioEffectKind.HighPass ? new BiquadEffect(sampleRate) : null;
+    internal static BusEffect? Create(AudioEffectSettings settings, int sampleRate) => settings.Kind switch
+    {
+        AudioEffectKind.LowPass or AudioEffectKind.HighPass => new BiquadEffect(sampleRate),
+        AudioEffectKind.Compressor => new CompressorEffect(sampleRate),
+        _ => null,
+    };
 
     /// <summary>Takes the effect's settings. Called before the first block, or between two.</summary>
     /// <param name="settings">Checked settings of the kind the effect was made for.</param>

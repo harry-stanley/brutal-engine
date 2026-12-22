@@ -544,16 +544,18 @@ public sealed class MixerTests
     [Theory]
     [InlineData(10_000, false)]
     [InlineData(1_000, true)]
-    public void Render_DoesNotAllocate(int count, bool filters)
+    public void Render_DoesNotAllocate(int count, bool own)
     {
         // 64 voices are live in every block, in each format and at mixed rates and pitches. They wait, start, start late, fade
         // in, repeat and end all the time, and a new play takes each free slot. In every block one voice is paused, one is
         // resumed, one gets another volume and pan, one another pitch and two are stopped, so the window covers everything a
         // block does. The voices take turns on 64 buses, 59 of which feed each other in a row. Some of the buses are panned,
-        // muted or soloed, but not master, which is heard. Each has an effect in every slot: one of the test's, which only counts its blocks, or a filter of
-        // the engine's. Those play fewer blocks, because 256 filters take their time.
-        var low = AudioEffectSettings.LowPass(new(900f, 2f));
+        // muted or soloed, but not master, which is heard. Each has an effect in every slot: one of the test's, which only counts its blocks, or each kind
+        // of the engine's own. Those play fewer blocks, because so many take their time, and the clips are loud, so that each
+        // has work to do.
+        var low = AudioEffectSettings.LowPass(new(900f, 0.7071f));
         var high = AudioEffectSettings.HighPass(new(90f, 0.7071f));
+        var compressor = AudioEffectSettings.Compressor(new(-30f, 4f, 10f, 100f, 0f));
         List<TestEffect> effects = [];
         AudioMixerSetup setup = new()
         {
@@ -562,22 +564,22 @@ public sealed class MixerTests
                 Mute = i % 7 == 2,
                 Solo = i % 20 == 9,
                 Pan = ((i % 5) - 2) / 2f,
-                Effects = filters
-                    ? [low, high, low, high]
+                Effects = own
+                    ? [low, high, compressor]
                     : [.. Enumerable.Repeat(AudioEffectSettings.Custom("counted"), 4)],
             })],
         };
-        using EngineRig rig = new(maxVoices: 64, setup: setup, effects: filters ? null : _ =>
+        using EngineRig rig = new(maxVoices: 64, setup: setup, effects: own ? null : _ =>
         {
             effects.Add(new TestEffect());
             return effects[^1];
         });
         AudioClip[] clips =
         [
-            rig.Clip(ClipPayloadWriter.Int16(1, new short[700])),
-            rig.Clip(ClipPayloadWriter.Int16(2, new short[1_400]), 24_000),
-            rig.Clip(ClipPayloadWriter.Float32(1, new float[700]), 44_100),
-            rig.Clip(ClipPayloadWriter.Float32(2, new float[1_400]), 96_000),
+            rig.Clip(ClipPayloadWriter.Int16(1, [.. ResamplerTests.Noise(700).Select(sample => (short)(sample * 32_767f))])),
+            rig.Clip(ClipPayloadWriter.Int16(2, [.. ResamplerTests.Noise(1_400).Select(sample => (short)(sample * 32_767f))]), 24_000),
+            rig.Clip(ClipPayloadWriter.Float32(1, ResamplerTests.Noise(700)), 44_100),
+            rig.Clip(ClipPayloadWriter.Float32(2, ResamplerTests.Noise(1_400)), 96_000),
         ];
         float[] block = new float[BlockFrames * 2];
         var voices = new AudioVoice[64];
@@ -593,7 +595,7 @@ public sealed class MixerTests
 
         Assert.Equal(0, allocated);
         Assert.Equal(64, rig.Engine.LiveVoices);
-        Assert.Equal(filters ? 0 : 256, effects.Count(effect => effect.Blocks == count + 20));
+        Assert.Equal(own ? 0 : 256, effects.Count(effect => effect.Blocks == count + 20));
         Assert.True(plays > 5 * count, $"Only {plays} voices played.");
         Assert.True(changed > 5 * count, $"Only {changed} changes of a live voice.");
         Assert.True(rig.Engine.Mixer.LateStarts > count, $"Only {rig.Engine.Mixer.LateStarts} voices started late.");

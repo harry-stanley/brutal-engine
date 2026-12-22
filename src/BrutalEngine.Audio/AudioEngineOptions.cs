@@ -47,8 +47,8 @@ public sealed record AudioEngineOptions
     /// </value>
     /// <remarks>
     /// The mixer applies <see cref="AudioBusSetup.Volume"/>, <see cref="AudioBusSetup.Pan"/>, <see cref="AudioBusSetup.Mute"/>
-    /// and <see cref="AudioBusSetup.Solo"/>, and runs the low-pass and high-pass filters of
-    /// <see cref="AudioBusSetup.Effects"/>. The sound passes through a reverb, a compressor, a limiter and a custom effect
+    /// and <see cref="AudioBusSetup.Solo"/>, and runs the low-pass and high-pass filters and the
+    /// compressors of <see cref="AudioBusSetup.Effects"/>. The sound passes through a reverb, a limiter and a custom effect
     /// unchanged for now. So the limiter of the default setup doesn't limit anything, and an output that is too loud is
     /// clamped.
     /// </remarks>
