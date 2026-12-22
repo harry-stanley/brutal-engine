@@ -40,7 +40,7 @@ namespace BrutalEngine.Importers;
 /// as it was.
 /// </para>
 /// <para>
-/// <b>Outputs.</b> <see cref="GetOutputId"/> gives an output's id. What is the importer's mistake, such as a name that no
+/// <b>Outputs.</b> <see cref="AddOutput"/> takes what the import made, and <see cref="GetOutputId"/> gives an output's id. What is the importer's mistake, such as a name that no
 /// output can have, throws; what comes from the source, such as too many outputs, is a failure.
 /// </para>
 /// <para><b>Allocation.</b> Every method may allocate; the properties don't.</para>
@@ -65,6 +65,7 @@ public sealed class ImportContext
     /// <param name="settings">The settings as <see cref="IImporter.NormalizeSettings"/> gave them.</param>
     /// <param name="limits">The limits, checked here.</param>
     /// <param name="sidecar">The assets in the source's sidecar, the main one with <paramref name="id"/> first.</param>
+    /// <param name="mainKind">The importer's <see cref="ImporterInfo.MainKind"/>.</param>
     /// <param name="allowNewOutputs">Whether an output that isn't in the sidecar gets an id.</param>
     /// <param name="cancellationToken">Cancelled when the import's result is no longer wanted.</param>
     /// <exception cref="ArgumentOutOfRangeException">A limit is outside its range. The exception names its property.</exception>
@@ -76,6 +77,7 @@ public sealed class ImportContext
         JsonElement settings,
         ImportLimits limits,
         IReadOnlyList<AssetMetaEntry> sidecar,
+        AssetKind mainKind,
         bool allowNewOutputs,
         CancellationToken cancellationToken)
     {
@@ -86,7 +88,7 @@ public sealed class ImportContext
         Id = id;
         Settings = settings;
         Limits = limits;
-        Outputs = new OutputCollector(sidecar, allowNewOutputs, limits);
+        Outputs = new OutputCollector(sidecar, mainKind, allowNewOutputs, limits);
         CancellationToken = cancellationToken;
     }
 
@@ -351,6 +353,33 @@ public sealed class ImportContext
     /// failure here fails the import only if the importer returns it.
     /// </remarks>
     public Result<AssetId> GetOutputId(string name) => Outputs.GetId(name);
+
+    /// <summary>Hands over one cooked asset that the import made.</summary>
+    /// <param name="output">
+    /// The output. Its name is one that <see cref="GetOutputId"/> takes, but need not have been asked for: a new one gets its
+    /// id here. The list of dependencies is copied, and the ids in it aren't checked here. The data isn't copied: don't
+    /// change its memory afterwards.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// A mistake of the importer: the name is <see langword="null"/> or not a valid one, or an output with it has been
+    /// added; the kind is <c>default(AssetKind)</c>, or the main output's isn't the importer's
+    /// <see cref="ImporterInfo.MainKind"/>; the dependencies are <see langword="null"/>; or the name has no id and the import
+    /// may not have new outputs. Nothing has changed then, and the outputs added before are kept.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// An output can also be more than the import may have, because of what is in the source: one more than
+    /// <see cref="ImportLimits.MaxOutputs"/>, one whose data is longer than <see cref="ImportLimits.MaxOutputBytes"/>, or
+    /// one with a new name that <see cref="GetOutputId"/> refuses for a limit. It isn't kept, and the import fails with
+    /// <see cref="ErrorKind.InvalidData"/>, even when the importer returns success. This method doesn't say so, and an
+    /// importer needn't find out.
+    /// </para>
+    /// <para>
+    /// The first such failure is the one that counts. The outputs after it are checked and kept as before, and so is
+    /// another one with the refused one's name, but the import has failed. An id that the refused one's name had stays.
+    /// </para>
+    /// </remarks>
+    public void AddOutput(ImportOutput output) => Outputs.Add(output);
 
     /// <summary>What a file is read as, which decides the limits it is held to.</summary>
     private enum FileRole

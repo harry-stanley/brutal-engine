@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Importers.Meta;
@@ -7,27 +8,31 @@ using BrutalEngine.Importers.Meta;
 namespace BrutalEngine.Importers;
 
 /// <summary>
-/// What one import made: the ids of its outputs' names, and what was reported about them. An <see cref="ImportContext"/>
-/// fills it, and whoever runs the import reads it afterwards.
+/// What one import made: its outputs, the ids of their names, and why it can't have one of them. An
+/// <see cref="ImportContext"/> fills it, and whoever runs the import reads it afterwards.
 /// </summary>
 /// <remarks>Not thread-safe: it belongs to one import, on one thread.</remarks>
 internal sealed class OutputCollector
 {
     private readonly IReadOnlyList<AssetMetaEntry> _sidecar;
+    private readonly AssetKind _mainKind;
     private readonly bool _allowNewOutputs;
     private readonly ImportLimits _limits;
 
     // Every name that is known: those of the sidecar, then the new ones, with no id when they may not have one.
     private readonly Dictionary<string, AssetId> _ids = new(StringComparer.Ordinal);
+    private readonly SortedDictionary<string, ImportOutput> _outputs = new(StringComparer.Ordinal);
     private readonly List<ImportDiagnostic> _diagnostics = [];
 
     /// <summary>Creates the collector of one import.</summary>
     /// <param name="sidecar">The assets in the source's sidecar, as <see cref="AssetMeta.Assets"/> has them. Not copied.</param>
+    /// <param name="mainKind">The importer's <see cref="ImporterInfo.MainKind"/>.</param>
     /// <param name="allowNewOutputs">Whether a name that the sidecar doesn't list gets an id.</param>
     /// <param name="limits">The import's limits, already checked.</param>
-    public OutputCollector(IReadOnlyList<AssetMetaEntry> sidecar, bool allowNewOutputs, ImportLimits limits)
+    public OutputCollector(IReadOnlyList<AssetMetaEntry> sidecar, AssetKind mainKind, bool allowNewOutputs, ImportLimits limits)
     {
         _sidecar = sidecar;
+        _mainKind = mainKind;
         _allowNewOutputs = allowNewOutputs;
         _limits = limits;
         foreach (AssetMetaEntry entry in sidecar)
@@ -35,6 +40,10 @@ internal sealed class OutputCollector
             _ids.Add(entry.Name, entry.Id);
         }
     }
+
+    /// <summary>Gets why the first output that <see cref="Add"/> refused can't be had.</summary>
+    /// <value>The failure of the import, whatever its importer returns; <see langword="null"/> when none was refused.</value>
+    public EngineError? Failure { get; private set; }
 
     /// <summary>Gets what was reported, in that order.</summary>
     public IReadOnlyList<ImportDiagnostic> Diagnostics => _diagnostics;
@@ -71,6 +80,59 @@ internal sealed class OutputCollector
 
         return id.IsNone ? new EngineError(ErrorKind.InvalidData, NoId(name)) : id;
     }
+
+    /// <summary>Keeps an output, or the first reason not to.</summary>
+    /// <param name="output">The output. Its dependencies are copied, its data isn't.</param>
+    /// <exception cref="ArgumentException">As <see cref="ImportContext.AddOutput"/> documents. Nothing has changed then.</exception>
+    public void Add(ImportOutput output)
+    {
+        string name = output.Name ?? throw new ArgumentException("The output's name is null.", nameof(output));
+        ThrowIfInvalid(name, nameof(output));
+        string? mistake = _outputs.ContainsKey(name) ? "it has been added already"
+            : output.Kind.IsDefault ? "it has no kind"
+            : name.Length == 0 && output.Kind != _mainKind ? $"it has the kind {output.Kind}, and the importer declares {_mainKind} as its MainKind"
+            : output.Dependencies is null ? "its dependencies are null; an empty list means none"
+            : !_allowNewOutputs && _ids.GetValueOrDefault(name).IsNone ? "it has no id, and this import may not have new outputs; ask GetOutputId first, and return its failure"
+            : null;
+        if (mistake is not null)
+        {
+            throw new ArgumentException($"Can't add {Quoted(name)}: {mistake}.", nameof(output));
+        }
+
+        IReadOnlyList<AssetId> dependencies = [.. output.Dependencies!];
+
+        // The id comes last: an output that is refused for another reason takes no new name.
+        EngineError? refused =
+            _outputs.Count == _limits.MaxOutputs ? TooMany(name, $"the import has the {_outputs.Count} outputs that MaxOutputs allows")
+            : output.Data.Length > _limits.MaxOutputBytes ? new EngineError(
+                ErrorKind.InvalidData,
+                $"{Quoted(name)} is too long: it has {output.Data.Length} bytes, over the MaxOutputBytes of {_limits.MaxOutputBytes}")
+            : GetId(name).TryGetError(out EngineError noName) ? noName
+            : null;
+        if (refused is not null)
+        {
+            Failure ??= refused;
+            return;
+        }
+
+        _outputs.Add(name, output with { Dependencies = dependencies });
+    }
+
+    /// <summary>Gives the outputs that were kept.</summary>
+    /// <returns>A new list in ordinal order of the names, so the main output is first.</returns>
+    public IReadOnlyList<ImportOutput> GetOutputs() => [.. _outputs.Values];
+
+    /// <summary>Gives the assets that the sidecar lists once the outputs with new names are in it.</summary>
+    /// <returns>
+    /// A new list that <see cref="AssetMeta.WithAssets"/> accepts: the sidecar's own entries as they are, produced or not,
+    /// and one for each output with a new name. A new name without an output isn't in it.
+    /// </returns>
+    public IReadOnlyList<AssetMetaEntry> GetEntries() =>
+    [
+        .. _sidecar
+            .UnionBy(_outputs.Values.Select(o => new AssetMetaEntry(o.Name, _ids[o.Name], o.Kind)), e => e.Name, StringComparer.Ordinal)
+            .OrderBy(e => e.Name, StringComparer.Ordinal),
+    ];
 
     private static void ThrowIfInvalid(string name, string paramName)
     {

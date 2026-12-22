@@ -368,7 +368,7 @@ public sealed class ImportReadsTests
     }
 
     private static ImportContext Context(VirtualFileSystem files, ReadRecorder reads, ImportLimits limits) =>
-        new(files, reads, VfsPath.Parse("res://not/read"), default, default, limits, [], allowNewOutputs: false, CancellationToken.None);
+        new(files, reads, VfsPath.Parse("res://not/read"), default, default, limits, [], default, allowNewOutputs: false, CancellationToken.None);
 
     /// <summary>What an import records of one read, which may read 4 bytes unless other limits are given.</summary>
     private ImportRead Record(Func<ImportContext, Result> readOnce, ImportLimits? limits = null)
