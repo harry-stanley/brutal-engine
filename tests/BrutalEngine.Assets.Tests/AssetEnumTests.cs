@@ -4,7 +4,7 @@ using Xunit;
 
 namespace BrutalEngine.Assets.Tests;
 
-/// <summary>The members and values of the asset enums, written from docs/design/assets.md sections 2 and 4.</summary>
+/// <summary>The members and values of the asset enums, written from docs/design/assets.md sections 2 to 4.</summary>
 public sealed class AssetEnumTests
 {
     [Fact]
@@ -14,6 +14,13 @@ public sealed class AssetEnumTests
 
         // The members start at 1, so the default value is none of them.
         Assert.False(Enum.IsDefined(default(AssetState)));
+    }
+
+    [Fact]
+    public void Priority_MatchesTable()
+    {
+        // The runtime lists a negative value after the others.
+        AssertMembers<AssetPriority>(("Normal", 0), ("High", 1), ("Low", -1));
     }
 
     [Fact]

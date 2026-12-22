@@ -20,22 +20,28 @@ namespace BrutalEngine.Assets.Tests.Database;
 /// </summary>
 public sealed class AssetDatabaseTests : IDisposable
 {
+    private const string FailingId = "dddddddd-eeee-4fff-8000-222222222222";
+
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(30);
 
     private readonly RecordingSink _sink = new();
     private readonly Logger _logger;
 
-    // The databases of the member rows have the first pack mounted and not the second. The third one's asset is loaded.
+    // The databases of the member rows have the first pack mounted and not the second. The third one's first asset is loaded,
+    // and its second one has failed, because it depends on the second pack's.
     private readonly AssetPack _mounted = Open("mounted.bepack", TestPacks.FirstId);
     private readonly AssetPack _unmounted = Open("unmounted.bepack", TestPacks.SecondId);
-    private readonly AssetPack _inUse = Open("in-use.bepack", TestPacks.ThirdId);
+    private readonly AssetPack _inUse = Open(
+        "in-use.bepack", new(TestPacks.ThirdId, "BLOB", [3, 1, 2]), new(FailingId, "BLOB", []) { Dependencies = [TestPacks.SecondId] });
     private AssetHandle<BytesAsset> _loaded;
+    private AssetHandle<BytesAsset> _failed;
 
     public AssetDatabaseTests() => _logger = new(new LoggerOptions { Sinks = [_sink] });
 
     // Every public instance member, read by reflection and named with its parameter types, so a new member or a new
     // overload without a case in Call fails its rows. The flag is whether the call's arguments are valid. Only a member
-    // that takes an object or a handle has the invalid row, with a null: the members that take an id take any.
+    // that takes an object, a handle or an enum has the invalid row, with a null or an undefined value: the members that
+    // take an id take any.
     public static TheoryData<string, bool> Members()
     {
         TheoryData<string, bool> rows = [];
@@ -52,7 +58,7 @@ public sealed class AssetDatabaseTests : IDisposable
         return rows;
 
         static bool TakesNull(Type type) =>
-            (!type.IsValueType && !type.IsByRef) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(AssetHandle<>));
+            (!type.IsValueType && !type.IsByRef) || type.IsEnum || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(AssetHandle<>));
     }
 
     public void Dispose()
@@ -384,6 +390,26 @@ public sealed class AssetDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void Dispose_DropsQueuedRequests()
+    {
+        AssetDatabase database = Create();
+        TestLoader loader = new("hero");
+        database.RegisterLoader(loader);
+        using AssetPack pack = Open("heroes.bepack", new(TestPacks.FirstId, "hero", []) { Path = "loaded" }, new(TestPacks.SecondId, "hero", []));
+        database.MountPack(pack).ThrowIfFailed();
+        _ = database.LoadNow<Hero>(AssetId.Parse(TestPacks.FirstId)).Value;
+        AssetHandle<Hero> queued = database.Load<Hero>(AssetId.Parse(TestPacks.SecondId)).Value;
+
+        database.Dispose();
+
+        Assert.Equal("loaded", Assert.Single(loader.Calls).Name);
+        Assert.Equal("loaded", Assert.Single(loader.Released).Asset.Name);
+        Assert.Empty(_sink.Entries);
+        Assert.Throws<ObjectDisposedException>(() => database.GetState(queued));
+        Assert.Throws<ObjectDisposedException>(database.ProcessCompletions);
+    }
+
+    [Fact]
     public void Dispose_ReleaseUsesTheDatabase_FindsItDisposed()
     {
         AssetDatabase database = CreateWithPack();
@@ -535,6 +561,15 @@ public sealed class AssetDatabaseTests : IDisposable
             case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] LoadNow[T](BrutalEngine.Assets.AssetId)":
                 Assert.Equal(_loaded, database.LoadNow<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)).Value);
                 break;
+            case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] Load[T](BrutalEngine.Assets.AssetId, BrutalEngine.Assets.AssetPriority)":
+                Assert.Equal(_loaded, database.Load<BytesAsset>(AssetId.Parse(TestPacks.ThirdId), (AssetPriority)(valid ? 1 : 2)).Value);
+                break;
+            case "BrutalEngine.Assets.AssetState GetState[T](BrutalEngine.Assets.AssetHandle`1[T])":
+                Assert.Equal(AssetState.Loaded, database.GetState(valid ? _loaded : default));
+                break;
+            case "BrutalEngine.Core.EngineError GetError[T](BrutalEngine.Assets.AssetHandle`1[T])":
+                Assert.Equal(ErrorKind.NotFound, database.GetError(valid ? _failed : default).Kind);
+                break;
             case "Boolean TryGet[T](BrutalEngine.Assets.AssetHandle`1[T], T ByRef)":
                 Assert.True(database.TryGet(valid ? _loaded : default, out _));
                 break;
@@ -597,8 +632,10 @@ public sealed class AssetDatabaseTests : IDisposable
         database.MountPack(_mounted).ThrowIfFailed();
         database.MountPack(_inUse).ThrowIfFailed();
 
-        // The first load of every database gives the same handle.
+        // The first loads of every database give the same handles.
         _loaded = database.LoadNow<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)).Value;
+        _failed = database.Load<BytesAsset>(AssetId.Parse(FailingId)).Value;
+        database.ProcessCompletions();
         return database;
     }
 

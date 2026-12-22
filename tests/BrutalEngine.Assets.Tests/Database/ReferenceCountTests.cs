@@ -311,6 +311,7 @@ public sealed class ReferenceCountTests : IDisposable
 
     // The arguments are wrong as well: the loader's mistake is reported before them.
     [Theory]
+    [InlineData("Load")]
     [InlineData("LoadNow")]
     [InlineData("AddReference")]
     [InlineData("Release")]
@@ -342,6 +343,7 @@ public sealed class ReferenceCountTests : IDisposable
                 Assert.Same(asset, _database.Get(hero));
                 Assert.Equal(Id(1), _database.GetId(hero));
                 Assert.Equal((0, 1), (_database.GetReferenceCount(hero), _database.GetReferenceCount(other)));
+                Assert.Equal(AssetState.Loaded, _database.GetState(hero));
             });
         };
 
@@ -363,6 +365,9 @@ public sealed class ReferenceCountTests : IDisposable
         {
             switch (member)
             {
+                case "Load":
+                    _database.Load<Hero>(default).ToResult().ThrowIfFailed();
+                    break;
                 case "LoadNow":
                     _database.LoadNow<Hero>(default).ToResult().ThrowIfFailed();
                     break;
@@ -651,8 +656,8 @@ public sealed class ReferenceCountTests : IDisposable
 
         Assert.Equal((0, 0, 0), (counted - start, idle - counted, released - idle));
 
-        // Per round, 2 references with the added one, and 1 without it. And all of the last releases were noticed.
-        Assert.Equal(AllocationRounds * 3L, checksum);
+        // Per round, 2 references with the added one, 1 without it, and the state. And all of the last releases were noticed.
+        Assert.Equal(AllocationRounds * (3L + (int)AssetState.Loaded), checksum);
         Assert.Single(_heroes.Released);
         _database.ProcessCompletions();
         Assert.Equal(Pending + 1, _heroes.Released.Count);
@@ -668,6 +673,7 @@ public sealed class ReferenceCountTests : IDisposable
             checksum += _database.GetReferenceCount(handle);
             _database.Release(handle);
             checksum += _database.GetReferenceCount(handle);
+            checksum += (int)_database.GetState(handle);
         }
 
         return checksum;
@@ -702,6 +708,8 @@ public sealed class ReferenceCountTests : IDisposable
             () => _database.AddReference(handle),
             () => _database.Release(handle),
             () => _database.GetReferenceCount(handle),
+            () => _database.GetState(handle),
+            () => _database.GetError(handle),
         ];
         Assert.All(calls, call => Assert.Equal(handle.Value, Assert.Throws<StaleHandleException>(call).Handle));
     }

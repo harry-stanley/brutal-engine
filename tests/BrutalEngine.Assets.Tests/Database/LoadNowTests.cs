@@ -283,6 +283,8 @@ public sealed class LoadNowTests : IDisposable
             Record.Exception(() => _database.TryGet(handle, out _)),
             Record.Exception(() => _database.Get(handle)),
             Record.Exception(() => _database.GetId(handle)),
+            Record.Exception(() => _database.GetState(handle)),
+            Record.Exception(() => _database.GetError(handle)),
         ];
 
         if (invalid is "stale" or "foreign slot")
@@ -415,6 +417,7 @@ public sealed class LoadNowTests : IDisposable
     // From inside Load, the arguments are wrong as well: the loader's mistake is reported before them. And the wrong thread
     // is reported before both.
     [Theory]
+    [InlineData("Load")]
     [InlineData("LoadNow")]
     [InlineData("RegisterLoader")]
     [InlineData("MountPack")]
@@ -443,6 +446,7 @@ public sealed class LoadNowTests : IDisposable
             Assert.Same(asset, _database.Get(bytes));
             Assert.Equal(Id(2), _database.GetId(bytes));
             Assert.Equal(1, _database.GetReferenceCount(bytes));
+            Assert.Equal(AssetState.Loaded, _database.GetState(bytes));
         };
 
         AssetHandle<Hero> hero = _database.LoadNow<Hero>(Id(1)).Value;
@@ -462,6 +466,9 @@ public sealed class LoadNowTests : IDisposable
         {
             switch (member)
             {
+                case "Load":
+                    _database.Load<BytesAsset>(Id(2), (AssetPriority)(valid ? 0 : 9)).ToResult().ThrowIfFailed();
+                    break;
                 case "LoadNow":
                     _database.LoadNow<BytesAsset>(valid ? Id(2) : default).ToResult().ThrowIfFailed();
                     break;

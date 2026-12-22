@@ -10,8 +10,11 @@ BrutalEngine.Assets.AssetDatabase.AddReference<T>(BrutalEngine.Assets.AssetHandl
 BrutalEngine.Assets.AssetDatabase.Contains(BrutalEngine.Assets.AssetId id) -> bool
 BrutalEngine.Assets.AssetDatabase.Dispose() -> void
 BrutalEngine.Assets.AssetDatabase.Get<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> T!
+BrutalEngine.Assets.AssetDatabase.GetError<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Core.EngineError
 BrutalEngine.Assets.AssetDatabase.GetId<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Assets.AssetId
 BrutalEngine.Assets.AssetDatabase.GetReferenceCount<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> int
+BrutalEngine.Assets.AssetDatabase.GetState<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Assets.AssetState
+BrutalEngine.Assets.AssetDatabase.Load<T>(BrutalEngine.Assets.AssetId id, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.LoadNow<T>(BrutalEngine.Assets.AssetId id) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.MountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> BrutalEngine.Core.Result
 BrutalEngine.Assets.AssetDatabase.ProcessCompletions() -> void
@@ -70,6 +73,10 @@ BrutalEngine.Assets.AssetLoaderTraits.RecreateOnDeviceLoss.get -> bool
 BrutalEngine.Assets.AssetLoaderTraits.RecreateOnDeviceLoss.init -> void
 BrutalEngine.Assets.AssetLoaderTraits.Thread.get -> BrutalEngine.Assets.AssetLoadThread
 BrutalEngine.Assets.AssetLoaderTraits.Thread.init -> void
+BrutalEngine.Assets.AssetPriority
+BrutalEngine.Assets.AssetPriority.High = 1 -> BrutalEngine.Assets.AssetPriority
+BrutalEngine.Assets.AssetPriority.Low = -1 -> BrutalEngine.Assets.AssetPriority
+BrutalEngine.Assets.AssetPriority.Normal = 0 -> BrutalEngine.Assets.AssetPriority
 BrutalEngine.Assets.AssetReleaseReason
 BrutalEngine.Assets.AssetReleaseReason.DatabaseDisposed = 3 -> BrutalEngine.Assets.AssetReleaseReason
 BrutalEngine.Assets.AssetReleaseReason.DeviceLost = 2 -> BrutalEngine.Assets.AssetReleaseReason

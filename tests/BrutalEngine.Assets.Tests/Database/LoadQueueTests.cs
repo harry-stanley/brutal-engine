@@ -1,0 +1,440 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using BrutalEngine.Assets.Loaders;
+using BrutalEngine.Assets.Packs;
+using BrutalEngine.Assets.Tests.Packs;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using Xunit;
+using static BrutalEngine.Assets.Tests.Database.DependencyWalkTests;
+
+namespace BrutalEngine.Assets.Tests.Database;
+
+/// <summary>
+/// Queueing assets, loading them in ProcessCompletions, and their states (docs/design/assets.md sections 2 and 3). Graphs are
+/// written as in <see cref="DependencyWalkTests"/>.
+/// </summary>
+public sealed class LoadQueueTests : IDisposable
+{
+    // Rounds of the allocation window: enough that one stray allocation per call can't hide.
+    private const int AllocationRounds = 1_000;
+
+    private static readonly EngineError _broken = new(ErrorKind.Io, "no disk", 7);
+
+    private readonly RecordingSink _sink = new();
+    private readonly Logger _logger;
+    private readonly List<AssetPack> _packs = [];
+    private readonly TestLoader _heroes = new("hero");
+    private readonly HashSet<int> _failing = [];
+    private readonly AssetDatabase _database;
+
+    public LoadQueueTests()
+    {
+        _logger = new(new LoggerOptions { Sinks = [_sink] });
+        _heroes.OnLoad = (in AssetLoadContext context) => _failing.Contains(Number(context.Id)) ? _broken : null;
+        _database = AssetDatabase.Create(new() { Logger = _logger, MaxAssetBytes = 4 }).Value;
+        _database.RegisterLoader(_heroes);
+    }
+
+    public void Dispose()
+    {
+        _database.Dispose();
+        _packs.ForEach(pack => pack.Dispose());
+        _logger.Dispose();
+    }
+
+    [Fact]
+    public void Load_CompletesInProcessCompletions()
+    {
+        AssetPack pack = Mount(Entry(1, "hero") with { Content = [1] });
+
+        AssetHandle<Hero> hero = Load(1);
+
+        Assert.Equal(AssetState.Loading, _database.GetState(hero));
+        Assert.False(_database.TryGet(hero, out Hero? early));
+        Assert.Null(early);
+        Assert.Equal(Id(1), _database.GetId(hero));
+        Assert.Equal(1, _database.GetReferenceCount(hero));
+        Assert.Equal(hero, Load(1));
+        Assert.Equal(2, _database.GetReferenceCount(hero));
+        Assert.Empty(_heroes.Calls);
+        Assert.Equal(0, pack.ReadLockHolds);
+
+        _database.ProcessCompletions();
+
+        Assert.Equal(AssetState.Loaded, _database.GetState(hero));
+        Assert.Equal("01", Assert.Single(_heroes.Calls).Data);
+        Assert.Same(_heroes.Loaded[0], _database.Get(hero));
+        Assert.True(_database.TryGet(hero, out Hero? asset));
+        Assert.Same(_heroes.Loaded[0], asset);
+
+        // It is loaded, so neither load runs it again.
+        Assert.Equal(hero, Load(1));
+        Assert.Equal(hero, _database.LoadNow<Hero>(Id(1)).Value);
+        Assert.Equal(4, _database.GetReferenceCount(hero));
+        _database.ProcessCompletions();
+        Assert.Single(_heroes.Calls);
+    }
+
+    [Theory]
+    [InlineData("unknown", ErrorKind.NotFound)]
+    [InlineData("no loader", ErrorKind.Unsupported)]
+    [InlineData("another type", ErrorKind.InvalidData)]
+    public void Load_RefusedAtOnce(string refusal, ErrorKind kind)
+    {
+        Mount("1: 2!:");
+
+        EngineError error = Request(now: false);
+
+        Assert.Equal(kind, error.Kind);
+        Assert.Equal(Request(now: true), error);
+        Assert.All(Enumerable.Range(1, 9), number => Assert.False(_database.TryGetRecord(Id(number), out _)));
+        _database.ProcessCompletions();
+        Assert.Empty(_heroes.Calls);
+
+        EngineError Request(bool now) => refusal switch
+        {
+            "unknown" => now ? _database.LoadNow<Hero>(Id(9)).Error : _database.Load<Hero>(Id(9)).Error,
+            "no loader" => now ? _database.LoadNow<Hero>(Id(2)).Error : _database.Load<Hero>(Id(2)).Error,
+            _ => now ? _database.LoadNow<BytesAsset>(Id(1)).Error : _database.Load<BytesAsset>(Id(1)).Error,
+        };
+    }
+
+    [Fact]
+    public void Requests_RunByPriorityThenOrder()
+    {
+        Mount("1: 2: 3: 4: 5: 6:");
+
+        // The last one asks for an asset that is queued already, which keeps its place.
+        LoadAll("5L 2N 6H 1L 4H 3N 1H");
+        _database.ProcessCompletions();
+
+        Assert.Equal([6, 4, 2, 3, 5, 1], Calls());
+    }
+
+    [Theory]
+    [InlineData("a graph", "1:2,3 2:4 3:4 4:", "1N", "4 2 3 1")]
+    [InlineData("queued earlier at Low", "1:2 2: 3:", "2L 3N 1H", "2 1 3")]
+    [InlineData("queued later at High", "1:2 2: 3:", "1N 3N 2H", "2 1 3")]
+    [InlineData("shared by two", "1:3 2:3 3:", "2N 1N", "3 2 1")]
+    [InlineData("across packs", "1:2 3: | 2:", "3N 1N", "3 2 1")]
+    public void Dependencies_RunFirst(string graph, string assets, string requests, string expected)
+    {
+        _ = graph;
+        Mount(assets);
+
+        AssetHandle<Hero>[] heroes = LoadAll(requests);
+        _database.ProcessCompletions();
+
+        Assert.Equal(expected, string.Join(' ', Calls()));
+        Assert.All(heroes, hero => Assert.Equal(AssetState.Loaded, _database.GetState(hero)));
+        Assert.Empty(_heroes.Released);
+    }
+
+    [Theory]
+    [InlineData("corrupt", "1:", ErrorKind.InvalidData, "game.bepack: entry 0 DataCrc32 ")]
+    [InlineData("too long", "1:", ErrorKind.Unsupported, "asset {1}: its content is 5 bytes, but AssetDatabaseOptions.MaxAssetBytes is 4")]
+    [InlineData("error", "1:", ErrorKind.Io, "no disk")]
+    [InlineData("throws", "1:", ErrorKind.Unspecified, "asset {1}: its loader BrutalEngine.Assets.Tests.Database.TestLoader threw: not ready")]
+    [InlineData("cycle", "1:2 2:1", ErrorKind.InvalidData, "asset {1}: it depends on itself: {1} -> {2} -> {1}")]
+    [InlineData("missing", "1:9", ErrorKind.NotFound, "dependency {9} failed: asset {9}: no mounted pack has it")]
+    [InlineData("no loader", "1:2 2!:", ErrorKind.Unsupported, "dependency {2} failed: asset {2}: no loader is registered for its kind lost")]
+    public void LoadTimeFailure_KeepsAFailedHandle(string failure, string assets, ErrorKind kind, string message)
+    {
+        // The pack reads this array, whose last byte is the content of the last asset.
+        byte[] content = failure == "too long" ? new byte[5] : [1];
+        byte[] file = PackWriter.Write([.. ReadPack(assets).Select(entry => entry with { Content = content })]);
+        _database.MountPack(Open(new MemoryStream(file))).ThrowIfFailed();
+        file[^1] ^= (byte)(failure == "corrupt" ? 0xFF : 0);
+        _heroes.OnCall = failure == "throws" ? () => throw new TimeoutException("not ready") : null;
+        if (failure == "error")
+        {
+            _failing.Add(1);
+        }
+
+        AssetHandle<Hero> hero = Load(1);
+        Assert.Equal(AssetState.Loading, _database.GetState(hero));
+        _database.ProcessCompletions();
+
+        AssertFailed();
+        Assert.Equal(1, _database.GetReferenceCount(hero));
+        int calls = _heroes.Calls.Count;
+        Assert.Equal(failure is "error" or "throws" ? 1 : 0, calls);
+
+        // With the cause gone, the asset still stays failed, and the loader isn't called again.
+        file[^1] = 1;
+        _heroes.OnCall = null;
+        _failing.Clear();
+        Assert.Equal(hero, Load(1));
+        _database.ProcessCompletions();
+        AssertFailed();
+        Assert.Equal(2, _database.GetReferenceCount(hero));
+        Assert.Equal(calls, _heroes.Calls.Count);
+
+        void AssertFailed()
+        {
+            Assert.Equal(AssetState.Failed, _database.GetState(hero));
+            Assert.False(_database.TryGet(hero, out _));
+            EngineError error = _database.GetError(hero);
+            Assert.Equal((kind, failure == "error" ? 7 : 0), (error.Kind, error.NativeCode));
+            Assert.StartsWith(Text(message), error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void FailedAsset_ReloadsAfterItsUnload()
+    {
+        Mount("1:2,3 2: 3:");
+        _failing.Add(1);
+        AssetHandle<Hero> failed = Load(1);
+        _database.ProcessCompletions();
+
+        // It kept nothing of what it depends on: that is unloaded in the same call.
+        Assert.Equal([2, 3, 1], Calls());
+        Assert.Equal(["2 Unloaded", "3 Unloaded"], Released());
+
+        // Released and needed again before its unload, it is still the failed asset.
+        _failing.Clear();
+        _database.Release(failed);
+        Assert.Equal(failed, Load(1));
+        _database.ProcessCompletions();
+        Assert.Equal((AssetState.Failed, 1), (_database.GetState(failed), _database.GetReferenceCount(failed)));
+
+        // Its unload calls no loader.
+        _database.Release(failed);
+        _database.ProcessCompletions();
+        Assert.Equal(2, _heroes.Released.Count);
+        Assert.Empty(_sink.Entries);
+        Assert.Throws<StaleHandleException>(() => _database.GetState(failed));
+
+        AssetHandle<Hero> hero = Load(1);
+        Assert.NotEqual(failed, hero);
+        _database.ProcessCompletions();
+        Assert.Same(_heroes.Loaded[^1], _database.Get(hero));
+        Assert.Equal([2, 3, 1, 2, 3, 1], Calls());
+    }
+
+    [Fact]
+    public void FailedDependency_IsNotRunAgain()
+    {
+        Mount("1:4,3 2:3 3: 4:");
+        _failing.Add(3);
+        AssetHandle<Hero> failed = Load(3);
+        _database.ProcessCompletions();
+        _failing.Clear();
+
+        AssetHandle<Hero> queued = Load(1);
+        _database.ProcessCompletions();
+        EngineError error = _database.LoadNow<Hero>(Id(2)).Error;
+
+        // Nothing is loaded for an asset whose dependency has failed already.
+        EngineError nested = new(ErrorKind.Io, Text("dependency {3} failed: no disk"), 7);
+        Assert.Equal((nested, nested), (_database.GetError(queued), error));
+        Assert.Equal([3], Calls());
+        Assert.False(_database.TryGetRecord(Id(2), out _));
+        Assert.Equal((_broken, 1), (_database.GetError(failed), _database.GetReferenceCount(failed)));
+
+        // Once it is unloaded, it is loaded again.
+        _database.Release(failed);
+        _database.ProcessCompletions();
+        Assert.True(_database.LoadNow<Hero>(Id(2)).IsSuccess);
+        Assert.Equal([3, 3, 2], Calls());
+    }
+
+    [Fact]
+    public void FailedDependency_NobodyHolds_FailsAllAndGoes()
+    {
+        Mount("1:3 2:3 3:");
+        _failing.Add(3);
+
+        AssetHandle<Hero>[] heroes = LoadAll("1N 2N");
+        _database.ProcessCompletions();
+
+        EngineError nested = new(ErrorKind.Io, Text("dependency {3} failed: no disk"), 7);
+        Assert.Equal([nested, nested], heroes.Select(_database.GetError));
+        Assert.Equal([3], Calls());
+        Assert.False(_database.TryGetRecord(Id(3), out _));
+        Assert.Empty(_heroes.Released);
+    }
+
+    [Theory]
+    [InlineData("Get", AssetState.Loading, "Asset {1} can't be read, because it is Loading, not Loaded.")]
+    [InlineData("Get", AssetState.Failed, "Asset {1} can't be read, because it is Failed, not Loaded: no disk")]
+    [InlineData("GetError", AssetState.Loading, "Asset {1} has no error, because it is Loading, not Failed.")]
+    [InlineData("GetError", AssetState.Loaded, "Asset {1} has no error, because it is Loaded, not Failed.")]
+    [InlineData("Load at -2", AssetState.Loading, null)]
+    [InlineData("Load at 2", AssetState.Loading, null)]
+    public void WrongStateOrPriority_Throws(string call, AssetState state, string? message)
+    {
+        Mount("1:");
+        AssetHandle<Hero> hero = Load(1);
+        if (state == AssetState.Failed)
+        {
+            _failing.Add(1);
+        }
+
+        if (state != AssetState.Loading)
+        {
+            _database.ProcessCompletions();
+        }
+
+        // The priority is reported before an unknown id.
+        Exception? thrown = Record.Exception(() => _ = call switch
+        {
+            "Get" => _database.Get(hero),
+            "GetError" => _database.GetError(hero),
+            "Load at 2" => _database.Load<Hero>(Id(9), (AssetPriority)2),
+            _ => (object)_database.Load<Hero>(Id(9), (AssetPriority)(-2)),
+        });
+
+        if (message is null)
+        {
+            Assert.Equal("priority", Assert.IsType<ArgumentOutOfRangeException>(thrown).ParamName);
+        }
+        else
+        {
+            Assert.Equal(Text(message), Assert.IsType<InvalidOperationException>(thrown).Message);
+        }
+
+        Assert.Equal((state, 1), (_database.GetState(hero), _database.GetReferenceCount(hero)));
+    }
+
+    // Before the object exists, a handle is checked against the type that the loader is registered with.
+    [Fact]
+    public void HandleOfAnotherType_IsRefusedWithoutAnObject()
+    {
+        Mount("1:");
+        AssetHandle<Hero> hero = Load(1);
+        AssetHandle<BytesAsset> foreign = new(hero.Value);
+        AssetHandle<object> asBase = new(hero.Value);
+
+        ArgumentException refused = Assert.Throws<ArgumentException>(() => _database.GetState(foreign));
+
+        Assert.StartsWith($"{foreign} is a handle from another asset database: here, it is the handle of asset {Id(1)}", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(AssetState.Loading, _database.GetState(asBase));
+        Assert.False(_database.TryGet(asBase, out _));
+    }
+
+    [Fact]
+    public void PackMountedAfterLoad_Counts()
+    {
+        AssetPack unmounted = Mount(ReadPack("4:"));
+        Mount("1:2 3:4");
+        AssetHandle<Hero> found = Load(1);
+        AssetHandle<Hero> lost = Load(3);
+
+        Mount("2:");
+        _database.UnmountPack(unmounted);
+        _database.ProcessCompletions();
+
+        Assert.Equal(AssetState.Loaded, _database.GetState(found));
+        Assert.Equal(
+            new EngineError(ErrorKind.NotFound, Text("dependency {4} failed: asset {4}: no mounted pack has it")), _database.GetError(lost));
+    }
+
+    [Fact]
+    public void LoaderInProcessCompletions_CantChangeTheDatabase()
+    {
+        Mount("1: 2:");
+        AssetHandle<Hero> hero = Load(1);
+        AssetState seen = default;
+        Exception? thrown = null;
+        _heroes.OnCall = () =>
+        {
+            seen = _database.GetState(hero);
+            thrown = Record.Exception(() => _database.Load<Hero>(Id(2)));
+        };
+
+        _database.ProcessCompletions();
+
+        Assert.Equal(AssetState.Loading, seen);
+        Assert.Equal(
+            "AssetDatabase.Load was called by a loader, but a loader can't change the asset database that is calling it.",
+            Assert.IsType<InvalidOperationException>(thrown).Message);
+        Assert.False(_database.TryGetRecord(Id(2), out _));
+        Assert.Equal(AssetState.Loading, _database.GetState(Load(2)));
+    }
+
+    [Fact]
+    public void StateReads_DoNotAllocate()
+    {
+        Mount("1: 2: 3:");
+        _failing.Add(2);
+        AssetHandle<Hero>[] finished = LoadAll("1N 2N");
+        _database.ProcessCompletions();
+        AssetHandle<Hero>[] heroes = [.. finished, Load(3)];
+        AssetId[] ids = [Id(1), Id(2), Id(3)];
+        _ = Exercise(heroes, ids, 1);
+
+        // A collection between warm-up and the window rebuilds any cache that only a weak handle keeps.
+        GC.Collect();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long checksum = Exercise(heroes, ids, AllocationRounds);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+
+        // Per round: the states 2, 3 and 1, one object, the error's code 7, and three more loads.
+        Assert.Equal(AllocationRounds * (6L + 1L + 7L + 3L), checksum);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private long Exercise(AssetHandle<Hero>[] heroes, AssetId[] ids, int rounds)
+    {
+        long checksum = 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            for (int hero = 0; hero < heroes.Length; hero++)
+            {
+                checksum += (int)_database.GetState(heroes[hero]);
+                checksum += _database.TryGet(heroes[hero], out _) ? 1 : 0;
+                checksum += _database.Load<Hero>(ids[hero]).IsSuccess ? 1 : 0;
+                _database.Release(heroes[hero]);
+            }
+
+            checksum += _database.GetError(heroes[1]).NativeCode;
+        }
+
+        return checksum;
+    }
+
+    private static int Number(AssetId id) => int.Parse(id.ToString()[^12..], CultureInfo.InvariantCulture);
+
+    private AssetHandle<Hero> Load(int number, AssetPriority priority = AssetPriority.Normal) =>
+        _database.Load<Hero>(Id(number), priority).Value;
+
+    // "5L 2N 6H": asset 5 at Low, then 2 at Normal, then 6 at High.
+    private AssetHandle<Hero>[] LoadAll(string requests) =>
+    [
+        .. requests.Split(' ').Select(request => Load(
+            int.Parse(request[..^1], CultureInfo.InvariantCulture),
+            request[^1] switch { 'L' => AssetPriority.Low, 'H' => AssetPriority.High, _ => AssetPriority.Normal })),
+    ];
+
+    // The assets whose loader was called so far, in order.
+    private IEnumerable<int> Calls() => _heroes.Calls.Select(call => Number(call.Id));
+
+    private IEnumerable<string> Released() =>
+        _heroes.Released.Select(released => $"{int.Parse(released.Asset.Name[^12..], CultureInfo.InvariantCulture)} {released.Reason}");
+
+    private void Mount(string assets) => Array.ForEach(assets.Split('|'), pack => Mount(ReadPack(pack)));
+
+    private AssetPack Mount(params PackEntry[] entries)
+    {
+        AssetPack pack = Open(new MemoryStream(PackWriter.Write(entries)));
+        _database.MountPack(pack).ThrowIfFailed();
+        return pack;
+    }
+
+    // The test disposes the pack.
+    private AssetPack Open(Stream stream)
+    {
+        AssetPack pack = AssetPack.Open(stream, "game.bepack").Value;
+        _packs.Add(pack);
+        return pack;
+    }
+}
