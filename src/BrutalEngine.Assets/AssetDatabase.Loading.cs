@@ -333,6 +333,13 @@ public sealed partial class AssetDatabase
     {
         public bool IsLoaded(AssetId id) => database._loaded.ContainsKey(id);
 
+        // Nothing is kept of an asset that fails.
+        public bool TryGetError(AssetId id, out EngineError error)
+        {
+            error = default;
+            return false;
+        }
+
         public bool TryGetKind(AssetId id, out AssetKind kind)
         {
             bool found = database._catalogue.TryGetValue(id, out CatalogueEntry entry);

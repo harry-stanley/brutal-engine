@@ -36,6 +36,12 @@ internal static class DependencyWalk
         /// <returns><see langword="true"/> when the asset is loaded.</returns>
         public bool IsLoaded(AssetId id);
 
+        /// <summary>Gets the error of an asset that has failed to load. The walk ends at the first one it comes to.</summary>
+        /// <param name="id">The asset's id.</param>
+        /// <param name="error">The error, when this returns <see langword="true"/>.</param>
+        /// <returns><see langword="true"/> when the asset has failed and isn't unloaded yet.</returns>
+        public bool TryGetError(AssetId id, out EngineError error);
+
         /// <summary>Finds an asset in the mounted packs.</summary>
         /// <param name="id">The asset's id.</param>
         /// <param name="kind">The asset's kind, when this returns <see langword="true"/>.</param>
@@ -54,7 +60,9 @@ internal static class DependencyWalk
     }
 
     /// <summary>Finds what to load for an asset.</summary>
-    /// <param name="id">An asset that a mounted pack has, that has a loader, and that isn't loaded. None of this is checked.</param>
+    /// <param name="id">
+    /// An asset that a mounted pack has, that has a loader, and that is neither loaded nor failed. None of this is checked.
+    /// </param>
     /// <param name="catalogue">What is known of the assets.</param>
     /// <returns>
     /// The assets to load; or the first problem:
@@ -63,6 +71,7 @@ internal static class DependencyWalk
     /// ending with its lowest id.</item>
     /// <item><see cref="ErrorKind.NotFound"/>: no mounted pack has a dependency.</item>
     /// <item><see cref="ErrorKind.Unsupported"/>: no loader is registered for the kind of a dependency.</item>
+    /// <item>The error of a dependency that has failed already.</item>
     /// </list>
     /// </returns>
     internal static Result<Plan> Find(AssetId id, ICatalogue catalogue)
@@ -99,6 +108,11 @@ internal static class DependencyWalk
             if (catalogue.IsLoaded(dependency) || !dependants.TryAdd(dependency, current))
             {
                 continue;
+            }
+
+            if (catalogue.TryGetError(dependency, out EngineError failure))
+            {
+                return Nest(id, dependency, dependants, failure);
             }
 
             if (!catalogue.TryGetKind(dependency, out AssetKind kind))
