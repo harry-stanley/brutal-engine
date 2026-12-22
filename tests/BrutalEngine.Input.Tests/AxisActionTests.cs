@@ -216,7 +216,8 @@ public sealed class AxisActionTests
     [Fact]
     public void Frames_DoNotAllocate()
     {
-        const string All = "scale=2,2 invert=1,1 deadzone=0.25,0.75 normalize";
+        // Normalize before the dead zone, which leaves nothing longer than 1 for it to cut.
+        const string All = "scale=2,2 invert=1,1 normalize deadzone=0.25,0.75";
         string[] scalars =
             ["key:D", "keycode:w", "mouse:Left", Steer, "mouse-delta:X", "mouse-wheel:Y", "mouse-position:X", "mouse-wheel:Y+"];
         string[] vectors = [Move, "vector2=mouse-delta:X,mouse-delta:Y", "vector2=mouse-position:X,mouse-position:Y"];
