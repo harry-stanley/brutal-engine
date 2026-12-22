@@ -8,8 +8,9 @@
 # the assets of a release are downloaded into one folder. The lines are sorted by name, by byte value.
 # Fails with exit 1 and one ::error:: line on stderr when no file is given; when a file is missing, unreadable or empty,
 # is named - (which sha256sum reads as standard input), or is the output file or has its name; when two files have the
-# same name; and when the output file can't be written. Every check and hash comes before the write, so a refused run
-# leaves an existing output file as it was; a run that succeeds replaces it. No argument at all exits 64.
+# same name; when sort or sha256sum fails; and when the output file can't be written. A run that succeeds replaces an
+# existing output file. Every check and hash comes before the write, so a run that fails at one of them leaves that file
+# as it was; a write that fails can leave it cut short. No argument at all exits 64.
 set -euo pipefail
 
 fail() {
@@ -52,4 +53,6 @@ for name in "${names[@]}"; do
   line=$(env -C "${folder:-.}" sha256sum -- "$name") || fail "can't hash $path."
   lines+=("$line")
 done
+# A process substitution hides its exit status: a sort that failed shows only in the names it didn't give.
+[ "${#lines[@]}" -eq $# ] || fail "can't sort the names."
 { printf '%s\n' "${lines[@]}" > "$output"; } 2> /dev/null || fail "can't write $output."

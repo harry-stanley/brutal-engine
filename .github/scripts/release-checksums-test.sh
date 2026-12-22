@@ -170,6 +170,17 @@ expect "an output file that can't be written fails" refused "can't write folder/
 run_script
 expect "no argument is a usage error" test "$status" -eq 64 -a -z "$output"
 
+# A tool that fails inside the script: a fake one in PATH, which prints nothing and exits 2.
+for fake in "sort:can't sort the names" "sha256sum:can't hash a.zip"; do
+  tool=${fake%%:*}
+  fresh
+  file a.zip "$TEXT_1"
+  file "fake/$tool" $'#!/bin/sh\nexit 2\n'
+  chmod +x "fake/$tool"
+  PATH=$PWD/fake:$PATH run_script SHA256SUMS a.zip
+  expect "a $tool that fails is a failed run" refused "${fake#*:}"
+done
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures release checksums check(s) failed."
   exit 1
