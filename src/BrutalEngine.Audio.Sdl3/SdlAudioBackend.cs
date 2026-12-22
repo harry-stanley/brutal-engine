@@ -37,7 +37,11 @@ public static class SdlAudioBackend
     /// starts before it, after it or never, and <see cref="IDisposable.Dispose"/> undoes only what this call did: it
     /// releases the audio subsystem, resets the driver hint if it set one and releases SDL_mixer, then stops SDL when no
     /// subsystem is left running. It writes no log line of its own, so a throwing logger can't stop it part-way.
-    /// Neither call may overlap another thread that is starting or stopping SDL.
+    /// </para>
+    /// <para>
+    /// Neither this call nor <see cref="IDisposable.Dispose"/> may overlap another thread that uses SDL's audio or
+    /// SDL_mixer in any way, decoding included, or that starts or stops any part of SDL. SDL doesn't guard against it:
+    /// starting or stopping its audio subsystem beside such a thread corrupts memory inside SDL.
     /// </para>
     /// <para>
     /// Every member of the backend, <see cref="IDisposable.Dispose"/> included, throws <see cref="WrongThreadException"/>
