@@ -567,6 +567,49 @@ public sealed class CameraViewTests
     }
 
     [Theory]
+    // The lower right of a 1280 x 720 target, area (640, 180, 640, 540). Screen: 640 x 540 units from the area's corner.
+    [InlineData(CameraScaling.Screen, 640f, 180f, 0f, 0f)]
+    // min(640 / 320, 540 / 180) = 2 pixels per unit: 640 x 360 at row 180 + (540 - 360) / 2 = 270, centred at (960, 450).
+    [InlineData(CameraScaling.HdLetterbox, 960f, 450f, 160f, 90f)]
+    public void Limits_SubAreaViewport(CameraScaling scaling, float originX, float originY, float beforeX, float beforeY)
+    {
+        Camera2D camera = HdCamera(scaling, 1f);
+        camera.Position = new Vector2(-5000f, -5000f);
+        camera.Limits = new Rect2D(-100f, -50f, 1000f, 1000f);
+
+        CameraView2D view = camera.ComputeView(1280, 720, new Rect2D(0.5f, 0.25f, 0.5f, 0.75f));
+
+        // The view stops at the limits' corner, wherever its area is in the target.
+        AssertNear(new Vector2(-100f, -50f), new Vector2(view.VisibleBounds.X, view.VisibleBounds.Y));
+        AssertNear(new Vector2(originX, originY), Vector2.Transform(new Vector2(-100f + beforeX, -50f + beforeY), view.WorldToPixels));
+    }
+
+    [Fact]
+    public void Limits_PixelPerfect_OddSizeWithBars()
+    {
+        // The lower right quarter of 200 x 120, area (100, 60, 100, 60), for 15 x 9 virtual pixels: n 6, 90 x 54 at (105,
+        // 63). At 2 pixels per unit the window is 7.5 x 4.5 units, so the limits stop the position at (10 + 3.75, 20 + 2.25)
+        // = (13.75, 22.25), pixel (27.5, 44.5), which snaps to (28, 45) = (14, 22.5) and leaves (-0.5, -0.5).
+        Camera2D camera = HdCamera(CameraScaling.PixelPerfect, 1f);
+        camera.ReferenceSize = new Vector2(15f, 9f);
+        camera.PixelsPerUnit = 2f;
+        camera.Position = new Vector2(-50f, -50f);
+        camera.Limits = new Rect2D(10f, 20f, 100f, 100f);
+        Rect2D quarter = new(0.5f, 0.5f, 0.5f, 0.5f);
+        CameraView2D sharp = camera.ComputeView(200, 120, quarter);
+        camera.SubpixelSmoothing = true;
+
+        CameraView2D smooth = camera.ComputeView(200, 120, quarter);
+
+        // The bounds are 15 x 9 virtual pixels around (14, 22.5), and 17 x 11 with the margin.
+        Assert.Equal(new ScissorRect(105, 63, 90, 54), sharp.Viewport);
+        Assert.Equal(new Rect2D(10.25f, 20.25f, 7.5f, 4.5f), sharp.VisibleBounds);
+        Assert.Equal(new Rect2D(9.75f, 19.75f, 8.5f, 5.5f), smooth.VisibleBounds);
+        Assert.Equal(new Vector2(-0.5f, -0.5f), smooth.SubpixelOffset);
+        AssertNear(new Vector2(10f, 20f), Vector2.Transform(new Vector2(105f, 63f), smooth.PixelsToWorld));
+    }
+
+    [Theory]
     // 320 units shown on limits 100 wide, from 10: centred on 60. The other axis is pushed to 20 + 90.
     [InlineData(CameraScaling.HdExpand, 10f, 20f, 100f, 1000f, 60f, 110f, -100f, 20f, 320f, 180f)]
     // The other way round: 180 units on 100 rows from 20, centred on 70.
