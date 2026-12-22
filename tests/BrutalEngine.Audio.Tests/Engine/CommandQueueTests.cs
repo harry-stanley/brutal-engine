@@ -156,71 +156,75 @@ public sealed class CommandQueueTests
     [Fact]
     public void PublishTo_ReaderOnAnotherThread_SeesWholeBatches()
     {
-        // Each batch is published into an empty ring and taken whole, so the other thread, which stands in for the
-        // audio side, sees no command or all 200. Any other count is a batch published in parts.
-        const int Batches = 3_000;
+        // This thread stages, publishes and takes batch after batch. The other one, which stands in for the audio side,
+        // only looks: it must see no command or all 200. Any other count is a batch published in parts, unless a batch
+        // is being taken at that moment. Neither thread waits for the other, because on a busy machine each such wait
+        // costs a time slice. Without waits the writer can also lose its core in the middle of a batch, so the other
+        // thread finds a batch published in parts even when both share a core.
+        const int Batches = 40_000;
         const int BatchSize = 200;
+        const int LimitSeconds = 30;
         using Rig rig = new(RingCapacity);
-        int taken = 0;
+        bool looking = false;
+        int taking = 0;
         int partial = 0;
-        Exception? failure = null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        stop.CancelAfter(TimeSpan.FromSeconds(30));
+        stop.CancelAfter(TimeSpan.FromSeconds(LimitSeconds));
         Thread audio = new(() =>
         {
-            try
+            Volatile.Write(ref looking, true);
+            for (int look = 1; !stop.IsCancellationRequested; look++)
             {
-                while (taken < Batches && !stop.IsCancellationRequested)
+                // Odd while a batch is being taken; when it changes, the count can mix two moments.
+                int before = Volatile.Read(ref taking);
+                int count = rig.Ring.Count;
+                if (count is not (0 or BatchSize) && before % 2 == 0 && before == Volatile.Read(ref taking))
                 {
-                    int count = rig.Ring.Count;
-                    if (count == 0)
-                    {
-                        _ = Thread.Yield();
-                        continue;
-                    }
+                    partial = count;
+                    stop.Cancel();
+                }
 
-                    if (count != BatchSize)
-                    {
-                        partial = count;
-                        stop.Cancel();
-                        return;
-                    }
-
-                    // Exactly one batch: once the last command is taken, the next batch can already be there.
-                    for (int i = 0; i < BatchSize; i++)
-                    {
-                        Assert.True(rig.Ring.TryRead(out _));
-                    }
-
-                    taken++;
+                if (look % 1_000 == 0)
+                {
+                    _ = Thread.Yield();
                 }
             }
-            catch (Exception e)
-            {
-                failure = e;
-                stop.Cancel();
-            }
-        });
+        })
+        { IsBackground = true };
         audio.Start();
-        for (int batch = 0; batch < Batches && !stop.IsCancellationRequested; batch++)
+        while (!Volatile.Read(ref looking) && !stop.IsCancellationRequested)
+        {
+            _ = Thread.Yield();
+        }
+
+        int batches = 0;
+        int taken = BatchSize;
+        while (batches < Batches && taken == BatchSize && !stop.IsCancellationRequested)
         {
             for (int i = 0; i < BatchSize; i++)
             {
                 rig.Staging.Stage(default);
             }
 
-            while (rig.Ring.Count > 0 && !stop.IsCancellationRequested)
+            rig.Staging.PublishTo(rig.Ring);
+            Volatile.Write(ref taking, taking + 1);
+            taken = 0;
+            while (rig.Ring.TryRead(out _))
             {
-                _ = Thread.Yield();
+                taken++;
             }
 
-            rig.Staging.PublishTo(rig.Ring);
+            Volatile.Write(ref taking, taking + 1);
+            batches++;
         }
 
+        stop.Cancel();
         Assert.True(audio.Join(TimeSpan.FromSeconds(60)), "The audio side didn't finish.");
-        Assert.Null(failure);
         Assert.Equal(0, partial);
-        Assert.Equal(Batches, taken);
+        Assert.Equal(BatchSize, taken);
+        Assert.True(
+            batches == Batches,
+            $"Stopped by the limit of {LimitSeconds} s or from outside, not by a wrong batch: {batches} of {Batches} batches were published, each whole.");
     }
 
     [Fact]
