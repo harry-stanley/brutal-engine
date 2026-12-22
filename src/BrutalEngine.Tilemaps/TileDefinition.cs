@@ -8,13 +8,13 @@ namespace BrutalEngine.Tilemaps;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Nothing is checked here: a definition's values are checked when a tileset is created with it
-/// (<c>Tileset.Create</c>).
+/// Nothing is checked here: <c>Tileset.Create</c> will check a definition's values when a tileset is created with it.
 /// </para>
 /// <para>
 /// An immutable record. The lists are kept as given, not copied, so don't change a list after giving it to a definition.
 /// Equality is the compiler's record equality, which compares the lists by reference, not by their items, and
-/// <see cref="Properties"/> as a view: equal when both view the same properties of the same asset.
+/// <see cref="Properties"/> as the view itself: equal when both have the same property table, start and count. So two
+/// definitions without properties can be unequal, when their empty views differ in table or start.
 /// </para>
 /// <para>
 /// Safe to read from any thread while no thread changes the lists it holds. Creating a definition, with a
@@ -40,8 +40,9 @@ public sealed record TileDefinition
 
     /// <summary>
     /// The tile's collision shapes, in texels from the tile's top-left corner; the <see cref="TileObject.Layer"/> of each
-    /// is -1. Empty, the default, for a tile without any. Only cooked tilesets have shapes, because only the tilemap
-    /// loader makes <see cref="TileObject"/>s. The engine only stores them: nothing collides with them.
+    /// is -1. Empty, the default, for a tile without any. In practice the tilemap loader fills it, for cooked tilesets:
+    /// code can set it too, but only the loader makes a <see cref="TileObject"/> with values of its own. The engine only
+    /// stores the shapes: nothing collides with them.
     /// </summary>
     public IReadOnlyList<TileObject> Collision { get; init; } = [];
 
