@@ -67,6 +67,8 @@ internal sealed class InputActionDocument
 
     public InputBindingDocument[] Bindings { get; set; } = [];
 
+    public InputProcessorDocument[] Processors { get; set; } = [];
+
     public bool PassThrough { get; set; }
 
     public float PressThreshold { get; set; } = 0.5f;
@@ -108,4 +110,24 @@ internal sealed class InputBindingDocument
     public string? Y { get; set; }
 
     public string[] Modifiers { get; set; } = [];
+
+    public InputProcessorDocument[] Processors { get; set; } = [];
+}
+
+/// <summary>
+/// A processor as JSON holds it. The arguments are kept as read, because their type depends on the kind;
+/// <see cref="JsonValueKind.Undefined"/> is one the file leaves out.
+/// </summary>
+internal sealed class InputProcessorDocument
+{
+    [DisallowNull]
+    public string? Kind { get; set; }
+
+    public JsonElement Lower { get; set; }
+
+    public JsonElement Upper { get; set; }
+
+    public JsonElement X { get; set; }
+
+    public JsonElement Y { get; set; }
 }

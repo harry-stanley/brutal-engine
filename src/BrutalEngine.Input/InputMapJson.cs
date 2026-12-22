@@ -84,6 +84,7 @@ internal static class InputMapJson
             _ => throw UnknownName(action.Kind, path + ".kind", "button, axis1d or axis2d"),
         },
         Bindings = Map(action.Bindings, path + ".bindings", Binding),
+        Processors = Map(action.Processors, path + ".processors", Processor),
         PassThrough = action.PassThrough,
         PressThreshold = action.PressThreshold,
         KeyRepeat = action.KeyRepeat,
@@ -113,6 +114,7 @@ internal static class InputMapJson
             },
             Parts = Parts(binding, path),
             Modifiers = Map(binding.Modifiers, path + ".modifiers", Control),
+            Processors = Map(binding.Processors, path + ".processors", Processor),
         };
     }
 
@@ -150,6 +152,36 @@ internal static class InputMapJson
         InputControl.TryParse(text, out InputControl control)
             ? control
             : throw Problem(path, $"'{InputMessageText.Quote(text)}', expected a control such as key:Space");
+
+    private static InputProcessor Processor(InputProcessorDocument processor, string path)
+    {
+        // The JSON type of the bounds and of the factors: Undefined when the kind doesn't take them, True for either bool.
+        (ProcessorKind kind, JsonValueKind bounds, JsonValueKind factors) = processor.Kind switch
+        {
+            "deadzone" => (ProcessorKind.Deadzone, JsonValueKind.Number, JsonValueKind.Undefined),
+            "scale" => (ProcessorKind.Scale, JsonValueKind.Undefined, JsonValueKind.Number),
+            "invert" => (ProcessorKind.Invert, JsonValueKind.Undefined, JsonValueKind.True),
+            "normalize" => (ProcessorKind.Normalize, JsonValueKind.Undefined, JsonValueKind.Undefined),
+            _ => throw UnknownName(processor.Kind, path + ".kind", "deadzone, scale, invert or normalize"),
+        };
+        float lower = Argument(processor.Lower, bounds, path + ".lower");
+        float upper = Argument(processor.Upper, bounds, path + ".upper");
+        float x = Argument(processor.X, factors, path + ".x");
+        float y = Argument(processor.Y, factors, path + ".y");
+        return kind == ProcessorKind.Deadzone
+            ? InputProcessor.Unchecked(kind, lower, upper)
+            : InputProcessor.Unchecked(kind, x, y);
+    }
+
+    private static float Argument(JsonElement value, JsonValueKind expected, string path) => (expected, value.ValueKind) switch
+    {
+        (JsonValueKind.Undefined, JsonValueKind.Undefined) => 0f,
+        (JsonValueKind.Undefined, _) => throw Problem(path, "not an argument of this kind of processor"),
+        (JsonValueKind.Number, JsonValueKind.Number) when value.TryGetSingle(out float number) => number,
+        (JsonValueKind.True, JsonValueKind.True) => 1f,
+        (JsonValueKind.True, JsonValueKind.False) => 0f,
+        _ => throw Problem(path, expected == JsonValueKind.Number ? "expected a number" : "expected true or false"),
+    };
 
     private static T[] Map<TDocument, T>(TDocument[] documents, string path, Func<TDocument, string, T> map)
     {

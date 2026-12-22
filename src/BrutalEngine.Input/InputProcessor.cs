@@ -122,4 +122,14 @@ public readonly record struct InputProcessor
     /// </summary>
     /// <returns>A <see cref="ProcessorKind.Normalize"/> processor, with both arguments 0.</returns>
     public static InputProcessor Normalize() => new(ProcessorKind.Normalize, 0f, 0f);
+
+    /// <summary>
+    /// Returns a processor with arguments no factory has checked, as a file holds them. Only for a definition on its way
+    /// into <see cref="InputMap.Create"/>, whose rules refuse what no factory makes.
+    /// </summary>
+    /// <param name="kind">The kind of processor.</param>
+    /// <param name="x">The first argument, stored as <see cref="X"/>.</param>
+    /// <param name="y">The second argument, stored as <see cref="Y"/>.</param>
+    /// <returns>The processor.</returns>
+    internal static InputProcessor Unchecked(ProcessorKind kind, float x, float y) => new(kind, x, y);
 }
