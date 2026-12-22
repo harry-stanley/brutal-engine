@@ -21,11 +21,12 @@ namespace BrutalEngine.Importers.Meta;
 /// files, written only by the importer library.
 /// </para>
 /// <para>
-/// An instance as returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> is immutable and safe to read from any
-/// thread: its <see cref="Assets"/> list is read-only and its <see cref="Settings"/> bytes are a copy no caller has.
-/// <see cref="CreateNew"/>'s are too. <see cref="WithAssets"/> and <see cref="WithSettings"/> check and copy what they are given and share the rest with the
-/// instance they are called on, so what they return is immutable when that instance is. An instance built with an object
-/// initialiser holds whatever values, list and memory the caller passed, unchecked until <see cref="ToJson"/>.
+/// An instance as returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> or <see cref="CreateNew"/> is immutable
+/// and safe to read from any thread: its <see cref="Assets"/> list is read-only and its <see cref="Settings"/> bytes
+/// are memory no caller has. <see cref="WithAssets"/> and <see cref="WithSettings"/> check and copy what they are given
+/// and share the rest with the instance they are called on, so what they return is immutable when that instance is. An
+/// instance built with an object initialiser holds whatever values, list and memory the caller passed, unchecked until
+/// <see cref="ToJson"/>.
 /// </para>
 /// <para>
 /// Equality is the compiler-generated record equality: <see cref="Settings"/> and <see cref="Assets"/> compare by

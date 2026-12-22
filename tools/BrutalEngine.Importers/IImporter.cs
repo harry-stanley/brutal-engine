@@ -23,7 +23,9 @@ namespace BrutalEngine.Importers;
 /// <b>Inputs.</b> Everything an import reads comes through its <see cref="ImportContext"/>, so that whoever runs it
 /// knows what the output depends on. An importer opens no files itself, and its output doesn't depend on the clock,
 /// random numbers, the environment, the machine's culture or the order of an unordered collection: the same inputs give
-/// the same bytes on every machine. The context has no members yet to read files or to add outputs.
+/// the same bytes on every machine. So it computes its output with integers, or with <c>+ - * /</c> and
+/// <c>Math.Sqrt</c> in a fixed order: the last bits of <c>Math.Sin</c>, <c>Exp</c>, <c>Pow</c> and other functions the C
+/// runtime computes differ between Windows and Linux. The context has no members yet to read files or to add outputs.
 /// </para>
 /// <para>
 /// <b>Versions.</b> Raise <see cref="ImporterInfo.Version"/> in the same commit as any change that can give other output
