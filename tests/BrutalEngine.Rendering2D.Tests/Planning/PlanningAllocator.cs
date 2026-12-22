@@ -6,7 +6,7 @@ namespace BrutalEngine.Rendering2D.Tests.Planning;
 
 /// <summary>
 /// A tracking allocator for the planner's tests. It fills every new block with 0xCD bytes, so memory used before it's
-/// written shows, and can fail one chosen allocation with <see cref="InsufficientMemoryException"/>.
+/// written shows, and can fail one chosen allocation.
 /// </summary>
 internal sealed unsafe class PlanningAllocator : INativeAllocator
 {
@@ -14,6 +14,9 @@ internal sealed unsafe class PlanningAllocator : INativeAllocator
 
     /// <summary>The allocations that still succeed before one fails; negative (the default) for no failure.</summary>
     public int FailAfter { get; set; } = -1;
+
+    /// <summary>What the failing allocation throws: by default the out-of-memory failure the interface documents.</summary>
+    public Exception Failure { get; set; } = new InsufficientMemoryException("Injected by the test.");
 
     /// <summary>The size of the last request, a failed one included.</summary>
     public ulong LastByteCount { get; private set; }
@@ -27,7 +30,7 @@ internal sealed unsafe class PlanningAllocator : INativeAllocator
         LastByteCount = byteCount;
         if (FailAfter-- == 0)
         {
-            throw new InsufficientMemoryException("Injected by the test.");
+            throw Failure;
         }
 
         void* memory = _inner.Allocate(byteCount, alignment, callerFile, callerLine);

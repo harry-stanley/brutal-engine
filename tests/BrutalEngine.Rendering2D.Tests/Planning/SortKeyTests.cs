@@ -1,5 +1,7 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Internal.Planning;
 using Xunit;
 
@@ -90,12 +92,19 @@ public sealed class SortKeyTests
         Assert.Equal(0x8000_0000u, SortKeys.YBits(0f));
     }
 
-    // Every other field differs from 0, so a key that read one of them would show.
+    // Every other field has low bits set, both as a number and as raw bits, so a key that read one of them would show, in
+    // bits 9-0 too.
     private static Sprite2D Sprite(int layer, short order, float y) => new()
     {
-        Transform = new Matrix3x2(2f, 3f, 4f, 6f, 7f, y),
+        Transform = new Matrix3x2(3.3f, 5.3f, 7.3f, 9.3f, 11.3f, y),
+        Texture = Unsafe.BitCast<ulong, TextureViewHandle>(ulong.MaxValue),
+        Uv = new Rect2D(13.3f, 15.3f, 17.3f, 19.3f),
+        Quad = new Rect2D(21.3f, 23.3f, 25.3f, 27.3f),
+        Color = 0xFFFF_FFFF,
+        Flags = SpriteFlags.FlipX | SpriteFlags.FlipY,
         Layer = new RenderLayer(layer),
         Order = order,
+        Material = new MaterialHandle(ushort.MaxValue, ushort.MaxValue),
         MaterialData = 0xFFFF_FFFF,
         PickId = ulong.MaxValue,
     };

@@ -17,16 +17,26 @@ public sealed class SpritePlanScratchTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    public void Constructor_AllocatorFails_FreesEverything(int succeeded)
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, true)]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    public void Constructor_AllocatorFails_FreesEverything(int succeeded, bool outOfMemory)
     {
+        // The other failure is the type a tracking allocator throws when its inner allocator misbehaves.
         PlanningAllocator allocator = new() { FailAfter = succeeded };
+        if (!outOfMemory)
+        {
+            allocator.Failure = new InvalidOperationException("Injected by the test.");
+        }
 
-        Assert.Throws<InsufficientMemoryException>(() => new SpritePlanScratch(allocator, 8));
+        Exception thrown = Assert.ThrowsAny<Exception>(() => new SpritePlanScratch(allocator, 8));
 
+        Assert.Same(allocator.Failure, thrown);
         Assert.Equal(succeeded, allocator.TotalAllocations);
         allocator.ThrowIfLeaks();
     }
