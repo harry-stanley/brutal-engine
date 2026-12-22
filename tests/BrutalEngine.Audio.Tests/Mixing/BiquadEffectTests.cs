@@ -111,6 +111,46 @@ public sealed class BiquadEffectTests
         Assert.All(Side(output, 1 - side), sample => Assert.Equal(0f, sample));
     }
 
+    [Theory]
+    [InlineData(AudioEffectKind.LowPass)]
+    [InlineData(AudioEffectKind.HighPass)]
+    public void Silence_ReachesZero(AudioEffectKind kind)
+    {
+        // Two seconds of silence behind a loud sound. The first frame of a silent block is what the filter kept of the block
+        // before: never less than 1e-30 unless it's 0, and not much more before it is.
+        using BiquadEffect filter = Filter(kind, 1_000f, 10f);
+        _ = Play(filter, [.. Noise(blocks: 16).Select(sample => sample * 1_000f)]);
+
+        float[] output = Play(filter, new float[375 * Mixer.BlockSamples]);
+
+        float[] kept = [.. output.Where((_, i) => i % Mixer.BlockSamples < 2 && output[i] != 0f).Select(Math.Abs)];
+        Assert.InRange(kept.Min(), 1e-30f, 1e-28f);
+        Assert.All(output[^Mixer.BlockSamples..], sample => Assert.Equal(0f, sample));
+    }
+
+    [Theory]
+    [InlineData(AudioEffectKind.LowPass, float.NaN, 0)]
+    [InlineData(AudioEffectKind.HighPass, float.NaN, 255)]
+    [InlineData(AudioEffectKind.LowPass, float.PositiveInfinity, 255)]
+    [InlineData(AudioEffectKind.HighPass, float.NegativeInfinity, 100)]
+    public void NonFinite_Recovers(AudioEffectKind kind, float bad, int frame)
+    {
+        // Only the left channel gets the bad sample. From the next block on it sounds like a new filter's, and the right one
+        // as if nothing had happened.
+        float[] noise = Noise(blocks: 3);
+        float[] poisoned = [.. noise];
+        poisoned[Mixer.BlockSamples + (frame * 2)] = bad;
+        using BiquadEffect filter = Filter(kind, 1_000f, 2f);
+        using BiquadEffect spared = Filter(kind, 1_000f, 2f);
+        using BiquadEffect fresh = Filter(kind, 1_000f, 2f);
+
+        float[] output = Play(filter, poisoned);
+
+        Assert.False(float.IsFinite(output[(2 * Mixer.BlockSamples) - 2]));
+        Assert.Equal(Side(Play(fresh, noise[(2 * Mixer.BlockSamples)..]), 0), Side(output[(2 * Mixer.BlockSamples)..], 0));
+        Assert.Equal(Side(Play(spared, noise), 1), Side(output, 1));
+    }
+
     [Fact]
     public void Reset_ForgetsThePast()
     {

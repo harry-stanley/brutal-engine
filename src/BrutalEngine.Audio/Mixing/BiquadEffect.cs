@@ -14,11 +14,18 @@ namespace BrutalEngine.Audio.Mixing;
 /// low cutoff a <see cref="float"/> filter is off by a thousandth of full scale. The output is rounded to
 /// <see cref="float"/> last, so nothing of that rounding comes back into the filter.
 /// </para>
+/// <para>
+/// After each block a state value too small to matter becomes 0, so a filter on silence comes to rest. So does one that is NaN
+/// or infinite, which would stay in the filter for good.
+/// </para>
 /// <para>It holds no native memory. Threading: see <see cref="BusEffect"/>.</para>
 /// </remarks>
 /// <param name="sampleRate">The mixer's sample rate, in Hz.</param>
 internal sealed class BiquadEffect(int sampleRate) : BusEffect
 {
+    // The smallest magnitude a state value keeps from one block to the next: 600 dB below full scale.
+    private const double SmallestState = 1e-30;
+
     private (double B0, double B1, double A1, double A2) _coefficients;
 
     // The left channel's value, then the right one's.
@@ -69,8 +76,18 @@ internal sealed class BiquadEffect(int sampleRate) : BusEffect
             block[i + 1] = (float)y[1];
         }
 
-        (_state1, _state2) = (state1, state2);
+        _state1 = Settle(state1);
+        _state2 = Settle(state2);
     }
 
     internal override void Reset() => (_state1, _state2) = (Vector128<double>.Zero, Vector128<double>.Zero);
+
+    // Keeps a value whose magnitude is in range and makes any other one 0. NaN is in no range.
+    private static Vector128<double> Settle(Vector128<double> state)
+    {
+        var size = Vector128.Abs(state);
+        return state
+            & Vector128.GreaterThanOrEqual(size, Vector128.Create(SmallestState))
+            & Vector128.LessThanOrEqual(size, Vector128.Create(double.MaxValue));
+    }
 }
