@@ -1,7 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Reflection;
 using Xunit;
+using Xunit.Sdk;
+using Xunit.v3;
+
+[assembly: Parallelization(Mode = ParallelMode.None)]
 
 namespace BrutalEngine.Graphics.Conformance;
 
@@ -54,6 +60,20 @@ public sealed class SuiteConventionTests
 
         Assert.DoesNotContain(findings, finding => finding.Contains(nameof(SkippedSamples.Runs), StringComparison.Ordinal));
         Assert.True(expected.Length == findings.Count, all);
+    }
+
+    // The tests open devices, each with its own instance and VMA allocator, and lavapipe can crash when one thread
+    // creates an instance while another creates or uses an allocator; by its source, destroying one is no safer
+    // (docs/design/graphics-vulkan.md section 15, "One test at a time"). xUnit lets a configuration file next to the
+    // test host override the assembly's setting.
+    [Fact]
+    public void EveryTest_RunsAlone()
+    {
+        ParallelizationAttribute? setting = typeof(SuiteConventionTests).Assembly.GetCustomAttribute<ParallelizationAttribute>();
+
+        Assert.Equal(ParallelMode.None, setting?.GetMode());
+        Assert.Empty(Directory.GetFiles(AppContext.BaseDirectory, "*xunit.runner.json"));
+        Assert.Empty(Directory.GetFiles(AppContext.BaseDirectory, "*testconfig.json"));
     }
 
     // The samples and the types the compiler made for their lambdas.
