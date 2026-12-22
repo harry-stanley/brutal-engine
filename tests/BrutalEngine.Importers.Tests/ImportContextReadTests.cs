@@ -749,5 +749,5 @@ public sealed class ImportContextReadTests
         : Context("res://not/read", limits: limits).ReadFile(VfsPath.Parse(path));
 
     private ImportContext Context(string source, ReadRecorder? reads = null, ImportLimits? limits = null, CancellationToken? token = null) =>
-        new(_mounts, reads ?? _reads, VfsPath.Parse(source), default, default, limits ?? _wideLimits, token ?? TestContext.Current.CancellationToken);
+        new(_mounts, reads ?? _reads, VfsPath.Parse(source), default, default, limits ?? _wideLimits, [], default, allowNewOutputs: false, token ?? TestContext.Current.CancellationToken);
 }

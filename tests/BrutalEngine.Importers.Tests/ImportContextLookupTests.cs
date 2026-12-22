@@ -517,5 +517,8 @@ public sealed class ImportContextLookupTests
         default,
         default,
         limits ?? new ImportLimits(),
+        [],
+        default,
+        allowNewOutputs: false,
         token ?? TestContext.Current.CancellationToken);
 }

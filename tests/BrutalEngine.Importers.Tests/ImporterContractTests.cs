@@ -43,7 +43,7 @@ public sealed class ImporterContractTests
 
         IImporter importer = new LevelImporter();
         using var settings = JsonDocument.Parse("""{"a": 1}""");
-        ImportContext context = new(new VirtualFileSystem(), new ReadRecorder(), VfsPath.Parse("res://one.level"), _id, settings.RootElement, new ImportLimits(), TestContext.Current.CancellationToken);
+        ImportContext context = new(new VirtualFileSystem(), new ReadRecorder(), VfsPath.Parse("res://one.level"), _id, settings.RootElement, new ImportLimits(), [], default, allowNewOutputs: false, TestContext.Current.CancellationToken);
 
         Assert.Equal("level", importer.Info.Id);
         Assert.Equal("""{"a": 1}"""u8, importer.NormalizeSettings(settings.RootElement, 1).Value.Span);
@@ -107,7 +107,7 @@ public sealed class ImporterContractTests
         var path = VfsPath.Parse("res://levels/one.level");
         ImportLimits limits = new() { MaxOutputs = 3 };
 
-        ImportContext context = new(new VirtualFileSystem(), new ReadRecorder(), path, _id, settings.RootElement, limits, source.Token);
+        ImportContext context = new(new VirtualFileSystem(), new ReadRecorder(), path, _id, settings.RootElement, limits, [], default, allowNewOutputs: false, source.Token);
 
         Assert.Equal(path, context.SourcePath);
         Assert.Equal(_id, context.Id);
@@ -159,7 +159,7 @@ public sealed class ImporterContractTests
     }
 
     private static ImportContext Context(ImportLimits limits) =>
-        new(new VirtualFileSystem(), new ReadRecorder(), VfsPath.Parse("res://one.level"), _id, default, limits, TestContext.Current.CancellationToken);
+        new(new VirtualFileSystem(), new ReadRecorder(), VfsPath.Parse("res://one.level"), _id, default, limits, [], default, allowNewOutputs: false, TestContext.Current.CancellationToken);
 
     /// <summary>The least an importer can be: it hands its settings back and imports nothing.</summary>
     private sealed class LevelImporter : IImporter

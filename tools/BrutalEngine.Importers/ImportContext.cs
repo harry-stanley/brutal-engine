@@ -12,7 +12,7 @@ namespace BrutalEngine.Importers;
 
 /// <summary>
 /// What an importer is given for one import: which source it imports, with which settings and within which limits, and
-/// what it may read (docs/design/asset-pipeline.md, section 2).
+/// what it may read; and where it hands over what it made (docs/design/asset-pipeline.md, section 2).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -39,7 +39,12 @@ namespace BrutalEngine.Importers;
 /// or either is gone or has appeared since, the read fails, because the outputs would mix two versions; the record stays
 /// as it was.
 /// </para>
-/// <para><b>Allocation.</b> The reads allocate; the properties don't.</para>
+/// <para>
+/// <b>Outputs.</b> <see cref="AddOutput"/> takes what the import made, <see cref="GetOutputId"/> gives an output's id, and
+/// <see cref="Report"/> takes what people should know about the source. What is the importer's mistake, such as a name that
+/// no output can have, throws; what comes from the source, such as too many outputs, is a failure.
+/// </para>
+/// <para><b>Allocation.</b> Every method may allocate; the properties don't.</para>
 /// </remarks>
 public sealed class ImportContext
 {
@@ -60,6 +65,9 @@ public sealed class ImportContext
     /// <param name="id">The id of the source's main asset.</param>
     /// <param name="settings">The settings as <see cref="IImporter.NormalizeSettings"/> gave them.</param>
     /// <param name="limits">The limits, checked here.</param>
+    /// <param name="sidecar">The assets in the source's sidecar, the main one with <paramref name="id"/> first.</param>
+    /// <param name="mainKind">The importer's <see cref="ImporterInfo.MainKind"/>.</param>
+    /// <param name="allowNewOutputs">Whether an output that isn't in the sidecar gets an id.</param>
     /// <param name="cancellationToken">Cancelled when the import's result is no longer wanted.</param>
     /// <exception cref="ArgumentOutOfRangeException">A limit is outside its range. The exception names its property.</exception>
     internal ImportContext(
@@ -69,6 +77,9 @@ public sealed class ImportContext
         AssetId id,
         JsonElement settings,
         ImportLimits limits,
+        IReadOnlyList<AssetMetaEntry> sidecar,
+        AssetKind mainKind,
+        bool allowNewOutputs,
         CancellationToken cancellationToken)
     {
         limits.Validate();
@@ -78,6 +89,7 @@ public sealed class ImportContext
         Id = id;
         Settings = settings;
         Limits = limits;
+        Outputs = new OutputCollector(sidecar, mainKind, allowNewOutputs, limits);
         CancellationToken = cancellationToken;
     }
 
@@ -105,6 +117,9 @@ public sealed class ImportContext
     /// it, and stops early with <see cref="ErrorKind.Cancelled"/>.
     /// </summary>
     public CancellationToken CancellationToken { get; }
+
+    /// <summary>Gets what the import has made so far, for whoever runs it.</summary>
+    internal OutputCollector Outputs { get; }
 
     /// <summary>Reads the source: the file at <see cref="SourcePath"/>.</summary>
     /// <returns>
@@ -247,11 +262,10 @@ public sealed class ImportContext
             }
         }
 
-        // The name can come from a source, so one that would spoil the message isn't quoted. No sidecar could list it.
-        bool isQuotable = name.Length <= 64 && !name.AsSpan().ContainsAnyExceptInRange(' ', '~');
+        // No sidecar could list a name that isn't quotable.
         return new EngineError(
             ErrorKind.NotFound,
-            isQuotable ? $"'{sidecar}' lists no asset named '{name}'" : $"'{sidecar}' lists no asset with the name that was asked for");
+            IsQuotable(name) ? $"'{sidecar}' lists no asset named '{name}'" : $"'{sidecar}' lists no asset with the name that was asked for");
     }
 
     /// <summary>Lists a directory's direct children, such as the images that an atlas takes from a folder.</summary>
@@ -314,6 +328,76 @@ public sealed class ImportContext
         return _reads.AddListing(directory, sorted).TryGetError(out EngineError changed) ? changed : sorted;
     }
 
+    /// <summary>Gets the id of one of this source's outputs, for example to write it into another one that refers to it.</summary>
+    /// <param name="name">
+    /// The output's name: <c>""</c> for the main asset; otherwise 1 to 64 lower-case ASCII letters, digits, <c>.</c>,
+    /// <c>_</c> and <c>-</c>, the first a letter or digit.
+    /// </param>
+    /// <returns>
+    /// The id that the source's sidecar gives the name. For a name that isn't in the sidecar, a new random id, the same on
+    /// every call of this import, when the import may have new outputs. Or a failure, <see cref="ErrorKind.InvalidData"/>:
+    /// <list type="bullet">
+    /// <item><description>
+    /// The name isn't in the sidecar and the import may not have new outputs: "output 'page-1' has no id: run brutal-cook
+    /// assets". Also reported as an error with the code <c>BEC1011</c>, once per name.
+    /// </description></item>
+    /// <item><description>
+    /// The name isn't in the sidecar, and either the import has used <see cref="ImportLimits.MaxOutputs"/> other new names
+    /// or the sidecar would list more than 1,024 assets with this one. The message names the limit. A new name counts from
+    /// when it is first asked for, even if it gets no id or no output.
+    /// </description></item>
+    /// </list>
+    /// </returns>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/> or not such a name.</exception>
+    /// <remarks>
+    /// Asking for an id doesn't promise the output, and a new name is only added to the sidecar when its output is. A
+    /// failure here fails the import only if the importer returns it.
+    /// </remarks>
+    public Result<AssetId> GetOutputId(string name) => Outputs.GetId(name);
+
+    /// <summary>Hands over one cooked asset that the import made.</summary>
+    /// <param name="output">
+    /// The output. Its name is one that <see cref="GetOutputId"/> takes, but need not have been asked for: a new one gets its
+    /// id here. The list of dependencies is copied, and the ids in it aren't checked here. The data isn't copied: don't
+    /// change its memory afterwards.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// A mistake of the importer: the name is <see langword="null"/> or not a valid one, or an output with it has been
+    /// added; the kind is <c>default(AssetKind)</c>, or the main output's isn't the importer's
+    /// <see cref="ImporterInfo.MainKind"/>; the dependencies are <see langword="null"/>; or the name has no id and the import
+    /// may not have new outputs. Nothing has changed then, and the outputs added before are kept.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// An output can also be more than the import may have, because of what is in the source: one more than
+    /// <see cref="ImportLimits.MaxOutputs"/>, one whose data is longer than <see cref="ImportLimits.MaxOutputBytes"/>, or
+    /// one with a new name that <see cref="GetOutputId"/> refuses for a limit. It isn't kept, and the import fails with
+    /// <see cref="ErrorKind.InvalidData"/>, even when the importer returns success. This method doesn't say so, and an
+    /// importer needn't find out.
+    /// </para>
+    /// <para>
+    /// The first such failure is the one that counts. The outputs after it are checked and kept as before, and so is
+    /// another one with the refused one's name, but the import has failed. An id that the refused one's name had stays.
+    /// </para>
+    /// </remarks>
+    public void AddOutput(ImportOutput output) => Outputs.Add(output);
+
+    /// <summary>Reports a problem that people should see: a warning, an info, or the error that a failure goes with.</summary>
+    /// <param name="diagnostic">
+    /// The problem. Its <see cref="ImportDiagnostic.Code"/> is 1 to 32 ASCII letters and digits, so an importer outside the
+    /// engine can have codes of its own. Its file, line, column and offset are kept as they are given.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// The severity isn't a <see cref="DiagnosticSeverity"/>, the code isn't such a code, or the message is
+    /// <see langword="null"/> or empty. The exception names the first of these. Nothing is kept or counted then.
+    /// </exception>
+    /// <remarks>
+    /// The first 1,000 diagnostics of an import are kept, in the order they are reported in, those of
+    /// <see cref="GetOutputId"/> included. The ones after them are only counted, because a crafted source could cause one for
+    /// every byte. Reporting an error doesn't fail the import: an importer that can't go on returns a failure as well.
+    /// </remarks>
+    public void Report(ImportDiagnostic diagnostic) => Outputs.Report(diagnostic);
+
     /// <summary>What a file is read as, which decides the limits it is held to.</summary>
     private enum FileRole
     {
@@ -321,6 +405,9 @@ public sealed class ImportContext
         File,
         Sidecar,
     }
+
+    /// <summary>Whether a message can quote a name, which can come from a source: it is short, and all printable ASCII.</summary>
+    internal static bool IsQuotable(string name) => name.Length <= 64 && !name.AsSpan().ContainsAnyExceptInRange(' ', '~');
 
     private static void ThrowIfDefault(VfsPath path, string paramName)
     {

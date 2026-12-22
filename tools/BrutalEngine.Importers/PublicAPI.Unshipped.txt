@@ -8,12 +8,15 @@ BrutalEngine.Importers.IImporter.Import(BrutalEngine.Importers.ImportContext! co
 BrutalEngine.Importers.IImporter.Info.get -> BrutalEngine.Importers.ImporterInfo!
 BrutalEngine.Importers.IImporter.NormalizeSettings(System.Text.Json.JsonElement settings, int settingsVersion) -> BrutalEngine.Core.Result<System.ReadOnlyMemory<byte>>
 BrutalEngine.Importers.ImportContext
+BrutalEngine.Importers.ImportContext.AddOutput(BrutalEngine.Importers.ImportOutput output) -> void
 BrutalEngine.Importers.ImportContext.CancellationToken.get -> System.Threading.CancellationToken
+BrutalEngine.Importers.ImportContext.GetOutputId(string! name) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetId>
 BrutalEngine.Importers.ImportContext.Id.get -> BrutalEngine.Assets.AssetId
 BrutalEngine.Importers.ImportContext.Limits.get -> BrutalEngine.Importers.ImportLimits!
 BrutalEngine.Importers.ImportContext.ListDirectory(BrutalEngine.Platform.Vfs.VfsPath directory) -> BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.Vfs.VfsEntry>!>
 BrutalEngine.Importers.ImportContext.ReadFile(BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<System.ReadOnlyMemory<byte>>
 BrutalEngine.Importers.ImportContext.ReadSource() -> BrutalEngine.Core.Result<System.ReadOnlyMemory<byte>>
+BrutalEngine.Importers.ImportContext.Report(BrutalEngine.Importers.ImportDiagnostic diagnostic) -> void
 BrutalEngine.Importers.ImportContext.ResolveAsset(BrutalEngine.Platform.Vfs.VfsPath source, string! name = "") -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetId>
 BrutalEngine.Importers.ImportContext.Settings.get -> System.Text.Json.JsonElement
 BrutalEngine.Importers.ImportContext.SourcePath.get -> BrutalEngine.Platform.Vfs.VfsPath
