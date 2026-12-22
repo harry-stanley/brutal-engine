@@ -116,13 +116,17 @@ internal sealed class TestFontBuilder
     }
 
     /// <summary>
-    /// Writes a Type 1 font in its binary (PFB) form cut after the first line: the marker and length of a text segment,
-    /// and the line that names the format.
+    /// Writes a Type 1 font in its binary (PFB) form that holds only its first line: a text segment (its marker, its
+    /// length and the line that names the format) and the end marker.
     /// </summary>
+    /// <remarks>
+    /// FreeType's Type 1 driver recognises it and refuses it, because it has no private part. Without the end marker the
+    /// status would be the one of any short file.
+    /// </remarks>
     public static byte[] Type1Header()
     {
         ReadOnlySpan<byte> text = "%!PS-AdobeFont-1.0: BrutalTest 001.000\n"u8;
-        return [0x80, 0x01, (byte)text.Length, 0, 0, 0, .. text];
+        return [0x80, 0x01, (byte)text.Length, 0, 0, 0, .. text, 0x80, 0x03];
     }
 
     /// <summary>

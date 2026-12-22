@@ -17,7 +17,9 @@ public sealed unsafe class TestFontBuilderTests
     private const int InvalidArgument = 0x06;
     private const int InvalidCharMapHandle = 0x26;
 
-    // FT_ENCODING_UNICODE, FT_ENC_TAG('u', 'n', 'i', 'c') (freetype/freetype.h:932).
+    // FT_ENCODING_MS_SYMBOL, FT_ENC_TAG('s', 'y', 'm', 'b'), and FT_ENCODING_UNICODE, FT_ENC_TAG('u', 'n', 'i', 'c')
+    // (freetype/freetype.h:931 and :932).
+    private const uint EncodingMsSymbol = 0x73796D62;
     private const uint EncodingUnicode = 0x756E6963;
 
     // Flags and modes from that package's freetype/freetype.h (lines 1419, 3502, 3504, 3791 and 3951).
@@ -100,10 +102,7 @@ public sealed unsafe class TestFontBuilderTests
     {
         byte[] file = (kerned ? KernedFont() : ReferenceFont()).Build();
 
-        (int adjustment, byte[] zeroed) = AssertTableChecksums(file, 0);
-
-        // checkSumAdjustment counts as 0 in the whole font's sum too.
-        Assert.Equal(0xB1B0_AFBA - ReferenceChecksum(zeroed, 0, zeroed.Length), U32(file, adjustment));
+        AssertChecksums(file, 0, file.Length);
     }
 
     [Fact]
@@ -150,8 +149,8 @@ public sealed unsafe class TestFontBuilderTests
         int second = AssertTablesAligned(file, 20, _tableTags);
         Assert.Equal((uint)second, U32(file, 16));
         Assert.Equal(file.Length, AssertTablesAligned(file, second, _tableTags));
-        AssertTableChecksums(file, 20);
-        AssertTableChecksums(file, second);
+        AssertChecksums(file, 20, second);
+        AssertChecksums(file, second, file.Length);
     }
 
     [Fact]
@@ -189,13 +188,14 @@ public sealed unsafe class TestFontBuilderTests
     }
 
     // The statuses are the ones the pinned FreeType 2.14.3 returned on linux-x64: Invalid_Stream_Operation,
-    // Unknown_File_Format, Horiz_Header_Missing, Locations_Missing, and Corrupted_Font_Glyphs from its BDF driver.
+    // Unknown_File_Format, Horiz_Header_Missing, Locations_Missing, Invalid_File_Format from its Type 1 driver, and
+    // Corrupted_Font_Glyphs from its BDF driver.
     [Theory]
     [InlineData("cut in the table directory", 0x55)]
     [InlineData("cut in glyf", 0x02)]
     [InlineData("cut in hhea", 0x8F)]
     [InlineData("cut in loca", 0x90)]
-    [InlineData("Type 1 header", 0x55)]
+    [InlineData("Type 1 header", 0x03)]
     [InlineData("BDF without its glyphs", 0xBA)]
     public void Malformed_FailsWithStatus(string form, int status)
     {
@@ -249,7 +249,11 @@ public sealed unsafe class TestFontBuilderTests
         // The one character map is the symbol one: Windows (platform 3), encoding 0.
         int cmap = ReadDirectory(file).Single(table => table.Tag == "cmap").Offset;
         Assert.Equal((1, 3, 0), (U16(file, cmap + 2), U16(file, cmap + 4), U16(file, cmap + 6)));
-        AssertTableChecksums(file, 0);
+        AssertChecksums(file, 0, file.Length);
+
+        // Selected by hand, it has each character at U+F000 plus its code.
+        Assert.Equal(0, FreeTypeNative.SelectCharmap(font.Face, EncodingMsSymbol));
+        Assert.Equal([1, 2, 4], "\uF056\uF041\uF0E9".Select(font.GetCharIndex));
     }
 
     [Fact]
@@ -383,9 +387,9 @@ public sealed unsafe class TestFontBuilderTests
         return expected;
     }
 
-    // Checks each table's checksum in the font at an offset. head's own counts its checkSumAdjustment, at byte 8, as 0:
-    // returns where that is, and a copy of the file with it zeroed.
-    private static (int Adjustment, byte[] Zeroed) AssertTableChecksums(byte[] file, int offset)
+    // Checks each table's checksum in the font from an offset to an end, and head's checkSumAdjustment, at its byte 8,
+    // over the font's own bytes. The adjustment counts as 0 in both sums.
+    private static void AssertChecksums(byte[] file, int offset, int end)
     {
         TableRecord[] tables = ReadDirectory(file, offset);
         int adjustment = tables.Single(table => table.Tag == "head").Offset + 8;
@@ -396,7 +400,7 @@ public sealed unsafe class TestFontBuilderTests
             Assert.Equal((table.Tag, ReferenceChecksum(zeroed, table.Offset, table.Length)), (table.Tag, table.Checksum));
         }
 
-        return (adjustment, zeroed);
+        Assert.Equal(0xB1B0_AFBA - ReferenceChecksum(zeroed, offset, end - offset), U32(file, adjustment));
     }
 
     // The specification's checksum: the sum of the big-endian 32-bit words, the last one padded with zeros. Added byte by
