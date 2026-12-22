@@ -18,7 +18,8 @@ namespace BrutalEngine.Text.Interop;
 /// <para>
 /// Nothing is thrown into FreeType's native frames. An allocation the allocator refuses, with any exception, returns
 /// null, which FreeType reports as <c>Out_Of_Memory</c>. A free it refuses is dropped: FreeType's callback has no way
-/// to report it, so an owner that needs to know observes its own allocator.
+/// to report it, so an owner that needs to know observes its own allocator. <see cref="Destroy"/> treats the record's
+/// own free the same way.
 /// </para>
 /// <para>
 /// Thread safety: FreeType calls the callbacks on the thread that called FreeType, so they run on the thread that owns
@@ -58,12 +59,17 @@ internal static unsafe class FreeTypeMemory
 
     /// <summary>Frees a record <see cref="Create"/> returned, and its hold on the allocator.</summary>
     /// <param name="memory">The record. No library may still use it: <c>FT_Done_Library</c> has returned.</param>
+    /// <remarks>
+    /// Doesn't throw when the allocator refuses to free the record: the block stays allocated, and the hold on the
+    /// allocator still ends.
+    /// </remarks>
     internal static void Destroy(FtMemoryRec* memory)
     {
-        // Sound: the record is live and nothing calls back through it any more, so its handle can go before it.
-        INativeAllocator allocator = AllocatorOf(memory);
-        GCHandle.FromIntPtr(memory->User).Free();
-        allocator.Free(memory);
+        // Sound: the record is live and nothing calls back through it any more. The handle is read before the record is
+        // freed, and released after TryFree has used it.
+        var handle = GCHandle.FromIntPtr(memory->User);
+        TryFree(memory, memory);
+        handle.Free();
     }
 
     /// <summary><c>FT_Alloc_Func</c> (<c>freetype/ftsystem.h:87-88</c>).</summary>
@@ -139,7 +145,7 @@ internal static unsafe class FreeTypeMemory
         }
         catch (Exception)
         {
-            // FreeType's callback returns nothing, so there's no one to tell (see the remarks).
+            // Neither FreeType's callback nor Destroy reports it (see the remarks).
         }
     }
 }
