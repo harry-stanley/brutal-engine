@@ -187,11 +187,12 @@ public sealed unsafe class TestFontBuilderTests
         Assert.Equal(0, Kerning(font, 'A', 'V'));
     }
 
-    // The statuses are the ones the pinned FreeType 2.14.3 returned on linux-x64: Invalid_Stream_Operation,
-    // Unknown_File_Format, Horiz_Header_Missing, Locations_Missing, Invalid_File_Format from its Type 1 driver, and
-    // Corrupted_Font_Glyphs from its BDF driver.
+    // The statuses are the ones the pinned FreeType 2.14.3 returned on linux-x64: Unknown_File_Format (twice),
+    // Horiz_Header_Missing, Locations_Missing, Invalid_File_Format from its Type 1 driver, and Corrupted_Font_Glyphs from
+    // its BDF driver. It answers 0x55 (Invalid_Stream_Operation) for any file under 128 bytes that no driver recognises,
+    // so the cut in the directory, which ends at byte 172, is past that.
     [Theory]
-    [InlineData("cut in the table directory", 0x55)]
+    [InlineData("cut in the table directory", 0x02)]
     [InlineData("cut in glyf", 0x02)]
     [InlineData("cut in hhea", 0x8F)]
     [InlineData("cut in loca", 0x90)]
@@ -201,7 +202,7 @@ public sealed unsafe class TestFontBuilderTests
     {
         byte[] file = form switch
         {
-            "cut in the table directory" => ReferenceFont().BuildTruncated(100),
+            "cut in the table directory" => ReferenceFont().BuildTruncated(150),
             "cut in glyf" => ReferenceFont().BuildTruncated(400),
             "cut in hhea" => ReferenceFont().BuildTruncated(550),
             "cut in loca" => ReferenceFont().BuildTruncated(600),
@@ -214,8 +215,9 @@ public sealed unsafe class TestFontBuilderTests
         Assert.Equal(status, font.Status);
     }
 
-    // Cut in maxp, which holds the glyph count, and in name, after it.
+    // Cut at the first byte of maxp, which holds the glyph count, inside it, and in name, after it.
     [Theory]
+    [InlineData(612, 0)]
     [InlineData(620, 0)]
     [InlineData(700, 5)]
     public void Truncated_InMaxpOrLater_Opens(int length, int glyphs)
@@ -254,6 +256,17 @@ public sealed unsafe class TestFontBuilderTests
         // Selected by hand, it has each character at U+F000 plus its code.
         Assert.Equal(0, FreeTypeNative.SelectCharmap(font.Face, EncodingMsSymbol));
         Assert.Equal([1, 2, 4], "\uF056\uF041\uF0E9".Select(font.GetCharIndex));
+    }
+
+    [Fact]
+    public void BuildWithoutUnicodeCmap_CharacterAboveFF_Throws()
+    {
+        TestFontBuilder builder = new TestFontBuilder().AddGlyph('\u00FF', TestFontOutline.Empty, 500);
+        Assert.NotEmpty(builder.BuildWithoutUnicodeCmap());
+
+        builder.AddGlyph('\u0100', TestFontOutline.Empty, 500);
+
+        Assert.Throws<InvalidOperationException>(builder.BuildWithoutUnicodeCmap);
     }
 
     [Fact]
@@ -300,6 +313,35 @@ public sealed unsafe class TestFontBuilderTests
         TestFontBuilder builder = new TestFontBuilder { Ascender = ascender }.AddGlyph('A', TestFontOutline.Empty, advance);
 
         Assert.Throws<OverflowException>(builder.Build);
+    }
+
+    // FreeType's range, which the builder doesn't check: Invalid_Table outside it.
+    [Theory]
+    [InlineData(15, 0x08)]
+    [InlineData(16, 0)]
+    [InlineData(16_384, 0)]
+    [InlineData(16_385, 0x08)]
+    public void UnitsPerEm_OutsideFreeTypesRange_IsRefused(int unitsPerEm, int status)
+    {
+        using FreeTypeTestFace font = new(new TestFontBuilder { UnitsPerEm = unitsPerEm }.Build());
+
+        Assert.Equal(status, font.Status);
+    }
+
+    [Fact]
+    public void UnitsPerEm_WithoutRoomForNotDef_Throws()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>("xMin", new TestFontBuilder { UnitsPerEm = 0 }.Build);
+    }
+
+    [Fact]
+    public void AverageAdvance_CountsGlyphsWithAnAdvance()
+    {
+        byte[] file = new TestFontBuilder().AddGlyph('A', TestFontOutline.Empty, 0).AddGlyph('B', TestFontOutline.Empty, 300).Build();
+
+        // OS/2 version 4, then xAvgCharWidth: the mean of .notdef's 500 and B's 300, without A's 0.
+        int os2 = ReadDirectory(file).Single(table => table.Tag == "OS/2").Offset;
+        Assert.Equal((4, 400), (U16(file, os2), U16(file, os2 + 2)));
     }
 
     [Theory]

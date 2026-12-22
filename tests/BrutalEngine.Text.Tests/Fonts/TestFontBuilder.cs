@@ -18,7 +18,9 @@ namespace BrutalEngine.Text.Tests.Fonts;
 /// </para>
 /// <para>
 /// The same calls give the same bytes on every run and OS: nothing reads a clock, a culture or a random number. A value
-/// that doesn't fit its field throws <see cref="OverflowException"/> when the font is built.
+/// that doesn't fit its field throws <see cref="OverflowException"/> when the font is built, except a
+/// <see cref="UnitsPerEm"/> that leaves <c>.notdef</c>'s box no width or height, such as 0 or a negative one: that throws
+/// <see cref="ArgumentOutOfRangeException"/>.
 /// </para>
 /// </remarks>
 internal sealed class TestFontBuilder
@@ -32,7 +34,8 @@ internal sealed class TestFontBuilder
     private readonly List<Glyph> _glyphs = [];
     private readonly SortedDictionary<(int Left, int Right), int> _kerning = [];
 
-    /// <summary>Gets the font units per em.</summary>
+    /// <summary>Gets the font units per em. FreeType opens fonts with 16 to 16,384.</summary>
+    /// <remarks>The range isn't checked: FreeType refuses a font that is built with a value outside it.</remarks>
     public int UnitsPerEm { get; init; } = 1000;
 
     /// <summary>Gets the ascender, in font units above the baseline.</summary>
@@ -145,16 +148,19 @@ internal sealed class TestFontBuilder
     /// <summary>Writes the first <paramref name="length"/> bytes of the font file.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The font is shorter, or the length is negative.</exception>
     /// <remarks>
-    /// FreeType 2.14.3 refuses a font cut before <c>maxp</c>. It opens one cut inside that table, without glyphs, or
-    /// after it.
+    /// FreeType 2.14.3 refuses a font that ends before <c>maxp</c> starts. It opens one that ends where that table starts
+    /// or inside it, without glyphs, or after it.
     /// </remarks>
     public byte[] BuildTruncated(int length) => Build()[..length];
 
     /// <summary>
     /// Writes the font with a symbol character map (Windows, encoding 0) instead of the Unicode one, with each character
-    /// at U+F000 plus its code, as symbol fonts have them. For characters up to U+00FF.
+    /// at U+F000 plus its code, as symbol fonts have them.
     /// </summary>
-    public byte[] BuildWithoutUnicodeCmap() => Build(fileOffset: 0, unicodeCmap: false);
+    /// <exception cref="InvalidOperationException">A character is above U+00FF, the last one such a map has.</exception>
+    public byte[] BuildWithoutUnicodeCmap() => _glyphs.Exists(glyph => glyph.Character > 0xFF)
+        ? throw new InvalidOperationException("A symbol font's characters end at U+00FF.")
+        : Build(fileOffset: 0, unicodeCmap: false);
 
     // Writes the font for a place in a file, because a table directory holds offsets from the start of the file.
     private byte[] Build(int fileOffset, bool unicodeCmap)
@@ -356,9 +362,11 @@ internal sealed class TestFontBuilder
     // and the x and capital heights stay 0.
     private byte[] WriteOs2(Glyph[] glyphs)
     {
-        // The mean advance, weight 400 (normal), width class 5 (normal), and no embedding restriction.
+        // The mean advance of the glyphs that have one (.notdef always does), weight 400 (normal), width class 5 (normal),
+        // and no embedding restriction.
         Writer os2 = new();
-        os2.U16(4).I16((int)glyphs.Average(glyph => glyph.Advance)).U16(400).U16(5).U16(0).Zeros(48).Ascii("TEST");
+        int meanAdvance = (int)glyphs.Where(glyph => glyph.Advance != 0).Average(glyph => glyph.Advance);
+        os2.U16(4).I16(meanAdvance).U16(400).U16(5).U16(0).Zeros(48).Ascii("TEST");
 
         // The style flags (bit 6: regular), the first and last character, and the line metrics.
         int[] characters = [.. _glyphs.Select(glyph => (int)glyph.Character).DefaultIfEmpty()];
