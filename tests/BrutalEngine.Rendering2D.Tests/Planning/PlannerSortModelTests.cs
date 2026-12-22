@@ -177,6 +177,18 @@ public sealed class PlannerSortModelTests
             }
 
             uint[] visible = [.. Enumerable.Range(0, sprites.Length).Where(_ => Next(pcg, 4) != 0).Select(i => (uint)i)];
+
+            // The fields no key may read, random so that reading one shows.
+            foreach (ref Sprite2D sprite in sprites.AsSpan())
+            {
+                sprite.Flags = (SpriteFlags)Next(pcg, 4);
+                sprite.Color = Gen.UInt.Generate(pcg, null, out _);
+                sprite.Quad = RandomRect(pcg);
+                sprite.Uv = RandomRect(pcg);
+                sprite.MaterialData = Gen.UInt.Generate(pcg, null, out _);
+                sprite.PickId = Gen.ULong.Generate(pcg, null, out _);
+            }
+
             return new Packet(sprites, visible, modes);
         }
 
@@ -219,6 +231,10 @@ public sealed class PlannerSortModelTests
 
         // Slots follow first use among the visible entries, of any layer and mode, so the first use's place orders them.
         private int FirstSeen(Predicate<Sprite2D> uses) => Array.FindIndex(Visible, i => uses(Sprites[i]));
+
+        private static Rect2D RandomRect(PCG pcg) => new(Side(pcg), Side(pcg), Side(pcg), Side(pcg));
+
+        private static float Side(PCG pcg) => Gen.Float[-100f, 100f].Generate(pcg, null, out _);
 
         private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
     }
