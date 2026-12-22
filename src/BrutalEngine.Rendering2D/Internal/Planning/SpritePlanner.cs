@@ -23,6 +23,7 @@ internal static class SpritePlanner
     /// The working memory, grown to fit. The caller calls <see cref="SpritePlanScratch.BeginFrame"/> once per frame, before
     /// the first view.
     /// </param>
+    /// <param name="layers">The render layers to draw, as <see cref="Cull"/> takes them.</param>
     /// <returns>
     /// The plan. It lives in the scratch, so the next plan on the same scratch replaces it, also when that one throws.
     /// </returns>
@@ -33,20 +34,21 @@ internal static class SpritePlanner
     /// <exception cref="OutOfMemoryException">The scratch can't grow. It can still plan again.</exception>
     internal static SpritePlan Plan(
         ReadOnlySpan<Sprite2D> sprites,
-        in Rect2D visibleBounds,
+        scoped in Rect2D visibleBounds,
         double pixelsPerUnit,
         ReadOnlySpan<LayerSortMode> layerModes,
-        SpritePlanScratch scratch)
+        SpritePlanScratch scratch,
+        ulong layers = 0)
     {
-        ReadOnlySpan<uint> visible = Cull(sprites, visibleBounds, pixelsPerUnit, scratch);
+        ReadOnlySpan<uint> visible = Cull(sprites, visibleBounds, pixelsPerUnit, scratch, layers);
         ReadOnlySpan<uint> order = Sort(sprites, visible, layerModes, scratch);
         CutBatches(sprites, order, scratch);
         return new SpritePlan(sprites, order, scratch.Batches, pixelsPerUnit);
     }
 
     /// <summary>
-    /// Finds the entries a view keeps: those whose quad, flipped and transformed, has axis-aligned bounds that overlap the
-    /// view's (<see cref="Rect2D.Intersects"/>: touching an edge isn't enough).
+    /// Finds the entries a view keeps: those on a layer it draws whose quad, flipped and transformed, has axis-aligned
+    /// bounds that overlap the view's (<see cref="Rect2D.Intersects"/>: touching an edge isn't enough).
     /// </summary>
     /// <param name="sprites">The packet's entries.</param>
     /// <param name="visibleBounds">
@@ -59,6 +61,10 @@ internal static class SpritePlanner
     /// entry kept only for that draws its edge or nothing. 0 in the other modes, which test the bounds as they are.
     /// </param>
     /// <param name="scratch">The working memory, grown to fit every entry of the packet before anything is written.</param>
+    /// <param name="layers">
+    /// The view's <see cref="RenderView2D.Layers"/>: bit n keeps the entries of layer n, and 0, the default, those of every
+    /// layer.
+    /// </param>
     /// <returns>
     /// The packet indices of the kept entries, ascending: the start of the scratch's
     /// <see cref="SpritePlanScratch.Indices"/>, as <see cref="Sort"/> takes them.
@@ -71,16 +77,22 @@ internal static class SpritePlanner
     /// <exception cref="ObjectDisposedException"><paramref name="scratch"/> is disposed.</exception>
     /// <exception cref="OutOfMemoryException">The scratch can't grow; it is unchanged.</exception>
     internal static ReadOnlySpan<uint> Cull(
-        ReadOnlySpan<Sprite2D> sprites, in Rect2D visibleBounds, double pixelsPerUnit, SpritePlanScratch scratch)
+        ReadOnlySpan<Sprite2D> sprites, scoped in Rect2D visibleBounds, double pixelsPerUnit, SpritePlanScratch scratch, ulong layers = 0)
     {
         Debug.Assert(pixelsPerUnit >= 0 && double.IsFinite(pixelsPerUnit), "The camera's validated scale, or 0.");
         scratch.EnsureCapacity(sprites.Length);
         Rect2D view = CullingBounds(visibleBounds, pixelsPerUnit);
+        ulong drawn = layers == 0 ? ulong.MaxValue : layers;
         Span<uint> kept = scratch.Indices;
         int count = 0;
         for (int i = 0; i < sprites.Length; i++)
         {
             ref readonly Sprite2D sprite = ref sprites[i];
+            if (((drawn >> sprite.Layer.Value) & 1) == 0)
+            {
+                continue;
+            }
+
             var bounds = Rect2D.Transform(FlippedQuad(sprite), sprite.Transform);
 
             // Intersects is false for NaN, but not when only the far edge overflowed to infinity.

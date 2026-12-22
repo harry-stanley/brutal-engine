@@ -10,8 +10,8 @@ namespace BrutalEngine.Rendering2D;
 /// doesn't keep it alive; nothing here asks a device whether it still exists.
 /// </para>
 /// <para>
-/// An immutable value: every member is safe to call from any thread, and none allocates, except the exception when one
-/// throws.
+/// An immutable value: every member is safe to call from any thread, and none allocates, except <see cref="ToString"/> and
+/// the exception when one throws.
 /// </para>
 /// </remarks>
 public readonly struct RenderTarget2D : IEquatable<RenderTarget2D>
@@ -48,6 +48,10 @@ public readonly struct RenderTarget2D : IEquatable<RenderTarget2D>
     /// <summary>Returns a hash code that agrees with <see cref="Equals(RenderTarget2D)"/>.</summary>
     /// <returns>The hash code of the swapchain's handle.</returns>
     public override int GetHashCode() => _swapchain.GetHashCode();
+
+    /// <summary>Returns the target's swapchain, as <c>RenderTarget2D(Swapchain(2:1))</c>, or <c>RenderTarget2D(none)</c>.</summary>
+    /// <returns>A diagnostic string. Allocates.</returns>
+    public override string ToString() => IsSwapchain ? $"RenderTarget2D({_swapchain})" : "RenderTarget2D(none)";
 
     /// <summary>Compares two targets for equality.</summary>
     /// <param name="left">The first target.</param>

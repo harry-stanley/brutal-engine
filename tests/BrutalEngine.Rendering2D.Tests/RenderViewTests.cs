@@ -33,6 +33,7 @@ public sealed class RenderViewTests
 
         Assert.True(target.IsSwapchain);
         Assert.Equal(Swapchain(0x1_0000_0002), target.SwapchainHandle);
+        Assert.Equal(("RenderTarget2D(Swapchain(2:1))", "RenderTarget2D(none)"), (target.ToString(), default(RenderTarget2D).ToString()));
     }
 
     [Fact]

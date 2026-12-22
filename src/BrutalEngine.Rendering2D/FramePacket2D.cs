@@ -245,7 +245,8 @@ public sealed unsafe class FramePacket2D : IDisposable
     /// <remarks>
     /// Whoever keeps indices into the packet compares it to see whether they still name the same entries. The spans
     /// <see cref="Append"/> gave can be written without raising it: that changes what an entry holds, never which entries
-    /// there are. It has 64 bits, so it doesn't wrap in practice. Checks neither the thread nor disposal.
+    /// there are. <see cref="Dispose"/> leaves it alone too: <see cref="Sprites"/> throws then. It has 64 bits, so it doesn't
+    /// wrap in practice. Checks neither the thread nor disposal.
     /// </remarks>
     internal ulong Version { get; private set; }
 

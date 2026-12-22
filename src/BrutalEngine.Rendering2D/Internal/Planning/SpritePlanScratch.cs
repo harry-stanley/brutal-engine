@@ -16,8 +16,9 @@ namespace BrutalEngine.Rendering2D.Internal.Planning;
 /// </para>
 /// <para>
 /// Not thread-safe: the planner's owner thread is its only caller. After <see cref="Dispose"/> every member but
-/// <see cref="Capacity"/> and <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/>. Only the constructor
-/// allocates managed memory (the object itself), apart from the exception when a member throws; growth is unmanaged.
+/// <see cref="Capacity"/>, <see cref="BatchCapacity"/> and <see cref="Dispose"/> throws
+/// <see cref="ObjectDisposedException"/>. Only the constructor allocates managed memory (the object itself), apart from the
+/// exception when a member throws; growth is unmanaged.
 /// </para>
 /// </remarks>
 internal sealed unsafe class SpritePlanScratch : IDisposable

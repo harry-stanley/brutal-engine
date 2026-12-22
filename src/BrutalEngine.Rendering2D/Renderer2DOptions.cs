@@ -34,14 +34,16 @@ public sealed record Renderer2DOptions
     /// <summary>The number of sprites one frame has room to draw, counted over all of its views together.</summary>
     /// <value>262,144 by default; from 1 to 16,777,216.</value>
     /// <remarks>
-    /// Each one costs 24 bytes of unmanaged memory for as long as the renderer lives, drawn or not: 6 MiB at the default
-    /// and 384 MiB at the largest value.
+    /// Each one costs 28 bytes of unmanaged memory for as long as the renderer lives, drawn or not: 7 MiB at the default
+    /// and 448 MiB at the largest value.
     /// </remarks>
     public int MaxInstancesPerFrame { get; init; } = 262_144;
 
     /// <summary>The number of views one frame has room to draw.</summary>
     /// <value>32 by default; from 1 to 256.</value>
-    /// <remarks>Checked, but not used yet: the renderer has no views.</remarks>
+    /// <remarks>
+    /// Each one costs about 300 bytes of managed memory for as long as the renderer lives, drawn or not.
+    /// </remarks>
     public int MaxViews { get; init; } = 32;
 
     /// <summary>How the built-in sprite material samples its textures.</summary>

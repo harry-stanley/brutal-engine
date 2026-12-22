@@ -49,6 +49,21 @@ public sealed class CullingTests
         Assert.True(Keeps(Beside(side, edge - (inwards * (0.25f - (0.25f / 64f)))), _view, VirtualPixelsPerUnit));
     }
 
+    [Theory]
+    [InlineData(0UL, new uint[] { 0, 1, 3 })]
+    [InlineData(1UL << 63, new uint[] { 0, 3 })]
+    [InlineData(~(1UL << 63), new uint[] { 1 })]
+    [InlineData(1UL << 62, new uint[0])]
+    public void Layers_KeepTheirEntries(ulong layers, uint[] expected)
+    {
+        // Entry 2 is on a layer of the mask and outside the view.
+        Sprite2D[] sprites = [Beside("left", 11f), Beside("left", 11f), Beside("left", 9f), Beside("left", 11f)];
+        (sprites[0].Layer, sprites[2].Layer, sprites[3].Layer) = (new RenderLayer(63), new RenderLayer(63), new RenderLayer(63));
+        using SpritePlanScratch scratch = new(new PlanningAllocator(), 1);
+
+        Assert.Equal(expected, SpritePlanner.Cull(sprites, _view, 0, scratch, layers).ToArray());
+    }
+
     [Fact]
     public void Rotated_AabbOverlapKept()
     {

@@ -91,7 +91,7 @@ public sealed class PlannerPropertyTests
     // Gives the entries transforms and quads. Every value is a small multiple of 1/16, so the planner's floats are exact and
     // entries often just touch the view. One entry in 16 has a NaN or an infinity in one of these ten fields. Three in four
     // take the first entry's texture and material, so that batches hold several instances.
-    private static void Place(Sprite2D[] sprites, PCG pcg)
+    internal static void Place(Sprite2D[] sprites, PCG pcg)
     {
         foreach (ref Sprite2D sprite in sprites.AsSpan())
         {

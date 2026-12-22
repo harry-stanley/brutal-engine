@@ -71,7 +71,7 @@ public sealed class PlannerSortModelTests
     [Fact]
     public void Sort_EverySize_MatchesReferenceModel()
     {
-        // Sizes on both sides of the 64 entries from which the radix passes run.
+        // Sizes on both sides of the 65 entries from which the radix passes run.
         using SpritePlanScratch scratch = new(new PlanningAllocator(), 1);
         for (int size = 1; size <= 200; size++)
         {
