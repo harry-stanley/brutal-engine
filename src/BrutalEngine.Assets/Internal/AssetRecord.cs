@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 
@@ -8,16 +9,33 @@ namespace BrutalEngine.Assets.Internal;
 /// A record is created before its loader runs, and only one whose object was made is kept
 /// (<see cref="AssetDatabase.LoadNow"/>), so every record of the database has its object and its handle.
 /// </remarks>
-/// <param name="id">The asset's id.</param>
-/// <param name="pack">The mounted pack the asset was read from.</param>
-/// <param name="loader">The slot of the loader that makes the object, and later releases it.</param>
-internal sealed class AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader)
+internal sealed class AssetRecord
 {
-    internal AssetId Id { get; } = id;
+    /// <summary>Creates the record of an asset whose loader hasn't run.</summary>
+    /// <param name="id">The asset's id.</param>
+    /// <param name="pack">The mounted pack the asset is read from.</param>
+    /// <param name="loader">The slot of the loader that makes the object, and later releases it.</param>
+    /// <param name="loadNumber">A number above that of every record made before.</param>
+    internal AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader, long loadNumber)
+    {
+        Id = id;
+        Pack = pack;
+        Loader = loader;
+        LoadNumber = loadNumber;
+        Pending = new LinkedListNode<AssetRecord>(this);
+    }
 
-    internal AssetPack Pack { get; } = pack;
+    internal AssetId Id { get; }
 
-    internal LoaderSlot Loader { get; } = loader;
+    internal AssetPack Pack { get; }
+
+    internal LoaderSlot Loader { get; }
+
+    /// <summary>Its place in the order of loading: the higher of two was loaded later.</summary>
+    internal long LoadNumber { get; }
+
+    /// <summary>Its node for the list of assets that wait for their unload. It's in that list while the count is 0.</summary>
+    internal LinkedListNode<AssetRecord> Pending { get; }
 
     /// <summary>The object the loader made; <see langword="null"/> only until it has.</summary>
     internal object? Asset { get; set; }
@@ -31,6 +49,6 @@ internal sealed class AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader)
     /// <summary>The handle every load of the asset returns; null only until the object is made.</summary>
     internal Handle Handle { get; set; }
 
-    /// <summary>How many loads of the asset have returned its handle.</summary>
+    /// <summary>How many references the asset has: its loads and the ones added, less the ones given back.</summary>
     internal int References { get; set; }
 }

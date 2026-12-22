@@ -393,6 +393,9 @@ public sealed class LoadNowTests : IDisposable
     [InlineData("MountPack")]
     [InlineData("UnmountPack")]
     [InlineData("Dispose")]
+    [InlineData("AddReference")]
+    [InlineData("Release")]
+    [InlineData("ProcessCompletions")]
     public void LoaderCallingTheDatabase_Throws(string member)
     {
         Mount(Entry(1, "hero", [1]), Entry(2, "BLOB", [2]));
@@ -412,12 +415,13 @@ public sealed class LoadNowTests : IDisposable
             Assert.True(_database.TryGet(bytes, out BytesAsset? asset));
             Assert.Same(asset, _database.Get(bytes));
             Assert.Equal(Id(2), _database.GetId(bytes));
+            Assert.Equal(1, _database.GetReferenceCount(bytes));
         };
 
         AssetHandle<Hero> hero = _database.LoadNow<Hero>(Id(1)).Value;
 
         Assert.Equal(
-            $"AssetDatabase.{member} was called by a loader, but a loader can't change the asset database that is calling its Load.",
+            $"AssetDatabase.{member} was called by a loader, but a loader can't change the asset database that is calling it.",
             Assert.IsType<InvalidOperationException>(thrown).Message);
         Assert.Equal($"AssetDatabase.{member}", Assert.IsType<WrongThreadException>(elsewhere).ApiName);
         Assert.Same(Assert.Single(_heroes.Loaded), _database.Get(hero));
@@ -443,6 +447,15 @@ public sealed class LoadNowTests : IDisposable
                 case "UnmountPack":
                     _database.UnmountPack(valid ? idle : null!);
                     break;
+                case "AddReference":
+                    _database.AddReference(valid ? bytes : default);
+                    break;
+                case "Release":
+                    _database.Release(valid ? bytes : default);
+                    break;
+                case "ProcessCompletions":
+                    _database.ProcessCompletions();
+                    break;
                 default:
                     _database.Dispose();
                     break;
@@ -458,7 +471,7 @@ public sealed class LoadNowTests : IDisposable
 
         EngineError error = _database.LoadNow<Hero>(Id(1)).Error;
 
-        const string Refusal = "AssetDatabase.LoadNow was called by a loader, but a loader can't change the asset database that is calling its Load.";
+        const string Refusal = "AssetDatabase.LoadNow was called by a loader, but a loader can't change the asset database that is calling it.";
         Assert.Equal(
             new EngineError(ErrorKind.Unspecified, $"asset {Id(1)}: its loader {typeof(TestLoader)} threw: {Refusal}"), error);
         Assert.Contains($"System.InvalidOperationException: {Refusal}", Assert.Single(_sink.Entries), StringComparison.Ordinal);

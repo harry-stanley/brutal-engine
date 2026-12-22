@@ -516,6 +516,18 @@ public sealed class AssetDatabaseTests : IDisposable
             case "BrutalEngine.Assets.AssetId GetId[T](BrutalEngine.Assets.AssetHandle`1[T])":
                 Assert.Equal(AssetId.Parse(TestPacks.ThirdId), database.GetId(valid ? _loaded : default));
                 break;
+            case "Void AddReference[T](BrutalEngine.Assets.AssetHandle`1[T])":
+                database.AddReference(valid ? _loaded : default);
+                break;
+            case "Void Release[T](BrutalEngine.Assets.AssetHandle`1[T])":
+                database.Release(valid ? _loaded : default);
+                break;
+            case "Int32 GetReferenceCount[T](BrutalEngine.Assets.AssetHandle`1[T])":
+                Assert.Equal(1, database.GetReferenceCount(valid ? _loaded : default));
+                break;
+            case "Void ProcessCompletions()":
+                database.ProcessCompletions();
+                break;
             case "Void Dispose()":
                 database.Dispose();
                 break;
