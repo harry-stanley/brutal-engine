@@ -1,4 +1,18 @@
 #nullable enable
+BrutalEngine.Rendering2D.Atlases.SpriteRegionKey
+BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.Equals(BrutalEngine.Rendering2D.Atlases.SpriteRegionKey other) -> bool
+BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.SpriteRegionKey() -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.SpriteRegionKey(uint value) -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.Value.get -> uint
+BrutalEngine.Rendering2D.Atlases.SpriteRegionKind
+BrutalEngine.Rendering2D.Atlases.SpriteRegionKind.Frame = 1 -> BrutalEngine.Rendering2D.Atlases.SpriteRegionKind
+BrutalEngine.Rendering2D.Atlases.SpriteRegionKind.Member = 0 -> BrutalEngine.Rendering2D.Atlases.SpriteRegionKind
+BrutalEngine.Rendering2D.Atlases.SpriteRegionKind.Slice = 2 -> BrutalEngine.Rendering2D.Atlases.SpriteRegionKind
+BrutalEngine.Rendering2D.Atlases.SpriteTagDirection
+BrutalEngine.Rendering2D.Atlases.SpriteTagDirection.Forward = 0 -> BrutalEngine.Rendering2D.Atlases.SpriteTagDirection
+BrutalEngine.Rendering2D.Atlases.SpriteTagDirection.PingPong = 2 -> BrutalEngine.Rendering2D.Atlases.SpriteTagDirection
+BrutalEngine.Rendering2D.Atlases.SpriteTagDirection.PingPongReverse = 3 -> BrutalEngine.Rendering2D.Atlases.SpriteTagDirection
+BrutalEngine.Rendering2D.Atlases.SpriteTagDirection.Reverse = 1 -> BrutalEngine.Rendering2D.Atlases.SpriteTagDirection
 BrutalEngine.Rendering2D.Camera2D
 BrutalEngine.Rendering2D.Camera2D.Camera2D() -> void
 BrutalEngine.Rendering2D.Camera2D.ComputeView(int targetWidth, int targetHeight, in BrutalEngine.Rendering2D.Rect2D normalizedViewport) -> BrutalEngine.Rendering2D.CameraView2D
@@ -133,6 +147,9 @@ BrutalEngine.Rendering2D.TexelRect.X.get -> int
 BrutalEngine.Rendering2D.TexelRect.X.init -> void
 BrutalEngine.Rendering2D.TexelRect.Y.get -> int
 BrutalEngine.Rendering2D.TexelRect.Y.init -> void
+override BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.Equals(object? obj) -> bool
+override BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.GetHashCode() -> int
+override BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.ToString() -> string!
 override BrutalEngine.Rendering2D.CameraFollowSettings.GetHashCode() -> int
 override BrutalEngine.Rendering2D.CameraView2D.GetHashCode() -> int
 override BrutalEngine.Rendering2D.FramePacket2DOptions.Equals(object? obj) -> bool
@@ -146,6 +163,9 @@ override BrutalEngine.Rendering2D.RenderLayer.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.RenderLayer.GetHashCode() -> int
 override BrutalEngine.Rendering2D.RenderLayer.ToString() -> string!
 override BrutalEngine.Rendering2D.TexelRect.GetHashCode() -> int
+static BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.FromName(System.ReadOnlySpan<char> name) -> BrutalEngine.Rendering2D.Atlases.SpriteRegionKey
+static BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.operator !=(BrutalEngine.Rendering2D.Atlases.SpriteRegionKey left, BrutalEngine.Rendering2D.Atlases.SpriteRegionKey right) -> bool
+static BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.operator ==(BrutalEngine.Rendering2D.Atlases.SpriteRegionKey left, BrutalEngine.Rendering2D.Atlases.SpriteRegionKey right) -> bool
 static BrutalEngine.Rendering2D.Camera2D.Default.get -> BrutalEngine.Rendering2D.Camera2D
 static BrutalEngine.Rendering2D.CameraFollowSettings.operator !=(BrutalEngine.Rendering2D.CameraFollowSettings left, BrutalEngine.Rendering2D.CameraFollowSettings right) -> bool
 static BrutalEngine.Rendering2D.CameraFollowSettings.operator ==(BrutalEngine.Rendering2D.CameraFollowSettings left, BrutalEngine.Rendering2D.CameraFollowSettings right) -> bool
