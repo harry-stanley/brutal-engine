@@ -1,12 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    The importer library (docs/design/asset-pipeline.md): `.meta` sidecars, and later the importer contract, the
+    The importer library (docs/design/asset-pipeline.md): `.meta` sidecars and the importer contract, and later the
     registry and the importers the cook tool and a game's development build share. It lives under tools/, but it is a
     library with a public API, so it turns the engine library rules back on here (the note's section 7, "Packaging").
     It sets no BrutalEngineMilestone yet: the packaging issue adds it with the tool ship gate.
   -->
   <PropertyGroup>
-    <Description>BrutalEngine importers: the .meta sidecar model that source assets carry.</Description>
+    <Description>BrutalEngine importers: the .meta sidecar model and the importer contract.</Description>
 
     <!-- Section 7: required XML docs, as src/ libraries have them (tools/Directory.Build.props turns CS1591 off). -->
     <NoWarn>$(NoWarn.Replace('CS1591', ''))</NoWarn>
