@@ -45,6 +45,31 @@ public sealed class RadixSortTests
         Assert.Equal(expectedIndices, indices);
     }
 
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(20, true)]
+    [InlineData(64, true)]
+    [InlineData(65, false)]
+    public void FewEntries_SkipTheCounters(int count, bool skipped)
+    {
+        // Two of the four digits vary, with three values each, so most keys tie; ties keep the order of the indices.
+        ulong[] keys = [.. Enumerable.Range(0, count).Select(i => Key(i, 0b0101))];
+        uint[] indices = [.. Enumerable.Range(0, count).Select(i => (uint)(1000 - i))];
+        int[] order = [.. Enumerable.Range(0, count).OrderBy(i => keys[i])];
+        ulong[] expectedKeys = [.. order.Select(i => keys[i])];
+        uint[] expectedIndices = [.. order.Select(i => indices[i])];
+        using SpritePlanScratch scratch = new(new PlanningAllocator(), count);
+        scratch.Counters.Fill(uint.MaxValue);
+
+        int passes = RadixSort.SortStable(keys, indices, scratch);
+
+        Assert.Equal(expectedKeys, keys);
+        Assert.Equal(expectedIndices, indices);
+        Assert.Equal(skipped ? 0 : 2, passes);
+        Assert.Equal(skipped, scratch.Counters.Count(uint.MaxValue) == SpritePlanScratch.CounterCount);
+    }
+
     [Fact]
     public void SingleKey_ZeroPasses()
     {

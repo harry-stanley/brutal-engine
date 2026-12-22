@@ -69,6 +69,22 @@ public sealed class PlannerSortModelTests
     }
 
     [Fact]
+    public void Sort_EverySize_MatchesReferenceModel()
+    {
+        // Sizes on both sides of the 64 entries from which the radix passes run.
+        using SpritePlanScratch scratch = new(new PlanningAllocator(), 1);
+        for (int size = 1; size <= 200; size++)
+        {
+            var packet = Packet.Random(new PCG((uint)size, Seed), size);
+            scratch.BeginFrame();
+
+            uint[] actual = [.. SpritePlanner.Sort(packet.Sprites, packet.Visible, packet.Modes, scratch)];
+
+            Assert.True(packet.ReferenceOrder().AsSpan().SequenceEqual(actual), $"{size} entries");
+        }
+    }
+
+    [Fact]
     public void Sort_Deterministic()
     {
         using SpritePlanScratch used = new(new PlanningAllocator(), 1);
@@ -146,8 +162,9 @@ public sealed class PlannerSortModelTests
     internal sealed record Packet(Sprite2D[] Sprites, uint[] Visible, LayerSortMode[] Modes)
     {
         // Up to 200 entries over 4 layers. Three quarters of the orders and y values come from the short lists above, so
-        // keys tie often; 6 textures and 4 materials include the null and built-in ones. A quarter are culled.
-        public static Packet Random(PCG pcg)
+        // keys tie often; 6 textures and 4 materials include the null and built-in ones. A quarter are culled. With a given
+        // size there are that many entries, and none is culled.
+        public static Packet Random(PCG pcg, int? size = null)
         {
             // The used layers take the modes in turn from a random start, so three modes are always in use; the others
             // are random, so reading another layer's mode shows.
@@ -163,7 +180,7 @@ public sealed class PlannerSortModelTests
                 modes[_layers[i]] = (LayerSortMode)((start + i) % 3);
             }
 
-            var sprites = new Sprite2D[Next(pcg, 201)];
+            var sprites = new Sprite2D[size ?? Next(pcg, 201)];
             for (int i = 0; i < sprites.Length; i++)
             {
                 ref Sprite2D sprite = ref sprites[i];
@@ -176,7 +193,7 @@ public sealed class PlannerSortModelTests
                 sprite.Material = new MaterialHandle(material, material);
             }
 
-            uint[] visible = [.. Enumerable.Range(0, sprites.Length).Where(_ => Next(pcg, 4) != 0).Select(i => (uint)i)];
+            uint[] visible = [.. Enumerable.Range(0, sprites.Length).Where(_ => size is not null || Next(pcg, 4) != 0).Select(i => (uint)i)];
 
             // The fields no key may read, random so that reading one shows.
             foreach (ref Sprite2D sprite in sprites.AsSpan())
