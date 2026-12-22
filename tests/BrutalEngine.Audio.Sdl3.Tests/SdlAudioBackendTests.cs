@@ -98,6 +98,21 @@ public sealed class SdlAudioBackendTests : IDisposable
     }
 
     [Fact]
+    public void Dispose_AudioUsedElsewhere_KeepsAudioRunning()
+    {
+        using OtherSdlUser audio = new(SdlInitFlags.Audio);
+        using IAudioBackend backend = Create("dummy");
+
+        // Second, so that it runs on the backend's driver rather than the host's.
+        audio.Start();
+
+        backend.Dispose();
+
+        Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+        Assert.Equal("dummy", Sdl.PInvoke.GetCurrentAudioDriver());
+    }
+
+    [Fact]
     public void Dispose_MixerUsedElsewhere_KeepsTheMixer()
     {
         Assert.NotEqual(0, SdlMixer.PInvoke.Init());
