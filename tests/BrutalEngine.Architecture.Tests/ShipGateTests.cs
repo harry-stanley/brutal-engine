@@ -90,7 +90,8 @@ public sealed class ShipGateTests
                 },
                 {
                     ShipGateFixtures.Library(milestone + "<minVerMinimumMajorMinor>0.3</minVerMinimumMajorMinor>"),
-                    "spells MinVerMinimumMajorMinor as \"minVerMinimumMajorMinor\""
+                    "spells MinVerMinimumMajorMinor as \"minVerMinimumMajorMinor\"; MSBuild reads any case, but a script that looks for "
+                    + "the exact name misses it, so spell it MinVerMinimumMajorMinor."
                 },
                 {
                     ShipGateFixtures.Library(milestone + version + "<MINVERMINIMUMMAJORMINOR>0.4</MINVERMINIMUMMAJORMINOR>"),
@@ -108,7 +109,10 @@ public sealed class ShipGateTests
                     " 0.3", "0.3 ", "0. 3", "0.3\n", "0.\u0663", "\u0660.3", "0.2147483648",
                 ])
             {
-                rows.Add(ShipGateFixtures.Library(milestone + ReleaseVersion(value)), $"MinVerMinimumMajorMinor \"{value}\" isn't");
+                rows.Add(
+                    ShipGateFixtures.Library(milestone + ReleaseVersion(value)),
+                    $"MinVerMinimumMajorMinor \"{value}\" isn't <major>.<minor>, two numbers up to 2147483647 in decimal digits "
+                    + "without a sign, spaces or leading zeros.");
             }
 
             return rows;

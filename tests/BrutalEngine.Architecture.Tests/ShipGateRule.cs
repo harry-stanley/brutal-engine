@@ -189,7 +189,8 @@ internal static partial class ShipGateRule
             }
 
             problem =
-                $"{ReleaseVersionProperty} \"{value}\" isn't <major>.<minor> in decimal digits, without a sign, spaces or leading zeros.";
+                $"{ReleaseVersionProperty} \"{value}\" isn't <major>.<minor>, two numbers up to {int.MaxValue} in decimal digits "
+                + "without a sign, spaces or leading zeros.";
         }
 
         throw new InvalidDataException($"{propsPath}: {problem} It is the next release's version; see docs/06-ci-cd-and-release.md.");
@@ -238,7 +239,7 @@ internal static partial class ShipGateRule
         if (spellings.Length != 0)
         {
             return $"spells {property} as {string.Join(", ", spellings.Select(name => $"\"{name}\""))}; MSBuild reads any case, "
-                + $"but .github/scripts/check-packages.sh and other readers of the file's text need the exact name, so spell it {property}.";
+                + $"but a script that looks for the exact name misses it, so spell it {property}.";
         }
 
         if (elements.Count > 1)
