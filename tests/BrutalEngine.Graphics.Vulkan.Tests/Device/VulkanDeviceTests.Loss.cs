@@ -78,7 +78,7 @@ public sealed partial class VulkanDeviceTests
     {
         ValidationLog sink = new();
         (Logger logger, LogCategory category) = ValidationLog.Create(sink);
-        VulkanInstance instance = GpuDevices.CreateInstance(category, []);
+        using VulkanInstance instance = GpuDevices.CreateInstance(category, []);
         byte* name = stackalloc byte[] { (byte)'k', (byte)'e', (byte)'p', (byte)'t', 0 };
         foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(instance))
         {
@@ -123,7 +123,7 @@ public sealed partial class VulkanDeviceTests
     {
         ValidationLog sink = new();
         (Logger logger, LogCategory category) = ValidationLog.Create(sink);
-        VulkanInstance instance = GpuDevices.CreateInstance(category, []);
+        using VulkanInstance instance = GpuDevices.CreateInstance(category, []);
         List<string> destroyed = [];
         foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(instance))
         {
@@ -175,7 +175,7 @@ public sealed partial class VulkanDeviceTests
     {
         ValidationLog sink = new();
         (Logger logger, LogCategory category) = ValidationLog.Create(sink);
-        VulkanInstance instance = GpuDevices.CreateInstance(category, []);
+        using VulkanInstance instance = GpuDevices.CreateInstance(category, []);
         List<string> problems = [];
         foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(instance))
         {

@@ -280,7 +280,7 @@ public sealed partial class VulkanDeviceTests
         (Logger logger, LogCategory category) = ValidationLog.Create(sink);
         List<string> problems = [];
         using SdlTestWindow window = new();
-        VulkanInstance instance = GpuDevices.CreateInstance(category, window.ExtensionNames);
+        using VulkanInstance instance = GpuDevices.CreateInstance(category, window.ExtensionNames);
         foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(instance))
         {
             Result<nint> made;
