@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "buses": [
+    {
+      "name": "master",
+      "effects": [
+        {
+          "kind": "limiter",
+          "ceilingDb": -1,
+          "releaseMs": 100
+        }
+      ]
+    },
+    {
+      "name": "cave",
+      "parent": "sfx",
+      "volume": 0.8,
+      "effects": [
+        {
+          "kind": "lowPass",
+          "cutoffHz": 900,
+          "q": 0.7071
+        },
+        {
+          "kind": "custom",
+          "name": "game.bitcrush"
+        }
+      ]
+    }
+  ]
+}

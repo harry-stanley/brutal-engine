@@ -1,5 +1,6 @@
 using System;
 using System.Text.Json;
+using BrutalEngine.Audio.Effects;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Audio.Internal;
@@ -78,6 +79,71 @@ internal static class MixerSetupJson
         Pan = Finite(bus.Pan, path + ".pan"),
         Mute = bus.Mute,
         Solo = bus.Solo,
+        Effects = Map(bus.Effects, path + ".effects", Effect),
+    };
+
+    private static AudioEffectSettings Effect(EffectDocument effect, string path)
+    {
+        AudioEffectKind kind = effect.Kind switch
+        {
+            "none" => AudioEffectKind.None,
+            "lowPass" => AudioEffectKind.LowPass,
+            "highPass" => AudioEffectKind.HighPass,
+            "reverb" => AudioEffectKind.Reverb,
+            "compressor" => AudioEffectKind.Compressor,
+            "limiter" => AudioEffectKind.Limiter,
+            "custom" => AudioEffectKind.Custom,
+            _ => throw Problem(
+                path + ".kind",
+                (effect.Kind is null ? "missing" : $"'{AudioMixerSetup.Printable(effect.Kind, MaxShownChars)}'")
+                    + ", expected none, lowPass, highPass, reverb, compressor, limiter or custom"),
+        };
+        bool isFilter = kind is AudioEffectKind.LowPass or AudioEffectKind.HighPass;
+        bool isReverb = kind == AudioEffectKind.Reverb;
+        bool isCompressor = kind == AudioEffectKind.Compressor;
+        bool isLimiter = kind == AudioEffectKind.Limiter;
+        if (effect.Name is null == (kind == AudioEffectKind.Custom))
+        {
+            throw Problem(path + ".name", effect.Name is null ? "missing" : "not a setting of this kind of effect");
+        }
+
+        // The settings of every kind, because one that isn't of the effect's kind must not be there.
+        FilterSettings filter = new(
+            Setting(effect.CutoffHz, isFilter, path + ".cutoffHz"),
+            Setting(effect.Q, isFilter, path + ".q"));
+        ReverbSettings reverb = new(
+            Setting(effect.RoomSize, isReverb, path + ".roomSize"),
+            Setting(effect.Damping, isReverb, path + ".damping"),
+            Setting(effect.Wet, isReverb, path + ".wet"),
+            Setting(effect.Dry, isReverb, path + ".dry"),
+            Setting(effect.Width, isReverb, path + ".width"));
+        CompressorSettings compressor = new(
+            Setting(effect.ThresholdDb, isCompressor, path + ".thresholdDb"),
+            Setting(effect.Ratio, isCompressor, path + ".ratio"),
+            Setting(effect.AttackMs, isCompressor, path + ".attackMs"),
+            Setting(effect.ReleaseMs, isCompressor || isLimiter, path + ".releaseMs"),
+            Setting(effect.MakeupDb, isCompressor, path + ".makeupDb"));
+        LimiterSettings limiter = new(Setting(effect.CeilingDb, isLimiter, path + ".ceilingDb"), compressor.ReleaseMs);
+        return kind switch
+        {
+            AudioEffectKind.LowPass => AudioEffectSettings.LowPass(filter),
+            AudioEffectKind.HighPass => AudioEffectSettings.HighPass(filter),
+            AudioEffectKind.Reverb => AudioEffectSettings.Reverb(reverb),
+            AudioEffectKind.Compressor => AudioEffectSettings.Compressor(compressor),
+            AudioEffectKind.Limiter => AudioEffectSettings.Limiter(limiter),
+            AudioEffectKind.Custom => AudioEffectSettings.Custom(effect.Name!),
+            _ => default,
+        };
+    }
+
+    /// <summary>Reads a setting that must be there when it is one of the effect's kind, and must not be otherwise.</summary>
+    private static float Setting(JsonElement value, bool isOfKind, string path) => (isOfKind, value.ValueKind) switch
+    {
+        (false, JsonValueKind.Undefined) => 0f,
+        (false, _) => throw Problem(path, "not a setting of this kind of effect"),
+        (true, JsonValueKind.Number) when value.TryGetSingle(out float number) => Finite(number, path),
+        (true, JsonValueKind.Undefined) => throw Problem(path, "missing, expected a number"),
+        _ => throw Problem(path, "expected a number"),
     };
 
     // A number too large for a float is read as an infinity.

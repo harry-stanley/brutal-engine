@@ -70,8 +70,12 @@ public sealed record AudioMixerSetup
     /// <remarks>
     /// <para>
     /// The root is an object with <c>version</c> (1) and <c>buses</c>, a list of objects with the properties of
-    /// <see cref="AudioBusSetup"/> under their camelCase names, in any order (its effects aren't read yet); one left out has
-    /// its default, and only a bus's <c>name</c> must be there. A number is read as the nearest <see cref="float"/>.
+    /// <see cref="AudioBusSetup"/> under their camelCase names, in any order; one left out has its default, and only a
+    /// bus's <c>name</c> must be there. An effect is an object with its <c>kind</c> and every setting of that kind:
+    /// <c>none</c>, an empty slot, has none; <c>lowPass</c> and <c>highPass</c> those of <see cref="FilterSettings"/>;
+    /// <c>reverb</c>, <c>compressor</c> and <c>limiter</c> those of <see cref="ReverbSettings"/>,
+    /// <see cref="CompressorSettings"/> and <see cref="LimiterSettings"/>; and <c>custom</c> has the effect's
+    /// <c>name</c>. A number is read as the nearest <see cref="float"/>.
     /// </para>
     /// <para>The failures, in the order they are checked, <see cref="ErrorKind.InvalidData"/> unless stated:</para>
     /// <list type="number">
@@ -90,7 +94,8 @@ public sealed record AudioMixerSetup
     /// <see langword="null"/> included; a string that isn't valid text is one too.
     /// </description></item>
     /// <item><description>
-    /// A <see langword="null"/> in a list, a missing name, or a number too large for a <see cref="float"/>.
+    /// A <see langword="null"/> in a list, a missing name, kind or setting, an unknown kind, a setting of another kind of
+    /// effect or that isn't a number, or a number too large for a <see cref="float"/>.
     /// </description></item>
     /// <item><description>
     /// A rule a valid setup follows, as its message says: <c>mixer setup: bus 1 'cave': Volume is 5, expected 0 to 4</c>.
@@ -98,7 +103,7 @@ public sealed record AudioMixerSetup
     /// </list>
     /// <para>
     /// The message of a failure before the last starts with <c>mixer setup JSON: </c>, then names the JSON path where it
-    /// has one, then the problem, for example <c>mixer setup JSON: buses[1].name: missing</c>. A
+    /// has one, then the problem, for example <c>mixer setup JSON: buses[1].effects[0].cutoffHz: expected a number</c>. A
     /// failure of the second or fourth item, but for a root of <see langword="null"/>, also has the position where the
     /// parser stopped, as in <c>(line 3, column 14)</c>. Both count from 1, columns in bytes. A path or a value from the
     /// file is cut to its first 256 characters, with <c>...</c> after them, and everything in it but printable ASCII is

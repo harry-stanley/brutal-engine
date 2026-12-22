@@ -56,4 +56,45 @@ internal sealed class BusDocument
     public bool Mute { get; set; }
 
     public bool Solo { get; set; }
+
+    public EffectDocument[] Effects { get; set; } = [];
+}
+
+/// <summary>
+/// An effect as JSON holds it: its kind, a custom effect's name and the settings of every kind, which are kept as read,
+/// because the kind decides which must be there. <see cref="JsonValueKind.Undefined"/> is one the file leaves out.
+/// </summary>
+internal sealed class EffectDocument
+{
+    [DisallowNull]
+    public string? Kind { get; set; }
+
+    [DisallowNull]
+    public string? Name { get; set; }
+
+    public JsonElement CutoffHz { get; set; }
+
+    public JsonElement Q { get; set; }
+
+    public JsonElement RoomSize { get; set; }
+
+    public JsonElement Damping { get; set; }
+
+    public JsonElement Wet { get; set; }
+
+    public JsonElement Dry { get; set; }
+
+    public JsonElement Width { get; set; }
+
+    public JsonElement ThresholdDb { get; set; }
+
+    public JsonElement Ratio { get; set; }
+
+    public JsonElement AttackMs { get; set; }
+
+    public JsonElement ReleaseMs { get; set; }
+
+    public JsonElement MakeupDb { get; set; }
+
+    public JsonElement CeilingDb { get; set; }
 }
