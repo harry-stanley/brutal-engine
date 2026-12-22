@@ -624,6 +624,10 @@ public sealed class VoiceTests
 
         Assert.Equal(0, EngineRig.VoiceReferences(clip));
         Assert.False(clip.IsDisposed);
+
+        // Nor does the disposed engine keep the clip reachable.
+        Assert.All(voices, voice => Assert.Null(rig.Engine.GetEntry(voice.Value).Clip));
+        Assert.All(Enumerable.Range(0, rig.Engine.Sources.Places), place => Assert.Null(rig.Engine.Sources[place].Clip));
     }
 
     [Fact]

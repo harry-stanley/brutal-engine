@@ -209,9 +209,14 @@ internal sealed unsafe class VoiceTable : IDisposable
             ref _words[voice.Index], ((ulong)voice.Generation << GenerationShift) | ((ulong)reason << ReasonShift) | (ulong)state);
     }
 
-    /// <summary>Frees the completion words. Call it once the audio side has stopped; the table isn't used after it.</summary>
+    /// <summary>
+    /// Frees the completion words and forgets the voices, whose clips the table would keep reachable otherwise. Call it once
+    /// the audio side has stopped; the table isn't used after it.
+    /// </summary>
     public void Dispose()
     {
+        Array.Clear(_entries);
+
         // Sound: the block came from this allocator; Free ignores the null left by an earlier Dispose.
         _allocator.Free(_words);
         _words = null;
