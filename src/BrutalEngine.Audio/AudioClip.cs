@@ -38,22 +38,22 @@ public sealed unsafe class AudioClip : IDisposable
     private const long VoiceReference = 2;
 
     private readonly INativeAllocator _allocator;
-    private readonly float* _samples;
+    private readonly void* _samples;
     private readonly long _sampleCount;
     private long _references = OwnerReference;
 
-    // Sound: the caller checked the samples are non-empty and a whole number of frames; Allocate returns a block of
-    // exactly samples.Length floats, 16-byte aligned (more than a float needs) and never null, and the copy fills it.
-    private AudioClip(ReadOnlySpan<float> samples, AudioFormat format, INativeAllocator allocator)
+    // Sound: the caller checked that sampleCount is at least 1 and a whole number of frames, so the size is above 0;
+    // Allocate returns a block of exactly SizeBytes bytes, 16-byte aligned (more than any sample needs) and never null.
+    // The block isn't initialised: the caller fills all of it before it hands the clip out.
+    private AudioClip(AudioFormat format, AudioSampleFormat sampleFormat, long sampleCount, INativeAllocator allocator)
     {
         _allocator = allocator;
-        _sampleCount = samples.Length;
+        _sampleCount = sampleCount;
         Format = format;
-        SampleFormat = AudioSampleFormat.Float32;
-        FrameCount = samples.Length / format.Channels;
-        SizeBytes = (long)samples.Length * sizeof(float);
-        _samples = (float*)allocator.Allocate((nuint)SizeBytes, BlockAlignment);
-        samples.CopyTo(new Span<float>(_samples, samples.Length));
+        SampleFormat = sampleFormat;
+        FrameCount = sampleCount / format.Channels;
+        SizeBytes = sampleCount * SampleSize(sampleFormat);
+        _samples = allocator.Allocate((nuint)SizeBytes, BlockAlignment);
     }
 
     /// <summary>Gets the clip's name, for diagnostics.</summary>
@@ -81,7 +81,10 @@ public sealed unsafe class AudioClip : IDisposable
     public TimeSpan Duration => TimeSpan.FromTicks(FrameCount * TimeSpan.TicksPerSecond / Format.SampleRate);
 
     /// <summary>Gets the size of the PCM block in bytes.</summary>
-    /// <value>The sample count times the sample size (4 bytes for <see cref="AudioSampleFormat.Float32"/>).</value>
+    /// <value>
+    /// The sample count times the sample size: 2 bytes for <see cref="AudioSampleFormat.Int16"/>, 4 for
+    /// <see cref="AudioSampleFormat.Float32"/>.
+    /// </value>
     public long SizeBytes { get; }
 
     /// <summary>Gets whether <see cref="Dispose"/> has been called.</summary>
@@ -149,7 +152,11 @@ public sealed unsafe class AudioClip : IDisposable
             }
         }
 
-        return new AudioClip(interleaved, format, allocator);
+        AudioClip clip = new(format, AudioSampleFormat.Float32, interleaved.Length, allocator);
+
+        // Sound: the clip's block holds exactly interleaved.Length floats, and the copy fills it.
+        interleaved.CopyTo(new Span<float>(clip._samples, interleaved.Length));
+        return clip;
     }
 
     /// <summary>
@@ -171,6 +178,12 @@ public sealed unsafe class AudioClip : IDisposable
             references = seen;
         }
     }
+
+    /// <summary>Gets the size of one stored sample.</summary>
+    /// <param name="sampleFormat">A defined sample format.</param>
+    /// <returns>The size in bytes: 2 for <see cref="AudioSampleFormat.Int16"/>, 4 for <see cref="AudioSampleFormat.Float32"/>.</returns>
+    internal static int SampleSize(AudioSampleFormat sampleFormat) =>
+        sampleFormat == AudioSampleFormat.Int16 ? sizeof(short) : sizeof(float);
 
     /// <summary>Takes a reference for a voice that starts playing the clip, keeping the block alive until its release.</summary>
     /// <exception cref="ObjectDisposedException">The clip was disposed; no reference is taken.</exception>
