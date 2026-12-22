@@ -15,7 +15,7 @@ namespace BrutalEngine.Audio.Tests.Mixing;
 /// </summary>
 public sealed class MixerTests
 {
-    private const int BlockFrames = 256;
+    internal const int BlockFrames = 256;
 
     // The square root of 1/2: what a mono clip in the centre plays at on each side.
     private const float Centre = 0.70710678f;
@@ -470,8 +470,9 @@ public sealed class MixerTests
     [Fact]
     public void Render_DoesNotAllocate()
     {
-        // 64 voices are live in every block, in each format. They wait, start, start late, repeat and end all the time, and
-        // a new play takes each free slot, so the window covers everything a block does.
+        // 64 voices are live in every block, in each format. They wait, start, start late, fade in, repeat and end all the
+        // time, and a new play takes each free slot. In every block one voice is paused, one is resumed and one gets another
+        // volume and pan, so the window covers everything a block does.
         const int Blocks = 10_000;
         using EngineRig rig = new(maxVoices: 64);
         AudioClip[] clips =
@@ -482,6 +483,8 @@ public sealed class MixerTests
             rig.Clip(ClipPayloadWriter.Float32(2, new float[1_400])),
         ];
         float[] block = new float[BlockFrames * 2];
+        var voices = new AudioVoice[64];
+        int changed = 0;
 
         // Warm up the exact calls first, so first-use runtime work isn't counted.
         int plays = RunBlocks(20);
@@ -492,6 +495,7 @@ public sealed class MixerTests
         Assert.Equal(0, allocated);
         Assert.Equal(64, rig.Engine.LiveVoices);
         Assert.True(plays > 5 * Blocks, $"Only {plays} voices played.");
+        Assert.True(changed > 3 * Blocks, $"Only {changed} changes of a live voice.");
         Assert.True(rig.Engine.Mixer.LateStarts > Blocks, $"Only {rig.Engine.Mixer.LateStarts} voices started late.");
 
         int RunBlocks(int count)
@@ -504,9 +508,22 @@ public sealed class MixerTests
                 while (rig.Engine.LiveVoices < 64)
                 {
                     AudioTime start = new(rig.Engine.Time.Frame + (plays % 300) - 100);
-                    _ = rig.Engine.Play(clips[plays % 4], new AudioPlayOptions { StartAt = start, Loops = plays % 3, LoopStartFrame = 600 });
+                    AudioPlayOptions options = new()
+                    {
+                        StartAt = start,
+                        Loops = plays % 3,
+                        LoopStartFrame = 600,
+                        FadeInSeconds = plays % 5 * 0.004f,
+                    };
+                    AudioVoice voice = rig.Engine.Play(clips[plays % 4], options);
+                    voices[voice.Value.Index] = voice;
                     plays++;
                 }
+
+                changed += rig.Engine.SetPaused(voices[i % 64], true) ? 1 : 0;
+                changed += rig.Engine.SetPaused(voices[(i + 62) % 64], false) ? 1 : 0;
+                changed += rig.Engine.SetVolume(voices[(i + 32) % 64], i % 3) ? 1 : 0;
+                changed += rig.Engine.SetPan(voices[(i + 32) % 64], (i % 3) - 1) ? 1 : 0;
 
                 rig.Engine.Update();
                 rig.Engine.Mixer.Render(block);
@@ -668,10 +685,10 @@ public sealed class MixerTests
     }
 
     /// <summary>The samples of a stereo clip in which every sample is 1.</summary>
-    private static float[] Ones(int frames) => [.. Enumerable.Repeat(1f, frames * 2)];
+    internal static float[] Ones(int frames) => [.. Enumerable.Repeat(1f, frames * 2)];
 
     /// <summary>A stereo clip in which every frame differs from the others, and its sides from each other.</summary>
-    private static AudioClip Ramp(EngineRig rig, int frames)
+    internal static AudioClip Ramp(EngineRig rig, int frames)
     {
         float[] samples = new float[frames * 2];
         for (int f = 0; f < frames; f++)
@@ -682,7 +699,8 @@ public sealed class MixerTests
         return rig.Clip(ClipPayloadWriter.Float32(2, samples));
     }
 
-    private static (float Left, float Right) RampFrame(long frame) => (frame + 1, -(frame + 1));
+    /// <summary>What a frame of that clip plays as at a gain.</summary>
+    internal static (float Left, float Right) RampFrame(long frame, float gain = 1f) => ((frame + 1) * gain, -(frame + 1) * gain);
 
     /// <summary>The frames of a clip in the order a voice plays them, stepped one by one, up to a limit.</summary>
     private static List<int> PlayOrder(int frames, int startFrame, int loopStart, int loops, int limit)
@@ -708,7 +726,7 @@ public sealed class MixerTests
     }
 
     /// <summary>Compares every sample with what <paramref name="expected"/> gives for its frame.</summary>
-    private static void AssertFrames(int frames, Func<int, (float Left, float Right)> expected, float[] actual)
+    internal static void AssertFrames(int frames, Func<int, (float Left, float Right)> expected, float[] actual)
     {
         float[] samples = new float[frames * 2];
         for (int t = 0; t < frames; t++)

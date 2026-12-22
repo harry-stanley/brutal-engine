@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+using BrutalEngine.Audio.Internal;
+using BrutalEngine.Audio.Tests.Engine;
+using Xunit;
+using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
+
+namespace BrutalEngine.Audio.Tests.Mixing;
+
+/// <summary>
+/// The ramps of a voice's volume and pan, and its fade-in. Every expected gain is worked out from its frame's own number,
+/// as the mixer does, and compared exactly.
+/// </summary>
+public sealed class VoiceRampTests
+{
+    // The clip is 1 everywhere, so a sample is the gain of its side: at first 1, or the square root of 1/2 for a mono clip.
+    // It repeats every 100 frames, so a ramp goes on over the clip's end. The voice starts at frame 300, and the change is
+    // made when `mixed` frames are mixed.
+    [Theory]
+    [InlineData(2, 512, 0f, 0f, 0f, 0f)]
+    [InlineData(2, 512, 4f, 0f, 4f, 4f)]
+    [InlineData(2, 512, 1f, 1f, 0f, 1f)]
+    [InlineData(2, 512, 0.5f, -0.5f, 0.5f, 0.25f)]
+    [InlineData(1, 512, 1f, 1f, 0f, 1f)]
+    [InlineData(1, 512, 0.5f, -1f, 0.5f, 0f)]
+    [InlineData(2, 256, 0.5f, -0.5f, 0.5f, 0.25f)]     // in the block of the voice's first frame: no ramp
+    [InlineData(2, 0, 0.5f, -0.5f, 0.5f, 0.25f)]       // before that block
+    public void Parameters_RampOverABlock(int channels, int mixed, float volume, float pan, float left, float right)
+    {
+        using EngineRig rig = new();
+        AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(channels, Ones(100)[..(100 * channels)]));
+        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { StartAt = new AudioTime(300), Loops = -1 });
+        rig.Engine.Update();
+        List<float> samples = [.. rig.Render(mixed)];
+
+        // Two changes in one block, in two updates: the last one counts.
+        Set(3f, -0.25f);
+        Set(volume, pan);
+        samples.AddRange(rig.Render(1_024 - mixed));
+
+        // And back, from where the first ramp ended.
+        Set(1f, 0f);
+        samples.AddRange(rig.Render(512));
+
+        float full = channels == 1 ? 0.70710678f : 1f;
+        AssertFrames(1_536, t => t < 300 ? default : (Gain(t, left), Gain(t, right)), [.. samples]);
+
+        float Gain(int t, float changed) => t switch
+        {
+            < 512 => mixed == 512 ? full : changed,
+            < 768 => mixed == 512 ? full + ((changed - full) * ((t - 512 + 1) / 256f)) : changed,
+            < 1_024 => changed,
+            < 1_280 => changed + ((full - changed) * ((t - 1_024 + 1) / 256f)),
+            _ => full,
+        };
+
+        void Set(float volume, float pan)
+        {
+            Assert.True(rig.Engine.SetVolume(voice, volume));
+            Assert.True(rig.Engine.SetPan(voice, pan));
+            rig.Engine.Update();
+        }
+    }
+
+    // The voice starts at frame 100 and repeats its clip of 300 frames, so the longer fades go on through several blocks and
+    // the clip's end.
+    [Theory]
+    [InlineData(0f, 48_000, 0)]
+    [InlineData(0.001f, 48_000, 240)]
+    [InlineData(0.00505f, 48_000, 242)]     // 242.4
+    [InlineData(0.0051f, 48_000, 245)]      // 244.8
+    [InlineData(0.1f, 48_000, 4_800)]
+    [InlineData(0f, 44_100, 0)]
+    [InlineData(0.001f, 44_100, 221)]       // 5 ms are 220.5
+    [InlineData(0.1f, 44_100, 4_410)]
+    public void FadeIn_HasExactGains(float seconds, int sampleRate, int frames)
+    {
+        using EngineRig rig = new(sampleRate: sampleRate);
+        AudioPlayOptions options = new() { StartAt = new AudioTime(100), Loops = -1, LoopStartFrame = 0, FadeInSeconds = seconds };
+        _ = rig.Engine.Play(Ramp(rig, 300), options);
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(5_120);
+
+        AssertFrames(5_120, t => t < 100 ? default : RampFrame((t - 100) % 300, t - 100 < frames ? (t - 99) / (float)frames : 1f), samples);
+    }
+
+    [Theory]
+    [InlineData(1_000, 24)]
+    [InlineData(784, 240)]
+    [InlineData(700, 324)]
+    public void FadeIn_OfALateStart_IsThatFarOn(int startAt, int late)
+    {
+        // 1,024 frames are mixed when the play arrives; its fade-in is 240 frames long.
+        using EngineRig rig = new();
+        _ = rig.Render(1_024);
+        _ = rig.Engine.Play(Ramp(rig, 1_000), new AudioPlayOptions { StartAt = new AudioTime(startAt), FadeInSeconds = 0.001f });
+        rig.Engine.Update();
+
+        AssertFrames(512, t => RampFrame(late + t, Math.Min((late + t + 1) / 240f, 1f)), rig.Render(512));
+    }
+
+    [Theory]
+    [InlineData((int)AudioCommandKind.SetVolume)]
+    [InlineData((int)AudioCommandKind.SetPan)]
+    [InlineData((int)AudioCommandKind.SetPaused)]
+    public void CommandForTheSlotsOldVoice_IsDropped(int kind)
+    {
+        // The engine queues no command for a voice it knows has finished, so the test queues one, behind the play of the
+        // voice that has the slot now. Every word is 1, and each of these would change what is heard.
+        using EngineRig rig = new(maxVoices: 1);
+        AudioVoice old = rig.Engine.Play(Ramp(rig, 100), new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        rig.Engine.Update();
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, 1_000), new AudioPlayOptions { Volume = 0.5f });
+        rig.Engine.Update();
+        List<float> samples = [.. rig.Render(BlockFrames)];
+        AudioCommand command = new() { Kind = (AudioCommandKind)kind, Voice = old.Value };
+        ((Span<uint>)command.Parameters).Fill(BitConverter.SingleToUInt32Bits(1f));
+        rig.Queue(in command);
+        rig.Engine.Update();
+
+        samples.AddRange(rig.Render(2 * BlockFrames));
+
+        Assert.Equal(old.Value.Index, voice.Value.Index);
+        AssertFrames(3 * BlockFrames, t => RampFrame(t, 0.5f), [.. samples]);
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
+    }
+}

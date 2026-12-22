@@ -6,7 +6,11 @@ namespace BrutalEngine.Audio.Mixing;
 /// <summary>
 /// The mixer's own record of the voice in a slot: all it needs to play the voice's clip, in native memory.
 /// </summary>
-/// <remarks>Audio thread only. A zeroed record is a slot with no voice. Allocates nothing.</remarks>
+/// <remarks>
+/// Three gains are multiplied: each side's own (the volume times the pan law), the fade's and the pause's. The sides' ramps
+/// run over a whole block, whether the voice sounds in it or not; the other two move with the clip. Audio thread only. A
+/// zeroed record is a slot with no voice. Allocates nothing.
+/// </remarks>
 internal unsafe struct MixVoice
 {
     /// <summary>The voice, whose generation tells it from the slot's other voices; null while the slot has none.</summary>
@@ -33,35 +37,86 @@ internal unsafe struct MixVoice
     /// <summary>The clip's frame that plays next; less than <see cref="FrameCount"/>.</summary>
     internal long Position;
 
-    /// <summary>The output frame the voice starts at.</summary>
+    /// <summary>The output frame the voice starts at; when it passes while the voice is paused, the voice starts at the resume.</summary>
     internal long StartAt;
 
-    /// <summary>The gain of the left side: the volume times the pan law.</summary>
-    internal float LeftGain;
+    /// <summary>Whether the voice's first frame has been played.</summary>
+    internal bool HasStarted;
 
-    /// <summary>The gain of the right side: the volume times the pan law.</summary>
-    internal float RightGain;
+    /// <summary>Whether the voice was last asked to pause, or to start paused, rather than to play on.</summary>
+    internal bool IsPaused;
+
+    /// <summary>The state the owner thread was last told.</summary>
+    internal AudioVoiceState Reported;
+
+    /// <summary>The volume last asked for.</summary>
+    internal float Volume;
+
+    /// <summary>The pan last asked for.</summary>
+    internal float Pan;
+
+    /// <summary>The gain of the left side, its frames counted from the block's first one.</summary>
+    internal GainRamp Left;
+
+    /// <summary>The gain of the right side, its frames counted from the block's first one.</summary>
+    internal GainRamp Right;
+
+    /// <summary>The gain of the fade-in, its frames counted from <see cref="Position"/>.</summary>
+    internal GainRamp Fade;
+
+    /// <summary>The gain of pausing and resuming, its frames counted from <see cref="Position"/>.</summary>
+    internal GainRamp Pause;
+
+    /// <summary>Gets whether the voice is paused and silent: its clip doesn't move until it's resumed.</summary>
+    internal readonly bool IsHeld => IsPaused && Pause.FramesLeft == 0;
+
+    /// <summary>Gets the state to tell the owner thread.</summary>
+    internal readonly AudioVoiceState State =>
+        IsHeld ? AudioVoiceState.Paused : HasStarted ? AudioVoiceState.Playing : AudioVoiceState.Pending;
+
+    /// <summary>Gets how many frames can play in a row: up to the clip's end, or to the end of a pause's ramp.</summary>
+    internal readonly long FramesInARow =>
+        IsPaused ? Math.Min(FrameCount - Position, Pause.FramesLeft) : FrameCount - Position;
+
+    /// <summary>Takes a gain to another value: with a ramp, or at once while nothing of the voice has been heard.</summary>
+    /// <param name="ramp">The gain, one of this voice's.</param>
+    /// <param name="gain">The value.</param>
+    /// <param name="frames">The ramp's length.</param>
+    internal readonly void Change(ref GainRamp ramp, float gain, int frames) => ramp = HasStarted ? ramp.To(gain, frames) : new(gain);
 
     /// <summary>Adds the clip's frames from <see cref="Position"/> on to a stretch of the output, without moving on.</summary>
-    /// <param name="output">Whole stereo frames, at most as many as the clip has left.</param>
-    internal readonly void AddTo(Span<float> output)
+    /// <param name="output">Whole stereo frames, at most <see cref="FramesInARow"/>.</param>
+    /// <param name="blockFrame">The place of its first frame in the block.</param>
+    internal readonly void AddTo(Span<float> output, int blockFrame)
     {
         // A mono clip's one sample plays on both sides.
         int right = Channels - 1;
         long sample = Position * Channels;
+        bool ramps = Left.FramesLeft > 0 || Right.FramesLeft > 0 || Fade.FramesLeft > 0 || Pause.FramesLeft > 0;
+        (float leftGain, float rightGain) = GainsAt(blockFrame, 0);
         for (int i = 0; i + 1 < output.Length; i += 2)
         {
-            output[i] += SampleAt(sample) * LeftGain;
-            output[i + 1] += SampleAt(sample + right) * RightGain;
+            if (ramps)
+            {
+                (leftGain, rightGain) = GainsAt(blockFrame, i / 2);
+            }
+
+            output[i] += SampleAt(sample) * leftGain;
+            output[i + 1] += SampleAt(sample + right) * rightGain;
             sample += Channels;
         }
     }
 
-    /// <summary>Moves on by any number of frames, from the clip's end to the loop start for as long as repeats are left.</summary>
+    /// <summary>
+    /// Moves the clip on by any number of frames, from its end to the loop start for as long as repeats are left, and the
+    /// fade and the pause's ramp with it.
+    /// </summary>
     /// <param name="frames">The frames, 0 or more.</param>
     /// <returns><see langword="false"/> when that goes past the voice's last frame: the voice has ended.</returns>
     internal bool Advance(long frames)
     {
+        Fade.Advance(frames);
+        Pause.Advance(frames);
         long left = FrameCount - Position;
         if (frames < left)
         {
@@ -83,6 +138,12 @@ internal unsafe struct MixVoice
 
         Position = LoopStartFrame + into;
         return true;
+    }
+
+    private readonly (float Left, float Right) GainsAt(int blockFrame, int ahead)
+    {
+        float gain = Fade.At(ahead) * Pause.At(ahead);
+        return (Left.At(blockFrame + ahead) * gain, Right.At(blockFrame + ahead) * gain);
     }
 
     // Sound: the clip holds FrameCount * Channels samples of its format, and AddTo reads no frame past the last one.

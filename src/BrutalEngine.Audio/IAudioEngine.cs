@@ -122,12 +122,17 @@ public interface IAudioEngine : IDisposable
     /// <param name="voice">The voice.</param>
     /// <param name="paused"><see langword="true"/> to pause it, <see langword="false"/> to resume it.</param>
     /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <remarks>
+    /// Both ramp over 5 ms from the volume they find, so neither clicks: a voice plays on while it falls silent, and goes on
+    /// from there when it's resumed. A voice that hasn't made a sound yet has nothing to ramp. Paused, it waits even when its
+    /// <see cref="AudioPlayOptions.StartAt"/> passes; it then starts as soon as it's resumed, and skips nothing.
+    /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public bool SetPaused(AudioVoice voice, bool paused);
 
-    /// <summary>Sets a voice's volume.</summary>
+    /// <summary>Sets a voice's volume, which a playing voice reaches in an even ramp over the mixer's next 256 frames.</summary>
     /// <param name="voice">The voice.</param>
     /// <param name="volume">A linear gain from 0 (silent) to 4 (about +12 dB); 1 leaves the sound as it is.</param>
     /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
@@ -147,7 +152,10 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public bool SetPitch(AudioVoice voice, float pitch);
 
-    /// <summary>Sets a voice's place between the speakers.</summary>
+    /// <summary>
+    /// Sets a voice's place between the speakers, which a playing voice reaches in an even ramp over the mixer's next 256
+    /// frames.
+    /// </summary>
     /// <param name="voice">The voice.</param>
     /// <param name="pan">From -1 (left) through 0 (the centre) to 1 (right).</param>
     /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
@@ -175,7 +183,8 @@ public interface IAudioEngine : IDisposable
     /// <summary>Gets where a voice is in its life, as the mixer last reported it.</summary>
     /// <param name="voice">The voice.</param>
     /// <returns>
-    /// <see cref="AudioVoiceState.Pending"/> from <see cref="Play"/> until the mixer reports another state;
+    /// <see cref="AudioVoiceState.Pending"/> from <see cref="Play"/> until the mixer reports another state, and again for a
+    /// voice resumed before its start; <see cref="AudioVoiceState.Paused"/> once a paused voice is silent;
     /// <see cref="AudioVoiceState.Finished"/> for good once it has finished; <see cref="AudioVoiceState.None"/> only for
     /// <c>default(AudioVoice)</c>.
     /// </returns>
