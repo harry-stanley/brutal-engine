@@ -51,12 +51,22 @@ public sealed class TextSystemTests
     /// <summary>Every member that checks the owner thread and disposal, by the name its exception gives.</summary>
     public static TheoryData<string> Members => ["TextSystem.Options", "TextSystem.FreeTypeVersion", DisposeMember];
 
-    /// <summary>1 to the number of allocations a successful Create makes: the call that fails, row by row.</summary>
-    public static TheoryData<int> AllocationsOfCreate()
+    /// <summary>
+    /// Each allocation a successful Create makes, counted from 1, with each exception it fails with: the one
+    /// <see cref="INativeAllocator"/> documents, and another.
+    /// </summary>
+    public static TheoryData<int, Type> AllocationsOfCreate()
     {
         TrackingAllocator allocator = NewAllocator();
         Create(allocator).Dispose();
-        return [.. Enumerable.Range(1, (int)allocator.TotalAllocationCount)];
+        TheoryData<int, Type> rows = [];
+        for (int call = 1; call <= allocator.TotalAllocationCount; call++)
+        {
+            rows.Add(call, typeof(InsufficientMemoryException));
+            rows.Add(call, typeof(InvalidOperationException));
+        }
+
+        return rows;
     }
 
     [Fact]
@@ -137,10 +147,10 @@ public sealed class TextSystemTests
     // system without some modules if Create relied on FreeType's statuses alone.
     [Theory]
     [MemberData(nameof(AllocationsOfCreate))]
-    public void Create_FailsPartWay_LeaksNothing(int failingCall)
+    public void Create_FailsPartWay_LeaksNothing(int failingCall, Type failure)
     {
         TrackingAllocator tracking = NewAllocator();
-        ScriptedAllocator allocator = new(tracking) { FailingCall = failingCall };
+        ScriptedAllocator allocator = new(tracking) { FailingCall = failingCall, Failure = failure };
 
         Result<TextSystem> result = TextSystem.Create(new TextSystemOptions { Allocator = allocator });
         result.GetValueOrDefault(null!)?.Dispose();
@@ -175,6 +185,21 @@ public sealed class TextSystemTests
         _ = Assert.Throws<ObjectDisposedException>(() => TextSystem.Create(options with { Logger = disposed }));
         _ = Assert.Throws<InvalidOperationException>(() => TextSystem.Create(options with { Logger = full }));
 
+        Assert.Equal(0, allocator.TotalAllocationCount);
+    }
+
+    [Fact]
+    public void Create_FirstBindingReportsAnError_ReturnsItBeforeAllocating()
+    {
+        TrackingAllocator allocator = NewAllocator();
+        var expected = EngineError.Native(7, "The first binding call failed.");
+
+        Result<TextSystem> result = TextSystem.CreateCore(
+            new TextSystemOptions { Allocator = allocator }, () => expected, ImportBinding.BindAll);
+        result.GetValueOrDefault(null!)?.Dispose();
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(expected, result.Error);
         Assert.Equal(0, allocator.TotalAllocationCount);
     }
 
@@ -242,6 +267,17 @@ public sealed class TextSystemTests
         Assert.Equal((ErrorKind.Native, 0x06), (result.Error.Kind, result.Error.NativeCode));
         Assert.Contains("FT_Select_Size returned 0x06", result.Error.Message, StringComparison.Ordinal);
         Assert.Contains("0x23", result.Error.Message, StringComparison.Ordinal);
+    }
+
+    // Without a library, FT_Bitmap_Done and the calls after it that take one refuse it before reading anything.
+    [Fact]
+    public void ImportBinding_BindAll_ReportsAnUnexpectedStatus()
+    {
+        Result result = ImportBinding.BindAll(0);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal((ErrorKind.Native, 0x21), (result.Error.Kind, result.Error.NativeCode));
+        Assert.Contains("FT_Bitmap_Done returned 0x21", result.Error.Message, StringComparison.Ordinal);
     }
 
     // Binding an import allocates managed bytes on the JIT, so binding calls that are the first since the process
@@ -529,6 +565,9 @@ public sealed class TextSystemTests
         /// <summary>The allocation that throws, counted from 1; 0 fails none.</summary>
         public int FailingCall { get; init; }
 
+        /// <summary>The exception it throws.</summary>
+        public Type Failure { get; init; } = typeof(InsufficientMemoryException);
+
         public bool Failed { get; private set; }
 
         public bool RefuseNextFree { get; set; }
@@ -546,7 +585,7 @@ public sealed class TextSystemTests
             if (++_calls == FailingCall)
             {
                 Failed = true;
-                throw new InsufficientMemoryException("Injected allocation failure.");
+                throw (Exception)Activator.CreateInstance(Failure, "Injected allocation failure.")!;
             }
 
             void* memory = inner.Allocate(byteCount, alignment, callerFile, callerLine);

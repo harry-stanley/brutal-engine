@@ -85,8 +85,9 @@ public sealed unsafe class TextSystem : IDisposable
     /// <returns>
     /// The system; or an error, with nothing left allocated:
     /// <see cref="ErrorKind.Unavailable"/> when the FreeType library, one it needs or a function in it is missing (the
-    /// message names it); <see cref="ErrorKind.OutOfMemory"/> when the allocator can't provide the memory;
-    /// <see cref="ErrorKind.Native"/> when FreeType doesn't answer as the version the engine ships does.
+    /// message names it); <see cref="ErrorKind.OutOfMemory"/> when the options' allocator fails an allocation, whatever
+    /// exception it throws; <see cref="ErrorKind.Native"/> when FreeType doesn't answer as the version the engine ships
+    /// does.
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or its <see cref="TextSystemOptions.Allocator"/> is <see langword="null"/>.
@@ -151,8 +152,9 @@ public sealed unsafe class TextSystem : IDisposable
             system = new TextSystem(options, log, allocator, memory, library, version);
             return system;
         }
-        catch (OutOfMemoryException exception)
+        catch (Exception exception) when (exception is OutOfMemoryException || allocator.AllocationFailed)
         {
+            // Before the next catch: whatever the options' allocator throws, it's the memory that is missing.
             return new EngineError(ErrorKind.OutOfMemory, "The text system could not be allocated: " + exception.Message);
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
