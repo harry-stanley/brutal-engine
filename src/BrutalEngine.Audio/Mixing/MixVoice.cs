@@ -16,7 +16,10 @@ internal unsafe struct MixVoice
     /// <summary>The voice, whose generation tells it from the slot's other voices; null while the slot has none.</summary>
     internal Handle Voice;
 
-    /// <summary>The clip's first sample. The voice's reference on the clip keeps it alive.</summary>
+    /// <summary>The place of what it plays in the <see cref="Internal.SourceTable"/>.</summary>
+    internal int Source;
+
+    /// <summary>The clip's first sample. The source's reference on the clip keeps it alive.</summary>
     internal void* Samples;
 
     /// <summary>The clip's sample format.</summary>
@@ -123,7 +126,7 @@ internal unsafe struct MixVoice
     /// <param name="blockFrame">The place of the first frame in the block.</param>
     internal void AddTo(Span<float> output, Span<float> samples, int blockFrame)
     {
-        // Sound: the clip holds SampleCount samples of its format, for as long as the voice has its reference.
+        // Sound: the clip holds SampleCount samples of its format, for as long as the voice's source isn't done.
         int frames = Format == AudioSampleFormat.Int16
             ? Resampler.Fill(samples, new ReadOnlySpan<short>(Samples, SampleCount), Channels, ref Cursor, Step, blockFrame)
             : Resampler.Fill(samples, new ReadOnlySpan<float>(Samples, SampleCount), Channels, ref Cursor, Step, blockFrame);

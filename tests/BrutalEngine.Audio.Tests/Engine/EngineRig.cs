@@ -115,9 +115,26 @@ internal sealed class EngineRig : IDisposable
         return voices;
     }
 
-    /// <summary>Reports a voice finished, as the audio thread will when its sound ends.</summary>
-    public void Finish(AudioVoice voice, AudioFinishReason reason = AudioFinishReason.Ended) =>
+    /// <summary>Finds the place of what a voice plays, whether or not the voice is still live.</summary>
+    public int SourceOf(AudioVoice voice)
+    {
+        for (int place = 0; place < Engine.Sources.Places; place++)
+        {
+            if (Engine.Sources[place].Voice == voice.Value)
+            {
+                return place;
+            }
+        }
+
+        throw new InvalidOperationException($"No place of the source table is {voice}'s.");
+    }
+
+    /// <summary>Marks a voice's source done and reports it finished, as the audio thread will when its sound ends.</summary>
+    public void Finish(AudioVoice voice, AudioFinishReason reason = AudioFinishReason.Ended)
+    {
+        Engine.Sources.Finish(SourceOf(voice));
         Engine.ReportVoice(voice.Value, AudioVoiceState.Finished, reason);
+    }
 
     public void Dispose()
     {

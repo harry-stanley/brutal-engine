@@ -7,8 +7,8 @@ internal enum AudioCommandKind
     None = 0,
 
     /// <summary>
-    /// Starts the voice at the command's frame: what it plays is its slot's <see cref="VoiceEntry"/>, and how is in the
-    /// volume, pitch, pan, fade (a fade-in) and paused words.
+    /// Starts the voice at the command's frame: what it plays is the <see cref="VoiceSource"/> the source word names, and how
+    /// is in the volume, pitch, pan, fade (a fade-in) and paused words.
     /// </summary>
     Play = 1,
 
