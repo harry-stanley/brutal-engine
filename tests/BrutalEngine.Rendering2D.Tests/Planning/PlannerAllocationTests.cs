@@ -64,7 +64,7 @@ public sealed class PlannerAllocationTests
             scratch.BeginFrame();
             for (int view = 0; view < 2; view++)
             {
-                SpritePlan plan = SpritePlanner.Plan(sprites, _view, view * 4, modes, scratch);
+                SpritePlan plan = SpritePlanner.Plan(sprites, _view, view == 0 ? 0.0 : 4.0, modes, scratch);
                 foreach (SpriteBatch batch in plan.Batches)
                 {
                     checksum += (long)batch.FirstInstance * plan.Order[batch.FirstInstance];
