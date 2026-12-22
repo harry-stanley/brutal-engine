@@ -100,6 +100,43 @@ public sealed class VoicePauseTests
         AssertFrames(BlockFrames, t => RampFrame(BlockFrames + t), rig.Render(BlockFrames));
     }
 
+    // The voice falls silent behind the 256 frames and the ramp it has played. Then it is resumed and paused again in one
+    // block, which moves nothing: neither when less of the clip is left than a ramp's length, nor block after block.
+    [Theory]
+    [InlineData(48_000, 240, 3_000, 1)]
+    [InlineData(96_000, 480, 3_000, 1)]
+    [InlineData(48_000, 240, 3_000, 4)]
+    [InlineData(96_000, 480, 3_000, 4)]
+    [InlineData(48_000, 240, 600, 1)]
+    [InlineData(96_000, 480, 800, 4)]
+    public void ResumeAndPause_InOneBlock_KeepThePlace(int sampleRate, int ramp, int clipFrames, int pairs)
+    {
+        using EngineRig rig = new(sampleRate: sampleRate);
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, clipFrames), new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        Assert.True(rig.Engine.SetPaused(voice, true));
+        rig.Engine.Update();
+        _ = rig.Render(2 * BlockFrames);
+        for (int i = 0; i < pairs; i++)
+        {
+            Assert.True(rig.Engine.SetPaused(voice, false));
+            Assert.True(rig.Engine.SetPaused(voice, true));
+            rig.Engine.Update();
+            Assert.All(rig.Render(BlockFrames), sample => Assert.Equal(0f, sample));
+            Assert.Equal(AudioVoiceState.Paused, rig.Engine.GetState(voice));
+        }
+
+        Assert.True(rig.Engine.SetPaused(voice, false));
+        rig.Engine.Update();
+
+        int place = BlockFrames + ramp;
+        AssertFrames(
+            2 * BlockFrames,
+            t => place + t < clipFrames ? RampFrame(place + t, Math.Min((t + 1) / (float)ramp, 1f)) : default,
+            rig.Render(2 * BlockFrames));
+    }
+
     // The voice is paused before its first frame, by its options or by a call, and resumed when `resume` frames are mixed.
     // It makes its first sound at `first`, from its start frame: at once, for nothing has to be hidden, or fading in.
     [Theory]

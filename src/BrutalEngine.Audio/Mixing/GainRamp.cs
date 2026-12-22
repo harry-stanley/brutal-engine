@@ -32,7 +32,7 @@ internal struct GainRamp(float gain)
 
     /// <summary>Makes a ramp from the current gain to another one.</summary>
     /// <param name="gain">The gain it ends at.</param>
-    /// <param name="frames">Its length, at least 1.</param>
+    /// <param name="frames">Its length; 0 for at once.</param>
     internal readonly GainRamp To(float gain, int frames) => new(gain) { _from = Current, _frames = frames };
 
     /// <summary>Moves on by any number of frames.</summary>

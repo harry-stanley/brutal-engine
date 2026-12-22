@@ -226,14 +226,15 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         voice.Change(ref voice.Right, voice.Volume * right, BlockFrames);
     }
 
-    // Only a change starts a ramp: asked again and again to pause, a voice still falls silent.
+    // Only a change starts a ramp: asked again and again to pause, a voice still falls silent. A pause that finds the voice
+    // silent, right behind a resume in the same block, has nothing to ramp down, so the clip doesn't move.
     private void ChangePause(ref MixVoice voice, in AudioCommand command)
     {
         bool paused = command.Parameters[AudioCommand.PausedWord] != 0;
         if (paused != voice.IsPaused || !voice.HasStarted)
         {
             voice.IsPaused = paused;
-            voice.Change(ref voice.Pause, paused ? 0f : 1f, _shortestFade);
+            voice.Change(ref voice.Pause, paused ? 0f : 1f, paused && voice.Pause.Current == 0f ? 0 : _shortestFade);
         }
     }
 
