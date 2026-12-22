@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 
 namespace BrutalEngine.Audio;
 
@@ -72,6 +74,84 @@ public interface IAudioEngine : IDisposable
     /// </exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public AudioVoice Play(AudioClip clip, in AudioPlayOptions options);
+
+    /// <summary>Stops a voice as soon as possible, with the shortest fade-out: 5 ms, which avoids a click.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <remarks>The same as <see cref="Stop(AudioVoice, AudioTime, float)"/> at <see cref="AudioTime.Immediate"/> over 0 s.</remarks>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "The audio design note's name. Stop is a keyword only in Visual Basic, which can still implement the member as [Stop].")]
+    public bool Stop(AudioVoice voice);
+
+    /// <summary>Stops a voice at a frame: it fades out from there and has finished when the fade ends.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="at">
+    /// The frame of the mixer's timeline the fade starts at. One in the past, a negative one included, means as soon as
+    /// possible, as <see cref="AudioTime.Immediate"/> does.
+    /// </param>
+    /// <param name="fadeSeconds">The length of the fade in seconds, from 0 to 60. No fade of the mixer is shorter than 5 ms.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fadeSeconds"/> is NaN or outside 0 to 60.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "The audio design note's name. Stop is a keyword only in Visual Basic, which can still implement the member as [Stop].")]
+    public bool Stop(AudioVoice voice, AudioTime at, float fadeSeconds);
+
+    /// <summary>Pauses a voice, which keeps its position, or resumes it.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="paused"><see langword="true"/> to pause it, <see langword="false"/> to resume it.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    public bool SetPaused(AudioVoice voice, bool paused);
+
+    /// <summary>Sets a voice's volume.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="volume">A linear gain from 0 (silent) to 4 (about +12 dB); 1 leaves the sound as it is.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="volume"/> is NaN or outside 0 to 4.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    public bool SetVolume(AudioVoice voice, float volume);
+
+    /// <summary>Sets a voice's playback speed, which moves its pitch with it.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="pitch">The speed as a factor from 0.25 to 4: 2 is twice as fast, an octave up.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pitch"/> is NaN or outside 0.25 to 4.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    public bool SetPitch(AudioVoice voice, float pitch);
+
+    /// <summary>Sets a voice's place between the speakers.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="pan">From -1 (left) through 0 (the centre) to 1 (right).</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pan"/> is NaN or outside -1 to 1.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    public bool SetPan(AudioVoice voice, float pan);
+
+    /// <summary>Moves a spatial voice. No voice is spatial yet, so for now this does nothing.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="position">The position in world units; not checked yet.</param>
+    /// <returns><see langword="false"/>, for every voice.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public bool SetPosition(AudioVoice voice, Vector2 position);
 
     /// <summary>Gets whether a voice is still in play: pending, playing, paused or fading out.</summary>
     /// <param name="voice">The voice.</param>

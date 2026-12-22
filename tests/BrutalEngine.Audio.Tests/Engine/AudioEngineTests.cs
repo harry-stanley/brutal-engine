@@ -22,6 +22,13 @@ public sealed class AudioEngineTests : IDisposable
         "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options)",
         "BrutalEngine.Audio.AudioVoiceState GetState(BrutalEngine.Audio.AudioVoice voice)",
         "System.Boolean IsPlaying(BrutalEngine.Audio.AudioVoice voice)",
+        "System.Boolean SetPan(BrutalEngine.Audio.AudioVoice voice, System.Single pan)",
+        "System.Boolean SetPaused(BrutalEngine.Audio.AudioVoice voice, System.Boolean paused)",
+        "System.Boolean SetPitch(BrutalEngine.Audio.AudioVoice voice, System.Single pitch)",
+        "System.Boolean SetPosition(BrutalEngine.Audio.AudioVoice voice, System.Numerics.Vector2 position)",
+        "System.Boolean SetVolume(BrutalEngine.Audio.AudioVoice voice, System.Single volume)",
+        "System.Boolean Stop(BrutalEngine.Audio.AudioVoice voice)",
+        "System.Boolean Stop(BrutalEngine.Audio.AudioVoice voice, BrutalEngine.Audio.AudioTime at, System.Single fadeSeconds)",
         "System.Void Update()",
     ];
 
@@ -32,7 +39,8 @@ public sealed class AudioEngineTests : IDisposable
 
     public static TheoryData<string> MembersButDispose =>
     [
-        "Backend", "OutputFormat", "Update", "Play", "IsPlaying", "GetState",
+        "Backend", "OutputFormat", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan", "SetPosition",
+        "IsPlaying", "GetState",
     ];
 
     public void Dispose()
@@ -295,6 +303,27 @@ public sealed class AudioEngineTests : IDisposable
                 break;
             case "Play":
                 _ = engine.Play(null!, default);
+                break;
+            case "Stop":
+                _ = engine.Stop(default);
+                break;
+            case "Stop(at)":
+                _ = engine.Stop(default, default, float.NaN);
+                break;
+            case "SetPaused":
+                _ = engine.SetPaused(default, true);
+                break;
+            case "SetVolume":
+                _ = engine.SetVolume(default, float.NaN);
+                break;
+            case "SetPitch":
+                _ = engine.SetPitch(default, float.NaN);
+                break;
+            case "SetPan":
+                _ = engine.SetPan(default, float.NaN);
+                break;
+            case "SetPosition":
+                _ = engine.SetPosition(default, default);
                 break;
             case "IsPlaying":
                 _ = engine.IsPlaying(default);

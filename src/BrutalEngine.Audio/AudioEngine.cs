@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Threading;
@@ -194,6 +195,55 @@ public sealed class AudioEngine : IAudioEngine
     }
 
     /// <inheritdoc />
+    public bool Stop(AudioVoice voice) => Stop(voice, AudioTime.Immediate, 0f);
+
+    /// <inheritdoc />
+    public bool Stop(AudioVoice voice, AudioTime at, float fadeSeconds)
+    {
+        ThrowIfUnusable("AudioEngine.Stop");
+        ThrowIfOutside(fadeSeconds, 0f, 60f);
+        return Queue(AudioCommandKind.Stop, voice, AudioCommand.FadeWord, BitConverter.SingleToUInt32Bits(fadeSeconds), at.Frame);
+    }
+
+    /// <inheritdoc />
+    public bool SetPaused(AudioVoice voice, bool paused)
+    {
+        ThrowIfUnusable("AudioEngine.SetPaused");
+        return Queue(AudioCommandKind.SetPaused, voice, AudioCommand.PausedWord, paused ? 1u : 0u);
+    }
+
+    /// <inheritdoc />
+    public bool SetVolume(AudioVoice voice, float volume)
+    {
+        ThrowIfUnusable("AudioEngine.SetVolume");
+        ThrowIfOutside(volume, 0f, 4f);
+        return Queue(AudioCommandKind.SetVolume, voice, AudioCommand.VolumeWord, BitConverter.SingleToUInt32Bits(volume));
+    }
+
+    /// <inheritdoc />
+    public bool SetPitch(AudioVoice voice, float pitch)
+    {
+        ThrowIfUnusable("AudioEngine.SetPitch");
+        ThrowIfOutside(pitch, 0.25f, 4f);
+        return Queue(AudioCommandKind.SetPitch, voice, AudioCommand.PitchWord, BitConverter.SingleToUInt32Bits(pitch));
+    }
+
+    /// <inheritdoc />
+    public bool SetPan(AudioVoice voice, float pan)
+    {
+        ThrowIfUnusable("AudioEngine.SetPan");
+        ThrowIfOutside(pan, -1f, 1f);
+        return Queue(AudioCommandKind.SetPan, voice, AudioCommand.PanWord, BitConverter.SingleToUInt32Bits(pan));
+    }
+
+    /// <inheritdoc />
+    public bool SetPosition(AudioVoice voice, Vector2 position)
+    {
+        ThrowIfUnusable("AudioEngine.SetPosition");
+        return false;
+    }
+
+    /// <inheritdoc />
     public bool IsPlaying(AudioVoice voice)
     {
         ThrowIfUnusable("AudioEngine.IsPlaying");
@@ -303,6 +353,30 @@ public sealed class AudioEngine : IAudioEngine
                 loop ? options.LoopStartFrame : options.StartFrame,
                 string.Create(CultureInfo.InvariantCulture, $"AudioPlayOptions.{option} must be less than the clip's FrameCount ({clip.FrameCount})."));
         }
+    }
+
+    private static void ThrowIfOutside(float value, float min, float max, [CallerArgumentExpression(nameof(value))] string? paramName = null)
+    {
+        // Accepts what is inside rather than rejecting what is outside: every comparison with NaN is false.
+        if (!(value >= min && value <= max))
+        {
+            throw new ArgumentOutOfRangeException(
+                paramName, value, string.Create(CultureInfo.InvariantCulture, $"The value must be from {min} to {max}."));
+        }
+    }
+
+    // Stages a command with one parameter, unless the voice has finished or is default.
+    private bool Queue(AudioCommandKind kind, AudioVoice voice, int word, uint bits, long frame = 0)
+    {
+        if (!_voices.IsPlaying(voice.Value))
+        {
+            return false;
+        }
+
+        AudioCommand command = new() { Kind = kind, Voice = voice.Value, Frame = frame };
+        command.Parameters[word] = bits;
+        _staging.Stage(in command);
+        return true;
     }
 
     private void ThrowIfUnusable(string apiName)
