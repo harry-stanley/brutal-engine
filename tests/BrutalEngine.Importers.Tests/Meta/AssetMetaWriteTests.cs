@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -12,8 +13,8 @@ using Xunit;
 namespace BrutalEngine.Importers.Tests.Meta;
 
 /// <summary>
-/// Writing sidecars: <see cref="AssetMeta.ToJson"/>'s canonical form (docs/design/asset-pipeline.md section 1).
-/// Expected bytes are written by hand.
+/// Writing sidecars: <see cref="AssetMeta.ToJson"/>'s canonical form (docs/design/asset-pipeline.md section 1),
+/// <see cref="AssetMeta.WithAssets"/> and <see cref="AssetMeta.WithSettings"/>. Expected bytes are written by hand.
 /// </summary>
 public sealed class AssetMetaWriteTests
 {
@@ -266,6 +267,168 @@ public sealed class AssetMetaWriteTests
                 Assert.True(JsonNode.DeepEquals(JsonNode.Parse(meta.Settings.Span), JsonNode.Parse(read.Settings.Span)));
             },
             iter: 1000);
+    }
+
+    /// <summary>The entry rules, and the exception's text without its parameter's name.</summary>
+    public static TheoryData<AssetMetaEntry[], string> EntryRules => new()
+    {
+        { [], "assets must have 1 to 1024 entries, found 0" },
+        { Entries(1025), "assets must have 1 to 1024 entries, found 1025" },
+        { [default, .. Entries(1024)], "assets must have 1 to 1024 entries, found 1025" },
+        { [Entry("a", 1)], "assets[0].name must be \"\": the first entry is the main asset" },
+        { [default], "assets[0].name must be a string" },
+        { [Entry("", 1), Entry("", 2)], "assets[1].name" + NameRule },
+        { [Entry("", 1), Entry("B", 2)], "assets[1].name" + NameRule },
+        { [Entry("", 1), Entry("b", 2), Entry("a", 3)], "assets[2].name must be after \"b\", the name of assets[1], in ordinal order" },
+        { [Entry("", 1), Entry("b", 2), Entry("b", 3)], "assets[2].name must be unique, but \"b\" is a duplicate name: assets[1] has it" },
+        { [Entry("", 1), Entry("b", 2), Entry("c", 1)], "assets[2].id must be unique, but assets[0] has the same id" },
+        { [Entry("", 1), Entry("b", 2) with { Id = default }], "assets[1].id" + IdRule },
+        { [Entry("", 1), Entry("b", 2) with { Kind = default }], "assets[1].kind must be an asset kind: four ASCII letters or digits" },
+        { [Entry("", 1), Entry("b", 2) with { Kind = default }, Entry("a", 1)], "assets[1].kind must be an asset kind: four ASCII letters or digits" },
+        { [Entry("", 1), Entry("B", 1)], "assets[1].name" + NameRule },
+        { [Entry("", 1), Entry("b", 2) with { Id = default, Kind = default }], "assets[1].id" + IdRule },
+    };
+
+    [Theory]
+    [MemberData(nameof(EntryRules))]
+    public void WithAssets_Rules(AssetMetaEntry[] assets, string message)
+    {
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => Meta().WithAssets(assets));
+
+        Assert.Equal("assets", exception.ParamName);
+        Assert.Equal(message + " (Parameter 'assets')", exception.Message);
+    }
+
+    [Fact]
+    public void WithAssets_Null_Throws()
+    {
+        Assert.Equal("assets", Assert.Throws<ArgumentNullException>(() => Meta().WithAssets(null!)).ParamName);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1024)]
+    public void WithAssets_EntryCountLimits_Accepted(int count)
+    {
+        AssetMeta meta = Meta().WithAssets(Entries(count));
+
+        Assert.Equal(Entries(count), Read(meta.ToJson()).Assets);
+    }
+
+    [Fact]
+    public void WithAssets_NoteExample_ReplacesOnlyTheAssets()
+    {
+        AssetMeta before = Meta("""{"a": 1}""") with { Importer = "aseprite", SettingsVersion = 7, Compression = AssetCompression.Brotli };
+        IReadOnlyList<AssetMetaEntry> example = Read(Encoding.UTF8.GetBytes(AssetMetaReadTests.NoteExample)).Assets;
+
+        AssetMeta after = before.WithAssets(example);
+
+        Assert.Equal(["", "page-0"], after.Assets.Select(entry => entry.Name));
+        Assert.Equal(before, after with { Assets = before.Assets });
+        Assert.Equal([Entry("", 1)], before.Assets);
+    }
+
+    [Fact]
+    public void WithAssets_CopiesTheList()
+    {
+        List<AssetMetaEntry> list = [Entry("", 1), Entry("b", 2)];
+        AssetMeta meta = Meta().WithAssets(list);
+
+        list[1] = default;
+        list.RemoveAt(0);
+
+        Assert.Equal([Entry("", 1), Entry("b", 2)], meta.Assets);
+
+        // Nor can the copy be written through a cast.
+        Assert.Throws<NotSupportedException>(() => ((IList<AssetMetaEntry>)meta.Assets)[0] = default);
+        Assert.Equal(Entry("", 1), meta.Assets[0]);
+    }
+
+    // The rows are encoded as Latin-1, so ÿ is the byte FF and ï»¿ a byte-order mark. '@' stands for 1,025 letters.
+    [Theory]
+    [InlineData("", "malformed JSON (line 1, column 1)")]
+    [InlineData("ï»¿{}", "malformed JSON (line 1, column 1)")]
+    [InlineData("""{"a": 1""", "malformed JSON (line 1, column 8)")]
+    [InlineData("""{"a": 1,}""", "malformed JSON (line 1, column 9)")]
+    [InlineData("{} {}", "malformed JSON (line 1, column 4)")]
+    [InlineData("""{}, "importer": "x" """, "malformed JSON (line 1, column 3)")]
+    [InlineData("[1]", "settings must be an object, found an array (line 1, column 1)")]
+    [InlineData(" null", "settings must be an object, found null (line 1, column 2)")]
+    [InlineData("{\"a\": 1,\n \"a\": 2}", "a appears more than once (line 2, column 7)")]
+    [InlineData("""{"a": {"b": 1, "\u0062": 2}}""", @"\u0062 appears more than once (line 1, column 26)")]
+    [InlineData("""{"\ud800": 1}""", "a property name isn't valid Unicode text (line 1, column 2)")]
+    [InlineData("""{"a": ["\ud800"]}""", "settings holds a string that isn't valid Unicode text (line 1, column 8)")]
+    [InlineData("""{"a": "ÿ"}""", "settings holds a string that isn't valid Unicode text (line 1, column 7)")]
+    [InlineData("""{"a": "@"}""", "a holds a string of 1025 bytes, more than the limit of 1024 bytes (line 1, column 7)")]
+    [InlineData("""{"@": 1}""", "a property name is 1025 bytes, more than the limit of 1024 bytes (line 1, column 2)")]
+    public void WithSettings_Rules(string settings, string message)
+    {
+        byte[] bytes = Encoding.Latin1.GetBytes(settings.Replace("@", new string('s', 1025), StringComparison.Ordinal));
+
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => Meta().WithSettings(1, bytes));
+
+        Assert.Equal("settings", exception.ParamName);
+        Assert.Equal(message + " (Parameter 'settings')", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void WithSettings_Rules_VersionBelowOne(int settingsVersion)
+    {
+        // The version is checked before the settings, which are malformed here.
+        ArgumentOutOfRangeException exception =
+            Assert.Throws<ArgumentOutOfRangeException>(() => Meta().WithSettings(settingsVersion, default));
+
+        Assert.Equal("settingsVersion", exception.ParamName);
+    }
+
+    [Fact]
+    public void WithSettings_Rules_DepthIsTheFiles()
+    {
+        // The settings are at level 2 of the file, so 31 levels of them reach level 32. The 32nd '{' is after 31 of 6 bytes.
+        AssetMeta deepest = Meta().WithSettings(1, Encoding.UTF8.GetBytes(Nested(31)));
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => Meta().WithSettings(1, Encoding.UTF8.GetBytes(Nested(32))));
+
+        Assert.Equal(deepest.ToJson(), Read(deepest.ToJson()).ToJson());
+        Assert.Equal(TooDeep + " (line 1, column 187) (Parameter 'settings')", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData(" {\"a\": 1}\r\n")]
+    [InlineData("""{"version": "2", "importer": null, "settings": {"version": 0}}""")]
+    public void WithSettings_ReplacesOnlyTheSettings(string settings)
+    {
+        AssetMeta before = Meta("""{"b": 1}""") with { Importer = "aseprite", Compression = AssetCompression.None };
+
+        AssetMeta after = before.WithSettings(int.MaxValue, Encoding.UTF8.GetBytes(settings));
+
+        Assert.Equal(settings, Encoding.UTF8.GetString(after.Settings.Span));
+        Assert.Equal(int.MaxValue, after.SettingsVersion);
+        Assert.Equal(before, after with { Settings = before.Settings, SettingsVersion = 1 });
+        Assert.Equal("""{"b": 1}""", Encoding.UTF8.GetString(before.Settings.Span));
+        Assert.Equal(after.ToJson(), Read(after.ToJson()).ToJson());
+    }
+
+    [Fact]
+    public void WithSettings_SizeLimit_IsLeftToToJson()
+    {
+        // 1 MiB of spaces around an empty object, which the canonical form leaves out.
+        AssetMeta meta = Meta().WithSettings(1, Encoding.UTF8.GetBytes("{" + new string(' ', AssetMeta.MaxBytes) + "}"));
+
+        Assert.Equal(Canonical("{}"), Text(meta));
+    }
+
+    [Fact]
+    public void WithSettings_CopiesTheBytes()
+    {
+        byte[] settings = Encoding.UTF8.GetBytes("""{"a": 1}""");
+        AssetMeta meta = Meta().WithSettings(1, settings);
+
+        settings.AsSpan().Fill((byte)' ');
+
+        Assert.Equal("""{"a": 1}""", Encoding.UTF8.GetString(meta.Settings.Span));
     }
 
     private static Gen<AssetMeta> RandomSidecar

@@ -21,10 +21,16 @@ namespace BrutalEngine.Importers.Meta;
 /// files, written only by the importer library.
 /// </para>
 /// <para>
-/// An instance as returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> is immutable and safe to read from any thread: its
-/// <see cref="Assets"/> list is read-only and its <see cref="Settings"/> bytes are its own copy. An instance built
-/// with an object initialiser holds whatever list and memory the caller passed. Equality is the compiler-generated
-/// record equality: <see cref="Settings"/> and <see cref="Assets"/> compare by reference, not by content.
+/// An instance as returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> is immutable and safe to read from any
+/// thread: its <see cref="Assets"/> list is read-only and its <see cref="Settings"/> bytes are a copy no caller has.
+/// <see cref="WithAssets"/> and <see cref="WithSettings"/> check and copy what they are given and share the rest with the
+/// instance they are called on, so what they return is immutable when that instance is. An instance built with an object
+/// initialiser holds whatever values, list and memory the caller passed, unchecked until <see cref="ToJson"/>.
+/// </para>
+/// <para>
+/// Equality is the compiler-generated record equality: <see cref="Settings"/> and <see cref="Assets"/> compare by
+/// reference, not by content, so two reads of one file aren't equal. To compare contents, compare what
+/// <see cref="ToJson"/> gives.
 /// </para>
 /// </remarks>
 public sealed record AssetMeta
@@ -39,8 +45,8 @@ public sealed record AssetMeta
 
     /// <summary>Gets the importer's settings: the sidecar's <c>settings</c> object as UTF-8 JSON.</summary>
     /// <value>
-    /// The settings object's JSON text as it was read. As returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/>, the memory is a copy owned by
-    /// this instance and never changed.
+    /// The settings object's JSON text as it was read, or as <see cref="WithSettings"/> was given it. From either, the
+    /// memory is a copy that never changes.
     /// </value>
     public required ReadOnlyMemory<byte> Settings { get; init; }
 
@@ -53,8 +59,8 @@ public sealed record AssetMeta
     /// <summary>Gets the assets the source cooks to.</summary>
     /// <value>
     /// The <c>assets</c> list of the sidecar, the main asset (name <c>""</c>) first. As returned by
-    /// <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/>, it has 1 to 1,024 entries, the others in ordinal order of their
-    /// names, and no two have the same name or id.
+    /// <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> or set by <see cref="WithAssets"/>, it has 1 to 1,024 entries, the
+    /// others in ordinal order of their names, and no two have the same name or id.
     /// </value>
     public required IReadOnlyList<AssetMetaEntry> Assets { get; init; }
 
@@ -149,7 +155,7 @@ public sealed record AssetMeta
     /// <para>
     /// Deserialisation goes through source-generated metadata, never reflection, so it works under NativeAOT. Safe to
     /// call from any thread. Allocates the result, a JSON document for the settings and, while checking, the names and
-    /// strings it compares and a table of the ids.
+    /// strings it reads and a table of the ids.
     /// </para>
     /// </remarks>
     public static Result<AssetMeta> Read(ReadOnlySpan<byte> utf8Json, VfsPath path) => Read(utf8Json, path, out _);
@@ -188,6 +194,76 @@ public sealed record AssetMeta
         // neither fails nor returns null.
         MetaDocument document = JsonSerializer.Deserialize(utf8Json, MetaJsonContext.Default.MetaDocument)!;
         return new Result<AssetMeta>(FromDocument(document));
+    }
+
+    /// <summary>Gives this sidecar with other assets, as after an import that found new outputs.</summary>
+    /// <param name="assets">
+    /// The new list, copied. It follows the rules of a sidecar's <c>assets</c>: 1 to 1,024 entries; the first named
+    /// <c>""</c>, the others by names that match <c>^[a-z0-9][a-z0-9._-]{0,63}$</c>, in strictly ascending ordinal order;
+    /// no id twice; and no default id or kind.
+    /// </param>
+    /// <returns>A new instance with the copy as its <see cref="Assets"/>. Everything else is this instance's.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="assets"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="assets"/> breaks a rule. The count is checked first; then the message names the first bad entry by
+    /// its index and, in the order name, id and kind, its first bad property (<c>assets[2].id must be unique, but
+    /// assets[0] has the same id</c>).
+    /// </exception>
+    /// <remarks>Safe to call from any thread while nothing changes the list. Allocates the instance, the copy and a table of the ids.</remarks>
+    public AssetMeta WithAssets(IReadOnlyList<AssetMetaEntry> assets)
+    {
+        ArgumentNullException.ThrowIfNull(assets);
+        IReadOnlyList<AssetMetaEntry> copy = [.. assets];
+        if (copy.Count is 0 or > MaxAssets)
+        {
+            throw new ArgumentException(EntryCountRule(Invariant($"{copy.Count}")), nameof(assets));
+        }
+
+        string previousName = string.Empty;
+        Dictionary<AssetId, int> ids = [];
+        for (int i = 0; i < copy.Count; i++)
+        {
+            (string name, AssetId id, AssetKind kind) = copy[i];
+            (string property, string? expected) = ExpectedName(name, i, previousName) is { } nameRule ? ("name", nameRule)
+                : ExpectedId(id, i, ids) is { } idRule ? ("id", idRule)
+                : ("kind", ExpectedKind(kind));
+            if (expected is not null)
+            {
+                throw new ArgumentException(Invariant($"assets[{i}].{property} must be {expected}"), nameof(assets));
+            }
+
+            previousName = name;
+        }
+
+        return this with { Assets = copy };
+    }
+
+    /// <summary>Gives this sidecar with other settings, as after an edit in the inspector.</summary>
+    /// <param name="settingsVersion">The version of the importer's settings schema the settings follow, from 1.</param>
+    /// <param name="settings">
+    /// The new settings, copied: one JSON object as UTF-8, in any layout. Pass them as the importer normalises them: its
+    /// schema isn't checked here.
+    /// </param>
+    /// <returns>
+    /// A new instance with <paramref name="settingsVersion"/> and the copy as its <see cref="Settings"/>. Everything else
+    /// is this instance's.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="settingsVersion"/> is below 1. This is checked first.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="settings"/> are something <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> would refuse as a
+    /// sidecar's settings: malformed JSON, a value that isn't an object, a name twice in one object, a name or string that
+    /// is longer than 1,024 bytes or isn't valid Unicode text, or nesting that is deeper than 32 levels in the file, where
+    /// the settings are at level 2. Anything after the object is refused too. The message ends with the line and column in
+    /// <paramref name="settings"/>. The limit of 1 MiB is the whole sidecar's: <see cref="ToJson"/> checks it.
+    /// </exception>
+    /// <remarks>Safe to call from any thread while nothing changes the memory. Allocates the instance, the copy and what checking it takes.</remarks>
+    public AssetMeta WithSettings(int settingsVersion, ReadOnlyMemory<byte> settings)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(settingsVersion, 1);
+        byte[] copy = settings.ToArray();
+        return Diagnose(copy, settingsAlone: true) is { } problem
+            ? throw new ArgumentException(WithPosition(problem), nameof(settings))
+            : this with { SettingsVersion = settingsVersion, Settings = copy };
     }
 
     /// <summary>Writes the sidecar in its canonical form, the only form the importer library writes to a file.</summary>
@@ -661,7 +737,7 @@ public sealed record AssetMeta
         {
             if (index == MaxAssets)
             {
-                return new Problem(Invariant($"assets must have 1 to {MaxAssets} entries, found more"), reader.TokenStartIndex);
+                return new Problem(EntryCountRule("more"), reader.TokenStartIndex);
             }
 
             if (CheckEntry(ref reader, index, ref previousName, ids) is { } problem)
@@ -670,8 +746,10 @@ public sealed record AssetMeta
             }
         }
 
-        return index > 0 ? null : new Problem(Invariant($"assets must have 1 to {MaxAssets} entries, found none"), arrayAt);
+        return index > 0 ? null : new Problem(EntryCountRule("none"), arrayAt);
     }
+
+    private static string EntryCountRule(string found) => Invariant($"assets must have 1 to {MaxAssets} entries, found {found}");
 
     /// <summary>Checks one <c>assets</c> entry: an object with exactly a <c>name</c>, an <c>id</c> and a <c>kind</c>, each following its rule.</summary>
     /// <param name="reader">The reader, at the entry's first token. On success, left at its last.</param>
@@ -703,11 +781,9 @@ public sealed record AssetMeta
             string? text = Text(ref reader);
             string? expected = property switch
             {
-                "name" => text is null ? "a string" : ExpectedName(text, index, previousName),
-                "id" => !AssetId.TryParse(text, out AssetId id) ? AssetIdRule
-                    : ids.TryAdd(id, index) ? null
-                    : Invariant($"unique, but assets[{ids[id]}] has the same id"),
-                _ => AssetKind.TryFromCode(text, out _) ? null : "an asset kind: four ASCII letters or digits",
+                "name" => ExpectedName(text, index, previousName),
+                "id" => ExpectedId(AssetId.TryParse(text, out AssetId id) ? id : default, index, ids),
+                _ => ExpectedKind(AssetKind.TryFromCode(text, out AssetKind kind) ? kind : default),
             };
             if (expected is not null)
             {
@@ -734,8 +810,13 @@ public sealed record AssetMeta
     /// Every name after the first must come after the one before it, so comparing neighbours also proves that no two are
     /// equal. A message quotes a name only once the grammar has passed it, so it needs no escaping or cutting.
     /// </remarks>
-    private static string? ExpectedName(string name, int index, string previousName)
+    private static string? ExpectedName(string? name, int index, string previousName)
     {
+        if (name is null)
+        {
+            return "a string";
+        }
+
         if (index == 0)
         {
             return name.Length == 0 ? null : "\"\": the first entry is the main asset";
@@ -751,6 +832,18 @@ public sealed record AssetMeta
             : order == 0 ? Invariant($"unique, but \"{name}\" is a duplicate name: assets[{index - 1}] has it")
             : Invariant($"after \"{previousName}\", the name of assets[{index - 1}], in ordinal order");
     }
+
+    /// <summary>
+    /// What the id of entry <paramref name="index"/> must be, or <see langword="null"/> when it follows its rules and is
+    /// added to <paramref name="ids"/>, the ids of the entries before with their indices.
+    /// </summary>
+    private static string? ExpectedId(AssetId id, int index, Dictionary<AssetId, int> ids) =>
+        id.IsNone ? AssetIdRule
+        : ids.TryAdd(id, index) ? null
+        : Invariant($"unique, but assets[{ids[id]}] has the same id");
+
+    /// <summary>What an entry's kind must be, or <see langword="null"/> when it is one.</summary>
+    private static string? ExpectedKind(AssetKind kind) => kind.IsDefault ? "an asset kind: four ASCII letters or digits" : null;
 
     /// <summary>Whether <paramref name="name"/> matches <c>^[a-z0-9][a-z0-9._-]{0,63}$</c>.</summary>
     private static bool IsAssetName(string name)
