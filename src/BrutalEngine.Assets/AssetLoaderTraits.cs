@@ -5,7 +5,10 @@ namespace BrutalEngine.Assets;
 /// after the graphics device is lost (docs/design/assets.md section 4).
 /// </summary>
 /// <remarks>
-/// <para>The asset database that will read these doesn't exist yet; they say how it will call a loader.</para>
+/// <para>
+/// The asset database reads and checks these when a loader is registered (<see cref="AssetDatabase.RegisterLoader"/>). It
+/// loads nothing yet: they say how it will call the loader.
+/// </para>
 /// <para>
 /// <c>default(AssetLoaderTraits)</c> suits a loader that only decodes bytes: a worker thread, the content as bytes, and
 /// nothing to load again after a device loss.
