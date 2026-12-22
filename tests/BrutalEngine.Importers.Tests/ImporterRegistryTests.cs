@@ -3,18 +3,64 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using BrutalEngine.Platform.Vfs;
 using Xunit;
 
 namespace BrutalEngine.Importers.Tests;
 
 /// <summary>
-/// Which importers a registry takes, and which one it finds for an id (docs/design/asset-pipeline.md, section 2).
+/// Which importers a registry takes, and which one it finds for an id or a source file
+/// (docs/design/asset-pipeline.md, section 2).
 /// </summary>
 public sealed class ImporterRegistryTests
 {
     private const string Test = "BrutalEngine.Importers.Tests.TestImporter";
 
     private const string Other = "BrutalEngine.Importers.Tests.ImporterRegistryTests+OtherImporter";
+
+    [Theory]
+    [InlineData("res://ui.atlas.json", "atlas")]
+    [InlineData("res://UI.Atlas.Json", "atlas")]
+    [InlineData("res://a.json", "json")]
+    [InlineData("res://x.atlas2.json", "json")]
+    [InlineData("res://atlas.json", "json")]
+    [InlineData("res://.atlas.json", "json")] // Nothing in front of the longer extension, but ".atlas" in front of the shorter.
+    [InlineData("res://A.B.PNG", "image")]
+    [InlineData("res://a.tga", "image")]
+    [InlineData("user://deep/hero.png", "image")]
+    [InlineData("res://a.json/b.png", "image")]
+    [InlineData("res://b.pk", "pack")]
+    [InlineData("res://b.PK", "pack")]
+    [InlineData("res://b.p\u212A", null)] // The Kelvin sign: its invariant lower case is an ASCII k.
+    [InlineData("res://b.j\u017Fon", null)] // The long s: its upper case is an ASCII S.
+    [InlineData("res://png", null)]
+    [InlineData("res://.png", null)]
+    [InlineData("res://a.pngx", null)]
+    [InlineData("res://a.png.bak", null)]
+    [InlineData("res://a.png/b", null)]
+    [InlineData("res://", null)]
+    public void TryGetForPath_LongestExtensionWins(string path, string? expected)
+    {
+        IImporter[] importers =
+        [
+            new TestImporter("json", ".json"),
+            new TestImporter("atlas", ".atlas.json"),
+            new TestImporter("image", ".png", ".tga"),
+            new TestImporter("pack", ".pk"),
+        ];
+        var source = VfsPath.Parse(path);
+
+        // Added both ways round, so taking the first or the last match fails one of them.
+        AssertFinds(Frozen(importers));
+        AssertFinds(Frozen([.. importers.Reverse()]));
+
+        void AssertFinds(ImporterRegistry registry)
+        {
+            Assert.Equal(expected is not null, registry.TryGetForPath(source, out IImporter? importer));
+            Assert.Equal(expected, importer?.Info.Id);
+            Assert.Same(importer, registry.FindForPath(source)?.Importer);
+        }
+    }
 
     [Theory]
     [InlineData("a a-b a0 aa ab b z")]
@@ -92,6 +138,8 @@ public sealed class ImporterRegistryTests
         registry.Freeze();
         Assert.Equal([image, next], registry.Importers);
         Assert.Same(image, registry.FindById("image")?.Importer);
+        Assert.Same(image, registry.FindForPath(VfsPath.Parse("res://a.png"))?.Importer);
+        Assert.Same(image, registry.FindForPath(VfsPath.Parse("res://a.tga"))?.Importer);
     }
 
     [Fact]
@@ -113,6 +161,10 @@ public sealed class ImporterRegistryTests
         Assert.True(registry.TryGetById("first", out IImporter? byId));
         Assert.Same(importer, byId);
         Assert.False(registry.TryGetById("second", out _));
+        Assert.True(registry.TryGetForPath(VfsPath.Parse("res://a.one"), out IImporter? byPath));
+        Assert.Same(importer, byPath);
+        Assert.False(registry.TryGetForPath(VfsPath.Parse("res://a.two"), out _));
+        Assert.False(registry.TryGetForPath(VfsPath.Parse("res://a.three"), out _));
 
         ImporterInfo kept = registry.FindById("first")!.Info;
         Assert.Equal([".one"], kept.Extensions);
@@ -129,6 +181,7 @@ public sealed class ImporterRegistryTests
 
         ImporterRegistry registry = Frozen(importer);
 
+        Assert.Same(importer, registry.FindForPath(VfsPath.Parse("res://a.first"))?.Importer);
         Assert.Equal([".first"], registry.FindById("live")!.Info.Extensions);
     }
 
@@ -141,7 +194,10 @@ public sealed class ImporterRegistryTests
         { false, r => _ = r.Importers, typeof(InvalidOperationException), null },
         { false, r => r.TryGetById("image", out _), typeof(InvalidOperationException), null },
         { false, r => r.TryGetById(null!, out _), typeof(ArgumentNullException), "id" },
+        { false, r => r.TryGetForPath(VfsPath.Parse("res://a.png"), out _), typeof(InvalidOperationException), null },
+        { false, r => r.TryGetForPath(default, out _), typeof(ArgumentException), "source" },
         { true, r => r.TryGetById(null!, out _), typeof(ArgumentNullException), "id" },
+        { true, r => r.TryGetForPath(default, out _), typeof(ArgumentException), "source" },
         { true, r => r.Add(new TestImporter("late", ".late")), typeof(InvalidOperationException), null },
         { true, r => r.Add(new TestImporter(() => throw new NotSupportedException())), typeof(InvalidOperationException), null },
         { true, r => r.Add(null!), typeof(ArgumentNullException), "importer" },
@@ -181,6 +237,8 @@ public sealed class ImporterRegistryTests
         Assert.Empty(registry.Importers);
         Assert.False(registry.TryGetById("image", out IImporter? byId));
         Assert.Null(byId);
+        Assert.False(registry.TryGetForPath(VfsPath.Parse("res://a.png"), out IImporter? byPath));
+        Assert.Null(byPath);
     }
 
     [Theory]

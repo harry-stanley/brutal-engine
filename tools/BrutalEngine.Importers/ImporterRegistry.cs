@@ -2,11 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Text;
+using BrutalEngine.Platform.Vfs;
 
 namespace BrutalEngine.Importers;
 
 /// <summary>
-/// The importers a tool or a game's development build uses (docs/design/asset-pipeline.md, section 2).
+/// The importers a tool or a game's development build uses, and which of them a source file belongs to
+/// (docs/design/asset-pipeline.md, section 2).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -117,6 +120,26 @@ public sealed class ImporterRegistry
         return importer is not null;
     }
 
+    /// <summary>
+    /// Finds the importer a source file belongs to: the one that claims the longest extension the file's name ends with.
+    /// </summary>
+    /// <param name="source">
+    /// The file's path. Only its last segment counts. ASCII letters match in either case, so <c>hero.PNG</c> has the
+    /// extension <c>.png</c>; no other character is folded. An extension needs something in front of it: a file called
+    /// just <c>.png</c> doesn't have the extension <c>.png</c>.
+    /// </param>
+    /// <param name="importer">The importer; <see langword="null"/> when there is none.</param>
+    /// <returns>
+    /// Whether an importer claims the file. Always <see langword="false"/> for a mount's root, which has no name.
+    /// </returns>
+    /// <exception cref="ArgumentException"><paramref name="source"/> is <c>default(VfsPath)</c>. Checked first.</exception>
+    /// <exception cref="InvalidOperationException">The registry isn't frozen.</exception>
+    public bool TryGetForPath(VfsPath source, [NotNullWhen(true)] out IImporter? importer)
+    {
+        importer = FindForPath(source)?.Importer;
+        return importer is not null;
+    }
+
     /// <summary><see cref="TryGetById"/>, giving what the importer declared as well.</summary>
     /// <param name="id">The id.</param>
     /// <returns>The importer and its declaration, or <see langword="null"/>.</returns>
@@ -126,6 +149,41 @@ public sealed class ImporterRegistry
     {
         ArgumentNullException.ThrowIfNull(id);
         return IsFrozen ? _byId.GetValueOrDefault(id) : throw NotFrozen();
+    }
+
+    /// <summary><see cref="TryGetForPath"/>, giving what the importer declared as well.</summary>
+    /// <param name="source">The file's path.</param>
+    /// <returns>The importer and its declaration, or <see langword="null"/>.</returns>
+    /// <exception cref="ArgumentException"><paramref name="source"/> is <c>default(VfsPath)</c>.</exception>
+    /// <exception cref="InvalidOperationException">The registry isn't frozen.</exception>
+    internal RegisteredImporter? FindForPath(VfsPath source)
+    {
+        if (source.IsDefault)
+        {
+            throw new ArgumentException("The source is default(VfsPath), which is not a path.", nameof(source));
+        }
+
+        if (!IsFrozen)
+        {
+            throw NotFrozen();
+        }
+
+        // Two extensions of the same length can't both end one name, so the dictionary's order decides nothing.
+        ReadOnlySpan<char> name = source.Name;
+        RegisteredImporter? longest = null;
+        int length = 0;
+        foreach ((string extension, RegisteredImporter candidate) in _byExtension)
+        {
+            if (extension.Length > length
+                && name.Length > extension.Length
+                && Ascii.EqualsIgnoreCase(name[^extension.Length..], extension))
+            {
+                longest = candidate;
+                length = extension.Length;
+            }
+        }
+
+        return longest;
     }
 
     /// <summary>Reads an importer's declaration, once, and checks it.</summary>
