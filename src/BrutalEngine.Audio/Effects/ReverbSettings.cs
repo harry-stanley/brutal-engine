@@ -25,7 +25,7 @@ namespace BrutalEngine.Audio.Effects;
 /// <remarks>
 /// <para>
 /// A plain value: setting a field checks nothing. The ranges above, edges included, are the ones
-/// <see cref="AudioMixerSetup.FromJson"/> checks; the engine plays no effects yet.
+/// <see cref="AudioMixerSetup.FromJson"/> checks; the engine runs no reverb yet.
 /// </para>
 /// <para>
 /// <c>default(ReverbSettings)</c> is valid but silent: its <see cref="Wet"/> and <see cref="Dry"/> are 0, so neither the

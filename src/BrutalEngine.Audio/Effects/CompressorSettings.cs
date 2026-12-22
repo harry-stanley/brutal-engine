@@ -25,7 +25,7 @@ namespace BrutalEngine.Audio.Effects;
 /// <remarks>
 /// <para>
 /// A plain value: setting a field checks nothing. The ranges above, edges included, are the ones
-/// <see cref="AudioMixerSetup.FromJson"/> checks; the engine plays no effects yet.
+/// <see cref="AudioMixerSetup.FromJson"/> checks; the engine runs no compressor yet.
 /// </para>
 /// <para>
 /// Construct it with every value: <c>default(CompressorSettings)</c> isn't valid, because its <see cref="Ratio"/>,

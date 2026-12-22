@@ -13,6 +13,13 @@ namespace BrutalEngine.Audio.Mixing;
 /// </remarks>
 internal abstract class BusEffect : IDisposable
 {
+    /// <summary>Makes the engine's own effect for the settings of a slot. It still has to be configured.</summary>
+    /// <param name="settings">Checked settings.</param>
+    /// <param name="sampleRate">The mixer's sample rate, in Hz.</param>
+    /// <returns>The effect, or <see langword="null"/> for an empty slot and for a kind that doesn't run yet.</returns>
+    internal static BusEffect? Create(AudioEffectSettings settings, int sampleRate) =>
+        settings.Kind is AudioEffectKind.LowPass or AudioEffectKind.HighPass ? new BiquadEffect(sampleRate) : null;
+
     /// <summary>Takes the effect's settings. Called before the first block, or between two.</summary>
     /// <param name="settings">Checked settings of the kind the effect was made for.</param>
     internal abstract void Configure(in AudioEffectSettings settings);
@@ -24,6 +31,9 @@ internal abstract class BusEffect : IDisposable
     /// <summary>Forgets all past sound, so the next block is processed as if it were the first. Audio thread.</summary>
     internal abstract void Reset();
 
-    /// <summary>Frees the effect's memory. Owner thread; no other member is called after it.</summary>
+    /// <summary>
+    /// Frees the effect's memory. Owner thread; no other member is called after it. It must not throw: the effects behind it
+    /// wouldn't be disposed, nor would the engine's native memory be freed.
+    /// </summary>
     public abstract void Dispose();
 }

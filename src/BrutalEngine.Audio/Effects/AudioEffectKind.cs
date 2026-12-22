@@ -7,10 +7,10 @@ public enum AudioEffectKind
     /// <summary>No effect (value 0, the default): an empty slot.</summary>
     None = 0,
 
-    /// <summary>A low-pass filter, which will keep what is below its cutoff (<see cref="FilterSettings"/>).</summary>
+    /// <summary>A low-pass filter, which keeps what is below its cutoff (<see cref="FilterSettings"/>).</summary>
     LowPass = 1,
 
-    /// <summary>A high-pass filter, which will keep what is above its cutoff (<see cref="FilterSettings"/>).</summary>
+    /// <summary>A high-pass filter, which keeps what is above its cutoff (<see cref="FilterSettings"/>).</summary>
     HighPass = 2,
 
     /// <summary>A reverb (<see cref="ReverbSettings"/>).</summary>
