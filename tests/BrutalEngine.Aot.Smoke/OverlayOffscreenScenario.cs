@@ -151,7 +151,7 @@ internal static class OverlayOffscreenScenario
         }
 
         allocator.ThrowIfLeaks();
-        Console.WriteLine(statistics.ToString());
+        Console.WriteLine(statistics);
         return statistics.ValidationErrors != 0 || statistics.ValidationWarnings != 0 ? ExitCode.ValidationMessages : result;
     }
 

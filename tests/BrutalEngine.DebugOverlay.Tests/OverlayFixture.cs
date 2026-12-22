@@ -28,6 +28,7 @@ internal sealed class OverlayFixture : IDisposable
     private readonly OwnerThread? _deviceThread;
     private readonly OwnerThread? _windowThread;
 
+    /// <summary>Creates the platform with its focused window, and the device, each on its thread.</summary>
     /// <param name="deviceThread">The device's owner thread; null: the constructing thread.</param>
     /// <param name="windowThread">The platform's main thread; null: the constructing thread.</param>
     /// <param name="pixelDensity">

@@ -18,6 +18,7 @@ namespace BrutalEngine.DebugOverlay.Tests.Textures;
 /// </summary>
 internal sealed class TextureRig : IDisposable
 {
+    /// <summary>Creates the device, registers the probe when given, then creates the overlay.</summary>
     /// <param name="probe">A device-loss owner registered before the overlay, so it runs right after the overlay's callback.</param>
     public TextureRig(IGpuResourceOwner? probe = null)
     {

@@ -28,6 +28,7 @@ internal sealed class Utf8TextWriter
     private int _pieceStart;
     private bool _overflow;
 
+    /// <summary>Creates an empty writer over a buffer of its own.</summary>
     /// <param name="capacity">The buffer's size in bytes, NUL bytes included.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="capacity"/> is below 1.</exception>
     public Utf8TextWriter(int capacity)

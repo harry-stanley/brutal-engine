@@ -272,7 +272,7 @@ public sealed class BindGroupTests : IDisposable
                 break;
             case "TextureView":
                 device.Destroy(view);
-                view = device.CreateTextureView(new TextureViewDescription { Texture = texture }).Value;
+                _ = device.CreateTextureView(new TextureViewDescription { Texture = texture }).Value;
                 expected = "binding 1 element 0 references TextureView Handle(1:1) 'Atlas mip 0'";
                 break;
             case "Sampler":
