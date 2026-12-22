@@ -6,7 +6,11 @@ public enum AssetReleaseReason
     /// <summary>The asset's last reference was released, so it's unloaded (value 0, the default).</summary>
     Unloaded = 0,
 
-    /// <summary>A newer object took this one's place, after a hot reload or after the graphics device was recreated.</summary>
+    /// <summary>
+    /// A newer object took this one's place, after a hot reload or after the graphics device was recreated; or this
+    /// object was out of date before it was ever used, because its source or a dependency changed while it loaded. In
+    /// that case there may be no newer object yet.
+    /// </summary>
     Replaced = 1,
 
     /// <summary>
