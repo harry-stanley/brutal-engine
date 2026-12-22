@@ -15,7 +15,7 @@ public sealed class Renderer2DTests
 {
     // The members that throw after Dispose, by the name the thread and disposal rows call them with. The undefined mode
     // shows that the thread and disposal checks run before the argument check.
-    public static TheoryData<string> MembersButDispose => ["Device", "GetLayerSort", "SetLayerSort", "SetLayerSort(undefined)"];
+    public static TheoryData<string> MembersButDispose => ["Device", "WhiteTexture", "GetLayerSort", "SetLayerSort", "SetLayerSort(undefined)"];
 
     public static TheoryData<string> Members => ["Create", "Dispose", .. MembersButDispose.Select(row => row.Data)];
 
@@ -290,6 +290,31 @@ public sealed class Renderer2DTests
         Assert.NotEqual(0, rig.RendererMemory.LiveAllocations);
     }
 
+    [Fact]
+    public void WhiteTexture_FollowsTheDevice()
+    {
+        using RendererRig rig = new();
+        TextureViewHandle first = rig.Renderer.WhiteTexture;
+        rig.Renderer.SetLayerSort(new RenderLayer(5), LayerSortMode.YSort);
+        LayerSortMode[] modes = Modes(rig.Renderer);
+        Assert.Equal(rig.Device.GetDefaultView(rig.Recorder.All<TextureViewDescription>()[0].Texture), first);
+
+        rig.LoseDevice();
+        Assert.Equal(default, rig.Renderer.WhiteTexture);
+        Assert.True(rig.Device.Recover().IsSuccess);
+
+        TextureViewHandle second = rig.Renderer.WhiteTexture;
+        Assert.NotEqual(first, second);
+        Assert.Equal(rig.Device.GetDefaultView(rig.Recorder.All<TextureViewDescription>()[1].Texture), second);
+        Assert.Equal(modes, Modes(rig.Renderer));
+
+        rig.LoseDevice();
+        rig.Recorder.FailAt = rig.Recorder.Created.Count;
+        Assert.Equal(rig.Recorder.Error, rig.Device.Recover().Error);
+        Assert.False(rig.Device.IsLost);
+        Assert.Equal(default, rig.Renderer.WhiteTexture);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -328,7 +353,7 @@ public sealed class Renderer2DTests
         {
             var layer = new RenderLayer(i % 64);
             renderer.SetLayerSort(layer, (LayerSortMode)(i % 3));
-            checksum += (int)renderer.GetLayerSort(layer) + (renderer.Device is null ? 0 : 1);
+            checksum += (int)renderer.GetLayerSort(layer) + (renderer.Device is null || renderer.WhiteTexture.IsNull ? 0 : 1);
         }
 
         return checksum;
@@ -343,6 +368,9 @@ public sealed class Renderer2DTests
                 break;
             case "Device":
                 _ = renderer.Device;
+                break;
+            case "WhiteTexture":
+                _ = renderer.WhiteTexture;
                 break;
             case "GetLayerSort":
                 _ = renderer.GetLayerSort(default);

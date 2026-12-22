@@ -34,7 +34,8 @@ namespace BrutalEngine.Rendering2D;
 /// <para>
 /// Allocation: <see cref="Create"/> allocates the renderer, its GPU objects and its unmanaged memory, 24 bytes per sprite
 /// of <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part. <see cref="Device"/>,
-/// <see cref="GetLayerSort"/> and <see cref="SetLayerSort"/> allocate nothing, except the exception when one throws.
+/// <see cref="WhiteTexture"/>, <see cref="GetLayerSort"/> and <see cref="SetLayerSort"/> allocate nothing, except the
+/// exception when one throws.
 /// </para>
 /// </remarks>
 public sealed class Renderer2D : IDisposable
@@ -69,6 +70,23 @@ public sealed class Renderer2D : IDisposable
         {
             ThrowIfUnusable("Renderer2D.Device");
             return _device;
+        }
+    }
+
+    /// <summary>The default view of a texture of one opaque white texel, for sprites of one colour.</summary>
+    /// <value>
+    /// The renderer's current one; not owned. A recovery of the device makes another, so read it again after each one
+    /// instead of keeping it. <see langword="default"/>, the null handle, while the device is lost, and after a recovery
+    /// that couldn't make the renderer's GPU objects.
+    /// </value>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The renderer is disposed.</exception>
+    public TextureViewHandle WhiteTexture
+    {
+        get
+        {
+            ThrowIfUnusable("Renderer2D.WhiteTexture");
+            return _gpu.WhiteTexture;
         }
     }
 
