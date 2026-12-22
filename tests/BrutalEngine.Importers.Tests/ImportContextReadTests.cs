@@ -18,6 +18,10 @@ namespace BrutalEngine.Importers.Tests;
 /// </summary>
 public sealed class ImportContextReadTests
 {
+    // More than any file here has. The defaults, up to 1 GiB, would let a reader that takes its buffer's size from a limit
+    // use up the memory before a test fails.
+    private static readonly ImportLimits _wideLimits = new() { MaxSourceBytes = 32L << 20, MaxReadBytes = 32L << 20 };
+
     private readonly TestFileSystem _files = new();
     private readonly VirtualFileSystem _mounts = new();
     private readonly ReadRecorder _reads = new();
@@ -292,7 +296,7 @@ public sealed class ImportContextReadTests
     {
         Claim(claim);
         _files.MaxRead = maxRead;
-        ImportContext context = Context("res://not/read", limits: new ImportLimits { MaxReadBytes = long.MaxValue });
+        ImportContext context = Context("res://not/read", limits: _wideLimits);
 
         // The reader's buffer starts at 64 KiB and doubles.
         foreach (int length in new[] { 0, 1, 65_535, 65_536, 65_537, 131_072, 131_073, 400_000 })
@@ -310,16 +314,19 @@ public sealed class ImportContextReadTests
     }
 
     // Far too long for a file inside the reader's first buffer and for one past it, and far too short: the buffer must not
-    // grow by a byte at a time once the claim is passed.
+    // grow by a byte at a time once the claim is passed. Then no claim, where the limit must not decide the size either; it
+    // is 32 MiB, so that a reader that breaks this fails here instead of using up the memory.
     [Theory]
-    [InlineData(2_147_483_591, 3)]
-    [InlineData(2_147_483_591, 70_000)]
-    [InlineData(1, 100_000)]
-    public void WrongClaimWithinTheLimits_AllocatesLittle(long claimed, int length)
+    [InlineData(2_147_483_591L, long.MaxValue, 3)]
+    [InlineData(2_147_483_591L, long.MaxValue, 70_000)]
+    [InlineData(1L, long.MaxValue, 100_000)]
+    [InlineData(null, 32L << 20, 3)]
+    [InlineData(null, 32L << 20, 70_000)]
+    public void WrongClaimWithinTheLimits_AllocatesLittle(long? claimed, long maxReadBytes, int length)
     {
         Write("res://deep/a", Random(length));
-        _files.ClaimedLength = _ => claimed;
-        ImportContext context = Context("res://not/read", limits: new ImportLimits { MaxReadBytes = long.MaxValue });
+        _files.ClaimedLength = claimed is { } claim ? _ => claim : null;
+        ImportContext context = Context("res://not/read", limits: new ImportLimits { MaxReadBytes = maxReadBytes });
 
         long before = GC.GetAllocatedBytesForCurrentThread();
         Result<ReadOnlyMemory<byte>> read = context.ReadFile(VfsPath.Parse("res://deep/a"));
@@ -381,7 +388,7 @@ public sealed class ImportContextReadTests
     public void ReadFiles_AreCounted()
     {
         Write("res://deep/a", [1]);
-        ImportContext context = Context("res://deep/a", limits: new ImportLimits { MaxReadFiles = 4 });
+        ImportContext context = Context("res://deep/a", limits: _wideLimits with { MaxReadFiles = 4 });
         for (int i = 1; i <= 4; i++)
         {
             Assert.True(context.ReadSource().IsSuccess);
@@ -716,5 +723,5 @@ public sealed class ImportContextReadTests
         : Context("res://not/read", limits: limits).ReadFile(VfsPath.Parse(path));
 
     private ImportContext Context(string source, ReadRecorder? reads = null, ImportLimits? limits = null, CancellationToken? token = null) =>
-        new(_mounts, reads ?? _reads, VfsPath.Parse(source), default, default, limits ?? new ImportLimits(), token ?? TestContext.Current.CancellationToken);
+        new(_mounts, reads ?? _reads, VfsPath.Parse(source), default, default, limits ?? _wideLimits, token ?? TestContext.Current.CancellationToken);
 }
