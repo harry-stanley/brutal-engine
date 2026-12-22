@@ -127,10 +127,10 @@ public sealed class InputService
     /// The press and release edges of the frame before are forgotten first, so <see cref="Frame"/> has those of this batch.
     /// </para>
     /// <para>
-    /// A key press counts once: OS key repeats, and presses of a key that is already down, change nothing. The same goes
-    /// for mouse buttons. The other rules are under <see cref="IsKeyDown"/>, <see cref="Mouse"/> and
-    /// <see cref="InputOptions.Window"/>. A motion or wheel event with a NaN or an infinite value is ignored, and so is
-    /// every kind of event the service doesn't use.
+    /// A key press counts once: a press of a key that is already down changes nothing, and an OS key repeat only adds a press
+    /// to the actions with <see cref="InputActionDefinition.KeyRepeat"/>. Mouse buttons count once too. The other rules are
+    /// under <see cref="IsKeyDown"/>, <see cref="Mouse"/> and <see cref="InputOptions.Window"/>. A motion or wheel event with
+    /// a NaN or an infinite value is ignored, and so is every kind of event the service doesn't use.
     /// </para>
     /// <para>
     /// When the input window loses the focus, gets it back or is restored, everything held is released at that place in
@@ -206,7 +206,7 @@ public sealed class InputService
     /// </para>
     /// <para>
     /// The actions start over, even when the map is the current one: every action in <see cref="Frame"/> reads idle, with
-    /// no edges. A key or mouse button that is down at the call drives no action and makes no edge until it has been
+    /// no edges, and a part of a wheel notch is forgotten. A key or mouse button that is down at the call drives no action and makes no edge until it has been
     /// released and pressed again, so a new map never triggers an action by itself. <see cref="IsKeyDown"/> and
     /// <see cref="Mouse"/> still show it as held.
     /// </para>
@@ -379,12 +379,8 @@ public sealed class InputService
 
         public void ButtonChanged(MouseButton button, bool isDown) => evaluator.ChangeButton(button, isDown);
 
-        public void KeyRepeated(Scancode scancode, Keycode keycode)
-        {
-        }
+        public void KeyRepeated(Scancode scancode, Keycode keycode) => evaluator.RepeatKey(scancode, keycode);
 
-        public void WheelTurned(Vector2 amounts)
-        {
-        }
+        public void WheelTurned(Vector2 amounts) => evaluator.TurnWheel(amounts);
     }
 }

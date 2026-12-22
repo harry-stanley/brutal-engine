@@ -46,8 +46,18 @@ namespace BrutalEngine.Input;
 /// key's release reports doesn't matter: it can differ after a change of the keyboard layout.
 /// </para>
 /// <para>
-/// Not evaluated yet: wheel steps, which read as not held, and key repeats as further presses. Contexts have no effect yet
-/// either, so every action of the map is live.
+/// A <see cref="ControlKind.MouseWheelStep"/> control is pressed and released by each whole notch of the wheel. Smaller
+/// amounts are gathered, over frames too, until they make a notch, and turning the other way starts over. A notch is over
+/// at once: it makes no edge while the action is pressed through another binding, and in an axis a wheel step always
+/// reads 0, as a control, a part or a modifier. Bind <see cref="ControlKind.MouseWheel"/> there.
+/// </para>
+/// <para>
+/// When the OS repeats a held key, each repeat adds a press edge, without a release edge, to the actions with
+/// <see cref="InputActionDefinition.KeyRepeat"/> that the key presses on its own: through a binding that has it as its
+/// control, not as a modifier. An action gets one per repeat, however many of its bindings have the key.
+/// </para>
+/// <para>
+/// Contexts have no effect yet, so every action of the map is live.
 /// </para>
 /// <para>
 /// Get it once, from <see cref="InputService.Frame"/>: it belongs to the service, which keeps the same one for its life.
@@ -73,7 +83,8 @@ public sealed class InputView
     public bool IsPressed(ButtonAction action) => _service.StateOf(action, "InputView.IsPressed").IsPressed;
 
     /// <summary>
-    /// Whether an action went from not pressed to pressed in this frame, even if it was released again in the same frame.
+    /// Whether an action went from not pressed to pressed in this frame, even if it was released again in the same frame, or
+    /// got a press from a key repeat.
     /// </summary>
     /// <param name="action">An id the service gave out.</param>
     /// <returns><see langword="true"/> when the frame has at least one press edge.</returns>
@@ -90,7 +101,7 @@ public sealed class InputView
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
     public bool WasReleased(ButtonAction action) => _service.StateOf(action, "InputView.WasReleased").WasReleased;
 
-    /// <summary>How often an action was pressed in this frame.</summary>
+    /// <summary>How often an action was pressed in this frame, by key repeats too.</summary>
     /// <param name="action">An id the service gave out.</param>
     /// <returns>The number of press edges. It stops at <see cref="int.MaxValue"/>.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>

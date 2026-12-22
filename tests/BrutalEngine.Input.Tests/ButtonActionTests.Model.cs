@@ -17,7 +17,9 @@ public sealed partial class ButtonActionTests
 
     // Few keys, buttons and keycodes, so that bindings share controls and two keys often have one keycode.
     private static readonly string[] _controls =
-        ["key:W", "key:Z", "key:Lctrl", "keycode:w", "keycode:z", "mouse:Left", "mouse:Right"];
+    [
+        "key:W", "key:Z", "key:Lctrl", "keycode:w", "keycode:z", "mouse:Left", "mouse:Right", "mouse-wheel:Y+", "mouse-wheel:X-",
+    ];
 
     private static readonly string[] _mouse =
         ["mouse-delta:X", "mouse-delta:Y", "mouse-wheel:X", "mouse-wheel:Y", "mouse-position:X", "mouse-position:Y"];
@@ -33,16 +35,17 @@ public sealed partial class ButtonActionTests
     private static readonly Scancode[] _keys = [Scancode.W, Scancode.Z, Scancode.Lctrl];
     private static readonly MouseButton[] _buttons = [MouseButton.Left, MouseButton.Right];
 
-    // Presses more often than releases, and the window's events least, or little would ever be held.
+    // Presses more often than releases, and the window's events least, or little would ever be held. One press in five is a
+    // repeat.
     private static readonly PlatformEventKind[] _kinds =
     [
         .. Enumerable.Repeat(PlatformEventKind.KeyDown, 8), .. Enumerable.Repeat(PlatformEventKind.KeyUp, 5),
         .. Enumerable.Repeat(PlatformEventKind.MouseButtonDown, 4), .. Enumerable.Repeat(PlatformEventKind.MouseButtonUp, 2),
-        .. Enumerable.Repeat(PlatformEventKind.MouseMotion, 2), PlatformEventKind.MouseWheel,
+        PlatformEventKind.MouseMotion, .. Enumerable.Repeat(PlatformEventKind.MouseWheel, 3),
         PlatformEventKind.WindowFocusLost, PlatformEventKind.WindowFocusGained, PlatformEventKind.WindowRestored,
     ];
 
-    // What the samples have to come across. The rarest of these is in about 40 of the 1,000.
+    // What the samples have to come across. The rarest of these is in about 50 of the 2,000.
     private static readonly string[] _reach =
     [
         "two bindings held", "the same binding twice", "modifiers held", "a control as its own modifier", "the same modifier twice",
@@ -52,6 +55,8 @@ public sealed partial class ButtonActionTests
         "a map set with a skip pending", "a masked key released", "a masked key beside a pressed action",
         "a release by the focus, masked", "a release by a restore, masked", "a release by a skip, masked",
         "a map with axes only", "a button below its threshold", "an axis with a choice", "an axis with a tie",
+        "a notch", "a notch while pressed", "a part of a notch forgotten", "a repeat", "a repeat of a key that isn't enough",
+        "a repeat, masked",
     ];
 
     // Up to 12 frames of up to 8 events. One in five comes after a skipped batch, and one in five after a new map. A binding
@@ -72,7 +77,11 @@ public sealed partial class ButtonActionTests
             Gen.Int[0, 99].Array[_names.Length],
             (buttons, steer, move, processors, order) => buttons.Select((bindings, i) => ButtonRig.Button(_names[i], bindings))
                 .Append(ButtonRig.Axis("steer", steer)).Append(ButtonRig.Axis("move", move))
-                .Select((action, i) => action with { Processors = ButtonRig.Processors(processors[i]) })
+                .Select((action, i) => action with
+                {
+                    Processors = ButtonRig.Processors(processors[i]),
+                    KeyRepeat = action.Kind == ActionKind.Button && order[i] % 2 == 0,
+                })
                 .OrderBy(action => order[Array.IndexOf(_names, action.Name)]).ToArray());
         Gen<Event[]> genEvents = Gen.Select(
             Pick(_kinds), Pick(_keys), Pick(['w', 'z', '\0']), Pick(_buttons), Gen.Int[0, 4], Pick(_steps),
@@ -116,7 +125,7 @@ public sealed partial class ButtonActionTests
                 Assert.Equal(_names.Select(model.Read), _names.Select(name => rig[name]));
                 Assert.Equal(_keys.Where(model.IsDown), _keys.Where(rig.Service.IsKeyDown));
             }
-        }, iter: 1000);
+        }, iter: 2000);
 
         Assert.All(_reach, what => Assert.True(reached.GetValueOrDefault(what) >= 10, $"{what}: {reached.GetValueOrDefault(what)}"));
 
@@ -152,6 +161,7 @@ public sealed partial class ButtonActionTests
         private readonly Dictionary<string, (string[] Controls, bool IsMasked)> _held = [];
         private readonly Dictionary<string, (bool IsPressed, int Presses, float Magnitude, bool WasReleased)> _reads = [];
         private readonly Dictionary<string, Vector2> _values = [];
+        private readonly Dictionary<string, float> _notches = []; // by wheel step: the part of a notch gathered
         private InputActionDefinition[] _map = map;
         private bool _isFocused = true;
         private Vector2 _motion;
@@ -186,6 +196,7 @@ public sealed partial class ButtonActionTests
             _map = map;
             _reads.Clear();
             _values.Clear();
+            _notches.Clear();
             foreach (string source in _held.Keys.ToArray())
             {
                 _held[source] = (_held[source].Controls, true);
@@ -223,6 +234,10 @@ public sealed partial class ButtonActionTests
                 case PlatformEventKind.KeyDown when _isFocused && !e.IsRepeat:
                     _ = _held.TryAdd(key, (e.Keycode == '\0' ? [key] : [key, $"keycode:{e.Keycode}"], false));
                     break;
+                case PlatformEventKind.KeyDown when _isFocused && _held.TryGetValue(key, out (string[] Controls, bool IsMasked) down):
+                    Reach("a repeat, masked", down.IsMasked);
+                    Array.ForEach(_map, action => Repeat(action, down.IsMasked ? [] : down.Controls));
+                    break;
                 case PlatformEventKind.KeyUp when _held.Remove(key, out (string[] Controls, bool IsMasked) up):
                     Reach("a release under another keycode", !up.IsMasked && up.Controls.Length == 2 && up.Controls[1][^1] != e.Keycode);
                     Reach("a masked key released", up.IsMasked);
@@ -239,6 +254,10 @@ public sealed partial class ButtonActionTests
                     break;
                 case PlatformEventKind.MouseWheel when _isFocused:
                     _wheel += e.Step;
+                    Turn("mouse-wheel:X+", "mouse-wheel:X-", e.Step.X);
+                    Turn("mouse-wheel:X-", "mouse-wheel:X+", -e.Step.X);
+                    Turn("mouse-wheel:Y+", "mouse-wheel:Y-", e.Step.Y);
+                    Turn("mouse-wheel:Y-", "mouse-wheel:Y+", -e.Step.Y);
                     break;
                 case PlatformEventKind.WindowFocusLost or PlatformEventKind.WindowFocusGained:
                     _isFocused = e.Kind == PlatformEventKind.WindowFocusGained;
@@ -252,6 +271,44 @@ public sealed partial class ButtonActionTests
             }
 
             Evaluate();
+        }
+
+        // Each notch is a control that goes down and up again.
+        private void Turn(string step, string opposite, float amount)
+        {
+            if (amount <= 0)
+            {
+                return;
+            }
+
+            Reach("a part of a notch forgotten", _notches.GetValueOrDefault(opposite) > 0);
+            _notches[opposite] = 0;
+            _notches[step] = _notches.GetValueOrDefault(step) + amount;
+            for (; _notches[step] >= 1; _notches[step]--)
+            {
+                string[] uses = [.. _map.Where(action => action.Bindings.Any(b => b.Control.ToString() == step)).Select(action => action.Name)];
+                Reach("a notch while pressed", uses.Any(name => _reads.GetValueOrDefault(name).IsPressed));
+                int presses = _reads.Values.Sum(read => read.Presses);
+                _held[step] = ([step], false);
+                Evaluate();
+                Reach("a notch", _reads.Values.Sum(read => read.Presses) > presses);
+                _ = _held.Remove(step);
+                Evaluate();
+            }
+        }
+
+        // One more press when a binding with the key as its control would press the action by itself.
+        private void Repeat(InputActionDefinition action, string[] controls)
+        {
+            InputBinding[] bindings = action.KeyRepeat ? [.. action.Bindings.Where(b => controls.Contains(b.Control.ToString()))] : [];
+            bool isPressing = bindings.Any(b => ValueOf(action with { Bindings = [b] }).Length() >= action.PressThreshold);
+            Reach("a repeat", isPressing);
+            Reach("a repeat of a key that isn't enough", bindings.Length > 0 && !isPressing);
+            if (isPressing)
+            {
+                (bool isPressed, int presses, float magnitude, bool wasReleased) = _reads[action.Name];
+                _reads[action.Name] = (isPressed, presses + 1, magnitude, wasReleased);
+            }
         }
 
         private void ReleaseEverything(string cause)

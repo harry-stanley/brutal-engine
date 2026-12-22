@@ -10,8 +10,8 @@ namespace BrutalEngine.Input.Tests;
 /// <summary>
 /// A service over a map, with its input and its reads as short texts. A binding is its modifiers, then its control, then its
 /// processors: <c>key:Lctrl key:S scale=0.5,1</c>. A composite is its kind, then its parts in the order of
-/// <see cref="CompositePart"/>: <c>axis1d=key:A,key:D</c>. A frame is key events: <c>+W</c> for a press and <c>-W</c> for a
-/// release, with the keycode the event reports after a slash: <c>+W/w</c>.
+/// <see cref="CompositePart"/>: <c>axis1d=key:A,key:D</c>. A frame is key events: <c>+W</c> for a press, <c>-W</c> for a
+/// release and <c>~W</c> for a repeat, with the keycode the event reports after a slash: <c>+W/w</c>.
 /// </summary>
 internal sealed class ButtonRig(InputMap map)
 {
@@ -67,7 +67,7 @@ internal sealed class ButtonRig(InputMap map)
             string[] key = text[1..].Split('/');
             Scancode scancode = Enum.Parse<Scancode>(key[0]);
             uint keycode = key.Length > 1 ? key[1][0] : 0u;
-            _ = text[0] == '+' ? batch.Down(scancode, keycode) : batch.Up(scancode, keycode);
+            _ = text[0] == '-' ? batch.Up(scancode, keycode) : batch.Down(scancode, keycode, isRepeat: text[0] == '~');
         }
 
         return batch;
