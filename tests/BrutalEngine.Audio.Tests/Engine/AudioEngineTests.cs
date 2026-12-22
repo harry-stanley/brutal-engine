@@ -17,12 +17,14 @@ public sealed class AudioEngineTests : IDisposable
     private const int EventEntryBytes = 24;
     private const int WordBytes = 8;
 
-    // The command ring, the staging buffer, the audio-event ring, the completion words and the mixer's block.
-    private const int EngineBlocks = 5;
+    // The command ring, the staging buffer, the audio-event ring, the completion words, the buses and the mixer's block.
+    private const int EngineBlocks = 6;
 
     // Written by hand from docs/design/audio.md section 1, "The engine": each later row adds its members here.
     private static readonly string[] _noteMembers =
     [
+        "BrutalEngine.Audio.AudioBus GetBus(System.String! name)",
+        "BrutalEngine.Audio.AudioBus Master { get; }",
         "BrutalEngine.Audio.AudioFormat OutputFormat { get; }",
         "BrutalEngine.Audio.AudioTime Time { get; }",
         "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options)",
@@ -35,6 +37,7 @@ public sealed class AudioEngineTests : IDisposable
         "System.Boolean SetVolume(BrutalEngine.Audio.AudioVoice voice, System.Single volume)",
         "System.Boolean Stop(BrutalEngine.Audio.AudioVoice voice)",
         "System.Boolean Stop(BrutalEngine.Audio.AudioVoice voice, BrutalEngine.Audio.AudioTime at, System.Single fadeSeconds)",
+        "System.Boolean TryGetBus(System.String! name, out BrutalEngine.Audio.AudioBus bus)",
         "System.Void Update()",
     ];
 
@@ -45,8 +48,8 @@ public sealed class AudioEngineTests : IDisposable
 
     public static TheoryData<string> MembersButDispose =>
     [
-        "Backend", "OutputFormat", "Time", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
-        "SetPosition", "IsPlaying", "GetState",
+        "Backend", "OutputFormat", "Time", "Master", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
+        "SetPosition", "IsPlaying", "GetState", "GetBus", "TryGetBus",
     ];
 
     public void Dispose()
@@ -112,10 +115,14 @@ public sealed class AudioEngineTests : IDisposable
         var engine = AudioEngine.Create(null, Options() with { CommandCapacity = 512, MaxVoices = 100 });
 
         // The command ring and the staging buffer (512 slots of 64 bytes each), the audio-event ring (2 x 100 + 64 = 264,
-        // rounded up to 512 slots of 24 bytes), the mixer's block and 100 completion words, each 64-byte aligned.
+        // rounded up to 512 slots of 24 bytes), the five buses, the mixer's block and 100 completion words, each 64-byte
+        // aligned.
         NativeAllocationInfo[] blocks = [.. _tracking.GetLiveAllocations()];
         nuint[] expected =
-            [(nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes), MixerBytes(100), (nuint)(100 * WordBytes)];
+        [
+            (nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes), BusBytes(5), MixerBytes(100),
+            (nuint)(100 * WordBytes),
+        ];
         Assert.Equal(expected.Order(), blocks.Select(b => b.ByteCount).Order());
         Assert.All(blocks, b => Assert.Equal((nuint)64, b.Alignment));
 
@@ -169,6 +176,7 @@ public sealed class AudioEngineTests : IDisposable
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
+    [InlineData(5)]
     public void Create_FailsPartWay_FreesEarlierAllocations(int failAfter)
     {
         FailingAllocator failing = new(_tracking) { FailAfter = failAfter };
@@ -241,7 +249,7 @@ public sealed class AudioEngineTests : IDisposable
         nuint[] expectedBlocks =
         [
             (nuint)(commandCapacity * CommandBytes), (nuint)(commandCapacity * CommandBytes), (nuint)(eventCapacity * EventEntryBytes),
-            (nuint)(maxVoices * WordBytes), MixerBytes(maxVoices),
+            (nuint)(maxVoices * WordBytes), BusBytes(5), MixerBytes(maxVoices),
         ];
         Assert.Equal(expectedBlocks.Order(), _tracking.GetLiveAllocations().Select(b => b.ByteCount).Order());
     }
@@ -326,6 +334,9 @@ public sealed class AudioEngineTests : IDisposable
             case "Time":
                 _ = engine.Time;
                 break;
+            case "Master":
+                _ = engine.Master;
+                break;
             case "Update":
                 engine.Update();
                 break;
@@ -359,6 +370,12 @@ public sealed class AudioEngineTests : IDisposable
             case "GetState":
                 _ = engine.GetState(default);
                 break;
+            case "GetBus":
+                _ = engine.GetBus(null!);
+                break;
+            case "TryGetBus":
+                _ = engine.TryGetBus(null!, out _);
+                break;
             case "Dispose":
                 engine.Dispose();
                 break;
@@ -388,6 +405,9 @@ public sealed class AudioEngineTests : IDisposable
 
     // Two blocks of 256 stereo float frames, then a record for each voice and each fade slot.
     private static nuint MixerBytes(int maxVoices) => (nuint)((2 * 256 * 2 * sizeof(float)) + ((maxVoices + Math.Max(8, maxVoices / 4)) * Unsafe.SizeOf<MixVoice>()));
+
+    // For each bus a block of 256 stereo float frames, a record and its place in the order.
+    private static nuint BusBytes(int buses) => (nuint)(buses * ((256 * 2 * sizeof(float)) + Unsafe.SizeOf<MixBus>() + sizeof(int)));
 
     private AudioEngineOptions Options() => new() { Logger = _logger, Allocator = _tracking };
 }

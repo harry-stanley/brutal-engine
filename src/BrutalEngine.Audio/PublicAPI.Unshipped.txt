@@ -43,8 +43,10 @@ BrutalEngine.Audio.AudioCodecs.Vorbis = 1 -> BrutalEngine.Audio.AudioCodecs
 BrutalEngine.Audio.AudioEngine
 BrutalEngine.Audio.AudioEngine.Backend.get -> BrutalEngine.Audio.Backend.IAudioBackend?
 BrutalEngine.Audio.AudioEngine.Dispose() -> void
+BrutalEngine.Audio.AudioEngine.GetBus(string! name) -> BrutalEngine.Audio.AudioBus
 BrutalEngine.Audio.AudioEngine.GetState(BrutalEngine.Audio.AudioVoice voice) -> BrutalEngine.Audio.AudioVoiceState
 BrutalEngine.Audio.AudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -> bool
+BrutalEngine.Audio.AudioEngine.Master.get -> BrutalEngine.Audio.AudioBus
 BrutalEngine.Audio.AudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
 BrutalEngine.Audio.AudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
 BrutalEngine.Audio.AudioEngine.SetPan(BrutalEngine.Audio.AudioVoice voice, float pan) -> bool
@@ -55,6 +57,7 @@ BrutalEngine.Audio.AudioEngine.SetVolume(BrutalEngine.Audio.AudioVoice voice, fl
 BrutalEngine.Audio.AudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.AudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice, BrutalEngine.Audio.AudioTime at, float fadeSeconds) -> bool
 BrutalEngine.Audio.AudioEngine.Time.get -> BrutalEngine.Audio.AudioTime
+BrutalEngine.Audio.AudioEngine.TryGetBus(string! name, out BrutalEngine.Audio.AudioBus bus) -> bool
 BrutalEngine.Audio.AudioEngine.Update() -> void
 BrutalEngine.Audio.AudioEngineOptions
 BrutalEngine.Audio.AudioEngineOptions.<Clone>$() -> BrutalEngine.Audio.AudioEngineOptions!
@@ -78,6 +81,8 @@ BrutalEngine.Audio.AudioEngineOptions.MaxVoices.get -> int
 BrutalEngine.Audio.AudioEngineOptions.MaxVoices.init -> void
 BrutalEngine.Audio.AudioEngineOptions.SampleRate.get -> int?
 BrutalEngine.Audio.AudioEngineOptions.SampleRate.init -> void
+BrutalEngine.Audio.AudioEngineOptions.Setup.get -> BrutalEngine.Audio.AudioMixerSetup!
+BrutalEngine.Audio.AudioEngineOptions.Setup.init -> void
 BrutalEngine.Audio.AudioEngineOptions.TimeProvider.get -> System.TimeProvider!
 BrutalEngine.Audio.AudioEngineOptions.TimeProvider.init -> void
 BrutalEngine.Audio.AudioFinishReason
@@ -270,8 +275,10 @@ BrutalEngine.Audio.Effects.ReverbSettings.Wet.init -> void
 BrutalEngine.Audio.Effects.ReverbSettings.Width.get -> float
 BrutalEngine.Audio.Effects.ReverbSettings.Width.init -> void
 BrutalEngine.Audio.IAudioEngine
+BrutalEngine.Audio.IAudioEngine.GetBus(string! name) -> BrutalEngine.Audio.AudioBus
 BrutalEngine.Audio.IAudioEngine.GetState(BrutalEngine.Audio.AudioVoice voice) -> BrutalEngine.Audio.AudioVoiceState
 BrutalEngine.Audio.IAudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -> bool
+BrutalEngine.Audio.IAudioEngine.Master.get -> BrutalEngine.Audio.AudioBus
 BrutalEngine.Audio.IAudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
 BrutalEngine.Audio.IAudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
 BrutalEngine.Audio.IAudioEngine.SetPan(BrutalEngine.Audio.AudioVoice voice, float pan) -> bool
@@ -282,6 +289,7 @@ BrutalEngine.Audio.IAudioEngine.SetVolume(BrutalEngine.Audio.AudioVoice voice, f
 BrutalEngine.Audio.IAudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.IAudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice, BrutalEngine.Audio.AudioTime at, float fadeSeconds) -> bool
 BrutalEngine.Audio.IAudioEngine.Time.get -> BrutalEngine.Audio.AudioTime
+BrutalEngine.Audio.IAudioEngine.TryGetBus(string! name, out BrutalEngine.Audio.AudioBus bus) -> bool
 BrutalEngine.Audio.IAudioEngine.Update() -> void
 override BrutalEngine.Audio.AudioBus.GetHashCode() -> int
 override BrutalEngine.Audio.AudioBusSetup.Equals(object? obj) -> bool

@@ -46,7 +46,8 @@ namespace BrutalEngine.Audio.Mixing;
 /// sound, and cut when no fade slot is free.
 /// </para>
 /// <para>
-/// The voices add up straight into the output, which isn't clamped.
+/// Each voice adds up on its bus, and the buses on the way to <c>master</c> and the output (<see cref="BusGraph"/>), which
+/// isn't clamped.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
@@ -62,8 +63,10 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// <summary>The frames in one block: 5.3 ms at 48 kHz.</summary>
     internal const int BlockFrames = 256;
 
+    /// <summary>The samples in one block, on both channels.</summary>
+    internal const int BlockSamples = BlockFrames * Channels;
+
     private const int Channels = 2;
-    private const int BlockSamples = BlockFrames * Channels;
     private const nuint BlockAlignment = 64;
 
     private const int MinFadeSlots = 8;
@@ -75,6 +78,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private readonly NativeRing<AudioCommand> _commands;
     private readonly VoiceTable _table;
     private readonly SourceTable _sources;
+    private readonly BusGraph _buses;
     private readonly INativeAllocator _allocator;
     private readonly int _sampleRate;
     private readonly int _shortestFade;
@@ -88,14 +92,17 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// <param name="commands">The ring the commands come from; borrowed.</param>
     /// <param name="table">Where the mixer reports on the voices; borrowed.</param>
     /// <param name="sources">What the voices play; borrowed.</param>
+    /// <param name="buses">The buses they play on; borrowed.</param>
     /// <param name="sampleRate">The output's frames per second, by which the lengths of fades are counted.</param>
     /// <param name="allocator">Where the mixer's memory comes from; it must outlive the mixer.</param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
-    internal Mixer(NativeRing<AudioCommand> commands, VoiceTable table, SourceTable sources, int sampleRate, INativeAllocator allocator)
+    internal Mixer(
+        NativeRing<AudioCommand> commands, VoiceTable table, SourceTable sources, BusGraph buses, int sampleRate, INativeAllocator allocator)
     {
         _commands = commands;
         _table = table;
         _sources = sources;
+        _buses = buses;
         _allocator = allocator;
         _sampleRate = sampleRate;
         _shortestFade = (sampleRate + ShortestFadesPerSecond - 1) / ShortestFadesPerSecond;
@@ -187,7 +194,6 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             }
         }
 
-        Block.Clear();
         foreach (ref MixVoice voice in Voices)
         {
             if (!voice.Voice.IsNull)
@@ -207,6 +213,8 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             }
         }
 
+        Block.Clear();
+        _buses.MixInto(Block);
         _unread = BlockSamples;
         Volatile.Write(ref _nextFrame, blockStart + BlockFrames);
     }
@@ -229,6 +237,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         {
             Voice = command.Voice,
             Source = place,
+            Bus = source.Bus,
             Samples = clip.SampleData,
             Format = clip.SampleFormat,
             Channels = clip.Format.Channels,
@@ -338,7 +347,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         }
     }
 
-    // Adds a voice's part of the block, and reports its state when that has changed.
+    // Adds a voice's part of the block to its bus, and reports its state when that has changed.
     private void Mix(ref MixVoice voice, long blockStart)
     {
         // A late start is known only here, with all of the block's commands taken: one behind the play can have paused it, or
@@ -375,7 +384,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
                 voice.HasStarted = true;
                 count = Math.Min(count, voice.FramesInARow);
                 int samples = (int)count * Channels;
-                voice.AddTo(Block.Slice(done * Channels, samples), VoiceBlock[..samples], done);
+                voice.AddTo(_buses.Open(voice.Bus).Slice(done * Channels, samples), VoiceBlock[..samples], done);
                 if (voice.Cursor.HasEnded || voice.HasFadedOut)
                 {
                     Finish(ref voice);

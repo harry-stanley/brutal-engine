@@ -1,18 +1,20 @@
 using System;
 using System.Globalization;
 using System.Numerics;
+using BrutalEngine.Audio.Internal;
+using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 
 namespace BrutalEngine.Audio;
 
 /// <summary>
-/// The settings of an <see cref="AudioEngine"/>: its logger, allocator and clock, how many voices, streams and scopes it
-/// holds, the output rate, the device it asks for and the size of its command ring (docs/design/audio.md section 1,
-/// "The engine").
+/// The settings of an <see cref="AudioEngine"/>: its logger, allocator and clock, the mixer's buses, how many voices,
+/// streams and scopes it holds, the output rate, the device it asks for and the size of its command ring
+/// (docs/design/audio.md section 1, "The engine").
 /// </summary>
 /// <remarks>
-/// An immutable record, safe to share between threads. Setting a property checks nothing: the ranges in the property
+/// An immutable record, safe to share between threads while none changes the lists in its <see cref="Setup"/>. Setting a property checks nothing: the ranges in the property
 /// docs are the ones <see cref="AudioEngine.Create"/> checks, and a value outside one makes it throw before it allocates
 /// anything.
 /// </remarks>
@@ -35,6 +37,20 @@ public sealed record AudioEngineOptions
     /// <summary>The clock for device polls and the silent clock.</summary>
     /// <value><see cref="TimeProvider.System"/> by default; must not be <see langword="null"/>.</value>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    /// <summary>The mixer's buses: which there are, which bus each one feeds, and how loud each one is.</summary>
+    /// <value>
+    /// <see cref="AudioMixerSetup.Default"/> by default, a new object for every options object, so two of these are equal only
+    /// when they share a setup. Must not be <see langword="null"/>, and must keep the rules of a valid
+    /// <see cref="AudioMixerSetup"/>. <see cref="AudioEngine.Create"/> copies what it needs, so later changes of the setup's
+    /// lists don't reach the engine.
+    /// </value>
+    /// <remarks>
+    /// The mixer applies <see cref="AudioBusSetup.Volume"/>. <see cref="AudioBusSetup.Pan"/>, <see cref="AudioBusSetup.Mute"/>
+    /// and <see cref="AudioBusSetup.Solo"/> aren't applied yet, and no kind of effect runs yet: the limiter of the default
+    /// setup doesn't limit anything.
+    /// </remarks>
+    public AudioMixerSetup Setup { get; init; } = AudioMixerSetup.Default;
 
     /// <summary>The number of voices that can play at once, streams included.</summary>
     /// <value>64 by default; from 1 to 1,024.</value>
@@ -73,20 +89,24 @@ public sealed record AudioEngineOptions
     public int CommandCapacity { get; init; } = 4096;
 
     /// <summary>
-    /// Throws if an option is missing or outside its documented range; returns normally otherwise. The checks run in the
-    /// order <see cref="Logger"/>, <see cref="TimeProvider"/>, <see cref="MaxVoices"/>, <see cref="MaxStreams"/> (its
-    /// range, then against <see cref="MaxVoices"/>), <see cref="MaxScopes"/>, <see cref="SampleRate"/>,
-    /// <see cref="DeviceBufferFrames"/>, <see cref="CommandCapacity"/>, so the first one broken is named.
+    /// Throws if an option is missing or outside its documented range. The checks run in the order <see cref="Logger"/>,
+    /// <see cref="TimeProvider"/>, <see cref="Setup"/> for <see langword="null"/>, <see cref="MaxVoices"/>,
+    /// <see cref="MaxStreams"/> (its range, then against <see cref="MaxVoices"/>), <see cref="MaxScopes"/>,
+    /// <see cref="SampleRate"/>, <see cref="DeviceBufferFrames"/>, <see cref="CommandCapacity"/> and last the rules of
+    /// <see cref="Setup"/>, so the first one broken is named.
     /// </summary>
-    /// <remarks>Allocates only when it throws. Safe to call from any thread.</remarks>
+    /// <returns>The buses of <see cref="Setup"/>, from <see cref="AudioMixerSetup.Resolve"/>.</returns>
+    /// <remarks>Allocates them. Safe to call from any thread while none changes the setup's lists.</remarks>
     /// <exception cref="ArgumentNullException">
-    /// <see cref="Logger"/> or <see cref="TimeProvider"/> is <see langword="null"/>. The message names the option.
+    /// <see cref="Logger"/>, <see cref="TimeProvider"/> or <see cref="Setup"/> is <see langword="null"/>. The message names the
+    /// option.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// A count, rate or capacity is outside its range. The message names the option and
     /// <see cref="ArgumentOutOfRangeException.ActualValue"/> is its value.
     /// </exception>
-    internal void Validate()
+    /// <exception cref="ArgumentException"><see cref="Setup"/> breaks a rule, which the message names.</exception>
+    internal ResolvedBus[] Validate()
     {
         const string Parameter = "options";
         if (Logger is null)
@@ -97,6 +117,11 @@ public sealed record AudioEngineOptions
         if (TimeProvider is null)
         {
             throw new ArgumentNullException(Parameter, "AudioEngineOptions.TimeProvider must not be null.");
+        }
+
+        if (Setup is null)
+        {
+            throw new ArgumentNullException(Parameter, "AudioEngineOptions.Setup must not be null.");
         }
 
         ThrowIfOutside(MaxVoices, 1, 1024, "AudioEngineOptions.MaxVoices must be from 1 to 1,024.");
@@ -125,6 +150,9 @@ public sealed record AudioEngineOptions
             throw new ArgumentOutOfRangeException(
                 Parameter, CommandCapacity, "AudioEngineOptions.CommandCapacity must be from 256 to 65,536 and a power of two.");
         }
+
+        Result<ResolvedBus[]> buses = Setup.Resolve();
+        return buses.TryGetError(out EngineError error) ? throw new ArgumentException(error.Message, Parameter) : buses.Value;
 
         static void ThrowIfOutside(int value, int min, int max, string message)
         {

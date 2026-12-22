@@ -33,15 +33,17 @@ namespace BrutalEngine.Audio;
 /// Memory: <see cref="Create"/> allocates everything the engine keeps: the command ring and the staging buffer
 /// (<see cref="AudioEngineOptions.CommandCapacity"/> commands of 64 bytes each), the audio-event ring (2 x
 /// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two), one 8-byte completion word per
-/// voice, and the mixer's two blocks of 256 stereo frames and its record of each voice and each fade slot (a quarter of
-/// <see cref="AudioEngineOptions.MaxVoices"/>, at least 8) in native memory, and the worker-to-owner ring (4 x
-/// <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice and scope tables and the
+/// voice, the mixer's two blocks of 256 stereo frames and its record of each voice and each fade slot (a quarter of
+/// <see cref="AudioEngineOptions.MaxVoices"/>, at least 8), and a block of 256 stereo frames, 2 KiB, with a small record for
+/// each bus of <see cref="AudioEngineOptions.Setup"/> in native memory, and the worker-to-owner ring (4 x
+/// <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice, scope and bus tables and the
 /// table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places and one per fade slot) in managed
 /// memory. Only the staging buffer, which holds the calls made since the last
 /// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call, or the
 /// stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take them), keeps its
 /// new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a growth and a
-/// call that throws, <see cref="Update"/>, <see cref="Play"/> and the calls that take a voice allocate nothing.
+/// call that throws, <see cref="Update"/>, <see cref="Play"/>, the calls that take a voice and those that find a bus
+/// allocate nothing.
 /// <see cref="Dispose"/> frees the native memory.
 /// </para>
 /// <para>
@@ -74,14 +76,16 @@ public sealed class AudioEngine : IAudioEngine
     private readonly CommandStaging _staging;
     private readonly VoiceTable _voices;
     private readonly SourceTable _sources;
+    private readonly BusTable _buses;
+    private readonly BusGraph _graph;
     private readonly Mixer _mixer;
     private readonly HandleAllocator _scopes;
     private AudioTime _time;
     private bool _disposed;
 
-    // The caller validated the options. The log category, which a disposed logger refuses, comes before any native block,
+    // The caller validated the options, which gave the buses. The log category, which a disposed logger refuses, comes before any native block,
     // and a failure part-way frees the blocks allocated before it.
-    private AudioEngine(IAudioBackend? backend, AudioEngineOptions options, INativeAllocator allocator)
+    private AudioEngine(IAudioBackend? backend, AudioEngineOptions options, ResolvedBus[] buses, INativeAllocator allocator)
     {
         _owner = ThreadAffinity.CurrentThread();
         _options = options;
@@ -92,6 +96,7 @@ public sealed class AudioEngine : IAudioEngine
         _streamEvents = new ManagedRing<StreamEventEntry>(streamSlots);
         _scopes = new HandleAllocator(options.MaxScopes, options.MaxScopes);
         _sources = new SourceTable((SourcesPerVoice * options.MaxVoices) + Mixer.FadeSlotsFor(options.MaxVoices));
+        _buses = new BusTable(buses);
         _voices = new VoiceTable(options.MaxVoices, allocator);
         try
         {
@@ -99,10 +104,12 @@ public sealed class AudioEngine : IAudioEngine
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, log);
-            _mixer = new Mixer(_commands, _voices, _sources, _outputFormat.SampleRate, allocator);
+            _graph = new BusGraph(buses, allocator);
+            _mixer = new Mixer(_commands, _voices, _sources, _graph, _outputFormat.SampleRate, allocator);
         }
         catch
         {
+            _graph?.Dispose();
             _staging?.Dispose();
             _events?.Dispose();
             _commands?.Dispose();
@@ -149,16 +156,30 @@ public sealed class AudioEngine : IAudioEngine
         }
     }
 
+    /// <inheritdoc />
+    public AudioBus Master
+    {
+        get
+        {
+            ThrowIfUnusable("AudioEngine.Master");
+            return _buses.Master;
+        }
+    }
+
     /// <summary>Creates an engine on the calling thread, which becomes its owner thread.</summary>
     /// <param name="backend">The backend to play through, borrowed; <see langword="null"/> for a silent engine.</param>
     /// <param name="options">The engine's settings; checked before anything is allocated.</param>
     /// <returns>The engine. The caller owns it and disposes it on the owner thread, before the backend.</returns>
     /// <exception cref="ArgumentNullException">
-    /// <paramref name="options"/>, its <see cref="AudioEngineOptions.Logger"/> or its
-    /// <see cref="AudioEngineOptions.TimeProvider"/> is <see langword="null"/>.
+    /// <paramref name="options"/>, its <see cref="AudioEngineOptions.Logger"/>, its
+    /// <see cref="AudioEngineOptions.TimeProvider"/> or its <see cref="AudioEngineOptions.Setup"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// An option is outside its range; the message names the option, and nothing was allocated.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <see cref="AudioEngineOptions.Setup"/> breaks a rule. The message is the one <see cref="AudioMixerSetup.FromJson"/> gives
+    /// for a file that breaks it, and names the bus; no native memory was allocated.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
     /// <see cref="AudioEngineOptions.Logger"/> is disposed; no native memory was allocated.
@@ -202,6 +223,7 @@ public sealed class AudioEngine : IAudioEngine
         ObjectDisposedException.ThrowIf(clip.IsDisposed, clip);
         options.Validate();
         ThrowIfPastEnd(clip, options);
+        int bus = _buses.SlotForClip(options.Bus);
         if (!_voices.HasFreeSlot || !_sources.HasFreePlace)
         {
             // What has finished since the last Update makes room before a voice is stolen.
@@ -227,6 +249,7 @@ public sealed class AudioEngine : IAudioEngine
             StartFrame = options.StartFrame,
             LoopStartFrame = options.LoopStartFrame < 0 ? clip.LoopStartFrame : options.LoopStartFrame,
             Loops = options.Loops,
+            Bus = bus,
         });
         AudioCommand command = new() { Kind = AudioCommandKind.Play, Voice = voice, Frame = options.StartAt.Frame };
         command.SetParameter(AudioCommand.VolumeWord, options.Volume);
@@ -302,6 +325,24 @@ public sealed class AudioEngine : IAudioEngine
         return _voices.GetState(voice.Value);
     }
 
+    /// <inheritdoc />
+    public AudioBus GetBus(string name)
+    {
+        ThrowIfUnusable("AudioEngine.GetBus");
+        ArgumentNullException.ThrowIfNull(name);
+        return _buses.TryGet(name, out AudioBus bus)
+            ? bus
+            : throw new ArgumentException($"The mixer setup has no bus '{AudioMixerSetup.Printable(name)}'.", nameof(name));
+    }
+
+    /// <inheritdoc />
+    public bool TryGetBus(string name, out AudioBus bus)
+    {
+        ThrowIfUnusable("AudioEngine.TryGetBus");
+        ArgumentNullException.ThrowIfNull(name);
+        return _buses.TryGet(name, out bus);
+    }
+
     /// <summary>
     /// Disposes the engine on the owner thread: releases every reference its voices hold on clips, so a clip disposed
     /// before frees its samples now, then frees the engine's native memory. Never disposes a clip, the backend or a given
@@ -326,6 +367,7 @@ public sealed class AudioEngine : IAudioEngine
         _sources.Dispose();
         _voices.Dispose();
         _mixer.Dispose();
+        _graph.Dispose();
         _staging.Dispose();
         _events.Dispose();
         _commands.Dispose();
@@ -371,8 +413,8 @@ public sealed class AudioEngine : IAudioEngine
     internal static AudioEngine CreateCore(IAudioBackend? backend, AudioEngineOptions options, INativeAllocator? defaultAllocator)
     {
         ArgumentNullException.ThrowIfNull(options);
-        options.Validate();
-        return new AudioEngine(backend, options, options.Allocator ?? defaultAllocator ?? new HeapAllocator());
+        ResolvedBus[] buses = options.Validate();
+        return new AudioEngine(backend, options, buses, options.Allocator ?? defaultAllocator ?? new HeapAllocator());
     }
 
     /// <summary>

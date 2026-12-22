@@ -20,8 +20,9 @@ namespace BrutalEngine.Audio;
 /// without a limiter. Only <see cref="Default"/> puts one on <c>master</c>.
 /// </para>
 /// <para>
-/// Setting a property checks nothing, and the audio engine takes no mixer setup yet. A valid setup follows the rules in
-/// the property docs here and on <see cref="AudioBusSetup"/>; <see cref="FromJson"/> returns only valid ones.
+/// Setting a property checks nothing. A valid setup follows the rules in the property docs here and on
+/// <see cref="AudioBusSetup"/>: <see cref="FromJson"/> returns only valid ones, and <see cref="AudioEngine.Create"/> takes
+/// only valid ones. <see cref="AudioEngineOptions.Setup"/> says what of a setup the mixer applies so far.
 /// </para>
 /// <para>
 /// An immutable record. <see cref="Buses"/> is kept as given, not copied: equality is the compiler's record equality,

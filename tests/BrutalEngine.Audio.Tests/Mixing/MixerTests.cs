@@ -546,9 +546,9 @@ public sealed class MixerTests
         // 64 voices are live in every block, in each format and at mixed rates and pitches. They wait, start, start late, fade
         // in, repeat and end all the time, and a new play takes each free slot. In every block one voice is paused, one is
         // resumed, one gets another volume and pan, one another pitch and two are stopped, so the window covers everything a
-        // block does.
+        // block does. The voices take turns on 64 buses, 59 of which feed each other in a row.
         const int Blocks = 10_000;
-        using EngineRig rig = new(maxVoices: 64);
+        using EngineRig rig = new(maxVoices: 64, setup: BusTests.LongestRow());
         AudioClip[] clips =
         [
             rig.Clip(ClipPayloadWriter.Int16(1, new short[700])),
@@ -558,6 +558,8 @@ public sealed class MixerTests
         ];
         float[] block = new float[BlockFrames * 2];
         var voices = new AudioVoice[64];
+        AudioBus[] buses = [.. BusTests.LongestRow().Resolve().Value.Select(bus => rig.Engine.GetBus(bus.Bus.Name))];
+        Assert.Equal(64, buses.Length);
         int changed = 0;
 
         // Warm up the exact calls first, so first-use runtime work isn't counted.
@@ -589,6 +591,7 @@ public sealed class MixerTests
                         LoopStartFrame = 600,
                         FadeInSeconds = plays % 5 * 0.004f,
                         Pitch = 1f + (plays % 7 * 0.25f),
+                        Bus = buses[plays % 64],
                     };
                     AudioVoice voice = rig.Engine.Play(clips[plays % 4], options);
                     voices[voice.Value.Index] = voice;

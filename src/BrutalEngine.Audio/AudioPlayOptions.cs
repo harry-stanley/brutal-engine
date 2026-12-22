@@ -35,7 +35,7 @@ public readonly record struct AudioPlayOptions
     /// <summary>The bus the voice feeds.</summary>
     /// <value>
     /// No bus (<see cref="AudioBus.IsNone"/>) by default, meaning the <c>sfx</c> bus for a clip and the <c>music</c>
-    /// bus for a stream.
+    /// bus for a stream; otherwise a bus of the engine the sound plays on (<see cref="IAudioEngine.GetBus"/>).
     /// </value>
     public AudioBus Bus { get; init; }
 

@@ -19,6 +19,9 @@ internal unsafe struct MixVoice
     /// <summary>The place of what it plays in the <see cref="Internal.SourceTable"/>.</summary>
     internal int Source;
 
+    /// <summary>The slot of the bus it feeds, also from a fade slot.</summary>
+    internal int Bus;
+
     /// <summary>The clip's first sample. The source's reference on the clip keeps it alive.</summary>
     internal void* Samples;
 
@@ -129,8 +132,8 @@ internal unsafe struct MixVoice
         return IsHeard;
     }
 
-    /// <summary>Plays the clip from the voice's place on, adds it to a stretch of the output and moves the voice on.</summary>
-    /// <param name="output">Whole stereo frames, at most <see cref="FramesInARow"/>. What comes behind the clip's end stays as it is.</param>
+    /// <summary>Plays the clip from the voice's place on, adds it to a stretch of its bus and moves the voice on.</summary>
+    /// <param name="output">Whole stereo frames of its bus, at most <see cref="FramesInARow"/>. What comes behind the clip's end stays as it is.</param>
     /// <param name="samples">Room for as many samples, which the voice's own are worked out in.</param>
     /// <param name="blockFrame">The place of the first frame in the block.</param>
     internal void AddTo(Span<float> output, Span<float> samples, int blockFrame)

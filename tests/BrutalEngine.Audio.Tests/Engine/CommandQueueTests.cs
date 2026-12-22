@@ -99,7 +99,7 @@ public sealed class CommandQueueTests
 
         // The buffer keeps its size, in one block: the old ones are freed.
         Assert.Equal(16_384, rig.Engine.StagingCapacity);
-        Assert.Equal(5, rig.EngineMemory.LiveAllocationCount);
+        Assert.Equal(6, rig.EngineMemory.LiveAllocationCount);
         NativeAllocationInfo buffer = Assert.Single(rig.EngineMemory.GetLiveAllocations(), b => b.ByteCount == 16_384 * 64);
         Assert.Equal((nuint)64, buffer.Alignment);
         _ = Assert.Single(rig.Log);
