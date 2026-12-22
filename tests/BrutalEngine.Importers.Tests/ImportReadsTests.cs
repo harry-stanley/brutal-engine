@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Platform.Vfs;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Importers.Tests;
@@ -239,6 +241,49 @@ public sealed class ImportReadsTests
         Assert.Equal(2, _files.Reads - before);
     }
 
+    /// <summary>Everything a random tree can have, parents first.</summary>
+    private static readonly string[] _places = ["a", "b", "d", "d/a", "d/b", "d/e", "d/e/a", "d/e/b"];
+
+    /// <summary>What can be at each: nothing, a folder, or a file with one of three contents, two of the same length.</summary>
+    private static readonly string[] _things = ["-", "/", "/", "x", "y", "zz"];
+
+    // The model is the tree itself: a read holds exactly when what it asked for looks the same in both trees.
+    [Fact]
+    public void RandomChange_AffectsOnlyItsReads()
+    {
+        int[] reached = new int[3];
+        Gen.Select(Gen.Int[0, _things.Length - 1].Array[_places.Length], Gen.Int[0, _places.Length - 1], Gen.Int[0, _things.Length - 1]).Sample(
+            (state, place, thing) =>
+            {
+                string[] chosen = [.. state.Select(i => _things[i])];
+                Dictionary<string, string> before = Tree(chosen);
+                chosen[place] = _things[thing];
+                Dictionary<string, string> after = Tree(chosen);
+                ReadRecorder reads = new();
+                ImportContext context = Context(Files(before), reads, new ImportLimits());
+                foreach (string asked in _places.Prepend(string.Empty))
+                {
+                    var path = VfsPath.Parse("res://" + asked);
+                    _ = before.GetValueOrDefault(asked) == "/" ? context.ListDirectory(path).ToResult() : context.ReadFile(path).ToResult();
+                }
+
+                VirtualFileSystem now = Files(after);
+                foreach (ImportRead read in reads.ToList())
+                {
+                    string asked = read.Path.RelativePath;
+                    bool expected = read.Kind == ImportReadKind.Listing
+                        ? after.GetValueOrDefault(asked) == "/" && Children(before, asked).SequenceEqual(Children(after, asked))
+                        : before.GetValueOrDefault(asked) == after.GetValueOrDefault(asked);
+                    Assert.Equal(expected, ImportReads.Matches(now, read).Value);
+                    _ = expected ? 0 : Interlocked.Increment(ref reached[(int)read.Kind]);
+                }
+            },
+            iter: 1_000);
+
+        // Each kind of read was affected. In 1,000 trees that happens hundreds of times.
+        Assert.All(reached, count => Assert.InRange(count, 20, int.MaxValue));
+    }
+
     /// <summary>Misuse, which is found before the file system is asked.</summary>
     [Theory]
     [InlineData("no files", "files")]
@@ -262,6 +307,41 @@ public sealed class ImportReadsTests
 
         Assert.Equal(parameter, thrown.ParamName);
         Assert.Equal(what == "no files", thrown is ArgumentNullException);
+    }
+
+    /// <summary>A tree's paths, each with its contents or <c>/</c> for a folder. What has no folder above it isn't there.</summary>
+    private static Dictionary<string, string> Tree(string[] chosen)
+    {
+        Dictionary<string, string> tree = new(StringComparer.Ordinal) { [string.Empty] = "/" };
+        for (int i = 0; i < _places.Length; i++)
+        {
+            string parent = _places[i].Contains('/', StringComparison.Ordinal) ? _places[i][.._places[i].LastIndexOf('/')] : string.Empty;
+            if (chosen[i] != "-" && tree.GetValueOrDefault(parent) == "/")
+            {
+                tree.Add(_places[i], chosen[i]);
+            }
+        }
+
+        return tree;
+    }
+
+    /// <summary>The paths directly in a folder, each with whether it is a folder itself.</summary>
+    private static IEnumerable<(string Path, bool IsFolder)> Children(Dictionary<string, string> tree, string folder) => tree
+        .Where(p => p.Key.Length > 0 && VfsPath.Parse("res://" + folder).Combine(VfsPath.Parse("res://" + p.Key).Name).RelativePath == p.Key)
+        .Select(p => (p.Key, p.Value == "/"))
+        .Order();
+
+    private static VirtualFileSystem Files(Dictionary<string, string> tree)
+    {
+        InMemoryFileSystem files = new();
+        foreach ((string path, string thing) in tree)
+        {
+            Assert.True((thing == "/" ? files.CreateDirectory(path) : files.WriteAllBytes(path, Encoding.ASCII.GetBytes(thing))).IsSuccess);
+        }
+
+        VirtualFileSystem mounts = new();
+        mounts.Mount("res", files);
+        return mounts;
     }
 
     private static ImportContext Context(VirtualFileSystem files, ReadRecorder reads, ImportLimits limits) =>
