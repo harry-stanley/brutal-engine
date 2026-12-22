@@ -12,7 +12,7 @@ namespace BrutalEngine.Audio.Tests.Engine;
 
 /// <summary>
 /// One engine with a leak-checked allocator, clips to play on it and the log it wrote. The rig also stands in for the
-/// audio thread, which doesn't exist yet: it is the command ring's one consumer.
+/// audio thread, which doesn't exist yet: it is the command ring's one consumer, and reports on the voices.
 /// </summary>
 internal sealed class EngineRig : IDisposable
 {
@@ -85,6 +85,10 @@ internal sealed class EngineRig : IDisposable
 
         return voices;
     }
+
+    /// <summary>Reports a voice finished, as the audio thread will when its sound ends.</summary>
+    public void Finish(AudioVoice voice, AudioFinishReason reason = AudioFinishReason.Ended) =>
+        Engine.ReportVoice(voice.Value, AudioVoiceState.Finished, reason);
 
     public void Dispose()
     {

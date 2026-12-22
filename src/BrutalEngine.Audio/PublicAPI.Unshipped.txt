@@ -25,6 +25,8 @@ BrutalEngine.Audio.AudioCodecs.Vorbis = 1 -> BrutalEngine.Audio.AudioCodecs
 BrutalEngine.Audio.AudioEngine
 BrutalEngine.Audio.AudioEngine.Backend.get -> BrutalEngine.Audio.Backend.IAudioBackend?
 BrutalEngine.Audio.AudioEngine.Dispose() -> void
+BrutalEngine.Audio.AudioEngine.GetState(BrutalEngine.Audio.AudioVoice voice) -> BrutalEngine.Audio.AudioVoiceState
+BrutalEngine.Audio.AudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.AudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
 BrutalEngine.Audio.AudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
 BrutalEngine.Audio.AudioEngine.Update() -> void
@@ -218,6 +220,8 @@ BrutalEngine.Audio.Effects.ReverbSettings.Wet.init -> void
 BrutalEngine.Audio.Effects.ReverbSettings.Width.get -> float
 BrutalEngine.Audio.Effects.ReverbSettings.Width.init -> void
 BrutalEngine.Audio.IAudioEngine
+BrutalEngine.Audio.IAudioEngine.GetState(BrutalEngine.Audio.AudioVoice voice) -> BrutalEngine.Audio.AudioVoiceState
+BrutalEngine.Audio.IAudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.IAudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
 BrutalEngine.Audio.IAudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
 BrutalEngine.Audio.IAudioEngine.Update() -> void

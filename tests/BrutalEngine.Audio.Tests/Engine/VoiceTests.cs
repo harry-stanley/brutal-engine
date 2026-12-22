@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -13,7 +15,7 @@ namespace BrutalEngine.Audio.Tests.Engine;
 public sealed class VoiceTests
 {
     [Fact]
-    public void Play_StagesCommand_AddsReference()
+    public void Play_StagesCommand_AddsReference_Pending()
     {
         using EngineRig rig = new();
         AudioClip clip = rig.Clip(frames: 100, loopStart: 40);
@@ -38,6 +40,8 @@ public sealed class VoiceTests
 
         Assert.False(voice.IsNone);
         Assert.Equal(new Handle(1, 1), voice.Value);
+        Assert.Equal(AudioVoiceState.Pending, rig.Engine.GetState(voice));
+        Assert.True(rig.Engine.IsPlaying(voice));
         Assert.Equal(2, rig.Engine.LiveVoices);
         Assert.Equal(1, EngineRig.VoiceReferences(clip));
 
@@ -63,8 +67,10 @@ public sealed class VoiceTests
         Assert.Equal(7, entry.LoopStartFrame);
         Assert.Equal(3, entry.Loops);
 
+        // Taking the command isn't a report: the voice stays pending until the audio side says otherwise.
         rig.Engine.Update();
         Assert.Empty(rig.TakeCommands());
+        Assert.Equal(AudioVoiceState.Pending, rig.Engine.GetState(voice));
     }
 
     [Theory]
@@ -264,6 +270,158 @@ public sealed class VoiceTests
         Assert.Equal(0, EngineRig.VoiceReferences(kept));
         Assert.False(kept.IsDisposed);
         Assert.Equal(1, tracking.LiveAllocationCount);
+    }
+
+    [Fact]
+    public void Update_FinishedVoice_FreesHandleAndClipReference()
+    {
+        using EngineRig rig = new();
+        AudioClip clip = rig.Clip();
+        AudioVoice first = rig.Engine.Play(clip, new AudioPlayOptions());
+        AudioVoice second = rig.Engine.Play(clip, new AudioPlayOptions());
+        clip.Dispose();
+        rig.Finish(first, AudioFinishReason.Stopped);
+
+        // Reported, but the engine lets go of the voice only at the next Update.
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(first));
+        Assert.Equal(2, rig.Engine.LiveVoices);
+        Assert.Equal(2, EngineRig.VoiceReferences(clip));
+
+        rig.Engine.Update();
+        rig.Engine.Update();
+
+        Assert.False(rig.Engine.IsPlaying(first));
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(first));
+        Assert.Equal(AudioFinishReason.Stopped, rig.Engine.GetEntry(first.Value).FinishReason);
+        Assert.Equal(1, rig.Engine.LiveVoices);
+        Assert.True(rig.Engine.IsPlaying(second));
+
+        // The disposed clip keeps its samples for the second voice, and loses them with it.
+        Assert.Equal(1, EngineRig.VoiceReferences(clip));
+        Assert.Equal(1, rig.ClipMemory.LiveAllocationCount);
+        rig.Finish(second);
+        rig.Engine.Update();
+        Assert.Equal(0, EngineRig.VoiceReferences(clip));
+        Assert.Equal(0, rig.ClipMemory.LiveAllocationCount);
+        Assert.Equal(AudioFinishReason.Ended, rig.Engine.GetEntry(second.Value).FinishReason);
+    }
+
+    [Fact]
+    public void Update_SlotReused_OldWordDoesNotFinishNewVoice()
+    {
+        using EngineRig rig = new(maxVoices: 1);
+        AudioClip clip = rig.Clip();
+        AudioVoice old = rig.Engine.Play(clip, new AudioPlayOptions());
+        rig.Finish(old);
+        Assert.Equal(default, rig.Engine.Play(clip, new AudioPlayOptions()));
+        rig.Engine.Update();
+
+        // The slot's word still says that its last voice, of the older generation, has finished.
+        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions());
+        Assert.Equal(new Handle(0, 2), voice.Value);
+        rig.Engine.Update();
+
+        Assert.Equal(AudioVoiceState.Pending, rig.Engine.GetState(voice));
+        Assert.Equal(AudioFinishReason.None, rig.Engine.GetEntry(voice.Value).FinishReason);
+        Assert.Equal(1, EngineRig.VoiceReferences(clip));
+        rig.Engine.ReportVoice(voice.Value, AudioVoiceState.Playing, AudioFinishReason.None);
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(old));
+    }
+
+    [Fact]
+    public void Update_SeveralFinished_CollectsEachAndNoOther()
+    {
+        using EngineRig rig = new(maxVoices: 6);
+        AudioClip clip = rig.Clip();
+        AudioVoice[] voices = rig.PlayMany(clip, 6);
+        int[] finished = [0, 2, 5];
+        foreach (int i in finished)
+        {
+            rig.Finish(voices[i]);
+        }
+
+        rig.Engine.Update();
+
+        Assert.Equal(3, rig.Engine.LiveVoices);
+        Assert.Equal(3, EngineRig.VoiceReferences(clip));
+        Assert.Equal(Enumerable.Range(0, 6).Except(finished), Enumerable.Range(0, 6).Where(i => rig.Engine.IsPlaying(voices[i])));
+    }
+
+    [Fact]
+    public void Dispose_FinishedVoices_EachReleasedOnce()
+    {
+        // One voice live, one reported finished but not collected, and one collected before.
+        using EngineRig rig = new();
+        AudioClip clip = rig.Clip();
+        AudioVoice[] voices = rig.PlayMany(clip, 3);
+        rig.Finish(voices[0]);
+        rig.Engine.Update();
+        rig.Finish(voices[1]);
+        Assert.Equal(2, EngineRig.VoiceReferences(clip));
+
+        rig.Engine.Dispose();
+
+        Assert.Equal(0, EngineRig.VoiceReferences(clip));
+        Assert.False(clip.IsDisposed);
+    }
+
+    [Fact]
+    public void AudioSideOnAnotherThread_EveryVoiceFinishes()
+    {
+        // The other thread is the audio side: it reads each played voice's clip through the entry the play command
+        // published, then reports the voice finished, while this thread keeps reusing the slots.
+        const int Plays = 5_000;
+        using EngineRig rig = new(maxVoices: 32, commandCapacity: 256);
+        AudioClip[] clips = [rig.Clip(frames: 10), rig.Clip(frames: 20)];
+        int taken = 0;
+        int wrong = 0;
+        Exception? failure = null;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        Thread audio = new(() =>
+        {
+            try
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    if (!rig.Engine.TryTakeCommand(out AudioCommand command))
+                    {
+                        _ = Thread.Yield();
+                        continue;
+                    }
+
+                    // Play i starts at frame i, on the clip with i's parity.
+                    VoiceEntry entry = rig.Engine.GetEntry(command.Voice);
+                    wrong += ReferenceEquals(entry.Clip, clips[command.Frame % 2]) && entry.Voice == command.Voice ? 0 : 1;
+                    rig.Finish(new AudioVoice(command.Voice));
+                    taken++;
+                }
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+        });
+        audio.Start();
+        var watch = Stopwatch.StartNew();
+        for (int i = 0; i < Plays && watch.Elapsed < TimeSpan.FromSeconds(30);)
+        {
+            AudioVoice voice = rig.Engine.Play(clips[i % 2], new AudioPlayOptions { StartAt = new AudioTime(i) });
+            i += voice.IsNone ? 0 : 1;
+            rig.Engine.Update();
+        }
+
+        while (rig.Engine.LiveVoices > 0 && watch.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            rig.Engine.Update();
+        }
+
+        stop.Cancel();
+        Assert.True(audio.Join(TimeSpan.FromSeconds(30)), "The audio side didn't finish.");
+        Assert.Null(failure);
+        Assert.Equal((Plays, 0), (taken, wrong));
+        Assert.Equal(0, rig.Engine.LiveVoices);
+        Assert.All(clips, clip => Assert.Equal(0, EngineRig.VoiceReferences(clip)));
     }
 
     [Fact]
