@@ -1,0 +1,47 @@
+using System.Diagnostics.CodeAnalysis;
+
+namespace BrutalEngine.Audio.Effects;
+
+/// <summary>
+/// The settings of a low-pass or high-pass filter: its cutoff and resonance (docs/design/audio.md section 1, "Mixer
+/// setup and effects", and section 3, "The DSP set").
+/// </summary>
+/// <param name="CutoffHz">
+/// The cutoff frequency, in Hz, from 10 to 20,000: a low-pass filter will keep what is below it, a high-pass filter what
+/// is above it. A filter will use at most 0.45 times the mixing rate, however high this is.
+/// </param>
+/// <param name="Q">
+/// The filter's quality factor, a number without a unit, from 0.1 to 10: the higher it is, the more the filter will
+/// emphasise the frequencies around the cutoff.
+/// </param>
+/// <remarks>
+/// <para>
+/// A plain value: setting a field checks nothing. The ranges above, edges included, are the ones a mixer setup will be
+/// checked against; the engine has no mixer setup and plays no effects yet.
+/// </para>
+/// <para>
+/// Construct it with both values: <c>default(FilterSettings)</c> isn't valid, because its <see cref="CutoffHz"/> of 0 is
+/// out of range.
+/// </para>
+/// <para>
+/// Equality compares both fields. Immutable and safe to use from any thread. No member allocates, except
+/// <c>ToString</c>.
+/// </para>
+/// </remarks>
+public readonly record struct FilterSettings(float CutoffHz, float Q)
+{
+    /// <summary>Checks both fields against their documented ranges, in declaration order.</summary>
+    /// <param name="field">
+    /// The name of the first field that is out of range, NaN or infinite, or <see langword="null"/> when every field is
+    /// in range.
+    /// </param>
+    /// <returns><see langword="true"/> when every field is in range.</returns>
+    /// <remarks>Allocates nothing. Safe to call from any thread.</remarks>
+    internal bool TryValidate([NotNullWhen(false)] out string? field)
+    {
+        field = !EffectRange.Contains(CutoffHz, 10f, 20_000f) ? nameof(CutoffHz)
+            : !EffectRange.Contains(Q, 0.1f, 10f) ? nameof(Q)
+            : null;
+        return field is null;
+    }
+}

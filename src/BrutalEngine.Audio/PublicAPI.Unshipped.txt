@@ -167,6 +167,24 @@ BrutalEngine.Audio.Backend.IAudioDevice.Poll() -> BrutalEngine.Audio.Backend.Aud
 BrutalEngine.Audio.Backend.IAudioDevice.Start() -> void
 BrutalEngine.Audio.Backend.IAudioRenderer
 BrutalEngine.Audio.Backend.IAudioRenderer.Render(System.Span<float> destination) -> void
+BrutalEngine.Audio.Effects.FilterSettings
+BrutalEngine.Audio.Effects.FilterSettings.CutoffHz.get -> float
+BrutalEngine.Audio.Effects.FilterSettings.CutoffHz.init -> void
+BrutalEngine.Audio.Effects.FilterSettings.Deconstruct(out float CutoffHz, out float Q) -> void
+BrutalEngine.Audio.Effects.FilterSettings.Equals(BrutalEngine.Audio.Effects.FilterSettings other) -> bool
+BrutalEngine.Audio.Effects.FilterSettings.FilterSettings() -> void
+BrutalEngine.Audio.Effects.FilterSettings.FilterSettings(float CutoffHz, float Q) -> void
+BrutalEngine.Audio.Effects.FilterSettings.Q.get -> float
+BrutalEngine.Audio.Effects.FilterSettings.Q.init -> void
+BrutalEngine.Audio.Effects.LimiterSettings
+BrutalEngine.Audio.Effects.LimiterSettings.CeilingDb.get -> float
+BrutalEngine.Audio.Effects.LimiterSettings.CeilingDb.init -> void
+BrutalEngine.Audio.Effects.LimiterSettings.Deconstruct(out float CeilingDb, out float ReleaseMs) -> void
+BrutalEngine.Audio.Effects.LimiterSettings.Equals(BrutalEngine.Audio.Effects.LimiterSettings other) -> bool
+BrutalEngine.Audio.Effects.LimiterSettings.LimiterSettings() -> void
+BrutalEngine.Audio.Effects.LimiterSettings.LimiterSettings(float CeilingDb, float ReleaseMs) -> void
+BrutalEngine.Audio.Effects.LimiterSettings.ReleaseMs.get -> float
+BrutalEngine.Audio.Effects.LimiterSettings.ReleaseMs.init -> void
 BrutalEngine.Audio.IAudioEngine
 BrutalEngine.Audio.IAudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
 override BrutalEngine.Audio.AudioBus.GetHashCode() -> int
@@ -180,6 +198,8 @@ override BrutalEngine.Audio.AudioTime.GetHashCode() -> int
 override BrutalEngine.Audio.AudioVoice.GetHashCode() -> int
 override BrutalEngine.Audio.Backend.AudioDeviceInfo.GetHashCode() -> int
 override BrutalEngine.Audio.Backend.AudioDeviceRequest.GetHashCode() -> int
+override BrutalEngine.Audio.Effects.FilterSettings.GetHashCode() -> int
+override BrutalEngine.Audio.Effects.LimiterSettings.GetHashCode() -> int
 static BrutalEngine.Audio.AudioBus.operator !=(BrutalEngine.Audio.AudioBus left, BrutalEngine.Audio.AudioBus right) -> bool
 static BrutalEngine.Audio.AudioBus.operator ==(BrutalEngine.Audio.AudioBus left, BrutalEngine.Audio.AudioBus right) -> bool
 static BrutalEngine.Audio.AudioClip.Create(System.ReadOnlySpan<float> interleaved, BrutalEngine.Audio.AudioFormat format, BrutalEngine.Core.Memory.INativeAllocator! allocator) -> BrutalEngine.Audio.AudioClip!
@@ -206,6 +226,10 @@ static BrutalEngine.Audio.Backend.AudioDeviceInfo.operator !=(BrutalEngine.Audio
 static BrutalEngine.Audio.Backend.AudioDeviceInfo.operator ==(BrutalEngine.Audio.Backend.AudioDeviceInfo left, BrutalEngine.Audio.Backend.AudioDeviceInfo right) -> bool
 static BrutalEngine.Audio.Backend.AudioDeviceRequest.operator !=(BrutalEngine.Audio.Backend.AudioDeviceRequest left, BrutalEngine.Audio.Backend.AudioDeviceRequest right) -> bool
 static BrutalEngine.Audio.Backend.AudioDeviceRequest.operator ==(BrutalEngine.Audio.Backend.AudioDeviceRequest left, BrutalEngine.Audio.Backend.AudioDeviceRequest right) -> bool
+static BrutalEngine.Audio.Effects.FilterSettings.operator !=(BrutalEngine.Audio.Effects.FilterSettings left, BrutalEngine.Audio.Effects.FilterSettings right) -> bool
+static BrutalEngine.Audio.Effects.FilterSettings.operator ==(BrutalEngine.Audio.Effects.FilterSettings left, BrutalEngine.Audio.Effects.FilterSettings right) -> bool
+static BrutalEngine.Audio.Effects.LimiterSettings.operator !=(BrutalEngine.Audio.Effects.LimiterSettings left, BrutalEngine.Audio.Effects.LimiterSettings right) -> bool
+static BrutalEngine.Audio.Effects.LimiterSettings.operator ==(BrutalEngine.Audio.Effects.LimiterSettings left, BrutalEngine.Audio.Effects.LimiterSettings right) -> bool
 ~override BrutalEngine.Audio.AudioBus.Equals(object obj) -> bool
 ~override BrutalEngine.Audio.AudioBus.ToString() -> string
 ~override BrutalEngine.Audio.AudioFormat.Equals(object obj) -> bool
@@ -222,3 +246,7 @@ static BrutalEngine.Audio.Backend.AudioDeviceRequest.operator ==(BrutalEngine.Au
 ~override BrutalEngine.Audio.Backend.AudioDeviceInfo.ToString() -> string
 ~override BrutalEngine.Audio.Backend.AudioDeviceRequest.Equals(object obj) -> bool
 ~override BrutalEngine.Audio.Backend.AudioDeviceRequest.ToString() -> string
+~override BrutalEngine.Audio.Effects.FilterSettings.Equals(object obj) -> bool
+~override BrutalEngine.Audio.Effects.FilterSettings.ToString() -> string
+~override BrutalEngine.Audio.Effects.LimiterSettings.Equals(object obj) -> bool
+~override BrutalEngine.Audio.Effects.LimiterSettings.ToString() -> string
