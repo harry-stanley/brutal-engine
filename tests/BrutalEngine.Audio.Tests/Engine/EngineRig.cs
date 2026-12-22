@@ -81,8 +81,11 @@ internal sealed class EngineRig : IDisposable
         return samples;
     }
 
+    /// <summary>The mixer's own record of a voice's slot.</summary>
+    public ref MixVoice RecordOf(AudioVoice voice) => ref Voices(Engine.Mixer)[(int)voice.Value.Index];
+
     /// <summary>The place in its clip that a voice plays next, in 32.32 fixed point.</summary>
-    public ulong PlaceOf(AudioVoice voice) => Voices(Engine.Mixer)[(int)voice.Value.Index].Cursor.Position;
+    public ulong PlaceOf(AudioVoice voice) => RecordOf(voice).Cursor.Position;
 
     /// <summary>Moves the mixer on to a frame, a multiple of 256, as if it had mixed every one before it.</summary>
     public void SkipTo(long frame) => NextFrame(Engine.Mixer) = frame;

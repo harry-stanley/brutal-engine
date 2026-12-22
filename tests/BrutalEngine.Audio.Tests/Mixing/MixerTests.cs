@@ -424,6 +424,22 @@ public sealed class MixerTests
     }
 
     [Fact]
+    public void ClipsEnd_SourceCantBeMarked_ReportsNothing()
+    {
+        // The mixer marks a voice's source done before it reports the voice finished, so an update that reads the report can
+        // release the clip too. A source that isn't in the table stops the mixer at the first of the two.
+        using EngineRig rig = new();
+        AudioVoice voice = rig.Engine.Play(rig.Clip(frames: 300), new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        rig.RecordOf(voice).Source = -1;
+
+        _ = Assert.Throws<IndexOutOfRangeException>(() => rig.Render(BlockFrames));
+
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
+    }
+
+    [Fact]
     public void LastRepeat_IsPlayingToItsEnd()
     {
         // 600 frames in all: the last repeat begins in the second block and ends in the third.
