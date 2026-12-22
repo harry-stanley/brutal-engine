@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core.Logging;
@@ -150,6 +151,76 @@ public sealed class CommandQueueTests
         rig.Staging.PublishTo(rig.Ring);
         frames.AddRange(rig.Take());
         Assert.Equal(Enumerable.Range(100, 257).Select(i => (long)i), frames);
+    }
+
+    [Fact]
+    public void PublishTo_ReaderOnAnotherThread_SeesWholeBatches()
+    {
+        // Each batch is published into an empty ring and taken whole, so the other thread, which stands in for the
+        // audio side, sees no command or all 200. Any other count is a batch published in parts.
+        const int Batches = 3_000;
+        const int BatchSize = 200;
+        using Rig rig = new(RingCapacity);
+        int taken = 0;
+        int partial = 0;
+        Exception? failure = null;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        stop.CancelAfter(TimeSpan.FromSeconds(30));
+        Thread audio = new(() =>
+        {
+            try
+            {
+                while (taken < Batches && !stop.IsCancellationRequested)
+                {
+                    int count = rig.Ring.Count;
+                    if (count == 0)
+                    {
+                        _ = Thread.Yield();
+                        continue;
+                    }
+
+                    if (count != BatchSize)
+                    {
+                        partial = count;
+                        stop.Cancel();
+                        return;
+                    }
+
+                    // Exactly one batch: once the last command is taken, the next batch can already be there.
+                    for (int i = 0; i < BatchSize; i++)
+                    {
+                        Assert.True(rig.Ring.TryRead(out _));
+                    }
+
+                    taken++;
+                }
+            }
+            catch (Exception e)
+            {
+                failure = e;
+                stop.Cancel();
+            }
+        });
+        audio.Start();
+        for (int batch = 0; batch < Batches && !stop.IsCancellationRequested; batch++)
+        {
+            for (int i = 0; i < BatchSize; i++)
+            {
+                rig.Staging.Stage(default);
+            }
+
+            while (rig.Ring.Count > 0 && !stop.IsCancellationRequested)
+            {
+                _ = Thread.Yield();
+            }
+
+            rig.Staging.PublishTo(rig.Ring);
+        }
+
+        Assert.True(audio.Join(TimeSpan.FromSeconds(60)), "The audio side didn't finish.");
+        Assert.Null(failure);
+        Assert.Equal(0, partial);
+        Assert.Equal(Batches, taken);
     }
 
     [Fact]
