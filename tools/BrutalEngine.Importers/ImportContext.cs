@@ -105,6 +105,9 @@ public sealed class ImportContext
     /// Its bytes, read again on every call; or a failure, as <see cref="ReadFile"/> returns it. The source is also held to
     /// <see cref="ImportLimits.MaxSourceBytes"/>.
     /// </returns>
+    /// <remarks>
+    /// What <see cref="ReadFile"/> says about the length a stream claims, and about exceptions, holds here too.
+    /// </remarks>
     public Result<ReadOnlyMemory<byte>> ReadSource() => Read(SourcePath, isSource: true);
 
     /// <summary>Reads another file the source needs, such as an image that a tileset names.</summary>
@@ -144,8 +147,16 @@ public sealed class ImportContext
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
     /// <remarks>
+    /// <para>
     /// The length a stream claims can only refuse a file. What is returned, counted and recorded are the bytes that come
     /// until its end, which is the first read that gives none.
+    /// </para>
+    /// <para>
+    /// An exception of the file's stream other than an <see cref="IOException"/> or an
+    /// <see cref="UnauthorizedAccessException"/> isn't turned into a failure, and neither is any exception that the file
+    /// system throws instead of opening the file: it reaches the caller. A stream that was opened is closed, and nothing is
+    /// recorded. Only a <see cref="NotSupportedException"/> from the stream's length has a meaning: it isn't known.
+    /// </para>
     /// </remarks>
     public Result<ReadOnlyMemory<byte>> ReadFile(VfsPath path) => path.IsDefault
         ? throw new ArgumentException("The path is default(VfsPath), which is not a path.", nameof(path))

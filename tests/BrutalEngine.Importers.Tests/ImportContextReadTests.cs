@@ -168,6 +168,20 @@ public sealed class ImportContextReadTests
         Assert.Equal(error is null ? 1 : 0, _reads.ToList().Count);
     }
 
+    // A failure would be a result, so even an IOException is a bug of the file system here.
+    [Fact]
+    public void OpenThrows_ReachesTheCaller()
+    {
+        Write("res://deep/a", [1]);
+        IOException thrown = new("a bug");
+        _files.OpenException = thrown;
+
+        Assert.Same(thrown, Assert.Throws<IOException>(() => Read("res://deep/a", asSource: true)));
+        Assert.Same(thrown, Assert.Throws<IOException>(() => Read("res://deep/a", asSource: false)));
+
+        Assert.Empty(_reads.ToList());
+    }
+
     [Fact]
     public void Records_AreOrdinal()
     {

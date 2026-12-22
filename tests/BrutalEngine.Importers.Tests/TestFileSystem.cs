@@ -29,6 +29,9 @@ internal sealed class TestFileSystem : IFileSystem
     /// <summary>What <see cref="OpenRead"/> fails with instead of opening anything.</summary>
     public EngineError? OpenError { get; set; }
 
+    /// <summary>What <see cref="OpenRead"/> throws, which a file system shouldn't do for a failure.</summary>
+    public Exception? OpenException { get; set; }
+
     /// <summary>What every stream throws once it has given half of its bytes.</summary>
     public Exception? ReadError { get; set; }
 
@@ -52,6 +55,11 @@ internal sealed class TestFileSystem : IFileSystem
     public Result<Stream> OpenRead(string relativePath)
     {
         Opens++;
+        if (OpenException is { } exception)
+        {
+            throw exception;
+        }
+
         if (OpenError is { } error)
         {
             return error;
