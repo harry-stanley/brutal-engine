@@ -7,7 +7,7 @@ using static BrutalEngine.Input.Tests.ButtonRig;
 
 namespace BrutalEngine.Input.Tests;
 
-public sealed class ButtonActionTests
+public sealed partial class ButtonActionTests
 {
     // Any window: the rig's service reads them all. A window's own events have to name one.
     private static readonly WindowId _window = new(1);
