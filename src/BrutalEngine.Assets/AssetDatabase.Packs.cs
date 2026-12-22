@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 
@@ -67,7 +68,10 @@ public sealed partial class AssetDatabase
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
-    /// <exception cref="InvalidOperationException"><paramref name="pack"/> isn't mounted in this database.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="pack"/> isn't mounted in this database; or an asset of it is loaded, and the message names one.
+    /// Nothing changes then.
+    /// </exception>
     public void UnmountPack(AssetPack pack)
     {
         ThrowIfUnusable("AssetDatabase.UnmountPack");
@@ -75,6 +79,11 @@ public sealed partial class AssetDatabase
         if (!_packs.Contains(pack))
         {
             throw new InvalidOperationException($"Pack {pack.Name} isn't mounted in this asset database.");
+        }
+
+        if (_records.Find(record => record.Pack == pack) is AssetRecord loaded)
+        {
+            throw new InvalidOperationException($"Pack {pack.Name} can't be unmounted, because its asset {loaded.Id} is loaded.");
         }
 
         _packs.Remove(pack);
