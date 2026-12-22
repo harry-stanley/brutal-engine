@@ -10,7 +10,7 @@ namespace BrutalEngine.Importers;
 /// <remarks>
 /// <para>
 /// An object initialiser checks nothing. The rules in the properties' descriptions are checked where a declaration is
-/// used.
+/// used, as by <see cref="Meta.AssetMeta.CreateNew"/>.
 /// </para>
 /// <para>
 /// Immutable and safe to use from any thread, as long as nothing changes the list given as <see cref="Extensions"/>.

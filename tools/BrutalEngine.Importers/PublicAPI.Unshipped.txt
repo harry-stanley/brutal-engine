@@ -128,6 +128,7 @@ static BrutalEngine.Importers.ImportOutput.operator !=(BrutalEngine.Importers.Im
 static BrutalEngine.Importers.ImportOutput.operator ==(BrutalEngine.Importers.ImportOutput left, BrutalEngine.Importers.ImportOutput right) -> bool
 static BrutalEngine.Importers.ImporterInfo.operator !=(BrutalEngine.Importers.ImporterInfo? left, BrutalEngine.Importers.ImporterInfo? right) -> bool
 static BrutalEngine.Importers.ImporterInfo.operator ==(BrutalEngine.Importers.ImporterInfo? left, BrutalEngine.Importers.ImporterInfo? right) -> bool
+static BrutalEngine.Importers.Meta.AssetMeta.CreateNew(BrutalEngine.Importers.ImporterInfo! importer) -> BrutalEngine.Importers.Meta.AssetMeta!
 static BrutalEngine.Importers.Meta.AssetMeta.Read(System.ReadOnlySpan<byte> utf8Json, BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<BrutalEngine.Importers.Meta.AssetMeta!>
 static BrutalEngine.Importers.Meta.AssetMeta.operator !=(BrutalEngine.Importers.Meta.AssetMeta? left, BrutalEngine.Importers.Meta.AssetMeta? right) -> bool
 static BrutalEngine.Importers.Meta.AssetMeta.operator ==(BrutalEngine.Importers.Meta.AssetMeta? left, BrutalEngine.Importers.Meta.AssetMeta? right) -> bool

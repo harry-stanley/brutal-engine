@@ -23,7 +23,7 @@ namespace BrutalEngine.Importers.Meta;
 /// <para>
 /// An instance as returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> is immutable and safe to read from any
 /// thread: its <see cref="Assets"/> list is read-only and its <see cref="Settings"/> bytes are a copy no caller has.
-/// <see cref="WithAssets"/> and <see cref="WithSettings"/> check and copy what they are given and share the rest with the
+/// <see cref="CreateNew"/>'s are too. <see cref="WithAssets"/> and <see cref="WithSettings"/> check and copy what they are given and share the rest with the
 /// instance they are called on, so what they return is immutable when that instance is. An instance built with an object
 /// initialiser holds whatever values, list and memory the caller passed, unchecked until <see cref="ToJson"/>.
 /// </para>
@@ -45,8 +45,8 @@ public sealed record AssetMeta
 
     /// <summary>Gets the importer's settings: the sidecar's <c>settings</c> object as UTF-8 JSON.</summary>
     /// <value>
-    /// The settings object's JSON text as it was read, or as <see cref="WithSettings"/> was given it. From either, the
-    /// memory is a copy that never changes.
+    /// The settings object's JSON text as it was read, or as <see cref="WithSettings"/> was given it; <c>{}</c> from
+    /// <see cref="CreateNew"/>. From each, the memory is a copy that never changes.
     /// </value>
     public required ReadOnlyMemory<byte> Settings { get; init; }
 
@@ -194,6 +194,40 @@ public sealed record AssetMeta
         // neither fails nor returns null.
         MetaDocument document = JsonSerializer.Deserialize(utf8Json, MetaJsonContext.Default.MetaDocument)!;
         return new Result<AssetMeta>(FromDocument(document));
+    }
+
+    /// <summary>Makes the sidecar of a source that has none yet: an importer's defaults and a new id.</summary>
+    /// <param name="importer">The declaration of the importer that will cook the source.</param>
+    /// <returns>
+    /// A sidecar with the importer's <see cref="ImporterInfo.Id"/> and <see cref="ImporterInfo.SettingsVersion"/>,
+    /// <c>{}</c> as its <see cref="Settings"/>, which leaves every setting at its default,
+    /// <see cref="AssetCompression.Auto"/>, and one entry: the main asset, named <c>""</c>, with a new random id
+    /// (<see cref="AssetId.NewId"/>) on every call and the importer's <see cref="ImporterInfo.MainKind"/>.
+    /// <see cref="ToJson"/> can always write it.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="importer"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="importer"/> breaks a rule in the descriptions of its properties. The message is the first broken
+    /// rule, in the order <see cref="ImporterInfo.Id"/>, <see cref="ImporterInfo.Version"/>,
+    /// <see cref="ImporterInfo.SettingsVersion"/>, <see cref="ImporterInfo.Extensions"/>,
+    /// <see cref="ImporterInfo.MainKind"/> and <see cref="ImporterInfo.Fingerprint"/>.
+    /// </exception>
+    /// <remarks>
+    /// <see cref="ImporterInfo.CreatesMetaAutomatically"/> isn't looked at: whether to create a sidecar is the caller's
+    /// decision. Safe to call from any thread. Allocates the result and what checking the declaration takes.
+    /// </remarks>
+    public static AssetMeta CreateNew(ImporterInfo importer)
+    {
+        ArgumentNullException.ThrowIfNull(importer);
+        return ImporterInfoRules.Check(importer) is { } brokenRule
+            ? throw new ArgumentException(brokenRule, nameof(importer))
+            : new AssetMeta
+            {
+                Importer = importer.Id,
+                SettingsVersion = importer.SettingsVersion,
+                Settings = "{}"u8.ToArray(),
+                Assets = [new AssetMetaEntry(string.Empty, AssetId.NewId(), importer.MainKind)],
+            };
     }
 
     /// <summary>Gives this sidecar with other assets, as after an import that found new outputs.</summary>
