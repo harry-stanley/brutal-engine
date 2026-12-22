@@ -79,6 +79,16 @@ public sealed unsafe class AudioClipLoadTests : IDisposable
         ["Float32 one byte long"] = new(_float32, [.. _float32.Write(), 0], ErrorKind.InvalidData, "length 37, expected 36 "),
         ["header only"] = Invalid(_int16 with { Samples = [] }, "length 20, expected 26 "),
 
+        ["NaN first"] = Invalid(ClipPayloadWriter.Float32(2, float.NaN, 0f, 0f, 0f), "sample 0 is NaN,"),
+        ["NaN in the middle"] = Invalid(ClipPayloadWriter.Float32(1, 0f, float.NaN, 0f), "sample 1 is NaN,"),
+        ["NaN last"] = Invalid(ClipPayloadWriter.Float32(2, 0f, 0f, 0f, float.NaN), "sample 3 is NaN,"),
+        ["positive infinity"] = Invalid(ClipPayloadWriter.Float32(1, float.PositiveInfinity, 0f), "sample 0 is Infinity,"),
+        ["positive infinity last"] = Invalid(ClipPayloadWriter.Float32(1, 0f, float.PositiveInfinity), "sample 1 is Infinity,"),
+        ["negative infinity"] = Invalid(ClipPayloadWriter.Float32(1, float.NegativeInfinity, 0f), "sample 0 is -Infinity,"),
+        ["negative infinity last"] = Invalid(ClipPayloadWriter.Float32(1, 0f, float.NegativeInfinity), "sample 1 is -Infinity,"),
+        // Only Float32 samples have to be finite: these four Int16 samples are two NaNs when read as floats.
+        ["Int16 samples with the bits of a NaN"] = Valid(ClipPayloadWriter.Int16(2, -1, -1, -1, -1)),
+
         // The order: each row breaks two neighbouring checks, and the earlier one is reported. A FrameCount of 0 always
         // breaks LoopStart too.
         ["19 bytes and Version 0"] = new(_int16, (_int16 with { Version = 0 }).Write()[..19], ErrorKind.InvalidData, "length 19,"),
@@ -92,6 +102,8 @@ public sealed unsafe class AudioClipLoadTests : IDisposable
             HeaderOnly(1, 1, 0x2000_0001) with { LoopStart = 0x2000_0002 }, "FrameCount 536870913 makes"),
         ["LoopStart 3 and Reserved 1"] = Invalid(_int16 with { LoopStart = 3, Reserved = 1 }, "LoopStart 3,"),
         ["Reserved 1 and header only"] = Invalid(_int16 with { Reserved = 1, Samples = [] }, "Reserved 0x00000001,"),
+        ["one byte long and NaN"] = new(
+            _float32, [.. ClipPayloadWriter.Float32(1, float.NaN).Write(), 0], ErrorKind.InvalidData, "length 25, expected 24 "),
     };
 
     private readonly TrackingAllocator _tracking = new(new HeapAllocator(), nameof(AudioClipLoadTests));

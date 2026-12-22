@@ -33,7 +33,7 @@ internal readonly record struct ClipPayload(AudioFormat Format, AudioSampleForma
     private const int MaxChannels = 2;
     private const long MaxSampleBytes = 1L << 30;
 
-    /// <summary>Checks a payload: its header in field order, then its length.</summary>
+    /// <summary>Checks a payload: its header in field order, then its length, then its samples.</summary>
     /// <param name="payload">The whole payload.</param>
     /// <returns>
     /// The header, or the first failed check's error, naming the field. The kinds and the order are the ones
@@ -110,6 +110,15 @@ internal readonly record struct ClipPayload(AudioFormat Format, AudioSampleForma
                 $"length {payload.Length}, expected {HeaderSize + sampleBytes} ({frameCount} frames of {channels} x {sampleSize} bytes after the header)");
         }
 
+        if (sampleFormat == AudioSampleFormat.Float32)
+        {
+            Result finite = CheckFinite(payload[HeaderSize..]);
+            if (finite.TryGetError(out EngineError error))
+            {
+                return error;
+            }
+        }
+
         return new ClipPayload(new AudioFormat((int)sampleRate, channels), sampleFormat, (int)(sampleBytes / sampleSize), loopStart);
     }
 
@@ -134,6 +143,21 @@ internal readonly record struct ClipPayload(AudioFormat Format, AudioSampleForma
             Span<int> samples = MemoryMarshal.Cast<byte, int>(destination);
             BinaryPrimitives.ReverseEndianness(samples, samples);
         }
+    }
+
+    // The samples are counted over all channels, in payload order.
+    private static Result CheckFinite(ReadOnlySpan<byte> samples)
+    {
+        for (int offset = 0; offset < samples.Length; offset += sizeof(float))
+        {
+            float sample = BinaryPrimitives.ReadSingleLittleEndian(samples[offset..]);
+            if (!float.IsFinite(sample))
+            {
+                return Fail(ErrorKind.InvalidData, $"sample {offset / sizeof(float)} is {sample}, expected a finite value");
+            }
+        }
+
+        return Result.Success;
     }
 
     private static EngineError Fail(ErrorKind kind, FormattableString detail) =>

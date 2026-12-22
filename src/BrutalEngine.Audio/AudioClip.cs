@@ -199,7 +199,7 @@ public sealed unsafe class AudioClip : IDisposable
     /// version is 1; the sample format is 1 (<see cref="AudioSampleFormat.Int16"/>) or 2
     /// (<see cref="AudioSampleFormat.Float32"/>); 1 or 2 channels; the sample rate; at least 1 frame, and at most 1 GiB
     /// of samples; the loop start is less than the frame count; the reserved field is 0; the payload is exactly as long
-    /// as the header says.
+    /// as the header says; every <see cref="AudioSampleFormat.Float32"/> sample is finite.
     /// </para>
     /// <para>
     /// Native memory is allocated only after every check has passed, so a bad payload never reaches the allocator. Any
