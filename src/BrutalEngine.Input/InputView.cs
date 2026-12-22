@@ -50,9 +50,10 @@ namespace BrutalEngine.Input;
 /// </para>
 /// <para>
 /// A <see cref="ControlKind.MouseWheelStep"/> control is pressed and released by each whole notch of the wheel. Smaller
-/// amounts are gathered, over frames too, until they make a notch, and turning the other way starts over. A notch is over
-/// at once: it makes no edge while the action is pressed through another binding, and in an axis a wheel step always
-/// reads 0, as a control, a part or a modifier. Bind <see cref="ControlKind.MouseWheel"/> there.
+/// amounts are gathered, over frames too, until they make a notch, and turning the other way starts over. A sum that is at
+/// most 1/1024 short of a notch counts as one, because parts such as 1/120 don't add up exactly. A notch is over at once:
+/// it makes no edge while the action is pressed through another binding, and in an axis a wheel step always reads 0, as a
+/// control, a part or a modifier. Bind <see cref="ControlKind.MouseWheel"/> there.
 /// </para>
 /// <para>
 /// When the OS repeats a held key, each repeat adds a press edge, without a release edge, to the actions with

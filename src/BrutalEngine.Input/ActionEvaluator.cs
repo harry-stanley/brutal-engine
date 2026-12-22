@@ -32,6 +32,10 @@ namespace BrutalEngine.Input;
 /// </remarks>
 internal sealed class ActionEvaluator
 {
+    // How far below a whole notch a sum still counts as it: parts such as 1/120 aren't exact in binary, so all of a notch's
+    // parts can add up to slightly less than 1.
+    private const float NotchTolerance = 1f / 1024f;
+
     // The map's distinct controls in ascending order, each packed by Pack. The index in here identifies a control below.
     private readonly ulong[] _controls;
 
@@ -293,8 +297,8 @@ internal sealed class ActionEvaluator
     {
         ref float partial = ref _partialNotches[(int)component];
         float turned = MathF.Sign(partial) == -MathF.Sign(amount) ? amount : partial + amount;
-        float notches = MathF.Truncate(turned);
-        partial = turned - notches;
+        float notches = MathF.Truncate(turned + MathF.CopySign(NotchTolerance, turned));
+        partial = MathF.Abs(turned) > MathF.Abs(notches) ? turned - notches : 0f;
         int control = IndexOf(Pack(InputControl.ForMouseWheelStep(component, notches < 0f)));
         if (notches != 0f && control >= 0)
         {

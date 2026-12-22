@@ -31,7 +31,10 @@ public sealed partial class ButtonActionTests
         "scale=0.7,0.7 deadzone=0.1,0.9", "scale=3e38,1 scale=3,2 scale=0,1 normalize",
     ];
 
-    private static readonly Vector2[] _steps = [new(1, 0), new(-0.5f, 0.25f), new(0.25f, -2), new(-1, 1)];
+    // The fourth is almost a notch, as 120 times 1/120 is, and the last two add up to such a sum: 0.99999994.
+    private static readonly Vector2[] _steps =
+        [new(1, 0), new(-0.5f, 0.25f), new(0.25f, -2), new(-0.9999999f, 0.9999999f), new(-0.175f, 0.175f), new(-0.825f, 0.825f)];
+
     private static readonly Scancode[] _keys = [Scancode.W, Scancode.Z, Scancode.Lctrl];
     private static readonly MouseButton[] _buttons = [MouseButton.Left, MouseButton.Right];
 
@@ -55,8 +58,8 @@ public sealed partial class ButtonActionTests
         "a map set with a skip pending", "a masked key released", "a masked key beside a pressed action",
         "a release by the focus, masked", "a release by a restore, masked", "a release by a skip, masked",
         "a map with axes only", "a button below its threshold", "an axis with a choice", "an axis with a tie",
-        "a notch", "a notch while pressed", "a part of a notch forgotten", "a repeat", "a repeat of a key that isn't enough",
-        "a repeat, masked",
+        "a notch", "a notch while pressed", "a notch from a sum below 1", "a part of a notch forgotten",
+        "a repeat", "a repeat of a key that isn't enough", "a repeat, masked",
     ];
 
     // Up to 12 frames of up to 8 events. One in five comes after a skipped batch, and one in five after a new map. A binding
@@ -284,14 +287,16 @@ public sealed partial class ButtonActionTests
             Reach("a part of a notch forgotten", _notches.GetValueOrDefault(opposite) > 0);
             _notches[opposite] = 0;
             _notches[step] = _notches.GetValueOrDefault(step) + amount;
-            for (; _notches[step] >= 1; _notches[step]--)
+            for (; _notches[step] >= 1023f / 1024; _notches[step] = Math.Max(0, _notches[step] - 1))
             {
                 string[] uses = [.. _map.Where(action => action.Bindings.Any(b => b.Control.ToString() == step)).Select(action => action.Name)];
                 Reach("a notch while pressed", uses.Any(name => _reads.GetValueOrDefault(name).IsPressed));
                 int presses = _reads.Values.Sum(read => read.Presses);
                 _held[step] = ([step], false);
                 Evaluate();
-                Reach("a notch", _reads.Values.Sum(read => read.Presses) > presses);
+                bool isCounted = _reads.Values.Sum(read => read.Presses) > presses;
+                Reach("a notch", isCounted);
+                Reach("a notch from a sum below 1", isCounted && _notches[step] < 1);
                 _ = _held.Remove(step);
                 Evaluate();
             }

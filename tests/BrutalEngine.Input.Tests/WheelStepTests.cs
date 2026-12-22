@@ -11,12 +11,18 @@ public sealed class WheelStepTests
 {
     private static readonly string[] _directions = ["X+", "X-", "Y+", "Y-"];
 
-    // Each frame's wheel amount along the control's axis, then what an action of the control reads after it.
+    // Each frame's wheel amount along the control's axis, then what an action of the control reads after it. A flipped event
+    // turns an amount of 0 into -0. A sum of 1023/1024 is a notch and leaves nothing, and the next smaller float isn't one.
     [Theory]
     [InlineData("Y+", "0.5", "idle", "0.25", "idle", "0.25", "idle +1 -", "", "idle", "0.75", "idle", "0.25", "idle +1 -")]
     [InlineData("Y+", "1", "idle +1 -", "3", "idle +3 -", "2.75", "idle +2 -", "0.5", "idle +1 -", "0.75", "idle +1 -")]
     [InlineData("Y+", "0.75", "idle", "-0.25", "idle", "0.25", "idle", "0.75", "idle +1 -")]
     [InlineData("Y+", "0.5", "idle", "0", "idle", "0.5", "idle +1 -")]
+    [InlineData("Y+", "0.5", "idle", "-0", "idle", "0.5", "idle +1 -")]
+    [InlineData("Y+", "0.99", "idle", "0.01", "idle +1 -")]
+    [InlineData("Y+", "0.9990234375", "idle +1 -", "0.9990234", "idle")]
+    [InlineData("Y-", "0.9990234375", "idle", "-0.9985", "idle", "-0.5", "idle +1 -")]
+    [InlineData("Y-", "-0.9990233", "idle", "-0.001", "idle +1 -", "-2.9995", "idle +3 -")]
     [InlineData("Y+", "0.5 0.5 0.25 0.5", "idle +1 -", "0.25", "idle +1 -")]
     [InlineData("Y-", "-1", "idle +1 -", "-0.5", "idle", "0.25", "idle", "-0.5", "idle", "-0.5", "idle +1 -")]
     [InlineData("Y-", "-2.25", "idle +2 -", "-0.75", "idle +1 -", "5", "idle")]
@@ -37,6 +43,27 @@ public sealed class WheelStepTests
 
             rig.Frame(batch);
             Assert.Equal((i, framesAndReads[i + 1]), (i, rig["step"]));
+        }
+    }
+
+    // Ten notches up, then ten down, an event per frame. Parts such as 1/120 aren't exact in binary, and 120 of them add up to
+    // less than 1.
+    [Theory]
+    [InlineData(15)]
+    [InlineData(40)]
+    [InlineData(120)]
+    public void Notches_FromEqualParts(int parts)
+    {
+        ButtonRig rig = new(Map(("next", ["mouse-wheel:Y+"]), ("last", ["mouse-wheel:Y-"])));
+        InputBatch up = new InputBatch().Wheel(0, 1f / parts);
+        InputBatch down = new InputBatch().Wheel(0, -1f / parts);
+
+        for (int i = 1; i <= 20 * parts; i++)
+        {
+            bool isUp = i <= 10 * parts;
+            string read = i % parts == 0 ? "idle +1 -" : "idle";
+            rig.Frame(isUp ? up : down);
+            Assert.Equal((i, isUp ? read : "idle", isUp ? "idle" : read), (i, rig["next"], rig["last"]));
         }
     }
 
