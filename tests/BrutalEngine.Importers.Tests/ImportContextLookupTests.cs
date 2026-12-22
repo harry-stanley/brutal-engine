@@ -201,6 +201,29 @@ public sealed class ImportContextLookupTests
         Assert.Equal(expected.Skip(shift).Reverse().Concat(expected.Take(shift)).Select(e => e.TrimEnd('/')), given.Select(e => e.Name));
     }
 
+    // Windows allows a surrogate without its pair in a file name. UTF-8 has no form for one, and an encoder writes the same
+    // U+FFFD for each. The names are built here because an attribute's string would lose them too. By hand, for example:
+    //   printf 'a\355\240\200.png\0\1' | sha256sum
+    [Theory]
+    [InlineData("D800", ".png", "3e61d68c982be4077331c7950ffd8029026148352b8fd752c95e9721cc3b6c2b")]
+    [InlineData("D801", ".png", "96b0d5a01b33d9d9c257aebe9b675c1fa93996a9f936a2f140425d1f6785c58c")]
+    [InlineData("DFFF", ".png", "224816b52ba7ca3e93941cac48e4df44191a5ceacf440ca299e57a49da10bc42")]
+    [InlineData("FFFD", ".png", "cf02eef97447612d45c2d982ddc19d97a03eab37885963e5a6754e7d59f7406f")]
+    [InlineData("D83D DE00", ".png", "663456ef9567903b37f927297300ca73100f97f8396b20ba7de4905a495d8357")] // A pair: UTF-8.
+    [InlineData("D800 D83D DE00", ".png", "2f8b6d6f977df74ef4bc8ebf89a8d131c8c16e6df45c5a09a569c347758a8cbf")]
+    [InlineData("DE00 D83D", ".png", "0f6d2913c933e71258d32d2ac313cc58e9f475d290db150e02055af48efb0184")]
+    [InlineData("D800", "", "abc51cefda2ae8faee4633d8d5075bc6b23652ecf72d0f7ac576770dc921ec3c")]
+    public void ListDirectory_LoneSurrogate_IsHashedAsItsCodePoint(string utf16, string rest, string sha256)
+    {
+        string name = $"a{string.Concat(utf16.Split(' ').Select(unit => (char)Convert.ToUInt16(unit, 16)))}{rest}";
+        Put("res://deep", string.Empty);
+        _files.Listed = _ => new([new VfsEntry(name, VfsEntryKind.File, 1)]);
+
+        Assert.Equal(name, Assert.Single(Context().ListDirectory(VfsPath.Parse("res://deep")).Value).Name);
+
+        AssertRecord("res://deep", ImportReadKind.Listing, 1, Convert.FromHexString(sha256));
+    }
+
     /// <summary>How many entries a directory has; null: it isn't found.</summary>
     [Theory]
     [InlineData("res://deep/empty", 0)]

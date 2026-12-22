@@ -142,6 +142,29 @@ public sealed class ImportReadsTests
         Assert.Equal(expected, ImportReads.Matches(_mounts, read).Value);
     }
 
+    // Names that a plain UTF-8 encoder can't tell apart, because a surrogate without its pair becomes U+FFFD.
+    [Theory]
+    [InlineData(0xD800, 0xD801)]
+    [InlineData(0xD800, 0xFFFD)]
+    [InlineData(0xFFFD, 0xD801)]
+    public void RenamedLoneSurrogate_IsAChange(int first, int second)
+    {
+        PutEntries(string.Empty);
+        ReadRecorder reads = new();
+        ImportContext context = Context(_mounts, reads, new ImportLimits());
+        ListOne(first);
+        Assert.True(context.ListDirectory(_path).IsSuccess);
+        ImportRead read = Assert.Single(reads.ToList());
+        Assert.True(ImportReads.Matches(_mounts, read).Value);
+
+        ListOne(second);
+
+        Assert.False(ImportReads.Matches(_mounts, read).Value);
+        Assert.Equal(ErrorKind.Unavailable, context.ListDirectory(_path).Error.Kind);
+
+        void ListOne(int unit) => _files.Listed = _ => new([new VfsEntry($"a{(char)unit}.png", VfsEntryKind.File, 1)]);
+    }
+
     // Nothing is at a path whose scheme isn't mounted, as an import finds.
     [Theory]
     [InlineData(ImportReadKind.File, false)]
