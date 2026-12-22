@@ -109,6 +109,11 @@ public sealed partial class AssetDatabase
     /// also inside that <see cref="IAssetLoader{T}.Release"/>. Afterwards every copy of it is stale, and
     /// <see cref="LoadNow"/> reads the asset again and gives it another handle.
     /// </para>
+    /// <para>
+    /// An exception from a loader's <c>Release</c> is logged as an error. Its asset is unloaded all the same, and so are the
+    /// ones after it. When the log call throws too, as it does when a log sink runs out of memory, that exception reaches
+    /// the caller: the asset is still unloaded, and the next call unloads the ones after it.
+    /// </para>
     /// <para>With nothing to unload, this allocates nothing.</para>
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -125,10 +130,17 @@ public sealed partial class AssetDatabase
             {
                 AssetRecord record = first.Value;
                 _pending.RemoveFirst();
-                ReleaseObject(record, AssetReleaseReason.Unloaded);
-                _loaded.Remove(record.Id);
-                _records[(int)record.Handle.Index] = null;
-                _handles.Free(record.Handle);
+                try
+                {
+                    ReleaseObject(record, AssetReleaseReason.Unloaded);
+                }
+                finally
+                {
+                    // Also when an exception gets out: a load would otherwise give out the released object.
+                    _loaded.Remove(record.Id);
+                    _records[(int)record.Handle.Index] = null;
+                    _handles.Free(record.Handle);
+                }
             }
         }
         finally
@@ -161,11 +173,13 @@ public sealed partial class AssetDatabase
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            _log.Error($"Asset {record.Id}: its loader {record.Loader.LoaderType} threw while releasing it; the other assets are still released: {exception}");
+            _log.Error($"Asset {record.Id}: its loader {record.Loader.LoaderType} threw while releasing it; the other assets are still released: {ExceptionText.Full(exception)}");
         }
-
-        // After the object, which may read from it until it's released.
-        record.Content?.Release();
+        finally
+        {
+            // After the object, which may read from it until it's released. Also when the log call throws.
+            record.Content?.Release();
+        }
     }
 
     // Releases every loaded asset, the last loaded first, whether it has references or not.

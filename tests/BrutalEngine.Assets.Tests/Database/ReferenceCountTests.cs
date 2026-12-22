@@ -133,6 +133,21 @@ public sealed class ReferenceCountTests : IDisposable
     }
 
     [Fact]
+    public void LoadAsAnotherType_StaysPending()
+    {
+        Mount(Heroes(1));
+        AssetHandle<Hero> hero = Load(1);
+        _database.Release(hero);
+
+        Assert.Equal(ErrorKind.InvalidData, _database.LoadNow<BytesAsset>(Id(1)).Error.Kind);
+
+        Assert.Equal(0, _database.GetReferenceCount(hero));
+        _database.ProcessCompletions();
+        Assert.Equal(["1 Unloaded"], Released());
+        AssertStale(hero);
+    }
+
+    [Fact]
     public void LoadNow_AfterIt_LoadsAgain()
     {
         Mount(Heroes(1));
@@ -376,6 +391,200 @@ public sealed class ReferenceCountTests : IDisposable
         }
     }
 
+    [Fact]
+    public void ReadsInsideRelease_SeeWhatIsLoadedThen()
+    {
+        Mount(Heroes(3));
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(Load)];
+        Array.ForEach(heroes, _database.Release);
+        List<string> seen = [];
+        _heroes.OnCall = () => seen.Add(string.Join(' ', heroes.Select(Read)));
+
+        _database.ProcessCompletions();
+
+        // What was unloaded just before is stale. The asset itself and the ones that still wait can be read.
+        Assert.Equal(["1 2 3", "stale 2 3", "stale stale 3"], seen);
+
+        string Read(AssetHandle<Hero> handle)
+        {
+            try
+            {
+                return _database.Get(handle).Name;
+            }
+            catch (StaleHandleException)
+            {
+                return "stale";
+            }
+        }
+    }
+
+    [Fact]
+    public void ThrowingRelease_OthersStillUnload()
+    {
+        TestLoader broken = new("boss") { OnRelease = (_, _) => throw new TimeoutException("not ready") };
+        _database.RegisterLoader(broken);
+        PackEntry[] entries = Heroes(3);
+        entries[1] = entries[1] with { Kind = "boss" };
+        Mount(entries);
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(Load)];
+        Array.ForEach(heroes, _database.Release);
+
+        _database.ProcessCompletions();
+
+        Assert.All(heroes, AssertStale);
+        Assert.Equal(["1 Unloaded", "3 Unloaded"], Released());
+        Assert.Equal("2", Assert.Single(broken.Released).Asset.Name);
+        string line = Assert.Single(_sink.Entries);
+        Assert.StartsWith($"Error Assets: Asset {Id(2)}: its loader {typeof(TestLoader)} threw while releasing it", line, StringComparison.Ordinal);
+        Assert.Contains("System.TimeoutException: not ready", line, StringComparison.Ordinal);
+        Assert.Contains("   at ", line, StringComparison.Ordinal);
+
+        // The asset is gone: it isn't released again, and it can be loaded again.
+        _database.ProcessCompletions();
+        Assert.Single(broken.Released);
+        Assert.Equal(1, _database.GetReferenceCount(Load(2)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReleaseExceptionWithoutText_OthersStillUnload(bool dispose)
+    {
+        TestLoader loader = Streaming(hero =>
+        {
+            if (hero.Name == "2")
+            {
+                throw new TextlessException();
+            }
+        });
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(Load)];
+        Array.ForEach(heroes, _database.Release);
+
+        if (dispose)
+        {
+            _database.Dispose();
+        }
+        else
+        {
+            _database.ProcessCompletions();
+            Assert.All(heroes, AssertStale);
+            Assert.Equal(1, _database.GetReferenceCount(Load(1)));
+        }
+
+        Assert.Equal(dispose ? ["3", "2", "1"] : ["1", "2", "3"], loader.Released.Select(released => released.Asset.Name));
+        Assert.All(loader.Sources.Take(3), source => Assert.Equal(ErrorKind.Unavailable, source.OpenRead().Error.Kind));
+        Assert.Equal(
+            [$"Error Assets: Asset {Id(2)}: its loader {typeof(TestLoader)} threw while releasing it; the other assets are still released: {typeof(TextlessException)}"],
+            _sink.Entries);
+    }
+
+    [Fact]
+    public void LogFailsWhileUnloading_TheAssetIsGone()
+    {
+        using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
+        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        bool thrown = false;
+        TestLoader loader = Streaming(
+            hero =>
+            {
+                if (hero.Name == "2" && !thrown)
+                {
+                    thrown = true;
+                    throw new TimeoutException("not ready");
+                }
+            },
+            database);
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(LoadHere)];
+        Array.ForEach(heroes, database.Release);
+
+        Assert.Throws<InsufficientMemoryException>(database.ProcessCompletions);
+
+        // The second asset is unloaded, and the third one still waits.
+        Assert.Throws<StaleHandleException>(() => database.Get(heroes[1]));
+        Assert.Equal(ErrorKind.Unavailable, loader.Sources[1].OpenRead().Error.Kind);
+        Assert.Equal(("3", 0), (database.Get(heroes[2]).Name, database.GetReferenceCount(heroes[2])));
+
+        // A new load makes a new object, and the next call unloads the third asset.
+        AssetHandle<Hero> again = LoadHere(2);
+        Assert.Same(loader.Loaded[3], database.Get(again));
+        database.ProcessCompletions();
+        Assert.Throws<StaleHandleException>(() => database.Get(heroes[2]));
+        Assert.Equal(1, database.GetReferenceCount(again));
+        database.Dispose();
+
+        // Each of the four objects is released once.
+        Assert.Equal(
+            ["1 Unloaded", "2 Unloaded", "3 Unloaded", "2 DatabaseDisposed"],
+            loader.Released.Select(released => $"{released.Asset.Name} {released.Reason}"));
+        Assert.Same(loader.Loaded[1], loader.Released[1].Asset);
+        Assert.Same(loader.Loaded[3], loader.Released[3].Asset);
+
+        AssetHandle<Hero> LoadHere(int number) => database.LoadNow<Hero>(Id(number)).Value;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StreamAsset_SourceCloses(bool releaseThrows)
+    {
+        AssetContentSource? source = null;
+        bool openedInRelease = false;
+        TestLoader loader = Streaming(_ =>
+        {
+            openedInRelease = source!.OpenRead().IsSuccess;
+            if (releaseThrows)
+            {
+                throw new TimeoutException("not ready");
+            }
+        });
+        AssetHandle<Hero> hero = Load(2);
+        source = Assert.Single(loader.Sources);
+        using Stream before = source.OpenRead().Value;
+
+        // Without references, the source works until the unload, and until the object is released.
+        _database.Release(hero);
+        using (Stream waiting = source.OpenRead().Value)
+        {
+            Assert.Equal(2, waiting.ReadByte());
+        }
+
+        _database.ProcessCompletions();
+
+        Assert.True(openedInRelease);
+        Assert.Equal(ErrorKind.Unavailable, source.OpenRead().Error.Kind);
+        Assert.Equal(2, before.ReadByte());
+        Assert.Equal(-1, before.ReadByte());
+    }
+
+    [Fact]
+    public void Unmount_WaitsForTheUnload()
+    {
+        AssetPack pack = Mount(Heroes(3));
+        AssetPack other = Mount(Heroes(1, first: 4));
+        AssetHandle<Hero> kept = Load(4);
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(Load)];
+
+        // While one of its assets has references, the message names that one.
+        _database.Release(heroes[0]);
+        _database.Release(heroes[2]);
+        AssertRefused(pack, $"{Id(2)} is loaded.");
+
+        _database.Release(heroes[1]);
+        AssertRefused(pack, $"{Id(1)} has no references left but isn't unloaded: call ProcessCompletions first.");
+        Assert.Equal("1", _database.Get(heroes[0]).Name);
+
+        _database.ProcessCompletions();
+        _database.UnmountPack(pack);
+
+        Assert.Equal([false, false, false, true], Enumerable.Range(1, 4).Select(number => _database.Contains(Id(number))));
+        Assert.Equal("4", _database.Get(kept).Name);
+        AssertRefused(other, $"{Id(4)} is loaded.");
+
+        void AssertRefused(AssetPack refused, string reason) => Assert.Equal(
+            $"Pack game.bepack can't be unmounted, because its asset {reason}",
+            Assert.Throws<InvalidOperationException>(() => _database.UnmountPack(refused)).Message);
+    }
+
     // Ten assets, and a model of them written from the design note: the counts, the handles, the objects, the order of the
     // unloads, and what the loader saw. Every step is compared, and so is the disposal at the end.
     [Fact]
@@ -525,9 +734,23 @@ public sealed class ReferenceCountTests : IDisposable
         return pack;
     }
 
-    // Heroes 1 to count, each with its number as its name and its content.
-    private static PackEntry[] Heroes(int count) =>
-        [.. Enumerable.Range(1, count).Select(number => new PackEntry(Id(number).ToString(), "hero", [(byte)number]) { Path = $"{number}" })];
+    // Mounts heroes 1 to 3, whose loader, which this returns, takes its content as a stream.
+    private TestLoader Streaming(Action<Hero> onRelease, AssetDatabase? database = null)
+    {
+        TestLoader loader = new("strm")
+        {
+            TraitsToGive = new() { Content = AssetContentMode.Stream },
+            OnRelease = (hero, _) => onRelease(hero),
+        };
+        database ??= _database;
+        database.RegisterLoader(loader);
+        database.MountPack(Open([.. Heroes(3).Select(entry => entry with { Kind = "strm" })])).ThrowIfFailed();
+        return loader;
+    }
+
+    // Heroes from a number on, each with its number as its name and its content.
+    private static PackEntry[] Heroes(int count, int first = 1) =>
+        [.. Enumerable.Range(first, count).Select(number => new PackEntry(Id(number).ToString(), "hero", [(byte)number]) { Path = $"{number}" })];
 
     // The ids sort by number, so a pack's entries are in the order of theirs.
     private static AssetId Id(int number) => AssetId.Parse($"0f8fad5b-d9cb-469f-a165-70867728{number:0000}");

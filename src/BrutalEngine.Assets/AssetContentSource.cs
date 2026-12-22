@@ -14,10 +14,11 @@ namespace BrutalEngine.Assets;
 /// <remarks>
 /// <para>
 /// Only the asset database creates sources, one for each load (<see cref="AssetDatabase.LoadNow"/>). It owns them: a source
-/// stays usable while its asset is loaded, and ends when the asset is released or its load fails. Nothing disposes a source.
+/// stays usable while its asset is loaded. It ends when the asset is unloaded (<see cref="AssetDatabase.ProcessCompletions"/>),
+/// when the database is disposed, or when the load fails. Nothing disposes a source.
 /// </para>
 /// <para>
-/// Thread-safe: any thread may use any member, also while the database releases the asset. Each stream belongs to one
+/// Thread-safe: any thread may use any member, also while the database unloads the asset. Each stream belongs to one
 /// reader at a time, but several can be read at once.
 /// </para>
 /// </remarks>
@@ -56,13 +57,13 @@ public sealed class AssetContentSource
         Length = entry.Length;
     }
 
-    /// <summary>The content's size in bytes. It stays readable after the asset is released.</summary>
+    /// <summary>The content's size in bytes. It stays readable after the asset is unloaded.</summary>
     public long Length { get; }
 
     /// <summary>Opens a new stream over the content, from its start.</summary>
     /// <returns>
     /// The stream, at position 0, which the caller disposes; or <see cref="ErrorKind.Unavailable"/>, naming the asset,
-    /// when the asset was released or its pack disposed.
+    /// when the asset was unloaded or its pack disposed.
     /// </returns>
     /// <remarks>
     /// <para>
@@ -71,12 +72,12 @@ public sealed class AssetContentSource
     /// checksum, and a read that fails throws.
     /// </para>
     /// <para>
-    /// Releasing the asset doesn't end the streams that are already open. They work until the pack is disposed; their
+    /// Unloading the asset doesn't end the streams that are already open. They work until the pack is disposed; their
     /// reads then throw <see cref="ObjectDisposedException"/>.
     /// </para>
     /// <para>
     /// Opening reads nothing. It allocates the stream; or, when it fails, the error's message, and the pack's exception
-    /// too unless the asset was released before the call.
+    /// too unless the asset was unloaded before the call.
     /// </para>
     /// </remarks>
     public Result<Stream> OpenRead()
@@ -101,7 +102,7 @@ public sealed class AssetContentSource
     }
 
     /// <summary>
-    /// Ends the source, when its asset is released or its load fails: every later <see cref="OpenRead"/> returns
+    /// Ends the source, when its asset is unloaded or its load fails: every later <see cref="OpenRead"/> returns
     /// <see cref="ErrorKind.Unavailable"/>, and the streams that are open keep working. Calling it again does nothing.
     /// </summary>
     internal void Release() => _pack = null;

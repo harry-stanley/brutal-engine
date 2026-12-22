@@ -385,6 +385,44 @@ public sealed class LoadNowTests : IDisposable
         Assert.Equal(ErrorKind.Unavailable, Assert.Single(_streaming.Sources).OpenRead().Error.Kind);
     }
 
+    [Fact]
+    public void StreamLoader_LogFails_EndsItsSource()
+    {
+        using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
+        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        database.RegisterLoader(_streaming);
+        database.MountPack(Open(Entry(1, "strm", [1]))).ThrowIfFailed();
+        _streaming.OnCall = () => throw new TimeoutException("not ready");
+
+        Assert.Throws<InsufficientMemoryException>(() => database.LoadNow<Hero>(Id(1)).ToResult().ThrowIfFailed());
+
+        Assert.Equal(ErrorKind.Unavailable, Assert.Single(_streaming.Sources).OpenRead().Error.Kind);
+        Assert.False(database.TryGetRecord(Id(1), out _));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void LoaderExceptionWithoutText_FailsItsLoad(bool messageThrows, bool textThrows)
+    {
+        Mount(Entry(1, "strm", [1]));
+        _streaming.OnCall = () => throw new TextlessException(messageThrows, textThrows);
+
+        EngineError error = _database.LoadNow<Hero>(Id(1)).Error;
+
+        // Whichever text can't be read, the exception's type stands in for it.
+        string message = messageThrows ? typeof(TextlessException).ToString() : "a message";
+        string text = textThrows ? typeof(TextlessException).ToString() : "a text";
+        Assert.Equal(new EngineError(ErrorKind.Unspecified, $"asset {Id(1)}: its loader {typeof(TestLoader)} threw: {message}"), error);
+        Assert.Equal([$"Error Assets: Asset {Id(1)} failed to load, because its loader {typeof(TestLoader)} threw: {text}"], _sink.Entries);
+        Assert.Equal(ErrorKind.Unavailable, Assert.Single(_streaming.Sources).OpenRead().Error.Kind);
+
+        // Nothing is kept, and the database works afterwards.
+        _streaming.OnCall = null;
+        Assert.True(_database.LoadNow<Hero>(Id(1)).IsSuccess);
+    }
+
     // From inside Load, the arguments are wrong as well: the loader's mistake is reported before them. And the wrong thread
     // is reported before both.
     [Theory]

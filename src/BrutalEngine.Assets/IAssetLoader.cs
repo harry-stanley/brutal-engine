@@ -12,8 +12,9 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// A loader is registered with the asset database (<see cref="AssetDatabase.RegisterLoader"/>), which calls it to load the
 /// assets of its kind (<see cref="AssetDatabase.LoadNow"/>), so far only on its owner thread. A loader may read that
-/// database from <see cref="Load"/>, but not change it: the members that do throw
-/// <see cref="System.InvalidOperationException"/> there.
+/// database from <see cref="Load"/> and <see cref="Release"/>, but not change it: the members that do throw
+/// <see cref="System.InvalidOperationException"/> there. A <see cref="Release"/> that the disposal of the database calls
+/// can't read it either.
 /// </para>
 /// <para>
 /// <b>Threads.</b> <see cref="Load"/> runs where <see cref="AssetLoaderTraits.Thread"/> says. With

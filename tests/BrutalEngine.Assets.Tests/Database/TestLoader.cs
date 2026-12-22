@@ -114,6 +114,24 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
     public void Dispose() => Disposals++;
 }
 
+/// <summary>An exception of a loader whose message, full text or both throw when they are read.</summary>
+internal sealed class TextlessException(bool messageThrows = true, bool textThrows = true) : Exception
+{
+    public override string Message => messageThrows ? throw new NotSupportedException("no message") : "a message";
+
+    public override string ToString() => textThrows ? throw new TimeoutException("no text") : "a text";
+}
+
+/// <summary>A log sink that runs out of memory, which is the exception a log call lets through to its caller.</summary>
+internal sealed class FullSink : ILogSink
+{
+    public void Write(scoped in LogEntry entry) => throw new InsufficientMemoryException();
+
+    public void Flush()
+    {
+    }
+}
+
 /// <summary>Keeps every log entry as <c>Level Category: message</c>.</summary>
 internal sealed class RecordingSink : ILogSink
 {
