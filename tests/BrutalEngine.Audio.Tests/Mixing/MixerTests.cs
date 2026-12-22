@@ -243,6 +243,22 @@ public sealed class MixerTests
     }
 
     [Fact]
+    public void LateStart_ByALongTime_LandsExactly()
+    {
+        // 2^62 frames are mixed when a play for frame 1 arrives. Behind the first pass of 300 frames that leaves 2^62 - 301,
+        // which is 3 more than a multiple of the loop's 200 frames: the voice goes on at clip frame 103.
+        using EngineRig rig = new();
+        rig.SkipTo(1L << 62);
+        AudioPlayOptions options = new() { StartAt = new AudioTime(1), LoopStartFrame = 100, Loops = -1 };
+        _ = rig.Engine.Play(Ramp(rig, 300), options);
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(BlockFrames);
+
+        AssertFrames(BlockFrames, t => RampFrame(100 + ((3 + t) % 200)), samples);
+    }
+
+    [Fact]
     public void RandomPlays_MatchReference()
     {
         // Each format in mono and stereo. Sample i holds i + 1; in Int16 that is a fraction of 32,768.
@@ -357,6 +373,21 @@ public sealed class MixerTests
 
         void AssertStates(params AudioVoiceState[] expected) =>
             Assert.Equal(expected, [rig.Engine.GetState(first), rig.Engine.GetState(second), rig.Engine.GetState(third)]);
+    }
+
+    [Fact]
+    public void LastRepeat_IsPlayingToItsEnd()
+    {
+        // 600 frames in all: the last repeat begins in the second block and ends in the third.
+        using EngineRig rig = new();
+        AudioVoice voice = rig.Engine.Play(rig.Clip(frames: 300), new AudioPlayOptions { Loops = 1, LoopStartFrame = 0 });
+        rig.Engine.Update();
+
+        _ = rig.Render(2 * BlockFrames);
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
+
+        _ = rig.Render(BlockFrames);
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(voice));
     }
 
     [Theory]
@@ -526,16 +557,18 @@ public sealed class MixerTests
             for (int i = 0; i < Plays && goesOn(); i++)
             {
                 int frames = 1 + (i * 37 % 600);
+                int loopStart = frames / 2;
+                AudioPlayOptions options = new() { Loops = i % 3, LoopStartFrame = loopStart };
                 using (var clip = AudioClip.Create(Ones(frames), new AudioFormat(48_000, 2), memory))
                 {
-                    while (rig.Engine.Play(clip, new AudioPlayOptions()).IsNone && goesOn())
+                    while (rig.Engine.Play(clip, options).IsNone && goesOn())
                     {
                         rig.Engine.Update();
                     }
                 }
 
                 rig.Engine.Update();
-                expected += frames;
+                expected += frames + (options.Loops * (frames - loopStart));
             }
         });
 
