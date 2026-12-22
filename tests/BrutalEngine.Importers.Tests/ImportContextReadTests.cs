@@ -478,6 +478,41 @@ public sealed class ImportContextReadTests
         Assert.Equal((3, 32), Assert.Single(_reads.ToList().Select(r => (r.Length, r.Sha256.Length))));
     }
 
+    // Refused as the source, the same file can be read under the wider limit. All that is known of its length until then is
+    // that it is over the source's limit, which isn't a length to compare with.
+    [Fact]
+    public void RefusedSource_OfUnknownLength_CanBeReadAsAFile()
+    {
+        byte[] contents = Random(20);
+        ImportContext context = Context("res://deep/a", limits: new ImportLimits { MaxSourceBytes = 10, MaxReadBytes = 1000 });
+        Claim("unknown");
+        Write("res://deep/a", contents);
+        Assert.Equal(ErrorKind.InvalidData, context.ReadSource().Error.Kind);
+
+        Assert.Equal(contents, context.ReadFile(VfsPath.Parse("res://deep/a")).Value.Span);
+
+        ImportRead record = Assert.Single(_reads.ToList());
+        Assert.Equal(20, record.Length);
+        Assert.Equal(SHA256.HashData(contents), record.Sha256.Span);
+    }
+
+    // A claimed length is one to compare with, although nothing of the file was read.
+    [Fact]
+    public void RefusedSource_OfKnownLength_GrownSince_Changed()
+    {
+        ImportContext context = Context("res://deep/a", limits: new ImportLimits { MaxSourceBytes = 10, MaxReadBytes = 1000 });
+        Claim("known");
+        Write("res://deep/a", Random(20));
+        Assert.Equal(ErrorKind.InvalidData, context.ReadSource().Error.Kind);
+
+        Write("res://deep/a", Random(25));
+
+        Assert.Equal(
+            new EngineError(ErrorKind.Unavailable, "'res://deep/a' changed during the import"),
+            context.ReadFile(VfsPath.Parse("res://deep/a")).Error);
+        Assert.Equal((20, 0), Assert.Single(_reads.ToList().Select(r => (r.Length, r.Sha256.Length))));
+    }
+
     /// <summary>What a path has for the first and the second read: a file's bytes, nothing, or a directory.</summary>
     [Theory]
     [InlineData("abc", "abc", null)]
