@@ -7,9 +7,9 @@ namespace BrutalEngine.Audio.Mixing;
 /// The mixer's own record of the voice in a slot: all it needs to play the voice's clip, in native memory.
 /// </summary>
 /// <remarks>
-/// Two gains are multiplied: each side's own (the volume times the pan law) and the fade's. The sides' ramps run over a
-/// whole block, whether the voice sounds in all of it or not; the fade moves with the clip. Audio thread only. A zeroed
-/// record is a slot with no voice. Allocates nothing.
+/// Three gains are multiplied: each side's own (the volume times the pan law), the fade's and the pause's. The sides' ramps
+/// run over a whole block, whether the voice sounds in it or not; the other two move with the clip. Audio thread only. A
+/// zeroed record is a slot with no voice. Allocates nothing.
 /// </remarks>
 internal unsafe struct MixVoice
 {
@@ -37,11 +37,14 @@ internal unsafe struct MixVoice
     /// <summary>The clip's frame that plays next; less than <see cref="FrameCount"/>.</summary>
     internal long Position;
 
-    /// <summary>The output frame the voice starts at.</summary>
+    /// <summary>The output frame the voice starts at; when it passes while the voice is paused, the voice starts at the resume.</summary>
     internal long StartAt;
 
     /// <summary>Whether the voice's first frame has been played.</summary>
     internal bool HasStarted;
+
+    /// <summary>Whether the voice was last asked to pause, or to start paused, rather than to play on.</summary>
+    internal bool IsPaused;
 
     /// <summary>The state the owner thread was last told.</summary>
     internal AudioVoiceState Reported;
@@ -61,8 +64,19 @@ internal unsafe struct MixVoice
     /// <summary>The gain of the fade-in, its frames counted from <see cref="Position"/>.</summary>
     internal GainRamp Fade;
 
+    /// <summary>The gain of pausing and resuming, its frames counted from <see cref="Position"/>.</summary>
+    internal GainRamp Pause;
+
+    /// <summary>Gets whether the voice is paused and silent: its clip doesn't move until it's resumed.</summary>
+    internal readonly bool IsHeld => IsPaused && Pause.FramesLeft == 0;
+
     /// <summary>Gets the state to tell the owner thread.</summary>
-    internal readonly AudioVoiceState State => HasStarted ? AudioVoiceState.Playing : AudioVoiceState.Pending;
+    internal readonly AudioVoiceState State =>
+        IsHeld ? AudioVoiceState.Paused : HasStarted ? AudioVoiceState.Playing : AudioVoiceState.Pending;
+
+    /// <summary>Gets how many frames can play in a row: up to the clip's end, or to the end of a pause's ramp.</summary>
+    internal readonly long FramesInARow =>
+        IsPaused ? Math.Min(FrameCount - Position, Pause.FramesLeft) : FrameCount - Position;
 
     /// <summary>Takes a gain to another value: with a ramp, or at once while nothing of the voice has been heard.</summary>
     /// <param name="ramp">The gain, one of this voice's.</param>
@@ -71,14 +85,14 @@ internal unsafe struct MixVoice
     internal readonly void Change(ref GainRamp ramp, float gain, int frames) => ramp = HasStarted ? ramp.To(gain, frames) : new(gain);
 
     /// <summary>Adds the clip's frames from <see cref="Position"/> on to a stretch of the output, without moving on.</summary>
-    /// <param name="output">Whole stereo frames, at most as many as the clip has left.</param>
+    /// <param name="output">Whole stereo frames, at most <see cref="FramesInARow"/>.</param>
     /// <param name="blockFrame">The place of its first frame in the block.</param>
     internal readonly void AddTo(Span<float> output, int blockFrame)
     {
         // A mono clip's one sample plays on both sides.
         int right = Channels - 1;
         long sample = Position * Channels;
-        bool ramps = Left.FramesLeft > 0 || Right.FramesLeft > 0 || Fade.FramesLeft > 0;
+        bool ramps = Left.FramesLeft > 0 || Right.FramesLeft > 0 || Fade.FramesLeft > 0 || Pause.FramesLeft > 0;
         (float leftGain, float rightGain) = GainsAt(blockFrame, 0);
         for (int i = 0; i + 1 < output.Length; i += 2)
         {
@@ -95,13 +109,14 @@ internal unsafe struct MixVoice
 
     /// <summary>
     /// Moves the clip on by any number of frames, from its end to the loop start for as long as repeats are left, and the
-    /// fade with it.
+    /// fade and the pause's ramp with it.
     /// </summary>
     /// <param name="frames">The frames, 0 or more.</param>
     /// <returns><see langword="false"/> when that goes past the voice's last frame: the voice has ended.</returns>
     internal bool Advance(long frames)
     {
         Fade.Advance(frames);
+        Pause.Advance(frames);
         long left = FrameCount - Position;
         if (frames < left)
         {
@@ -127,7 +142,7 @@ internal unsafe struct MixVoice
 
     private readonly (float Left, float Right) GainsAt(int blockFrame, int ahead)
     {
-        float gain = Fade.At(ahead);
+        float gain = Fade.At(ahead) * Pause.At(ahead);
         return (Left.At(blockFrame + ahead) * gain, Right.At(blockFrame + ahead) * gain);
     }
 

@@ -25,12 +25,14 @@ namespace BrutalEngine.Audio.Mixing;
 /// </para>
 /// <para>
 /// A change of volume or pan ramps over the block that takes it, to the last value it brings. A fade-in counts the
-/// voice's own frames, those a late start skips included. No ramp is needed where nothing is heard, so whatever changes
-/// before the voice's first frame applies at once.
+/// voice's own frames, those a late start skips included. Pausing and resuming ramp over 5 ms from the gain they find:
+/// the clip plays on during the ramp down, then keeps its place. No ramp is needed where nothing is heard, so whatever
+/// changes before the voice's first frame applies at once. A start frame that passes while the voice is paused isn't late:
+/// the voice starts with the block that takes the resume, from its first frame.
 /// </para>
 /// <para>
-/// What it doesn't do yet: a stop, a pause and a pitch are taken and dropped. A clip advances one of its frames per
-/// output frame, whatever its rate. The voices add up straight into the output, which isn't clamped.
+/// What it doesn't do yet: a stop is taken and dropped, and so is a pitch. A clip advances one of its frames per output
+/// frame, whatever its rate. The voices add up straight into the output, which isn't clamped.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
@@ -186,7 +188,8 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             Fade = fadeIn > 0f ? new GainRamp(0f).To(1f, FadeFrames(fadeIn)) : new GainRamp(1f),
         };
         ChangeSides(ref voice);
-        if (command.Frame > 0 && command.Frame < blockStart)
+        ChangePause(ref voice, in command);
+        if (!voice.IsPaused && command.Frame > 0 && command.Frame < blockStart)
         {
             LateStarts++;
             if (!voice.Advance(blockStart - command.Frame))
@@ -196,10 +199,13 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         }
     }
 
-    private static void Change(ref MixVoice voice, in AudioCommand command)
+    private void Change(ref MixVoice voice, in AudioCommand command)
     {
         switch (command.Kind)
         {
+            case AudioCommandKind.SetPaused:
+                ChangePause(ref voice, in command);
+                break;
             case AudioCommandKind.SetVolume:
                 voice.Volume = command.GetParameter(AudioCommand.VolumeWord);
                 ChangeSides(ref voice);
@@ -220,15 +226,27 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         voice.Change(ref voice.Right, voice.Volume * right, BlockFrames);
     }
 
+    // Only a change starts a ramp: asked again and again to pause, a voice still falls silent.
+    private void ChangePause(ref MixVoice voice, in AudioCommand command)
+    {
+        bool paused = command.Parameters[AudioCommand.PausedWord] != 0;
+        if (paused != voice.IsPaused || !voice.HasStarted)
+        {
+            voice.IsPaused = paused;
+            voice.Change(ref voice.Pause, paused ? 0f : 1f, _shortestFade);
+        }
+    }
+
     // Adds a voice's part of the block, and reports its state when that has changed.
     private void Mix(ref MixVoice voice, long blockStart)
     {
-        // Each turn plays up to the clip's end or the block's; a repeat goes on right behind the end.
+        // Each turn plays up to the clip's end, the silence of a pause or the block's end; a repeat goes on right behind the
+        // clip's end.
         int done = (int)Math.Clamp(voice.StartAt - blockStart, 0, BlockFrames);
-        while (done < BlockFrames)
+        while (done < BlockFrames && !voice.IsHeld)
         {
             voice.HasStarted = true;
-            int count = (int)Math.Min(BlockFrames - done, voice.FrameCount - voice.Position);
+            int count = (int)Math.Min(BlockFrames - done, voice.FramesInARow);
             voice.AddTo(Block.Slice(done * Channels, count * Channels), done);
             done += count;
             if (!voice.Advance(count))
