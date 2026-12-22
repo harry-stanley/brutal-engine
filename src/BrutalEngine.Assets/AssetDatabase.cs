@@ -44,6 +44,10 @@ namespace BrutalEngine.Assets;
 /// work. In a <c>Release</c> that <see cref="Dispose"/> calls, no member works.
 /// </para>
 /// <para>
+/// An exception from a loader's <c>Load</c> or <c>Release</c> is a bug in the loader. It never reaches the game: the
+/// database logs it as an error, by its type alone when its own text throws, and carries on.
+/// </para>
+/// <para>
 /// <b>Threads.</b> The thread that calls <see cref="Create"/> owns the database. Every other member,
 /// <see cref="Dispose"/> included, throws <see cref="WrongThreadException"/> naming it when called from another thread,
 /// in every build.

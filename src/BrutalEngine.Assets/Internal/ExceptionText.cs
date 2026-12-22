@@ -1,0 +1,35 @@
+using System;
+
+namespace BrutalEngine.Assets.Internal;
+
+/// <summary>
+/// The text of an exception that a loader threw. Its <see cref="Exception.Message"/> and
+/// <see cref="Exception.ToString"/> are the game's code too, so they can throw themselves, and what the database still has
+/// to do after a loader's exception must not depend on them.
+/// </summary>
+internal static class ExceptionText
+{
+    /// <summary>Gets an exception's message.</summary>
+    /// <param name="exception">The exception.</param>
+    /// <returns>The message, or the name of the exception's type when reading the message throws.</returns>
+    internal static string Message(Exception exception) => Read(exception, static e => e.Message);
+
+    /// <summary>Gets an exception's full text, usually with its stack.</summary>
+    /// <param name="exception">The exception.</param>
+    /// <returns>The text, or the name of the exception's type when making the text throws.</returns>
+    internal static string Full(Exception exception) => Read(exception, static e => e.ToString());
+
+    private static string Read(Exception exception, Func<Exception, string> read)
+    {
+        try
+        {
+            return read(exception);
+        }
+#pragma warning disable CA1031 // The text is only for a log line or an error's message, and any exception from it would hide the one it describes.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return exception.GetType().ToString();
+        }
+    }
+}

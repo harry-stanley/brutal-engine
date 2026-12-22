@@ -109,6 +109,10 @@ public sealed partial class AssetDatabase
     /// also inside that <see cref="IAssetLoader{T}.Release"/>. Afterwards every copy of it is stale, and
     /// <see cref="LoadNow"/> reads the asset again and gives it another handle.
     /// </para>
+    /// <para>
+    /// An exception from a loader's <c>Release</c> is logged as an error. Its asset is unloaded all the same, and so are the
+    /// ones after it.
+    /// </para>
     /// <para>With nothing to unload, this allocates nothing.</para>
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -161,7 +165,7 @@ public sealed partial class AssetDatabase
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            _log.Error($"Asset {record.Id}: its loader {record.Loader.LoaderType} threw while releasing it; the other assets are still released: {exception}");
+            _log.Error($"Asset {record.Id}: its loader {record.Loader.LoaderType} threw while releasing it; the other assets are still released: {ExceptionText.Full(exception)}");
         }
 
         // After the object, which may read from it until it's released.

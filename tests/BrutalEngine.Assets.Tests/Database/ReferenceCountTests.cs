@@ -376,6 +376,39 @@ public sealed class ReferenceCountTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReleaseExceptionWithoutText_OthersStillUnload(bool dispose)
+    {
+        TestLoader loader = Streaming(hero =>
+        {
+            if (hero.Name == "2")
+            {
+                throw new TextlessException();
+            }
+        });
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(Load)];
+        Array.ForEach(heroes, _database.Release);
+
+        if (dispose)
+        {
+            _database.Dispose();
+        }
+        else
+        {
+            _database.ProcessCompletions();
+            Assert.All(heroes, AssertStale);
+            Assert.Equal(1, _database.GetReferenceCount(Load(1)));
+        }
+
+        Assert.Equal(dispose ? ["3", "2", "1"] : ["1", "2", "3"], loader.Released.Select(released => released.Asset.Name));
+        Assert.All(loader.Sources.Take(3), source => Assert.Equal(ErrorKind.Unavailable, source.OpenRead().Error.Kind));
+        Assert.Equal(
+            [$"Error Assets: Asset {Id(2)}: its loader {typeof(TestLoader)} threw while releasing it; the other assets are still released: {typeof(TextlessException)}"],
+            _sink.Entries);
+    }
+
     // Ten assets, and a model of them written from the design note: the counts, the handles, the objects, the order of the
     // unloads, and what the loader saw. Every step is compared, and so is the disposal at the end.
     [Fact]
@@ -523,6 +556,19 @@ public sealed class ReferenceCountTests : IDisposable
         AssetPack pack = AssetPack.Open(new MemoryStream(PackWriter.Write(entries)), "game.bepack").Value;
         _opened.Add(pack);
         return pack;
+    }
+
+    // Mounts heroes 1 to 3, whose loader, which this returns, takes its content as a stream.
+    private TestLoader Streaming(Action<Hero> onRelease)
+    {
+        TestLoader loader = new("strm")
+        {
+            TraitsToGive = new() { Content = AssetContentMode.Stream },
+            OnRelease = (hero, _) => onRelease(hero),
+        };
+        _database.RegisterLoader(loader);
+        Mount([.. Heroes(3).Select(entry => entry with { Kind = "strm" })]);
+        return loader;
     }
 
     // Heroes 1 to count, each with its number as its name and its content.

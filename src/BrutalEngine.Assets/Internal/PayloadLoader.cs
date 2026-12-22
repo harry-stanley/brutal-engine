@@ -27,7 +27,7 @@ internal static class PayloadLoader
     /// <param name="cancellationToken">Passed on to the loader. Nothing else looks at it.</param>
     /// <param name="content">
     /// The source the loader was given, which the caller ends once it has released the object; <see langword="null"/> for a
-    /// loader that takes bytes. When this fails, the source has ended already.
+    /// loader that takes bytes. When this fails, also with an exception, the source has ended already.
     /// </param>
     /// <returns>
     /// The object, never <see langword="null"/>, which the caller releases through <paramref name="loader"/>. Or the
@@ -51,16 +51,23 @@ internal static class PayloadLoader
 
         // Opening the pack checked that Length is at most Array.MaxLength.
         byte[] data = content is null ? GC.AllocateUninitializedArray<byte>((int)entry.Length) : [];
-        Result<object> loaded = Read(pack, index, content is not null, data).TryGetError(out EngineError unread)
-            ? unread
-            : Call(entry, data, content, loader, log, cancellationToken);
-        if (loaded.IsFailure)
+        bool succeeded = false;
+        try
         {
-            // The loader may have kept it.
-            content?.Release();
+            Result<object> loaded = Read(pack, index, content is not null, data).TryGetError(out EngineError unread)
+                ? unread
+                : Call(entry, data, content, loader, log, cancellationToken);
+            succeeded = loaded.IsSuccess;
+            return loaded;
         }
-
-        return loaded;
+        finally
+        {
+            if (!succeeded)
+            {
+                // The loader may have kept it.
+                content?.Release();
+            }
+        }
     }
 
     private static Result Read(AssetPack pack, int index, bool streams, byte[] data)
@@ -107,9 +114,9 @@ internal static class PayloadLoader
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            log.Error($"Asset {entry.Id} failed to load, because its loader {loader.LoaderType} threw: {exception}");
+            log.Error($"Asset {entry.Id} failed to load, because its loader {loader.LoaderType} threw: {ExceptionText.Full(exception)}");
             return new EngineError(
-                ErrorKind.Unspecified, $"asset {entry.Id}: its loader {loader.LoaderType} threw: {exception.Message}");
+                ErrorKind.Unspecified, $"asset {entry.Id}: its loader {loader.LoaderType} threw: {ExceptionText.Message(exception)}");
         }
     }
 
