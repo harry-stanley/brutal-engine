@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "shaders": [
+    {
+      "source": "sprite2d.slang",
+      "entries": [
+        { "name": "vertexMain", "stage": "vertex" },
+        { "name": "fragmentMain", "stage": "fragment" }
+      ],
+      "matrixLayout": "column-major"
+    }
+  ]
+}

@@ -15,4 +15,12 @@
     <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
     <ProjectReference Include="../BrutalEngine.Assets/BrutalEngine.Assets.csproj" />
   </ItemGroup>
+
+  <!--
+    The sprite shader's cooked SPIR-V (ADR-0012): Shaders/shaders.cook.json lists the source, and CI's cook job cooks it
+    again and fails on any byte difference. The renderer reads the modules by these resource names.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders/*.spv" LogicalName="BrutalEngine.Rendering2D.Shaders.%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
