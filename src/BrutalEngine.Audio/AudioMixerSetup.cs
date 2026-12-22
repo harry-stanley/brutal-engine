@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using BrutalEngine.Audio.Effects;
+using BrutalEngine.Audio.Internal;
+using BrutalEngine.Core;
+
+namespace BrutalEngine.Audio;
+
+/// <summary>
+/// The bus graph of a mixer as data: every bus with its parent, volume, pan, mute, solo and effects
+/// (docs/design/audio.md section 1, "Mixer setup and effects").
+/// </summary>
+/// <remarks>
+/// <para>
+/// Five buses exist in every setup: <c>master</c>, which every other bus leads to, and <c>music</c>, <c>sfx</c>,
+/// <c>ui</c> and <c>voice</c>. A setup lists a built-in bus to set its values. One it leaves out has the defaults of
+/// <see cref="AudioBusSetup"/>, with no effects, so <c>new AudioMixerSetup()</c> stands for the five built-in buses
+/// without a limiter. Only <see cref="Default"/> puts one on <c>master</c>.
+/// </para>
+/// <para>
+/// Setting a property checks nothing, and the audio engine takes no mixer setup yet. A valid setup follows the rules in
+/// the property docs here and on <see cref="AudioBusSetup"/>.
+/// </para>
+/// <para>
+/// An immutable record. <see cref="Buses"/> is kept as given, not copied: equality is the compiler's record equality,
+/// which compares that list by reference, not by its buses.
+/// </para>
+/// <para>
+/// Safe to read from any thread while no thread changes the lists it holds. Creating a setup, with
+/// <see cref="Default"/> or a <see langword="with"/> expression too, allocates it; no other public member allocates,
+/// except <c>ToString</c>.
+/// </para>
+/// </remarks>
+public sealed record AudioMixerSetup
+{
+    private const string Master = "master";
+    private const int MaxBuses = 64;
+    private const int MaxEffects = 4;
+
+    // The most characters of a name that a message shows, which is all of a valid one.
+    private const int MaxShownChars = 64;
+
+    /// <summary>
+    /// The setup to start from: the five built-in buses with their defaults, and one effect, a limiter on <c>master</c>
+    /// with a ceiling of -1 dBFS and a release of 100 ms.
+    /// </summary>
+    /// <value>A new object each time. Allocates.</value>
+    public static AudioMixerSetup Default => new()
+    {
+        Buses =
+        [
+            new() { Name = Master, Effects = [AudioEffectSettings.Limiter(new(CeilingDb: -1f, ReleaseMs: 100f))] },
+            new() { Name = "music" },
+            new() { Name = "sfx" },
+            new() { Name = "ui" },
+            new() { Name = "voice" },
+        ],
+    };
+
+    /// <summary>The buses the setup gives values to, in any order.</summary>
+    /// <value>
+    /// Empty by default. At most 64 buses, counting the built-in ones the list leaves out, so at most 59 besides the
+    /// built-in ones; none of them <see langword="null"/>.
+    /// </value>
+    public IReadOnlyList<AudioBusSetup> Buses { get; init; } = [];
+
+    /// <summary>
+    /// Checks the setup and returns every bus it stands for: the ones in <see cref="Buses"/> in their order, then the
+    /// built-in ones it leaves out, with their defaults, in the order <c>master</c>, <c>music</c>, <c>sfx</c>,
+    /// <c>ui</c>, <c>voice</c>.
+    /// </summary>
+    /// <returns>
+    /// <para>
+    /// The buses, each with its parent's index and a copy of its effects, so changing the setup's lists afterwards doesn't
+    /// change them. Otherwise the first problem, as <see cref="ErrorKind.InvalidData"/> with the message
+    /// <c>mixer setup: bus 3 'steps': Volume is 5, expected 0 to 4</c>. It names the bus by its index and name, and an
+    /// effect by its index, kind and field; a <see langword="null"/> bus has only its index, and a <see langword="null"/>
+    /// list and too many buses are about no bus.
+    /// </para>
+    /// <para>
+    /// The checks, in order: <see cref="Buses"/> isn't <see langword="null"/>. For one bus after another: it isn't
+    /// <see langword="null"/>; its name's grammar; no bus before it has that name; <see cref="AudioBusSetup.Volume"/>;
+    /// <see cref="AudioBusSetup.Pan"/>; <see cref="AudioBusSetup.Effects"/> isn't <see langword="null"/> and holds at most
+    /// 4; the effects, one after another. Then the number of buses, the built-in ones included; every parent, which must
+    /// exist, and which <c>master</c> must not have; and last, cycles.
+    /// </para>
+    /// <para>
+    /// A cycle's message lists exactly the buses in it, each before the one it feeds, as <c>a -> b -> a</c>. It starts
+    /// with the one that comes first in <see cref="Buses"/>, whichever buses lead into the cycle; with several cycles,
+    /// that also decides which one is reported.
+    /// </para>
+    /// <para>
+    /// A message doesn't depend on the culture. A name that breaks the grammar can hold anything, so only its first 64
+    /// characters are shown, then <c>...</c> if there are more, with everything but printable ASCII written as
+    /// <c>\uXXXX</c>.
+    /// </para>
+    /// </returns>
+    /// <remarks>Allocates. Safe to call from any thread while no thread changes the setup's lists.</remarks>
+    internal Result<ResolvedBus[]> Resolve()
+    {
+        if (Buses is null)
+        {
+            return Invalid("Buses is null");
+        }
+
+        List<AudioBusSetup> buses = [];
+        Dictionary<string, int> indices = new(StringComparer.Ordinal);
+        foreach (AudioBusSetup? given in Buses)
+        {
+            if (given is null)
+            {
+                return Invalid($"bus {buses.Count} is null");
+            }
+
+            // Copied before the checks, so that what is checked is what is kept.
+            AudioBusSetup bus = given.Effects is null ? given : given with { Effects = [.. given.Effects] };
+            if (FindProblem(bus, indices) is { } problem)
+            {
+                return Invalid(buses.Count, bus, problem);
+            }
+
+            indices.Add(bus.Name, buses.Count);
+            buses.Add(bus);
+        }
+
+        foreach (string name in (ReadOnlySpan<string>)[Master, "music", "sfx", "ui", "voice"])
+        {
+            if (indices.TryAdd(name, buses.Count))
+            {
+                buses.Add(new() { Name = name });
+            }
+        }
+
+        return buses.Count > MaxBuses
+            ? Invalid($"{buses.Count} buses with the built-in ones, expected at most {MaxBuses}")
+            : Connect(buses, indices);
+    }
+
+    /// <summary>Finds every bus's parent and refuses cycles.</summary>
+    private static Result<ResolvedBus[]> Connect(List<AudioBusSetup> buses, Dictionary<string, int> indices)
+    {
+        var resolved = new ResolvedBus[buses.Count];
+        for (int i = 0; i < resolved.Length; i++)
+        {
+            AudioBusSetup bus = buses[i];
+            int parent = -1;
+            if (bus.Name == Master)
+            {
+                if (bus.Parent is not null)
+                {
+                    return Invalid(i, bus, "it must have no parent");
+                }
+            }
+            else if (!indices.TryGetValue(bus.Parent ?? Master, out parent))
+            {
+                return Invalid(i, bus, $"its parent '{Printable(bus.Parent!)}' isn't a bus of the setup");
+            }
+
+            resolved[i] = new(bus, parent);
+        }
+
+        for (int i = 0; i < resolved.Length; i++)
+        {
+            // A bus is in a cycle when following the parents from it leads back to it. A walk that gets caught in a cycle
+            // the bus isn't part of never does, so it ends after as many steps as there are buses.
+            int at = resolved[i].ParentIndex;
+            for (int steps = 1; at >= 0 && at != i && steps < resolved.Length; steps++)
+            {
+                at = resolved[at].ParentIndex;
+            }
+
+            if (at == i)
+            {
+                return Invalid(i, buses[i], $"its parents form a cycle: {DescribeCycle(resolved, i)}");
+            }
+        }
+
+        return resolved;
+    }
+
+    /// <summary>Names a cycle's buses from one of them back to it, each before the one it feeds.</summary>
+    private static string DescribeCycle(ResolvedBus[] buses, int start)
+    {
+        StringBuilder names = new(buses[start].Bus.Name);
+        int at = start;
+        do
+        {
+            at = buses[at].ParentIndex;
+            _ = names.Append(" -> ").Append(buses[at].Bus.Name);
+        }
+        while (at != start);
+        return names.ToString();
+    }
+
+    /// <summary>Checks everything about a bus but its parent, and returns the first problem or null.</summary>
+    private static string? FindProblem(AudioBusSetup bus, Dictionary<string, int> indices)
+    {
+        if (bus.Name is null || !AudioName.IsValid(bus.Name))
+        {
+            return "the name must be 1 to 64 characters from a-z, 0-9, '.', '_' and '-'";
+        }
+
+        if (indices.TryGetValue(bus.Name, out int other))
+        {
+            return $"the name is already used by bus {other}";
+        }
+
+        if (!EffectRange.Contains(bus.Volume, 0f, 4f))
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"Volume is {bus.Volume}, expected 0 to 4");
+        }
+
+        if (!EffectRange.Contains(bus.Pan, -1f, 1f))
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"Pan is {bus.Pan}, expected -1 to 1");
+        }
+
+        if (bus.Effects is null)
+        {
+            return "Effects is null";
+        }
+
+        if (bus.Effects.Count > MaxEffects)
+        {
+            return $"{bus.Effects.Count} effects, expected at most {MaxEffects}";
+        }
+
+        for (int i = 0; i < bus.Effects.Count; i++)
+        {
+            if (!bus.Effects[i].TryValidate(out string? field))
+            {
+                return $"effect {i} ({bus.Effects[i].Kind}): {field} isn't valid";
+            }
+        }
+
+        return null;
+    }
+
+    private static EngineError Invalid(int index, AudioBusSetup bus, string problem) =>
+        Invalid($"bus {index} {(bus.Name is null ? "(no name)" : $"'{Printable(bus.Name)}'")}: {problem}");
+
+    private static EngineError Invalid(string problem) => new(ErrorKind.InvalidData, "mixer setup: " + problem);
+
+    /// <summary>A name as a message shows it: cut to its first 64 characters, with everything but printable ASCII escaped.</summary>
+    private static string Printable(string name)
+    {
+        StringBuilder printable = new();
+        foreach (char c in name.AsSpan(0, Math.Min(name.Length, MaxShownChars)))
+        {
+            _ = c is >= ' ' and <= '~'
+                ? printable.Append(c)
+                : printable.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}");
+        }
+
+        return name.Length > MaxShownChars ? printable.Append("...").ToString() : printable.ToString();
+    }
+}
