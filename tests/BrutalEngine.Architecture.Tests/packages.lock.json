@@ -403,6 +403,7 @@
       "brutalengine.rendering2d": {
         "type": "Project",
         "dependencies": {
+          "BrutalEngine.Assets": "[1.0.0, )",
           "BrutalEngine.Core": "[1.0.0, )",
           "BrutalEngine.Graphics": "[1.0.0, )",
           "BrutalEngine.Platform": "[1.0.0, )"
