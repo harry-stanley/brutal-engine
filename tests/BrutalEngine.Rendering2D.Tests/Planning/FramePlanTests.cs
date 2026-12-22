@@ -76,6 +76,28 @@ public sealed partial class FramePlanTests
         AssertPlanned(right, new TargetSize(640, 320), _batched, scratch, plan, 1);
     }
 
+    [Fact]
+    public void PixelPerfect_ScaleIsWorkedOutInDouble()
+    {
+        // 0.1 * 3 rounds differently as a float, which moves some of the 300 snapped positions, up to x = 5,173.
+        using FramePacket2D packet = Packet([.. Enumerable.Range(0, 300).Select(i => At(17.3f * i))]);
+        Camera2D camera = new()
+        {
+            Scaling = CameraScaling.PixelPerfect,
+            Position = new Vector2(2_600f, 0f),
+            ReferenceSize = new Vector2(2_048f, 64f),
+            PixelsPerUnit = 0.1f,
+            Zoom = 3f,
+        };
+        using FramePlan plan = new(new PlanningAllocator(), 1, 300);
+        using SpritePlanScratch scratch = new(new PlanningAllocator(), 1);
+
+        plan.Plan([View(packet) with { Camera = camera }], [new(2_048, 64)], _batched);
+
+        Assert.Equal(300, plan.InstanceCount);
+        AssertPlanned(View(packet) with { Camera = camera }, new TargetSize(2_048, 64), _batched, scratch, plan, 0);
+    }
+
     [Theory]
     [InlineData(0UL, 64)]
     [InlineData(ulong.MaxValue, 64)]

@@ -93,6 +93,30 @@ public sealed partial class FramePlanTests
     }
 
     [Fact]
+    public void PlanView_OutOfMemory_LeavesNoPlan()
+    {
+        // 40 batches of the first view and 10 of the second fit the 64 the storage starts with. 40 of each don't, while the
+        // planner's scratch, which holds one view, still has room: only the storage has to grow.
+        PlanningAllocator allocator = new();
+        using FramePacket2D packet = Packet([.. Enumerable.Range(0, 40).Select(i => At(i, (ulong)(i % 2)) with { Order = (short)i })]);
+        using FramePlan plan = new(allocator, 2, 80);
+        Plan();
+        long blocks = allocator.TotalAllocations;
+
+        allocator.FailAfter = 0;
+        Assert.Same(allocator.Failure, Assert.ThrowsAny<OutOfMemoryException>(() => plan.PlanView(1, new TargetSize(40, 10))));
+        AssertNoPlan(plan);
+
+        // The memory is there again, and so is the plan.
+        Plan();
+        plan.PlanView(1, new TargetSize(40, 10));
+        Assert.Equal(blocks + 1, allocator.TotalAllocations);
+        Assert.Equal((80, 40), (plan.InstanceCount, plan.GetPlan(1).Batches.Length));
+
+        void Plan() => plan.Plan([View(packet), View(packet)], [new(40, 10), new(10, 10)], _batched);
+    }
+
+    [Fact]
     public void PlanView_ReadsThePacketNowAndTheModesOfThePlan()
     {
         var modes = new LayerSortMode[RenderLayer.Count];
@@ -103,7 +127,7 @@ public sealed partial class FramePlanTests
         plan.Plan([View(first), View(packet)], [new(10, 10), new(10, 10)], modes);
         modes[0] = LayerSortMode.Batched;
         ulong planned = first.Version;
-        first.Add(At(2f));
+        first.Add(At(2f) with { Material = new MaterialHandle(3, 1) });
         packet.Add(At(4f, 2));
         Assert.NotEqual(packet.Version, plan[1].PacketVersion);
 
@@ -112,7 +136,8 @@ public sealed partial class FramePlanTests
         Assert.Equal([0u, 1u, 2u, 3u], plan.GetPlan(1).Order.ToArray());
         Assert.Equal((packet.Version, 20), (plan[1].PacketVersion, plan[1].Camera.Area.Width));
 
-        // The view before it keeps its plan, and with it the version that shows that its packet has changed since.
+        // The view before it keeps its plan, and with it the version that shows that its packet has changed since. Its new
+        // entry, which a new Plan would refuse for its material, didn't stop this one.
         Assert.Equal((1, planned), (plan.GetPlan(0).Order.Length, plan[0].PacketVersion));
     }
 
@@ -142,6 +167,7 @@ public sealed partial class FramePlanTests
                 Assert.Equal(views.Length, plan.Count);
                 Assert.All(places, (index, place) => AssertPlanned(views[index], sizes[index], modes, scratch, plan, place, $"PCG stream {stream},"));
                 uint[][] orders = [.. places.Select((_, place) => plan.GetPlan(place).Order.ToArray())];
+                SpriteBatch[][] batches = [.. places.Select((_, place) => plan.GetPlan(place).Batches.ToArray())];
                 Assert.Equal(orders.Sum(order => order.Length), plan.InstanceCount);
                 reach.Mixed += orders.Count(order => order.Length > 0) > 1 ? 1 : 0;
 
@@ -158,9 +184,11 @@ public sealed partial class FramePlanTests
                     reach.Grew += change > 0 && place < views.Length - 1 ? 1 : 0;
                     reach.Shrank += change < 0 && place < views.Length - 1 ? 1 : 0;
                     orders[place] = plan.GetPlan(place).Order.ToArray();
+                    batches[place] = plan.GetPlan(place).Batches.ToArray();
                     for (int kept = 0; kept < views.Length; kept++)
                     {
-                        Assert.True(plan.GetPlan(kept).Order.SequenceEqual(orders[kept]), $"PCG stream {stream}, place {kept}");
+                        Assert.True(plan.GetPlan(kept).Order.SequenceEqual(orders[kept]), $"PCG stream {stream}, order at place {kept}");
+                        Assert.True(plan.GetPlan(kept).Batches.SequenceEqual(batches[kept]), $"PCG stream {stream}, batches at place {kept}");
                         reach.Reordered += fresh.GetPlan(kept).Order.SequenceEqual(orders[kept]) ? 0 : 1;
                     }
 
