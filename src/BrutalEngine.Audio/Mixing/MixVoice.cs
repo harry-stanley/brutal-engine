@@ -24,6 +24,12 @@ internal unsafe struct MixVoice
     /// <summary>The clip's length in frames.</summary>
     internal long FrameCount;
 
+    /// <summary>The clip's frame a repeat starts from; less than <see cref="FrameCount"/>.</summary>
+    internal long LoopStartFrame;
+
+    /// <summary>The repeats still to come; -1 for until stopped.</summary>
+    internal int LoopsLeft;
+
     /// <summary>The clip's frame that plays next; less than <see cref="FrameCount"/>.</summary>
     internal long Position;
 
@@ -49,6 +55,34 @@ internal unsafe struct MixVoice
             output[i + 1] += SampleAt(sample + right) * RightGain;
             sample += Channels;
         }
+    }
+
+    /// <summary>Moves on by any number of frames, from the clip's end to the loop start for as long as repeats are left.</summary>
+    /// <param name="frames">The frames, 0 or more.</param>
+    /// <returns><see langword="false"/> when that goes past the voice's last frame: the voice has ended.</returns>
+    internal bool Advance(long frames)
+    {
+        long left = FrameCount - Position;
+        if (frames < left)
+        {
+            Position += frames;
+            return true;
+        }
+
+        // The whole repeats that lie behind, and how far into the one after them.
+        (long repeats, long into) = Math.DivRem(frames - left, FrameCount - LoopStartFrame);
+        if (LoopsLeft >= 0)
+        {
+            if (repeats >= LoopsLeft)
+            {
+                return false;
+            }
+
+            LoopsLeft -= (int)repeats + 1;
+        }
+
+        Position = LoopStartFrame + into;
+        return true;
     }
 
     // Sound: the clip holds FrameCount * Channels samples of its format, and AddTo reads no frame past the last one.

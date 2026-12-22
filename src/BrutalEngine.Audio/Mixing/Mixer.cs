@@ -20,7 +20,7 @@ namespace BrutalEngine.Audio.Mixing;
 /// </para>
 /// <para>
 /// What it doesn't do yet: every command but <see cref="AudioCommandKind.Play"/> is taken and dropped, and so are a play's
-/// loops, pitch, fade-in and paused flag. A start frame that has passed is as soon as possible, and skips nothing. A clip
+/// pitch, fade-in and paused flag. A start frame that has passed is as soon as possible, and skips nothing. A clip
 /// advances one of its frames per output frame, whatever its rate. The voices add up straight into the output, which
 /// isn't clamped.
 /// </para>
@@ -154,6 +154,8 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             Format = clip.SampleFormat,
             Channels = channels,
             FrameCount = clip.FrameCount,
+            LoopStartFrame = entry.LoopStartFrame,
+            LoopsLeft = entry.Loops,
             Position = entry.StartFrame,
             StartAt = Math.Max(command.Frame, blockStart),
             LeftGain = volume * left,
@@ -177,15 +179,27 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             _table.Report(voice.Voice, AudioVoiceState.Playing, AudioFinishReason.None);
         }
 
-        int count = (int)Math.Min(BlockFrames - done, voice.FrameCount - voice.Position);
-        voice.AddTo(Block.Slice(done * Channels, count * Channels));
-        voice.Position += count;
-        if (voice.Position == voice.FrameCount)
+        // Each turn plays up to the clip's end or the block's; a repeat goes on right behind the end.
+        bool playing = true;
+        while (playing && done < BlockFrames)
         {
-            // The report comes last: the owner thread may free the clip's samples as soon as it reads it.
-            _table.Report(voice.Voice, AudioVoiceState.Finished, AudioFinishReason.Ended);
-            voice = default;
+            int count = (int)Math.Min(BlockFrames - done, voice.FrameCount - voice.Position);
+            voice.AddTo(Block.Slice(done * Channels, count * Channels));
+            done += count;
+            playing = voice.Advance(count);
         }
+
+        if (!playing)
+        {
+            Finish(ref voice);
+        }
+    }
+
+    // The mixer is done with the clip before it reports: the owner thread may free the samples as soon as it reads that.
+    private void Finish(ref MixVoice voice)
+    {
+        _table.Report(voice.Voice, AudioVoiceState.Finished, AudioFinishReason.Ended);
+        voice = default;
     }
 
     // A mono clip pans with constant power (left^2 + right^2 is 1), a stereo one with a balance, which only turns a side
