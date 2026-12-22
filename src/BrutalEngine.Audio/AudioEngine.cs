@@ -134,6 +134,10 @@ public sealed class AudioEngine : IAudioEngine
     /// <exception cref="ObjectDisposedException">
     /// <see cref="AudioEngineOptions.Logger"/> is disposed; no native memory was allocated.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="AudioEngineOptions.Logger"/> already holds 1,024 categories, none of them <c>Audio</c>; no native
+    /// memory was allocated.
+    /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The allocator failed; whatever <see cref="Create"/> had allocated before is freed first.
     /// </exception>
