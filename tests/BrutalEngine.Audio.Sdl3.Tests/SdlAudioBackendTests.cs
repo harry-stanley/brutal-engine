@@ -26,6 +26,8 @@ public sealed class SdlAudioBackendTests : IDisposable
 
     private const SdlInitFlags Nothing = 0;
 
+    // The host's own SDL_AUDIO_DRIVER would win over every driver these tests name.
+    private readonly NativeEnvironmentVariable _environment = NativeEnvironmentVariable.Set(DriverVariable, null);
     private readonly RecordingSink _sink = new();
     private readonly Logger _logger;
 
@@ -37,6 +39,7 @@ public sealed class SdlAudioBackendTests : IDisposable
     public void Dispose()
     {
         _logger.Dispose();
+        _environment.Dispose();
     }
 
     [Fact]
@@ -64,6 +67,7 @@ public sealed class SdlAudioBackendTests : IDisposable
 
         Assert.Equal(Nothing, Sdl.PInvoke.WasInit(0));
         Assert.Null(Sdl.PInvoke.GetHint(UnrelatedHint));
+        Assert.Null(Sdl.PInvoke.GetHint(DriverVariable));
         Assert.Equal([DummyRunning], _sink.Entries);
     }
 
@@ -91,6 +95,9 @@ public sealed class SdlAudioBackendTests : IDisposable
 
         Assert.Equal(SdlInitFlags.Video, Sdl.PInvoke.WasInit(SdlInitFlags.Video));
         Assert.Equal(Nothing, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+
+        // SDL_Quit, which clears every hint, didn't run: this is the backend's own reset.
+        Assert.Null(Sdl.PInvoke.GetHint(DriverVariable));
     }
 
     [Fact]
@@ -131,12 +138,14 @@ public sealed class SdlAudioBackendTests : IDisposable
         disposed.Dispose();
 
         Assert.Equal(SdlInitFlags.Audio, Sdl.PInvoke.WasInit(SdlInitFlags.Audio));
+        Assert.Equal("dummy", Sdl.PInvoke.GetHint(DriverVariable));
         Assert.True(SdlMixer.PInvoke.GetNumAudioDecoders() > 0);
     }
 
     [Fact]
     public void Create_MissingDriver_KeepsBackendAndReportsUnavailable()
     {
+        // Keeps SDL running after the backend, so SDL_Quit can't hide a hint the backend didn't reset.
         using OtherSdlUser events = new(SdlInitFlags.Events);
         events.Start();
         using IAudioBackend backend = Create(MissingDriver);
@@ -152,7 +161,24 @@ public sealed class SdlAudioBackendTests : IDisposable
         backend.Dispose();
 
         Assert.Equal(SdlInitFlags.Events, Sdl.PInvoke.WasInit(0));
+        Assert.Null(Sdl.PInvoke.GetHint(DriverVariable));
         Assert.Equal(-1, SdlMixer.PInvoke.GetNumAudioDecoders());
+    }
+
+    [Fact]
+    public void Create_EnvironmentDriver_WinsOverTheOption()
+    {
+        using var variable = NativeEnvironmentVariable.Set(DriverVariable, "dummy");
+        using IAudioBackend backend = Create(MissingDriver);
+
+        Assert.Equal("dummy", Sdl.PInvoke.GetCurrentAudioDriver());
+        string refused = $"Information Audio: SDL refused the hint {DriverVariable}={MissingDriver}: the {DriverVariable} environment variable overrides it.";
+        Assert.Equal([refused, DummyRunning], _sink.Entries);
+
+        backend.Dispose();
+
+        string notReset = $"Debug Audio: SDL had no hint {DriverVariable} to reset: the {DriverVariable} environment variable overrides it.";
+        Assert.Equal([refused, DummyRunning, notReset], _sink.Entries);
     }
 
     [Fact]
@@ -163,7 +189,7 @@ public sealed class SdlAudioBackendTests : IDisposable
         try
         {
             string? text = null;
-            Result<IAudioBackend> result = SdlAudioBackend.CreateCore(new SdlAudioBackendOptions { Logger = _logger }, () =>
+            Result<IAudioBackend> result = SdlAudioBackend.CreateCore(Options("dummy", _logger), () =>
             {
                 byte failed = Sdl.PInvoke.SetEnvironmentVariable(0, "BRUTALENGINE_TEST", "1", 1);
                 text = Sdl.PInvoke.GetError();
@@ -174,6 +200,7 @@ public sealed class SdlAudioBackendTests : IDisposable
             Assert.False(string.IsNullOrEmpty(text));
             Assert.Equal(new EngineError(ErrorKind.Native, "MIX_Init failed: " + text), result.Error);
             Assert.Equal(Nothing, Sdl.PInvoke.WasInit(0));
+            Assert.Null(Sdl.PInvoke.GetHint(DriverVariable));
             Assert.Equal("1", Sdl.PInvoke.GetHint(UnrelatedHint));
             Assert.Empty(_sink.Entries);
         }
@@ -183,9 +210,38 @@ public sealed class SdlAudioBackendTests : IDisposable
         }
     }
 
+    // With the environment variable set: the refused hint, the driver in use, then the reset Dispose can't make. Without
+    // it: the subsystem that didn't start.
+    [Theory]
+    [InlineData(1, "dummy")]
+    [InlineData(2, "dummy")]
+    [InlineData(3, "dummy")]
+    [InlineData(1, null)]
+    public void Create_LoggerThrows_UndoesTheSteps(int line, string? environmentDriver)
+    {
+        InvalidOperationException failure = new("clock failure");
+        using Logger logger = new(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Debug, TimeProvider = new ThrowingClock(line, failure) });
+        using OtherSdlUser events = new(SdlInitFlags.Events);
+        events.Start();
+        using (NativeEnvironmentVariable.Set(DriverVariable, environmentDriver))
+        {
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => Create(MissingDriver, logger).Dispose()));
+        }
+
+        Assert.Equal(line - 1, _sink.Entries.Count);
+        Assert.Equal(SdlInitFlags.Events, Sdl.PInvoke.WasInit(0));
+        Assert.Null(Sdl.PInvoke.GetHint(DriverVariable));
+        Assert.Equal(-1, SdlMixer.PInvoke.GetNumAudioDecoders());
+
+        using IAudioBackend later = Create("dummy");
+        Assert.Equal("dummy", Sdl.PInvoke.GetCurrentAudioDriver());
+    }
+
     [Theory]
     [InlineData("null options", typeof(ArgumentNullException))]
     [InlineData("null logger", typeof(ArgumentNullException))]
+    [InlineData("empty driver", typeof(ArgumentException))]
+    [InlineData("white-space driver", typeof(ArgumentException))]
     [InlineData("disposed logger", typeof(ObjectDisposedException))]
     public void Create_InvalidOptions_ThrowBeforeSdl(string invalid, Type expected)
     {
@@ -194,8 +250,10 @@ public sealed class SdlAudioBackendTests : IDisposable
         SdlAudioBackendOptions? options = invalid switch
         {
             "null options" => null,
-            "null logger" => new SdlAudioBackendOptions { Logger = null! },
-            _ => new SdlAudioBackendOptions { Logger = disposed },
+            "null logger" => Options("dummy", null!),
+            "empty driver" => Options("", _logger),
+            "white-space driver" => Options(" \t", _logger),
+            _ => Options("dummy", disposed),
         };
         int calls = 0;
 
@@ -265,6 +323,8 @@ public sealed class SdlAudioBackendTests : IDisposable
         Assert.Empty(devices);
     }
 
+    private static SdlAudioBackendOptions Options(string? driver, Logger logger) => new() { Logger = logger, Driver = driver };
+
     private static Exception? ThrownOnAnotherThread(Action call)
     {
         Exception? thrown = null;
@@ -274,11 +334,7 @@ public sealed class SdlAudioBackendTests : IDisposable
         return thrown;
     }
 
-    private IAudioBackend Create(string driver)
-    {
-        using var variable = NativeEnvironmentVariable.Set(DriverVariable, driver);
-        return SdlAudioBackend.Create(new SdlAudioBackendOptions { Logger = _logger }).Value;
-    }
+    private IAudioBackend Create(string? driver, Logger? logger = null) => SdlAudioBackend.Create(Options(driver, logger ?? _logger)).Value;
 
     /// <summary>Another user of SDL in the process: one subsystem from <see cref="Start"/> until its disposal.</summary>
     private sealed class OtherSdlUser(SdlInitFlags subsystem) : IDisposable
@@ -303,6 +359,14 @@ public sealed class SdlAudioBackendTests : IDisposable
                 Sdl.PInvoke.Quit();
             }
         }
+    }
+
+    /// <summary>A clock that throws from its N-th reading on (1-based). The logger reads it once per line.</summary>
+    private sealed class ThrowingClock(int throwFromCall, Exception exception) : TimeProvider
+    {
+        private int _calls;
+
+        public override DateTimeOffset GetUtcNow() => ++_calls >= throwFromCall ? throw exception : DateTimeOffset.UnixEpoch;
     }
 
     private sealed class SilentRenderer : IAudioRenderer

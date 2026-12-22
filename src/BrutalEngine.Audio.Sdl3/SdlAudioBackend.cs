@@ -18,8 +18,8 @@ namespace BrutalEngine.Audio.Sdl3;
 public static class SdlAudioBackend
 {
     /// <summary>
-    /// Creates a backend on the calling thread, which becomes its owner thread: starts SDL_mixer and
-    /// SDL's audio subsystem.
+    /// Creates a backend on the calling thread, which becomes its owner thread: starts SDL_mixer, asks for
+    /// <see cref="SdlAudioBackendOptions.Driver"/> and starts SDL's audio subsystem.
     /// </summary>
     /// <param name="options">The backend's settings; checked before any SDL call.</param>
     /// <returns>
@@ -35,7 +35,8 @@ public static class SdlAudioBackend
     /// <para>
     /// SDL is process-wide and counts its users. The backend works whether the rest of SDL, a window's video for example,
     /// starts before it, after it or never, and <see cref="IDisposable.Dispose"/> undoes only what this call did: it
-    /// releases the audio subsystem and SDL_mixer, then stops SDL when no subsystem is left running. Neither call may overlap another thread that is starting or stopping SDL.
+    /// releases the audio subsystem, resets the driver hint and releases SDL_mixer, then stops SDL when no subsystem is
+    /// left running. Neither call may overlap another thread that is starting or stopping SDL.
     /// </para>
     /// <para>
     /// Every member of the backend, <see cref="IDisposable.Dispose"/> included, throws <see cref="WrongThreadException"/>
@@ -46,7 +47,13 @@ public static class SdlAudioBackend
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or its <see cref="SdlAudioBackendOptions.Logger"/> is <see langword="null"/>.
     /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <see cref="SdlAudioBackendOptions.Driver"/> is empty or white space.
+    /// </exception>
     /// <exception cref="ObjectDisposedException"><see cref="SdlAudioBackendOptions.Logger"/> is disposed.</exception>
+    /// <exception cref="Exception">
+    /// Whatever the logger's clock throws while a message is logged, propagated after the steps done are undone.
+    /// </exception>
     public static Result<IAudioBackend> Create(SdlAudioBackendOptions options) => CreateCore(options, SdlMixer.PInvoke.Init);
 
     // The tests' seam: initMixer stands in for MIX_Init, the first native call.

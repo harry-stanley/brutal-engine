@@ -14,17 +14,21 @@ namespace BrutalEngine.Audio.Sdl3;
 /// </summary>
 internal sealed class SdlAudioSession : IAudioBackend
 {
+    private const string DriverHint = Sdl.Constants.HintAudioDriver;
+
     private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly StartSteps _steps;
+    private readonly LogCategory _log;
 
     // SDL's message when its audio subsystem didn't start; otherwise null.
     private readonly string? _startError;
     private bool _disposed;
 
-    private SdlAudioSession(StartSteps steps, string? startError)
+    private SdlAudioSession(StartSteps steps, string? startError, LogCategory log)
     {
         _steps = steps;
         _startError = startError;
+        _log = log;
     }
 
     // What a start has done so far, so that stopping undoes exactly that and nothing another SDL user started.
@@ -33,7 +37,8 @@ internal sealed class SdlAudioSession : IAudioBackend
     {
         None = 0,
         Mixer = 1,
-        Subsystem = 2,
+        DriverHint = 2,
+        Subsystem = 4,
     }
 
     /// <summary>The backend's name, <c>sdl3</c>.</summary>
@@ -60,6 +65,7 @@ internal sealed class SdlAudioSession : IAudioBackend
     /// <param name="options">The options, already validated.</param>
     /// <param name="initMixer"><c>MIX_Init</c>, or a test's stand-in for it.</param>
     /// <returns>The session, or the <see cref="ErrorKind.Native"/> error of a failed <c>MIX_Init</c>.</returns>
+    /// <remarks>Every SDL call comes before the log lines. One that throws undoes the steps done.</remarks>
     public static Result<IAudioBackend> Start(SdlAudioBackendOptions options, Func<byte> initMixer)
     {
         // First, so that a disposed logger throws before any native call.
@@ -71,19 +77,48 @@ internal sealed class SdlAudioSession : IAudioBackend
         }
 
         StartSteps steps = StartSteps.Mixer;
-        Result audio = SdlAudioCheck.Check(Sdl.PInvoke.InitSubSystem(SdlInitFlags.Audio), "SDL_InitSubSystem");
-        string? startError = audio.TryGetError(out EngineError error) ? error.Message : null;
-        if (startError is null)
+        try
         {
-            steps |= StartSteps.Subsystem;
-            log.Information($"SDL's audio subsystem is running on the '{Sdl.PInvoke.GetCurrentAudioDriver()}' driver.");
-        }
-        else
-        {
-            log.Warning($"SDL's audio subsystem didn't start, so no playback device can be opened: {startError}");
-        }
+            bool hintRefused = false;
+            if (options.Driver is { } driver)
+            {
+                // Recorded before the call: a hint set but not recorded would never be reset, while resetting one SDL
+                // refused only logs.
+                steps |= StartSteps.DriverHint;
+                hintRefused = Sdl.PInvoke.SetHint(DriverHint, driver) == 0;
+            }
 
-        return new Result<IAudioBackend>(new SdlAudioSession(steps, startError));
+            Result audio = SdlAudioCheck.Check(Sdl.PInvoke.InitSubSystem(SdlInitFlags.Audio), "SDL_InitSubSystem");
+            string? driverInUse = null;
+            if (audio.IsSuccess)
+            {
+                steps |= StartSteps.Subsystem;
+                driverInUse = Sdl.PInvoke.GetCurrentAudioDriver();
+            }
+
+            if (hintRefused)
+            {
+                // Not an error: the environment variable of the same name wins (section 6).
+                log.Information($"SDL refused the hint {DriverHint}={options.Driver}: the {DriverHint} environment variable overrides it.");
+            }
+
+            string? startError = audio.TryGetError(out EngineError error) ? error.Message : null;
+            if (startError is null)
+            {
+                log.Information($"SDL's audio subsystem is running on the '{driverInUse}' driver.");
+            }
+            else
+            {
+                log.Warning($"SDL's audio subsystem didn't start, so no playback device can be opened: {startError}");
+            }
+
+            return new Result<IAudioBackend>(new SdlAudioSession(steps, startError, log));
+        }
+        catch
+        {
+            Stop(steps, log);
+            throw;
+        }
     }
 
     /// <summary>Opens no device: returns the reason as <see cref="ErrorKind.Unavailable"/>.</summary>
@@ -111,7 +146,8 @@ internal sealed class SdlAudioSession : IAudioBackend
     }
 
     /// <summary>
-    /// Undoes the start's steps on the owner thread, in reverse; later calls there do nothing.
+    /// Undoes the start's steps on the owner thread, in reverse; later calls there do nothing. A driver hint SDL doesn't
+    /// have to reset, because it refused it, is logged at <c>Debug</c> after every SDL call.
     /// </summary>
     public void Dispose()
     {
@@ -122,17 +158,20 @@ internal sealed class SdlAudioSession : IAudioBackend
         }
 
         _disposed = true;
-        Stop(_steps);
+        Stop(_steps, _log);
     }
 
-    // Teardown returns nothing to check.
-    private static void Stop(StartSteps steps)
+    // Teardown returns nothing to check. Every native call comes before the log line, so a log call that throws (the
+    // logger's TimeProvider) can't skip one.
+    private static void Stop(StartSteps steps, LogCategory log)
     {
         if ((steps & StartSteps.Subsystem) != 0)
         {
             Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Audio);
         }
 
+        // SDL_ResetHint returns false when SDL has no such hint: the environment variable refused it when it was set.
+        bool hintMissing = (steps & StartSteps.DriverHint) != 0 && Sdl.PInvoke.ResetHint(DriverHint) == 0;
         if ((steps & StartSteps.Mixer) != 0)
         {
             // BRUTAL's wrapper: MIX_Quit, then it frees its callback handles.
@@ -143,6 +182,11 @@ internal sealed class SdlAudioSession : IAudioBackend
         if (Sdl.PInvoke.WasInit(0) == 0)
         {
             Sdl.PInvoke.Quit();
+        }
+
+        if (hintMissing)
+        {
+            log.Debug($"SDL had no hint {DriverHint} to reset: the {DriverHint} environment variable overrides it.");
         }
     }
 

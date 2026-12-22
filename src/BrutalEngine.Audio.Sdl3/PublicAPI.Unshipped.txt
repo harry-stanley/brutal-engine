@@ -2,6 +2,8 @@
 BrutalEngine.Audio.Sdl3.SdlAudioBackend
 BrutalEngine.Audio.Sdl3.SdlAudioBackendOptions
 BrutalEngine.Audio.Sdl3.SdlAudioBackendOptions.<Clone>$() -> BrutalEngine.Audio.Sdl3.SdlAudioBackendOptions!
+BrutalEngine.Audio.Sdl3.SdlAudioBackendOptions.Driver.get -> string?
+BrutalEngine.Audio.Sdl3.SdlAudioBackendOptions.Driver.init -> void
 BrutalEngine.Audio.Sdl3.SdlAudioBackendOptions.Equals(BrutalEngine.Audio.Sdl3.SdlAudioBackendOptions? other) -> bool
 BrutalEngine.Audio.Sdl3.SdlAudioBackendOptions.Logger.get -> BrutalEngine.Core.Logging.Logger!
 BrutalEngine.Audio.Sdl3.SdlAudioBackendOptions.Logger.init -> void
