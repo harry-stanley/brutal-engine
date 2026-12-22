@@ -43,9 +43,6 @@ internal static unsafe class SlotTable
         Debug.Assert(capacity >= 2 && BitOperations.IsPow2(capacity), "The probing needs a power of two.");
         SlotMap map = default;
         map.Values = (ulong*)allocator.Allocate((nuint)capacity * (sizeof(ulong) + sizeof(uint)), SpritePlanScratch.BlockAlignment);
-
-        // Sound: the block holds capacity ulongs followed by capacity uints.
-        map.Slots = (uint*)(map.Values + capacity);
         map.Capacity = capacity;
         Clear(ref map);
         return map;
@@ -55,7 +52,7 @@ internal static unsafe class SlotTable
     /// <param name="map">The table.</param>
     internal static void Clear(ref SlotMap map)
     {
-        // Sound: Slots points to Capacity uints of a live block.
+        // Sound: the live block holds Capacity ulongs followed by the Capacity uints that Slots points to.
         new Span<uint>(map.Slots, map.Capacity).Clear();
         map.Count = 0;
     }

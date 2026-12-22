@@ -5,20 +5,23 @@ namespace BrutalEngine.Rendering2D.Internal.Planning;
 /// <see cref="SlotTable"/> reads and writes it.
 /// </summary>
 /// <remarks>
-/// Plain data over one unmanaged block, which <see cref="Values"/> starts. A copy refers to the same block, so the owner
-/// passes it by reference. <c>default</c> holds no memory.
+/// Plain data over one unmanaged block: <see cref="Capacity"/> values, then as many slots. A copy refers to the same
+/// block, so the owner passes it by reference. <c>default</c> holds no memory.
 /// </remarks>
 internal unsafe struct SlotMap
 {
-    /// <summary>The handle value of each used entry; undefined for an empty one.</summary>
+    /// <summary>The start of the block: the handle value of each used entry, undefined for an empty one.</summary>
     public ulong* Values;
-
-    /// <summary>Per entry 0 when it is empty, otherwise its slot plus 1. A handle value of 0 is a real key, so the values can't mark empty entries.</summary>
-    public uint* Slots;
 
     /// <summary>The number of entries, a power of two; at most half of them are used.</summary>
     public int Capacity;
 
     /// <summary>The number of used entries, which is also the next slot to give out.</summary>
     public int Count;
+
+    /// <summary>
+    /// Per entry 0 when it is empty, otherwise its slot plus 1. A handle value of 0 is a real key, so the values can't
+    /// mark empty entries.
+    /// </summary>
+    public readonly uint* Slots => (uint*)(Values + Capacity);
 }
