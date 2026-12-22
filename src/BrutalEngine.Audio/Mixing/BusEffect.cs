@@ -13,6 +13,13 @@ namespace BrutalEngine.Audio.Mixing;
 /// </remarks>
 internal abstract class BusEffect : IDisposable
 {
+    /// <summary>Makes the engine's own effect for the settings of a slot. It still has to be configured.</summary>
+    /// <param name="settings">Checked settings.</param>
+    /// <param name="sampleRate">The mixer's sample rate, in Hz.</param>
+    /// <returns>The effect, or <see langword="null"/> for an empty slot and for a kind that doesn't run yet.</returns>
+    internal static BusEffect? Create(AudioEffectSettings settings, int sampleRate) =>
+        settings.Kind is AudioEffectKind.LowPass or AudioEffectKind.HighPass ? new BiquadEffect(sampleRate) : null;
+
     /// <summary>Takes the effect's settings. Called before the first block, or between two.</summary>
     /// <param name="settings">Checked settings of the kind the effect was made for.</param>
     internal abstract void Configure(in AudioEffectSettings settings);

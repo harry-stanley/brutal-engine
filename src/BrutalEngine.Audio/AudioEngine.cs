@@ -110,7 +110,7 @@ public sealed class AudioEngine : IAudioEngine
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, log);
-            _graph = new BusGraph(buses, allocator, effects);
+            _graph = new BusGraph(buses, allocator, effects ?? (settings => BusEffect.Create(settings, _outputFormat.SampleRate)));
             _mixer = new Mixer(_commands, _voices, _sources, _graph, _outputFormat.SampleRate, allocator);
         }
         catch
@@ -416,7 +416,7 @@ public sealed class AudioEngine : IAudioEngine
     internal int ScopeSlots => _scopes.MaxSlots;
 
     // The tests' seam: defaultAllocator stands in for the engine's own HeapAllocator when the options name none, and effects
-    // makes the effects that run in the buses' slots (BusGraph).
+    // makes the effects that run in the buses' slots (BusGraph) instead of BusEffect.Create.
     internal static AudioEngine CreateCore(
         IAudioBackend? backend,
         AudioEngineOptions options,

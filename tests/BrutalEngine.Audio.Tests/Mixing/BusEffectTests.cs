@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using BrutalEngine.Audio.Effects;
+using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Engine;
 using Xunit;
 using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
@@ -80,17 +81,30 @@ public sealed class BusEffectTests
         AssertFrames(1_024, t => t < 44 ? RampFrame(t + 256, 0.5f) : default, rig.Render(1_024));
     }
 
+    [Fact]
+    public void Filters_RunInTheSlots()
+    {
+        // The engine makes them for its own rate: at 48,000 Hz the same settings are another filter.
+        AudioEffectSettings[] slots = [AudioEffectSettings.LowPass(new(2_000f, 2f)), default, AudioEffectSettings.HighPass(new(300f, 0.7071f))];
+        float[] noise = ResamplerTests.Noise(2_048);
+        using BiquadEffect low = BiquadEffectTests.Filter(AudioEffectKind.LowPass, 2_000f, 2f, 22_050);
+        using BiquadEffect high = BiquadEffectTests.Filter(AudioEffectKind.HighPass, 300f, 0.7071f, 22_050);
+        using EngineRig rig = new(sampleRate: 22_050, setup: Setup(new AudioBusSetup { Name = "music", Effects = slots }));
+        _ = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, noise)), new AudioPlayOptions { Bus = rig.Engine.GetBus("music") });
+        rig.Engine.Update();
+
+        Assert.Equal(BiquadEffectTests.Play(high, BiquadEffectTests.Play(low, noise)), rig.Render(1_024));
+    }
+
     [Theory]
     [InlineData("empty")]
-    [InlineData("filters")]
     [InlineData("others")]
     public void EmptySlots_PassThrough(string slots)
     {
-        // The slots are those of a voice's own bus and of master. No kind of the engine's own runs yet.
+        // The slots are those of a voice's own bus and of master. None of these kinds runs yet.
         AudioEffectSettings[] effects = slots switch
         {
             "empty" => new AudioEffectSettings[4],
-            "filters" => [AudioEffectSettings.LowPass(new(1_000f, 0.7f)), AudioEffectSettings.HighPass(new(1_000f, 0.7f))],
             _ =>
             [
                 AudioEffectSettings.Reverb(new(0.5f, 0.5f, 0.33f, 0.5f, 1f)), AudioEffectSettings.Compressor(new(-18f, 4f, 10f, 100f, 0f)),

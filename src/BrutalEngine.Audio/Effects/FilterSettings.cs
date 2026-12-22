@@ -7,17 +7,17 @@ namespace BrutalEngine.Audio.Effects;
 /// setup and effects", and section 3, "The DSP set").
 /// </summary>
 /// <param name="CutoffHz">
-/// The cutoff frequency, in Hz, from 10 to 20,000: a low-pass filter will keep what is below it, a high-pass filter what
-/// is above it. A filter will use at most 0.45 times the mixing rate, however high this is.
+/// The cutoff frequency, in Hz, from 10 to 20,000: a low-pass filter keeps what is below it, a high-pass filter what is
+/// above it. A filter uses at most 0.45 times the engine's sample rate, however high this is.
 /// </param>
 /// <param name="Q">
-/// The filter's quality factor, a number without a unit, from 0.1 to 10: the higher it is, the more the filter will
-/// emphasise the frequencies around the cutoff.
+/// The filter's quality factor, a number without a unit, from 0.1 to 10: the higher it is, the more the filter
+/// emphasises the frequencies around the cutoff. It is the filter's gain at the cutoff: 0.7071 is -3 dB there, 2 is +6 dB.
 /// </param>
 /// <remarks>
 /// <para>
 /// A plain value: setting a field checks nothing. The ranges above, edges included, are the ones
-/// <see cref="AudioMixerSetup.FromJson"/> checks; the engine plays no effects yet.
+/// <see cref="AudioMixerSetup.FromJson"/> checks.
 /// </para>
 /// <para>
 /// Construct it with both values: <c>default(FilterSettings)</c> isn't valid, because its <see cref="CutoffHz"/> of 0 is
