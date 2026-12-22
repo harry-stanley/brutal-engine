@@ -167,6 +167,8 @@ public sealed class AssetMetaWriteTests
         { meta => meta with { Importer = "Png" }, CantWrite + ImporterRule },
         { meta => meta with { Importer = null! }, CantWrite + ImporterRule + ", found null" },
         { meta => meta with { Importer = "png\ud800" }, CantWrite + ImporterRule },
+        { meta => meta with { Importer = new string('a', 1024) }, CantWrite + ImporterRule },
+        { meta => meta with { Importer = new string('a', 1025) }, CantWrite + "importer holds a string of 1025 characters, more than the limit of 1024 bytes" },
         { meta => meta with { SettingsVersion = 0 }, CantWrite + "settingsVersion must be a whole number from 1 to 2147483647" },
         { meta => meta with { Compression = (AssetCompression)4 }, CantWrite + "compression must be \"auto\", \"none\", \"deflate\" or \"brotli\"" },
         { meta => meta with { Compression = (AssetCompression)(-1) }, CantWrite + "compression must be \"auto\", \"none\", \"deflate\" or \"brotli\"" },
@@ -176,6 +178,8 @@ public sealed class AssetMetaWriteTests
         { _ => Meta("""{"a": "\ud800"}"""), CantWriteSettings + "settings holds a string that isn't valid Unicode text (line 1, column 7)" },
         { meta => meta with { Settings = Encoding.Latin1.GetBytes("""{"a": "ÿ"}""") }, CantWriteSettings + "settings holds a string that isn't valid Unicode text (line 1, column 7)" },
         { _ => Meta("""{"\ud800": 1}"""), CantWriteSettings + "a property name isn't valid Unicode text (line 1, column 2)" },
+        { _ => Meta($$"""{"a": "{{new string('s', 1025)}}"}"""), CantWriteSettings + "a holds a string of 1025 bytes, more than the limit of 1024 bytes (line 1, column 7)" },
+        { _ => Meta($$"""{"{{new string('n', 1025)}}": 1}"""), CantWriteSettings + "a property name is 1025 bytes, more than the limit of 1024 bytes (line 1, column 2)" },
         { _ => Meta("[1]"), CantWrite + "settings must be an object, found an array" },
         { _ => Meta("""{"a": 1, "a": 2}"""), CantWrite + "a appears more than once" },
         { _ => Meta(Nested(32)), CantWrite + TooDeep },
@@ -187,6 +191,7 @@ public sealed class AssetMetaWriteTests
         { meta => meta with { Assets = Entries(1025) }, CantWrite + "assets must have 1 to 1024 entries, found more" },
         { meta => meta with { Assets = [Entry("", 1), Entry(null!, 2)] }, CantWrite + "assets[1].name must be a string, found null" },
         { meta => meta with { Assets = [Entry("", 1), Entry("B\n", 2)] }, CantWrite + "assets[1].name" + NameRule },
+        { meta => meta with { Assets = [Entry("", 1), Entry(new string('b', 1025), 2)] }, CantWrite + "name holds a string of 1025 characters, more than the limit of 1024 bytes" },
         { meta => meta with { Assets = [Entry("", 1), Entry("b", 2) with { Id = default }] }, CantWrite + "assets[1].id" + IdRule },
         { meta => meta with { Assets = [Entry("", 1), Entry("b", 2) with { Kind = default }] }, CantWrite + "assets[1].kind must be an asset kind: four ASCII letters or digits" },
     };
@@ -250,6 +255,9 @@ public sealed class AssetMetaWriteTests
         AssetMeta meta = Meta($$"""{"a":"{{string.Concat(Enumerable.Repeat(@"\u0061", 171))}}"}""");
 
         Assert.Equal(Canonical($"{{\n    \"a\": \"{new string('a', 171)}\"\n  }}"), Text(meta));
+
+        AssetMeta longest = Meta($$"""{"{{new string('n', 1024)}}":"{{new string('s', 1024)}}"}""");
+        Assert.Equal(longest.ToJson(), Read(longest.ToJson()).ToJson());
     }
 
     [Fact]
@@ -418,6 +426,16 @@ public sealed class AssetMetaWriteTests
         AssetMeta meta = Meta().WithSettings(1, Encoding.UTF8.GetBytes("{" + new string(' ', AssetMeta.MaxBytes) + "}"));
 
         Assert.Equal(Canonical("{}"), Text(meta));
+    }
+
+    [Fact]
+    public void WithSettings_StringLimitOnceEscaped_IsLeftToToJson()
+    {
+        // 100 emoji are 400 bytes as text, and 1,200 once ToJson writes each as two escapes.
+        string emoji = string.Concat(Enumerable.Repeat("😀", 100));
+        AssetMeta meta = Meta().WithSettings(1, Encoding.UTF8.GetBytes($$"""{"a": "{{emoji}}"}"""));
+
+        AssertCantWrite(meta, CantWrite + "a holds a string of 1200 bytes, more than the limit of 1024 bytes");
     }
 
     [Fact]

@@ -254,7 +254,8 @@ public sealed record AssetMeta
     /// sidecar's settings: malformed JSON, a value that isn't an object, a name twice in one object, a name or string that
     /// is longer than 1,024 bytes or isn't valid Unicode text, or nesting that is deeper than 32 levels in the file, where
     /// the settings are at level 2. Anything after the object is refused too. The message ends with the line and column in
-    /// <paramref name="settings"/>. The limit of 1 MiB is the whole sidecar's: <see cref="ToJson"/> checks it.
+    /// <paramref name="settings"/>. Two limits also depend on how the settings are written, so <see cref="ToJson"/> checks
+    /// them: 1 MiB for the whole sidecar, and 1,024 bytes for a name or string that is longer once it is escaped.
     /// </exception>
     /// <remarks>Safe to call from any thread while nothing changes the memory. Allocates the instance, the copy and what checking it takes.</remarks>
     public AssetMeta WithSettings(int settingsVersion, ReadOnlyMemory<byte> settings)
@@ -301,7 +302,7 @@ public sealed record AssetMeta
         {
             writer.WriteStartObject();
             writer.WriteNumber("version", FormatVersion);
-            writer.WriteString("importer", Importer);
+            writer.WriteString("importer", WithinLimit("importer", Importer));
             writer.WriteNumber("settingsVersion", SettingsVersion);
             writer.WritePropertyName("settings");
             if (!TryCopySettings(writer, Settings.Span))
@@ -326,7 +327,7 @@ public sealed record AssetMeta
             foreach (AssetMetaEntry entry in Assets ?? [])
             {
                 writer.WriteStartObject();
-                writer.WriteString("name", entry.Name);
+                writer.WriteString("name", WithinLimit("name", entry.Name));
                 writer.WriteString("id", entry.Id.ToString());
 
                 // default(AssetKind) reads "none", which is a valid code: write what the check below refuses.
@@ -418,11 +419,22 @@ public sealed record AssetMeta
         diagnostic.Message + (diagnostic.Line == 0 ? string.Empty : Invariant($" (line {diagnostic.Line}, column {diagnostic.Column})"));
 
     /// <summary>
+    /// Gives <paramref name="text"/> back, or throws when it has more characters than a sidecar's string has bytes. The
+    /// check of the output would refuse it too, but the writer itself throws <see cref="ArgumentException"/> for a very
+    /// long string. Every character takes at least one byte, so nothing the output could hold is refused here.
+    /// </summary>
+    private static string? WithinLimit(string property, string? text) => text?.Length > MaxStringBytes
+        ? throw new InvalidOperationException(
+            Invariant($"The sidecar can't be written: {property} holds a string of {text.Length} characters, more than the limit of {MaxStringBytes} bytes"))
+        : text;
+
+    /// <summary>
     /// Writes <paramref name="settings"/> token by token as the writer's next value, in the writer's own layout.
     /// </summary>
     /// <returns>
-    /// <see langword="false"/> when they aren't one well-formed JSON value, or hold a name or string that isn't text. The
-    /// output then stops short of the problem.
+    /// <see langword="false"/> when they aren't one well-formed JSON value, or hold a name or string that isn't text or
+    /// has more than <see cref="MaxStringBytes"/> characters (<see cref="WithinLimit"/> says why). The output then stops
+    /// short of the problem.
     /// </returns>
     private static bool TryCopySettings(Utf8JsonWriter writer, ReadOnlySpan<byte> settings)
     {
@@ -446,7 +458,7 @@ public sealed record AssetMeta
                         writer.WriteEndArray();
                         break;
                     case JsonTokenType.PropertyName or JsonTokenType.String:
-                        if (Text(ref reader) is not { } text)
+                        if (Text(ref reader) is not { Length: <= MaxStringBytes } text)
                         {
                             return false;
                         }
