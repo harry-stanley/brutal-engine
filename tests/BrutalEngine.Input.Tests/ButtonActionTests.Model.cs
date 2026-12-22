@@ -24,11 +24,11 @@ public sealed partial class ButtonActionTests
     private static readonly string[] _mouse =
         ["mouse-delta:X", "mouse-delta:Y", "mouse-wheel:X", "mouse-wheel:Y", "mouse-position:X", "mouse-position:Y"];
 
-    // Mostly none, or few buttons would ever be pressed.
+    // Mostly none, or few buttons would ever be pressed. The last makes an X of 1 infinite, and that times 0 not a number.
     private static readonly string[] _processors =
     [
         .. Enumerable.Repeat("", 10), "invert=1,0", "scale=0.25,-2", "scale=0.5,1 invert=0,1", "normalize", "deadzone=0.2,0.8",
-        "scale=0.7,0.7 deadzone=0.1,0.9",
+        "scale=0.7,0.7 deadzone=0.1,0.9", "scale=3e38,1 scale=3,2 scale=0,1 normalize",
     ];
 
     private static readonly Vector2[] _steps = [new(1, 0), new(-0.5f, 0.25f), new(0.25f, -2), new(-1, 1)];
@@ -383,12 +383,16 @@ public sealed partial class ButtonActionTests
         };
 
         private static Vector2 Process(IEnumerable<InputProcessor> processors, Vector2 value) =>
-            processors.Aggregate(value, (v, p) => p.Kind switch
+            processors.Aggregate(value, (v, p) =>
             {
-                ProcessorKind.Deadzone => v.Length() <= p.X ? Vector2.Zero : v / v.Length() * Math.Min(1, (v.Length() - p.X) / (p.Y - p.X)),
-                ProcessorKind.Scale => v * new Vector2(p.X, p.Y),
-                ProcessorKind.Invert => v * new Vector2(1 - (2 * p.X), 1 - (2 * p.Y)),
-                _ => v.Length() > 1 ? v / v.Length() : v,
+                Vector2 next = p.Kind switch
+                {
+                    ProcessorKind.Deadzone => v.Length() <= p.X ? Vector2.Zero : v / v.Length() * Math.Min(1, (v.Length() - p.X) / (p.Y - p.X)),
+                    ProcessorKind.Scale => v * new Vector2(p.X, p.Y),
+                    ProcessorKind.Invert => v * new Vector2(1 - (2 * p.X), 1 - (2 * p.Y)),
+                    _ => v.Length() > 1 ? v / v.Length() : v,
+                };
+                return new(float.IsNaN(next.X) ? 0 : next.X, float.IsNaN(next.Y) ? 0 : next.Y);
             });
 
         private void Reach(string what, bool isReached)

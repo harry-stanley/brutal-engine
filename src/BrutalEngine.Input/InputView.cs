@@ -20,7 +20,10 @@ namespace BrutalEngine.Input;
 /// The binding's processors then run on its value. An action takes the value with the largest magnitude, which is the
 /// absolute value of a scalar and the length of a 2D value, and runs its own processors on that. At a tie the first binding
 /// wins. Values are never added up, so two keys for one direction don't make it faster. The arithmetic is single
-/// precision. A value that overflows is infinite, and one that is not a number, such as infinity times 0, reads 0.
+/// precision. A value that overflows is infinite, and one that is not a number, such as infinity times 0, reads 0. The
+/// length of a 2D value is worked out from its square, so a value longer than about 1.8e19 reads (0, 0) through
+/// <see cref="ProcessorKind.Normalize"/> or <see cref="ProcessorKind.Deadzone"/>, and a binding's value shorter than about
+/// 2.6e-23 counts as none.
 /// </para>
 /// <para>
 /// A button is pressed while the absolute value of the result is at least its

@@ -129,12 +129,33 @@ public sealed class AxisActionTests
     [InlineData("mouse-delta:X normalize", "1")]
     [InlineData("vector2=mouse-delta:X,mouse-delta:Y", "Infinity 1")]
     [InlineData("vector2=mouse-delta:X,mouse-delta:Y scale=0,2", "0 2")]
+    [InlineData("vector2=mouse-delta:X,mouse-delta:Y scale=0,2 normalize", "0 1")]
+    [InlineData("vector2=mouse-delta:X,mouse-delta:Y scale=0,2 deadzone=0.25,0.75", "0 1")]
     [InlineData("vector2=mouse-delta:X,mouse-delta:Y normalize", "0 0")]
     public void Overflow_IsInfiniteAndNeverNaN(string binding, string expected)
     {
         ButtonRig rig = new(Map(Axis("axis", binding)));
 
         rig.Frame(new InputBatch().Motion(float.MaxValue, 0).Motion(float.MaxValue, 1));
+
+        Assert.Equal(expected, rig["axis"]);
+    }
+
+    // The square of a component has to fit a float: 1.8446744e19 is about the largest, and 2.6e-23 the smallest that isn't
+    // rounded to 0.
+    [Theory]
+    [InlineData(1.8e19f, "normalize", "1 0")]
+    [InlineData(1.8e19f, "deadzone=0.25,0.75", "1 0")]
+    [InlineData(1.9e19f, "normalize", "0 0")]
+    [InlineData(1.9e19f, "deadzone=0.25,0.75", "0 0")]
+    [InlineData(1.9e19f, "", "1.9E+19 0")]
+    [InlineData(3e-23f, "", "3E-23 0")]
+    [InlineData(2e-23f, "", "0 0")]
+    public void LengthOutOfRange_ReadsZero(float x, string processors, string expected)
+    {
+        ButtonRig rig = new(Map(Axis("axis", $"vector2=mouse-delta:X,mouse-delta:Y {processors}")));
+
+        rig.Frame(new InputBatch().Motion(x, 0));
 
         Assert.Equal(expected, rig["axis"]);
     }
