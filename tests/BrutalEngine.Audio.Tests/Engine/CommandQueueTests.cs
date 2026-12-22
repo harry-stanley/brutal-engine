@@ -30,6 +30,48 @@ public sealed class CommandQueueTests
     }
 
     [Fact]
+    public void RingFull_RestPublishedNextUpdate_InOrder()
+    {
+        using EngineRig rig = new(maxVoices: 300, commandCapacity: RingCapacity);
+        AudioVoice[] voices = rig.PlayMany(rig.Clip(), 300);
+
+        rig.Engine.Update();
+        Assert.Equal(44, rig.Engine.StagedCommands);
+
+        // Nothing was taken, so the ring is still full: an update moves nothing and drops nothing.
+        rig.Engine.Update();
+        Assert.Equal(44, rig.Engine.StagedCommands);
+
+        List<AudioCommand> commands = rig.TakeCommands();
+        Assert.Equal(RingCapacity, commands.Count);
+        Assert.Empty(rig.TakeCommands());
+        rig.Engine.Update();
+        Assert.Equal(0, rig.Engine.StagedCommands);
+        commands.AddRange(rig.TakeCommands());
+        Assert.Equal(voices.Select(v => v.Value), commands.Select(c => c.Voice));
+        Assert.Equal(Enumerable.Range(0, 300).Select(i => (long)i), commands.Select(c => c.Frame));
+    }
+
+    [Fact]
+    public void RingPartlyRead_TakesAsManyAsWereRead()
+    {
+        using EngineRig rig = new(maxVoices: 300, commandCapacity: RingCapacity);
+        _ = rig.PlayMany(rig.Clip(), 300);
+        rig.Engine.Update();
+
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.True(rig.Engine.TryTakeCommand(out AudioCommand command));
+            Assert.Equal(i, command.Frame);
+        }
+
+        rig.Engine.Update();
+
+        Assert.Equal(34, rig.Engine.StagedCommands);
+        Assert.Equal(Enumerable.Range(10, RingCapacity).Select(i => (long)i), rig.TakeCommands().Select(c => c.Frame));
+    }
+
+    [Fact]
     public void StagingGrows_LoggedOnce_AllPublished()
     {
         const int Commands = 10_000;
@@ -56,6 +98,27 @@ public sealed class CommandQueueTests
         Assert.Equal(16_384, rig.Staging.Capacity);
         Assert.Equal([16_384 * 64, RingCapacity * 64], rig.Memory.GetLiveAllocations().Select(b => (int)b.ByteCount).OrderDescending());
         Assert.All(rig.Memory.GetLiveAllocations(), b => Assert.Equal((nuint)64, b.Alignment));
+    }
+
+    [Fact]
+    public void Engine_StagingGrows_WarnsOnceWithBothSizes()
+    {
+        using EngineRig rig = new(maxVoices: 1024, commandCapacity: RingCapacity);
+        AudioClip clip = rig.Clip();
+        _ = rig.PlayMany(clip, 256);
+        Assert.Equal(256, rig.Engine.StagingCapacity);
+        Assert.Empty(rig.Log);
+
+        _ = rig.PlayMany(clip, 1);
+        Assert.Equal(512, rig.Engine.StagingCapacity);
+        string entry = Assert.Single(rig.Log);
+        Assert.StartsWith("Warning Audio: ", entry, StringComparison.Ordinal);
+        Assert.Contains("grew from 256 to 512", entry, StringComparison.Ordinal);
+        Assert.Contains("AudioEngineOptions.CommandCapacity", entry, StringComparison.Ordinal);
+
+        _ = rig.PlayMany(clip, 256);
+        Assert.Equal(1024, rig.Engine.StagingCapacity);
+        _ = Assert.Single(rig.Log);
     }
 
     [Fact]

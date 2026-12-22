@@ -6,18 +6,24 @@ namespace BrutalEngine.Audio.Tests.Engine;
 
 /// <summary>
 /// Passes calls through to another allocator, and throws <see cref="InsufficientMemoryException"/> for the allocation
-/// after <see cref="FailAfter"/> more successes.
+/// after <see cref="FailAfter"/> more successes. <see cref="BeforeNext"/> runs code in the middle of a call that allocates.
 /// </summary>
 internal sealed unsafe class FailingAllocator(INativeAllocator inner) : INativeAllocator
 {
     /// <summary>The successful allocations left before one fails; negative (the default) for none.</summary>
     public int FailAfter { get; set; } = -1;
 
+    /// <summary>Runs once, at the start of the next allocation; null (the default) for nothing.</summary>
+    public Action? BeforeNext { get; set; }
+
     /// <summary>The allocations that succeeded.</summary>
     public int Allocations { get; private set; }
 
     public void* Allocate(nuint byteCount, nuint alignment, [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
     {
+        Action? before = BeforeNext;
+        BeforeNext = null;
+        before?.Invoke();
         if (FailAfter == 0)
         {
             FailAfter = -1;
