@@ -1,10 +1,10 @@
 name: Release
 
 # docs/06-ci-cd-and-release.md, "release.yml". A v* tag pushed on main releases its commit: the check job, then the
-# packages and the NativeAOT sample builds, then one job that creates the GitHub Release with the sample archives and
-# the notes from CHANGELOG.md. Packages stay workflow artifacts: nothing goes to nuget.org or the release until the
-# package names are cleared. A manual run with dry_run (the default) runs everything but creating the release, from
-# main or a tag.
+# packages and the NativeAOT sample builds, then one job that creates the GitHub Release with the sample archives, the
+# notes from CHANGELOG.md and their SHA256SUMS. Packages stay workflow artifacts: nothing goes to nuget.org or the
+# release until the package names are cleared. A manual run with dry_run (the default) runs everything but creating the
+# release, from main or a tag.
 on:
   push:
     tags: ["v*"]
@@ -298,15 +298,23 @@ jobs:
     permissions:
       contents: write # creates the release
       actions: read # downloads this run's artifacts
+    # GH_TOKEN isn't here: only the two steps that call gh have it.
     env:
-      GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       TAG: ${{ needs.check.outputs.tag }}
       LABEL: ${{ needs.check.outputs.label }}
       PRERELEASE: ${{ needs.check.outputs.prerelease }}
     steps:
+      # First, because a checkout empties the workspace.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Self-test the release checksums
+        run: bash .github/scripts/release-checksums-test.sh
       - name: Download the notes and the sample archives
         env:
+          GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -331,17 +339,31 @@ jobs:
           fi
           echo "Assets:"
           printf '  %s\n' $expected "release-notes-$LABEL.md"
+      # The check a downloader makes, with the assets in one folder, before the release exists.
+      - name: Write and check SHA256SUMS
+        run: |
+          set -euo pipefail
+          assets=(release/samples/*/*.zip "release/notes/release-notes-$LABEL.md")
+          bash .github/scripts/release-checksums.sh release/SHA256SUMS "${assets[@]}"
+          cat release/SHA256SUMS
+          mkdir release/flat
+          cp "${assets[@]}" release/SHA256SUMS release/flat/
+          cd release/flat
+          sha256sum --check --strict SHA256SUMS
       - name: Create the release
         if: needs.check.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           flags=(--verify-tag --title "$TAG" --notes-file release/notes/release-body.md)
           if [ "$PRERELEASE" = true ]; then
             flags+=(--prerelease)
           fi
-          gh release create "$TAG" --repo "$REPO" "${flags[@]}" release/samples/*/*.zip "release/notes/release-notes-$TAG.md"
+          gh release create "$TAG" --repo "$REPO" "${flags[@]}" release/samples/*/*.zip "release/notes/release-notes-$TAG.md" \
+            release/SHA256SUMS
       - name: Dry run
         if: needs.check.outputs.dry_run == 'true'
         run: |
           echo "Dry run: no release created. A release run would create ${TAG:-the release for the tag} (pre-release: $PRERELEASE)" \
-            "with this body, the four sample archives and release-notes-$LABEL.md." | tee -a "$GITHUB_STEP_SUMMARY"
+            "with this body, the four sample archives, release-notes-$LABEL.md and SHA256SUMS." | tee -a "$GITHUB_STEP_SUMMARY"
