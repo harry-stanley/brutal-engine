@@ -24,8 +24,8 @@ public enum AudioFinishReason
     Stolen = 3,
 
     /// <summary>
-    /// The voice never played: the voice limit was reached and every live voice had a higher priority, so its handle
-    /// was finished from the start.
+    /// The voice never played: the voice limit was reached and every live voice had a higher priority, or the mixer
+    /// wasn't done with too many stolen voices. Its handle was finished from the start.
     /// </summary>
     Rejected = 4,
 

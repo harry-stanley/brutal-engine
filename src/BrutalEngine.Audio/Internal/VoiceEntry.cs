@@ -17,6 +17,12 @@ internal struct VoiceEntry
     /// </summary>
     internal AudioClip? Clip;
 
+    /// <summary>How strongly the voice holds its slot against a new one: <see cref="AudioPlayOptions.Priority"/>.</summary>
+    internal byte Priority;
+
+    /// <summary>The number of voices the table had issued before this one, so the lower of two was played first.</summary>
+    internal long Order;
+
     /// <summary>Whether the stop of a disposed clip's voice was queued.</summary>
     internal bool IsDisposalQueued;
 

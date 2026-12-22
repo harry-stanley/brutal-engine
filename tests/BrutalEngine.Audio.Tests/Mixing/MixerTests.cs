@@ -424,6 +424,22 @@ public sealed class MixerTests
     }
 
     [Fact]
+    public void ClipsEnd_SourceCantBeMarked_ReportsNothing()
+    {
+        // The mixer marks a voice's source done before it reports the voice finished, so an update that reads the report can
+        // release the clip too. A source that isn't in the table stops the mixer at the first of the two.
+        using EngineRig rig = new();
+        AudioVoice voice = rig.Engine.Play(rig.Clip(frames: 300), new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        rig.RecordOf(voice).Source = -1;
+
+        _ = Assert.Throws<IndexOutOfRangeException>(() => rig.Render(BlockFrames));
+
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
+    }
+
+    [Fact]
     public void LastRepeat_IsPlayingToItsEnd()
     {
         // 600 frames in all: the last repeat begins in the second block and ends in the third.
@@ -608,7 +624,13 @@ public sealed class MixerTests
         {
             for (int i = 0; i < Plays && goesOn();)
             {
-                i += rig.Engine.Play(clips[i % 2], new AudioPlayOptions()).IsNone ? 0 : 1;
+                // Only while a slot is free, so every voice plays to its end.
+                if (rig.Engine.LiveVoices < 32)
+                {
+                    _ = rig.Engine.Play(clips[i % 2], new AudioPlayOptions());
+                    i++;
+                }
+
                 rig.Engine.Update();
             }
         });
@@ -640,13 +662,12 @@ public sealed class MixerTests
                 int loopStart = frames / 2;
                 AudioPlayOptions options = new() { Loops = i % 3, LoopStartFrame = loopStart };
                 var clip = AudioClip.Create(Ones(frames), new AudioFormat(48_000, 2), memory);
-                AudioVoice voice;
-                while ((voice = rig.Engine.Play(clip, options)).IsNone && goesOn())
+                while (rig.Engine.LiveVoices == 4 && goesOn())
                 {
                     LetGo();
                 }
 
-                playing.Add((voice, clip));
+                playing.Add((rig.Engine.Play(clip, options), clip));
                 rig.Engine.Update();
                 int repeated = options.Loops * (frames - loopStart);
                 expected += frames + repeated;

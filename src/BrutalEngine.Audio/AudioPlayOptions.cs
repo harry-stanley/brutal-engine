@@ -56,8 +56,9 @@ public readonly record struct AudioPlayOptions
     public float Pan { get; init; }
 
     /// <summary>
-    /// How strongly the voice holds its slot when every voice is in use. Reserved for voice stealing, which the engine
-    /// doesn't have yet: a new voice will take the slot of a voice whose priority is lower than its own or equal to it.
+    /// How strongly the voice holds its slot when all <see cref="AudioEngineOptions.MaxVoices"/> are in use: a new voice takes
+    /// the slot of the live voice with the lowest priority, the one played first among equals, unless that priority is higher
+    /// than its own. Then the new voice is rejected.
     /// </summary>
     /// <value>128 by default; any value.</value>
     public byte Priority { get; init; } = 128;

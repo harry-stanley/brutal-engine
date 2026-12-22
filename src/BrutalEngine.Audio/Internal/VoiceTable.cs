@@ -31,6 +31,7 @@ internal sealed unsafe class VoiceTable : IDisposable
     private readonly HandleAllocator _handles;
     private readonly VoiceEntry[] _entries;
     private ulong* _words;
+    private long _issued;
 
     /// <summary>Creates a table with no live voice.</summary>
     /// <param name="slots">The number of voices that can be live at once, at least 1.</param>
@@ -57,12 +58,18 @@ internal sealed unsafe class VoiceTable : IDisposable
     /// <summary>Gets whether <see cref="Add"/> can add a voice: some slot is neither live nor retired.</summary>
     internal bool HasFreeSlot => _handles.Count + _handles.RetiredCount < _handles.MaxSlots;
 
+    /// <summary>Gets the number of voices that lost their slot to a new one.</summary>
+    internal long StolenCount { get; private set; }
+
+    /// <summary>Gets the number of voices that never got a slot.</summary>
+    internal long RejectedCount { get; private set; }
+
     /// <summary>Gets the entry of the slot <paramref name="voice"/> names, whether or not the voice is still live.</summary>
     /// <param name="voice">A voice this table issued.</param>
     internal ref readonly VoiceEntry this[Handle voice] => ref _entries[voice.Index];
 
     /// <summary>Makes a voice live. Never throws while <see cref="HasFreeSlot"/> is true.</summary>
-    /// <param name="entry">What to note of it; the table fills in the voice.</param>
+    /// <param name="entry">What to note of it; the table fills in the voice and its order.</param>
     /// <returns>The voice's handle.</returns>
     internal Handle Add(in VoiceEntry entry)
     {
@@ -70,8 +77,56 @@ internal sealed unsafe class VoiceTable : IDisposable
         Handle voice = _handles.Allocate();
         _entries[voice.Index] = entry;
         _entries[voice.Index].Voice = voice;
+        _entries[voice.Index].Order = _issued++;
         return voice;
     }
+
+    /// <summary>
+    /// Finds the live voice that gives way to a new one: that of the lowest priority, the one played first among equals.
+    /// </summary>
+    /// <param name="priority">The new voice's priority, which the other's must not be above.</param>
+    /// <returns>The voice; the null handle when every voice's priority is higher.</returns>
+    internal Handle FindCandidate(byte priority)
+    {
+        Handle candidate = default;
+        long order = long.MaxValue;
+        foreach (ref readonly VoiceEntry entry in _entries.AsSpan())
+        {
+            // Only a live voice has a clip. One of its slot's last generation keeps the slot, which has no handle left.
+            if (entry.Clip is null || entry.Voice.Generation == uint.MaxValue)
+            {
+                continue;
+            }
+
+            if (entry.Priority < priority || (entry.Priority == priority && entry.Order < order))
+            {
+                (candidate, priority, order) = (entry.Voice, entry.Priority, entry.Order);
+            }
+        }
+
+        return candidate;
+    }
+
+    /// <summary>
+    /// Gives a live voice's slot to a new one, when no slot is free. The stolen voice reads finished from now on, whatever
+    /// the audio side still does with it, and only the new one's reports count.
+    /// </summary>
+    /// <param name="stolen">The voice from <see cref="FindCandidate"/>.</param>
+    /// <param name="entry">What to note of the new voice, as in <see cref="Add"/>.</param>
+    /// <returns>The new voice's handle.</returns>
+    internal Handle Steal(Handle stolen, in VoiceEntry entry)
+    {
+        _handles.Free(stolen);
+        StolenCount++;
+        return Add(in entry);
+    }
+
+    /// <summary>Makes a handle for a voice that never gets a slot.</summary>
+    /// <returns>
+    /// A handle of a slot past the last one, which no voice can have: it reads finished for good. Each has another
+    /// generation.
+    /// </returns>
+    internal Handle Reject() => new((uint)Slots, (uint)(RejectedCount++ % uint.MaxValue) + 1);
 
     /// <summary>Gets a voice's state.</summary>
     /// <param name="voice">Any handle.</param>
@@ -154,9 +209,14 @@ internal sealed unsafe class VoiceTable : IDisposable
             ref _words[voice.Index], ((ulong)voice.Generation << GenerationShift) | ((ulong)reason << ReasonShift) | (ulong)state);
     }
 
-    /// <summary>Frees the completion words. Call it once the audio side has stopped; the table isn't used after it.</summary>
+    /// <summary>
+    /// Frees the completion words and forgets the voices, whose clips the table would keep reachable otherwise. Call it once
+    /// the audio side has stopped; the table isn't used after it.
+    /// </summary>
     public void Dispose()
     {
+        Array.Clear(_entries);
+
         // Sound: the block came from this allocator; Free ignores the null left by an earlier Dispose.
         _allocator.Free(_words);
         _words = null;
