@@ -71,8 +71,8 @@ public sealed class SlotTableTests
         // A table starts with room for 128 values: 1,000 grow it three times.
         AssertFrame(scratch, materials, 0, 1_000);
 
-        Assert.Equal(4 + 3, allocator.TotalAllocations);
-        Assert.Equal(4, allocator.LiveAllocations);
+        Assert.Equal(5 + 3, allocator.TotalAllocations);
+        Assert.Equal(5, allocator.LiveAllocations);
     }
 
     [Theory]

@@ -127,8 +127,8 @@ public sealed class RadixSortTests
         scratch.EnsureCapacity(1_000);
         _ = RadixSort.SortStable([2, 1], [0, 1], scratch);
 
-        // The entries, the counters and the two tables; every block they grew out of is already freed.
-        Assert.Equal(4, allocator.LiveAllocations);
+        // The entries, the counters, the two tables and the batches; every block they grew out of is already freed.
+        Assert.Equal(5, allocator.LiveAllocations);
         scratch.Dispose();
         allocator.ThrowIfLeaks();
 

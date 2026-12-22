@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BrutalEngine.Rendering2D.Internal.Planning;
 using Xunit;
 
@@ -21,10 +22,12 @@ public sealed class SpritePlanScratchTests
     [InlineData(1, true)]
     [InlineData(2, true)]
     [InlineData(3, true)]
+    [InlineData(4, true)]
     [InlineData(0, false)]
     [InlineData(1, false)]
     [InlineData(2, false)]
     [InlineData(3, false)]
+    [InlineData(4, false)]
     public void Constructor_AllocatorFails_FreesEverything(int succeeded, bool outOfMemory)
     {
         // The other failure is the type a tracking allocator throws when its inner allocator misbehaves.
@@ -54,8 +57,8 @@ public sealed class SpritePlanScratchTests
 
         scratch.EnsureCapacity(entries);
         Assert.Equal(expected, scratch.Capacity);
-        Assert.Equal(expected == initial ? 4 : 5, allocator.TotalAllocations);
-        Assert.Equal(4, allocator.LiveAllocations);
+        Assert.Equal(expected == initial ? 5 : 6, allocator.TotalAllocations);
+        Assert.Equal(5, allocator.LiveAllocations);
 
         // It never shrinks.
         scratch.EnsureCapacity(1);
@@ -114,6 +117,48 @@ public sealed class SpritePlanScratchTests
     }
 
     [Fact]
+    public void AddBatch_WhenFull_DoublesAndKeepsTheBatches()
+    {
+        PlanningAllocator allocator = new();
+        using SpritePlanScratch scratch = new(allocator, 1);
+        SpriteBatch[] batches = [.. Enumerable.Range(0, 200).Select(i => new SpriteBatch(i, i + 1, default, new MaterialHandle((ushort)i, 1), BatchKind.Sprites))];
+        Assert.True(scratch.Batches.IsEmpty);
+
+        // 64 fit, the 65th takes a block of 128 and the 129th one of 256. The entries' room stays as it is.
+        for (int i = 0; i < batches.Length; i++)
+        {
+            scratch.AddBatch(batches[i]);
+            Assert.Equal((i < 64 ? 64 : i < 128 ? 128 : 256, 1), (scratch.BatchCapacity, scratch.Capacity));
+        }
+
+        Assert.Equal(batches, scratch.Batches.ToArray());
+        Assert.Equal((7, 5), (allocator.TotalAllocations, allocator.LiveAllocations));
+
+        scratch.ClearBatches();
+        Assert.True(scratch.Batches.IsEmpty);
+        Assert.Equal(256, scratch.BatchCapacity);
+    }
+
+    [Fact]
+    public void AddBatch_GrowthFails_LeavesTheScratchAsItWas()
+    {
+        PlanningAllocator allocator = new();
+        using SpritePlanScratch scratch = new(allocator, 1);
+        SpriteBatch[] batches = [.. Enumerable.Range(0, 64).Select(i => new SpriteBatch(i, 1, default, default, BatchKind.Sprites))];
+        foreach (SpriteBatch batch in batches)
+        {
+            scratch.AddBatch(batch);
+        }
+
+        allocator.FailAfter = 0;
+
+        Assert.Throws<InsufficientMemoryException>(() => scratch.AddBatch(default));
+
+        Assert.Equal(64, scratch.BatchCapacity);
+        Assert.Equal(batches, scratch.Batches.ToArray());
+    }
+
+    [Fact]
     public void Dispose_FreesEveryBlockOnce()
     {
         PlanningAllocator allocator = new();
@@ -124,8 +169,8 @@ public sealed class SpritePlanScratchTests
             _ = scratch.AssignMaterialSlot(new MaterialHandle(i, 1));
         }
 
-        // The entries, the counters and the two tables: each growth freed the block it replaced.
-        Assert.Equal(4, allocator.LiveAllocations);
+        // The entries, the counters, the two tables and the batches: each growth freed the block it replaced.
+        Assert.Equal(5, allocator.LiveAllocations);
         scratch.Dispose();
         allocator.ThrowIfLeaks();
 
@@ -143,6 +188,9 @@ public sealed class SpritePlanScratchTests
     [InlineData("BeginFrame")]
     [InlineData("AssignTextureSlot")]
     [InlineData("AssignMaterialSlot")]
+    [InlineData("Batches")]
+    [InlineData("ClearBatches")]
+    [InlineData("AddBatch")]
     public void Members_AfterDispose_Throw(string member)
     {
         SpritePlanScratch scratch = new(new PlanningAllocator(), 4);
@@ -159,10 +207,13 @@ public sealed class SpritePlanScratchTests
             "EnsureCapacity" => () => scratch.EnsureCapacity(-1),
             "BeginFrame" => scratch.BeginFrame,
             "AssignTextureSlot" => () => _ = scratch.AssignTextureSlot(default),
+            "Batches" => () => _ = scratch.Batches.Length,
+            "ClearBatches" => scratch.ClearBatches,
+            "AddBatch" => () => scratch.AddBatch(default),
             _ => () => _ = scratch.AssignMaterialSlot(default),
         };
 
         Assert.Throws<ObjectDisposedException>(call);
-        Assert.Equal(0, scratch.Capacity);
+        Assert.Equal((0, 0), (scratch.Capacity, scratch.BatchCapacity));
     }
 }

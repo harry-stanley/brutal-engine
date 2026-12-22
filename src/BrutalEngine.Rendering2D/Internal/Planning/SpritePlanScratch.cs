@@ -6,8 +6,8 @@ using BrutalEngine.Graphics;
 namespace BrutalEngine.Rendering2D.Internal.Planning;
 
 /// <summary>
-/// The sprite planner's unmanaged working memory: room for sort keys and packet indices and for sorting them, and the
-/// frame's texture and material slot tables (docs/design/rendering2d.md, sections 3 and 11).
+/// The sprite planner's unmanaged working memory: room for sort keys and packet indices and for sorting them, the frame's
+/// texture and material slot tables, and the latest plan's batches (docs/design/rendering2d.md, sections 3, 4 and 11).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -28,6 +28,9 @@ internal sealed unsafe class SpritePlanScratch : IDisposable
     /// <summary>The alignment of every block: a cache line.</summary>
     internal const nuint BlockAlignment = 64;
 
+    /// <summary>The batches a new scratch has room for.</summary>
+    internal const int InitialBatchCapacity = 64;
+
     // One entry: a key, its copy, an index and its copy.
     private const int EntryBytes = 2 * (sizeof(ulong) + sizeof(uint));
 
@@ -38,6 +41,10 @@ internal sealed unsafe class SpritePlanScratch : IDisposable
     private uint* _counters;
     private SlotMap _textures;
     private SlotMap _materials;
+
+    // BatchCapacity batches, the first _batchCount of them written.
+    private SpriteBatch* _batches;
+    private int _batchCount;
 
     /// <summary>Allocates the scratch.</summary>
     /// <param name="allocator">Source of the memory. Not owned; must outlive the scratch.</param>
@@ -56,6 +63,8 @@ internal sealed unsafe class SpritePlanScratch : IDisposable
             _counters = (uint*)allocator.Allocate(CounterCount * sizeof(uint), BlockAlignment);
             _textures = SlotTable.Create(allocator);
             _materials = SlotTable.Create(allocator);
+            _batches = AllocateBatches(InitialBatchCapacity);
+            BatchCapacity = InitialBatchCapacity;
             _entries = AllocateEntries(capacity);
             Capacity = capacity;
         }
@@ -68,6 +77,24 @@ internal sealed unsafe class SpritePlanScratch : IDisposable
 
     /// <summary>The number of entries there is room for; 0 once disposed.</summary>
     public int Capacity { get; private set; }
+
+    /// <summary>The number of batches there is room for, apart from the entries; 0 once disposed.</summary>
+    public int BatchCapacity { get; private set; }
+
+    /// <summary>
+    /// The batches added since the last <see cref="ClearBatches"/>, in the order they were added. Valid until the next
+    /// <see cref="ClearBatches"/>, <see cref="AddBatch"/> or <see cref="Dispose"/>.
+    /// </summary>
+    public ReadOnlySpan<SpriteBatch> Batches
+    {
+        get
+        {
+            ThrowIfDisposed();
+
+            // Sound: until Dispose, _batches is a live block of BatchCapacity batches and the first _batchCount are written.
+            return new ReadOnlySpan<SpriteBatch>(_batches, _batchCount);
+        }
+    }
 
     /// <summary>
     /// Room for <see cref="Capacity"/> sort keys. This and the three spans below are undefined until written, and valid
@@ -127,6 +154,40 @@ internal sealed unsafe class SpritePlanScratch : IDisposable
         }
     }
 
+    /// <summary>Removes every batch. Keeps the room for them.</summary>
+    /// <exception cref="ObjectDisposedException">The scratch is disposed.</exception>
+    public void ClearBatches()
+    {
+        ThrowIfDisposed();
+        _batchCount = 0;
+    }
+
+    /// <summary>Adds a batch after the others. The room for them doubles when it's full, and growth keeps them.</summary>
+    /// <param name="batch">The batch.</param>
+    /// <exception cref="ObjectDisposedException">The scratch is disposed.</exception>
+    /// <exception cref="OutOfMemoryException">The allocator can't provide the larger block; the scratch is unchanged.</exception>
+    public void AddBatch(SpriteBatch batch)
+    {
+        ThrowIfDisposed();
+        if (_batchCount == BatchCapacity)
+        {
+            // A plan has at most one batch per entry, so never more than int.MaxValue. The new block comes first, so a
+            // throwing allocator leaves the old one in place.
+            int capacity = (int)Math.Min(BatchCapacity * 2L, int.MaxValue);
+            SpriteBatch* larger = AllocateBatches(capacity);
+
+            // Sound: both blocks are live and separate, the old one full of batches and the new one larger.
+            Batches.CopyTo(new Span<SpriteBatch>(larger, capacity));
+            _allocator.Free(_batches);
+            _batches = larger;
+            BatchCapacity = capacity;
+        }
+
+        // Sound: the check above leaves room for one more batch in the live block.
+        _batches[_batchCount] = batch;
+        _batchCount++;
+    }
+
     /// <summary>Starts a frame: both slot tables forget their values, so slots start at 0 again.</summary>
     /// <exception cref="ObjectDisposedException">The scratch is disposed.</exception>
     public void BeginFrame()
@@ -165,9 +226,12 @@ internal sealed unsafe class SpritePlanScratch : IDisposable
         SlotTable.Free(ref _textures, _allocator);
         SlotTable.Free(ref _materials, _allocator);
         _allocator.Free(_counters);
+        _allocator.Free(_batches);
         _allocator.Free(_entries);
         _counters = null;
+        _batches = null;
         _entries = null;
+        BatchCapacity = 0;
         Capacity = 0;
     }
 
@@ -187,4 +251,7 @@ internal sealed unsafe class SpritePlanScratch : IDisposable
     // The byte count fits in 64 bits for every int capacity; only 64-bit targets are built.
     private byte* AllocateEntries(int capacity) =>
         (byte*)_allocator.Allocate(checked((nuint)capacity * EntryBytes), BlockAlignment);
+
+    private SpriteBatch* AllocateBatches(int capacity) =>
+        (SpriteBatch*)_allocator.Allocate(checked((nuint)capacity * (nuint)sizeof(SpriteBatch)), BlockAlignment);
 }

@@ -143,7 +143,7 @@ public sealed class PlannerSortModelTests
     private static TextureViewHandle Texture(ulong value) => Unsafe.BitCast<ulong, TextureViewHandle>(value);
 
     /// <summary>A packet, the entries a view keeps, the layers' modes, and the reference order.</summary>
-    private sealed record Packet(Sprite2D[] Sprites, uint[] Visible, LayerSortMode[] Modes)
+    internal sealed record Packet(Sprite2D[] Sprites, uint[] Visible, LayerSortMode[] Modes)
     {
         // Up to 200 entries over 4 layers. Three quarters of the orders and y values come from the short lists above, so
         // keys tie often; 6 textures and 4 materials include the null and built-in ones. A quarter are culled.
