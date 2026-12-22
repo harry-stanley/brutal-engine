@@ -6,12 +6,13 @@ using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 
 namespace BrutalEngine.Assets;
 
 /// <summary>
-/// The asset database, which knows the assets of the mounted packs and holds the loader of each kind of asset
-/// (docs/design/assets.md section 3). It loads nothing yet.
+/// The asset database, which knows the assets of the mounted packs, loads them through the loader of each kind of asset,
+/// and owns the objects they load as (docs/design/assets.md section 3).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -26,6 +27,16 @@ namespace BrutalEngine.Assets;
 /// content can't be read any more.
 /// </para>
 /// <para>
+/// <b>Loading.</b> <see cref="LoadNow"/> loads an asset and returns its handle, through which <see cref="Get"/> and
+/// <see cref="TryGet"/> give the object. An asset stays loaded until the database is disposed: references can't be given
+/// back yet.
+/// </para>
+/// <para>
+/// <b>Loaders.</b> A loader must not call <see cref="LoadNow"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>,
+/// <see cref="UnmountPack"/> or <see cref="Dispose"/> of the database that is calling its
+/// <see cref="IAssetLoader{T}.Load"/>. The database doesn't check this yet.
+/// </para>
+/// <para>
 /// <b>Threads.</b> The thread that calls <see cref="Create"/> owns the database. Every other member,
 /// <see cref="Dispose"/> included, throws <see cref="WrongThreadException"/> naming it when called from another thread,
 /// in every build.
@@ -35,29 +46,41 @@ namespace BrutalEngine.Assets;
 /// then what the database holds.
 /// </para>
 /// <para>
-/// <b>Ownership.</b> The caller of <see cref="Create"/> owns the database and disposes it. The database holds the loaders
-/// registered with it and the packs mounted in it, and never disposes one.
+/// <b>Ownership.</b> The caller of <see cref="Create"/> owns the database and disposes it. The database owns the objects
+/// its loaders make, and releases each through its loader. It holds the loaders registered with it and the packs mounted
+/// in it, and never disposes one.
 /// </para>
 /// </remarks>
 public sealed partial class AssetDatabase : IDisposable
 {
     private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly Dictionary<AssetKind, LoaderSlot> _loaders = [];
+    private readonly LogCategory _log;
+    private readonly long _maxAssetBytes;
     private bool _disposed;
 
-    private AssetDatabase() => RegisterLoader(new BytesLoader());
+    private AssetDatabase(AssetDatabaseOptions options)
+    {
+        _log = options.Logger.CreateCategory("Assets");
+        _maxAssetBytes = options.MaxAssetBytes;
+        RegisterLoader(new BytesLoader());
+    }
 
     /// <summary>Creates a database. The calling thread owns it.</summary>
-    /// <param name="options">The settings. Read here and not kept.</param>
+    /// <param name="options">The settings. Read here and not kept, except for the logger.</param>
     /// <returns>The new database, which the caller disposes. No option makes it fail yet.</returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or its <see cref="AssetDatabaseOptions.Logger"/> is <see langword="null"/>.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="AssetDatabaseOptions.MaxAssetBytes"/> is out of its range.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The logger is disposed.</exception>
     public static Result<AssetDatabase> Create(AssetDatabaseOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
-        return new AssetDatabase();
+        return new AssetDatabase(options);
     }
 
     /// <summary>Registers the loader of one kind of asset, the only one for that kind.</summary>
@@ -111,14 +134,27 @@ public sealed partial class AssetDatabase : IDisposable
     }
 
     /// <summary>
-    /// Ends the database: every other member then throws <see cref="ObjectDisposedException"/>. It disposes no loader and
-    /// no pack. Calling it again does nothing.
+    /// Ends the database: releases every loaded object through its loader, with
+    /// <see cref="AssetReleaseReason.DatabaseDisposed"/>, the last loaded first. Every other member then throws
+    /// <see cref="ObjectDisposedException"/>. It disposes no loader and no pack. Calling it again does nothing.
     /// </summary>
+    /// <remarks>
+    /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/> is logged as an error, and the other objects are
+    /// still released. The database counts as disposed from the start of this call, so a <c>Release</c> that uses it gets
+    /// the <see cref="ObjectDisposedException"/>, or nothing from a call to <see cref="Dispose"/>.
+    /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("AssetDatabase.Dispose");
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Before the releases: no loader's Release can then reach an object that is released already.
         _disposed = true;
+        ReleaseAll();
     }
 
     /// <summary>Finds the loader of a kind. It checks neither the thread nor whether the database is disposed.</summary>

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Assets.Tests.Packs;
 using BrutalEngine.Core;
@@ -172,6 +173,27 @@ public sealed class AssetDatabasePackTests : IDisposable
         Mount(second);
         _database.UnmountPack(first);
         AssertCatalogue((2, "hero"), (3, "TXTR"), (5, "BLOB"), (6, "hero"), (7, "TXTR"));
+    }
+
+    [Fact]
+    public void Unmount_WithLoadedAsset_Throws()
+    {
+        // The loaded asset is neither the first nor the last of its pack, and the pack is the second mounted.
+        AssetPack unused = Open("unused.bepack", (1, "BLOB"));
+        AssetPack used = Open("used.bepack", (2, "BLOB"), (3, "BLOB"), (4, "BLOB"));
+        Mount(unused);
+        Mount(used);
+        AssetHandle<BytesAsset> handle = _database.LoadNow<BytesAsset>(Id(3)).Value;
+
+        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => _database.UnmountPack(used));
+
+        Assert.Equal($"Pack used.bepack can't be unmounted, because its asset {Id(3)} is loaded.", refused.Message);
+        AssertCatalogue((1, "BLOB"), (2, "BLOB"), (3, "BLOB"), (4, "BLOB"));
+        Assert.Throws<InvalidOperationException>(() => _database.MountPack(used).ThrowIfFailed());
+        Assert.Equal([3], _database.Get(handle).Data.ToArray());
+
+        _database.UnmountPack(unused);
+        AssertCatalogue((2, "BLOB"), (3, "BLOB"), (4, "BLOB"));
     }
 
     [Fact]

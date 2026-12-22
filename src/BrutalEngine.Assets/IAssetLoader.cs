@@ -10,8 +10,8 @@ namespace BrutalEngine.Assets;
 /// <typeparam name="T">The type of the loaded object.</typeparam>
 /// <remarks>
 /// <para>
-/// A loader is registered with the asset database (<see cref="AssetDatabase.RegisterLoader"/>), which loads nothing yet:
-/// this is the contract it will call loaders under.
+/// A loader is registered with the asset database (<see cref="AssetDatabase.RegisterLoader"/>), which calls it to load the
+/// assets of its kind (<see cref="AssetDatabase.LoadNow"/>), so far only on its owner thread.
 /// </para>
 /// <para>
 /// <b>Threads.</b> <see cref="Load"/> runs where <see cref="AssetLoaderTraits.Thread"/> says. With

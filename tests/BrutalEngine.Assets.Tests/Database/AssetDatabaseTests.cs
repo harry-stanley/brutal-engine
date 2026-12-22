@@ -22,15 +22,20 @@ public sealed class AssetDatabaseTests : IDisposable
 {
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(30);
 
-    private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
+    private readonly RecordingSink _sink = new();
+    private readonly Logger _logger;
 
-    // The databases of the member rows have the first pack mounted and not the second.
+    // The databases of the member rows have the first pack mounted and not the second. The third one's asset is loaded.
     private readonly AssetPack _mounted = Open("mounted.bepack", TestPacks.FirstId);
     private readonly AssetPack _unmounted = Open("unmounted.bepack", TestPacks.SecondId);
+    private readonly AssetPack _inUse = Open("in-use.bepack", TestPacks.ThirdId);
+    private AssetHandle<BytesAsset> _loaded;
+
+    public AssetDatabaseTests() => _logger = new(new LoggerOptions { Sinks = [_sink] });
 
     // Every public instance member, read by reflection and named with its parameter types, so a new member or a new
     // overload without a case in Call fails its rows. The flag is whether the call's arguments are valid. Only a member
-    // that takes an object has the invalid row, with a null: the queries take any id.
+    // that takes an object or a handle has the invalid row, with a null: the members that take an id take any.
     public static TheoryData<string, bool> Members()
     {
         TheoryData<string, bool> rows = [];
@@ -38,19 +43,23 @@ public sealed class AssetDatabaseTests : IDisposable
         foreach (MethodInfo method in typeof(AssetDatabase).GetMethods(Declared))
         {
             rows.Add(method.ToString()!, true);
-            if (method.GetParameters().Any(p => !p.ParameterType.IsValueType && !p.ParameterType.IsByRef))
+            if (method.GetParameters().Any(p => TakesNull(p.ParameterType)))
             {
                 rows.Add(method.ToString()!, false);
             }
         }
 
         return rows;
+
+        static bool TakesNull(Type type) =>
+            (!type.IsValueType && !type.IsByRef) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(AssetHandle<>));
     }
 
     public void Dispose()
     {
         _mounted.Dispose();
         _unmounted.Dispose();
+        _inUse.Dispose();
         _logger.Dispose();
     }
 
@@ -70,6 +79,25 @@ public sealed class AssetDatabaseTests : IDisposable
         Assert.Equal(typeof(BytesLoader), LoaderType(database, "BLOB"));
         InvalidOperationException taken = Assert.Throws<InvalidOperationException>(() => database.RegisterLoader(new TestLoader("BLOB")));
         Assert.Contains($"{typeof(BytesLoader)} is registered already", taken.Message, StringComparison.Ordinal);
+
+        // The smallest and the largest limit.
+        AssetDatabase.Create(new() { Logger = _logger, MaxAssetBytes = 1 }).Value.Dispose();
+        AssetDatabase.Create(new() { Logger = _logger, MaxAssetBytes = 2_147_483_591 }).Value.Dispose();
+        Assert.Equal(1_610_612_736, new AssetDatabaseOptions { Logger = _logger }.MaxAssetBytes);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(2_147_483_592)]
+    [InlineData(long.MaxValue)]
+    public void Create_MaxAssetBytesOutOfRange_Throws(long bytes)
+    {
+        ArgumentOutOfRangeException refused = Assert.Throws<ArgumentOutOfRangeException>(
+            () => AssetDatabase.Create(new() { Logger = _logger, MaxAssetBytes = bytes }));
+
+        Assert.Equal(("options", bytes), (refused.ParamName, refused.ActualValue));
+        Assert.Contains("AssetDatabaseOptions.MaxAssetBytes must be from 1 to Array.MaxLength (2,147,483,591)", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -283,6 +311,80 @@ public sealed class AssetDatabaseTests : IDisposable
         next.MountPack(_mounted).ThrowIfFailed();
     }
 
+    [Fact]
+    public void Dispose_ReleasesInReverse()
+    {
+        // Loaded in an order that isn't that of the ids, by two loaders, and one of the assets twice.
+        AssetDatabase database = Create();
+        List<string> released = [];
+        Action<Hero, AssetReleaseReason> note = (hero, reason) => released.Add($"{hero.Name} {reason}");
+        TestLoader first = new("hero") { OnRelease = note };
+        TestLoader second = new("boss")
+        {
+            OnRelease = (hero, reason) =>
+            {
+                note(hero, reason);
+                throw new TimeoutException("not ready");
+            },
+        };
+        database.RegisterLoader(first);
+        database.RegisterLoader(second);
+        using AssetPack pack = Open(
+            "heroes.bepack",
+            new(TestPacks.FirstId, "hero", []) { Path = "a" },
+            new(TestPacks.SecondId, "hero", []) { Path = "b" },
+            new(TestPacks.ThirdId, "boss", []) { Path = "c" });
+        database.MountPack(pack).ThrowIfFailed();
+        foreach (string id in (string[])[TestPacks.SecondId, TestPacks.ThirdId, TestPacks.FirstId, TestPacks.SecondId])
+        {
+            _ = database.LoadNow<Hero>(AssetId.Parse(id)).Value;
+        }
+
+        database.Dispose();
+
+        string[] expected = ["a DatabaseDisposed", "c DatabaseDisposed", "b DatabaseDisposed"];
+        Assert.Equal(expected, released);
+        string line = Assert.Single(_sink.Entries);
+        Assert.StartsWith($"Error Assets: Asset {TestPacks.ThirdId}: its loader {typeof(TestLoader)} threw while releasing it", line, StringComparison.Ordinal);
+        Assert.Contains("System.TimeoutException: not ready", line, StringComparison.Ordinal);
+        Assert.Contains("   at ", line, StringComparison.Ordinal);
+
+        // The objects are gone from the database, and a second Dispose releases nothing again.
+        Assert.False(database.TryGetRecord(AssetId.Parse(TestPacks.SecondId), out _));
+        database.Dispose();
+        Assert.Equal(expected, released);
+    }
+
+    [Fact]
+    public void Dispose_ReleaseUsesTheDatabase_FindsItDisposed()
+    {
+        AssetDatabase database = CreateWithPack();
+        List<Type?> thrown = [];
+        bool used = false;
+        TestLoader loader = new("hero") { OnRelease = (_, _) => UseTheDatabase() };
+        database.RegisterLoader(loader);
+        using AssetPack pack = Open("heroes.bepack", new PackEntry(TestPacks.SecondId, "hero", []));
+        database.MountPack(pack).ThrowIfFailed();
+        _ = database.LoadNow<Hero>(AssetId.Parse(TestPacks.SecondId)).Value;
+
+        database.Dispose();
+
+        Assert.Equal([typeof(ObjectDisposedException), typeof(ObjectDisposedException), null], thrown);
+        Assert.Single(loader.Released);
+
+        void UseTheDatabase()
+        {
+            // Once: a Dispose that released the object again would call this without end.
+            if (!used)
+            {
+                used = true;
+                thrown.Add(Record.Exception(() => database.Get(_loaded))?.GetType());
+                thrown.Add(Record.Exception(() => database.LoadNow<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)))?.GetType());
+                thrown.Add(Record.Exception(database.Dispose)?.GetType());
+            }
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Members))]
     public void Members_AfterDispose_Throw(string member, bool valid)
@@ -392,6 +494,18 @@ public sealed class AssetDatabaseTests : IDisposable
             case "Boolean TryGetKind(BrutalEngine.Assets.AssetId, BrutalEngine.Assets.AssetKind ByRef)":
                 Assert.True(database.TryGetKind(AssetId.Parse(TestPacks.FirstId), out _));
                 break;
+            case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] LoadNow[T](BrutalEngine.Assets.AssetId)":
+                Assert.Equal(_loaded, database.LoadNow<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)).Value);
+                break;
+            case "Boolean TryGet[T](BrutalEngine.Assets.AssetHandle`1[T], T ByRef)":
+                Assert.True(database.TryGet(valid ? _loaded : default, out _));
+                break;
+            case "T Get[T](BrutalEngine.Assets.AssetHandle`1[T])":
+                Assert.NotNull(database.Get(valid ? _loaded : default));
+                break;
+            case "BrutalEngine.Assets.AssetId GetId[T](BrutalEngine.Assets.AssetHandle`1[T])":
+                Assert.Equal(AssetId.Parse(TestPacks.ThirdId), database.GetId(valid ? _loaded : default));
+                break;
             case "Void Dispose()":
                 database.Dispose();
                 break;
@@ -400,8 +514,8 @@ public sealed class AssetDatabaseTests : IDisposable
         }
     }
 
-    // "Dispose" of "Void Dispose()", and "RegisterLoader" of "Void RegisterLoader[T](...)".
-    private static string NameOf(string member) => member.Split(' ', '[', '(')[1];
+    // "Dispose" of "Void Dispose()", and "LoadNow" of "BrutalEngine.Core.Result`1[...] LoadNow[T](...)".
+    private static string NameOf(string member) => member.Split('(')[0].Split(' ')[^1].Split('[')[0];
 
     private static LoaderSlot Slot(AssetDatabase database, string kind)
     {
@@ -420,8 +534,10 @@ public sealed class AssetDatabaseTests : IDisposable
     }
 
     // A pack with one BLOB asset, whose content is the bytes 3, 1, 2.
-    private static AssetPack Open(string name, string id) =>
-        AssetPack.Open(new MemoryStream(PackWriter.Write([new(id, "BLOB", [3, 1, 2])])), name).Value;
+    private static AssetPack Open(string name, string id) => Open(name, new PackEntry(id, "BLOB", [3, 1, 2]));
+
+    private static AssetPack Open(string name, params PackEntry[] entries) =>
+        AssetPack.Open(new MemoryStream(PackWriter.Write(entries)), name).Value;
 
     private AssetDatabase Create() => AssetDatabase.Create(new() { Logger = _logger }).Value;
 
@@ -429,81 +545,14 @@ public sealed class AssetDatabaseTests : IDisposable
     {
         AssetDatabase database = Create();
         database.MountPack(_mounted).ThrowIfFailed();
+        database.MountPack(_inUse).ThrowIfFailed();
+
+        // The first load of every database gives the same handle.
+        _loaded = database.LoadNow<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)).Value;
         return database;
     }
 
-    private sealed record Hero(string Name);
-
     private sealed record Map;
-
-    /// <summary>
-    /// A loader whose contract the rows choose: what its getters give on the first read and on later ones, and what they,
-    /// or <see cref="Load"/> and <see cref="Release"/>, do first. It counts the reads and its disposals.
-    /// </summary>
-    private sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
-    {
-        public AssetLoaderTraits TraitsToGive { get; init; }
-
-        public string? LaterKind { get; init; }
-
-        public AssetLoaderTraits? LaterTraits { get; init; }
-
-        public Action? OnKind { get; init; }
-
-        public Action? OnTraits { get; init; }
-
-        public Action? OnCall { get; init; }
-
-        public int KindReads { get; private set; }
-
-        public int TraitsReads { get; private set; }
-
-        public int Disposals { get; private set; }
-
-        public List<Hero> Loaded { get; } = [];
-
-        public List<(Hero Asset, AssetReleaseReason Reason)> Released { get; } = [];
-
-        public AssetKind Kind
-        {
-            get
-            {
-                OnKind?.Invoke();
-                string? code = ++KindReads > 1 ? LaterKind ?? kind : kind;
-                return code is null ? default : AssetKind.FromCode(code);
-            }
-        }
-
-        public AssetLoaderTraits Traits
-        {
-            get
-            {
-                OnTraits?.Invoke();
-                return ++TraitsReads > 1 ? LaterTraits ?? TraitsToGive : TraitsToGive;
-            }
-        }
-
-        public Result<Hero> Load(in AssetLoadContext context)
-        {
-            OnCall?.Invoke();
-            if (context.Name.Length == 0)
-            {
-                return new EngineError(ErrorKind.InvalidData, "a hero needs a name", 7);
-            }
-
-            Hero hero = new(context.Name);
-            Loaded.Add(hero);
-            return hero;
-        }
-
-        public void Release(Hero asset, AssetReleaseReason reason)
-        {
-            OnCall?.Invoke();
-            Released.Add((asset, reason));
-        }
-
-        public void Dispose() => Disposals++;
-    }
 
     /// <summary>A loader of another asset type.</summary>
     private sealed class MapLoader : IAssetLoader<Map>

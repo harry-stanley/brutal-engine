@@ -1,0 +1,120 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+
+namespace BrutalEngine.Assets.Tests.Database;
+
+/// <summary>What a <see cref="TestLoader"/> makes of an asset: a hero with the asset's name.</summary>
+internal sealed record Hero(string Name);
+
+/// <summary>What a <see cref="TestLoader"/> saw in the context of one load. <c>Data</c> is in hexadecimal.</summary>
+internal sealed record LoadCall(AssetId Id, AssetKind Kind, string Name, string Data, bool HasContent, int Dependencies, bool IsCancelled);
+
+/// <summary>
+/// A loader the rows script: what its getters give on the first read and on later ones, what every member does first, and
+/// what <see cref="Load"/> returns. It counts the reads and its disposals, and logs the loads and releases.
+/// </summary>
+internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
+{
+    public AssetLoaderTraits TraitsToGive { get; init; }
+
+    public string? LaterKind { get; init; }
+
+    public AssetLoaderTraits? LaterTraits { get; init; }
+
+    public Action? OnKind { get; init; }
+
+    public Action? OnTraits { get; init; }
+
+    /// <summary>Called first by every <see cref="Load"/> and <see cref="Release"/>.</summary>
+    public Action? OnCall { get; set; }
+
+    /// <summary>Called by every <see cref="Release"/>, once it is logged.</summary>
+    public Action<Hero, AssetReleaseReason>? OnRelease { get; init; }
+
+    /// <summary>What <see cref="Load"/> returns; <see langword="null"/> for a new hero.</summary>
+    public Result<Hero>? ResultToGive { get; set; }
+
+    public int KindReads { get; private set; }
+
+    public int TraitsReads { get; private set; }
+
+    public int Disposals { get; private set; }
+
+    /// <summary>Every load, the failed ones included, in order.</summary>
+    public List<LoadCall> Calls { get; } = [];
+
+    /// <summary>The heroes made, in order.</summary>
+    public List<Hero> Loaded { get; } = [];
+
+    public List<(Hero Asset, AssetReleaseReason Reason)> Released { get; } = [];
+
+    public AssetKind Kind
+    {
+        get
+        {
+            OnKind?.Invoke();
+            string? code = ++KindReads > 1 ? LaterKind ?? kind : kind;
+            return code is null ? default : AssetKind.FromCode(code);
+        }
+    }
+
+    public AssetLoaderTraits Traits
+    {
+        get
+        {
+            OnTraits?.Invoke();
+            return ++TraitsReads > 1 ? LaterTraits ?? TraitsToGive : TraitsToGive;
+        }
+    }
+
+    public Result<Hero> Load(in AssetLoadContext context)
+    {
+        Calls.Add(new(
+            context.Id,
+            context.Kind,
+            context.Name,
+            Convert.ToHexString(context.Data),
+            context.Content is not null,
+            context.Dependencies.Length,
+            context.CancellationToken.IsCancellationRequested));
+        OnCall?.Invoke();
+        if (ResultToGive is Result<Hero> given)
+        {
+            return given;
+        }
+
+        if (context.Name.Length == 0)
+        {
+            return new EngineError(ErrorKind.InvalidData, "a hero needs a name", 7);
+        }
+
+        Hero hero = new(context.Name);
+        Loaded.Add(hero);
+        return hero;
+    }
+
+    public void Release(Hero asset, AssetReleaseReason reason)
+    {
+        OnCall?.Invoke();
+        Released.Add((asset, reason));
+        OnRelease?.Invoke(asset, reason);
+    }
+
+    public void Dispose() => Disposals++;
+}
+
+/// <summary>Keeps every log entry as <c>Level Category: message</c>.</summary>
+internal sealed class RecordingSink : ILogSink
+{
+    public List<string> Entries { get; } = [];
+
+    public void Write(scoped in LogEntry entry) =>
+        Entries.Add($"{entry.Level} {entry.Category}: {Encoding.UTF8.GetString(entry.Message)}");
+
+    public void Flush()
+    {
+    }
+}
