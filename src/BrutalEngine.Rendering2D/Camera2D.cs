@@ -85,8 +85,8 @@ public struct Camera2D
     public float PixelsPerUnit;
 
     /// <summary>
-    /// The rectangle, in world units, that the view stays inside, in every mode. An empty rectangle
-    /// (<see cref="Rect2D.IsEmpty"/>, as in <see cref="Default"/>) means no limits.
+    /// The rectangle, in world units, that the view stays inside, in every mode, with every field finite. An empty
+    /// rectangle (<see cref="Rect2D.IsEmpty"/>, as in <see cref="Default"/>) means no limits.
     /// </summary>
     [SuppressMessage(
         "Design",
@@ -153,6 +153,13 @@ public struct Camera2D
     /// it, so what is seen follows the position before snapping.
     /// </para>
     /// <para>
+    /// <see cref="Limits"/>: before snapping, the position moves the least distance that keeps what the view shows inside
+    /// them. An axis on which the view shows more than the limits hold is centred on them. They hold the shown window, not
+    /// the extra pixels of <see cref="SubpixelSmoothing"/>, so smoothing doesn't change where the camera stops. Without
+    /// smoothing, snapping can then move a <see cref="CameraScaling.PixelPerfect"/> view up to half a virtual pixel past a
+    /// limit.
+    /// </para>
+    /// <para>
     /// <see cref="CameraView2D.WorldToPixels"/> maps world units to the target's pixels (top-left origin),
     /// <see cref="CameraView2D.PixelsToWorld"/> is its inverse, and <see cref="CameraView2D.WorldToClip"/> maps world
     /// units to the clip space of a pass whose viewport is <see cref="CameraView2D.Viewport"/>: its top-left corner
@@ -175,10 +182,10 @@ public struct Camera2D
     /// </returns>
     /// <remarks>
     /// <para>
-    /// Only the fields the mode uses are checked: <see cref="Position"/>, <see cref="Rotation"/>, <see cref="Zoom"/>
-    /// and <see cref="Scaling"/> always, <see cref="ReferenceSize"/> in the HD modes and
+    /// Only the fields the mode uses are checked: <see cref="Position"/>, <see cref="Rotation"/>, <see cref="Zoom"/>,
+    /// <see cref="Scaling"/> and <see cref="Limits"/> always, <see cref="ReferenceSize"/> in the HD modes and
     /// <see cref="CameraScaling.PixelPerfect"/>, <see cref="PixelsPerUnit"/> in
-    /// <see cref="CameraScaling.PixelPerfect"/>. <see cref="Limits"/> isn't applied or checked; that is issue #755's.
+    /// <see cref="CameraScaling.PixelPerfect"/>.
     /// </para>
     /// <para>
     /// A pure function of the camera and the arguments, safe to call from any thread while nothing writes the camera.
@@ -192,8 +199,9 @@ public struct Camera2D
     /// A field of <paramref name="normalizedViewport"/> is NaN, infinite or outside 0 to 1, or its right or bottom
     /// edge is past 1 (the parameter is <paramref name="normalizedViewport"/>); or a camera field is invalid, and the
     /// exception names it: <see cref="Scaling"/> isn't a defined <see cref="CameraScaling"/>; <see cref="Position"/>
-    /// or <see cref="Rotation"/> isn't finite; <see cref="Zoom"/> isn't finite and greater than 0;
-    /// <see cref="Rotation"/> isn't 0 in <see cref="CameraScaling.Screen"/> or <see cref="CameraScaling.PixelPerfect"/>; in an HD mode, a component of
+    /// or <see cref="Rotation"/> isn't finite; <see cref="Zoom"/> isn't finite and greater than 0; a field of
+    /// <see cref="Limits"/> isn't finite, even when another field makes the rectangle empty; <see cref="Rotation"/> isn't
+    /// 0 in <see cref="CameraScaling.Screen"/> or <see cref="CameraScaling.PixelPerfect"/>; in an HD mode, a component of
     /// <see cref="ReferenceSize"/> isn't finite and greater than 0; or, in <see cref="CameraScaling.PixelPerfect"/>, a
     /// component of <see cref="ReferenceSize"/> isn't a whole number from 1 to 8,192, or <see cref="PixelsPerUnit"/> isn't
     /// finite and greater than 0.

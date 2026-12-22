@@ -121,7 +121,29 @@ internal static class CameraMath
     }
 
     /// <summary>
-    /// Builds a pixel-perfect view from its viewport and upscale factor: the snapping, then two mappings.
+    /// The camera's position moved the least distance that brings what it shows inside its limits, per axis; an axis that
+    /// shows more than the limits hold is centred on them, and empty limits move nothing. What it shows is centred
+    /// (<paramref name="offsetX"/>, <paramref name="offsetY"/>) from the position, with these half-extents in world units.
+    /// </summary>
+    private static (double X, double Y) Limit(in Camera2D camera, double offsetX, double offsetY, double extentX, double extentY)
+    {
+        Rect2D limits = camera.Limits;
+        return limits.IsEmpty
+            ? (camera.Position.X, camera.Position.Y)
+            : (Axis(camera.Position.X, offsetX, extentX, limits.X, limits.Width), Axis(camera.Position.Y, offsetY, extentY, limits.Y, limits.Height));
+
+        static double Axis(double position, double offset, double extent, double start, double size)
+        {
+            // The positions that put the near edge and the far edge on the limits'. They cross when the span is larger than
+            // the limits, and their middle is then the position that centres it.
+            double low = start + extent - offset;
+            double high = start + size - extent - offset;
+            return low <= high ? Math.Clamp(position, low, high) : (low + high) * 0.5;
+        }
+    }
+
+    /// <summary>
+    /// Builds a pixel-perfect view from its viewport and upscale factor: the limits, then the snapping, then two mappings.
     /// The virtual target is centred on the snapped position, with a pixel more on each side when smoothing. The shown
     /// window, always the reference size, fills the viewport and is centred on the snapped position, or on the position
     /// before snapping when smoothing.
@@ -141,8 +163,8 @@ internal static class CameraMath
         int virtualHeight = smoothing ? height + 2 : height;
         double perUnit = (double)camera.PixelsPerUnit * camera.Zoom;
 
-        double px = camera.Position.X;
-        double py = camera.Position.Y;
+        // The limits hold the shown window, so smoothing doesn't change where the camera stops.
+        (double px, double py) = Limit(camera, 0.0, 0.0, width / (2.0 * perUnit), height / (2.0 * perUnit));
         double snappedX = SnapToPixel(px, perUnit, out double remainderX);
         double snappedY = SnapToPixel(py, perUnit, out double remainderY);
         double shownX = smoothing ? px : snappedX;
@@ -202,8 +224,25 @@ internal static class CameraMath
             return NothingShown(area, viewport);
         }
 
-        double px = camera.Position.X;
-        double py = camera.Position.Y;
+        // Pixels to world: the inverse of world to pixels, built directly rather than by inverting a float matrix.
+        double n11 = cos / scale;
+        double n12 = sin / scale;
+        double n21 = -sin / scale;
+        double n22 = cos / scale;
+
+        // The visible bounds: the viewport's centre in world units from the position, and the half-extents of the turned
+        // viewport.
+        double halfWidth = viewport.Width / (2.0 * scale);
+        double halfHeight = viewport.Height / (2.0 * scale);
+        double centreX = viewport.X + (viewport.Width * 0.5) - originX;
+        double centreY = viewport.Y + (viewport.Height * 0.5) - originY;
+        double offsetX = (centreX * n11) + (centreY * n21);
+        double offsetY = (centreX * n12) + (centreY * n22);
+        double extentX = (Math.Abs(cos) * halfWidth) + (Math.Abs(sin) * halfHeight);
+        double extentY = (Math.Abs(sin) * halfWidth) + (Math.Abs(cos) * halfHeight);
+
+        // The position the limits allow is the one every output uses.
+        (double px, double py) = Limit(camera, offsetX, offsetY, extentX, extentY);
 
         // World to pixels (row vectors): the rotation by -Rotation, times the scale, then the translation that puts
         // the position on the origin.
@@ -213,12 +252,6 @@ internal static class CameraMath
         double m22 = scale * cos;
         double m31 = originX - ((px * m11) + (py * m21));
         double m32 = originY - ((px * m12) + (py * m22));
-
-        // Pixels to world: the inverse, built directly rather than by inverting a float matrix.
-        double n11 = cos / scale;
-        double n12 = sin / scale;
-        double n21 = -sin / scale;
-        double n22 = cos / scale;
         double n31 = px - ((originX * n11) + (originY * n21));
         double n32 = py - ((originX * n12) + (originY * n22));
 
@@ -226,16 +259,6 @@ internal static class CameraMath
         // y-up (docs/design/graphics.md, section 7) while pixels grow down.
         double clipX = 2.0 / viewport.Width;
         double clipY = -2.0 / viewport.Height;
-
-        // The visible bounds: the viewport's centre in world units, and the half-extents of the turned viewport.
-        double halfWidth = viewport.Width / (2.0 * scale);
-        double halfHeight = viewport.Height / (2.0 * scale);
-        double centreX = viewport.X + (viewport.Width * 0.5) - originX;
-        double centreY = viewport.Y + (viewport.Height * 0.5) - originY;
-        double worldX = px + (centreX * n11) + (centreY * n21);
-        double worldY = py + (centreX * n12) + (centreY * n22);
-        double extentX = (Math.Abs(cos) * halfWidth) + (Math.Abs(sin) * halfHeight);
-        double extentY = (Math.Abs(sin) * halfWidth) + (Math.Abs(cos) * halfHeight);
 
         return new CameraView2D
         {
@@ -249,7 +272,7 @@ internal static class CameraMath
                 (float)(((m31 - viewport.X) * clipX) - 1.0),
                 (float)(((m32 - viewport.Y) * clipY) + 1.0)),
             VisibleBounds = new Rect2D(
-                (float)(worldX - extentX), (float)(worldY - extentY), (float)(2.0 * extentX), (float)(2.0 * extentY)),
+                (float)(px + offsetX - extentX), (float)(py + offsetY - extentY), (float)(2.0 * extentX), (float)(2.0 * extentY)),
             Viewport = viewport,
             Area = area,
         };
@@ -264,7 +287,7 @@ internal static class CameraMath
             if (!(values[i] is >= 0f and <= 1f))
             {
                 throw new ArgumentException(
-                    string.Create(CultureInfo.InvariantCulture, $"normalizedViewport.{ViewportField(i)} is {values[i]}: it must be a finite value from 0 to 1."),
+                    string.Create(CultureInfo.InvariantCulture, $"normalizedViewport.{RectField(i)} is {values[i]}: it must be a finite value from 0 to 1."),
                     nameof(normalizedViewport));
             }
         }
@@ -315,6 +338,17 @@ internal static class CameraMath
                 string.Create(CultureInfo.InvariantCulture, $"Camera2D.Zoom is {camera.Zoom}: it must be finite and greater than 0."), nameof(Camera2D.Zoom));
         }
 
+        // Before the emptiness test, so that a non-finite field never counts as "no limits".
+        ReadOnlySpan<float> limits = [camera.Limits.X, camera.Limits.Y, camera.Limits.Width, camera.Limits.Height];
+        for (int i = 0; i < limits.Length; i++)
+        {
+            if (!float.IsFinite(limits[i]))
+            {
+                throw new ArgumentException(
+                    string.Create(CultureInfo.InvariantCulture, $"Camera2D.Limits.{RectField(i)} is {limits[i]}: it must be finite."), nameof(Camera2D.Limits));
+            }
+        }
+
         // Exactly 0 (either sign) is required; the rotation is finite here, so a non-zero magnitude is the test.
         if (camera.Scaling is CameraScaling.Screen or CameraScaling.PixelPerfect && MathF.Abs(camera.Rotation) > 0f)
         {
@@ -359,7 +393,7 @@ internal static class CameraMath
     // False for NaN, which fails both comparisons.
     private static bool IsVirtualSize(float value) => value is >= 1f and <= MaxVirtualSize && float.IsInteger(value);
 
-    private static string ViewportField(int index) => index switch
+    private static string RectField(int index) => index switch
     {
         0 => "X",
         1 => "Y",

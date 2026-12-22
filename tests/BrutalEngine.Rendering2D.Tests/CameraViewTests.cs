@@ -492,22 +492,143 @@ public sealed class CameraViewTests
     }
 
     [Theory]
-    [InlineData(CameraScaling.Screen)]
-    [InlineData(CameraScaling.HdExpand)]
-    public void Limits_NotAppliedOrCheckedYet(CameraScaling scaling)
+    // The view covers `before` to the left of and above the position and `after` to the right and below. Screen: 1280 x
+    // 720 pixels at 4 per unit, all of it right of and below the top-left corner.
+    [InlineData(CameraScaling.Screen, 1280, 720, 4f, 0.0, 0f, 0f, 320f, 180f)]
+    // The letterboxed 320 x 180 units, not the area with its bars.
+    [InlineData(CameraScaling.HdLetterbox, 1024, 768, 1f, 0.0, 160f, 90f, 160f, 90f)]
+    // The cut 240 x 180 units, and the expanded 320 x 240 at twice the zoom.
+    [InlineData(CameraScaling.HdCrop, 1024, 768, 1f, 0.0, 120f, 90f, 120f, 90f)]
+    [InlineData(CameraScaling.HdExpand, 1024, 768, 2f, 0.0, 80f, 60f, 80f, 60f)]
+    // Turned views: the bounds are 180 x 320 at 90 degrees and 367.128 x 315.885 at 30, as in the rotation cases.
+    [InlineData(CameraScaling.HdExpand, 1280, 720, 1f, 90.0, 90f, 160f, 90f, 160f)]
+    [InlineData(CameraScaling.HdExpand, 1280, 720, 1f, 30.0, 183.564f, 157.942f, 183.564f, 157.942f)]
+    // 32 virtual pixels per unit: 10 x 5.625 units. Every stop below is on the pixel grid.
+    [InlineData(CameraScaling.PixelPerfect, 1280, 720, 2f, 0.0, 5f, 2.8125f, 5f, 2.8125f)]
+    public void Limits_PushInside(
+        CameraScaling scaling, int targetWidth, int targetHeight, float zoom, double degrees, float beforeX, float beforeY, float afterX, float afterY)
     {
-        // Limits arrive with issue #755: until then a camera far outside its limits, or with NaN limits, gives the same
-        // view as one without limits.
+        // The limits run from (-100, -50) to (900, 450). One side at a time, then inside, where nothing moves.
+        (Vector2 Position, Vector2 Expected)[] rows =
+        [
+            (new Vector2(-5000f, 200f), new Vector2(-100f + beforeX, 200f)),
+            (new Vector2(5000f, 200f), new Vector2(900f - afterX, 200f)),
+            (new Vector2(250f, -5000f), new Vector2(250f, -50f + beforeY)),
+            (new Vector2(250f, 5000f), new Vector2(250f, 450f - afterY)),
+            (new Vector2(250f, 200f), new Vector2(250f, 200f)),
+        ];
+        Vector2 origin = scaling == CameraScaling.Screen ? Vector2.Zero : new Vector2(targetWidth / 2f, targetHeight / 2f);
+        Camera2D camera = HdCamera(scaling, zoom);
+        camera.Rotation = (float)(degrees * Math.PI / 180.0);
+        camera.Limits = new Rect2D(-100f, -50f, 1000f, 500f);
+        foreach ((Vector2 position, Vector2 expected) in rows)
+        {
+            camera.Position = position;
+
+            CameraView2D view = camera.ComputeView(targetWidth, targetHeight, default);
+
+            Rect2D bounds = new(expected.X - beforeX, expected.Y - beforeY, beforeX + afterX, beforeY + afterY);
+            AssertNear(bounds, view.VisibleBounds);
+            AssertNear(origin, Vector2.Transform(expected, view.WorldToPixels));
+            AssertNear(expected, Vector2.Transform(origin, view.PixelsToWorld));
+            AssertNear(Vector2.Zero, Vector2.Transform(new Vector2(bounds.X + (bounds.Width / 2f), bounds.Y + (bounds.Height / 2f)), view.WorldToClip));
+        }
+    }
+
+    [Fact]
+    public void Limits_Smoothing_HoldTheShownWindow()
+    {
+        // 16 virtual pixels per unit: the shown window is 20 x 11.25 units and stops at the limits' corner with smoothing
+        // on or off. The virtual target's extra pixel, 1 / 16 of a unit, lies past it.
+        Camera2D camera = HdCamera(CameraScaling.PixelPerfect, 1f);
+        camera.Position = new Vector2(-5000f, -5000f);
+        camera.Limits = new Rect2D(-100f, -50f, 1000f, 500f);
+        CameraView2D sharp = camera.ComputeView(640, 360, default);
+        camera.SubpixelSmoothing = true;
+
+        CameraView2D smooth = camera.ComputeView(640, 360, default);
+
+        AssertNear(new Rect2D(-100f, -50f, 20f, 11.25f), sharp.VisibleBounds);
+        AssertNear(new Vector2(-100f, -50f), Vector2.Transform(Vector2.Zero, sharp.PixelsToWorld));
+        AssertNear(new Vector2(-100f, -50f), Vector2.Transform(Vector2.Zero, smooth.PixelsToWorld));
+        AssertNear(new Rect2D(-100.0625f, -50.0625f, 20.125f, 11.375f), smooth.VisibleBounds);
+        Assert.Equal(Vector2.Zero, smooth.SubpixelOffset);
+    }
+
+    [Fact]
+    public void Limits_HugeSize_StillHoldTheNearEdges()
+    {
+        // Limits only to the left and above: the 320 x 180 view stops at (160, 90) however large the rectangle is.
+        Camera2D camera = HdCamera(CameraScaling.HdExpand, 1f);
+        camera.Position = new Vector2(-5f, -5f);
+        camera.Limits = new Rect2D(0f, 0f, float.MaxValue, float.MaxValue);
+
+        AssertNear(new Rect2D(0f, 0f, 320f, 180f), camera.ComputeView(1280, 720, default).VisibleBounds);
+    }
+
+    [Theory]
+    // 320 units shown on limits 100 wide, from 10: centred on 60. The other axis is pushed to 20 + 90.
+    [InlineData(CameraScaling.HdExpand, 10f, 20f, 100f, 1000f, 60f, 110f, -100f, 20f, 320f, 180f)]
+    // The other way round: 180 units on 100 rows from 20, centred on 70.
+    [InlineData(CameraScaling.HdExpand, 10f, 20f, 1000f, 100f, 500f, 70f, 340f, -20f, 320f, 180f)]
+    // Exactly the view's size leaves one position.
+    [InlineData(CameraScaling.HdExpand, 10f, 20f, 320f, 180f, 170f, 110f, 10f, 20f, 320f, 180f)]
+    // Screen shows 1280 x 720 units from its top-left corner: 60 - 640 = -580.
+    [InlineData(CameraScaling.Screen, 10f, 20f, 100f, 2000f, -580f, 20f, -580f, 20f, 1280f, 720f)]
+    // 20 x 11.25 units on limits 8 wide: centred on 14; the other axis is pushed to 20 + 5.625.
+    [InlineData(CameraScaling.PixelPerfect, 10f, 20f, 8f, 100f, 14f, 25.625f, 4f, 20f, 20f, 11.25f)]
+    public void Limits_LargerAxisCentred(
+        CameraScaling scaling, float x, float y, float width, float height, float expectedX, float expectedY, float boundsX, float boundsY, float boundsWidth, float boundsHeight)
+    {
+        Camera2D camera = HdCamera(scaling, 1f);
+        camera.Position = new Vector2(500f, 0f);
+        camera.Limits = new Rect2D(x, y, width, height);
+
+        CameraView2D view = camera.ComputeView(1280, 720, default);
+
+        Vector2 origin = scaling == CameraScaling.Screen ? Vector2.Zero : new Vector2(640f, 360f);
+        AssertNear(origin, Vector2.Transform(new Vector2(expectedX, expectedY), view.WorldToPixels));
+        AssertNear(new Rect2D(boundsX, boundsY, boundsWidth, boundsHeight), view.VisibleBounds);
+    }
+
+    [Fact]
+    public void Limits_BeforeSnapping()
+    {
+        // 4 virtual pixels per unit: the window is 80 x 45 units, so the limits stop the position at (0.1875 + 40, 0.0625 +
+        // 22.5) = (40.1875, 22.5625), pixel (160.75, 90.25). Snapping then gives (161, 90), which is (40.25, 22.5): the view
+        // starts at (0.25, 0), a quarter of a pixel past the upper limit. Snapping first would leave it on the limits.
+        Camera2D camera = HdCamera(CameraScaling.PixelPerfect, 1f);
+        camera.PixelsPerUnit = 4f;
+        camera.Position = new Vector2(-50f, -50f);
+        camera.Limits = new Rect2D(0.1875f, 0.0625f, 1000f, 1000f);
+        CameraView2D sharp = camera.ComputeView(640, 360, default);
+        camera.SubpixelSmoothing = true;
+
+        CameraView2D smooth = camera.ComputeView(640, 360, default);
+
+        Assert.Equal(new Rect2D(0.25f, 0f, 80f, 45f), sharp.VisibleBounds);
+        Assert.Equal(new Vector2(-0.25f, 0.25f), smooth.SubpixelOffset);
+        AssertNear(new Vector2(0.25f, 0f), Vector2.Transform(Vector2.Zero, sharp.PixelsToWorld));
+        AssertNear(new Vector2(0.1875f, 0.0625f), Vector2.Transform(Vector2.Zero, smooth.PixelsToWorld));
+    }
+
+    [Theory]
+    [InlineData(CameraScaling.Screen)]
+    [InlineData(CameraScaling.HdLetterbox)]
+    [InlineData(CameraScaling.HdCrop)]
+    [InlineData(CameraScaling.HdExpand)]
+    [InlineData(CameraScaling.PixelPerfect)]
+    public void Limits_EmptyIgnored(CameraScaling scaling)
+    {
         Camera2D camera = HdCamera(scaling, 1f);
         CameraView2D expected = camera.ComputeView(1280, 720, default);
+        foreach ((float width, float height) in ((float, float)[])[(0f, 10f), (10f, 0f), (-10f, 10f), (10f, -10f), (0f, 0f)])
+        {
+            // Far from the camera, so limits that counted would move it.
+            camera.Limits = new Rect2D(5000f, 5000f, width, height);
 
-        camera.Limits = new Rect2D(5000f, 5000f, 10f, 10f);
-        CameraView2D outside = camera.ComputeView(1280, 720, default);
-        camera.Limits = new Rect2D(float.NaN, float.NaN, float.NaN, float.NaN);
-        CameraView2D notANumber = camera.ComputeView(1280, 720, default);
-
-        Assert.Equal(expected, outside);
-        Assert.Equal(expected, notANumber);
+            Assert.Equal(expected, camera.ComputeView(1280, 720, default));
+        }
     }
 
     [Fact]
@@ -516,16 +637,20 @@ public sealed class CameraViewTests
         var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
         culture.NumberFormat.NumberDecimalSeparator = "@";
         culture.NumberFormat.NegativeSign = "~";
+        culture.NumberFormat.NaNSymbol = "?";
         Camera2D pixelsPerUnit = HdCamera(CameraScaling.PixelPerfect, 1f);
         pixelsPerUnit.PixelsPerUnit = -0.5f;
         Camera2D referenceSize = HdCamera(CameraScaling.PixelPerfect, 1f);
         referenceSize.ReferenceSize = new Vector2(-1.5f, 180f);
+        Camera2D limits = Camera2D.Default;
+        limits.Limits = new Rect2D(float.NaN, 0f, 1f, 1f);
         CultureInfo previous = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = culture;
         try
         {
             Assert.Contains("is -0.5:", Assert.Throws<ArgumentException>(() => pixelsPerUnit.ComputeView(8, 8, default)).Message, StringComparison.Ordinal);
             Assert.Contains("is <-1.5, 180>:", Assert.Throws<ArgumentException>(() => referenceSize.ComputeView(8, 8, default)).Message, StringComparison.Ordinal);
+            Assert.Contains("is NaN:", Assert.Throws<ArgumentException>(() => limits.ComputeView(8, 8, default)).Message, StringComparison.Ordinal);
         }
         finally
         {
@@ -774,6 +899,23 @@ public sealed class CameraViewTests
             }
         }
 
+        // Limits in every mode, each field alone: the other three are 0, so the rectangle would otherwise count as empty.
+        foreach (CameraScaling scaling in Enum.GetValues<CameraScaling>())
+        {
+            foreach (float value in _nonFinite)
+            {
+                foreach ((string field, Rect2D limits) in ((string, Rect2D)[])
+                    [("X", new(value, 0f, 0f, 0f)), ("Y", new(0f, value, 0f, 0f)), ("Width", new(0f, 0f, value, 0f)), ("Height", new(0f, 0f, 0f, value))])
+                {
+                    Camera2D camera = HdCamera(scaling, 1f);
+                    camera.Limits = limits;
+                    rows.Add(
+                        $"{scaling} Limits.{field} {value:R}",
+                        new(camera, 800, 600, default, typeof(ArgumentException), "Limits", $"Camera2D.Limits.{field} is ", "must be finite"));
+                }
+            }
+        }
+
         return rows;
 
         void Add(string name, Camera2D camera, string field, string rule) =>
@@ -797,6 +939,12 @@ public sealed class CameraViewTests
             camera = HdCamera(scaling, 1f);
             camera.Position = new Vector2(-float.MaxValue, float.MaxValue);
             rows.Add($"{scaling} largest Position", new(camera, 800, 600, default, whole));
+
+            // The position far outside the largest limits, and the smallest limits that aren't empty.
+            camera.Limits = new Rect2D(-float.MaxValue, -float.MaxValue, float.MaxValue, float.MaxValue);
+            rows.Add($"{scaling} largest Limits", new(camera, 800, 600, default, whole));
+            camera.Limits = new Rect2D(0f, 0f, float.Epsilon, float.Epsilon);
+            rows.Add($"{scaling} smallest Limits", new(camera, 800, 600, default, whole));
             camera = HdCamera(scaling, 1f);
             camera.SubpixelSmoothing = true;
             camera.PixelsPerUnit = scaling == CameraScaling.PixelPerfect ? 16f : float.NaN;
