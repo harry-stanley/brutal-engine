@@ -21,10 +21,9 @@ public sealed class AssetContentSourceTests
     // The entry the sources are made for: neither the pack's first nor its last.
     private const int SourceIndex = 1;
 
-    private const int OpenerCount = 8;
-
-    // How often ParallelOpenAndRelease ends a source: a race shows only in some of the rounds.
-    private const int Rounds = 300;
+    // How often one of ParallelOpenAndRelease's threads opens a source before it waits for the source's end. Without a
+    // limit, threads that never wait hold every core of a small machine, and the thread that ends the source gets none.
+    private const int OpensPerRound = 2_000;
 
     // Bounds every wait, so a hang fails its row.
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(60);
@@ -103,26 +102,30 @@ public sealed class AssetContentSourceTests
         AssertUnavailable(source.OpenRead());
     }
 
+    // Each round ends a new source. A race shows only in some of the rounds, so the row that can show every race, a
+    // release and at once the pack's disposal, gets the most. The rows that only open streams use fewer threads than a
+    // small machine has cores, so that the end comes while the threads run.
     [Theory]
-    [InlineData(true, false)] // The asset is released while others open and read it.
-    [InlineData(true, true)] // Its pack is disposed right after that, as a game may do.
-    [InlineData(false, true)] // The pack is disposed too early.
-    public void ParallelOpenAndRelease(bool release, bool disposePack)
+    [InlineData(true, false, 8, 100)] // The asset is released while others open and read it.
+    [InlineData(true, true, 3, 3_000)] // Its pack is disposed right after that, as a game may do.
+    [InlineData(false, true, 3, 300)] // The pack is disposed too early.
+    public void ParallelOpenAndRelease(bool release, bool disposePack, int openerCount, int rounds)
     {
         byte[] content = Noise(40);
         byte[] bytes = PackOf(content);
         ConcurrentQueue<string> failures = [];
-        for (int round = 0; round < Rounds; round++)
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        for (int round = 0; round < rounds; round++)
         {
             using AssetPack pack = AssetPack.Open(new MemoryStream(bytes), "game.bepack").Value;
             AssetContentSource source = new(pack, SourceIndex);
-            using var reading = new CountdownEvent(OpenerCount);
-            bool ended = false;
-            Thread[] openers = [.. Enumerable.Range(0, OpenerCount).Select(_ => new Thread(OpenUntilRefused) { IsBackground = true })];
+            using var reading = new CountdownEvent(openerCount);
+            using var ended = new ManualResetEventSlim();
+            Thread[] openers = [.. Enumerable.Range(0, openerCount).Select(_ => new Thread(OpenUntilRefused) { IsBackground = true })];
             Array.ForEach(openers, opener => opener.Start());
 
-            // All eight have read the entry once, and open it again and again.
-            Assert.True(reading.Wait(_timeout, TestContext.Current.CancellationToken));
+            // All of them have read the entry once, and open it again and again.
+            Assert.True(reading.Wait(_timeout, cancellation));
             if (release)
             {
                 source.Release();
@@ -133,7 +136,7 @@ public sealed class AssetContentSourceTests
                 pack.Dispose();
             }
 
-            Volatile.Write(ref ended, true);
+            ended.Set();
 
             Assert.All(openers, opener => Assert.True(opener.Join(_timeout)));
             Assert.Empty(failures);
@@ -152,12 +155,14 @@ public sealed class AssetContentSourceTests
                     }
 
                     bool over;
+                    int opens = 0;
                     do
                     {
                         // Read before the call, so a call that starts after the end must be refused, and the loop ends.
-                        over = Volatile.Read(ref ended);
+                        over = ended.IsSet;
                         bool opened = OpenAndRead(read: !disposePack); // A disposed pack ends its open streams too.
                         Assert.False(over && opened, "The source opened after its end.");
+                        Assert.True(++opens < OpensPerRound || ended.Wait(_timeout, cancellation), "The source didn't end.");
                     }
                     while (!over);
                 }
