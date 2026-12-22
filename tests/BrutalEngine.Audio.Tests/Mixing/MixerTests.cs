@@ -725,7 +725,7 @@ public sealed class MixerTests
     internal static (float Left, float Right) RampFrame(long frame, float gain = 1f) => ((frame + 1) * gain, -(frame + 1) * gain);
 
     /// <summary>The frames of a clip in the order a voice plays them, stepped one by one, up to a limit.</summary>
-    private static List<int> PlayOrder(int frames, int startFrame, int loopStart, int loops, int limit)
+    internal static List<int> PlayOrder(int frames, int startFrame, int loopStart, int loops, int limit)
     {
         List<int> order = [];
         for (int frame = startFrame; order.Count < limit; frame++)
