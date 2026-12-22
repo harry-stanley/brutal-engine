@@ -34,9 +34,13 @@ public sealed partial class AssetDatabase
     /// <item><see cref="ErrorKind.Unsupported"/>: no loader is registered for its kind.</item>
     /// <item><see cref="ErrorKind.InvalidData"/>: the loader of its kind makes another type than <typeparamref name="T"/>.</item>
     /// <item>
-    /// <see cref="ErrorKind.Unsupported"/>: its content is longer than <see cref="AssetDatabaseOptions.MaxAssetBytes"/>; its
-    /// loader takes content as a stream; or it depends on other assets. The database can't load the last two yet.
+    /// <see cref="ErrorKind.Unsupported"/>: its content is longer than <see cref="AssetDatabaseOptions.MaxAssetBytes"/>.
     /// </item>
+    /// <item>
+    /// <see cref="ErrorKind.InvalidData"/>: its loader takes content as a stream
+    /// (<see cref="AssetContentMode.Stream"/>), but its content is compressed.
+    /// </item>
+    /// <item><see cref="ErrorKind.Unsupported"/>: it depends on other assets, which the database can't load yet.</item>
     /// <item><see cref="ErrorKind.Unavailable"/>: its pack is disposed.</item>
     /// <item>
     /// The error of <see cref="AssetPack.ReadContent"/> or of the loader; or <see cref="ErrorKind.Unspecified"/> when the
@@ -52,10 +56,11 @@ public sealed partial class AssetDatabase
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a loader, from the <c>Load</c> this database is calling.</exception>
     public Result<AssetHandle<T>> LoadNow<T>(AssetId id)
         where T : class
     {
-        ThrowIfUnusable("AssetDatabase.LoadNow");
+        ThrowIfUnchangeable("AssetDatabase.LoadNow");
         if (!_catalogue.TryGetValue(id, out CatalogueEntry source))
         {
             return new EngineError(ErrorKind.NotFound, $"asset {id}: no mounted pack has it");
@@ -86,7 +91,7 @@ public sealed partial class AssetDatabase
         return new AssetHandle<T>(record.Handle);
     }
 
-    /// <summary>Gets the object of an asset through its handle.</summary>
+    /// <summary>Gets the object of an asset through its handle. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <param name="asset">
@@ -111,7 +116,7 @@ public sealed partial class AssetDatabase
         return true;
     }
 
-    /// <summary>Gets the object of a loaded asset through its handle.</summary>
+    /// <summary>Gets the object of a loaded asset through its handle. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <returns>The object. The database owns it, so the caller never disposes it.</returns>
@@ -127,7 +132,7 @@ public sealed partial class AssetDatabase
         return asset;
     }
 
-    /// <summary>Gets the id of the asset a handle names.</summary>
+    /// <summary>Gets the id of the asset a handle names. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <returns>The id the asset was loaded with.</returns>
@@ -154,19 +159,19 @@ public sealed partial class AssetDatabase
     // Loads an asset that has no record, and keeps its record, without a reference, when that succeeds.
     private Result<AssetRecord> Load(AssetId id, in CatalogueEntry source, LoaderSlot loader)
     {
-        long length = source.Pack.GetEntry(source.Index).Length;
-        if (length > _maxAssetBytes)
+        AssetPackEntry entry = source.Pack.GetEntry(source.Index);
+        if (entry.Length > _maxAssetBytes)
         {
             return new EngineError(ErrorKind.Unsupported, string.Create(
                 CultureInfo.InvariantCulture,
-                $"asset {id}: its content is {length} bytes, but AssetDatabaseOptions.MaxAssetBytes is {_maxAssetBytes}"));
+                $"asset {id}: its content is {entry.Length} bytes, but AssetDatabaseOptions.MaxAssetBytes is {_maxAssetBytes}"));
         }
 
-        if (loader.Traits.Content == AssetContentMode.Stream)
+        if (loader.Traits.Content == AssetContentMode.Stream && entry.Compression != PackCompression.None)
         {
             return new EngineError(
-                ErrorKind.Unsupported,
-                $"asset {id}: its loader {loader.LoaderType} takes content as a stream, which the asset database can't give it yet");
+                ErrorKind.InvalidData,
+                $"asset {id}: its content is compressed with {entry.Compression}, but its loader {loader.LoaderType} takes content as a stream, which has to be uncompressed");
         }
 
         int dependencies = source.Pack.GetDependencies(source.Index).Length;
@@ -184,13 +189,25 @@ public sealed partial class AssetDatabase
         _loaded.EnsureCapacity(_records.Capacity);
         _handles.EnsureCapacity(_records.Capacity);
 
-        Result<object> made = PayloadLoader.Load(source.Pack, source.Index, loader, _log, CancellationToken.None);
+        Result<object> made;
+        AssetContentSource? content;
+        _loaderRuns = true;
+        try
+        {
+            made = PayloadLoader.Load(source.Pack, source.Index, loader, _log, CancellationToken.None, out content);
+        }
+        finally
+        {
+            _loaderRuns = false;
+        }
+
         if (made.TryGetError(out EngineError error))
         {
             return error;
         }
 
         record.Asset = made.Value;
+        record.Content = content;
         record.Handle = _handles.Allocate();
         _records.Add(record);
         _loaded.Add(id, record);
@@ -235,6 +252,9 @@ public sealed partial class AssetDatabase
             {
                 _log.Error($"Asset {record.Id}: its loader {record.Loader.LoaderType} threw while releasing it; the other assets are still released: {exception}");
             }
+
+            // After the object, which may read from it until it's released.
+            record.Content?.Release();
         }
 
         // A disposed database that is still referenced keeps no object alive.

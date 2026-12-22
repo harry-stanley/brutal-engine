@@ -29,10 +29,13 @@ public sealed partial class AssetDatabase
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
-    /// <exception cref="InvalidOperationException"><paramref name="pack"/> is already mounted in this database.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="pack"/> is already mounted in this database; or a loader called this, from the <c>Load</c> this
+    /// database is calling.
+    /// </exception>
     public Result MountPack(AssetPack pack)
     {
-        ThrowIfUnusable("AssetDatabase.MountPack");
+        ThrowIfUnchangeable("AssetDatabase.MountPack");
         ArgumentNullException.ThrowIfNull(pack);
         if (_packs.Contains(pack))
         {
@@ -69,12 +72,12 @@ public sealed partial class AssetDatabase
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="pack"/> isn't mounted in this database; or an asset of it is loaded, and the message names one.
-    /// Nothing changes then.
+    /// <paramref name="pack"/> isn't mounted in this database; or an asset of it is loaded, and the message names one; or a
+    /// loader called this, from the <c>Load</c> this database is calling. Nothing changes then.
     /// </exception>
     public void UnmountPack(AssetPack pack)
     {
-        ThrowIfUnusable("AssetDatabase.UnmountPack");
+        ThrowIfUnchangeable("AssetDatabase.UnmountPack");
         ArgumentNullException.ThrowIfNull(pack);
         if (!_packs.Contains(pack))
         {

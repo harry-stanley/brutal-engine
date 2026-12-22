@@ -32,9 +32,9 @@ namespace BrutalEngine.Assets;
 /// back yet.
 /// </para>
 /// <para>
-/// <b>Loaders.</b> A loader must not call <see cref="LoadNow"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>,
-/// <see cref="UnmountPack"/> or <see cref="Dispose"/> of the database that is calling its
-/// <see cref="IAssetLoader{T}.Load"/>. The database doesn't check this yet.
+/// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/>, the members that change it throw
+/// <see cref="InvalidOperationException"/>: <see cref="LoadNow"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>,
+/// <see cref="UnmountPack"/> and <see cref="Dispose"/>. The others work.
 /// </para>
 /// <para>
 /// <b>Threads.</b> The thread that calls <see cref="Create"/> owns the database. Every other member,
@@ -42,8 +42,8 @@ namespace BrutalEngine.Assets;
 /// in every build.
 /// </para>
 /// <para>
-/// <b>Order of checks.</b> A member checks the thread first, then whether the database is disposed, then its arguments,
-/// then what the database holds.
+/// <b>Order of checks.</b> A member checks the thread first, then whether the database is disposed, then, when it changes
+/// the database, whether a loader is running, then its arguments, then what the database holds.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The caller of <see cref="Create"/> owns the database and disposes it. The database owns the objects
@@ -58,6 +58,9 @@ public sealed partial class AssetDatabase : IDisposable
     private readonly LogCategory _log;
     private readonly long _maxAssetBytes;
     private bool _disposed;
+
+    // While a loader's Load, or the reading of its content, runs.
+    private bool _loaderRuns;
 
     private AssetDatabase(AssetDatabaseOptions options)
     {
@@ -104,12 +107,12 @@ public sealed partial class AssetDatabase : IDisposable
     /// <exception cref="InvalidOperationException">
     /// The kind already has a loader; the message names the kind and the types of both loaders. Or the loader's traits set
     /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/>, which needs a graphics device, and a database can't be given
-    /// one yet.
+    /// one yet. Or another loader called this, from the <c>Load</c> this database is calling.
     /// </exception>
     public void RegisterLoader<T>(IAssetLoader<T> loader)
         where T : class
     {
-        ThrowIfUnusable("AssetDatabase.RegisterLoader");
+        ThrowIfUnchangeable("AssetDatabase.RegisterLoader");
         ArgumentNullException.ThrowIfNull(loader);
 
         // Read once, before any check of the table: a getter is the game's code, which can answer differently the next
@@ -141,9 +144,11 @@ public sealed partial class AssetDatabase : IDisposable
     /// <remarks>
     /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/> is logged as an error, and the other objects are
     /// still released. The database counts as disposed from the start of this call, so a <c>Release</c> that uses it gets
-    /// the <see cref="ObjectDisposedException"/>, or nothing from a call to <see cref="Dispose"/>.
+    /// the <see cref="ObjectDisposedException"/>, or nothing from a call to <see cref="Dispose"/>. The content source of an
+    /// object (<see cref="AssetLoadContext.Content"/>) ends right after its release, so a <c>Release</c> can still read it.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="InvalidOperationException">Called by a loader, from the <c>Load</c> this database is calling.</exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("AssetDatabase.Dispose");
@@ -151,6 +156,8 @@ public sealed partial class AssetDatabase : IDisposable
         {
             return;
         }
+
+        ThrowIfLoaderRuns("AssetDatabase.Dispose");
 
         // Before the releases: no loader's Release can then reach an object that is released already.
         _disposed = true;
@@ -185,6 +192,23 @@ public sealed partial class AssetDatabase : IDisposable
             throw new ArgumentException(
                 string.Create(CultureInfo.InvariantCulture, $"Asset loader {loader.GetType()} for kind {kind} has traits with an undefined Content: {(int)traits.Content}."),
                 nameof(loader));
+        }
+    }
+
+    // The checks every member that changes the database starts with, except Dispose, in this order.
+    private void ThrowIfUnchangeable(string apiName)
+    {
+        ThrowIfUnusable(apiName);
+        ThrowIfLoaderRuns(apiName);
+    }
+
+    // A loader could otherwise unload what is being loaded, or load it again without end.
+    private void ThrowIfLoaderRuns(string apiName)
+    {
+        if (_loaderRuns)
+        {
+            throw new InvalidOperationException(
+                $"{apiName} was called by a loader, but a loader can't change the asset database that is calling its Load.");
         }
     }
 

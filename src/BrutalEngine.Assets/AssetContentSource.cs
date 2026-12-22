@@ -13,9 +13,8 @@ namespace BrutalEngine.Assets;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Only the asset database will create sources; it can't load an asset as a stream yet, so it makes none. The database
-/// owns a source: it stays usable while its asset is loaded, and ends when the asset is released. Nothing disposes a
-/// source.
+/// Only the asset database creates sources, one for each load (<see cref="AssetDatabase.LoadNow"/>). It owns them: a source
+/// stays usable while its asset is loaded, and ends when the asset is released or its load fails. Nothing disposes a source.
 /// </para>
 /// <para>
 /// Thread-safe: any thread may use any member, also while the database releases the asset. Each stream belongs to one
@@ -102,7 +101,7 @@ public sealed class AssetContentSource
     }
 
     /// <summary>
-    /// Ends the source, when its asset is released: every later <see cref="OpenRead"/> returns
+    /// Ends the source, when its asset is released or its load fails: every later <see cref="OpenRead"/> returns
     /// <see cref="ErrorKind.Unavailable"/>, and the streams that are open keep working. Calling it again does nothing.
     /// </summary>
     internal void Release() => _pack = null;

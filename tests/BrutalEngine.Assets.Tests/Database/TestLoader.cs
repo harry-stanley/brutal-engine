@@ -46,6 +46,9 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
     /// <summary>Every load, the failed ones included, in order.</summary>
     public List<LoadCall> Calls { get; } = [];
 
+    /// <summary>The content source of every load that had one, in order.</summary>
+    public List<AssetContentSource> Sources { get; } = [];
+
     /// <summary>The heroes made, in order.</summary>
     public List<Hero> Loaded { get; } = [];
 
@@ -80,6 +83,11 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
             context.Content is not null,
             context.Dependencies.Length,
             context.CancellationToken.IsCancellationRequested));
+        if (context.Content is AssetContentSource source)
+        {
+            Sources.Add(source);
+        }
+
         OnCall?.Invoke();
         if (ResultToGive is Result<Hero> given)
         {

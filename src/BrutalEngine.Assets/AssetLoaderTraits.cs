@@ -7,8 +7,7 @@ namespace BrutalEngine.Assets;
 /// <remarks>
 /// <para>
 /// The asset database reads and checks these when a loader is registered (<see cref="AssetDatabase.RegisterLoader"/>). It
-/// has no worker threads yet: <see cref="AssetDatabase.LoadNow"/> calls every loader on the owner thread, and fails for an
-/// asset whose loader takes its content as a stream.
+/// has no worker threads yet: <see cref="AssetDatabase.LoadNow"/> calls every loader on the owner thread.
 /// </para>
 /// <para>
 /// <c>default(AssetLoaderTraits)</c> suits a loader that only decodes bytes: a worker thread, the content as bytes, and
