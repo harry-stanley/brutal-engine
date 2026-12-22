@@ -41,7 +41,7 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
     /// <remarks>
     /// A view with an empty area records nothing. The pass itself clears a view that covers its whole target. A smaller area is
     /// covered by an opaque quad instead, because a pass clears all of its target. The exceptions of the device's calls
-    /// propagate, with the pass ended if it had begun.
+    /// propagate, with the pass ended if it had begun, unless there is no memory to record its end.
     /// </remarks>
     public Result Record(CommandList commands, in PlannedView planned, in SpritePlan sprites, in SwapchainImage image)
     {

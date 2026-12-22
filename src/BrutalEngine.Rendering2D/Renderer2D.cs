@@ -239,7 +239,8 @@ public sealed class Renderer2D : IDisposable
     /// <para>
     /// Works on the CPU only, so no frame needs to be open. A view takes the size its swapchain has now. After an exception
     /// there is no plan. The targets and scaling modes of all views are checked first, then everything else; both in the order
-    /// the views are given in. The message starts with the view's place there, as "views[2]: ", but for a stale swapchain.
+    /// the views are given in. A message about one view starts with its place there, as "views[2]: ", but for a stale
+    /// swapchain, a disposed packet and a packet of another thread. Those about the two limits are about all views.
     /// </para>
     /// <para>The renderer keeps the packets alive until <see cref="Record"/> or the next call.</para>
     /// </remarks>
@@ -296,7 +297,9 @@ public sealed class Renderer2D : IDisposable
     /// Draws the views of the last <see cref="Prepare"/> into the frame's images, each in a render pass of its own, in their
     /// order.
     /// </summary>
-    /// <param name="commands">The device's open frame. No pass may be open; none is open afterwards.</param>
+    /// <param name="commands">
+    /// The device's open frame. No pass may be open, and none is open afterwards, but for the one case in the remarks.
+    /// </param>
     /// <param name="swapchainImages">
     /// The images the host acquired in this frame, at most one per swapchain. A view whose swapchain has none here, because its
     /// window is minimised for example, is skipped.
@@ -310,7 +313,14 @@ public sealed class Renderer2D : IDisposable
     /// <remarks>
     /// <para>
     /// Ends the plan, whatever happens: the next call needs a new <see cref="Prepare"/>, and the renderer lets go of the
-    /// packets. An exception leaves no pass open, so the host can still submit the frame, with the views drawn before it.
+    /// packets.
+    /// </para>
+    /// <para>
+    /// After an exception the frame holds what was recorded until then: the views before, and also the clear and the earlier
+    /// draws of the view that failed, if its pass had begun. That pass is ended, so the host can still submit the frame. The
+    /// one case where it can't is an <see cref="OutOfMemoryException"/> because the frame's commands couldn't grow: the end
+    /// of the pass is a command too, so the pass can stay open. <see cref="GraphicsDevice.SubmitFrame"/> and
+    /// <see cref="GraphicsDevice.BeginFrame"/> then throw from there on, and the device can only be disposed.
     /// </para>
     /// <para>
     /// A <see cref="RenderView2D.Clear"/> covers the view's whole area, letterbox bars included, and nothing outside it. A
@@ -330,12 +340,12 @@ public sealed class Renderer2D : IDisposable
     /// There is no plan: <see cref="Prepare"/> wasn't called since the last <see cref="Record"/>, or it threw. Or a view's
     /// packet was changed since; the message names it, and nothing was recorded. Or a view that is planned again for its image
     /// draws more sprites, together with the others, than <see cref="Renderer2DOptions.MaxInstancesPerFrame"/>. Or
-    /// <paramref name="commands"/> isn't the device's open frame, or has an open pass, or a sprite's texture is the target
-    /// itself.
+    /// <paramref name="commands"/> is of no open frame, or has an open pass, or a sprite's texture is the target itself.
     /// </exception>
     /// <exception cref="StaleHandleException">
-    /// The texture of a drawn sprite isn't live on the device, or an image isn't of this frame, or a view's label isn't one of
-    /// the device's.
+    /// The texture of a drawn sprite isn't live on the device, or a view's label isn't. Or an image isn't live any more: its
+    /// swapchain was recreated or destroyed since, or the device recovered. An older image that is still live isn't noticed.
+    /// Or <paramref name="commands"/> is another device's open frame, in which a pass may have been recorded by then.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// A drawn sprite has no texture (<see cref="WhiteTexture"/> is one for sprites of one colour), or one that can't be
