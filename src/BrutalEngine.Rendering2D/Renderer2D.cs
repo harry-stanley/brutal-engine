@@ -112,7 +112,7 @@ public sealed class Renderer2D : IDisposable
     /// <summary>The category the renderer's messages go to. Nothing logs to it yet.</summary>
     internal LogCategory Log { get; }
 
-    /// <summary>The views the last <see cref="Record"/> drew, those with an empty area included.</summary>
+    /// <summary>The views the last <see cref="Record"/> had an image for, those with an empty area or an error included.</summary>
     internal int RecordedViews { get; private set; }
 
     /// <summary>The views the last <see cref="Record"/> skipped because their swapchain had no image.</summary>
@@ -308,7 +308,7 @@ public sealed class Renderer2D : IDisposable
     /// Success, also with views skipped. <see cref="ErrorKind.Unavailable"/> when the device is lost: the frame still has to be
     /// submitted, and draws nothing. Otherwise the device's first error for memory or a bind group that a view's sprites
     /// needed, for example <see cref="ErrorKind.OutOfMemory"/>: that view is cleared, but has no sprites this frame, and the
-    /// others are drawn. A clear of a part of a target can fail like that too, and the view is then left out.
+    /// others are drawn. A clear of a part of a target can fail like that too, and the view then has no pass.
     /// </returns>
     /// <remarks>
     /// <para>

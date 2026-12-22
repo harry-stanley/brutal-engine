@@ -50,8 +50,11 @@ public sealed class RecordFailureTests
 
         RecordedFrame drawn = rig.Draw(view, view);
 
+        // No pass for the first view: an image that no pass writes is cleared to black by the device, not left undefined.
         Assert.Equal(error, drawn.Result.Error);
-        Assert.Equal([(LoadOp.Load, 0), (LoadOp.Load, 2)], drawn.Passes.Select(pass => (pass.Target.Load, pass.Draws.Count)));
+        RecordedPass pass = Assert.Single(drawn.Passes);
+        Assert.Equal((LoadOp.Load, 2), (pass.Target.Load, pass.Draws.Count));
+        Assert.Equal((2, 0), (rig.Renderer.RecordedViews, rig.Renderer.SkippedViews));
     }
 
     [Theory]

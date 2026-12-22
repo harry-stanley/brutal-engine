@@ -34,8 +34,8 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
     /// <param name="sprites">What it draws; as <paramref name="planned"/>.</param>
     /// <param name="image">What it draws into, of the size it was planned for.</param>
     /// <returns>
-    /// Success; or the device's error for a bind group or memory. The view then has its pass with its clear and no sprite; not
-    /// even the clear, when that one needs a quad and the error is the quad's; and no pass when the device is lost.
+    /// Success; or the device's error for a bind group or memory. The view then has its pass with its clear and no sprite. It has
+    /// no pass when the clear needs a quad and the error is the quad's, or when the device is lost.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException">The image's format isn't one that sprites are drawn into. No pass was begun.</exception>
     /// <remarks>
@@ -63,9 +63,15 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
             {
                 result = commands.AllocateTransient(SpriteInstance.Size, TransientUsage.Vertex, out quad);
             }
+
+            // An empty pass isn't harmless: the device clears an image to black only if no pass has written it.
+            if (result.IsFailure)
+            {
+                return result;
+            }
         }
 
-        if (result.IsSuccess && !sprites.Order.IsEmpty)
+        if (!sprites.Order.IsEmpty)
         {
             result = MakeBindGroups(sprites.Batches);
             if (result.IsSuccess)
