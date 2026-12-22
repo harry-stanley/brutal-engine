@@ -83,8 +83,8 @@ public sealed class AudioEngine : IAudioEngine
     private AudioTime _time;
     private bool _disposed;
 
-    // The caller validated the options, which gave the buses. The log category, which a disposed logger refuses, comes before any native block,
-    // and a failure part-way frees the blocks allocated before it.
+    // The caller validated the options, which gave the buses. The log category, which a disposed logger refuses, comes before
+    // any native block, and a failure part-way frees the blocks allocated before it.
     private AudioEngine(IAudioBackend? backend, AudioEngineOptions options, ResolvedBus[] buses, INativeAllocator allocator)
     {
         _owner = ThreadAffinity.CurrentThread();
@@ -168,7 +168,7 @@ public sealed class AudioEngine : IAudioEngine
 
     /// <summary>Creates an engine on the calling thread, which becomes its owner thread.</summary>
     /// <param name="backend">The backend to play through, borrowed; <see langword="null"/> for a silent engine.</param>
-    /// <param name="options">The engine's settings; checked before anything is allocated.</param>
+    /// <param name="options">The engine's settings; checked before any native memory is allocated.</param>
     /// <returns>The engine. The caller owns it and disposes it on the owner thread, before the backend.</returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/>, its <see cref="AudioEngineOptions.Logger"/>, its
@@ -179,7 +179,7 @@ public sealed class AudioEngine : IAudioEngine
     /// </exception>
     /// <exception cref="ArgumentException">
     /// <see cref="AudioEngineOptions.Setup"/> breaks a rule. The message is the one <see cref="AudioMixerSetup.FromJson"/> gives
-    /// for a file that breaks it, and names the bus; no native memory was allocated.
+    /// for a file that breaks it, and names the bus if the fault is in one; no native memory was allocated.
     /// </exception>
     /// <exception cref="ObjectDisposedException">
     /// <see cref="AudioEngineOptions.Logger"/> is disposed; no native memory was allocated.

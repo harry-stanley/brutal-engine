@@ -50,6 +50,7 @@ internal sealed unsafe class BusGraph : IDisposable
 
         // How many buses that feed this one still have to come before it; -1 once it has its own place.
         Span<int> waitsFor = stackalloc int[_count];
+        waitsFor.Clear();
         for (int i = 0; i < _count; i++)
         {
             int parent = buses[i].ParentIndex;

@@ -14,9 +14,9 @@ namespace BrutalEngine.Audio;
 /// (docs/design/audio.md section 1, "The engine").
 /// </summary>
 /// <remarks>
-/// An immutable record, safe to share between threads while none changes the lists in its <see cref="Setup"/>. Setting a property checks nothing: the ranges in the property
-/// docs are the ones <see cref="AudioEngine.Create"/> checks, and a value outside one makes it throw before it allocates
-/// anything.
+/// An immutable record, safe to share between threads while none changes the lists in its <see cref="Setup"/>. Setting a
+/// property checks nothing: the ranges in the property docs are the ones <see cref="AudioEngine.Create"/> checks, and a
+/// value outside one makes it throw before it allocates any native memory.
 /// </remarks>
 public sealed record AudioEngineOptions
 {
