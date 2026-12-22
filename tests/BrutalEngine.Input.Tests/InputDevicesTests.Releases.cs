@@ -44,6 +44,19 @@ public sealed partial class InputDevicesTests
         Assert.Equal(new Vector2(5, 6), rig.Devices.Wheel);
     }
 
+    // The usual order when the player switches to another window.
+    [Fact]
+    public void IsInWindow_FollowsWhileUnfocused()
+    {
+        DeviceRig rig = new(_game);
+        rig.Frame(new InputBatch().In(_game).Add(Entered).Add(FocusLost));
+        Assert.True(rig.Devices.Mouse.IsInWindow);
+
+        rig.Frame(new InputBatch().In(_game).Add(Left));
+
+        Assert.False(rig.Devices.Mouse.IsInWindow);
+    }
+
     [Fact]
     public void FocusLost_OtherWindow_Ignored()
     {
@@ -95,6 +108,37 @@ public sealed partial class InputDevicesTests
         rig.Frame(new InputBatch());
         Assert.Empty(rig.Changes);
         Assert.Equal([Scancode.W], rig.KeysDown);
+    }
+
+    // What a listener may rely on: at a report the mouse and the sums have the events before the change and none after it.
+    [Fact]
+    public void Changes_SeeTheMouseAsItWasThen()
+    {
+        DeviceRig rig = new(_game);
+
+        rig.Frame(new InputBatch().In(_game)
+            .Motion(1, 1, 10, 20).Down(MouseButton.Left)
+            .Motion(2, 2, 30, 40).Wheel(0, 1).Add(Entered).Down(Scancode.W)
+            .Motion(4, 4, 50, 60));
+        Assert.Equal(["+Left", "+W:0"], rig.Changes);
+        Assert.Equal(
+            [
+                (new(new(10, 20), MouseButtons.Left, false), new(1, 1), Vector2.Zero),
+                (new(new(30, 40), MouseButtons.Left, true), new(3, 3), new(0, 1)),
+            ],
+            rig.MouseAtChanges);
+
+        // The releases of a skip belong to the new frame: its sums are zero by then, and its events are still to come.
+        rig.Devices.MarkSkipped();
+        rig.Frame(new InputBatch().In(_game).Motion(8, 8, 70, 80));
+        Assert.Equal(["-W:0", "-Left"], rig.Changes);
+        Assert.Equal(
+            [
+                (new(new(50, 60), MouseButtons.Left, true), Vector2.Zero, Vector2.Zero),
+                (new(new(50, 60), MouseButtons.None, true), Vector2.Zero, Vector2.Zero),
+            ],
+            rig.MouseAtChanges);
+        Assert.Equal(new Vector2(8, 8), rig.Devices.Motion);
     }
 
     // The skipped batch may have held the focus gain. The last focus event that did arrive is a loss, each time.
