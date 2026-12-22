@@ -9,8 +9,16 @@ namespace BrutalEngine.Input;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Presses, motion and wheel amounts count from the input window, and from events that name no window. Releases count
-/// from any window, so a key pressed in the game's window and released over another one doesn't stay down.
+/// Presses, motion and wheel amounts count while the input window has the focus, from that window and from events that
+/// name no window. Releases always count, from any window, so a key pressed in the game's window and released over another
+/// one doesn't stay down. The window is taken to have the focus at first, and again after a skipped batch, which may have
+/// held the event that gave it back.
+/// </para>
+/// <para>
+/// A release that never arrives must not leave a control down either. So everything held is released, in scancode order
+/// and then in button order, when the input window loses the focus, when it gets it back, when it is restored, and at the
+/// start of the batch after a skipped one. The first is where the OS stops reporting releases. The others catch the
+/// releases of batches that never got here, a focus loss included.
 /// </para>
 /// <para>
 /// Not thread-safe: its service uses it on one thread. Only the constructor allocates. The state has a fixed size, so a
@@ -35,8 +43,10 @@ internal sealed class InputDevices
     private MouseButtons _buttons;
     private Vector2 _position;
     private bool _isInWindow;
+    private bool _isFocused = true;
+    private bool _isSkipPending;
 
-    /// <summary>Creates the state with nothing held and the pointer outside the window.</summary>
+    /// <summary>Creates the state with nothing held, the pointer outside the window and the window focused.</summary>
     /// <param name="window">The input window, or default when every window is one.</param>
     public InputDevices(WindowId window) => _window = window;
 
@@ -61,7 +71,14 @@ internal sealed class InputDevices
     public Keycode KeycodeOf(Scancode scancode) => IsTracked(scancode) ? _keycodes[(int)scancode] : default;
 
     /// <summary>
-    /// Starts a frame: zeroes <see cref="Motion"/> and <see cref="Wheel"/>, then applies the batch's events in order.
+    /// Notes that a batch was lost: before its first event, the next <see cref="Apply"/> releases everything held and takes
+    /// the input window to have the focus. Several calls before it are one.
+    /// </summary>
+    public void MarkSkipped() => _isSkipPending = true;
+
+    /// <summary>
+    /// Starts a frame: zeroes <see cref="Motion"/> and <see cref="Wheel"/>, puts right what a skipped batch may have left
+    /// wrong (see <see cref="MarkSkipped"/>), then applies the batch's events in order.
     /// </summary>
     /// <typeparam name="TListener">The listener's type.</typeparam>
     /// <param name="events">The batch. Read here and not kept.</param>
@@ -71,6 +88,13 @@ internal sealed class InputDevices
     {
         Motion = Vector2.Zero;
         Wheel = Vector2.Zero;
+        if (_isSkipPending)
+        {
+            _isSkipPending = false;
+            _isFocused = true;
+            ReleaseAll(ref listener);
+        }
+
         foreach (ref readonly PlatformEvent platformEvent in events.Events)
         {
             ApplyEvent(in platformEvent, ref listener);
@@ -93,22 +117,22 @@ internal sealed class InputDevices
     {
         switch (platformEvent.Kind)
         {
-            case PlatformEventKind.KeyDown when IsFromInputWindow(in platformEvent):
+            case PlatformEventKind.KeyDown when IsNewInput(in platformEvent):
                 PressKey(platformEvent.Key, ref listener);
                 break;
             case PlatformEventKind.KeyUp:
                 ReleaseKey(platformEvent.Key.Scancode, ref listener);
                 break;
-            case PlatformEventKind.MouseButtonDown when IsFromInputWindow(in platformEvent):
+            case PlatformEventKind.MouseButtonDown when IsNewInput(in platformEvent):
                 PressButton(platformEvent.MouseButton.Button, ref listener);
                 break;
             case PlatformEventKind.MouseButtonUp:
                 ReleaseButton(platformEvent.MouseButton.Button, ref listener);
                 break;
-            case PlatformEventKind.MouseMotion when IsFromInputWindow(in platformEvent):
+            case PlatformEventKind.MouseMotion when IsNewInput(in platformEvent):
                 Move(platformEvent.MouseMotion);
                 break;
-            case PlatformEventKind.MouseWheel when IsFromInputWindow(in platformEvent):
+            case PlatformEventKind.MouseWheel when IsNewInput(in platformEvent):
                 Scroll(platformEvent.MouseWheel);
                 break;
             case PlatformEventKind.WindowMouseEntered when IsFromInputWindow(in platformEvent):
@@ -117,13 +141,43 @@ internal sealed class InputDevices
             case PlatformEventKind.WindowMouseLeft when IsFromInputWindow(in platformEvent):
                 _isInWindow = false;
                 break;
+            case PlatformEventKind.WindowFocusLost when IsFromInputWindow(in platformEvent):
+                _isFocused = false;
+                ReleaseAll(ref listener);
+                break;
+            case PlatformEventKind.WindowFocusGained when IsFromInputWindow(in platformEvent):
+                _isFocused = true;
+                ReleaseAll(ref listener);
+                break;
+            case PlatformEventKind.WindowRestored when IsFromInputWindow(in platformEvent):
+                ReleaseAll(ref listener);
+                break;
             default:
                 break;
         }
     }
 
+    private bool IsNewInput(in PlatformEvent platformEvent) => _isFocused && IsFromInputWindow(in platformEvent);
+
     private bool IsFromInputWindow(in PlatformEvent platformEvent) =>
         _window == default || platformEvent.Window == default || platformEvent.Window == _window;
+
+    private void ReleaseAll<TListener>(ref TListener listener)
+        where TListener : struct, IControlListener
+    {
+        for (int word = 0; word < _keysDown.Length; word++)
+        {
+            for (ulong down = _keysDown[word]; down != 0; down &= down - 1)
+            {
+                ReleaseKey((Scancode)((word * BitsPerWord) + BitOperations.TrailingZeroCount(down)), ref listener);
+            }
+        }
+
+        for (MouseButton button = MouseButton.Left; button <= MouseButton.X2; button++)
+        {
+            ReleaseButton(button, ref listener);
+        }
+    }
 
     private void PressKey<TListener>(KeyEventData key, ref TListener listener)
         where TListener : struct, IControlListener

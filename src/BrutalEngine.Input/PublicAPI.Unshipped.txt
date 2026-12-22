@@ -145,6 +145,7 @@ BrutalEngine.Input.InputService.GetName(BrutalEngine.Input.ActionId action) -> s
 BrutalEngine.Input.InputService.InputService(BrutalEngine.Input.InputOptions! options) -> void
 BrutalEngine.Input.InputService.IsKeyDown(BrutalEngine.Platform.Scancode scancode) -> bool
 BrutalEngine.Input.InputService.Map.get -> BrutalEngine.Input.InputMap!
+BrutalEngine.Input.InputService.MarkBatchesSkipped() -> void
 BrutalEngine.Input.InputService.Mouse.get -> BrutalEngine.Input.MouseSnapshot
 BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
 BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Input.ActionId action) -> bool

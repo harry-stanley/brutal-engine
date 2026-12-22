@@ -5,8 +5,8 @@ namespace BrutalEngine.Input;
 
 /// <summary>The mouse as an <see cref="InputService"/> last saw it.</summary>
 /// <param name="Position">
-/// The pointer's position in the window, in window coordinates, from the last motion event that counted. Zero before the
-/// first one.
+/// The pointer's position from the last motion event that counted, in window coordinates: those of the input window, or,
+/// when every window is the input window, those of the window that the event was for. Zero before the first one.
 /// </param>
 /// <param name="Buttons">The buttons held. Only the five that <see cref="MouseButtons"/> names appear here.</param>
 /// <param name="IsInWindow">

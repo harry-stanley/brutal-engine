@@ -235,6 +235,7 @@ public sealed partial class InputServiceTests
             "get_Mouse()" => service.Mouse,
             "SetMap(InputMap)" => SetMap(service, valid ? map : null!),
             "BeginFrame(PlatformEventBatch,TimeSpan)" => BeginFrame(service, valid ? TimeSpan.Zero : TimeSpan.MinValue),
+            "MarkBatchesSkipped()" => MarkBatchesSkipped(service),
             "IsKeyDown(Scancode)" => service.IsKeyDown(Scancode.A),
             "GetButton(String)" => service.GetButton(valid ? "jump" : null!),
             "GetAxis1D(String)" => service.GetAxis1D(valid ? "steer" : null!),
