@@ -163,7 +163,8 @@ public sealed class CameraViewPropertyTests
         static (long Rounded, float Remainder) Round(long numerator)
         {
             long rounded = Math.Sign(numerator) * (((2 * Math.Abs(numerator)) + Denominator) / (2 * Denominator));
-            return (rounded, (numerator - (rounded * Denominator)) / (float)Denominator);
+            long remainder = numerator - (rounded * Denominator);
+            return (rounded, remainder / (float)Denominator);
         }
     }
 
