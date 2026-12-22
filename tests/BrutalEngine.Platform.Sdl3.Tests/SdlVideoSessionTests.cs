@@ -331,6 +331,18 @@ public sealed class SdlVideoSessionTests
         }
     }
 
+    // SDL counts the references: the platform releases the one it took, so the other owner's keeps the gamepads running.
+    [Fact]
+    public void Dispose_GamepadsHeldByAnotherOwner_LeavesThemRunning()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using HeldSubsystem gamepads = new(SdlInitFlags.Gamepad);
+
+        SdlPlatform.Create(Options(HeadlessMode.NoSurface)).Value.Dispose();
+
+        Assert.Equal(SdlInitFlags.Gamepad, Sdl.PInvoke.WasInit(VideoAndGamepad));
+    }
+
     [Fact]
     public void Dispose_Alone_StopsSdl()
     {
