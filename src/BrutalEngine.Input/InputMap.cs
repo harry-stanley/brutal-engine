@@ -68,11 +68,19 @@ public sealed class InputMap
     /// <see cref="CompositeKind.None"/>. A composite has each part of its kind exactly once, in any order, and no other.
     /// The parts of an <see cref="CompositeKind.Axis1D"/> or <see cref="CompositeKind.Axis2D"/> are button-like. Those of
     /// a <see cref="CompositeKind.Vector2"/> aren't, and are all delta controls (<see cref="InputControl.IsDelta"/>) or
-    /// all level controls (<see cref="ControlKind.MousePosition"/>).
+    /// all level controls (<see cref="ControlKind.MousePosition"/>). Every control (a simple binding's own, then the
+    /// parts', then the modifiers) has a defined kind other than <see cref="ControlKind.None"/> and a code in the kind's
+    /// range, as the <see cref="InputControl"/> factories make it. Modifiers are button-like. A simple binding doesn't use
+    /// <see cref="InputBinding.Parts"/>, so only their controls are checked.
     /// </para>
     /// <para>
-    /// A failure's message starts with the map and where the rule failed (down to the index of a binding and
-    /// of a part), then names the rule, for example
+    /// Last, the processors, the action's and then each binding's: first that every kind is defined and not
+    /// <see cref="ProcessorKind.None"/>, then that the arguments are ones an <see cref="InputProcessor"/> factory makes: a
+    /// dead zone's <c>0 &lt;= lower &lt; upper &lt;= 1</c>, a scale's finite, an invert's 0 or 1 and a normalize's both 0.
+    /// </para>
+    /// <para>
+    /// A failure's message starts with the map and where the rule failed (down to the index of a binding, and of a part,
+    /// modifier or processor), then names the rule, for example
     /// <c>input map 'player': context 'gameplay' action 3: name 'Jump' doesn't match [a-z0-9][a-z0-9._-]{0,63}</c>,
     /// <c>input map 'player': context 'gameplay' action 3 binding 0: 5 modifiers, expected at most 4</c> or
     /// <c>input map 'player': context 'gameplay' action 3 binding 2 part 1: Up part, expected each of X, Y once</c>.

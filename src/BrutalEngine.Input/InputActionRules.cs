@@ -89,7 +89,7 @@ internal static class InputActionRules
         $"{count} processors, expected at most {MaxProcessors}";
 
     // Whether a defined action kind takes a binding. Only the composites a kind is known to take pass, so an undefined one
-    // fails. The control's own validity isn't checked here.
+    // fails. Whether the control itself is valid is InputBindingRules' check.
     private static FormattableString? KindError(ActionKind kind, InputBinding binding)
     {
         CompositeKind composite = binding.Composite;

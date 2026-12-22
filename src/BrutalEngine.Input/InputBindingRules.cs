@@ -7,20 +7,25 @@ namespace BrutalEngine.Input;
 /// <summary>
 /// The rules <see cref="InputMap.Create"/> checks on the structure of an action's bindings, after the rules of
 /// <see cref="InputActionRules"/>. In order: a control of its own exactly on a simple binding, a composite's set of
-/// parts, button-like <see cref="CompositeKind.Axis1D"/> and <see cref="CompositeKind.Axis2D"/> parts, and delta or
-/// level <see cref="CompositeKind.Vector2"/> parts. Every binding passes a rule before the next rule runs. Allocates; not
-/// used in a frame. Stateless and thread-safe.
+/// parts, button-like <see cref="CompositeKind.Axis1D"/> and <see cref="CompositeKind.Axis2D"/> parts, delta or level
+/// <see cref="CompositeKind.Vector2"/> parts, valid controls, button-like modifiers, processor kinds and processor
+/// arguments. Every binding passes a rule before the next rule runs; the two processor rules check the action's list
+/// before the bindings'. Allocates; not used in a frame. Stateless and thread-safe.
 /// </summary>
 internal static class InputBindingRules
 {
-    /// <summary>Checks the bindings of a copied action.</summary>
+    /// <summary>Checks the bindings and the processors of a copied action.</summary>
     /// <param name="action">The action, with no null in it, whose kind takes its bindings.</param>
     /// <returns>The first failure, as <see cref="InputActionRules.FirstError"/> returns it, or <see langword="null"/>.</returns>
     public static RuleError? FirstError(InputActionDefinition action) =>
         FirstBinding(action, OwnControlError)
         ?? FirstBinding(action, PartSetError)
         ?? FirstBinding(action, AxisPartsError)
-        ?? FirstBinding(action, Vector2PartsError);
+        ?? FirstBinding(action, Vector2PartsError)
+        ?? FirstBinding(action, ControlsError)
+        ?? FirstBinding(action, ModifiersError)
+        ?? FirstProcessor(action, ProcessorKindError)
+        ?? FirstProcessor(action, ProcessorArgumentsError);
 
     private static RuleError? FirstBinding(InputActionDefinition action, Func<InputBinding, RuleError?> check)
     {
@@ -34,6 +39,10 @@ internal static class InputBindingRules
 
         return null;
     }
+
+    private static RuleError? FirstProcessor(InputActionDefinition action, Func<InputProcessor, FormattableString?> check) =>
+        FirstItem("processor", action.Processors, check)
+        ?? FirstBinding(action, binding => FirstItem("processor", binding.Processors, check));
 
     private static RuleError? FirstItem<T>(string name, IReadOnlyList<T> items, Func<T, FormattableString?> check)
     {
@@ -128,6 +137,31 @@ internal static class InputBindingRules
         return null;
     }
 
+    // The binding's own control, then its parts', then its modifiers. A composite has no control of its own.
+    private static RuleError? ControlsError(InputBinding binding)
+    {
+        if (binding.Composite == CompositeKind.None && ControlError(binding.Control) is { } rule)
+        {
+            return (null, rule);
+        }
+
+        return FirstItem("part", binding.Parts, static part => ControlError(part.Control))
+            ?? FirstItem("modifier", binding.Modifiers, ControlError);
+    }
+
+    private static RuleError? ModifiersError(InputBinding binding) =>
+        FirstItem("modifier", binding.Modifiers, static control => ButtonLikeError(control, $"a modifier"));
+
+    private static FormattableString? ControlError(InputControl control)
+    {
+        if (control.IsValid)
+        {
+            return null;
+        }
+
+        return $"control of kind {control.Kind} and code {control.Code}, expected a defined kind other than None and a code in its range";
+    }
+
     private static FormattableString? ButtonLikeError(InputControl control, FormattableString use)
     {
         if (control.IsButtonLike)
@@ -136,5 +170,39 @@ internal static class InputBindingRules
         }
 
         return $"{control.Kind} control, expected a button-like control for {use}";
+    }
+
+    private static FormattableString? ProcessorKindError(InputProcessor processor)
+    {
+        if (processor.Kind is ProcessorKind.Deadzone or ProcessorKind.Scale or ProcessorKind.Invert or ProcessorKind.Normalize)
+        {
+            return null;
+        }
+
+        return $"processor of kind {processor.Kind}, expected a defined kind other than None";
+    }
+
+    private static FormattableString? ProcessorArgumentsError(InputProcessor processor)
+    {
+        float x = processor.X;
+        float y = processor.Y;
+        switch (processor.Kind)
+        {
+            // Written so that NaN fails: every comparison with NaN is false.
+            case ProcessorKind.Deadzone when !(x >= 0f && x < y && y <= 1f):
+                return $"Deadzone arguments {x} and {y}, expected 0 <= lower < upper <= 1";
+
+            case ProcessorKind.Scale when !(float.IsFinite(x) && float.IsFinite(y)):
+                return $"Scale arguments {x} and {y}, expected finite values";
+
+            case ProcessorKind.Invert when x is not (0f or 1f) || y is not (0f or 1f):
+                return $"Invert arguments {x} and {y}, expected 0 or 1 for each";
+
+            case ProcessorKind.Normalize when x is not 0f || y is not 0f:
+                return $"Normalize arguments {x} and {y}, expected 0 for both";
+
+            default:
+                return null;
+        }
     }
 }

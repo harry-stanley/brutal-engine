@@ -7,8 +7,8 @@ namespace BrutalEngine.Input;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Nothing is checked here: the name's grammar and uniqueness, the limits and the bindings' fit with
-/// <see cref="Kind"/> are checked when an input map is created from the definition.
+/// Nothing is checked here: the name's grammar and uniqueness, the limits, <see cref="Kind"/>, the bindings and the
+/// processors are checked when an input map is created from the definition.
 /// </para>
 /// <para>
 /// An immutable record. The lists are kept as given, not copied: equality is the compiler's record equality, which
