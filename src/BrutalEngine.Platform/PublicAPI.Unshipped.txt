@@ -134,6 +134,17 @@ BrutalEngine.Platform.GamepadInfo.Type.get -> BrutalEngine.Platform.GamepadType
 BrutalEngine.Platform.GamepadInfo.Type.init -> void
 BrutalEngine.Platform.GamepadInfo.VendorId.get -> ushort
 BrutalEngine.Platform.GamepadInfo.VendorId.init -> void
+BrutalEngine.Platform.GamepadRumble
+BrutalEngine.Platform.GamepadRumble.Deconstruct(out float LowFrequency, out float HighFrequency, out System.TimeSpan Duration) -> void
+BrutalEngine.Platform.GamepadRumble.Duration.get -> System.TimeSpan
+BrutalEngine.Platform.GamepadRumble.Duration.init -> void
+BrutalEngine.Platform.GamepadRumble.Equals(BrutalEngine.Platform.GamepadRumble other) -> bool
+BrutalEngine.Platform.GamepadRumble.GamepadRumble() -> void
+BrutalEngine.Platform.GamepadRumble.GamepadRumble(float LowFrequency, float HighFrequency, System.TimeSpan Duration) -> void
+BrutalEngine.Platform.GamepadRumble.HighFrequency.get -> float
+BrutalEngine.Platform.GamepadRumble.HighFrequency.init -> void
+BrutalEngine.Platform.GamepadRumble.LowFrequency.get -> float
+BrutalEngine.Platform.GamepadRumble.LowFrequency.init -> void
 BrutalEngine.Platform.GamepadType
 BrutalEngine.Platform.GamepadType.Gamecube = 11 -> BrutalEngine.Platform.GamepadType
 BrutalEngine.Platform.GamepadType.NintendoSwitchJoyconLeft = 8 -> BrutalEngine.Platform.GamepadType
@@ -815,6 +826,8 @@ override BrutalEngine.Platform.GamepadId.GetHashCode() -> int
 override BrutalEngine.Platform.GamepadInfo.Equals(object? obj) -> bool
 override BrutalEngine.Platform.GamepadInfo.GetHashCode() -> int
 override BrutalEngine.Platform.GamepadInfo.ToString() -> string!
+override BrutalEngine.Platform.GamepadRumble.GetHashCode() -> int
+override BrutalEngine.Platform.GamepadRumble.ToString() -> string!
 override BrutalEngine.Platform.KeyEventData.GetHashCode() -> int
 override BrutalEngine.Platform.Keycode.GetHashCode() -> int
 override BrutalEngine.Platform.Keycode.ToString() -> string!
@@ -865,6 +878,8 @@ static BrutalEngine.Platform.GamepadId.operator !=(BrutalEngine.Platform.Gamepad
 static BrutalEngine.Platform.GamepadId.operator ==(BrutalEngine.Platform.GamepadId left, BrutalEngine.Platform.GamepadId right) -> bool
 static BrutalEngine.Platform.GamepadInfo.operator !=(BrutalEngine.Platform.GamepadInfo? left, BrutalEngine.Platform.GamepadInfo? right) -> bool
 static BrutalEngine.Platform.GamepadInfo.operator ==(BrutalEngine.Platform.GamepadInfo? left, BrutalEngine.Platform.GamepadInfo? right) -> bool
+static BrutalEngine.Platform.GamepadRumble.operator !=(BrutalEngine.Platform.GamepadRumble left, BrutalEngine.Platform.GamepadRumble right) -> bool
+static BrutalEngine.Platform.GamepadRumble.operator ==(BrutalEngine.Platform.GamepadRumble left, BrutalEngine.Platform.GamepadRumble right) -> bool
 static BrutalEngine.Platform.KeyEventData.operator !=(BrutalEngine.Platform.KeyEventData left, BrutalEngine.Platform.KeyEventData right) -> bool
 static BrutalEngine.Platform.KeyEventData.operator ==(BrutalEngine.Platform.KeyEventData left, BrutalEngine.Platform.KeyEventData right) -> bool
 static BrutalEngine.Platform.Keycode.FromScancode(BrutalEngine.Platform.Scancode scancode) -> BrutalEngine.Platform.Keycode
@@ -922,6 +937,7 @@ static BrutalEngine.Platform.WindowSize.operator ==(BrutalEngine.Platform.Window
 ~override BrutalEngine.Platform.GamepadDeviceData.ToString() -> string
 ~override BrutalEngine.Platform.GamepadId.Equals(object obj) -> bool
 ~override BrutalEngine.Platform.GamepadId.ToString() -> string
+~override BrutalEngine.Platform.GamepadRumble.Equals(object obj) -> bool
 ~override BrutalEngine.Platform.KeyEventData.Equals(object obj) -> bool
 ~override BrutalEngine.Platform.KeyEventData.ToString() -> string
 ~override BrutalEngine.Platform.Keycode.Equals(object obj) -> bool
