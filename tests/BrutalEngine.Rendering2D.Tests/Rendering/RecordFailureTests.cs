@@ -96,6 +96,7 @@ public sealed class RecordFailureTests
     [Theory]
     [InlineData("Record")]
     [InlineData("Prepare")]
+    [InlineData("Prepare, then throw")]
     [InlineData("Dispose")]
     public void DeviceLostHandler_FindsNoPlan(string member)
     {
@@ -103,12 +104,14 @@ public sealed class RecordFailureTests
         SwapchainHandle swapchain = rig.NewSwapchain();
         RenderView2D view = RendererRig.View(swapchain, rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture)));
         RenderView2D empty = RendererRig.View(swapchain, rig.NewPacket());
+        bool prepares = member.StartsWith("Prepare", StringComparison.Ordinal);
+        bool throws = member.EndsWith("throw", StringComparison.Ordinal);
         int calls = 0;
         rig.Device.DeviceLost += (_, _) =>
         {
             calls++;
             Assert.Throws<InvalidOperationException>(() => rig.Renderer.Record(default, []));
-            if (member == "Prepare")
+            if (prepares)
             {
                 rig.Renderer.Prepare([empty, empty, empty]);
             }
@@ -117,14 +120,27 @@ public sealed class RecordFailureTests
                 rig.Renderer.Dispose();
                 rig.DestroySwapchains();
             }
+
+            if (throws)
+            {
+                throw new TimeoutException("the handler's own");
+            }
         };
         rig.Script.FailNext(FakeBackendOperation.CreateBuffer, new EngineError(ErrorKind.Unavailable, "scripted loss"));
 
-        Assert.Equal("scripted loss", rig.Draw(view, view).Result.Error.Message);
+        if (throws)
+        {
+            Assert.Throws<TimeoutException>(() => rig.Draw(view, view));
+        }
+        else
+        {
+            Assert.Equal("scripted loss", rig.Draw(view, view).Result.Error.Message);
+        }
 
+        // The plan that the handler has prepared is there after the recovery, also when it threw.
         Assert.Equal(1, calls);
         Assert.True(rig.Device.Recover().IsSuccess);
-        if (member == "Prepare")
+        if (prepares)
         {
             Assert.Equal(3, rig.Record().Passes.Length);
         }
@@ -132,6 +148,31 @@ public sealed class RecordFailureTests
         {
             Assert.Throws<InvalidOperationException>(() => rig.Record());
         }
+    }
+
+    [Fact]
+    public void LostBindGroup_StopsReadingThePlan()
+    {
+        // Three batches need three bind groups, and the first one loses the device. The plan that the handler prepares takes the
+        // place of theirs in memory. Its second batch has no texture, and making a bind group for that throws, lost or not.
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        RenderView2D view = InBatches(rig.Renderer.WhiteTexture, rig.NewTexture().View, rig.NewTexture().View);
+        RenderView2D next = InBatches(rig.Renderer.WhiteTexture, default, rig.Renderer.WhiteTexture);
+        int calls = 0;
+        rig.Device.DeviceLost += (_, _) =>
+        {
+            calls++;
+            rig.Renderer.Prepare([next]);
+        };
+        rig.Script.FailNext(FakeBackendOperation.CreateBindGroup, new EngineError(ErrorKind.Unavailable, "scripted loss"));
+
+        Result result = rig.Draw(view).Result;
+
+        Assert.Equal((1, "scripted loss"), (calls, result.Error.Message));
+
+        RenderView2D InBatches(params TextureViewHandle[] textures) => RendererRig.View(
+            swapchain, rig.NewPacket([.. textures.Select((texture, i) => RendererRig.At(0f, texture) with { Order = (short)i })]));
     }
 
     [Fact]

@@ -12,15 +12,18 @@ namespace BrutalEngine.Rendering2D.Tests.Rendering;
 /// <summary><see cref="Renderer2D.Prepare"/> and <see cref="Renderer2D.Record"/> on the fake device: what a frame draws.</summary>
 public sealed class RecordTests
 {
-    // A 320 x 200 target and a camera at (10, 20) with 160 x 200 reference units and zoom 2. Worked out by hand: the drawn
-    // rectangle, then the clip coordinates of a world point (x, y), as x * ScaleX + MoveX and y * ScaleY + MoveY.
+    // A 320 x 200 target and a camera at (10, 20) with 160 x 200 or 160 x 50 reference units and zoom 2. Worked out by hand:
+    // the drawn rectangle, then the clip coordinates of a world point (x, y), as x * ScaleX + MoveX and y * ScaleY + MoveY. The
+    // row with a viewport has no clear.
     [Theory]
-    [InlineData(CameraScaling.Screen, 0, 320, 0.0125f, -1.125f, -0.02f, 1.4f, TextureFormat.Bgra8UnormSrgb, Filter.Nearest)]
-    [InlineData(CameraScaling.HdLetterbox, 80, 160, 0.025f, -0.25f, -0.02f, 0.4f, TextureFormat.Rgba8UnormSrgb, Filter.Linear)]
-    [InlineData(CameraScaling.HdCrop, 0, 320, 0.025f, -0.25f, -0.04f, 0.8f, TextureFormat.Bgra8UnormSrgb, Filter.Linear)]
-    [InlineData(CameraScaling.HdExpand, 0, 320, 0.0125f, -0.125f, -0.02f, 0.4f, TextureFormat.Rgba8UnormSrgb, Filter.Nearest)]
+    [InlineData(CameraScaling.Screen, 200, false, new[] { 0, 0, 320, 200 }, new[] { 0.0125f, -1.125f, -0.02f, 1.4f }, TextureFormat.Bgra8UnormSrgb, Filter.Nearest)]
+    [InlineData(CameraScaling.HdLetterbox, 200, false, new[] { 80, 0, 160, 200 }, new[] { 0.025f, -0.25f, -0.02f, 0.4f }, TextureFormat.Rgba8UnormSrgb, Filter.Linear)]
+    [InlineData(CameraScaling.HdLetterbox, 50, false, new[] { 0, 50, 320, 100 }, new[] { 0.025f, -0.25f, -0.08f, 1.6f }, TextureFormat.Rgba8UnormSrgb, Filter.Linear)]
+    [InlineData(CameraScaling.HdCrop, 200, false, new[] { 0, 0, 320, 200 }, new[] { 0.025f, -0.25f, -0.04f, 0.8f }, TextureFormat.Bgra8UnormSrgb, Filter.Linear)]
+    [InlineData(CameraScaling.HdExpand, 200, false, new[] { 0, 0, 320, 200 }, new[] { 0.0125f, -0.125f, -0.02f, 0.4f }, TextureFormat.Rgba8UnormSrgb, Filter.Nearest)]
+    [InlineData(CameraScaling.Screen, 200, true, new[] { 80, 100, 160, 50 }, new[] { 0.025f, -1.25f, -0.08f, 2.6f }, TextureFormat.Bgra8UnormSrgb, Filter.Nearest)]
     public void View_SetsPassAndCamera(
-        CameraScaling scaling, int left, int width, float scaleX, float moveX, float scaleY, float moveY, TextureFormat format, Filter filter)
+        CameraScaling scaling, int referenceHeight, bool hasViewport, int[] rectangle, float[] clipScaleAndMove, TextureFormat format, Filter filter)
     {
         using RendererRig rig = new();
         rig.Options = rig.Options with { SpriteFilter = filter };
@@ -32,20 +35,24 @@ public sealed class RecordTests
 
         RecordedFrame drawn = rig.Draw(RendererRig.View(swapchain, rig.NewPacket(sprite)) with
         {
-            Camera = new Camera2D { Scaling = scaling, Position = new Vector2(10f, 20f), Zoom = 2f, ReferenceSize = new Vector2(160f, 200f) },
-            Clear = clear,
+            Camera = new Camera2D { Scaling = scaling, Position = new Vector2(10f, 20f), Zoom = 2f, ReferenceSize = new Vector2(160f, referenceHeight) },
+            Viewport = hasViewport ? new Rect2D(0.25f, 0.5f, 0.5f, 0.25f) : default,
+            Clear = hasViewport ? null : clear,
             Label = label,
         });
 
         Assert.True(drawn.Result.IsSuccess, drawn.Result.ToString());
         RecordedPass pass = Assert.Single(drawn.Passes);
         Assert.Equal(rig.Backend.LastDevice!.Objects.GetId(rig.Images[0].Image.View), pass.Target.View);
-        Assert.Equal((LoadOp.Clear, StoreOp.Store, clear, label), (pass.Target.Load, pass.Target.Store, pass.Target.ClearColor, pass.Label));
+        Assert.Equal(
+            (hasViewport ? LoadOp.Load : LoadOp.Clear, StoreOp.Store, hasViewport ? default : clear, label),
+            (pass.Target.Load, pass.Target.Store, pass.Target.ClearColor, pass.Label));
         RecordedDraw draw = Assert.Single(pass.Draws);
-        Assert.Equal((new Viewport(left, 0, width, 200), new ScissorRect(left, 0, width, 200)), (draw.Viewport, draw.Scissor));
+        (int x, int y, int width, int height) = (rectangle[0], rectangle[1], rectangle[2], rectangle[3]);
+        Assert.Equal((new Viewport(x, y, width, height), new ScissorRect(x, y, width, height)), (draw.Viewport, draw.Scissor));
         Assert.Equal((Matrix3x2.Identity, new ColorValue(1, 1, 1, 1)), (draw.Push.Model, draw.Push.Color));
         Matrix3x2 clip = draw.Push.WorldToClip;
-        float[] expected = [scaleX, 0f, 0f, scaleY, moveX, moveY];
+        float[] expected = [clipScaleAndMove[0], 0f, 0f, clipScaleAndMove[2], clipScaleAndMove[1], clipScaleAndMove[3]];
         Assert.All(new[] { clip.M11, clip.M12, clip.M21, clip.M22, clip.M31, clip.M32 }, (value, i) => Assert.Equal(expected[i], value, 1e-6f));
         Assert.Equal((new ColorTargetState(format, BlendState.PremultipliedAlpha), filter), (draw.Pipeline, draw.Filter));
         Assert.Equal((1, 0), (rig.Renderer.RecordedViews, rig.Renderer.SkippedViews));
