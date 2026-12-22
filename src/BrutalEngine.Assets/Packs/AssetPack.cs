@@ -56,7 +56,8 @@ namespace BrutalEngine.Assets.Packs;
 /// <b>Table totals.</b> After the last entry, in this order: the sum of the entries' <c>DependencyCount</c> equals the
 /// header's <c>DependencyCount</c>, and the sum of their <c>PathLength</c> the header's <c>PathTableLength</c>, so no
 /// dependency id or path byte is unused; and the last entry's data ends at <c>FileLength</c> (with no entries,
-/// <c>DataStart</c> equals <c>FileLength</c>). <c>DataCrc32</c> isn't checked at open.
+/// <c>DataStart</c> equals <c>FileLength</c>). <c>DataCrc32</c> isn't checked at open: <see cref="ReadContent"/> checks
+/// it.
 /// </para>
 /// <para>
 /// <b>Path rules.</b> Last, the paths are sorted ordinally (by UTF-16 code unit, ties by entry index) into the path
@@ -78,7 +79,8 @@ namespace BrutalEngine.Assets.Packs;
 /// <b>Memory.</b> Opening allocates the table of contents, as one array; the dependency ids, decoded once into one
 /// array; each path's string, decoded once; one array of references to those strings, one per entry; and the path
 /// index, one array of entry indexes. Checking the paths allocates temporary strings too. <see cref="GetEntry"/>,
-/// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> allocate nothing.
+/// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> allocate nothing, and
+/// <see cref="ReadContent"/> only when it fails or waits for the pack's lock.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
@@ -88,11 +90,15 @@ namespace BrutalEngine.Assets.Packs;
 /// <para>
 /// <b>Thread safety.</b> <see cref="Name"/>, <see cref="EntryCount"/>, <see cref="GetEntry"/>,
 /// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> read only what opening read, which
-/// never changes, so they may be called from any thread. <see cref="Dispose"/> may be called from any thread, any
-/// number of times. It closes only the stream: those members read no stream, so they keep answering after it.
+/// never changes, so they may be called from any thread. <see cref="ReadContent"/> may be too: reads share the one
+/// stream, and each takes the pack's lock for at most 256 KiB at a time, so other reads can get in between a large
+/// one's chunks. <see cref="Dispose"/> may be called from any thread, any number of times. It takes the same lock, so a
+/// read in progress finishes its chunk first; its next chunk, and every later read, throws
+/// <see cref="ObjectDisposedException"/>. It closes only the stream: the other members read no stream, so they keep
+/// answering after it.
 /// </para>
 /// </remarks>
-public sealed class AssetPack : IDisposable
+public sealed partial class AssetPack : IDisposable
 {
     // The header's size and its fields' offsets (docs/design/assets.md, section 6, the header table).
     private const int HeaderSize = 64;
@@ -147,6 +153,9 @@ public sealed class AssetPack : IDisposable
 
     // The path index: the indexes of the entries with a path, sorted by path, ordinally.
     private readonly int[] _pathOrder;
+
+    // Guards _stream: its position, and closing it.
+    private readonly Lock _readLock = new();
 
     // Null once disposed.
     private Stream? _stream;
@@ -344,8 +353,19 @@ public sealed class AssetPack : IDisposable
         return false;
     }
 
-    /// <summary>Closes the pack's stream. Calling it again does nothing.</summary>
-    public void Dispose() => Interlocked.Exchange(ref _stream, null)?.Dispose();
+    /// <summary>
+    /// Closes the pack's stream, after the chunk that a <see cref="ReadContent"/> on another thread is reading, if any.
+    /// Calling it again does nothing.
+    /// </summary>
+    public void Dispose()
+    {
+        lock (_readLock)
+        {
+            Stream? stream = _stream;
+            _stream = null;
+            stream?.Dispose();
+        }
+    }
 
     // The 64 bytes of entry index, after the range check every entry member makes.
     private ReadOnlySpan<byte> Entry(int index)
@@ -909,6 +929,6 @@ public sealed class AssetPack : IDisposable
     private static ulong RoundUpToData(ulong offset) => (offset + DataAlignment - 1) & ~(DataAlignment - 1);
 
     // "<pack name>: <detail>", formatted with the invariant culture.
-    private static EngineError Fail(ErrorKind kind, string name, FormattableString detail) =>
-        new(kind, string.Create(CultureInfo.InvariantCulture, $"{name}: {detail.ToString(CultureInfo.InvariantCulture)}"));
+    private static EngineError Fail(ErrorKind kind, string name, FormattableString detail, int nativeCode = 0) =>
+        new(kind, string.Create(CultureInfo.InvariantCulture, $"{name}: {detail.ToString(CultureInfo.InvariantCulture)}"), nativeCode);
 }

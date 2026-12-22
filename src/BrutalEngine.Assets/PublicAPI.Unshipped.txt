@@ -39,6 +39,7 @@ BrutalEngine.Assets.Packs.AssetPack.EntryCount.get -> int
 BrutalEngine.Assets.Packs.AssetPack.GetDependencies(int index) -> System.ReadOnlySpan<BrutalEngine.Assets.AssetId>
 BrutalEngine.Assets.Packs.AssetPack.GetEntry(int index) -> BrutalEngine.Assets.Packs.AssetPackEntry
 BrutalEngine.Assets.Packs.AssetPack.Name.get -> string!
+BrutalEngine.Assets.Packs.AssetPack.ReadContent(int index, System.Span<byte> destination) -> BrutalEngine.Core.Result
 BrutalEngine.Assets.Packs.AssetPack.TryFind(BrutalEngine.Assets.AssetId id, out int index) -> bool
 BrutalEngine.Assets.Packs.AssetPack.TryFindPath(string! path, out int index) -> bool
 BrutalEngine.Assets.Packs.AssetPackEntry
