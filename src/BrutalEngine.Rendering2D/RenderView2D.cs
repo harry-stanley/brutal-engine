@@ -14,8 +14,8 @@ namespace BrutalEngine.Rendering2D;
 /// </para>
 /// <para>
 /// An immutable value, safe to use from any thread; its <see cref="Packet"/> stays bound to its own thread. The properties
-/// allocate nothing. The compiler-generated equality, hash code and <c>ToString</c> do, because <see cref="Camera2D"/> has
-/// no equality of its own; equality compares every property, the packet by reference.
+/// allocate nothing. The compiler-generated members do: equality and the hash code because <see cref="Camera2D"/> has none
+/// of its own, and <c>ToString</c> always. Equality compares every property, the packet by reference.
 /// </para>
 /// </remarks>
 public readonly record struct RenderView2D

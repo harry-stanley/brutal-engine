@@ -70,8 +70,10 @@ public sealed partial class FramePlanTests
         Assert.Equal([Batch(0, 2, 1), Batch(2, 1, 2)], plan.GetPlan(0).Batches.ToArray());
         Assert.Equal([2u, 6u, 4u], plan.GetPlan(1).Order.ToArray());
         Assert.Equal([Batch(0, 1, 1), Batch(1, 1, 2), Batch(2, 1, 1)], plan.GetPlan(1).Batches.ToArray());
-        AssertAlone(left, new TargetSize(100, 100), plan, 0);
-        AssertAlone(right, new TargetSize(640, 320), plan, 1);
+        using SpritePlanScratch scratch = new(new PlanningAllocator(), 1);
+        AssertPlanned(left, new TargetSize(100, 100), _batched, scratch, plan, 0);
+        scratch.BeginFrame();
+        AssertPlanned(right, new TargetSize(640, 320), _batched, scratch, plan, 1);
     }
 
     [Theory]
@@ -186,6 +188,14 @@ public sealed partial class FramePlanTests
         Assert.Equal("sizes", Refused<ArgumentException>(() => plan.Plan([View(packet)], new TargetSize[2], _batched)).ParamName);
         Assert.Equal("layerModes", Refused<ArgumentException>(() => plan.Plan([View(packet)], [new(10, 10)], new LayerSortMode[63])).ParamName);
         Assert.Equal("layerModes", Refused<ArgumentException>(() => plan.Plan([View(packet)], [new(10, 10)], new LayerSortMode[65])).ParamName);
+
+        // A packet disposed since it was planned keeps its version, so its own check has to refuse it.
+        plan.Plan([View(packet)], [new(10, 10)], _batched);
+        packet.Dispose();
+        Assert.Equal(packet.Version, plan[0].PacketVersion);
+        Assert.Throws<ObjectDisposedException>(() => plan.GetPlan(0).Order.Length);
+        Assert.Throws<ObjectDisposedException>(() => plan.PlanView(0, new TargetSize(10, 10)));
+        AssertNoPlan(plan);
 
         T Refused<T>(Action call)
             where T : Exception
@@ -379,23 +389,23 @@ public sealed partial class FramePlanTests
         return packet.IsAlive;
     }
 
-    // The plan of a view equals the planner's own for that view alone, the instances it writes included.
-    private static void AssertAlone(in RenderView2D view, TargetSize size, FramePlan plan, int place)
+    // What a view got equals the planner's own plan for it over the scratch's slots, the instances it writes included.
+    private static void AssertPlanned(
+        in RenderView2D view, TargetSize size, LayerSortMode[] modes, SpritePlanScratch scratch, FramePlan plan, int place, string where = "")
     {
-        using SpritePlanScratch scratch = new(new PlanningAllocator(), 1);
         CameraView2D camera = view.Camera.ComputeView(size.Width, size.Height, view.Viewport);
         double pixelsPerUnit = view.Camera.Scaling == CameraScaling.PixelPerfect ? (double)view.Camera.PixelsPerUnit * view.Camera.Zoom : 0;
-        SpritePlan alone = SpritePlanner.Plan(view.Packet.Sprites, camera.VisibleBounds, pixelsPerUnit, _batched, scratch, view.Layers);
+        SpritePlan expected = SpritePlanner.Plan(view.Packet.Sprites, camera.VisibleBounds, pixelsPerUnit, modes, scratch, view.Layers);
         SpritePlan actual = plan.GetPlan(place);
-
         Assert.Equal(camera, plan[place].Camera);
-        Assert.Equal(alone.Order.ToArray(), actual.Order.ToArray());
-        Assert.Equal(alone.Batches.ToArray(), actual.Batches.ToArray());
-        byte[] expected = new byte[alone.Order.Length * SpriteInstance.Size];
-        byte[] written = new byte[expected.Length];
-        alone.WriteInstances(expected);
+        Assert.True(
+            expected.Order.SequenceEqual(actual.Order) && expected.Batches.SequenceEqual(actual.Batches),
+            $"{where} place {place}: expected [{string.Join(", ", expected.Order.ToArray())}], got [{string.Join(", ", actual.Order.ToArray())}]");
+        byte[] instances = new byte[expected.Order.Length * SpriteInstance.Size];
+        byte[] written = new byte[instances.Length];
+        expected.WriteInstances(instances);
         actual.WriteInstances(written);
-        Assert.Equal(expected, written);
+        Assert.Equal(instances, written);
     }
 
     private static void AssertNoPlan(FramePlan plan)

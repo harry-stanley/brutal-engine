@@ -41,6 +41,7 @@ public sealed class FramePacketVersionTests
         version = full.Version;
         allocator.FailAfter = 0;
         Assert.Throws<InsufficientMemoryException>(() => full.Add(default));
+        full.Dispose();
         Assert.Equal(version, full.Version);
 
         void Changes(Action call)

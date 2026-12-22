@@ -5,7 +5,6 @@ using BrutalEngine.Core;
 using BrutalEngine.Rendering2D.Internal.Planning;
 using CsCheck;
 using Xunit;
-using Xunit.Sdk;
 
 namespace BrutalEngine.Rendering2D.Tests.Planning;
 
@@ -136,14 +135,21 @@ public sealed partial class FramePlanTests
                 RenderView2D[] views = [.. Enumerable.Range(0, 1 + Next(pcg, 6)).Select(_ => RandomView(pcg, Next(pcg, 3) == 0 ? second : first))];
                 TargetSize[] sizes = [.. views.Select(_ => _sizes[Next(pcg, _sizes.Length)])];
                 plan.Plan(views, sizes, modes);
-                uint[][] orders = AssertPlanned(views, sizes, modes);
+
+                // Every view against the planner's own plan, over one frame's slots in drawing order.
+                int[] places = Places(views);
+                scratch.BeginFrame();
+                Assert.Equal(views.Length, plan.Count);
+                Assert.All(places, (index, place) => AssertPlanned(views[index], sizes[index], modes, scratch, plan, place, $"PCG stream {stream},"));
+                uint[][] orders = [.. places.Select((_, place) => plan.GetPlan(place).Order.ToArray())];
+                Assert.Equal(orders.Sum(order => order.Length), plan.InstanceCount);
                 reach.Mixed += orders.Count(order => order.Length > 0) > 1 ? 1 : 0;
 
                 // Four times one view gets another size: its plan is that of a new Plan, and the others stay.
                 for (int replan = 0; replan < 4; replan++)
                 {
                     int place = Next(pcg, views.Length);
-                    int index = Places(views)[place];
+                    int index = places[place];
                     sizes[index] = _sizes[Next(pcg, _sizes.Length)];
                     plan.PlanView(place, sizes[index]);
                     fresh.Plan(views, sizes, modes);
@@ -167,32 +173,6 @@ public sealed partial class FramePlanTests
         // grew or shrank, and views that a new plan would sort another way because the slots before them changed.
         TestContext.Current.TestOutputHelper?.WriteLine(reach.ToString());
         Assert.True(reach.Mixed > Samples / 2 && Math.Min(reach.Grew, reach.Shrank) > Samples / 5 && reach.Reordered > 0, reach.ToString());
-
-        // Every view against the planner's own plan, over one frame's slots in drawing order; returns the orders by place.
-        uint[][] AssertPlanned(RenderView2D[] views, TargetSize[] sizes, LayerSortMode[] modes)
-        {
-            scratch.BeginFrame();
-            int[] places = Places(views);
-            uint[][] orders = new uint[views.Length][];
-            Assert.Equal(views.Length, plan.Count);
-            for (int place = 0; place < places.Length; place++)
-            {
-                RenderView2D view = views[places[place]];
-                CameraView2D camera = view.Camera.ComputeView(sizes[places[place]].Width, sizes[places[place]].Height, view.Viewport);
-                double pixelsPerUnit = view.Camera.Scaling == CameraScaling.PixelPerfect ? (double)view.Camera.PixelsPerUnit * view.Camera.Zoom : 0;
-                SpritePlan expected = SpritePlanner.Plan(view.Packet.Sprites, camera.VisibleBounds, pixelsPerUnit, modes, scratch, view.Layers);
-                SpritePlan actual = plan.GetPlan(place);
-                if (!expected.Order.SequenceEqual(actual.Order) || !expected.Batches.SequenceEqual(actual.Batches))
-                {
-                    throw new XunitException($"Place {place}: expected [{string.Join(", ", expected.Order.ToArray())}], got [{string.Join(", ", actual.Order.ToArray())}]");
-                }
-
-                orders[place] = actual.Order.ToArray();
-            }
-
-            Assert.Equal(orders.Sum(order => order.Length), plan.InstanceCount);
-            return orders;
-        }
     }
 
     private static void AssertSame(FramePlan expected, FramePlan actual, int place)
