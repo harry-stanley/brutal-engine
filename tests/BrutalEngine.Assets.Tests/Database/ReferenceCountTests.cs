@@ -446,15 +446,19 @@ public sealed class ReferenceCountTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ReleaseExceptionWithoutText_OthersStillUnload(bool dispose)
+    [InlineData(false, TextlessException.Throws)]
+    [InlineData(true, TextlessException.Throws)]
+    [InlineData(false, null)]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    [InlineData(false, "a text")]
+    public void ReleaseExceptionWithoutText_OthersStillUnload(bool dispose, string? text)
     {
         TestLoader loader = Streaming(hero =>
         {
             if (hero.Name == "2")
             {
-                throw new TextlessException();
+                throw new TextlessException(message: "", text);
             }
         });
         AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(Load)];
@@ -473,8 +477,9 @@ public sealed class ReferenceCountTests : IDisposable
 
         Assert.Equal(dispose ? ["3", "2", "1"] : ["1", "2", "3"], loader.Released.Select(released => released.Asset.Name));
         Assert.All(loader.Sources.Take(3), source => Assert.Equal(ErrorKind.Unavailable, source.OpenRead().Error.Kind));
+        string inLog = text == "a text" ? text : typeof(TextlessException).ToString();
         Assert.Equal(
-            [$"Error Assets: Asset {Id(2)}: its loader {typeof(TestLoader)} threw while releasing it; the other assets are still released: {typeof(TextlessException)}"],
+            [$"Error Assets: Asset {Id(2)}: its loader {typeof(TestLoader)} threw while releasing it; the other assets are still released: {inLog}"],
             _sink.Entries);
     }
 

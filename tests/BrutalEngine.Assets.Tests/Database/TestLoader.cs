@@ -114,12 +114,17 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
     public void Dispose() => Disposals++;
 }
 
-/// <summary>An exception of a loader whose message, full text or both throw when they are read.</summary>
-internal sealed class TextlessException(bool messageThrows = true, bool textThrows = true) : Exception
+/// <summary>
+/// An exception of a loader whose message and full text are scripted: <see cref="Throws"/> for one that throws when it is
+/// read, or <see langword="null"/>, or empty.
+/// </summary>
+internal sealed class TextlessException(string? message, string? text) : Exception
 {
-    public override string Message => messageThrows ? throw new NotSupportedException("no message") : "a message";
+    public const string Throws = "throws";
 
-    public override string ToString() => textThrows ? throw new TimeoutException("no text") : "a text";
+    public override string Message => message == Throws ? throw new NotSupportedException("no message") : message!;
+
+    public override string ToString() => text == Throws ? throw new TimeoutException("no text") : text!;
 }
 
 /// <summary>A log sink that runs out of memory, which is the exception a log call lets through to its caller.</summary>
