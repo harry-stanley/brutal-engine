@@ -34,6 +34,7 @@ public sealed partial class FramePlanTests
             _batched);
 
         Assert.Equal(expected, Enumerable.Range(0, plan.Count).Select(place => plan[place].Camera.Area.Width - 100));
+        Assert.Equal(expected, Enumerable.Range(0, plan.Count).Select(plan.IndexOf));
         Assert.Equal(expected.Select(i => orders[i]), Enumerable.Range(0, plan.Count).Select(place => plan[place].View.Order));
         Assert.All(Enumerable.Range(0, plan.Count), place => Assert.Equal(packet.Version, plan[place].PacketVersion));
     }
@@ -434,6 +435,7 @@ public sealed partial class FramePlanTests
     {
         Assert.Equal((0, 0), (plan.Count, plan.InstanceCount));
         Assert.Throws<ArgumentOutOfRangeException>(() => plan[0].InstanceCount);
+        Assert.Throws<ArgumentOutOfRangeException>(() => plan.IndexOf(0));
         Assert.Throws<ArgumentOutOfRangeException>(() => plan.GetPlan(0).Order.Length);
     }
 

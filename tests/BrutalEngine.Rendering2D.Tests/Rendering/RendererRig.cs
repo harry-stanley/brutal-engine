@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using BrutalEngine.Core;
@@ -100,6 +101,9 @@ internal sealed class RendererRig : IDisposable
         return swapchain;
     }
 
+    /// <summary>What the last <see cref="Record"/> gave the renderer.</summary>
+    public SwapchainFrame2D[] Images { get; private set; } = [];
+
     /// <summary>Makes a texture that the rig destroys, as an image with its default view.</summary>
     public SwapchainImage NewTexture(TextureUsage usage = TextureUsage.Sampled, int width = 4, int height = 4)
     {
@@ -146,6 +150,38 @@ internal sealed class RendererRig : IDisposable
         Color = 0xFFFFFFFF,
     };
 
+    /// <summary>Prepares the views and records them into a frame with an image of every swapchain.</summary>
+    public RecordedFrame Draw(params ReadOnlySpan<RenderView2D> views)
+    {
+        Renderer.Prepare(views);
+        return Record();
+    }
+
+    /// <summary>
+    /// One frame of the device: it acquires an image of every swapchain, records what is prepared and submits, after an
+    /// exception too. The device refuses the submit, which fails the row, if a pass is still open.
+    /// </summary>
+    /// <param name="images">What to record into; <see langword="null"/> for the swapchains' images.</param>
+    public RecordedFrame Record(SwapchainFrame2D[]? images = null)
+    {
+        _ = Device.BeginFrame(out CommandList commands);
+        Result result;
+        try
+        {
+            Images = images ?? [.. Swapchains.Select(swapchain => new SwapchainFrame2D(swapchain, Acquire(commands, swapchain)))];
+            result = Renderer.Record(commands, Images);
+        }
+        finally
+        {
+            _ = Device.SubmitFrame(commands);
+        }
+
+        return new RecordedFrame(result, Device.IsLost ? [] : LastPasses());
+    }
+
+    /// <summary>The passes of the last frame that the device ran.</summary>
+    public RecordedPass[] LastPasses() => RecordedFrame.Decode(Backend.LastDevice!.Plans[^1], Recorder);
+
     /// <summary>Loses the device as a driver would: opening its next frame fails.</summary>
     public void LoseDevice()
     {
@@ -175,6 +211,12 @@ internal sealed class RendererRig : IDisposable
     }
 
     private IWindow NewWindow(int width, int height) => _platform.CreateWindow(new WindowOptions { ContentSize = new WindowSize(width, height) }).Value;
+
+    private static SwapchainImage Acquire(CommandList commands, SwapchainHandle swapchain)
+    {
+        _ = commands.AcquireSwapchainImage(swapchain, out SwapchainImage image);
+        return image;
+    }
 
     internal sealed class ListSink(List<(LogLevel Level, string Category, string Message)> entries) : ILogSink
     {

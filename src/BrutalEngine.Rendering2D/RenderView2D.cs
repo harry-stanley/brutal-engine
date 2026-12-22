@@ -8,9 +8,8 @@ namespace BrutalEngine.Rendering2D;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Plain data that a game fills each frame. Setting a property checks nothing, and <c>default(RenderView2D)</c> has no
-/// packet and no target. Nothing takes a view yet: that is the renderer's <c>Prepare</c> call, which the package doesn't
-/// have.
+/// Plain data that a game fills each frame and gives to <see cref="Renderer2D.Prepare"/>, which checks it. Setting a
+/// property checks nothing, and <c>default(RenderView2D)</c> has no packet and no target.
 /// </para>
 /// <para>
 /// An immutable value, safe to use from any thread; its <see cref="Packet"/> stays bound to its own thread. The properties

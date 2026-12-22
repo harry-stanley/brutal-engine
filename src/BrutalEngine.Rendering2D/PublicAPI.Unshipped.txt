@@ -224,6 +224,8 @@ BrutalEngine.Rendering2D.Renderer2D
 BrutalEngine.Rendering2D.Renderer2D.Device.get -> BrutalEngine.Graphics.GraphicsDevice!
 BrutalEngine.Rendering2D.Renderer2D.Dispose() -> void
 BrutalEngine.Rendering2D.Renderer2D.GetLayerSort(BrutalEngine.Rendering2D.RenderLayer layer) -> BrutalEngine.Rendering2D.LayerSortMode
+BrutalEngine.Rendering2D.Renderer2D.Prepare(System.ReadOnlySpan<BrutalEngine.Rendering2D.RenderView2D> views) -> void
+BrutalEngine.Rendering2D.Renderer2D.Record(BrutalEngine.Graphics.CommandList commands, System.ReadOnlySpan<BrutalEngine.Rendering2D.SwapchainFrame2D> swapchainImages) -> BrutalEngine.Core.Result
 BrutalEngine.Rendering2D.Renderer2D.SetLayerSort(BrutalEngine.Rendering2D.RenderLayer layer, BrutalEngine.Rendering2D.LayerSortMode mode) -> void
 BrutalEngine.Rendering2D.Renderer2D.WhiteTexture.get -> BrutalEngine.Graphics.TextureViewHandle
 BrutalEngine.Rendering2D.Renderer2DOptions

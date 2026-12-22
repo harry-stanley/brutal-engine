@@ -12,10 +12,16 @@ namespace BrutalEngine.Rendering2D;
 /// <summary>The 2D renderer of one graphics device (docs/design/rendering2d.md, section 1).</summary>
 /// <remarks>
 /// <para>
-/// The renderer doesn't draw yet: it holds how each layer sorts, the working memory that planning a frame's views
-/// needs (their sprites sorted and batched), and the GPU objects every sprite draw shares (the sprite shader, its pipelines for
-/// <see cref="TextureFormat.Rgba8UnormSrgb"/> and <see cref="TextureFormat.Bgra8UnormSrgb"/> targets, two samplers and a
-/// white texture).
+/// Each frame takes two calls: <see cref="Prepare"/> with the frame's views, which sorts and batches their sprites without
+/// the GPU, then <see cref="Record"/> while the device's frame is open, which draws them. The renderer holds the working
+/// memory for the first and, for the second, the GPU objects that every sprite draw shares: the sprite shader, its pipelines
+/// for <see cref="TextureFormat.Rgba8UnormSrgb"/> and <see cref="TextureFormat.Bgra8UnormSrgb"/> targets, two samplers and a
+/// white texture. Sprites blend in linear light with premultiplied alpha.
+/// </para>
+/// <para>
+/// Not drawn yet, and refused by <see cref="Prepare"/>: views in <see cref="CameraScaling.PixelPerfect"/>, and a
+/// <see cref="RenderView2D.Clear"/> together with a <see cref="RenderView2D.Viewport"/>. An image whose size isn't the one its
+/// view was prepared for is refused by <see cref="Record"/>.
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the renderer and disposes it before the device, the logger and a
@@ -23,7 +29,9 @@ namespace BrutalEngine.Rendering2D;
 /// </para>
 /// <para>
 /// Device loss: the renderer is a resource owner of its device. <see cref="GraphicsDevice.Recover"/> makes its GPU objects
-/// again, or returns the device's error for the first one it can't make. The layers' sort modes stay.
+/// again, or returns the device's error for the first one it can't make. The layers' sort modes stay. A handler of
+/// <see cref="GraphicsDevice.DeviceLost"/> can run inside <see cref="Record"/> and may call every member there: the renderer
+/// has no plan then, and one that the handler prepares is kept for the next <see cref="Record"/>.
 /// </para>
 /// <para>
 /// Threading: the renderer belongs to the device's owner thread. Every instance member, <see cref="Dispose"/> included,
@@ -36,7 +44,10 @@ namespace BrutalEngine.Rendering2D;
 /// <see cref="Renderer2DOptions.MaxViews"/> views, its GPU objects and its unmanaged memory, 28 bytes per sprite of
 /// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part. <see cref="Device"/>,
 /// <see cref="WhiteTexture"/>, <see cref="GetLayerSort"/> and <see cref="SetLayerSort"/> allocate nothing, except the
-/// exception when one throws.
+/// exception when one throws, and neither do <see cref="Prepare"/> and <see cref="Record"/> in steady frames.
+/// <see cref="Record"/> allocates managed memory for the first frame in each of the device's frame slots, for a frame that
+/// draws more textures than any before it, and for instances past the device's upload ring, of
+/// <see cref="GraphicsDeviceOptions.UploadRingBytesPerFrame"/>: a drawn sprite takes 48 bytes of it.
 /// </para>
 /// </remarks>
 public sealed class Renderer2D : IDisposable
@@ -45,10 +56,17 @@ public sealed class Renderer2D : IDisposable
     private readonly GraphicsDevice _device;
     private readonly SpriteGpuObjects _gpu;
     private readonly FramePlan _plan;
+    private readonly ViewRecorder _recorder;
+
+    // The size each view was planned for, by the view's index.
+    private readonly TargetSize[] _sizes;
 
     // One mode per layer, by the layer's value. Batched is 0, so a new array holds the default.
     private readonly LayerSortMode[] _layerSort = new LayerSortMode[RenderLayer.Count];
     private bool _disposed;
+
+    // Whether _plan holds what the last Prepare planned; also for no view at all.
+    private bool _prepared;
 
     // The caller checked the options and the device, on the device's thread. The plan frees itself when it fails
     // part-way, so a constructor that throws leaves nothing allocated; the objects then stay the caller's.
@@ -58,6 +76,8 @@ public sealed class Renderer2D : IDisposable
         _device = options.Device;
         Log = log;
         _gpu = gpu;
+        _recorder = new ViewRecorder(options.Device, gpu, options.SpriteFilter);
+        _sizes = new TargetSize[options.MaxViews];
         _plan = new FramePlan(options.Allocator ?? new HeapAllocator(), options.MaxViews, options.MaxInstancesPerFrame);
     }
 
@@ -93,6 +113,12 @@ public sealed class Renderer2D : IDisposable
 
     /// <summary>The category the renderer's messages go to. Nothing logs to it yet.</summary>
     internal LogCategory Log { get; }
+
+    /// <summary>The views the last <see cref="Record"/> drew, those with an empty area included.</summary>
+    internal int RecordedViews { get; private set; }
+
+    /// <summary>The views the last <see cref="Record"/> skipped because their swapchain had no image.</summary>
+    internal int SkippedViews { get; private set; }
 
     /// <summary>Creates a renderer for a device, on the device's owner thread.</summary>
     /// <param name="options">The renderer's settings.</param>
@@ -181,8 +207,7 @@ public sealed class Renderer2D : IDisposable
     /// <param name="layer">The layer.</param>
     /// <param name="mode">The mode.</param>
     /// <remarks>
-    /// Takes effect at the next <c>Prepare</c>, the call that will sort a frame's sprites; the package doesn't have it
-    /// yet.
+    /// Takes effect at the next <see cref="Prepare"/>, which sorts the frame's sprites.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The renderer is disposed.</exception>
@@ -198,6 +223,149 @@ public sealed class Renderer2D : IDisposable
         }
 
         _layerSort[layer.Value] = mode;
+    }
+
+    /// <summary>
+    /// Plans a frame's views for the next <see cref="Record"/>: which of their sprites are visible, in which order and in
+    /// which draws. Replaces the plan of an earlier call that wasn't recorded.
+    /// </summary>
+    /// <param name="views">
+    /// The views, at most <see cref="Renderer2DOptions.MaxViews"/>; none is allowed. They are drawn by
+    /// <see cref="RenderView2D.Order"/>, equal ones in the order they are given in, and several can share a target or a packet.
+    /// They are copied, but their packets are read again by <see cref="Record"/> and must not change until then.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// Works on the CPU only, so no frame needs to be open. A view takes the size its swapchain has now. After an exception
+    /// there is no plan. The targets and scaling modes of all views are checked first, then everything else; both in the order
+    /// the views are given in. The message starts with the view's place there, as "views[2]: ", but for a stale swapchain.
+    /// </para>
+    /// <para>The renderer keeps the packets alive until <see cref="Record"/> or the next call.</para>
+    /// </remarks>
+    /// <exception cref="WrongThreadException">
+    /// Called from a thread other than the device's owner thread, or a packet belongs to another thread.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The renderer or a view's packet is disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A target's swapchain isn't sRGB: it must be created with <see cref="SwapchainFormat.Srgb"/>, because sprites are
+    /// blended in linear light. Or there are more views than <see cref="Renderer2DOptions.MaxViews"/>, or they draw more
+    /// sprites together than <see cref="Renderer2DOptions.MaxInstancesPerFrame"/>; the message names the option.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// A view's camera is in <see cref="CameraScaling.PixelPerfect"/>, or a view has both a
+    /// <see cref="RenderView2D.Clear"/> and a <see cref="RenderView2D.Viewport"/>. The renderer can't draw either yet.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// A view has no packet or no target, or <see cref="Camera2D.ComputeView"/> refuses its camera or viewport; its exception
+    /// is then the inner one.
+    /// </exception>
+    /// <exception cref="StaleHandleException">
+    /// A target's swapchain isn't live on the device, or an entry of a packet, drawn or not, has a material that isn't.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The allocator can't provide the memory to plan the views.</exception>
+    public void Prepare(ReadOnlySpan<RenderView2D> views)
+    {
+        ThrowIfUnusable("Renderer2D.Prepare");
+        _prepared = false;
+        _plan.Clear();
+
+        // The plan refuses more views than there are sizes.
+        Span<TargetSize> sizes = _sizes.AsSpan(0, Math.Min(views.Length, _sizes.Length));
+        for (int i = 0; i < sizes.Length; i++)
+        {
+            sizes[i] = SizeOfTarget(views[i], i);
+        }
+
+        _plan.Plan(views, sizes, _layerSort);
+        _prepared = true;
+    }
+
+    /// <summary>
+    /// Draws the views of the last <see cref="Prepare"/> into the frame's images, each in a render pass of its own, in their
+    /// order.
+    /// </summary>
+    /// <param name="commands">The device's open frame. No pass may be open; none is open afterwards.</param>
+    /// <param name="swapchainImages">
+    /// The images the host acquired in this frame, at most one per swapchain. A view whose swapchain has none here, because its
+    /// window is minimised for example, is skipped.
+    /// </param>
+    /// <returns>
+    /// Success, also with views skipped. <see cref="ErrorKind.Unavailable"/> when the device is lost: the frame still has to be
+    /// submitted, and draws nothing. Otherwise the device's first error for memory or a bind group that a view's sprites
+    /// needed, for example <see cref="ErrorKind.OutOfMemory"/>: that view is cleared, but has no sprites this frame, and the
+    /// others are drawn.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Ends the plan, whatever happens: the next call needs a new <see cref="Prepare"/>, and the renderer lets go of the
+    /// packets. An exception leaves no pass open, so the host can still submit the frame, with the views drawn before it.
+    /// </para>
+    /// <para>
+    /// A view without a <see cref="RenderView2D.Clear"/> keeps what its target holds. On a swapchain image that nothing has
+    /// drawn into in this frame, that is undefined.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The renderer is disposed, or a view's packet is, since <see cref="Prepare"/>. Nothing was recorded.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// There is no plan: <see cref="Prepare"/> wasn't called since the last <see cref="Record"/>, or it threw. Or a view's
+    /// packet was changed since; the message names it, and nothing was recorded. Or an image doesn't have the size its
+    /// swapchain had at <see cref="Prepare"/>: a view can't be drawn at another size yet. Or <paramref name="commands"/> isn't
+    /// the device's open frame, or has an open pass, or a sprite's texture is the target itself.
+    /// </exception>
+    /// <exception cref="StaleHandleException">
+    /// The texture of a drawn sprite isn't live on the device, or an image isn't of this frame, or a view's label isn't one of
+    /// the device's.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// A drawn sprite has no texture (<see cref="WhiteTexture"/> is one for sprites of one colour), or one that can't be
+    /// sampled. Or an image's format isn't one of the two sRGB ones.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">The device's tables or the frame's commands couldn't grow.</exception>
+    public Result Record(CommandList commands, ReadOnlySpan<SwapchainFrame2D> swapchainImages)
+    {
+        ThrowIfUnusable("Renderer2D.Record");
+        if (!_prepared)
+        {
+            throw new InvalidOperationException(
+                "Renderer2D.Record: there is no plan to record. Call Prepare before each Record; one that threw doesn't count.");
+        }
+
+        // A DeviceLost handler that runs inside a call to the device below finds a renderer without a plan.
+        _prepared = false;
+        (RecordedViews, SkippedViews) = (0, 0);
+        try
+        {
+            ThrowIfPacketsChanged();
+            EngineError? failure = null;
+            for (int place = 0; place < _plan.Count && !_device.IsLost; place++)
+            {
+                if (RecordView(commands, place, swapchainImages).TryGetError(out EngineError error))
+                {
+                    failure ??= error;
+                }
+            }
+
+            // Lost before, or in a later view than the first that failed.
+            if (_device.IsLost && failure?.Kind != ErrorKind.Unavailable)
+            {
+                failure = new EngineError(ErrorKind.Unavailable, "Renderer2D.Record: the device is lost.");
+            }
+
+            return failure is { } first ? first : Result.Success;
+        }
+        finally
+        {
+            // Unless it is one that such a handler has prepared.
+            if (!_prepared)
+            {
+                _plan.Clear();
+            }
+
+            _recorder.Clear();
+        }
     }
 
     /// <summary>
@@ -225,6 +393,80 @@ public sealed class Renderer2D : IDisposable
         _disposed = true;
         _plan.Dispose();
         _gpu.Dispose();
+    }
+
+    // The size of a view's target, or an exception for a view that can't be drawn into it. A view without a target has no
+    // size, and the plan refuses it.
+    private TargetSize SizeOfTarget(in RenderView2D view, int index)
+    {
+        string? missing = view.Camera.Scaling == CameraScaling.PixelPerfect ? "CameraScaling.PixelPerfect"
+            : view.Clear is not null && !view.Viewport.IsEmpty ? "a Clear with a Viewport" : null;
+        if (missing is not null)
+        {
+            throw new NotSupportedException(string.Create(
+                CultureInfo.InvariantCulture, $"views[{index}]: the renderer can't draw {missing} yet."));
+        }
+
+        if (!view.Target.IsSwapchain)
+        {
+            return default;
+        }
+
+        SwapchainInfo target = _device.GetSwapchainInfo(view.Target.SwapchainHandle);
+        if (target.Format is not (TextureFormat.Bgra8UnormSrgb or TextureFormat.Rgba8UnormSrgb))
+        {
+            throw new InvalidOperationException(string.Create(
+                CultureInfo.InvariantCulture,
+                $"views[{index}]: sprites can't be drawn into a swapchain of the format {target.Format}. Create it with SwapchainFormat.Srgb."));
+        }
+
+        return new TargetSize(target.Width, target.Height);
+    }
+
+    // Before the first pass, so that one changed packet leaves nothing recorded.
+    private void ThrowIfPacketsChanged()
+    {
+        for (int place = 0; place < _plan.Count; place++)
+        {
+            ref readonly PlannedView planned = ref _plan[place];
+            FramePacket2D packet = planned.View.Packet;
+
+            // Disposing a packet keeps its version. Its own check throws here.
+            _ = packet.Sprites;
+            if (packet.Version != planned.PacketVersion)
+            {
+                throw new InvalidOperationException(
+                    $"Renderer2D.Record: the packet '{packet.Name}' was changed after Prepare, which planned its old contents. Call Prepare last.");
+            }
+        }
+    }
+
+    private Result RecordView(CommandList commands, int place, ReadOnlySpan<SwapchainFrame2D> swapchainImages)
+    {
+        ref readonly PlannedView planned = ref _plan[place];
+        foreach (ref readonly SwapchainFrame2D frame in swapchainImages)
+        {
+            if (frame.Swapchain != planned.View.Target.SwapchainHandle)
+            {
+                continue;
+            }
+
+            int index = _plan.IndexOf(place);
+            TargetSize size = _sizes[index];
+            if (size != new TargetSize(frame.Image.Width, frame.Image.Height))
+            {
+                throw new InvalidOperationException(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"views[{index}]: its image is {frame.Image.Width} x {frame.Image.Height} pixels, and Prepare planned it for {size.Width} x {size.Height}. Call Prepare again."));
+            }
+
+            Result result = _recorder.Record(commands, planned, _plan.GetPlan(place), frame.Image);
+            RecordedViews++;
+            return result;
+        }
+
+        SkippedViews++;
+        return Result.Success;
     }
 
     private void ThrowIfUnusable(string apiName)
