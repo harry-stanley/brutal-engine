@@ -7,8 +7,8 @@ using BrutalEngine.Platform.Vfs;
 namespace BrutalEngine.Importers.Tests;
 
 /// <summary>
-/// An <see cref="InMemoryFileSystem"/> that counts what is opened and what stays open, and whose streams can't seek. Opens
-/// and reads fail when a test says so.
+/// An <see cref="InMemoryFileSystem"/> that counts what is opened, what stays open and what is read. Its streams can't seek,
+/// and nothing fails, unless a test says so: then they claim a length, true or not, give their bytes in pieces, or throw.
 /// </summary>
 internal sealed class TestFileSystem : IFileSystem
 {
@@ -23,11 +23,29 @@ internal sealed class TestFileSystem : IFileSystem
     /// <summary>How many of them aren't disposed.</summary>
     public int OpenStreams { get; private set; }
 
+    /// <summary>How often a stream was read from, reads at its end included.</summary>
+    public int Reads { get; private set; }
+
     /// <summary>What <see cref="OpenRead"/> fails with instead of opening anything.</summary>
     public EngineError? OpenError { get; set; }
 
     /// <summary>What every stream throws once it has given half of its bytes.</summary>
     public Exception? ReadError { get; set; }
+
+    /// <summary>What every stream throws when it is disposed, after it has let go of the file.</summary>
+    public Exception? DisposeError { get; set; }
+
+    /// <summary>
+    /// The length a stream claims, given its real one, or what it throws instead. Null: the stream can't seek, so it
+    /// claims none.
+    /// </summary>
+    public Func<int, long>? ClaimedLength { get; set; }
+
+    /// <summary>The most bytes one read gives.</summary>
+    public int MaxRead { get; set; } = int.MaxValue;
+
+    /// <summary>Where a stream gives no bytes for one read before it goes on.</summary>
+    public int? GapAt { get; set; }
 
     public bool IsReadOnly => _files.IsReadOnly;
 
@@ -66,15 +84,16 @@ internal sealed class TestFileSystem : IFileSystem
     private sealed class TestStream(TestFileSystem owner, byte[] contents) : Stream
     {
         private int _position;
+        private bool _isAfterGap;
         private bool _isDisposed;
 
         public override bool CanRead => true;
 
-        public override bool CanSeek => false;
+        public override bool CanSeek => owner.ClaimedLength is not null;
 
         public override bool CanWrite => false;
 
-        public override long Length => throw new NotSupportedException();
+        public override long Length => (owner.ClaimedLength ?? throw new NotSupportedException())(contents.Length);
 
         public override long Position
         {
@@ -84,6 +103,7 @@ internal sealed class TestFileSystem : IFileSystem
 
         public override int Read(byte[] buffer, int offset, int count)
         {
+            owner.Reads++;
             int end = contents.Length;
             if (owner.ReadError is { } error)
             {
@@ -94,7 +114,17 @@ internal sealed class TestFileSystem : IFileSystem
                 }
             }
 
-            int read = Math.Min(count, end - _position);
+            if (_position < owner.GapAt)
+            {
+                end = Math.Min(end, owner.GapAt.Value);
+            }
+            else if (_position == owner.GapAt && !_isAfterGap)
+            {
+                _isAfterGap = true;
+                return 0;
+            }
+
+            int read = Math.Min(Math.Min(count, owner.MaxRead), end - _position);
             contents.AsSpan(_position, read).CopyTo(buffer.AsSpan(offset));
             _position += read;
             return read;
@@ -114,6 +144,10 @@ internal sealed class TestFileSystem : IFileSystem
             {
                 _isDisposed = true;
                 owner.OpenStreams--;
+                if (owner.DisposeError is { } error)
+                {
+                    throw error;
+                }
             }
 
             base.Dispose(disposing);

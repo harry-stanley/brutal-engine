@@ -206,6 +206,277 @@ public sealed class ImportContextReadTests
             Convert.ToHexStringLower(Assert.Single(_reads.ToList()).Sha256.Span));
     }
 
+    // Each limit, with each kind of stream: one that knows its length, one that doesn't, and two that claim a wrong one.
+    [Theory]
+    [InlineData(nameof(ImportLimits.MaxSourceBytes), "known", true)]
+    [InlineData(nameof(ImportLimits.MaxSourceBytes), "unknown", true)]
+    [InlineData(nameof(ImportLimits.MaxSourceBytes), "too short", true)]
+    [InlineData(nameof(ImportLimits.MaxSourceBytes), "negative", true)]
+    [InlineData(nameof(ImportLimits.MaxReadBytes), "known", true)]
+    [InlineData(nameof(ImportLimits.MaxReadBytes), "unknown", true)]
+    [InlineData(nameof(ImportLimits.MaxReadBytes), "known", false)]
+    [InlineData(nameof(ImportLimits.MaxReadBytes), "unknown", false)]
+    [InlineData(nameof(ImportLimits.MaxReadBytes), "too short", false)]
+    [InlineData(nameof(ImportLimits.MaxReadBytes), "negative", false)]
+    public void Limits_BothSides(string limit, string claim, bool asSource)
+    {
+        bool isSourceLimit = limit == nameof(ImportLimits.MaxSourceBytes);
+        ImportLimits limits = isSourceLimit ? new() { MaxSourceBytes = 10 } : new() { MaxReadBytes = 10 };
+        byte[] fits = Random(10);
+        Write("res://deep/fits", fits);
+        Write("res://deep/long", Random(11));
+        Claim(claim);
+
+        Assert.Equal(fits, Read("res://deep/fits", asSource, limits).Value.Span);
+        EngineError error = Read("res://deep/long", asSource, limits).Error;
+
+        string length = claim == "known" ? "11" : "at least 11";
+        string over = isSourceLimit ? "the MaxSourceBytes of 10" : "the 10 left of the MaxReadBytes of 10";
+        Assert.Equal(new EngineError(ErrorKind.InvalidData, $"'res://deep/long' is too long: its length is {length}, over {over}"), error);
+        IReadOnlyList<ImportRead> records = _reads.ToList();
+        Assert.Equal([(10, 32), (11, 0)], records.Select(r => (r.Length, r.Sha256.Length)));
+        Assert.Equal([ImportReadKind.File, ImportReadKind.File], records.Select(r => r.Kind));
+        Assert.Equal(0, _files.OpenStreams);
+    }
+
+    // The tightest limit is the one that is named: MaxSourceBytes when both are the same.
+    [Theory]
+    [InlineData(10, 9, "the MaxSourceBytes of 9")]
+    [InlineData(10, 10, "the MaxSourceBytes of 10")]
+    [InlineData(10, 11, "the 10 left of the MaxReadBytes of 10")]
+    public void Source_OverBothLimits_NamesTheTightest(long maxReadBytes, long maxSourceBytes, string over)
+    {
+        Write("res://deep/a", Random(20));
+        Claim("known");
+        ImportLimits limits = new() { MaxReadBytes = maxReadBytes, MaxSourceBytes = maxSourceBytes };
+
+        Assert.EndsWith($"its length is 20, over {over}", Read("res://deep/a", asSource: true, limits).Error.Message, StringComparison.Ordinal);
+    }
+
+    // The last row is past what an array can hold, which the largest MaxReadBytes would allow.
+    [Theory]
+    [InlineData(1L << 30, 1L << 30, true, "the MaxSourceBytes of 268435456")]
+    [InlineData(1L << 30, (1L << 30) - 1, false, "the 1073741823 left of the MaxReadBytes of 1073741823")]
+    [InlineData(2_147_483_592, long.MaxValue, false, "the 2147483591 that an array can hold")]
+    public void HugeClaim_IsNeverRead(long claimed, long maxReadBytes, bool asSource, string over)
+    {
+        Write("res://deep/a", [1, 2, 3]);
+        _files.ClaimedLength = _ => claimed;
+        ImportLimits limits = new() { MaxReadBytes = maxReadBytes };
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        EngineError error = Read("res://deep/a", asSource, limits).Error;
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(new EngineError(ErrorKind.InvalidData, $"'res://deep/a' is too long: its length is {claimed}, over {over}"), error);
+        Assert.Equal(1, _files.Streams);
+        Assert.Equal(0, _files.Reads);
+        Assert.InRange(allocated, 0, 100_000);
+        ImportRead record = Assert.Single(_reads.ToList());
+        Assert.Equal((ImportReadKind.File, claimed, 0), (record.Kind, record.Length, record.Sha256.Length));
+    }
+
+    // Whatever a stream claims within the limits, the bytes it gives are what is returned and recorded.
+    [Theory]
+    [InlineData("known", int.MaxValue)]
+    [InlineData("known", 7_000)]
+    [InlineData("unknown", int.MaxValue)]
+    [InlineData("unknown", 7_000)]
+    [InlineData("too short", int.MaxValue)]
+    [InlineData("too long", int.MaxValue)]
+    [InlineData("too long", 7_000)]
+    [InlineData("negative", int.MaxValue)]
+    [InlineData("not supported", int.MaxValue)]
+    public void AnyStream_IsReadToItsEnd(string claim, int maxRead)
+    {
+        Claim(claim);
+        _files.MaxRead = maxRead;
+        ImportContext context = Context("res://not/read", limits: new ImportLimits { MaxReadBytes = long.MaxValue });
+
+        // The reader's buffer starts at 64 KiB and doubles.
+        foreach (int length in new[] { 0, 1, 65_535, 65_536, 65_537, 131_072, 131_073, 400_000 })
+        {
+            byte[] contents = Random(length);
+            var path = VfsPath.Parse($"res://deep/{length}");
+            Write(path.ToString(), contents);
+
+            Assert.Equal(contents, context.ReadFile(path).Value.Span);
+
+            ImportRead record = Assert.Single(_reads.ToList(), r => r.Path == path);
+            Assert.Equal(length, record.Length);
+            Assert.Equal(SHA256.HashData(contents), record.Sha256.Span);
+        }
+    }
+
+    // Far too long for a file inside the reader's first buffer and for one past it, and far too short: the buffer must not
+    // grow by a byte at a time once the claim is passed.
+    [Theory]
+    [InlineData(2_147_483_591, 3)]
+    [InlineData(2_147_483_591, 70_000)]
+    [InlineData(1, 100_000)]
+    public void WrongClaimWithinTheLimits_AllocatesLittle(long claimed, int length)
+    {
+        Write("res://deep/a", Random(length));
+        _files.ClaimedLength = _ => claimed;
+        ImportContext context = Context("res://not/read", limits: new ImportLimits { MaxReadBytes = long.MaxValue });
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Result<ReadOnlyMemory<byte>> read = context.ReadFile(VfsPath.Parse("res://deep/a"));
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(length, read.Value.Length);
+        Assert.Equal(length, Assert.Single(_reads.ToList()).Length);
+        Assert.InRange(allocated, 0, 1_000_000);
+    }
+
+    // A read that gives nothing is a stream's end, even when its length says otherwise.
+    [Theory]
+    [InlineData("known")]
+    [InlineData("unknown")]
+    public void EmptyRead_IsTheEnd(string claim)
+    {
+        Write("res://deep/a", [1, 2, 3, 4]);
+        _files.GapAt = 2;
+        Claim(claim);
+
+        Assert.Equal([1, 2], Read("res://deep/a", asSource: false).Value.ToArray());
+        Assert.Equal(2, Assert.Single(_reads.ToList()).Length);
+    }
+
+    [Theory]
+    [InlineData("known", "")]
+    [InlineData("unknown", "at least ")]
+    public void ReadBytes_AreShared(string claim, string atLeast)
+    {
+        Write("res://deep/source", Random(2));
+        Write("res://deep/three", Random(3));
+        Write("res://deep/two", Random(2));
+        Write("res://deep/one", Random(1));
+        Write("res://deep/empty", []);
+        Claim(claim);
+        ImportContext context = Context("res://deep/source", limits: new ImportLimits { MaxReadBytes = 9 });
+
+        // A repeated read costs its bytes again: 2 + 3 + 3 of 9 are used, 1 is left.
+        Assert.True(context.ReadSource().IsSuccess);
+        Assert.True(ReadFile("three").IsSuccess);
+        Assert.True(ReadFile("three").IsSuccess);
+        Assert.Equal($"'res://deep/two' is too long: its length is {atLeast}2, over the 1 left of the MaxReadBytes of 9", ReadFile("two").Error.Message);
+        Assert.Equal($"'res://deep/source' is too long: its length is {atLeast}2, over the 1 left of the MaxReadBytes of 9", context.ReadSource().Error.Message);
+
+        // A smaller file still fits, and an empty one always does.
+        Assert.True(ReadFile("one").IsSuccess);
+        Assert.True(ReadFile("empty").IsSuccess);
+        Assert.Equal($"'res://deep/one' is too long: its length is {atLeast}1, over the 0 left of the MaxReadBytes of 9", ReadFile("one").Error.Message);
+
+        // The files that were read before they were refused keep their hashes.
+        Assert.Equal(
+            [("empty", 0, 32), ("one", 1, 32), ("source", 2, 32), ("three", 3, 32), ("two", 2, 0)],
+            _reads.ToList().Select(r => (r.Path.Name, r.Length, r.Sha256.Length)));
+
+        Result<ReadOnlyMemory<byte>> ReadFile(string name) => context.ReadFile(VfsPath.Parse("res://deep/" + name));
+    }
+
+    [Fact]
+    public void ReadFiles_AreCounted()
+    {
+        Write("res://deep/a", [1]);
+        ImportContext context = Context("res://deep/a", limits: new ImportLimits { MaxReadFiles = 4 });
+        for (int i = 1; i <= 4; i++)
+        {
+            Assert.True(context.ReadSource().IsSuccess);
+            Assert.True(context.ReadFile(VfsPath.Parse("res://deep/a")).IsSuccess);
+        }
+
+        int opens = _files.Opens;
+        Assert.Equal(
+            new EngineError(ErrorKind.InvalidData, "'res://deep/no' can't be read: the import has made the 4 reads that MaxReadFiles allows"),
+            context.ReadFile(VfsPath.Parse("res://deep/no")).Error);
+
+        // Refused before it was looked for, so there is nothing to record. The source isn't counted.
+        Assert.Equal(opens, _files.Opens);
+        Assert.Equal("res://deep/a", Assert.Single(_reads.ToList()).Path.ToString());
+        Assert.True(context.ReadSource().IsSuccess);
+
+        // A path that can't be read at all is refused for that.
+        Assert.Contains("only res:// files", context.ReadFile(VfsPath.Parse("user://a")).Error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>What a failed <c>ReadFile</c> does, and what it costs of <c>MaxReadFiles</c>.</summary>
+    [Theory]
+    [InlineData("absent", ErrorKind.NotFound, 1)]
+    [InlineData("too long", ErrorKind.InvalidData, 1)]
+    [InlineData("too long, unknown length", ErrorKind.InvalidData, 1)]
+    [InlineData("open fails", ErrorKind.Io, 1)]
+    [InlineData("read fails", ErrorKind.Io, 1)]
+    [InlineData("changed", ErrorKind.Unavailable, 1)]
+    [InlineData("other scheme", ErrorKind.InvalidData, 0)]
+    [InlineData("default path", null, 0)]
+    public void FailedRead_CostsOneFileAndNoBytes(string failure, ErrorKind? kind, int files)
+    {
+        Write("res://deep/a", Random(8));
+        Write("res://deep/ten", Random(10));
+        Write("res://deep/eleven", Random(11));
+        _mounts.Mount("user", _files);
+        ImportContext context = Context("res://deep/empty", limits: new ImportLimits { MaxReadBytes = 10, MaxReadFiles = files + 1 });
+        if (failure == "changed")
+        {
+            // The source doesn't count as a file, and an empty one costs no bytes.
+            Write("res://deep/empty", []);
+            Assert.True(context.ReadSource().IsSuccess);
+            Write("res://deep/empty", [1]);
+        }
+
+        if (failure == "too long")
+        {
+            Claim("known");
+        }
+
+        _files.OpenError = failure == "open fails" ? new EngineError(ErrorKind.Io, "no") : null;
+        _files.ReadError = failure == "read fails" ? new IOException("no") : null;
+        string? path = failure switch
+        {
+            "absent" => "res://deep/no",
+            "changed" => "res://deep/empty",
+            "other scheme" => "user://deep/a",
+            "default path" => null,
+            "open fails" or "read fails" => "res://deep/a",
+            _ => "res://deep/eleven",
+        };
+        if (path is null)
+        {
+            Assert.Throws<ArgumentException>("path", () => context.ReadFile(default));
+        }
+        else
+        {
+            Assert.Equal(kind, context.ReadFile(VfsPath.Parse(path)).Error.Kind);
+        }
+
+        _files.OpenError = null;
+        _files.ReadError = null;
+
+        // All 10 bytes are left, and one file. The read after that is one too many.
+        Assert.Equal(10, context.ReadFile(VfsPath.Parse("res://deep/ten")).Value.Length);
+        Assert.Contains("MaxReadFiles", context.ReadFile(VfsPath.Parse("res://deep/ten")).Error.Message, StringComparison.Ordinal);
+    }
+
+    // Too long now, but it can be told that it wasn't before: that it changed is what is wrong with it.
+    [Theory]
+    [InlineData("known")]
+    [InlineData("unknown")]
+    public void SecondRead_GrownTooLong_Changed(string claim)
+    {
+        var path = VfsPath.Parse("res://deep/a");
+        ImportContext context = Context("res://deep/a", limits: new ImportLimits { MaxReadBytes = 10 });
+        Claim(claim);
+        Write("res://deep/a", Random(3));
+        Assert.True(context.ReadSource().IsSuccess);
+
+        Write("res://deep/a", Random(20));
+
+        Assert.Equal(new EngineError(ErrorKind.Unavailable, "'res://deep/a' changed during the import"), context.ReadFile(path).Error);
+        Assert.Equal((3, 32), Assert.Single(_reads.ToList().Select(r => (r.Length, r.Sha256.Length))));
+    }
+
     /// <summary>What a path has for the first and the second read: a file's bytes, nothing, or a directory.</summary>
     [Theory]
     [InlineData("abc", "abc", null)]
@@ -331,13 +602,57 @@ public sealed class ImportContextReadTests
         };
     }
 
+    /// <summary>Where a stream throws, besides in the middle of a read, and whether that is an I/O failure.</summary>
+    [Theory]
+    [InlineData("length", 3)]
+    [InlineData("dispose", 3)]
+    [InlineData("dispose", 11)]
+    public void StreamThrowsOutsideARead_IsIo(string where, int length)
+    {
+        Write("res://deep/a", Random(length));
+        IOException thrown = new("the disk is gone", 7);
+        _files.ClaimedLength = n => where == "length" ? throw thrown : n;
+        _files.DisposeError = where == "dispose" ? thrown : null;
+
+        foreach (bool asSource in new[] { true, false })
+        {
+            Assert.Equal(
+                new EngineError(ErrorKind.Io, "'res://deep/a' can't be read: the disk is gone", 7),
+                Read("res://deep/a", asSource, new ImportLimits { MaxReadBytes = 10 }).Error);
+        }
+
+        Assert.Equal(2, _files.Streams);
+        Assert.Equal(0, _files.OpenStreams);
+        Assert.Empty(_reads.ToList());
+    }
+
+    private static byte[] Random(int length)
+    {
+        byte[] contents = new byte[length];
+        new Random(length).NextBytes(contents);
+        return contents;
+    }
+
+    /// <summary>Has every stream claim a length: the real one, a wrong one, or none.</summary>
+    private void Claim(string claim) => _files.ClaimedLength = claim switch
+    {
+        "known" => length => length,
+        "unknown" => null,
+        "too short" => length => length / 3,
+        "too long" => length => length + 100_000L,
+        "negative" => _ => -1,
+        "not supported" => _ => throw new NotSupportedException(),
+        _ => throw new ArgumentException(claim, nameof(claim)),
+    };
+
     private void Write(string path, ReadOnlySpan<byte> contents) =>
         Assert.True(_files.WriteAllBytes(VfsPath.Parse(path).RelativePath, contents).IsSuccess);
 
     /// <summary>Reads a file in a context of its own: as its source, or as another file.</summary>
-    private Result<ReadOnlyMemory<byte>> Read(string path, bool asSource) =>
-        asSource ? Context(path).ReadSource() : Context("res://not/read").ReadFile(VfsPath.Parse(path));
+    private Result<ReadOnlyMemory<byte>> Read(string path, bool asSource, ImportLimits? limits = null) => asSource
+        ? Context(path, limits: limits).ReadSource()
+        : Context("res://not/read", limits: limits).ReadFile(VfsPath.Parse(path));
 
-    private ImportContext Context(string source, ReadRecorder? reads = null) =>
-        new(_mounts, reads ?? _reads, VfsPath.Parse(source), default, default, new ImportLimits(), TestContext.Current.CancellationToken);
+    private ImportContext Context(string source, ReadRecorder? reads = null, ImportLimits? limits = null) =>
+        new(_mounts, reads ?? _reads, VfsPath.Parse(source), default, default, limits ?? new ImportLimits(), TestContext.Current.CancellationToken);
 }
