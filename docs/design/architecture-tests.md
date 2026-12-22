@@ -46,6 +46,7 @@ Allowed same-layer edges, each with the doc that justifies it:
 | Platform.Sdl3 → Platform, Graphics.Vulkan → Graphics, Audio.Sdl3 → Audio | a backend implements its abstraction |
 | Graphics → Platform | the render interface creates swapchains for Platform windows through `IVulkanSurfaceSource` ([platform](platform.md#4-vulkan-surface-source)) |
 | Rendering2D → Text | Rendering2D draws text (3.1 diagram, 3.9) |
+| Rendering2D → Assets | a sprite region names its member image by `AssetId` ([2D renderer](rendering2d.md#5-atlases-and-sprite-regions)); Assets never references Rendering2D |
 | Tilemaps → Physics2D | tilemaps generate collision shapes into Physics2D (3.14) |
 | Particles → Physics2D | particles collide against Physics2D (3.18) |
 | `BrutalEngine` → Runtime | the meta-package references the host (docs/04) |
@@ -57,7 +58,7 @@ Judgement calls:
 - **Text is L3**, beside Rendering2D, which the 3.1 diagram describes as "sprites, cameras, text".
 - **DebugOverlay is an L4 host.** It reads L3 services and L2 diagnostics (3.20) and is installed by the L5 runtime in development builds. docs/04 gives it the SDL3 platform backend for ImGui, so it may reference backends. It may not expose ImGui types publicly: it isn't a backend. If it ever needs runtime types, it moves to L5 with a listed DebugOverlay → Runtime edge.
 - **The meta-package is an L5 host** with a listed edge to Runtime, rather than a seventh layer.
-- Same-layer edges the docs don't state yet (for example Rendering2D → Assets or World) are not pre-allowed. The PR that adds such a dependency lists the edge in `EngineLayers`, with the doc section that justifies it, or moves the shared code down a layer.
+- Same-layer edges the docs don't state yet (for example Rendering2D → World) are not pre-allowed. The PR that adds such a dependency lists the edge in `EngineLayers`, with the doc section that justifies it, or moves the shared code down a layer.
 
 ## Rules
 

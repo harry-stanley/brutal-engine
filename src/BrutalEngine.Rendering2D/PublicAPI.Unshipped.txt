@@ -1,4 +1,33 @@
 #nullable enable
+BrutalEngine.Rendering2D.Atlases.SpriteRegion
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.DurationMs.get -> int
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.DurationMs.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Equals(BrutalEngine.Rendering2D.Atlases.SpriteRegion other) -> bool
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Key.get -> BrutalEngine.Rendering2D.Atlases.SpriteRegionKey
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Key.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Kind.get -> BrutalEngine.Rendering2D.Atlases.SpriteRegionKind
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Kind.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Member.get -> BrutalEngine.Assets.AssetId
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Member.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.NineSlice.get -> BrutalEngine.Rendering2D.TexelRect
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.NineSlice.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.OffsetX.get -> int
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.OffsetX.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.OffsetY.get -> int
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.OffsetY.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Page.get -> int
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Page.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Pivot.get -> System.Numerics.Vector2
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Pivot.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.SourceHeight.get -> int
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.SourceHeight.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.SourceWidth.get -> int
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.SourceWidth.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.SpriteRegion() -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Texels.get -> BrutalEngine.Rendering2D.TexelRect
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Texels.init -> void
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Uv.get -> BrutalEngine.Rendering2D.Rect2D
+BrutalEngine.Rendering2D.Atlases.SpriteRegion.Uv.init -> void
 BrutalEngine.Rendering2D.Atlases.SpriteRegionKey
 BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.Equals(BrutalEngine.Rendering2D.Atlases.SpriteRegionKey other) -> bool
 BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.SpriteRegionKey() -> void
@@ -147,6 +176,7 @@ BrutalEngine.Rendering2D.TexelRect.X.get -> int
 BrutalEngine.Rendering2D.TexelRect.X.init -> void
 BrutalEngine.Rendering2D.TexelRect.Y.get -> int
 BrutalEngine.Rendering2D.TexelRect.Y.init -> void
+override BrutalEngine.Rendering2D.Atlases.SpriteRegion.GetHashCode() -> int
 override BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.GetHashCode() -> int
 override BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.ToString() -> string!
@@ -163,6 +193,8 @@ override BrutalEngine.Rendering2D.RenderLayer.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.RenderLayer.GetHashCode() -> int
 override BrutalEngine.Rendering2D.RenderLayer.ToString() -> string!
 override BrutalEngine.Rendering2D.TexelRect.GetHashCode() -> int
+static BrutalEngine.Rendering2D.Atlases.SpriteRegion.operator !=(BrutalEngine.Rendering2D.Atlases.SpriteRegion left, BrutalEngine.Rendering2D.Atlases.SpriteRegion right) -> bool
+static BrutalEngine.Rendering2D.Atlases.SpriteRegion.operator ==(BrutalEngine.Rendering2D.Atlases.SpriteRegion left, BrutalEngine.Rendering2D.Atlases.SpriteRegion right) -> bool
 static BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.FromName(System.ReadOnlySpan<char> name) -> BrutalEngine.Rendering2D.Atlases.SpriteRegionKey
 static BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.operator !=(BrutalEngine.Rendering2D.Atlases.SpriteRegionKey left, BrutalEngine.Rendering2D.Atlases.SpriteRegionKey right) -> bool
 static BrutalEngine.Rendering2D.Atlases.SpriteRegionKey.operator ==(BrutalEngine.Rendering2D.Atlases.SpriteRegionKey left, BrutalEngine.Rendering2D.Atlases.SpriteRegionKey right) -> bool
@@ -183,6 +215,8 @@ static BrutalEngine.Rendering2D.RenderLayer.operator !=(BrutalEngine.Rendering2D
 static BrutalEngine.Rendering2D.RenderLayer.operator ==(BrutalEngine.Rendering2D.RenderLayer left, BrutalEngine.Rendering2D.RenderLayer right) -> bool
 static BrutalEngine.Rendering2D.TexelRect.operator !=(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool
 static BrutalEngine.Rendering2D.TexelRect.operator ==(BrutalEngine.Rendering2D.TexelRect left, BrutalEngine.Rendering2D.TexelRect right) -> bool
+~override BrutalEngine.Rendering2D.Atlases.SpriteRegion.Equals(object obj) -> bool
+~override BrutalEngine.Rendering2D.Atlases.SpriteRegion.ToString() -> string
 ~override BrutalEngine.Rendering2D.CameraFollowSettings.Equals(object obj) -> bool
 ~override BrutalEngine.Rendering2D.CameraFollowSettings.ToString() -> string
 ~override BrutalEngine.Rendering2D.CameraView2D.Equals(object obj) -> bool

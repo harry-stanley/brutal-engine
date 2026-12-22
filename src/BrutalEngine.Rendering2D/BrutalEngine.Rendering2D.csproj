@@ -5,10 +5,14 @@
     <BrutalEngineMilestone>2</BrutalEngineMilestone>
   </PropertyGroup>
 
-  <!-- The references docs/design/rendering2d.md lists for the project: Core, Platform and Graphics. -->
+  <!--
+    The references docs/design/rendering2d.md lists for the project: Core, Platform and Graphics, and Assets, whose
+    AssetId a sprite region holds (section 5).
+  -->
   <ItemGroup>
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
     <ProjectReference Include="../BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
     <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
+    <ProjectReference Include="../BrutalEngine.Assets/BrutalEngine.Assets.csproj" />
   </ItemGroup>
 </Project>

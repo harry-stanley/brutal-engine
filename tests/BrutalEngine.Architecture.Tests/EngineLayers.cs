@@ -61,6 +61,10 @@ internal static class EngineLayers
             // Rendering2D draws text (3.1 diagram, 3.9 -> 3.12).
             new("BrutalEngine.Rendering2D", "BrutalEngine.Text"),
 
+            // A sprite region names its member image by AssetId (docs/design/rendering2d.md section 5). Assets never
+            // references Rendering2D.
+            new("BrutalEngine.Rendering2D", "BrutalEngine.Assets"),
+
             // Tilemaps generate collision shapes into Physics2D (3.14). Particles collide against it (3.18).
             new("BrutalEngine.Tilemaps", "BrutalEngine.Physics2D"),
             new("BrutalEngine.Particles", "BrutalEngine.Physics2D"),

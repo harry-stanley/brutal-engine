@@ -164,6 +164,13 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "brutalengine.assets": {
+        "type": "Project",
+        "dependencies": {
+          "BrutalEngine.Core": "[1.0.0, )",
+          "BrutalEngine.Platform": "[1.0.0, )"
+        }
+      },
       "brutalengine.core": {
         "type": "Project"
       },
@@ -183,6 +190,7 @@
       "brutalengine.rendering2d": {
         "type": "Project",
         "dependencies": {
+          "BrutalEngine.Assets": "[1.0.0, )",
           "BrutalEngine.Core": "[1.0.0, )",
           "BrutalEngine.Graphics": "[1.0.0, )",
           "BrutalEngine.Platform": "[1.0.0, )"
