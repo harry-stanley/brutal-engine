@@ -59,30 +59,28 @@ public sealed partial class AssetDatabase
     /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
     /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The asset has no references left, so this is one call too many; or a loader called this while the database is calling
-    /// it. Nothing changes then.
+    /// The asset has no references left, or only those of assets that depend on it, so this is one call too many; or a
+    /// loader called this while the database is calling it. Nothing changes then.
     /// </exception>
     public void Release<T>(AssetHandle<T> handle)
         where T : class
     {
         ThrowIfUnchangeable("AssetDatabase.Release");
         AssetRecord record = Find(handle, out _);
-        if (record.References == 0)
+        if (record.References == record.HeldReferences)
         {
+            // Without this check, a dependency could be unloaded while a loaded asset uses it.
+            string left = record.References == 0 ? "no references left" : "only the references of assets that depend on it left";
             throw new InvalidOperationException(
-                $"Asset {record.Id} has no references left, so none can be released: Release was called more often than its references were taken.");
+                $"Asset {record.Id} has {left}, so none can be released: Release was called more often than its references were taken.");
         }
 
-        record.References--;
-        if (record.References == 0)
-        {
-            _pending.AddLast(record.Pending);
-        }
+        GiveReference(record);
     }
 
     /// <summary>
-    /// Gets how many references an asset has: its loads and the references added to it, less the ones given back.
-    /// Allocates nothing.
+    /// Gets how many references an asset has: its loads and the references added to it, less the ones given back, and one
+    /// for each loaded asset that depends on it. Allocates nothing.
     /// </summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
@@ -108,6 +106,10 @@ public sealed partial class AssetDatabase
     /// its content source (<see cref="AssetLoadContext.Content"/>), and then frees its handle. Until then the handle works,
     /// also inside that <see cref="IAssetLoader{T}.Release"/>. Afterwards every copy of it is stale, and
     /// <see cref="LoadNow"/> reads the asset again and gives it another handle.
+    /// </para>
+    /// <para>
+    /// Then the asset gives back its references to the assets it depends on. One that has no other is unloaded in the same
+    /// call, after the ones that waited already.
     /// </para>
     /// <para>
     /// An exception from a loader's <c>Release</c> is logged as an error. Its asset is unloaded all the same, and so are the
@@ -140,6 +142,11 @@ public sealed partial class AssetDatabase
                     _loaded.Remove(record.Id);
                     _records[(int)record.Handle.Index] = null;
                     _handles.Free(record.Handle);
+                    foreach (AssetRecord dependency in record.Dependencies)
+                    {
+                        // One that has no reference left goes to the end of this list.
+                        LetGo(dependency);
+                    }
                 }
             }
         }
@@ -147,6 +154,41 @@ public sealed partial class AssetDatabase
         {
             _loaderRuns = false;
         }
+    }
+
+    // Takes a reference to an asset, which may have none and wait for its unload.
+    private void TakeReference(AssetRecord record)
+    {
+        if (record.Pending.List is not null)
+        {
+            _pending.Remove(record.Pending);
+        }
+
+        CountReference(record);
+    }
+
+    // Gives a reference back. An asset without references waits for its unload.
+    private void GiveReference(AssetRecord record)
+    {
+        record.References--;
+        if (record.References == 0)
+        {
+            _pending.AddLast(record.Pending);
+        }
+    }
+
+    // Takes a reference to an asset for one that depends on it.
+    private void Hold(AssetRecord dependency)
+    {
+        TakeReference(dependency);
+        dependency.HeldReferences++;
+    }
+
+    // Gives back a reference that Hold took.
+    private void LetGo(AssetRecord dependency)
+    {
+        dependency.HeldReferences--;
+        GiveReference(dependency);
     }
 
     // Counts one more reference to an asset, which may have none yet.
@@ -182,7 +224,8 @@ public sealed partial class AssetDatabase
         }
     }
 
-    // Releases every loaded asset, the last loaded first, whether it has references or not.
+    // Releases every loaded asset, the last loaded first, whether it has references or not. So each comes before what it
+    // depends on.
     private void ReleaseAll()
     {
         foreach (AssetRecord record in _loaded.Values.OrderByDescending(record => record.LoadNumber))

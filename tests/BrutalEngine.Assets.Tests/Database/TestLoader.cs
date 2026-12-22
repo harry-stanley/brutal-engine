@@ -12,6 +12,9 @@ internal sealed record Hero(string Name);
 /// <summary>What a <see cref="TestLoader"/> saw in the context of one load. <c>Data</c> is in hexadecimal.</summary>
 internal sealed record LoadCall(AssetId Id, AssetKind Kind, string Name, string Data, bool HasContent, int Dependencies, bool IsCancelled);
 
+/// <summary>What a <see cref="TestLoader"/> does with the context of a load.</summary>
+internal delegate Result<Hero>? LoadScript(in AssetLoadContext context);
+
 /// <summary>
 /// A loader the rows script: what its getters give on the first read and on later ones, what every member does first, and
 /// what <see cref="Load"/> returns. It counts the reads and its disposals, and logs the loads and releases.
@@ -33,6 +36,12 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
 
     /// <summary>Called by every <see cref="Release"/>, once it is logged.</summary>
     public Action<Hero, AssetReleaseReason>? OnRelease { get; init; }
+
+    /// <summary>
+    /// Called by every <see cref="Load"/> with its context. What it returns is the result, unless that is
+    /// <see langword="null"/>.
+    /// </summary>
+    public LoadScript? OnLoad { get; set; }
 
     /// <summary>What <see cref="Load"/> returns; <see langword="null"/> for a new hero.</summary>
     public Result<Hero>? ResultToGive { get; set; }
@@ -89,6 +98,11 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
         }
 
         OnCall?.Invoke();
+        if (OnLoad?.Invoke(in context) is Result<Hero> scripted)
+        {
+            return scripted;
+        }
+
         if (ResultToGive is Result<Hero> given)
         {
             return given;

@@ -27,14 +27,15 @@ namespace BrutalEngine.Assets;
 /// content can't be read any more.
 /// </para>
 /// <para>
-/// <b>Loading.</b> <see cref="LoadNow"/> loads an asset and returns its handle, through which <see cref="Get"/> and
-/// <see cref="TryGet"/> give the object.
+/// <b>Loading.</b> <see cref="LoadNow"/> loads an asset, after everything it depends on, and returns its handle, through
+/// which <see cref="Get"/> and <see cref="TryGet"/> give the object.
 /// </para>
 /// <para>
 /// <b>References.</b> The database counts the references to each asset: <see cref="LoadNow"/> and
 /// <see cref="AddReference"/> add one, and <see cref="Release"/> gives one back. An asset without references is unloaded by
-/// the next <see cref="ProcessCompletions"/>, which a game calls once a frame, and never in between. Handles are plain
-/// values: copying one, or dropping it, changes no count.
+/// the next <see cref="ProcessCompletions"/>, which a game calls once a frame, and never in between. A loaded asset holds
+/// one reference to each asset it depends on, so these stay loaded with it. Handles are plain values: copying one, or
+/// dropping it, changes no count.
 /// </para>
 /// <para>
 /// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/> or
@@ -45,7 +46,7 @@ namespace BrutalEngine.Assets;
 /// </para>
 /// <para>
 /// An exception from a loader's <c>Load</c> or <c>Release</c> is a bug in the loader. It never reaches the game: the
-/// database logs it as an error, by its type alone when its own text throws, and carries on.
+/// database logs it as an error, by its type alone when its own text throws or is empty, and carries on.
 /// </para>
 /// <para>
 /// <b>Threads.</b> The thread that calls <see cref="Create"/> owns the database. Every other member,
@@ -149,7 +150,8 @@ public sealed partial class AssetDatabase : IDisposable
 
     /// <summary>
     /// Ends the database: releases every loaded object through its loader, with
-    /// <see cref="AssetReleaseReason.DatabaseDisposed"/>, the last loaded first. Every other member then throws
+    /// <see cref="AssetReleaseReason.DatabaseDisposed"/>, the last loaded first, so each before what it depends on. Every other
+    /// member then throws
     /// <see cref="ObjectDisposedException"/>. It disposes no loader and no pack. Calling it again does nothing.
     /// </summary>
     /// <remarks>
