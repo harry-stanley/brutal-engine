@@ -261,7 +261,7 @@ public sealed class AssetContentSourceTests
         Assert.Equal(
             new EngineError(
                 ErrorKind.Unavailable,
-                $"asset {TestPacks.SecondId}: its content can't be opened, because the asset was released or its pack disposed"),
+                $"asset {TestPacks.SecondId}: its content can't be opened, because the asset was unloaded or its pack disposed"),
             result.Error);
     }
 

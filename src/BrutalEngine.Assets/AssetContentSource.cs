@@ -98,7 +98,7 @@ public sealed class AssetContentSource
 
         return new EngineError(
             ErrorKind.Unavailable,
-            $"asset {_id}: its content can't be opened, because the asset was released or its pack disposed");
+            $"asset {_id}: its content can't be opened, because the asset was unloaded or its pack disposed");
     }
 
     /// <summary>
