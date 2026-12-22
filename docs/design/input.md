@@ -328,15 +328,15 @@ public readonly record struct InputCapture(bool Keyboard, bool Mouse, bool TextI
 
 | Event (`PlatformEventKind`, `src/BrutalEngine.Platform/PublicAPI.Unshipped.txt:252-282`) | Effect |
 |-------|--------|
-| `KeyDown`, not a repeat | From the input window and while focused: the scancode goes down, and the keycode reported now is stored with it |
+| `KeyDown`, not a repeat | From the input window and while focused: the scancode goes down, and the keycode reported now is stored with it. `Scancode.Unknown` and values of 512 and above are ignored: SDL's scancodes end at 511, and two unknown keys can't be told apart |
 | `KeyDown` with `IsRepeat` (`KeyEventData.IsRepeat`, `:102`) | No state change. For a key that is down and not masked (section 3), every `KeyRepeat` button bound to it gets one extra press edge (menu navigation). Otherwise ignored |
 | `KeyUp` | From **any** window: the scancode goes up, and so does the keycode stored at its press (not the one in this event, which may differ after a layout switch) |
 | `MouseButtonDown`, `MouseButtonUp` | Like keys: presses from the input window while focused, releases from any window (`MouseButtonData.Button`, `:163`) |
-| `MouseMotion` | From the input window: position set to `X`, `Y`; `DeltaX`, `DeltaY` added to both views' delta accumulators (`:186-189`) |
-| `MouseWheel` | From the input window: `X`, `Y` added to both views' wheel accumulators (`:206-208`); each whole notch crossed by a per-direction accumulator is one press and one release edge of the matching `MouseWheelStep` |
+| `MouseMotion` | From the input window and while focused, unless a value is NaN or infinite: position set to `X`, `Y`; `DeltaX`, `DeltaY` added to both views' delta accumulators (`:186-189`) |
+| `MouseWheel` | From the input window and while focused, unless a value is NaN or infinite: `X`, `Y` added to both views' wheel accumulators (`:206-208`); each whole notch crossed by a per-direction accumulator is one press and one release edge of the matching `MouseWheelStep` |
 | `TextInput` | From the input window, when the top context is `TextEntry`: its bytes (`GetText`) are appended to `Text`; past `TextCapacityBytes` the rest of the frame's text is dropped at a code-point boundary and `TruncatedTextCount` grows |
-| `WindowFocusLost` (`:271`) | For the input window: every held key and mouse button is released, as edges at this position in the order; then presses and motion are ignored until `WindowFocusGained` (`:270`) |
-| `WindowFocusGained` (`:270`), `WindowRestored` (`:281`) | For the input window: every held key and mouse button is released the same way (nothing happens when none is held); after `WindowFocusGained`, presses and motion count again |
+| `WindowFocusLost` (`:271`) | For the input window: every held key and mouse button is released, as edges at this position in the order; then presses, motion and wheel are ignored until `WindowFocusGained` (`:270`) |
+| `WindowFocusGained` (`:270`), `WindowRestored` (`:281`) | For the input window: every held key and mouse button is released the same way (nothing happens when none is held); after `WindowFocusGained`, presses, motion and wheel count again |
 | `WindowMouseLeft`, `WindowMouseEntered` | `Mouse.IsInWindow` |
 | Gamepad kinds | Section 6 |
 | Every other kind | Ignored |
