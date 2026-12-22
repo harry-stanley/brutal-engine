@@ -33,7 +33,7 @@ internal sealed class MetaDocument
     /// <summary>The settings object as read.</summary>
     public required JsonElement Settings { get; init; }
 
-    /// <summary>Read so the property is known; its value is checked as text, and its type comes with the compression setting.</summary>
+    /// <summary>The compression as text, which <see cref="AssetMeta.Compression"/> holds as a value; null when left out.</summary>
     public string? Compression { get; init; }
 
     public required MetaEntryDocument[] Assets { get; init; }

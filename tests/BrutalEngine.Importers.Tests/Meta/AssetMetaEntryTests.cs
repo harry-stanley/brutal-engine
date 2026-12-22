@@ -245,7 +245,7 @@ public sealed class AssetMetaEntryTests
     [Theory]
     [InlineData("extra", "extra")]
     [InlineData("Name", "Name")]
-    [InlineData("", "")]
+    [InlineData("", "\"\"")]
     [InlineData("a\\nb\\u001b[31m", "a\\nb\\u001b[31m")]
     [InlineData(Letters64, Letters64)]
     [InlineData(Letters64 + "2", Letters64 + "...")]
@@ -331,7 +331,7 @@ public sealed class AssetMetaEntryTests
 
     [Theory]
     [InlineData(1024, "assets[1].name" + NameRule)]
-    [InlineData(1025, "a string is 1025 bytes, more than the limit of 1024 bytes")]
+    [InlineData(1025, "name holds a string of 1025 bytes, more than the limit of 1024 bytes")]
     public void NameLength_AboveTheStringLimit_RefusedAsAString(int length, string message)
     {
         AssertFailure(SidecarOf("," + new string('a', length)), message, 3, 10);
