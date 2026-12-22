@@ -5,9 +5,9 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// (docs/design/rendering2d-materials.md, sections 1 and 3).
 /// </summary>
 /// <remarks>
-/// A material outputs linear colour with premultiplied alpha. <see cref="PremultipliedAlpha"/> is
-/// <c>default(MaterialBlend)</c>. The values are part of the cooked material format: new members are only ever added,
-/// never renumbered.
+/// The output is linear colour with premultiplied alpha. <see cref="PremultipliedAlpha"/> is
+/// <c>default(MaterialBlend)</c>. Nothing makes or draws materials yet. The values are fixed: new members are only ever
+/// added, never renumbered.
 /// </remarks>
 public enum MaterialBlend
 {

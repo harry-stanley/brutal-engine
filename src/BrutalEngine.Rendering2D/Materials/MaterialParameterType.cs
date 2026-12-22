@@ -7,8 +7,8 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// (docs/design/rendering2d-materials.md, section 1, "Parameters").
 /// </summary>
 /// <remarks>
-/// <see cref="Float"/> is <c>default(MaterialParameterType)</c>. The values are part of the cooked material format: new
-/// members are only ever added, never renumbered.
+/// <see cref="Float"/> is <c>default(MaterialParameterType)</c>. The values are fixed: new members are only ever
+/// added, never renumbered.
 /// </remarks>
 public enum MaterialParameterType
 {
