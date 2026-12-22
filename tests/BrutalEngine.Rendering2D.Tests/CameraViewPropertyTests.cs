@@ -7,7 +7,8 @@ using Xunit.Sdk;
 namespace BrutalEngine.Rendering2D.Tests;
 
 /// <summary>
-/// Properties of <see cref="Camera2D.ComputeView"/> (docs/design/rendering2d.md, section 2). Each property runs a
+/// Properties of <see cref="Camera2D.ComputeView"/> and <see cref="CameraFollowSettings.Follow"/>
+/// (docs/design/rendering2d.md, section 2). Each property runs a
 /// fixed seed over pinned PCG streams, one stream per sample, so every run checks the same inputs and a failure names
 /// its stream.
 /// </summary>
@@ -163,6 +164,37 @@ public sealed class CameraViewPropertyTests
         {
             long rounded = Math.Sign(numerator) * (((2 * Math.Abs(numerator)) + Denominator) / (2 * Denominator));
             return (rounded, (numerator - (rounded * Denominator)) / (float)Denominator);
+        }
+    }
+
+    [Fact]
+    public void Follow_FrameRateIndependent()
+    {
+        // The target stays outside the dead zone on both axes, so both steps move. Every value is below 64, where a float
+        // is within 2e-6: the two roundings of the split step and the one of the whole step stay under 1e-5.
+        for (uint stream = 0; stream < Samples; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            CameraFollowSettings settings = new(
+                Gen.Float[0.05f, 2f].Generate(pcg, null, out _),
+                new Vector2(Gen.Float[0f, 8f].Generate(pcg, null, out _), Gen.Float[0f, 8f].Generate(pcg, null, out _)));
+            Vector2 position = new(Gen.Float[-32f, 32f].Generate(pcg, null, out _), Gen.Float[-32f, 32f].Generate(pcg, null, out _));
+            Vector2 distance = new(Gen.Float[1f, 20f].Generate(pcg, null, out _), Gen.Float[1f, 20f].Generate(pcg, null, out _));
+            Vector2 side = new(Gen.Bool.Generate(pcg, null, out _) ? 1f : -1f, Gen.Bool.Generate(pcg, null, out _) ? 1f : -1f);
+            Vector2 target = position + (side * (settings.DeadZone + distance));
+            float delta = Gen.Float[0.005f, 0.25f].Generate(pcg, null, out _);
+
+            Vector2 half = settings.Follow(position, target, delta);
+            Vector2 twoSteps = settings.Follow(half, target, delta);
+            Vector2 oneStep = settings.Follow(position, target, 2f * delta);
+
+            string sample = $"PCG stream {stream} (seed 0x{Seed:X}): {settings}, from {position} to {target} in {delta:R} s: {twoSteps} and {oneStep}";
+            Assert.True(Vector2.Abs(twoSteps - oneStep) is { X: <= 1e-5f, Y: <= 1e-5f }, sample);
+
+            // Each step moves both axes, and the second moves them further.
+            Vector2 first = side * (half - position);
+            Vector2 second = side * (twoSteps - half);
+            Assert.True(first is { X: > 1e-4f, Y: > 1e-4f } && second is { X: > 0f, Y: > 0f }, sample);
         }
     }
 

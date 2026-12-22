@@ -659,6 +659,39 @@ public sealed class CameraViewTests
     }
 
     [Fact]
+    public void PixelPerfectAndFollow_DoNotAllocate()
+    {
+        // Smoothing and limits on, off the pixel grid; the viewports add a fraction below 1 and an area with no column.
+        Camera2D smooth = HdCamera(CameraScaling.PixelPerfect, 1.3f);
+        smooth.SubpixelSmoothing = true;
+        smooth.Limits = new Rect2D(150f, 0f, 200f, 100f);
+        Camera2D centred = HdCamera(CameraScaling.PixelPerfect, 1f);
+        centred.Limits = new Rect2D(150f, 0f, 1f, 1f);
+        Camera2D limitedHd = HdCamera(CameraScaling.HdExpand, 1f);
+        limitedHd.Limits = smooth.Limits;
+        Camera2D[] cameras = [smooth, centred, limitedHd];
+        Rect2D[] viewports = [default, new(0.25f, 0.1f, 0.5f, 0.8f), new(0f, 0f, 0.1f, 0.1f), new(0f, 0f, 1f / 3f, 1f)];
+        CameraFollowSettings follow = new(0.25f, new Vector2(2f, 4f));
+        float checksum = Exercise(cameras, viewports) + Follow(follow);
+
+        GC.Collect();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (int i = 0; i < 100; i++)
+        {
+            checksum += Exercise(cameras, viewports) + Follow(follow);
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.True(float.IsFinite(checksum));
+
+        // Outside the dead zone, then inside it.
+        static float Follow(in CameraFollowSettings settings) =>
+            settings.Follow(Vector2.Zero, new Vector2(10f, -20f), 0.016f).X + settings.Follow(Vector2.Zero, Vector2.One, 0.016f).Y;
+    }
+
+    [Fact]
     public void ComputeView_DoesNotAllocate()
     {
         Camera2D screen = Camera2D.Default;
