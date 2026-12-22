@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Platform.Vfs;
 using Xunit;
@@ -626,6 +627,32 @@ public sealed class ImportContextReadTests
         Assert.Empty(_reads.ToList());
     }
 
+    [Fact]
+    public void Cancelled_OpensNothing()
+    {
+        Write("res://deep/a", [1]);
+        using CancellationTokenSource source = new();
+        ImportContext context = Context("res://deep/a", token: source.Token);
+
+        // Cancelled while the file is open: that read still ends as if nothing had happened.
+        _files.ClaimedLength = length =>
+        {
+            source.Cancel();
+            return length;
+        };
+        Assert.Equal(1, context.ReadSource().Value.Length);
+
+        EngineError expected = new(ErrorKind.Cancelled, "'res://deep/a' wasn't read: the import was cancelled");
+        Assert.Equal(expected, context.ReadSource().Error);
+        Assert.Equal(expected, context.ReadFile(VfsPath.Parse("res://deep/a")).Error);
+
+        // The token is looked at before anything else but the misuse of a default path.
+        Assert.Equal(ErrorKind.Cancelled, context.ReadFile(VfsPath.Parse("user://a")).Error.Kind);
+        Assert.Throws<ArgumentException>("path", () => context.ReadFile(default));
+        Assert.Equal(1, _files.Opens);
+        Assert.Single(_reads.ToList());
+    }
+
     private static byte[] Random(int length)
     {
         byte[] contents = new byte[length];
@@ -653,6 +680,6 @@ public sealed class ImportContextReadTests
         ? Context(path, limits: limits).ReadSource()
         : Context("res://not/read", limits: limits).ReadFile(VfsPath.Parse(path));
 
-    private ImportContext Context(string source, ReadRecorder? reads = null, ImportLimits? limits = null) =>
-        new(_mounts, reads ?? _reads, VfsPath.Parse(source), default, default, limits ?? new ImportLimits(), TestContext.Current.CancellationToken);
+    private ImportContext Context(string source, ReadRecorder? reads = null, ImportLimits? limits = null, CancellationToken? token = null) =>
+        new(_mounts, reads ?? _reads, VfsPath.Parse(source), default, default, limits ?? new ImportLimits(), token ?? TestContext.Current.CancellationToken);
 }

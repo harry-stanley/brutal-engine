@@ -133,6 +133,10 @@ public sealed class ImportContext
     /// now isn't what was there then.
     /// </description></item>
     /// <item><description>
+    /// <see cref="ErrorKind.Cancelled"/>: the <see cref="CancellationToken"/> was cancelled before the read. The file isn't
+    /// opened, and nothing is recorded. A read that has begun isn't stopped.
+    /// </description></item>
+    /// <item><description>
     /// <see cref="ErrorKind.Io"/> when reading or closing the file fails, and any other failure to open it as the file
     /// system gives it, such as <see cref="ErrorKind.Unavailable"/>. Nothing is recorded: it says nothing about the file.
     /// </description></item>
@@ -153,6 +157,11 @@ public sealed class ImportContext
     /// <returns>As <see cref="ReadFile"/> documents.</returns>
     private Result<ReadOnlyMemory<byte>> Read(VfsPath path, bool isSource)
     {
+        if (CancellationToken.IsCancellationRequested)
+        {
+            return new EngineError(ErrorKind.Cancelled, $"'{path}' wasn't read: the import was cancelled");
+        }
+
         if (!string.Equals(path.Scheme, "res", StringComparison.Ordinal))
         {
             return new EngineError(ErrorKind.InvalidData, $"'{path}' can't be read in an import: only res:// files can");
