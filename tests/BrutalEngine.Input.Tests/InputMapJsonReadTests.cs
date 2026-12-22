@@ -395,6 +395,7 @@ public sealed class InputMapJsonReadTests
     [InlineData("0.1", 0.1f)]
     [InlineData("-3e2", -300f)]
     [InlineData("16777217", 16777216f)] // halfway between two floats: the even one
+    [InlineData("0.50000002980232238769531250000001", 0.50000006f)] // just past halfway: 0.5 when rounded to a double first
     [InlineData("3.4028235e38", float.MaxValue)]
     [InlineData("1e-60", 0f)]
     [InlineData("0e99999999999999999999", 0f)]
