@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using BrutalEngine.Audio.Effects;
 using Xunit;
 
 namespace BrutalEngine.Audio.Tests;
@@ -36,6 +37,17 @@ public sealed class AudioEnumTests
     }
 
     [Fact]
+    public void AudioEffectKind_Values_MatchTheNote()
+    {
+        // Written from docs/design/audio.md section 1, "Mixer setup and effects":
+        // None = 0, LowPass, HighPass, Reverb, Compressor, Limiter, Custom.
+        AssertMembers<AudioEffectKind>(
+        [
+            ("None", 0), ("LowPass", 1), ("HighPass", 2), ("Reverb", 3), ("Compressor", 4), ("Limiter", 5), ("Custom", 6),
+        ]);
+    }
+
+    [Fact]
     public void Flags_OnlyAudioCodecs()
     {
         Assert.True(Attribute.IsDefined(typeof(AudioCodecs), typeof(FlagsAttribute)));
@@ -43,6 +55,7 @@ public sealed class AudioEnumTests
         Assert.False(Attribute.IsDefined(typeof(AudioSampleFormat), typeof(FlagsAttribute)));
         Assert.False(Attribute.IsDefined(typeof(AudioVoiceState), typeof(FlagsAttribute)));
         Assert.False(Attribute.IsDefined(typeof(AudioFinishReason), typeof(FlagsAttribute)));
+        Assert.False(Attribute.IsDefined(typeof(AudioEffectKind), typeof(FlagsAttribute)));
     }
 
     [Fact]

@@ -178,6 +178,23 @@ BrutalEngine.Audio.Backend.IAudioDevice.Poll() -> BrutalEngine.Audio.Backend.Aud
 BrutalEngine.Audio.Backend.IAudioDevice.Start() -> void
 BrutalEngine.Audio.Backend.IAudioRenderer
 BrutalEngine.Audio.Backend.IAudioRenderer.Render(System.Span<float> destination) -> void
+BrutalEngine.Audio.Effects.AudioEffectKind
+BrutalEngine.Audio.Effects.AudioEffectKind.Compressor = 4 -> BrutalEngine.Audio.Effects.AudioEffectKind
+BrutalEngine.Audio.Effects.AudioEffectKind.Custom = 6 -> BrutalEngine.Audio.Effects.AudioEffectKind
+BrutalEngine.Audio.Effects.AudioEffectKind.HighPass = 2 -> BrutalEngine.Audio.Effects.AudioEffectKind
+BrutalEngine.Audio.Effects.AudioEffectKind.Limiter = 5 -> BrutalEngine.Audio.Effects.AudioEffectKind
+BrutalEngine.Audio.Effects.AudioEffectKind.LowPass = 1 -> BrutalEngine.Audio.Effects.AudioEffectKind
+BrutalEngine.Audio.Effects.AudioEffectKind.None = 0 -> BrutalEngine.Audio.Effects.AudioEffectKind
+BrutalEngine.Audio.Effects.AudioEffectKind.Reverb = 3 -> BrutalEngine.Audio.Effects.AudioEffectKind
+BrutalEngine.Audio.Effects.AudioEffectSettings
+BrutalEngine.Audio.Effects.AudioEffectSettings.AudioEffectSettings() -> void
+BrutalEngine.Audio.Effects.AudioEffectSettings.CompressorParameters.get -> BrutalEngine.Audio.Effects.CompressorSettings
+BrutalEngine.Audio.Effects.AudioEffectSettings.CustomName.get -> string!
+BrutalEngine.Audio.Effects.AudioEffectSettings.Equals(BrutalEngine.Audio.Effects.AudioEffectSettings other) -> bool
+BrutalEngine.Audio.Effects.AudioEffectSettings.Filter.get -> BrutalEngine.Audio.Effects.FilterSettings
+BrutalEngine.Audio.Effects.AudioEffectSettings.Kind.get -> BrutalEngine.Audio.Effects.AudioEffectKind
+BrutalEngine.Audio.Effects.AudioEffectSettings.LimiterParameters.get -> BrutalEngine.Audio.Effects.LimiterSettings
+BrutalEngine.Audio.Effects.AudioEffectSettings.ReverbParameters.get -> BrutalEngine.Audio.Effects.ReverbSettings
 BrutalEngine.Audio.Effects.CompressorSettings
 BrutalEngine.Audio.Effects.CompressorSettings.AttackMs.get -> float
 BrutalEngine.Audio.Effects.CompressorSettings.AttackMs.init -> void
@@ -250,6 +267,7 @@ override BrutalEngine.Audio.AudioTime.GetHashCode() -> int
 override BrutalEngine.Audio.AudioVoice.GetHashCode() -> int
 override BrutalEngine.Audio.Backend.AudioDeviceInfo.GetHashCode() -> int
 override BrutalEngine.Audio.Backend.AudioDeviceRequest.GetHashCode() -> int
+override BrutalEngine.Audio.Effects.AudioEffectSettings.GetHashCode() -> int
 override BrutalEngine.Audio.Effects.CompressorSettings.GetHashCode() -> int
 override BrutalEngine.Audio.Effects.FilterSettings.GetHashCode() -> int
 override BrutalEngine.Audio.Effects.LimiterSettings.GetHashCode() -> int
@@ -280,6 +298,14 @@ static BrutalEngine.Audio.Backend.AudioDeviceInfo.operator !=(BrutalEngine.Audio
 static BrutalEngine.Audio.Backend.AudioDeviceInfo.operator ==(BrutalEngine.Audio.Backend.AudioDeviceInfo left, BrutalEngine.Audio.Backend.AudioDeviceInfo right) -> bool
 static BrutalEngine.Audio.Backend.AudioDeviceRequest.operator !=(BrutalEngine.Audio.Backend.AudioDeviceRequest left, BrutalEngine.Audio.Backend.AudioDeviceRequest right) -> bool
 static BrutalEngine.Audio.Backend.AudioDeviceRequest.operator ==(BrutalEngine.Audio.Backend.AudioDeviceRequest left, BrutalEngine.Audio.Backend.AudioDeviceRequest right) -> bool
+static BrutalEngine.Audio.Effects.AudioEffectSettings.Compressor(BrutalEngine.Audio.Effects.CompressorSettings settings) -> BrutalEngine.Audio.Effects.AudioEffectSettings
+static BrutalEngine.Audio.Effects.AudioEffectSettings.Custom(string! name) -> BrutalEngine.Audio.Effects.AudioEffectSettings
+static BrutalEngine.Audio.Effects.AudioEffectSettings.HighPass(BrutalEngine.Audio.Effects.FilterSettings settings) -> BrutalEngine.Audio.Effects.AudioEffectSettings
+static BrutalEngine.Audio.Effects.AudioEffectSettings.Limiter(BrutalEngine.Audio.Effects.LimiterSettings settings) -> BrutalEngine.Audio.Effects.AudioEffectSettings
+static BrutalEngine.Audio.Effects.AudioEffectSettings.LowPass(BrutalEngine.Audio.Effects.FilterSettings settings) -> BrutalEngine.Audio.Effects.AudioEffectSettings
+static BrutalEngine.Audio.Effects.AudioEffectSettings.Reverb(BrutalEngine.Audio.Effects.ReverbSettings settings) -> BrutalEngine.Audio.Effects.AudioEffectSettings
+static BrutalEngine.Audio.Effects.AudioEffectSettings.operator !=(BrutalEngine.Audio.Effects.AudioEffectSettings left, BrutalEngine.Audio.Effects.AudioEffectSettings right) -> bool
+static BrutalEngine.Audio.Effects.AudioEffectSettings.operator ==(BrutalEngine.Audio.Effects.AudioEffectSettings left, BrutalEngine.Audio.Effects.AudioEffectSettings right) -> bool
 static BrutalEngine.Audio.Effects.CompressorSettings.operator !=(BrutalEngine.Audio.Effects.CompressorSettings left, BrutalEngine.Audio.Effects.CompressorSettings right) -> bool
 static BrutalEngine.Audio.Effects.CompressorSettings.operator ==(BrutalEngine.Audio.Effects.CompressorSettings left, BrutalEngine.Audio.Effects.CompressorSettings right) -> bool
 static BrutalEngine.Audio.Effects.FilterSettings.operator !=(BrutalEngine.Audio.Effects.FilterSettings left, BrutalEngine.Audio.Effects.FilterSettings right) -> bool
@@ -304,6 +330,8 @@ static BrutalEngine.Audio.Effects.ReverbSettings.operator ==(BrutalEngine.Audio.
 ~override BrutalEngine.Audio.Backend.AudioDeviceInfo.ToString() -> string
 ~override BrutalEngine.Audio.Backend.AudioDeviceRequest.Equals(object obj) -> bool
 ~override BrutalEngine.Audio.Backend.AudioDeviceRequest.ToString() -> string
+~override BrutalEngine.Audio.Effects.AudioEffectSettings.Equals(object obj) -> bool
+~override BrutalEngine.Audio.Effects.AudioEffectSettings.ToString() -> string
 ~override BrutalEngine.Audio.Effects.CompressorSettings.Equals(object obj) -> bool
 ~override BrutalEngine.Audio.Effects.CompressorSettings.ToString() -> string
 ~override BrutalEngine.Audio.Effects.FilterSettings.Equals(object obj) -> bool
