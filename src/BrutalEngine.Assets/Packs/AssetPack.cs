@@ -79,8 +79,9 @@ namespace BrutalEngine.Assets.Packs;
 /// <b>Memory.</b> Opening allocates the table of contents, as one array; the dependency ids, decoded once into one
 /// array; each path's string, decoded once; one array of references to those strings, one per entry; and the path
 /// index, one array of entry indexes. Checking the paths allocates temporary strings too. <see cref="GetEntry"/>,
-/// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> allocate nothing, and
-/// <see cref="ReadContent"/> only for a compressed entry or a failure (see its remarks).
+/// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> allocate nothing,
+/// <see cref="OpenContent"/> the stream it returns, and <see cref="ReadContent"/> only for a compressed entry or a
+/// failure (see its remarks).
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is
@@ -90,12 +91,12 @@ namespace BrutalEngine.Assets.Packs;
 /// <para>
 /// <b>Thread safety.</b> <see cref="Name"/>, <see cref="EntryCount"/>, <see cref="GetEntry"/>,
 /// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> read only what opening read, which
-/// never changes, so they may be called from any thread. <see cref="ReadContent"/> may be too: reads share the one
-/// stream, and each takes the pack's lock for at most 256 KiB at a time, so other reads can get in between a large
-/// one's chunks. <see cref="Dispose"/> may be called from any thread, any number of times. It takes the same lock, so a
-/// read in progress finishes its chunk first; its next chunk, and every later read, throws
-/// <see cref="ObjectDisposedException"/>. It closes only the stream: the other members read no stream, so they keep
-/// answering after it.
+/// never changes, so they may be called from any thread, and keep answering after <see cref="Dispose"/>.
+/// <see cref="ReadContent"/> and <see cref="OpenContent"/> may be called from any thread too. Content reads and the
+/// streams of <see cref="OpenContent"/> share the pack's one stream, and each takes the pack's lock for at most 256 KiB
+/// at a time, so other reads can get in between a large one's chunks. <see cref="Dispose"/> may be called from any
+/// thread, any number of times. It takes the same lock, so a read in progress finishes its chunk first; its next chunk,
+/// every later read, and <see cref="OpenContent"/> then throw <see cref="ObjectDisposedException"/>.
 /// </para>
 /// </remarks>
 public sealed partial class AssetPack : IDisposable
@@ -354,8 +355,8 @@ public sealed partial class AssetPack : IDisposable
     }
 
     /// <summary>
-    /// Closes the pack's stream, after the chunk that a <see cref="ReadContent"/> on another thread is reading, if any.
-    /// Calling it again does nothing.
+    /// Closes the pack's stream, after the chunk that a <see cref="ReadContent"/> or a stream of
+    /// <see cref="OpenContent"/> is reading on another thread, if any. Calling it again does nothing.
     /// </summary>
     public void Dispose()
     {
