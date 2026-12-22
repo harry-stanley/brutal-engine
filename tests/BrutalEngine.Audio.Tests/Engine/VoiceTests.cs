@@ -16,6 +16,9 @@ namespace BrutalEngine.Audio.Tests.Engine;
 
 public sealed class VoiceTests
 {
+    private static readonly string[] _setters =
+        ["Stop now", "Stop", "SetPaused", "SetVolume", "SetPitch", "SetPan", "SetPosition"];
+
     [Fact]
     public void Play_StagesCommand_AddsReference_Pending()
     {
@@ -378,12 +381,34 @@ public sealed class VoiceTests
 
         Assert.False(rig.Engine.IsPlaying(voice));
         Assert.Equal(which == "default" ? AudioVoiceState.None : AudioVoiceState.Finished, rig.Engine.GetState(voice));
-        foreach (string setter in (string[])["Stop now", "Stop", "SetPaused", "SetVolume", "SetPitch", "SetPan", "SetPosition"])
+        foreach (string setter in _setters)
         {
             Assert.False(Set(rig.Engine, setter, voice, 1f));
         }
 
         Assert.Equal(staged, rig.Engine.StagedCommands);
+    }
+
+    [Fact]
+    public void Setters_FinishedOrDefault_StagingFull_ChangeNothing()
+    {
+        // The buffer is full and can't grow, so a setter that made room before it looked at the voice would throw.
+        using EngineRig rig = new(maxVoices: 256, commandCapacity: 256);
+        AudioVoice finished = rig.PlayMany(rig.Clip(), 256)[0];
+        rig.Finish(finished);
+        rig.Allocator.FailAfter = 0;
+
+        foreach (AudioVoice voice in (AudioVoice[])[finished, default])
+        {
+            foreach (string setter in _setters)
+            {
+                Assert.False(Set(rig.Engine, setter, voice, 1f));
+            }
+        }
+
+        Assert.Equal(256, rig.Engine.StagedCommands);
+        Assert.Equal(256, rig.Engine.StagingCapacity);
+        Assert.Empty(rig.Log);
     }
 
     [Fact]
@@ -639,6 +664,38 @@ public sealed class VoiceTests
             + (engine.SetPaused(voice, false) ? 1 : 0) + (engine.SetPosition(voice, Vector2.One) ? 1 : 0)
             + (engine.Stop(voice, new AudioTime(5), 1f) ? 1 : 0) + (engine.Stop(voice) ? 1 : 0)
             + (engine.IsPlaying(voice) && engine.GetState(voice) == AudioVoiceState.Paused ? 1 : 0);
+    }
+
+    [Fact]
+    public void RefusedPlayAndFullRing_DoNotAllocate()
+    {
+        // Every voice is live and nothing reads the ring, so each play is refused and each update leaves 44 commands staged.
+        const int Frames = 1_000;
+        using EngineRig rig = new(maxVoices: 300, commandCapacity: 256);
+        AudioClip clip = rig.Clip();
+        _ = rig.PlayMany(clip, 300);
+        rig.Engine.Update();
+
+        // Warm up the exact calls first, so first-use runtime work isn't counted.
+        int refused = RunFrame(rig.Engine, clip);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < Frames; i++)
+        {
+            refused += RunFrame(rig.Engine, clip);
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(Frames + 1, refused);
+        Assert.Equal(44, rig.Engine.StagedCommands);
+
+        static int RunFrame(AudioEngine engine, AudioClip clip)
+        {
+            int refused = engine.Play(clip, new AudioPlayOptions()).IsNone ? 1 : 0;
+            engine.Update();
+            return refused;
+        }
     }
 
     // "Stop now" is the overload without a time; SetPaused takes any value but 0 as true.
