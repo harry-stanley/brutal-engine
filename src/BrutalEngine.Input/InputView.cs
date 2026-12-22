@@ -16,6 +16,10 @@ namespace BrutalEngine.Input;
 /// that goes down while the action is pressed makes no edge.
 /// </para>
 /// <para>
+/// What the service releases itself (on a change of the focus, when the window is restored and after a skipped batch, see
+/// <see cref="InputService"/>) makes release edges like any other release, at its place in the order of the events.
+/// </para>
+/// <para>
 /// A <see cref="ControlKind.Keycode"/> control is held while any held key was pressed under that keycode. The keycode a
 /// key's release reports doesn't matter: it can differ after a change of the keyboard layout.
 /// </para>
