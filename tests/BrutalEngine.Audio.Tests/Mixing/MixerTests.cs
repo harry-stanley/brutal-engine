@@ -1,0 +1,283 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BrutalEngine.Audio.Tests.Engine;
+using Xunit;
+
+namespace BrutalEngine.Audio.Tests.Mixing;
+
+/// <summary>
+/// The mixer, rendered through the engine that owns it. Every expected sample is computed here, and compared exactly.
+/// </summary>
+public sealed class MixerTests
+{
+    private const int BlockFrames = 256;
+
+    // The square root of 1/2: what a mono clip in the centre plays at on each side.
+    private const float Centre = 0.70710678f;
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 0)]
+    [InlineData(255, 0)]
+    [InlineData(256, 0)]
+    [InlineData(257, 0)]
+    [InlineData(1_000, 0)]
+    [InlineData(-5, 0)]
+    [InlineData(100, 7)]
+    [InlineData(255, 299)]
+    public void Start_IsFrameExact(long start, int startFrame)
+    {
+        // No sample of the clip is 0. A start at frame 0 or before is as soon as possible: here, the first block.
+        using EngineRig rig = new();
+        _ = rig.Engine.Play(Ramp(rig, 300), new AudioPlayOptions { StartAt = new AudioTime(start), StartFrame = startFrame });
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(1_400);
+
+        long first = Math.Max(start, 0);
+        AssertFrames(1_400, t => t >= first && t < first + 300 - startFrame ? RampFrame(t - first + startFrame) : default, samples);
+    }
+
+    [Fact]
+    public void Play_DuringABlock_StartsWithTheNext()
+    {
+        // The first block is made already, 156 frames of it still to come, when the play reaches the mixer.
+        using EngineRig rig = new();
+        _ = rig.Render(100);
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, 300), new AudioPlayOptions());
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(400);
+
+        AssertFrames(400, t => t >= 156 ? RampFrame(t - 156) : default, samples);
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(255)]
+    [InlineData(256)]
+    [InlineData(257)]
+    [InlineData(1_000)]
+    public void Render_SplitDoesNotMatter(int split)
+    {
+        const int Frames = 2_570;
+        float[] whole = RenderIn(Frames);
+        Assert.NotEqual(0f, whole[0]);
+        Assert.NotEqual(0f, whole[^1]);
+
+        Assert.Equal(whole, RenderIn(split));
+
+        static float[] RenderIn(int split)
+        {
+            using EngineRig rig = new();
+            _ = rig.Engine.Play(Ramp(rig, 900), new AudioPlayOptions());
+            _ = rig.Engine.Play(Ramp(rig, 300), new AudioPlayOptions { StartAt = new AudioTime(100), Volume = 0.5f });
+            _ = rig.Engine.Play(Ramp(rig, 2_000), new AudioPlayOptions { StartAt = new AudioTime(1_500) });
+            rig.Engine.Update();
+            List<float> samples = [];
+            while (samples.Count < Frames * 2)
+            {
+                samples.AddRange(rig.Render(Math.Min(split, Frames - (samples.Count / 2))));
+            }
+
+            return [.. samples];
+        }
+    }
+
+#if !DEBUG
+    [Fact]
+    public void Render_OddSample_IsSilentAndKeepsTheSides()
+    {
+        // Half a frame is a bug of the caller, which a debug build asserts. The next call still starts with a left sample.
+        using EngineRig rig = new();
+        _ = rig.Engine.Play(Ramp(rig, 300), new AudioPlayOptions());
+        rig.Engine.Update();
+        float[] samples = [float.NaN, float.NaN, float.NaN];
+
+        rig.Engine.Mixer.Render(samples);
+
+        Assert.Equal([1f, -1f, 0f], samples);
+        Assert.Equal([2f, -2f], rig.Render(1));
+    }
+#endif
+
+    // Worked out by hand: cos and sin of 0, 22.5, 45, 67.5 and 90 degrees for mono, and the balance for stereo.
+    [Theory]
+    [InlineData(1, -1f, 1f, 0f)]
+    [InlineData(1, -0.5f, 0.92387953f, 0.38268343f)]
+    [InlineData(1, 0f, Centre, Centre)]
+    [InlineData(1, 0.5f, 0.38268343f, 0.92387953f)]
+    [InlineData(1, 1f, 0f, 1f)]
+    [InlineData(2, -1f, 1f, 0f)]
+    [InlineData(2, -0.5f, 1f, 0.5f)]
+    [InlineData(2, 0f, 1f, 1f)]
+    [InlineData(2, 0.5f, 0.5f, 1f)]
+    [InlineData(2, 1f, 0f, 1f)]
+    public void Gains_MatchTheLaws(int channels, float pan, float left, float right)
+    {
+        // The stereo clip's sides differ, so one side played on the other shows.
+        float[] samples = channels == 1 ? [1f] : [1f, -0.25f];
+        foreach (float volume in (float[])[0f, 0.5f, 4f])
+        {
+            using EngineRig rig = new();
+            AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(channels, samples));
+            _ = rig.Engine.Play(clip, new AudioPlayOptions { Volume = volume, Pan = pan });
+            rig.Engine.Update();
+
+            Assert.Equal([left * volume, right * volume * samples[^1]], rig.Render(1));
+        }
+    }
+
+    [Fact]
+    public void Formats_AreConvertedExactly()
+    {
+        short[] shorts = [short.MinValue, -1, 0, 1, 12_345, short.MaxValue];
+        float[] floats = [-1f, 0.1f, 0f, 1e-30f, 2.5f, -0.3f];
+        float[] converted = [-1f, -1f / 32_768f, 0f, 1f / 32_768f, 12_345f / 32_768f, 32_767f / 32_768f];
+        using EngineRig rig = new();
+        Play(ClipPayloadWriter.Int16(2, shorts), 0);
+        Play(ClipPayloadWriter.Float32(2, floats), 3);
+        Play(ClipPayloadWriter.Int16(1, shorts), 6);
+        Play(ClipPayloadWriter.Float32(1, floats), 12);
+        rig.Engine.Update();
+
+        float[] mono = [.. converted.Concat(floats).SelectMany(sample => (float[])[sample * Centre, sample * Centre])];
+        Assert.Equal([.. converted, .. floats, .. mono], rig.Render(18));
+
+        void Play(ClipPayloadWriter clip, long start) =>
+            _ = rig.Engine.Play(rig.Clip(clip), new AudioPlayOptions { StartAt = new AudioTime(start) });
+    }
+
+    [Fact]
+    public void Voices_AddUp()
+    {
+        // The second voice plays inside the first one, and its end changes nothing but its own part of the sum.
+        using EngineRig rig = new();
+        _ = rig.Engine.Play(Ramp(rig, 600), new AudioPlayOptions());
+        _ = rig.Engine.Play(Ramp(rig, 100), new AudioPlayOptions { StartAt = new AudioTime(200), Volume = 0.25f });
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(700);
+
+        AssertFrames(
+            700,
+            t =>
+            {
+                float sum = (t < 600 ? t + 1 : 0) + (t is >= 200 and < 300 ? (t - 199) * 0.25f : 0f);
+                return (sum, -sum);
+            },
+            samples);
+    }
+
+    [Fact]
+    public void States_FollowTheVoice()
+    {
+        using EngineRig rig = new();
+        AudioClip clip = rig.Clip(frames: 300);
+
+        // The first voice ends with the first block's last frame, the second starts with the second block's first one and
+        // the third sounds in the second and third block.
+        AudioVoice first = rig.Engine.Play(rig.Clip(frames: BlockFrames), new AudioPlayOptions());
+        AudioVoice second = rig.Engine.Play(clip, new AudioPlayOptions { StartAt = new AudioTime(BlockFrames) });
+        AudioVoice third = rig.Engine.Play(clip, new AudioPlayOptions { StartAt = new AudioTime(300) });
+        rig.Engine.Update();
+        AssertStates(AudioVoiceState.Pending, AudioVoiceState.Pending, AudioVoiceState.Pending);
+        _ = rig.Render(BlockFrames);
+        AssertStates(AudioVoiceState.Finished, AudioVoiceState.Pending, AudioVoiceState.Pending);
+        _ = rig.Render(BlockFrames);
+        AssertStates(AudioVoiceState.Finished, AudioVoiceState.Playing, AudioVoiceState.Playing);
+        _ = rig.Render(BlockFrames);
+        AssertStates(AudioVoiceState.Finished, AudioVoiceState.Finished, AudioVoiceState.Finished);
+
+        // The engine lets go of them at the next Update.
+        Assert.Equal(3, rig.Engine.LiveVoices);
+        Assert.Equal(2, EngineRig.VoiceReferences(clip));
+        rig.Engine.Update();
+        Assert.Equal(0, rig.Engine.LiveVoices);
+        Assert.Equal(0, EngineRig.VoiceReferences(clip));
+        Assert.Equal(AudioFinishReason.Ended, rig.Engine.GetEntry(second.Value).FinishReason);
+
+        void AssertStates(params AudioVoiceState[] expected) =>
+            Assert.Equal(expected, [rig.Engine.GetState(first), rig.Engine.GetState(second), rig.Engine.GetState(third)]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StaleCommand_IsDropped(bool slotReused)
+    {
+        // The calls are made while the voice is pending and reach the mixer once it has ended: with its slot free, or with
+        // the next voice's play right behind them, so the slot's entry is the next voice's already.
+        using EngineRig rig = new(maxVoices: 1);
+        AudioClip clip = Ramp(rig, 100);
+        AudioVoice old = rig.Engine.Play(clip, new AudioPlayOptions());
+        rig.Engine.Update();
+        Assert.True(rig.Engine.SetVolume(old, 4f));
+        Assert.True(rig.Engine.SetPan(old, 1f));
+        Assert.True(rig.Engine.SetPitch(old, 2f));
+        Assert.True(rig.Engine.SetPaused(old, true));
+        Assert.True(rig.Engine.Stop(old));
+        _ = rig.Render(BlockFrames);
+        rig.Engine.Update();
+        AudioVoice next = slotReused ? rig.Engine.Play(clip, new AudioPlayOptions { StartFrame = 40 }) : default;
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(BlockFrames);
+
+        AssertFrames(BlockFrames, t => slotReused && t < 60 ? RampFrame(t + 40) : default, samples);
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(old));
+        Assert.Equal(slotReused ? AudioVoiceState.Finished : AudioVoiceState.None, rig.Engine.GetState(next));
+    }
+
+    [Fact]
+    public void ReusedSlot_StartsTheNewClip()
+    {
+        // Everything the mixer keeps of the first voice differs from what the second one needs.
+        using EngineRig rig = new(maxVoices: 1);
+        AudioClip first = rig.Clip(ClipPayloadWriter.Int16(1, [.. Enumerable.Repeat((short)99, 400)]));
+        AudioPlayOptions options = new() { Volume = 2f, Pan = 1f, StartFrame = 10, StartAt = new AudioTime(300) };
+        AudioVoice old = rig.Engine.Play(first, options);
+        rig.Engine.Update();
+        _ = rig.Render(3 * BlockFrames);
+        rig.Engine.Update();
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, 300), new AudioPlayOptions());
+        Assert.Equal((old.Value.Index, old.Value.Generation + 1), (voice.Value.Index, voice.Value.Generation));
+        rig.Engine.Update();
+        Assert.Equal(AudioVoiceState.Pending, rig.Engine.GetState(voice));
+
+        float[] samples = rig.Render(BlockFrames);
+
+        AssertFrames(BlockFrames, t => RampFrame(t), samples);
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice));
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(old));
+    }
+
+    /// <summary>A stereo clip in which every frame differs from the others, and its sides from each other.</summary>
+    private static AudioClip Ramp(EngineRig rig, int frames)
+    {
+        float[] samples = new float[frames * 2];
+        for (int f = 0; f < frames; f++)
+        {
+            (samples[f * 2], samples[(f * 2) + 1]) = RampFrame(f);
+        }
+
+        return rig.Clip(ClipPayloadWriter.Float32(2, samples));
+    }
+
+    private static (float Left, float Right) RampFrame(long frame) => (frame + 1, -(frame + 1));
+
+    /// <summary>Compares every sample with what <paramref name="expected"/> gives for its frame.</summary>
+    private static void AssertFrames(int frames, Func<int, (float Left, float Right)> expected, float[] actual)
+    {
+        float[] samples = new float[frames * 2];
+        for (int t = 0; t < frames; t++)
+        {
+            (samples[t * 2], samples[(t * 2) + 1]) = expected(t);
+        }
+
+        Assert.Equal(samples, actual);
+    }
+}

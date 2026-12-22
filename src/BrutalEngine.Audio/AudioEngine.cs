@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Audio.Internal;
+using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -23,15 +24,15 @@ namespace BrutalEngine.Audio;
 /// everything.
 /// </para>
 /// <para>
-/// The engine has no mixer yet: <see cref="Play"/>, the calls that change a voice and <see cref="Update"/> queue and
-/// publish what a mixer will read, but nothing is heard, every voice stays <see cref="AudioVoiceState.Pending"/> and the
-/// published commands stay in their ring.
+/// The engine opens no device yet, so nothing asks its mixer for sound: <see cref="Play"/>, the calls that change a voice
+/// and <see cref="Update"/> queue and publish what the mixer will read, but nothing is heard, every voice
+/// stays <see cref="AudioVoiceState.Pending"/> and the published commands stay in their ring.
 /// </para>
 /// <para>
 /// Memory: <see cref="Create"/> allocates everything the engine keeps: the command ring and the staging buffer
 /// (<see cref="AudioEngineOptions.CommandCapacity"/> commands of 64 bytes each), the audio-event ring (2 x
-/// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two) and one 8-byte completion word
-/// per voice in native memory, and the
+/// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two), one 8-byte completion word per
+/// voice, and the mixer's block of 256 stereo frames and its record of each voice in native memory, and the
 /// worker-to-owner ring (4 x <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two) and the
 /// voice and scope tables in managed memory. Only the staging buffer, which holds the calls made since the last
 /// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call finds it
@@ -65,6 +66,7 @@ public sealed class AudioEngine : IAudioEngine
     private readonly ManagedRing<StreamEventEntry> _streamEvents;
     private readonly CommandStaging _staging;
     private readonly VoiceTable _voices;
+    private readonly Mixer _mixer;
     private readonly HandleAllocator _scopes;
     private bool _disposed;
 
@@ -87,9 +89,11 @@ public sealed class AudioEngine : IAudioEngine
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, log);
+            _mixer = new Mixer(_commands, _voices, allocator);
         }
         catch
         {
+            _staging?.Dispose();
             _events?.Dispose();
             _commands?.Dispose();
             _voices.Dispose();
@@ -279,6 +283,7 @@ public sealed class AudioEngine : IAudioEngine
         // the effects; the engine's native memory is freed last. The backend and a given allocator are borrowed and stay
         // as they are, and the engine's own HeapAllocator is stateless, so it holds nothing more to release.
         _voices.Dispose();
+        _mixer.Dispose();
         _staging.Dispose();
         _events.Dispose();
         _commands.Dispose();
@@ -286,6 +291,9 @@ public sealed class AudioEngine : IAudioEngine
 
     /// <summary>Gets the options the engine was created with.</summary>
     internal AudioEngineOptions Options => _options;
+
+    /// <summary>Gets the mixer, which the tests render through until the engine opens a device.</summary>
+    internal Mixer Mixer => _mixer;
 
     /// <summary>Gets the number of slots in the command ring.</summary>
     internal int CommandRingCapacity => _commands.Capacity;
@@ -320,8 +328,8 @@ public sealed class AudioEngine : IAudioEngine
     }
 
     /// <summary>
-    /// The audio side's end of the command ring: takes the oldest published command. The ring has one consumer, which is
-    /// the tests until the mixer exists.
+    /// The audio side's end of the command ring: takes the oldest published command. For tests that stand in for the
+    /// mixer: the ring has one consumer, so they don't render.
     /// </summary>
     /// <param name="command">The command, when there was one; otherwise <see langword="default"/>.</param>
     /// <returns><see langword="false"/> when no published command is left.</returns>
@@ -334,7 +342,7 @@ public sealed class AudioEngine : IAudioEngine
 
     /// <summary>
     /// The audio side's report on a voice, which the owner thread reads in <see cref="GetState"/> and
-    /// <see cref="Update"/>. One thread makes every report; it is the tests' until the mixer exists.
+    /// <see cref="Update"/>. For tests that stand in for the mixer, which makes every report otherwise.
     /// </summary>
     /// <param name="voice">A voice whose play command the audio side has taken.</param>
     /// <param name="state">Its state. After <see cref="AudioVoiceState.Finished"/> the audio side is done with the voice.</param>

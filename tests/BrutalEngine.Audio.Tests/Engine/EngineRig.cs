@@ -12,7 +12,8 @@ namespace BrutalEngine.Audio.Tests.Engine;
 
 /// <summary>
 /// One engine with a leak-checked allocator, clips to play on it and the log it wrote. The rig also stands in for the
-/// audio thread, which doesn't exist yet: it is the command ring's one consumer, and reports on the voices.
+/// audio thread, which doesn't exist yet. A test either renders with <see cref="Render"/>, or has the rig take the commands
+/// and report on the voices in the mixer's place, never both: the command ring has one consumer.
 /// </summary>
 internal sealed class EngineRig : IDisposable
 {
@@ -53,12 +54,25 @@ internal sealed class EngineRig : IDisposable
     public static float Parameter(in AudioCommand command, int word) => BitConverter.UInt32BitsToSingle(command.Parameters[word]);
 
     /// <summary>A stereo clip, so a limit in samples instead of frames shows. The rig disposes it, once.</summary>
-    public AudioClip Clip(int frames = 100, int loopStart = 0)
+    public AudioClip Clip(int frames = 100, int loopStart = 0) =>
+        Clip(ClipPayloadWriter.Int16(2, new short[frames * 2]) with { LoopStart = (uint)loopStart });
+
+    /// <summary>A clip of the samples in a payload. The rig disposes it, once.</summary>
+    public AudioClip Clip(ClipPayloadWriter payload)
     {
-        ClipPayloadWriter payload = ClipPayloadWriter.Int16(2, new short[frames * 2]) with { LoopStart = (uint)loopStart };
         AudioClip clip = AudioClip.Load(payload.Write(), ClipMemory, null).Value;
         _clips.Add(clip);
         return clip;
+    }
+
+    /// <summary>Renders the next frames, as the audio thread will, and returns their samples: left, then right.</summary>
+    public float[] Render(int frames)
+    {
+        // NaN first, so a sample the mixer doesn't write shows.
+        float[] samples = new float[frames * 2];
+        Array.Fill(samples, float.NaN);
+        Engine.Mixer.Render(samples);
+        return samples;
     }
 
     /// <summary>Takes every published command.</summary>
