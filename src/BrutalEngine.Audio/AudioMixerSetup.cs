@@ -21,7 +21,7 @@ namespace BrutalEngine.Audio;
 /// </para>
 /// <para>
 /// Setting a property checks nothing, and the audio engine takes no mixer setup yet. A valid setup follows the rules in
-/// the property docs here and on <see cref="AudioBusSetup"/>.
+/// the property docs here and on <see cref="AudioBusSetup"/>; <see cref="FromJson"/> returns only valid ones.
 /// </para>
 /// <para>
 /// An immutable record. <see cref="Buses"/> is kept as given, not copied: equality is the compiler's record equality,
@@ -29,8 +29,8 @@ namespace BrutalEngine.Audio;
 /// </para>
 /// <para>
 /// Safe to read from any thread while no thread changes the lists it holds. Creating a setup, with
-/// <see cref="Default"/> or a <see langword="with"/> expression too, allocates it; no other public member allocates,
-/// except <c>ToString</c>.
+/// <see cref="Default"/>, <see cref="FromJson"/> or a <see langword="with"/> expression too, allocates it; no other
+/// public member allocates, except <c>ToString</c>.
 /// </para>
 /// </remarks>
 public sealed record AudioMixerSetup
@@ -65,6 +65,60 @@ public sealed record AudioMixerSetup
     /// built-in ones; none of them <see langword="null"/>.
     /// </value>
     public IReadOnlyList<AudioBusSetup> Buses { get; init; } = [];
+
+    /// <summary>Reads a mixer setup from its JSON form, a project's <c>*.audiomixer.json</c> file, and checks it.</summary>
+    /// <remarks>
+    /// <para>
+    /// The root is an object with <c>version</c> (1) and <c>buses</c>, a list of objects with the properties of
+    /// <see cref="AudioBusSetup"/> under their camelCase names, in any order (its effects aren't read yet); one left out has
+    /// its default, and only a bus's <c>name</c> must be there. A number is read as the nearest <see cref="float"/>.
+    /// </para>
+    /// <para>The failures, in the order they are checked, <see cref="ErrorKind.InvalidData"/> unless stated:</para>
+    /// <list type="number">
+    /// <item><description>More than 1 MiB, before anything is parsed.</description></item>
+    /// <item><description>
+    /// Malformed JSON anywhere (a byte order mark, a comment and a trailing comma included), nesting deeper than 32 objects
+    /// and arrays, a root that isn't an object or has a property name with an escaped lone surrogate, or a second
+    /// <c>version</c>.
+    /// </description></item>
+    /// <item><description>
+    /// <c>version</c> missing, below 1 or not an <see cref="int"/> written as a whole number; a higher one is
+    /// <see cref="ErrorKind.Unsupported"/>, whatever else the setup holds.
+    /// </description></item>
+    /// <item><description>
+    /// An unknown property (names are case-sensitive), a repeated one, or a value of the wrong JSON type,
+    /// <see langword="null"/> included; a string that isn't valid text is one too.
+    /// </description></item>
+    /// <item><description>
+    /// A <see langword="null"/> in a list, a missing name, or a number too large for a <see cref="float"/>.
+    /// </description></item>
+    /// <item><description>
+    /// A rule a valid setup follows, as its message says: <c>mixer setup: bus 1 'cave': Volume is 5, expected 0 to 4</c>.
+    /// </description></item>
+    /// </list>
+    /// <para>
+    /// The message of a failure before the last starts with <c>mixer setup JSON: </c>, then names the JSON path where it
+    /// has one, then the problem, for example <c>mixer setup JSON: buses[1].name: missing</c>. A
+    /// failure of the second or fourth item, but for a root of <see langword="null"/>, also has the position where the
+    /// parser stopped, as in <c>(line 3, column 14)</c>. Both count from 1, columns in bytes. A path or a value from the
+    /// file is cut to its first 256 characters, with <c>...</c> after them, and everything in it but printable ASCII is
+    /// written as <c>\uXXXX</c>.
+    /// </para>
+    /// <para>
+    /// Safe to call from any thread. Never throws because of the input. Reads through source-generated metadata, not
+    /// reflection, so it works under NativeAOT. Allocates.
+    /// </para>
+    /// </remarks>
+    /// <param name="utf8">The mixer setup as UTF-8 JSON, without a byte order mark. Not kept.</param>
+    /// <returns>
+    /// The setup with the buses the file lists, in its order, without adding the built-in ones it leaves out; or an error
+    /// naming the first failure.
+    /// </returns>
+    public static Result<AudioMixerSetup> FromJson(ReadOnlySpan<byte> utf8)
+    {
+        Result<AudioMixerSetup> setup = MixerSetupJson.Read(utf8);
+        return setup.IsSuccess && setup.Value.Resolve().TryGetError(out EngineError error) ? error : setup;
+    }
 
     /// <summary>
     /// Checks the setup and returns every bus it stands for: the ones in <see cref="Buses"/> in their order, then the
@@ -243,17 +297,24 @@ public sealed record AudioMixerSetup
 
     private static EngineError Invalid(string problem) => new(ErrorKind.InvalidData, "mixer setup: " + problem);
 
-    /// <summary>A name as a message shows it: cut to its first 64 characters, with everything but printable ASCII escaped.</summary>
-    private static string Printable(string name)
+    /// <summary>
+    /// Text from a setup or its file as a message shows it: cut to its first characters, then <c>...</c> if there are more,
+    /// with everything but printable ASCII written as <c>\uXXXX</c>.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    /// <param name="maxChars">The most characters of it to show; an escaped one counts as one.</param>
+    /// <returns>The text to show, without quotes around it. Allocates.</returns>
+    /// <remarks>Safe to call from any thread.</remarks>
+    internal static string Printable(string text, int maxChars = MaxShownChars)
     {
         StringBuilder printable = new();
-        foreach (char c in name.AsSpan(0, Math.Min(name.Length, MaxShownChars)))
+        foreach (char c in text.AsSpan(0, Math.Min(text.Length, maxChars)))
         {
             _ = c is >= ' ' and <= '~'
                 ? printable.Append(c)
                 : printable.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}");
         }
 
-        return name.Length > MaxShownChars ? printable.Append("...").ToString() : printable.ToString();
+        return text.Length > maxChars ? printable.Append("...").ToString() : printable.ToString();
     }
 }

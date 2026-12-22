@@ -316,6 +316,7 @@ static BrutalEngine.Audio.AudioEngineOptions.operator ==(BrutalEngine.Audio.Audi
 static BrutalEngine.Audio.AudioFormat.operator !=(BrutalEngine.Audio.AudioFormat left, BrutalEngine.Audio.AudioFormat right) -> bool
 static BrutalEngine.Audio.AudioFormat.operator ==(BrutalEngine.Audio.AudioFormat left, BrutalEngine.Audio.AudioFormat right) -> bool
 static BrutalEngine.Audio.AudioMixerSetup.Default.get -> BrutalEngine.Audio.AudioMixerSetup!
+static BrutalEngine.Audio.AudioMixerSetup.FromJson(System.ReadOnlySpan<byte> utf8) -> BrutalEngine.Core.Result<BrutalEngine.Audio.AudioMixerSetup!>
 static BrutalEngine.Audio.AudioMixerSetup.operator !=(BrutalEngine.Audio.AudioMixerSetup? left, BrutalEngine.Audio.AudioMixerSetup? right) -> bool
 static BrutalEngine.Audio.AudioMixerSetup.operator ==(BrutalEngine.Audio.AudioMixerSetup? left, BrutalEngine.Audio.AudioMixerSetup? right) -> bool
 static BrutalEngine.Audio.AudioPlayOptions.operator !=(BrutalEngine.Audio.AudioPlayOptions left, BrutalEngine.Audio.AudioPlayOptions right) -> bool
