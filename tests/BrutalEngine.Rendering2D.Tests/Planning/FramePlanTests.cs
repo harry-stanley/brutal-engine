@@ -338,6 +338,7 @@ public sealed partial class FramePlanTests
         for (int frame = 0; frame < frames; frame++)
         {
             plan.Plan(views, sizes, _batched);
+            plan.PlanView(frame % views.Length, new TargetSize(40 + (frame % 60), 100));
             for (int place = 0; place < plan.Count; place++)
             {
                 checksum += plan[place].FirstInstance + ((long)plan.GetPlan(place).Batches.Length * plan.InstanceCount);

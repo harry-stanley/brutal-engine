@@ -17,7 +17,8 @@ namespace BrutalEngine.Rendering2D.Internal.Planning;
 /// which grows when a frame needs more.
 /// </para>
 /// <para>
-/// After a <see cref="Plan"/> that failed there is no plan, as after <see cref="Clear"/>: <see cref="Count"/> is 0.
+/// After a <see cref="Plan"/> or <see cref="PlanView"/> that failed there is no plan, as after <see cref="Clear"/>:
+/// <see cref="Count"/> is 0. Only a <see cref="PlanView"/> of a place that has no view leaves the plan as it is.
 /// </para>
 /// <para>
 /// Not thread-safe: the renderer's owner thread is the only caller. All unmanaged memory comes from the allocator given to
@@ -35,7 +36,7 @@ internal sealed unsafe class FramePlan : IDisposable
     private readonly PlannedView[] _views;
     private readonly int[] _places;
 
-    // The modes of the last Plan.
+    // The modes of the last Plan, for PlanView.
     private readonly LayerSortMode[] _layerModes = new LayerSortMode[RenderLayer.Count];
 
     // Room for _maxInstances packet indices and _batchCapacity batches. The views' parts follow each other in drawing order
@@ -162,6 +163,54 @@ internal sealed unsafe class FramePlan : IDisposable
             {
                 Store(place, RunPlanner(place));
             }
+        }
+        catch
+        {
+            Clear();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Plans one view again for a new size of its target: afterwards its plan is what a new <see cref="Plan"/> of all views
+    /// with that size would give it. The other views keep their indices and batches.
+    /// </summary>
+    /// <param name="place">The view's place in drawing order.</param>
+    /// <param name="size">The new size of its target.</param>
+    /// <remarks>
+    /// It reads the packet as it is now, and the layers' sort modes as <see cref="Plan"/> got them. The views before it are
+    /// run through the planner once more, because the view's sort depends on the slots they took: when every view has a new
+    /// size, <see cref="Plan"/> is cheaper. Storage of the views after it moves when the view draws more or less than
+    /// before, so every span read from the plan is invalid afterwards.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="place"/> has no view. The plan stays as it is.</exception>
+    /// <exception cref="ObjectDisposedException">The packet of this view or of one before it is disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The views would draw more sprites than <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> together.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <see cref="Camera2D.ComputeView"/> refuses the size. The message names the view by its index in the last
+    /// <see cref="Plan"/>.
+    /// </exception>
+    /// <exception cref="StaleHandleException">As for <see cref="Plan"/>.</exception>
+    /// <exception cref="OutOfMemoryException">The allocator can't provide the memory to grow.</exception>
+    public void PlanView(int place, TargetSize size)
+    {
+        // Throws for a place without a view, with the plan as it was.
+        _ = this[place];
+        try
+        {
+            ref PlannedView view = ref _views[_places[place]];
+            view.Camera = Check(view.View, _places[place], size);
+
+            // The slots as a new Plan would have them when it comes to this view.
+            _scratch.BeginFrame();
+            for (int earlier = 0; earlier < place; earlier++)
+            {
+                _ = RunPlanner(earlier);
+            }
+
+            Store(place, RunPlanner(place));
         }
         catch
         {
