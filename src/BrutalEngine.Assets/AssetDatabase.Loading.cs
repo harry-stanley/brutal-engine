@@ -91,7 +91,7 @@ public sealed partial class AssetDatabase
         return new AssetHandle<T>(record.Handle);
     }
 
-    /// <summary>Gets the object of an asset through its handle.</summary>
+    /// <summary>Gets the object of an asset through its handle. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <param name="asset">
@@ -116,7 +116,7 @@ public sealed partial class AssetDatabase
         return true;
     }
 
-    /// <summary>Gets the object of a loaded asset through its handle.</summary>
+    /// <summary>Gets the object of a loaded asset through its handle. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <returns>The object. The database owns it, so the caller never disposes it.</returns>
@@ -132,7 +132,7 @@ public sealed partial class AssetDatabase
         return asset;
     }
 
-    /// <summary>Gets the id of the asset a handle names.</summary>
+    /// <summary>Gets the id of the asset a handle names. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <returns>The id the asset was loaded with.</returns>

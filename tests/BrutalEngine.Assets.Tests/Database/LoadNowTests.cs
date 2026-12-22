@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Assets.Packs;
@@ -16,6 +17,9 @@ namespace BrutalEngine.Assets.Tests.Database;
 /// <summary>Loading assets synchronously and reading them through their handles (docs/design/assets.md section 3).</summary>
 public sealed class LoadNowTests : IDisposable
 {
+    // Rounds of the allocation window: enough that one stray allocation per call can't hide.
+    private const int AllocationRounds = 1_000;
+
     private readonly RecordingSink _sink = new();
     private readonly Logger _logger;
     private readonly List<AssetPack> _opened = [];
@@ -432,6 +436,43 @@ public sealed class LoadNowTests : IDisposable
                     break;
             }
         }
+    }
+
+    [Fact]
+    public void Readers_DoNotAllocate()
+    {
+        Mount(Entry(1, "BLOB", [1, 2]), Entry(2, "hero", [2]));
+        AssetHandle<BytesAsset> bytes = _database.LoadNow<BytesAsset>(Id(1)).Value;
+        AssetHandle<Hero> hero = _database.LoadNow<Hero>(Id(2)).Value;
+        AssetId[] ids = [Id(1), Id(2)];
+        _ = Exercise(bytes, hero, ids, 1);
+
+        // A collection between warm-up and the window rebuilds any cache that only a weak handle keeps.
+        GC.Collect();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long checksum = Exercise(bytes, hero, ids, AllocationRounds);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+
+        // Per round: 2 bytes twice, the name's 36 characters twice, and the two ids.
+        Assert.Equal(AllocationRounds * (4L + 72L + 2L), checksum);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private long Exercise(AssetHandle<BytesAsset> bytes, AssetHandle<Hero> hero, AssetId[] ids, int rounds)
+    {
+        long checksum = 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            checksum += _database.TryGet(bytes, out BytesAsset? asset) ? asset.Data.Length : 0;
+            checksum += _database.TryGet(hero, out Hero? loaded) ? loaded.Name.Length : 0;
+            checksum += _database.Get(bytes).Data.Length + _database.Get(hero).Name.Length;
+            checksum += _database.GetId(bytes) == ids[0] ? 1 : 0;
+            checksum += _database.GetId(hero) == ids[1] ? 1 : 0;
+        }
+
+        return checksum;
     }
 
     private static string ReadAll(AssetContentSource source)
