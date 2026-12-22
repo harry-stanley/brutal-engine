@@ -1,0 +1,26 @@
+using System;
+
+namespace BrutalEngine.Input;
+
+/// <summary>The settings of an <see cref="InputService"/>: the map it starts with.</summary>
+/// <remarks>
+/// An immutable record, safe to use from any thread. Setting a property checks nothing: the constructor of
+/// <see cref="InputService"/> checks the options it is given.
+/// </remarks>
+public sealed record InputOptions
+{
+    /// <summary>The input map the service starts with. Not copied: a map is immutable, and services can share one.</summary>
+    /// <value>Required; must not be <see langword="null"/>.</value>
+    public required InputMap Map { get; init; }
+
+    /// <summary>Throws if an option is missing; returns normally otherwise. Safe to call from any thread.</summary>
+    /// <exception cref="ArgumentNullException"><see cref="Map"/> is <see langword="null"/>. The message names it.</exception>
+    internal void Validate()
+    {
+        const string Parameter = "options";
+        if (Map is null)
+        {
+            throw new ArgumentNullException(Parameter, "InputOptions.Map must not be null.");
+        }
+    }
+}
