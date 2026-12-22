@@ -24,6 +24,9 @@ public sealed class SdlAudioBackendTests : IDisposable
 
     private const string DummyRunning = "Information Audio: SDL's audio subsystem is running on the 'dummy' driver.";
 
+    private const string MissingRefused =
+        $"Information Audio: SDL refused the hint SDL_AUDIO_DRIVER={MissingDriver}: the SDL_AUDIO_DRIVER or SDL_AUDIODRIVER environment variable, or another SDL user's override of the hint, wins.";
+
     private const SdlInitFlags Nothing = 0;
 
     private readonly RecordingSink _sink = new();
@@ -186,20 +189,37 @@ public sealed class SdlAudioBackendTests : IDisposable
         Assert.Equal(-1, SdlMixer.PInvoke.GetNumAudioDecoders());
     }
 
-    [Fact]
-    public void Create_EnvironmentDriver_WinsOverTheOption()
+    [Theory]
+    [InlineData("SDL_AUDIO_DRIVER")]
+    [InlineData("SDL_AUDIODRIVER")]
+    public void Create_EnvironmentDriver_WinsOverTheOption(string name)
     {
-        using var variable = NativeEnvironmentVariable.Set(DriverVariable, "dummy");
+        using var variable = NativeEnvironmentVariable.Set(name, "dummy");
         using IAudioBackend backend = Create(MissingDriver);
 
         Assert.Equal("dummy", Sdl.PInvoke.GetCurrentAudioDriver());
-        string refused = $"Information Audio: SDL refused the hint {DriverVariable}={MissingDriver}: the {DriverVariable} environment variable overrides it.";
-        Assert.Equal([refused, DummyRunning], _sink.Entries);
+        Assert.Equal([MissingRefused, DummyRunning], _sink.Entries);
 
         backend.Dispose();
 
-        string notReset = $"Debug Audio: SDL had no hint {DriverVariable} to reset: the {DriverVariable} environment variable overrides it.";
-        Assert.Equal([refused, DummyRunning, notReset], _sink.Entries);
+        Assert.Equal([MissingRefused, DummyRunning], _sink.Entries);
+    }
+
+    [Fact]
+    public void Dispose_DriverOverriddenElsewhere_KeepsTheOverride()
+    {
+        // Keeps SDL running after the backend: SDL_Quit would clear the override.
+        using OtherSdlUser events = new(SdlInitFlags.Events);
+        events.Start();
+        Assert.NotEqual(0, Sdl.PInvoke.SetHintWithPriority(DriverVariable, "dummy", SdlHintPriority.Override));
+        using IAudioBackend backend = Create(MissingDriver);
+
+        Assert.Equal("dummy", Sdl.PInvoke.GetCurrentAudioDriver());
+
+        backend.Dispose();
+
+        Assert.Equal("dummy", Sdl.PInvoke.GetHint(DriverVariable));
+        Assert.Equal([MissingRefused, DummyRunning], _sink.Entries);
     }
 
     [Fact]
@@ -231,12 +251,11 @@ public sealed class SdlAudioBackendTests : IDisposable
         }
     }
 
-    // With the environment variable set: the refused hint, the driver in use, then the reset Dispose can't make. Without
-    // it: the subsystem that didn't start.
+    // Every line Create can log. With the environment variable set: the refused hint, then the driver in use. Without it:
+    // the subsystem that didn't start.
     [Theory]
     [InlineData(1, "dummy")]
     [InlineData(2, "dummy")]
-    [InlineData(3, "dummy")]
     [InlineData(1, null)]
     public void Create_LoggerThrows_UndoesTheSteps(int line, string? environmentDriver)
     {

@@ -18,17 +18,15 @@ internal sealed class SdlAudioSession : IAudioBackend
 
     private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly StartSteps _steps;
-    private readonly LogCategory _log;
 
     // SDL's message when its audio subsystem didn't start; otherwise null.
     private readonly string? _startError;
     private bool _disposed;
 
-    private SdlAudioSession(StartSteps steps, string? startError, LogCategory log)
+    private SdlAudioSession(StartSteps steps, string? startError)
     {
         _steps = steps;
         _startError = startError;
-        _log = log;
     }
 
     // What a start has done so far, so that stopping undoes exactly that and nothing another SDL user started.
@@ -82,10 +80,15 @@ internal sealed class SdlAudioSession : IAudioBackend
             bool hintRefused = false;
             if (options.Driver is { } driver)
             {
-                // Recorded before the call: a hint set but not recorded would never be reset, while resetting one SDL
-                // refused only logs.
-                steps |= StartSteps.DriverHint;
-                hintRefused = Sdl.PInvoke.SetHint(DriverHint, driver) == 0;
+                if (Sdl.PInvoke.SetHint(DriverHint, driver) != 0)
+                {
+                    steps |= StartSteps.DriverHint;
+                }
+                else
+                {
+                    // Not a step to undo: resetting the hint would remove another user's override.
+                    hintRefused = true;
+                }
             }
 
             Result audio = SdlAudioCheck.Check(Sdl.PInvoke.InitSubSystem(SdlInitFlags.Audio), "SDL_InitSubSystem");
@@ -98,8 +101,8 @@ internal sealed class SdlAudioSession : IAudioBackend
 
             if (hintRefused)
             {
-                // Not an error: the environment variable of the same name wins (section 6).
-                log.Information($"SDL refused the hint {DriverHint}={options.Driver}: the {DriverHint} environment variable overrides it.");
+                // Not an error (section 6). SDL also reads SDL 2's name of the variable.
+                log.Information($"SDL refused the hint {DriverHint}={options.Driver}: the {DriverHint} or SDL_AUDIODRIVER environment variable, or another SDL user's override of the hint, wins.");
             }
 
             string? startError = audio.TryGetError(out EngineError error) ? error.Message : null;
@@ -112,11 +115,11 @@ internal sealed class SdlAudioSession : IAudioBackend
                 log.Warning($"SDL's audio subsystem didn't start, so no playback device can be opened: {startError}");
             }
 
-            return new Result<IAudioBackend>(new SdlAudioSession(steps, startError, log));
+            return new Result<IAudioBackend>(new SdlAudioSession(steps, startError));
         }
         catch
         {
-            Stop(steps, log);
+            Stop(steps);
             throw;
         }
     }
@@ -146,8 +149,8 @@ internal sealed class SdlAudioSession : IAudioBackend
     }
 
     /// <summary>
-    /// Undoes the start's steps on the owner thread, in reverse; later calls there do nothing. A driver hint SDL doesn't
-    /// have to reset, because it refused it, is logged at <c>Debug</c> after every SDL call.
+    /// Undoes the start's steps on the owner thread, in reverse; later calls there do nothing. Writes no
+    /// log line, so the logger's clock can't make it throw.
     /// </summary>
     public void Dispose()
     {
@@ -158,20 +161,23 @@ internal sealed class SdlAudioSession : IAudioBackend
         }
 
         _disposed = true;
-        Stop(_steps, _log);
+        Stop(_steps);
     }
 
-    // Teardown returns nothing to check. Every native call comes before the log line, so a log call that throws (the
-    // logger's TimeProvider) can't skip one.
-    private static void Stop(StartSteps steps, LogCategory log)
+    // Teardown returns nothing to check, and writes no log line, so a throwing logger can't stop it part-way.
+    private static void Stop(StartSteps steps)
     {
         if ((steps & StartSteps.Subsystem) != 0)
         {
             Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Audio);
         }
 
-        // SDL_ResetHint returns false when SDL has no such hint: the environment variable refused it when it was set.
-        bool hintMissing = (steps & StartSteps.DriverHint) != 0 && Sdl.PInvoke.ResetHint(DriverHint) == 0;
+        if ((steps & StartSteps.DriverHint) != 0)
+        {
+            // False only when SDL has no such hint any more, because another user stopped SDL: nothing is left to undo.
+            _ = Sdl.PInvoke.ResetHint(DriverHint);
+        }
+
         if ((steps & StartSteps.Mixer) != 0)
         {
             // MIX_Quit itself, which is counted, not BRUTAL's SdlMixer.Quit: the wrapper also frees the callback handles
@@ -183,11 +189,6 @@ internal sealed class SdlAudioSession : IAudioBackend
         if (Sdl.PInvoke.WasInit(0) == 0)
         {
             Sdl.PInvoke.Quit();
-        }
-
-        if (hintMissing)
-        {
-            log.Debug($"SDL had no hint {DriverHint} to reset: the {DriverHint} environment variable overrides it.");
         }
     }
 

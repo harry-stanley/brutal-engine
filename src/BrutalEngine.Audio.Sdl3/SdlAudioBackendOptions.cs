@@ -23,7 +23,8 @@ public sealed record SdlAudioBackendOptions
 
     /// <summary>
     /// The SDL audio driver to ask for, for example <c>dummy</c>, which plays nothing. The <c>SDL_AUDIO_DRIVER</c>
-    /// environment variable, when it is set, wins over it.
+    /// environment variable, or SDL 2's <c>SDL_AUDIODRIVER</c>, wins over it when it is set, and so does another SDL
+    /// user's override of SDL's <c>SDL_AUDIO_DRIVER</c> hint.
     /// </summary>
     /// <value>
     /// <see langword="null"/> by default, meaning SDL's choice; otherwise must not be empty or white space.

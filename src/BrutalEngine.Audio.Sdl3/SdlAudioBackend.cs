@@ -35,8 +35,9 @@ public static class SdlAudioBackend
     /// <para>
     /// SDL is process-wide and counts its users. The backend works whether the rest of SDL, a window's video for example,
     /// starts before it, after it or never, and <see cref="IDisposable.Dispose"/> undoes only what this call did: it
-    /// releases the audio subsystem, resets the driver hint and releases SDL_mixer, then stops SDL when no subsystem is
-    /// left running. Neither call may overlap another thread that is starting or stopping SDL.
+    /// releases the audio subsystem, resets the driver hint if it set one and releases SDL_mixer, then stops SDL when no
+    /// subsystem is left running. It writes no log line of its own, so a throwing logger can't stop it part-way.
+    /// Neither call may overlap another thread that is starting or stopping SDL.
     /// </para>
     /// <para>
     /// Every member of the backend, <see cref="IDisposable.Dispose"/> included, throws <see cref="WrongThreadException"/>
