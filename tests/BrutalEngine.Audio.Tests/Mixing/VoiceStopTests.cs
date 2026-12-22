@@ -387,23 +387,31 @@ public sealed class VoiceStopTests
     [Fact]
     public void DisposedClip_FreedOnTheOwnerThread()
     {
-        // The other thread renders. Each clip repeats until this thread has seen it play and disposes it; the engine frees
-        // its samples as soon as it sees the voice finished. They are 1 until then and NaN after it.
+        // The other thread renders. This one disposes every third clip before the mixer knows of it, and the others once it
+        // has seen them play. Half of the clips repeat for good. The rest play up to 16 times, so they can end by themselves
+        // while their stop is on its way. The engine frees a clip's samples as soon as it sees the voice finished: they are 1
+        // until then and NaN after it.
         const int Plays = 2_000;
         using KeepingAllocator memory = new(reuse: false);
         using EngineRig rig = new(maxVoices: 1);
-        int stopped = 0;
+        int right = 0;
 
         (_, long nans, _) = RenderDuring(rig, goesOn =>
         {
             for (int i = 0; i < Plays && goesOn(); i++)
             {
+                bool pending = i % 3 == 0;
+                int loops = i % 2 == 0 ? -1 : i % 16;
                 AudioVoice voice;
                 using (var clip = AudioClip.Create(Ones(1 + (i % 600)), new AudioFormat(48_000, 2), memory))
                 {
-                    voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 });
-                    rig.Engine.Update();
-                    while (rig.Engine.GetState(voice) != AudioVoiceState.Playing && goesOn())
+                    voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = loops });
+                    if (!pending)
+                    {
+                        rig.Engine.Update();
+                    }
+
+                    while (!pending && rig.Engine.GetState(voice) == AudioVoiceState.Pending && goesOn())
                     {
                     }
                 }
@@ -413,11 +421,13 @@ public sealed class VoiceStopTests
                     rig.Engine.Update();
                 }
 
-                stopped += memory.Live == 0 && rig.Engine.GetEntry(voice.Value).FinishReason == AudioFinishReason.ClipDisposed ? 1 : 0;
+                AudioFinishReason reason = rig.Engine.GetEntry(voice.Value).FinishReason;
+                bool expected = reason == AudioFinishReason.ClipDisposed || (reason == AudioFinishReason.Ended && !pending && loops >= 0);
+                right += expected && memory.Live == 0 ? 1 : 0;
             }
         });
 
-        Assert.Equal((Plays, 0L), (stopped, nans));
+        Assert.Equal((Plays, 0L), (right, nans));
         Assert.Equal([Environment.CurrentManagedThreadId], memory.FreeingThreads);
     }
 
