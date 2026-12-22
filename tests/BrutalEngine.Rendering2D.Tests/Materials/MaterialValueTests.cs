@@ -20,7 +20,8 @@ public sealed class MaterialValueTests
 
         // 0 and -0 are equal, and so are two NaNs.
         AssertSame(Parameter() with { Value = Vector4.Zero, Min = 0f }, Parameter() with { Value = -Vector4.Zero, Min = -0f });
-        AssertSame(Parameter() with { Value = new Vector4(float.NaN), Max = float.NaN }, Parameter() with { Value = new Vector4(float.NaN), Max = float.NaN });
+        MaterialParameter2D notNumbers = Parameter() with { Value = new Vector4(float.NaN), Min = float.NaN, Max = float.NaN };
+        AssertSame(notNumbers, notNumbers);
 
         MaterialParameter2D parameter = Parameter();
         AssertSame(parameter, Parameter());

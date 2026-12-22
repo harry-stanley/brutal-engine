@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using BrutalEngine.Rendering2D.Materials;
 using Xunit;
 
@@ -113,6 +114,7 @@ public sealed class MaterialParameterTests
             (number with { Name = "a-b", Type = Undefined }, "a-b: the name "),
             (number with { Type = Undefined, Max = float.NaN }, "amount: 5 is not "),
             (color with { Max = float.NaN }, "amount: Min is 0 and Max is NaN, but both must be finite"),
+            (number with { Min = float.PositiveInfinity, Max = 1f }, "amount: Min is Infinity and Max is 1, but both must be finite"),
             (color with { Min = 2f }, "amount: Min is 2 and Max is 1, but Min must not be above Max"),
             (whole with { Min = 5.5f }, "amount: Min is 5.5 and Max is 5, but Min must not be above Max"),
             (With(color with { Max = 2f }, 0, 3f), "amount: Min is 0 and Max is 2, but a Color's are"),
@@ -126,6 +128,23 @@ public sealed class MaterialParameterTests
     }
 
     [Fact]
+    public void Name_TakesOnlyAsciiLettersDigitsAndUnderscores()
+    {
+        // Every char in turn, as the last of 64, so that the check has to read the whole name.
+        string prefix = new('a', 63);
+        StringBuilder accepted = new();
+        for (int c = 0; c <= char.MaxValue; c++)
+        {
+            if (new MaterialParameter2D { Name = prefix + (char)c }.TryValidate(out _))
+            {
+                accepted.Append((char)c);
+            }
+        }
+
+        Assert.Equal("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz", accepted.ToString());
+    }
+
+    [Fact]
     public void BadName_IsCutAndEscaped()
     {
         const string Rule = ": the name must be 1 to 64 ASCII letters, digits or underscores.";
@@ -134,6 +153,10 @@ public sealed class MaterialParameterTests
         // 300 characters: the first 64 are kept, and the line break is one of them.
         string name = "a\n" + new string('b', 298);
         Assert.Equal("a\\u000A" + new string('b', 62) + "..." + Rule, Problem(parameter with { Name = name }));
+
+        // 64 characters are kept whole.
+        string longest = new string('b', 63) + "-";
+        Assert.Equal(longest + Rule, Problem(parameter with { Name = longest }));
 
         // Everything but printable ASCII is escaped: DEL, a line separator, a right-to-left override, half a pair.
         Assert.Equal(" \\u007F~\\u2028\\u202E\\uD83D" + Rule, Problem(parameter with { Name = " \u007F~\u2028\u202E\uD83D" }));
