@@ -401,21 +401,24 @@ public sealed class LoadNowTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void LoaderExceptionWithoutText_FailsItsLoad(bool messageThrows, bool textThrows)
+    [InlineData(TextlessException.Throws, TextlessException.Throws)]
+    [InlineData(TextlessException.Throws, "a text")]
+    [InlineData("a message", TextlessException.Throws)]
+    [InlineData(null, null)]
+    [InlineData("", "")]
+    [InlineData("", "a text")]
+    public void LoaderExceptionWithoutText_FailsItsLoad(string? message, string? text)
     {
         Mount(Entry(1, "strm", [1]));
-        _streaming.OnCall = () => throw new TextlessException(messageThrows, textThrows);
+        _streaming.OnCall = () => throw new TextlessException(message, text);
 
         EngineError error = _database.LoadNow<Hero>(Id(1)).Error;
 
-        // Whichever text can't be read, the exception's type stands in for it.
-        string message = messageThrows ? typeof(TextlessException).ToString() : "a message";
-        string text = textThrows ? typeof(TextlessException).ToString() : "a text";
-        Assert.Equal(new EngineError(ErrorKind.Unspecified, $"asset {Id(1)}: its loader {typeof(TestLoader)} threw: {message}"), error);
-        Assert.Equal([$"Error Assets: Asset {Id(1)} failed to load, because its loader {typeof(TestLoader)} threw: {text}"], _sink.Entries);
+        // Whichever text is missing or can't be read, the exception's type stands in for it.
+        string inError = message == "a message" ? message : typeof(TextlessException).ToString();
+        string inLog = text == "a text" ? text : typeof(TextlessException).ToString();
+        Assert.Equal(new EngineError(ErrorKind.Unspecified, $"asset {Id(1)}: its loader {typeof(TestLoader)} threw: {inError}"), error);
+        Assert.Equal([$"Error Assets: Asset {Id(1)} failed to load, because its loader {typeof(TestLoader)} threw: {inLog}"], _sink.Entries);
         Assert.Equal(ErrorKind.Unavailable, Assert.Single(_streaming.Sources).OpenRead().Error.Kind);
 
         // Nothing is kept, and the database works afterwards.

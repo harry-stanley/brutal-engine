@@ -55,7 +55,8 @@ public sealed partial class AssetDatabase
     /// through its loader once the asset has no references left (<see cref="ProcessCompletions"/>), or when the database is
     /// disposed. The loader runs inside this call, whatever its <see cref="AssetLoaderTraits.Thread"/>. This is for start-up
     /// and loading screens: it blocks while it reads, and allocates. An exception that <see cref="AssetPack.ReadContent"/>
-    /// throws, from the pack's own stream, reaches the caller; nothing is kept then.
+    /// throws, from the pack's own stream, reaches the caller; nothing is kept then. So does one from the log call for a
+    /// loader's exception, as when a log sink runs out of memory.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
