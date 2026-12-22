@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Self-test for release-checksums.sh. The tier job runs it, and release.yml runs it before the script lists a release's
 # assets, so a broken script fails loudly instead of publishing wrong checksums. Each case makes files in a scratch
-# folder and checks the script's exit code, its messages and its SHA256SUMS, which sha256sum --check then reads in a flat
-# copy of the files, as a downloader would.
+# folder and checks the script's exit code, its messages and its SHA256SUMS, which sha256sum --check then reads in a
+# flat copy of the files, as a downloader would. A "skip" line names rows this machine can't run.
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/release-checksums.sh"
@@ -54,6 +54,11 @@ expect() {
   fi
 }
 
+# skip <text>: names rows that don't run here, and why. They count neither as ok nor as failed.
+skip() {
+  echo "skip  $1"
+}
+
 # wrote <line>...: the last run succeeded without a message, and SHA256SUMS holds exactly these lines.
 wrote() {
   [ "$status" -eq 0 ] && [ -z "$output$errors" ] && printf '%s\n' "$@" | cmp -s - SHA256SUMS
@@ -91,6 +96,9 @@ kept() {
 # Files in folders of their own. By byte value Z comes before a; in most languages' order it comes after b, so the case
 # also runs in such a locale where there is one.
 collating=$(grep -Eim1 '^en_(US|GB)\.utf-?8$' < <(locale -a 2> /dev/null) || true)
+if [ -z "$collating" ]; then
+  skip "files in different folders, in a language's locale: no en_US or en_GB UTF-8 locale is installed"
+fi
 for locale in C ${collating:+"$collating"}; do
   fresh
   file linux/b.zip "$TEXT_1"
@@ -134,7 +142,9 @@ expect "a folder is refused" refused "folder doesn't exist or isn't a readable f
 file folder/b.zip ""
 run_script SHA256SUMS a.zip folder/b.zip
 expect "an empty file is refused" refused "folder/b.zip is empty"
-if [ "$(id -u)" -ne 0 ]; then # root can read every file
+if [ "$(id -u)" -eq 0 ]; then
+  skip "an unreadable file is refused: root can read every file"
+else
   file folder/c.zip "$TEXT_1"
   chmod a-r folder/c.zip
   run_script SHA256SUMS a.zip folder/c.zip
