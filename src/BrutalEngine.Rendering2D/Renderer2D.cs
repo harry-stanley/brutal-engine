@@ -276,7 +276,19 @@ public sealed class Renderer2D : IDisposable
             sizes[i] = SizeOfTarget(views[i], i);
         }
 
+        PrepareSized(views, sizes);
+    }
+
+    /// <summary>
+    /// The rest of <see cref="Prepare"/>, once the targets are known. Tests on a device without a window call it with the sizes
+    /// of textures that they then give to <see cref="Record"/> as images.
+    /// </summary>
+    /// <param name="views">The views, whose targets aren't looked up.</param>
+    /// <param name="sizes">The size of each view's target, by the view's index.</param>
+    internal void PrepareSized(ReadOnlySpan<RenderView2D> views, ReadOnlySpan<TargetSize> sizes)
+    {
         _plan.Plan(views, sizes, _layerSort);
+        sizes.CopyTo(_sizes);
         _prepared = true;
     }
 

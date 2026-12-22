@@ -1,14 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
-using BrutalEngine.Graphics.Vulkan;
 using BrutalEngine.Rendering2D.Internal.Planning;
 using BrutalEngine.Rendering2D.Internal.Rendering;
-using BrutalEngine.Rendering2D.Tests.Rendering;
 using Xunit;
 
 namespace BrutalEngine.Rendering2D.Tests.Gpu;
@@ -18,10 +14,10 @@ namespace BrutalEngine.Rendering2D.Tests.Gpu;
 /// has a device of its own and records its own pass with the objects' handles.
 /// </summary>
 [Trait("Category", "Gpu")]
+[Collection(nameof(DriverResidency))]
 public sealed class SpriteShaderGpuTests(ITestOutputHelper output)
 {
-    private const int Size = 64;
-    private const int Pitch = Size * 4;
+    private const int Size = GpuRig.Size;
 
     // World units are pixels, y down: (0, 0) is the target's top left and (64, 64) its bottom right.
     private static readonly SpritePushData _pixels = new(
@@ -64,29 +60,12 @@ public sealed class SpriteShaderGpuTests(ITestOutputHelper output)
             // The translucent texel (100, 60, 20, 204) in the same colour: x 14 to 22 and y 4 to 20, the pixels (8..24, 30..46).
             new(new Vector2(8, 0), new Vector2(0, 16), new Vector2(14, 4), new Vector4(0.5f, 0.5f, 0.75f, 0.75f), 0xFF804080, 7),
         ];
-        TextureHandle texture = device.CreateTexture(new TextureDescription { Format = TextureFormat.Rgba8UnormSrgb, Width = 4, Height = 4, Usage = TextureUsage.Sampled | TextureUsage.CopyDestination }).Value;
-        Assert.True(device.WriteTexture(new TextureWrite { Target = new TextureLocation(texture), Region = new TextureRegion(0, 0, 4, 4) }, _texels).IsSuccess);
+        TextureHandle texture = GpuRig.NewTexture(device, 4, _texels);
 
         byte[] pixels = Render(device, objects, format, _clear, new Draw(objects.GetPipeline(format, opaque: false), device.GetDefaultView(texture), push, instances));
 
         device.Destroy(texture);
-        List<string> wrong = [];
-        for (int y = 0; y < Size; y++)
-        {
-            for (int x = 0; x < Size; x++)
-            {
-                byte[] expected = ExpectedInstances(x, y);
-                byte[] actual = pixels[((y * Pitch) + (x * 4))..][..4];
-
-                // Within 1: Vulkan allows the sRGB transfer functions and the conversion to 8 bits an error below one step.
-                if (expected.Zip(actual).Any(channel => Math.Abs(channel.First - channel.Second) > 1))
-                {
-                    wrong.Add($"({x}, {y}) is ({string.Join(", ", actual)}), expected ({string.Join(", ", expected)})");
-                }
-            }
-        }
-
-        Assert.True(wrong.Count == 0, $"{wrong.Count} pixels are wrong: {string.Join("; ", wrong.Take(8))}");
+        GpuRig.AssertPixels(ExpectedInstances, pixels);
     });
 
     // Exactly equal, with one exception. A red of 0.5 encodes to 187.516, so close to the rounding step that lavapipe
@@ -143,36 +122,18 @@ public sealed class SpriteShaderGpuTests(ITestOutputHelper output)
     };
 
     // Clears a new target, draws into it if asked, and returns its pixels, 4 bytes each: R, G, B, A in either format.
-    private static byte[] Render(GraphicsDevice device, SpriteGpuObjects objects, TextureFormat format, ColorValue clear, Draw? draw)
-    {
-        TextureHandle target = device.CreateTexture(new TextureDescription { Format = format, Width = Size, Height = Size, Usage = TextureUsage.ColorTarget | TextureUsage.CopySource }).Value;
-        BufferHandle readback = device.CreateBuffer(new BufferDescription { Size = Pitch * Size, Usage = BufferUsage.CopyDestination, Memory = MemoryIntent.Readback }).Value;
-        Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
-        ColorAttachment attachment = new(device.GetDefaultView(target), LoadOp.Clear, StoreOp.Store, clear);
-        RenderPassEncoder pass = commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = new ReadOnlySpan<ColorAttachment>(in attachment) });
-        if (draw is not null)
+    private static byte[] Render(GraphicsDevice device, SpriteGpuObjects objects, TextureFormat format, ColorValue clear, Draw? draw) =>
+        GpuRig.ReadBack(device, format, (commands, image) =>
         {
-            Record(device, objects, commands, pass, draw);
-        }
-
-        pass.End();
-        commands.CopyTextureToBuffer(new TextureBufferCopy { Texture = new TextureLocation(target), Region = new TextureRegion(0, 0, Size, Size), Buffer = readback, BytesPerRow = Pitch });
-        Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
-        Assert.True(device.WaitIdle().IsSuccess);
-        byte[] pixels = new byte[Pitch * Size];
-        Assert.True(device.TryReadBuffer(readback, 0, pixels));
-        device.Destroy(readback);
-        device.Destroy(target);
-        if (format == TextureFormat.Bgra8UnormSrgb)
-        {
-            for (int i = 0; i < pixels.Length; i += 4)
+            ColorAttachment attachment = new(image.View, LoadOp.Clear, StoreOp.Store, clear);
+            RenderPassEncoder pass = commands.BeginRenderPass(new RenderPassDescription { ColorAttachments = new ReadOnlySpan<ColorAttachment>(in attachment) });
+            if (draw is not null)
             {
-                (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
+                Record(device, objects, commands, pass, draw);
             }
-        }
 
-        return pixels;
-    }
+            pass.End();
+        });
 
     private static void Record(GraphicsDevice device, SpriteGpuObjects objects, CommandList commands, RenderPassEncoder pass, Draw draw)
     {
@@ -191,28 +152,12 @@ public sealed class SpriteShaderGpuTests(ITestOutputHelper output)
         pass.Draw(new DrawArguments(6, draw.Instances.Length));
     }
 
-    // Runs a row's body with a validated device and the renderer's objects on it, both disposed whatever fails, and then
-    // checks that nothing leaked and that neither the device nor the validation layer had anything to say.
-    private void OnDevice(Action<GraphicsDevice, SpriteGpuObjects> row)
+    // Runs a row's body with the renderer's objects on a device of its own.
+    private void OnDevice(Action<GraphicsDevice, SpriteGpuObjects> row) => GpuRig.OnDevice(output, (device, _) =>
     {
-        List<(LogLevel Level, string Category, string Message)> log = [];
-        using (Logger logger = new(new LoggerOptions { Sinks = [new RendererRig.ListSink(log)], MinimumLevel = LogLevel.Trace }))
-        {
-            VulkanBackend backend = VulkanBackend.Create(new VulkanBackendOptions { AppDirectory = AppContext.BaseDirectory, Logger = logger }).Value;
-            using GraphicsDevice device = GraphicsDevice.Create(backend, new GraphicsDeviceOptions { Logger = logger, Validation = true, ApplicationName = nameof(SpriteShaderGpuTests) }).Value;
-            output.WriteLine($"Adapter: {device.Adapter.Name}");
-            using (SpriteGpuObjects objects = SpriteGpuObjects.Create(device).Value)
-            {
-                row(device, objects);
-            }
-
-            GraphicsStatistics statistics = device.Statistics;
-            Assert.True(statistics.ValidationErrors == 0 && statistics.ValidationWarnings == 0, $"{statistics}{Environment.NewLine}{string.Join(Environment.NewLine, log)}");
-            device.ThrowIfLeaks();
-        }
-
-        Assert.DoesNotContain(log, entry => entry.Level >= LogLevel.Warning);
-    }
+        using SpriteGpuObjects objects = SpriteGpuObjects.Create(device).Value;
+        row(device, objects);
+    });
 
     // One draw of sprite instances: 6 vertices each, sampled with the nearest sampler.
     private sealed record Draw(GraphicsPipelineHandle Pipeline, TextureViewHandle Texture, SpritePushData Push, SpriteInstance[] Instances);
