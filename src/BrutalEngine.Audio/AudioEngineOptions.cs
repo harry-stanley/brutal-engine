@@ -48,7 +48,7 @@ public sealed record AudioEngineOptions
     /// <remarks>
     /// The mixer applies <see cref="AudioBusSetup.Volume"/>, <see cref="AudioBusSetup.Pan"/>, <see cref="AudioBusSetup.Mute"/>
     /// and <see cref="AudioBusSetup.Solo"/>. No kind of effect runs yet: the limiter of the default setup doesn't limit
-    /// anything.
+    /// anything, and an output that is too loud is clamped.
     /// </remarks>
     public AudioMixerSetup Setup { get; init; } = AudioMixerSetup.Default;
 

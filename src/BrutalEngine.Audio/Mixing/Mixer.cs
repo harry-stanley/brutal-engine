@@ -46,8 +46,8 @@ namespace BrutalEngine.Audio.Mixing;
 /// sound, and cut when no fade slot is free.
 /// </para>
 /// <para>
-/// Each voice adds up on its bus, and the buses on the way to <c>master</c> and the output (<see cref="BusGraph"/>), which
-/// isn't clamped.
+/// Each voice adds up on its bus, and the buses on the way to <c>master</c> and the output (<see cref="BusGraph"/>). There a
+/// sample that is NaN or infinite becomes 0, and every other one is clamped to -1 to 1.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
@@ -126,6 +126,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// thread only.
     /// </summary>
     internal long LateStarts { get; private set; }
+
+    /// <summary>Gets the number of samples of the output that were NaN or infinite and became 0. Audio thread only.</summary>
+    internal long NonFiniteSamples { get; private set; }
 
     // Sound, all four: _memory is live until Dispose, after which no member is used, and holds two blocks of samples, then
     // Slots records, then _fadeSlots. The second block is written before it's read, voice by voice.
@@ -215,8 +218,25 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
         Block.Clear();
         _buses.MixInto(Block);
+        MakeSafe(Block);
         _unread = BlockSamples;
         Volatile.Write(ref _nextFrame, blockStart + BlockFrames);
+    }
+
+    // A device gets nothing but finite samples from -1 to 1, however loud the clips and volumes are.
+    private void MakeSafe(Span<float> output)
+    {
+        for (int i = 0; i < output.Length; i++)
+        {
+            float sample = output[i];
+            if (!float.IsFinite(sample))
+            {
+                sample = 0f;
+                NonFiniteSamples++;
+            }
+
+            output[i] = Math.Clamp(sample, -1f, 1f);
+        }
     }
 
     // Copies all the voice needs, so the source isn't read again. Its reference keeps the clip's samples alive until the

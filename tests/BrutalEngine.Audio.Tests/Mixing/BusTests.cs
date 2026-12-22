@@ -220,6 +220,42 @@ public sealed class BusTests
         static float VolumeOf(int voice) => 4f / (1 << voice);
     }
 
+    [Fact]
+    public void Master_Clamps()
+    {
+        // Volume 4 on a bus at volume 4, which is 16 times the clip. What stays within 1 is untouched.
+        using EngineRig rig = new(setup: Setup(new AudioBusSetup { Name = "loud", Volume = 4f }), headroom: 1f);
+        float[] clip = [1f, -1f, 1f / 16, -1f / 16, 1f / 32, -1f / 32, 17f / 256, -17f / 256];
+        _ = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, clip)), new AudioPlayOptions { Bus = rig.Engine.GetBus("loud"), Volume = 4f });
+        rig.Engine.Update();
+
+        Assert.Equal([1f, -1f, 1f, -1f, 0.5f, -0.5f, 1f, -1f, 0f, 0f], rig.Render(5));
+    }
+
+    [Theory]
+    [InlineData(false, 0.75f, 0f, 2)]
+    [InlineData(true, 0.25f, 0.25f, 0)]
+    public void Master_ClampsAndRemovesNonFinite(bool muted, float normal, float atThePeak, int nonFinite)
+    {
+        // The last frame of the first block is as loud as a float can be, and infinite at volume 4. On the left the two voices
+        // on the bus are of opposite signs there, which makes NaN. A muted bus keeps all that to itself.
+        const int Peak = BlockFrames - 1;
+        using EngineRig rig = new(setup: Setup(new AudioBusSetup { Name = "loud", Volume = 4f, Mute = muted }), headroom: 1f);
+        rig.NonFiniteSamples = nonFinite;
+        foreach ((float left, float right) in ((float, float)[])[(float.MaxValue, float.MaxValue), (-float.MaxValue, 0f)])
+        {
+            float[] clip = [.. Enumerable.Repeat(1f / 64, 1_024)];
+            (clip[Peak * 2], clip[(Peak * 2) + 1]) = (left, right);
+            _ = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, clip)), new AudioPlayOptions { Bus = rig.Engine.GetBus("loud"), Volume = 4f });
+        }
+
+        _ = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, Ones(512))), new AudioPlayOptions { Volume = 0.25f });
+        rig.Engine.Update();
+
+        AssertFrames(512, t => t == Peak ? (atThePeak, atThePeak) : (normal, normal), rig.Render(512));
+        Assert.Equal(nonFinite, rig.Engine.Mixer.NonFiniteSamples);
+    }
+
     [Theory]
     [InlineData("a>b b>c c", "a b c music sfx ui voice master")]
     [InlineData("master c b>c a>b", "a b c music sfx ui voice master")]

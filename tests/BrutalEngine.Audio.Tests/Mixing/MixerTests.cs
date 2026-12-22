@@ -150,7 +150,7 @@ public sealed class MixerTests
         rig.Engine.Update();
         float[] samples = [float.NaN, float.NaN, float.NaN];
 
-        rig.Engine.Mixer.Render(samples);
+        rig.RenderInto(samples);
 
         Assert.Equal([1f, -1f, 0f], samples);
         Assert.Equal([2f, -2f], rig.Render(1));
@@ -607,7 +607,7 @@ public sealed class MixerTests
                 changed += rig.Engine.Stop(voices[(i + 15) % 64]) ? 1 : 0;
 
                 rig.Engine.Update();
-                rig.Engine.Mixer.Render(block);
+                rig.RenderInto(block);
             }
 
             return plays;
@@ -728,13 +728,12 @@ public sealed class MixerTests
     /// <summary>
     /// Renders on another thread, in spans of mixed lengths, while <paramref name="play"/> runs on this one and until every
     /// voice has finished, then the rest of the last block. What <paramref name="play"/> is given turns false when it has to
-    /// give up. Returns the sum of the left side, the NaN samples on both and the frames rendered.
+    /// give up. Returns the sum of the left side, the samples that were NaN or infinite and the frames rendered.
     /// </summary>
-    internal static (double Sum, long NaNs, long Frames) RenderDuring(EngineRig rig, Action<Func<bool>> play)
+    internal static (double Sum, long NonFinite, long Frames) RenderDuring(EngineRig rig, Action<Func<bool>> play)
     {
         int[] splits = [100, 256, 7, 513];
         double sum = 0;
-        long nans = 0;
         long frames = 0;
         Exception? failure = null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -775,7 +774,7 @@ public sealed class MixerTests
         Add(rig.Render(BlockFrames));
         rig.Engine.Update();
         Assert.Equal(0, rig.Engine.LiveVoices);
-        return (sum, nans, frames);
+        return (sum, rig.Engine.Mixer.NonFiniteSamples, frames);
 
         bool GoesOn() => audio.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(30);
 
@@ -785,7 +784,6 @@ public sealed class MixerTests
             for (int i = 0; i < samples.Length; i += 2)
             {
                 sum += samples[i];
-                nans += (float.IsNaN(samples[i]) ? 1 : 0) + (float.IsNaN(samples[i + 1]) ? 1 : 0);
             }
         }
     }

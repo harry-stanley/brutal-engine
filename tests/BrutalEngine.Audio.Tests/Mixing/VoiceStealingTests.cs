@@ -536,7 +536,7 @@ public sealed class VoiceStealingTests
                 playing += rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 })) ? 1 : 0;
                 playing += rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Priority = 1 })) ? 1 : 0;
                 rig.Engine.Update();
-                rig.Engine.Mixer.Render(block);
+                rig.RenderInto(block);
             }
 
             return playing;
@@ -674,7 +674,7 @@ public sealed class VoiceStealingTests
                 float[] block = new float[BlockFrames * 2];
                 for (int i = 0; i < Blocks && !stop.IsCancellationRequested && watch.Elapsed < TimeSpan.FromSeconds(30); i++)
                 {
-                    rig.Engine.Mixer.Render(block);
+                    rig.RenderInto(block);
                     foreach (float sample in block)
                     {
                         outside += sample is >= 0f and <= 12.001f ? 0 : 1;
@@ -727,7 +727,7 @@ public sealed class VoiceStealingTests
 
         Assert.Null(failure);
         Assert.Equal(new AudioTime(Blocks * BlockFrames), rig.Engine.Mixer.NextFrame);
-        Assert.Equal(0, outside);
+        Assert.Equal((0, 0), (outside, rig.Engine.Mixer.NonFiniteSamples));
         Assert.True(sum > 0);
         Assert.True(rig.Engine.VoicesStolen > 1_000, $"Only {rig.Engine.VoicesStolen} steals.");
         Assert.True(created > 100, $"Only {created} new clips.");
