@@ -4,19 +4,26 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Loaders;
+using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Assets;
 
 /// <summary>
-/// The asset database, which holds the loader of each kind of asset (docs/design/assets.md section 3). It loads nothing
-/// yet.
+/// The asset database, which knows the assets of the mounted packs and holds the loader of each kind of asset
+/// (docs/design/assets.md section 3). It loads nothing yet.
 /// </summary>
 /// <remarks>
 /// <para>
 /// A game creates a database with <see cref="Create"/> and registers a loader for each kind of asset of its own
 /// (<see cref="RegisterLoader"/>). The engine's <see cref="BytesLoader"/>, for the kind <see cref="AssetKind.Bytes"/>, is
 /// registered from the start.
+/// </para>
+/// <para>
+/// <b>Catalogue.</b> <see cref="MountPack"/> adds the assets of an <see cref="AssetPack"/>, and <see cref="Contains"/> and
+/// <see cref="TryGetKind"/> look them up by id. An id is in one mounted pack at most. The catalogue uses only what
+/// opening a pack read, so the assets of a pack that is disposed stay in it until the pack is unmounted, although their
+/// content can't be read any more.
 /// </para>
 /// <para>
 /// <b>Threads.</b> The thread that calls <see cref="Create"/> owns the database. Every other member,
@@ -29,10 +36,10 @@ namespace BrutalEngine.Assets;
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The caller of <see cref="Create"/> owns the database and disposes it. The database holds the loaders
-/// registered with it and never disposes one.
+/// registered with it and the packs mounted in it, and never disposes one.
 /// </para>
 /// </remarks>
-public sealed class AssetDatabase : IDisposable
+public sealed partial class AssetDatabase : IDisposable
 {
     private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly Dictionary<AssetKind, LoaderSlot> _loaders = [];
@@ -101,8 +108,8 @@ public sealed class AssetDatabase : IDisposable
     }
 
     /// <summary>
-    /// Ends the database: every other member then throws <see cref="ObjectDisposedException"/>. It disposes no loader.
-    /// Calling it again does nothing.
+    /// Ends the database: every other member then throws <see cref="ObjectDisposedException"/>. It disposes no loader and
+    /// no pack. Calling it again does nothing.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public void Dispose()

@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Loaders;
+using BrutalEngine.Assets.Packs;
+using BrutalEngine.Assets.Tests.Packs;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using Xunit;
@@ -21,9 +24,13 @@ public sealed class AssetDatabaseTests : IDisposable
 
     private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
 
+    // The databases of the member rows have the first pack mounted and not the second.
+    private readonly AssetPack _mounted = Open("mounted.bepack", TestPacks.FirstId);
+    private readonly AssetPack _unmounted = Open("unmounted.bepack", TestPacks.SecondId);
+
     // Every public instance member, read by reflection and named with its parameter types, so a new member or a new
-    // overload without a case in Call fails its rows. The flag is whether the call's arguments are valid; a member with
-    // no parameters has only the valid row.
+    // overload without a case in Call fails its rows. The flag is whether the call's arguments are valid. Only a member
+    // that takes an object has the invalid row, with a null: the queries take any id.
     public static TheoryData<string, bool> Members()
     {
         TheoryData<string, bool> rows = [];
@@ -31,7 +38,7 @@ public sealed class AssetDatabaseTests : IDisposable
         foreach (MethodInfo method in typeof(AssetDatabase).GetMethods(Declared))
         {
             rows.Add(method.ToString()!, true);
-            if (method.GetParameters().Length > 0)
+            if (method.GetParameters().Any(p => !p.ParameterType.IsValueType && !p.ParameterType.IsByRef))
             {
                 rows.Add(method.ToString()!, false);
             }
@@ -40,7 +47,12 @@ public sealed class AssetDatabaseTests : IDisposable
         return rows;
     }
 
-    public void Dispose() => _logger.Dispose();
+    public void Dispose()
+    {
+        _mounted.Dispose();
+        _unmounted.Dispose();
+        _logger.Dispose();
+    }
 
     [Fact]
     public void Create_ValidAndInvalidOptions()
@@ -219,27 +231,32 @@ public sealed class AssetDatabaseTests : IDisposable
     }
 
     [Fact]
-    public void Dispose_LeavesLoaders()
+    public void Dispose_LeavesPacksAndLoaders()
     {
         AssetDatabase database = Create();
         TestLoader loader = new("hero");
         database.RegisterLoader(loader);
+        database.MountPack(_mounted).ThrowIfFailed();
 
         database.Dispose();
         Assert.Null(Record.Exception(database.Dispose));
 
-        // The loaders and the logger are the caller's.
+        // The packs, the loaders and the logger are the caller's.
+        byte[] content = new byte[3];
+        _mounted.ReadContent(0, content).ThrowIfFailed();
+        Assert.Equal([3, 1, 2], content);
         Assert.Equal(0, loader.Disposals);
         Assert.Equal("Test", _logger.CreateCategory("Test").Name);
         using AssetDatabase next = Create();
         next.RegisterLoader(loader);
+        next.MountPack(_mounted).ThrowIfFailed();
     }
 
     [Theory]
     [MemberData(nameof(Members))]
     public void Members_AfterDispose_Throw(string member, bool valid)
     {
-        AssetDatabase database = Create();
+        AssetDatabase database = CreateWithPack();
         database.Dispose();
 
         Exception? failure = Record.Exception(() => Call(database, member, valid));
@@ -257,8 +274,8 @@ public sealed class AssetDatabaseTests : IDisposable
     [MemberData(nameof(Members))]
     public void Members_OtherThread_Throw(string member, bool valid)
     {
-        using AssetDatabase database = Create();
-        AssetDatabase disposed = Create();
+        using AssetDatabase database = CreateWithPack();
+        AssetDatabase disposed = CreateWithPack();
         disposed.Dispose();
 
         foreach (AssetDatabase subject in (AssetDatabase[])[database, disposed])
@@ -279,13 +296,25 @@ public sealed class AssetDatabaseTests : IDisposable
         Assert.True(valid ? own is null : own is ArgumentException, own?.ToString());
     }
 
-    // Calls a member of Members, with arguments a new database takes, or with ones the member refuses.
-    private static void Call(AssetDatabase database, string member, bool valid)
+    // Calls a member of Members, with arguments a database of CreateWithPack takes, or with ones the member refuses.
+    private void Call(AssetDatabase database, string member, bool valid)
     {
         switch (member)
         {
             case "Void RegisterLoader[T](BrutalEngine.Assets.IAssetLoader`1[T])":
                 database.RegisterLoader(valid ? new TestLoader("hero") : null!);
+                break;
+            case "BrutalEngine.Core.Result MountPack(BrutalEngine.Assets.Packs.AssetPack)":
+                database.MountPack(valid ? _unmounted : null!).ThrowIfFailed();
+                break;
+            case "Void UnmountPack(BrutalEngine.Assets.Packs.AssetPack)":
+                database.UnmountPack(valid ? _mounted : null!);
+                break;
+            case "Boolean Contains(BrutalEngine.Assets.AssetId)":
+                Assert.True(database.Contains(AssetId.Parse(TestPacks.FirstId)));
+                break;
+            case "Boolean TryGetKind(BrutalEngine.Assets.AssetId, BrutalEngine.Assets.AssetKind ByRef)":
+                Assert.True(database.TryGetKind(AssetId.Parse(TestPacks.FirstId), out _));
                 break;
             case "Void Dispose()":
                 database.Dispose();
@@ -314,7 +343,18 @@ public sealed class AssetDatabaseTests : IDisposable
         return slot.Load(in context);
     }
 
+    // A pack with one BLOB asset, whose content is the bytes 3, 1, 2.
+    private static AssetPack Open(string name, string id) =>
+        AssetPack.Open(new MemoryStream(PackWriter.Write([new(id, "BLOB", [3, 1, 2])])), name).Value;
+
     private AssetDatabase Create() => AssetDatabase.Create(new() { Logger = _logger }).Value;
+
+    private AssetDatabase CreateWithPack()
+    {
+        AssetDatabase database = Create();
+        database.MountPack(_mounted).ThrowIfFailed();
+        return database;
+    }
 
     private sealed record Hero(string Name);
 

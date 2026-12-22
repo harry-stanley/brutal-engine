@@ -1,0 +1,120 @@
+using System;
+using System.Collections.Generic;
+using BrutalEngine.Assets.Packs;
+using BrutalEngine.Core;
+
+namespace BrutalEngine.Assets;
+
+/// <content>The catalogue: the assets of the mounted packs.</content>
+public sealed partial class AssetDatabase
+{
+    // By reference: two packs opened over the same bytes are different packs. An empty pack is here and nowhere else.
+    private readonly HashSet<AssetPack> _packs = [];
+
+    // Every asset of every mounted pack. No id is none, because opening a pack refuses that id.
+    private readonly Dictionary<AssetId, CatalogueEntry> _catalogue = [];
+
+    /// <summary>Mounts a pack: adds its assets to the catalogue.</summary>
+    /// <param name="pack">
+    /// The pack. The caller owns it, and disposes it after unmounting it or disposing the database.
+    /// </param>
+    /// <returns>
+    /// Success; or <see cref="ErrorKind.InvalidData"/>, naming the id and both packs, when another mounted pack has an
+    /// asset with the same id. Nothing of the pack is mounted then.
+    /// </returns>
+    /// <remarks>
+    /// Reads only what opening the pack read, so it reads no file and doesn't notice a pack that is disposed. Allocates.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="pack"/> is already mounted in this database.</exception>
+    public Result MountPack(AssetPack pack)
+    {
+        ThrowIfUnusable("AssetDatabase.MountPack");
+        ArgumentNullException.ThrowIfNull(pack);
+        if (_packs.Contains(pack))
+        {
+            throw new InvalidOperationException($"Pack {pack.Name} is already mounted in this asset database.");
+        }
+
+        // Every id is checked before the first is added, so a pack that fails leaves nothing behind.
+        for (int i = 0; i < pack.EntryCount; i++)
+        {
+            AssetId id = pack.GetEntry(i).Id;
+            if (_catalogue.TryGetValue(id, out CatalogueEntry mounted))
+            {
+                return new EngineError(
+                    ErrorKind.InvalidData,
+                    $"{pack.Name}: asset {id} is also in {mounted.Pack.Name}, which is mounted, so the pack can't be");
+            }
+        }
+
+        // What can run out of memory comes first: with the room reserved, adding the entries can't fail halfway.
+        _catalogue.EnsureCapacity(_catalogue.Count + pack.EntryCount);
+        _packs.Add(pack);
+        for (int i = 0; i < pack.EntryCount; i++)
+        {
+            AssetPackEntry entry = pack.GetEntry(i);
+            _catalogue.Add(entry.Id, new CatalogueEntry(pack, entry.Kind));
+        }
+
+        return Result.Success;
+    }
+
+    /// <summary>Unmounts a pack: removes its assets, and no others, from the catalogue. It doesn't dispose the pack.</summary>
+    /// <param name="pack">A pack mounted in this database. It can be mounted again.</param>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="pack"/> isn't mounted in this database.</exception>
+    public void UnmountPack(AssetPack pack)
+    {
+        ThrowIfUnusable("AssetDatabase.UnmountPack");
+        ArgumentNullException.ThrowIfNull(pack);
+        if (!_packs.Remove(pack))
+        {
+            throw new InvalidOperationException($"Pack {pack.Name} isn't mounted in this asset database.");
+        }
+
+        for (int i = 0; i < pack.EntryCount; i++)
+        {
+            _catalogue.Remove(pack.GetEntry(i).Id);
+        }
+    }
+
+    /// <summary>Whether an asset is in the catalogue: whether a mounted pack has it. Allocates nothing.</summary>
+    /// <param name="id">The asset's id.</param>
+    /// <returns>
+    /// <see langword="true"/> when a mounted pack has an asset with <paramref name="id"/>; <see langword="false"/> for any
+    /// other id, <c>default(AssetId)</c> included.
+    /// </returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    public bool Contains(AssetId id)
+    {
+        ThrowIfUnusable("AssetDatabase.Contains");
+        return _catalogue.ContainsKey(id);
+    }
+
+    /// <summary>
+    /// Gets the kind of an asset in the catalogue, whether or not a loader is registered for it. Allocates nothing.
+    /// </summary>
+    /// <param name="id">The asset's id.</param>
+    /// <param name="kind">
+    /// The asset's kind when this returns <see langword="true"/>, and <c>default(AssetKind)</c> otherwise.
+    /// </param>
+    /// <returns>What <see cref="Contains"/> returns for <paramref name="id"/>.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    public bool TryGetKind(AssetId id, out AssetKind kind)
+    {
+        ThrowIfUnusable("AssetDatabase.TryGetKind");
+        bool found = _catalogue.TryGetValue(id, out CatalogueEntry entry);
+        kind = entry.Kind;
+        return found;
+    }
+
+    // One asset of the catalogue: the mounted pack that has it, and its kind.
+    private readonly record struct CatalogueEntry(AssetPack Pack, AssetKind Kind);
+}
