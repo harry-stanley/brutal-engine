@@ -107,6 +107,7 @@ public sealed class VoiceTests
     [InlineData("null clip, bad volume", "clip", "")]
     [InlineData("disposed clip", null, "")]
     [InlineData("disposed clip, bad volume", null, "")]
+    [InlineData("disposed clip, stale bus", null, "")]
     [InlineData("volume", "options", "AudioPlayOptions.Volume")]
     [InlineData("volume NaN", "options", "AudioPlayOptions.Volume")]
     [InlineData("pitch", "options", "AudioPlayOptions.Pitch")]
@@ -120,6 +121,7 @@ public sealed class VoiceTests
     [InlineData("loop start at the end", "options", "AudioPlayOptions.LoopStartFrame must be less than the clip's FrameCount (100).")]
     [InlineData("both at the end", "options", "AudioPlayOptions.LoopStartFrame must be less than")]
     [InlineData("start at the end, bad fade", "options", "AudioPlayOptions.FadeInSeconds")]
+    [InlineData("start at the end, stale bus", "options", "AudioPlayOptions.StartFrame must be less than")]
     public void Play_Misuse_ThrowsBeforeStaging(string misuse, string? paramName, string message)
     {
         using EngineRig rig = new();
@@ -133,6 +135,7 @@ public sealed class VoiceTests
             "null clip, bad volume" => (null, good with { Volume = 5f }, null),
             "disposed clip" => (disposed, good, null),
             "disposed clip, bad volume" => (disposed, good with { Volume = 5f }, null),
+            "disposed clip, stale bus" => (disposed, good with { Bus = new AudioBus(new Handle(9, 9)) }, null),
             "volume" => (clip, good with { Volume = 4.5f }, 4.5f),
             "volume NaN" => (clip, good with { Volume = float.NaN }, float.NaN),
             "pitch" => (clip, good with { Pitch = 0.125f }, 0.125f),
@@ -146,6 +149,7 @@ public sealed class VoiceTests
             "loop start at the end" => (clip, good with { LoopStartFrame = 100 }, 100L),
             "both at the end" => (clip, good with { LoopStartFrame = 101, StartFrame = 102 }, 101L),
             "start at the end, bad fade" => (clip, good with { StartFrame = 100, FadeInSeconds = -1f }, -1f),
+            "start at the end, stale bus" => (clip, good with { StartFrame = 100, Bus = new AudioBus(new Handle(9, 9)) }, 100L),
             _ => throw new ArgumentOutOfRangeException(nameof(misuse), misuse, "Unknown misuse row."),
         };
 
