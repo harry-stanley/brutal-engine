@@ -27,13 +27,14 @@ public sealed class InputMapJsonReadTests
 
     private const string Shape = "an unknown or repeated property, or a value of the wrong type";
 
-    // Where InBinding and InAction put what they are given.
+    // Where InBinding, InProcessor and InAction put what they are given.
     private const string ActionPath = "contexts[0].actions[1]";
     private const string BindingPath = ActionPath + ".bindings[0]";
+    private const string ProcessorPath = BindingPath + ".processors[0]";
 
     private const string ControlRule = "expected a control such as key:Space";
 
-    // Every property of the format, and nothing in declaration order.
+    // Every property of the format, each part and argument with a value of its own, and nothing in declaration order.
     private const string EveryKind = """
         {
           "contexts": [
@@ -41,10 +42,26 @@ public sealed class InputMapJsonReadTests
               "actions": [
                 {
                   "name": "jump", "kind": "button", "passThrough": true, "pressThreshold": 0.25,
-                  "bindings": [ { "control": "key:Space" }, { "control": "keycode:j" } ]
+                  "bindings": [ { "control": "key:Space" }, { "modifiers": [ "key:Lctrl", "mouse:X1" ], "control": "keycode:j" } ]
                 },
-                { "bindings": [ { "control": "mouse-wheel:Y" } ], "kind": "axis1d", "name": "zoom" },
-                { "name": "move", "kind": "axis2d" }
+                {
+                  "processors": [ { "kind": "invert", "x": true, "y": false }, { "y": 3, "kind": "scale", "x": -2.5 } ],
+                  "bindings": [
+                    { "positive": "key:E", "composite": "axis1d", "negative": "key:Q" },
+                    {
+                      "control": "mouse-wheel:Y",
+                      "processors": [ { "kind": "deadzone", "upper": 0.75, "lower": 0.1 }, { "kind": "invert", "x": false, "y": true } ]
+                    }
+                  ],
+                  "kind": "axis1d", "name": "zoom"
+                },
+                {
+                  "name": "move", "kind": "axis2d", "processors": [ { "kind": "normalize" } ],
+                  "bindings": [
+                    { "composite": "axis2d", "right": "key:D", "left": "key:A", "down": "key:S", "up": "key:W" },
+                    { "composite": "vector2", "y": "mouse-delta:Y", "x": "mouse-delta:X", "modifiers": [ "mouse:Right" ] }
+                  ]
+                }
               ],
               "name": "gameplay"
             },
@@ -55,6 +72,8 @@ public sealed class InputMapJsonReadTests
           "version": 1
         }
         """;
+
+    private static readonly string[] _parts = ["negative", "positive", "up", "down", "left", "right", "x", "y"];
 
     [Fact]
     public void EveryKind_ReadsToDefinition()
@@ -79,16 +98,62 @@ public sealed class InputMapJsonReadTests
                             Bindings =
                             [
                                 new() { Control = InputControl.ForKey(Scancode.Space) },
-                                new() { Control = InputControl.ForKeycode(new Keycode('j')) },
+                                new()
+                                {
+                                    Control = InputControl.ForKeycode(new Keycode('j')),
+                                    Modifiers = [InputControl.ForKey(Scancode.Lctrl), InputControl.ForMouseButton(MouseButton.X1)],
+                                },
                             ],
                         },
                         new()
                         {
                             Name = "zoom",
                             Kind = ActionKind.Axis1D,
-                            Bindings = [new() { Control = InputControl.ForMouseWheel(AxisComponent.Y) }],
+                            Processors = [InputProcessor.Invert(true, false), InputProcessor.Scale(-2.5f, 3f)],
+                            Bindings =
+                            [
+                                new()
+                                {
+                                    Composite = CompositeKind.Axis1D,
+                                    Parts = [Part(CompositePart.Negative, Scancode.Q), Part(CompositePart.Positive, Scancode.E)],
+                                },
+                                new()
+                                {
+                                    Control = InputControl.ForMouseWheel(AxisComponent.Y),
+                                    Processors = [InputProcessor.Deadzone(0.1f, 0.75f), InputProcessor.Invert(false, true)],
+                                },
+                            ],
                         },
-                        new() { Name = "move", Kind = ActionKind.Axis2D },
+                        new()
+                        {
+                            Name = "move",
+                            Kind = ActionKind.Axis2D,
+                            Processors = [InputProcessor.Normalize()],
+                            Bindings =
+                            [
+                                new()
+                                {
+                                    Composite = CompositeKind.Axis2D,
+                                    Parts =
+                                    [
+                                        Part(CompositePart.Up, Scancode.W),
+                                        Part(CompositePart.Down, Scancode.S),
+                                        Part(CompositePart.Left, Scancode.A),
+                                        Part(CompositePart.Right, Scancode.D),
+                                    ],
+                                },
+                                new()
+                                {
+                                    Composite = CompositeKind.Vector2,
+                                    Parts =
+                                    [
+                                        new(CompositePart.X, InputControl.ForMouseDelta(AxisComponent.X)),
+                                        new(CompositePart.Y, InputControl.ForMouseDelta(AxisComponent.Y)),
+                                    ],
+                                    Modifiers = [InputControl.ForMouseButton(MouseButton.Right)],
+                                },
+                            ],
+                        },
                     ],
                 },
                 new()
@@ -162,6 +227,14 @@ public sealed class InputMapJsonReadTests
         """{"version": 1, "contexts": [{"actions": [{"bindings": [{}, {"upp": "key:W"}]}]}]}""",
         "\"upp\":",
         "contexts[0].actions[0].bindings[1].upp")]
+    [InlineData(
+        """{"version": 1, "contexts": [{"actions": [{"bindings": [{"processors": [{}, {"z": 1}]}]}]}]}""",
+        "\"z\":",
+        "contexts[0].actions[0].bindings[0].processors[1].z")]
+    [InlineData(
+        """{"version": 1, "contexts": [{"actions": [{"processors": [{"kind": "scale", "factor": 1}]}]}]}""",
+        "\"factor\":",
+        "contexts[0].actions[0].processors[0].factor")]
     // A repeated property, the first of them written with an escape the second time.
     [InlineData("""{"version": 1, "contexts": [{"name": "a", "n\u0061me": "b"}]}""", "\"b\"", "contexts[0].name")]
     [InlineData("""{"version": 1, "contexts": [{"actions": [{"keyRepeat": true, "keyRepeat": false}]}]}""", "false", "contexts[0].actions[0].keyRepeat")]
@@ -212,6 +285,7 @@ public sealed class InputMapJsonReadTests
     [InlineData("name")]
     [InlineData("kind")]
     [InlineData("bindings")]
+    [InlineData("processors")]
     [InlineData("passThrough")]
     [InlineData("pressThreshold")]
     [InlineData("keyRepeat")]
@@ -224,8 +298,14 @@ public sealed class InputMapJsonReadTests
     [Fact]
     public void BindingProperty_NullOrWrongType_Rejected()
     {
-        AssertShapeRefused(InBinding("""{"control": null}"""), BindingPath + ".control");
-        AssertShapeRefused(InBinding("""{"control": 1}"""), BindingPath + ".control");
+        foreach (string property in (string[])["control", "composite", "modifiers", "processors", .. _parts])
+        {
+            AssertShapeRefused(InBinding($$"""{"{{property}}": null}"""), $"{BindingPath}.{property}");
+            AssertShapeRefused(InBinding($$"""{"{{property}}": 1}"""), $"{BindingPath}.{property}");
+        }
+
+        AssertShapeRefused(InBinding("""{"modifiers": ["key:A", 1]}"""), BindingPath + ".modifiers[1]");
+        AssertShapeRefused(InProcessor("""{"kind": null}"""), ProcessorPath + ".kind");
     }
 
     [Theory]
@@ -234,6 +314,9 @@ public sealed class InputMapJsonReadTests
     [InlineData(
         """{"version": 1, "name": "player", "contexts": [{"name": "a", "actions": [{"name": "b", "kind": "button", "bindings": [null]}]}]}""",
         "contexts[0].actions[0].bindings[0]")]
+    [InlineData(
+        """{"version": 1, "name": "player", "contexts": [{"name": "a", "actions": [{"name": "b", "kind": "button", "processors": [null]}]}]}""",
+        "contexts[0].actions[0].processors[0]")]
     public void NullItem_Rejected(string json, string path) => AssertRefused(json, path + ": unexpected null");
 
     [Theory]
@@ -251,17 +334,68 @@ public sealed class InputMapJsonReadTests
     public void UnknownNames_Rejected(string action, string error) => AssertRefused(InAction(action), ActionPath + error);
 
     [Theory]
-    [InlineData("{}", ".control: missing")]
+    [InlineData("""{"composite": "Axis1D"}""", ".composite: 'Axis1D', expected axis1d, axis2d or vector2")]
+    [InlineData("""{"composite": "none"}""", ".composite: 'none', expected axis1d, axis2d or vector2")]
+    [InlineData("""{"composite": "a\tb"}""", ".composite: 'a\\u0009b', expected axis1d, axis2d or vector2")]
     [InlineData("""{"control": "key:Nope"}""", ".control: 'key:Nope', " + ControlRule)]
     [InlineData("""{"control": "none"}""", ".control: 'none', " + ControlRule)]
     [InlineData("""{"control": ""}""", ".control: '', " + ControlRule)]
     [InlineData("""{"control": "key:A\n"}""", ".control: 'key:A\\u000A', " + ControlRule)]
+    [InlineData("""{"control": "key:A", "modifiers": ["key:B", "Lctrl"]}""", ".modifiers[1]: 'Lctrl', " + ControlRule)]
+    [InlineData("""{"control": "key:A", "modifiers": [null]}""", ".modifiers[0]: unexpected null")]
+    [InlineData("""{"control": "key:A", "processors": [{"kind": "normalize"}, null]}""", ".processors[1]: unexpected null")]
+    // Neither, and a part without either, both, and an empty control is still one.
+    [InlineData("{}", ": neither control nor composite, expected one of them")]
+    [InlineData("""{"up": "key:W"}""", ": neither control nor composite, expected one of them")]
+    [InlineData("""{"control": "key:A", "composite": "axis2d"}""", ": both control and composite, expected one of them")]
+    [InlineData("""{"control": "", "composite": "axis2d"}""", ": both control and composite, expected one of them")]
     public void BindingShape_Rejected(string binding, string error) => AssertRefused(InBinding(binding), BindingPath + error);
+
+    [Fact]
+    public void Parts_EachNamedByItsPath()
+    {
+        foreach (string part in _parts)
+        {
+            AssertRefused(
+                InBinding($$"""{"control": "key:A", "{{part}}": "key:B"}"""),
+                $"{BindingPath}.{part}: a composite's part, expected none in a simple binding");
+            AssertRefused(
+                InBinding($$"""{"composite": "axis2d", "{{part}}": "key:"}"""), $"{BindingPath}.{part}: 'key:', {ControlRule}");
+        }
+    }
+
+    [Theory]
+    [InlineData("{}", ".kind: missing, expected deadzone, scale, invert or normalize")]
+    [InlineData("""{"kind": "custom"}""", ".kind: 'custom', expected deadzone, scale, invert or normalize")]
+    [InlineData("""{"kind": "Scale", "x": 1, "y": 1}""", ".kind: 'Scale', expected deadzone, scale, invert or normalize")]
+    [InlineData("""{"kind": "a\tb"}""", ".kind: 'a\\u0009b', expected deadzone, scale, invert or normalize")]
+    // An argument that is missing, or null.
+    [InlineData("""{"kind": "deadzone", "upper": 1}""", ".lower: expected a number")]
+    [InlineData("""{"kind": "deadzone", "lower": 0}""", ".upper: expected a number")]
+    [InlineData("""{"kind": "scale", "y": 1}""", ".x: expected a number")]
+    [InlineData("""{"kind": "scale", "x": 1, "y": null}""", ".y: expected a number")]
+    [InlineData("""{"kind": "invert", "y": true}""", ".x: expected true or false")]
+    [InlineData("""{"kind": "invert", "x": true, "y": null}""", ".y: expected true or false")]
+    // One of another type.
+    [InlineData("""{"kind": "deadzone", "lower": "0", "upper": 1}""", ".lower: expected a number")]
+    [InlineData("""{"kind": "scale", "x": true, "y": 1}""", ".x: expected a number")]
+    [InlineData("""{"kind": "scale", "x": 1, "y": "\ud800"}""", ".y: expected a number")]
+    [InlineData("""{"kind": "invert", "x": 1, "y": false}""", ".x: expected true or false")]
+    // One of another kind, null included.
+    [InlineData("""{"kind": "deadzone", "lower": 0, "upper": 1, "x": 1}""", ".x: not an argument of this kind of processor")]
+    [InlineData("""{"kind": "deadzone", "lower": 0, "upper": 1, "y": null}""", ".y: not an argument of this kind of processor")]
+    [InlineData("""{"kind": "scale", "x": 1, "y": 1, "lower": 0}""", ".lower: not an argument of this kind of processor")]
+    [InlineData("""{"kind": "invert", "x": true, "y": true, "upper": 1}""", ".upper: not an argument of this kind of processor")]
+    [InlineData("""{"kind": "normalize", "x": 0}""", ".x: not an argument of this kind of processor")]
+    [InlineData("""{"kind": "normalize", "lower": 0}""", ".lower: not an argument of this kind of processor")]
+    public void ProcessorShape_Rejected(string processor, string error) =>
+        AssertRefused(InProcessor(processor), ProcessorPath + error);
 
     [Theory]
     [InlineData("0.1", 0.1f)]
     [InlineData("-3e2", -300f)]
     [InlineData("16777217", 16777216f)] // halfway between two floats: the even one
+    [InlineData("0.50000002980232238769531250000001", 0.50000006f)] // just past halfway: 0.5 when rounded to a double first
     [InlineData("3.4028235e38", float.MaxValue)]
     [InlineData("1e-60", 0f)]
     [InlineData("0e99999999999999999999", 0f)]
@@ -270,8 +404,18 @@ public sealed class InputMapJsonReadTests
     [InlineData("-1e99999999999999999999", float.NegativeInfinity)]
     public void Numbers_NearestFloat_OutOfRangeRefusedByCreate(string number, float expected)
     {
+        string scale = InProcessor($$"""{"kind": "scale", "x": {{number}}, "y": 1}""");
         string threshold = InAction($$"""{"name": "move", "kind": "button", "pressThreshold": {{number}}}""");
         string text = FormattableString.Invariant($"{expected}");
+
+        if (float.IsFinite(expected))
+        {
+            Assert.Equal(expected, Assert.Single(AssertRead(scale).Definition.Contexts[0].Actions[1].Bindings[0].Processors).X);
+        }
+        else
+        {
+            AssertError(scale, $"input map 'player': context 'gameplay' action 1 binding 0 processor 0: Scale arguments {text} and 1, expected finite values");
+        }
 
         if (expected is > 0f and <= 1f)
         {
@@ -305,6 +449,17 @@ public sealed class InputMapJsonReadTests
     [InlineData("""{"version": 1, "name": "player"}""", "input map 'player': 0 contexts, expected 1 to 64")]
     [InlineData("""{"version": 1, "name": "", "contexts": [{"name": "a"}]}""", "input map '': name '' doesn't match [a-z0-9][a-z0-9._-]{0,63}")]
     public void MapLeftToCreate_FailsWithItsRule(string json, string error) => AssertError(json, error);
+
+    [Theory]
+    [InlineData("""{"composite": "axis2d", "up": "key:W", "x": "key:A"}""", " part 1: X part, expected each of Up, Down, Left, Right once")]
+    [InlineData("""{"composite": "vector2"}""", ": no X part, expected each of X, Y once")]
+    [InlineData(
+        """{"composite": "vector2", "x": "mouse-delta:X", "y": "mouse-delta:Y", "processors": [{"kind": "deadzone", "lower": 0.75, "upper": 0.5}]}""",
+        " processor 0: Deadzone arguments 0.75 and 0.5, expected 0 <= lower < upper <= 1")]
+    public void BindingLeftToCreate_FailsWithItsRule(string binding, string error) =>
+        AssertError(
+            InAction($$"""{"name": "move", "kind": "axis2d", "bindings": [{{binding}}]}"""),
+            "input map 'player': context 'gameplay' action 1 binding 0" + error);
 
     [Theory]
     // The JSON of the whole map before its names and kinds, those before Create's rules, and each in document order.
@@ -423,6 +578,8 @@ public sealed class InputMapJsonReadTests
             handle => metadata.GetString(metadata.GetTypeReference(handle).Name) == nameof(DefaultJsonTypeInfoResolver));
     }
 
+    private static CompositeControl Part(CompositePart part, Scancode key) => new(part, InputControl.ForKey(key));
+
     // A valid map with the given action, or actions, after a first one.
     private static string InAction(string action) => $$"""
         {"version": 1, "name": "player", "contexts": [{"name": "gameplay", "actions": [{"name": "jump", "kind": "button"}, {{action}}]}]}
@@ -430,6 +587,9 @@ public sealed class InputMapJsonReadTests
 
     private static string InBinding(string binding) =>
         InAction($$"""{"name": "move", "kind": "axis1d", "bindings": [{{binding}}]}""");
+
+    private static string InProcessor(string processor) =>
+        InBinding($$"""{"control": "mouse-delta:X", "processors": [{{processor}}]}""");
 
     private static Result<InputMap> Read(string json) => InputMap.FromJson(Encoding.UTF8.GetBytes(json));
 

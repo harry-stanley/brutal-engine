@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using BrutalEngine.Core;
 
@@ -83,18 +84,104 @@ internal static class InputMapJson
             _ => throw UnknownName(action.Kind, path + ".kind", "button, axis1d or axis2d"),
         },
         Bindings = Map(action.Bindings, path + ".bindings", Binding),
+        Processors = Map(action.Processors, path + ".processors", Processor),
         PassThrough = action.PassThrough,
         PressThreshold = action.PressThreshold,
         KeyRepeat = action.KeyRepeat,
     };
 
-    private static InputBinding Binding(InputBindingDocument binding, string path) =>
-        new() { Control = Control(Required(binding.Control, path + ".control"), path + ".control") };
+    private static InputBinding Binding(InputBindingDocument binding, string path)
+    {
+        if ((binding.Control is null) == (binding.Composite is null))
+        {
+            throw Problem(
+                path,
+                binding.Control is null
+                    ? "neither control nor composite, expected one of them"
+                    : "both control and composite, expected one of them");
+        }
+
+        return new()
+        {
+            Control = binding.Control is null ? default : Control(binding.Control, path + ".control"),
+            Composite = binding.Composite switch
+            {
+                null => CompositeKind.None,
+                "axis1d" => CompositeKind.Axis1D,
+                "axis2d" => CompositeKind.Axis2D,
+                "vector2" => CompositeKind.Vector2,
+                _ => throw UnknownName(binding.Composite, path + ".composite", "axis1d, axis2d or vector2"),
+            },
+            Parts = Parts(binding, path),
+            Modifiers = Map(binding.Modifiers, path + ".modifiers", Control),
+            Processors = Map(binding.Processors, path + ".processors", Processor),
+        };
+    }
+
+    // Whether the parts are the composite's is InputMap.Create's rule. A simple binding's are refused here, by their name.
+    private static List<CompositeControl> Parts(InputBindingDocument binding, string path)
+    {
+        List<CompositeControl> parts = [];
+        Add(CompositePart.Negative, binding.Negative, ".negative");
+        Add(CompositePart.Positive, binding.Positive, ".positive");
+        Add(CompositePart.Up, binding.Up, ".up");
+        Add(CompositePart.Down, binding.Down, ".down");
+        Add(CompositePart.Left, binding.Left, ".left");
+        Add(CompositePart.Right, binding.Right, ".right");
+        Add(CompositePart.X, binding.X, ".x");
+        Add(CompositePart.Y, binding.Y, ".y");
+        return parts;
+
+        void Add(CompositePart part, string? control, string name)
+        {
+            if (control is null)
+            {
+                return;
+            }
+
+            if (binding.Composite is null)
+            {
+                throw Problem(path + name, "a composite's part, expected none in a simple binding");
+            }
+
+            parts.Add(new(part, Control(control, path + name)));
+        }
+    }
 
     private static InputControl Control(string text, string path) =>
         InputControl.TryParse(text, out InputControl control)
             ? control
             : throw Problem(path, $"'{InputMessageText.Quote(text)}', expected a control such as key:Space");
+
+    private static InputProcessor Processor(InputProcessorDocument processor, string path)
+    {
+        // The JSON type of the bounds and of the factors: Undefined when the kind doesn't take them, True for either bool.
+        (ProcessorKind kind, JsonValueKind bounds, JsonValueKind factors) = processor.Kind switch
+        {
+            "deadzone" => (ProcessorKind.Deadzone, JsonValueKind.Number, JsonValueKind.Undefined),
+            "scale" => (ProcessorKind.Scale, JsonValueKind.Undefined, JsonValueKind.Number),
+            "invert" => (ProcessorKind.Invert, JsonValueKind.Undefined, JsonValueKind.True),
+            "normalize" => (ProcessorKind.Normalize, JsonValueKind.Undefined, JsonValueKind.Undefined),
+            _ => throw UnknownName(processor.Kind, path + ".kind", "deadzone, scale, invert or normalize"),
+        };
+        float lower = Argument(processor.Lower, bounds, path + ".lower");
+        float upper = Argument(processor.Upper, bounds, path + ".upper");
+        float x = Argument(processor.X, factors, path + ".x");
+        float y = Argument(processor.Y, factors, path + ".y");
+        return kind == ProcessorKind.Deadzone
+            ? InputProcessor.Unchecked(kind, lower, upper)
+            : InputProcessor.Unchecked(kind, x, y);
+    }
+
+    private static float Argument(JsonElement value, JsonValueKind expected, string path) => (expected, value.ValueKind) switch
+    {
+        (JsonValueKind.Undefined, JsonValueKind.Undefined) => 0f,
+        (JsonValueKind.Undefined, _) => throw Problem(path, "not an argument of this kind of processor"),
+        (JsonValueKind.Number, JsonValueKind.Number) when value.TryGetSingle(out float number) => number,
+        (JsonValueKind.True, JsonValueKind.True) => 1f,
+        (JsonValueKind.True, JsonValueKind.False) => 0f,
+        _ => throw Problem(path, expected == JsonValueKind.Number ? "expected a number" : "expected true or false"),
+    };
 
     private static T[] Map<TDocument, T>(TDocument[] documents, string path, Func<TDocument, string, T> map)
     {
