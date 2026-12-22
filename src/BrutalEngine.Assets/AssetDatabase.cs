@@ -47,7 +47,7 @@ namespace BrutalEngine.Assets;
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The caller of <see cref="Create"/> owns the database and disposes it. The database owns the objects
-/// its loaders make. It holds the loaders registered with it and the packs mounted
+/// its loaders make, and releases each through its loader. It holds the loaders registered with it and the packs mounted
 /// in it, and never disposes one.
 /// </para>
 /// </remarks>
@@ -134,14 +134,27 @@ public sealed partial class AssetDatabase : IDisposable
     }
 
     /// <summary>
-    /// Ends the database: every other member then throws <see cref="ObjectDisposedException"/>. It disposes no loader and
-    /// no pack. Calling it again does nothing.
+    /// Ends the database: releases every loaded object through its loader, with
+    /// <see cref="AssetReleaseReason.DatabaseDisposed"/>, the last loaded first. Every other member then throws
+    /// <see cref="ObjectDisposedException"/>. It disposes no loader and no pack. Calling it again does nothing.
     /// </summary>
+    /// <remarks>
+    /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/> is logged as an error, and the other objects are
+    /// still released. The database counts as disposed from the start of this call, so a <c>Release</c> that uses it gets
+    /// the <see cref="ObjectDisposedException"/>, or nothing from a call to <see cref="Dispose"/>.
+    /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("AssetDatabase.Dispose");
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Before the releases: no loader's Release can then reach an object that is released already.
         _disposed = true;
+        ReleaseAll();
     }
 
     /// <summary>Finds the loader of a kind. It checks neither the thread nor whether the database is disposed.</summary>

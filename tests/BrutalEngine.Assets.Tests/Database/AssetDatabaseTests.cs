@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
@@ -308,6 +309,80 @@ public sealed class AssetDatabaseTests : IDisposable
         using AssetDatabase next = Create();
         next.RegisterLoader(loader);
         next.MountPack(_mounted).ThrowIfFailed();
+    }
+
+    [Fact]
+    public void Dispose_ReleasesInReverse()
+    {
+        // Loaded in an order that isn't that of the ids, by two loaders, and one of the assets twice.
+        AssetDatabase database = Create();
+        List<string> released = [];
+        Action<Hero, AssetReleaseReason> note = (hero, reason) => released.Add($"{hero.Name} {reason}");
+        TestLoader first = new("hero") { OnRelease = note };
+        TestLoader second = new("boss")
+        {
+            OnRelease = (hero, reason) =>
+            {
+                note(hero, reason);
+                throw new TimeoutException("not ready");
+            },
+        };
+        database.RegisterLoader(first);
+        database.RegisterLoader(second);
+        using AssetPack pack = Open(
+            "heroes.bepack",
+            new(TestPacks.FirstId, "hero", []) { Path = "a" },
+            new(TestPacks.SecondId, "hero", []) { Path = "b" },
+            new(TestPacks.ThirdId, "boss", []) { Path = "c" });
+        database.MountPack(pack).ThrowIfFailed();
+        foreach (string id in (string[])[TestPacks.SecondId, TestPacks.ThirdId, TestPacks.FirstId, TestPacks.SecondId])
+        {
+            _ = database.LoadNow<Hero>(AssetId.Parse(id)).Value;
+        }
+
+        database.Dispose();
+
+        string[] expected = ["a DatabaseDisposed", "c DatabaseDisposed", "b DatabaseDisposed"];
+        Assert.Equal(expected, released);
+        string line = Assert.Single(_sink.Entries);
+        Assert.StartsWith($"Error Assets: Asset {TestPacks.ThirdId}: its loader {typeof(TestLoader)} threw while releasing it", line, StringComparison.Ordinal);
+        Assert.Contains("System.TimeoutException: not ready", line, StringComparison.Ordinal);
+        Assert.Contains("   at ", line, StringComparison.Ordinal);
+
+        // The objects are gone from the database, and a second Dispose releases nothing again.
+        Assert.False(database.TryGetRecord(AssetId.Parse(TestPacks.SecondId), out _));
+        database.Dispose();
+        Assert.Equal(expected, released);
+    }
+
+    [Fact]
+    public void Dispose_ReleaseUsesTheDatabase_FindsItDisposed()
+    {
+        AssetDatabase database = CreateWithPack();
+        List<Type?> thrown = [];
+        bool used = false;
+        TestLoader loader = new("hero") { OnRelease = (_, _) => UseTheDatabase() };
+        database.RegisterLoader(loader);
+        using AssetPack pack = Open("heroes.bepack", new PackEntry(TestPacks.SecondId, "hero", []));
+        database.MountPack(pack).ThrowIfFailed();
+        _ = database.LoadNow<Hero>(AssetId.Parse(TestPacks.SecondId)).Value;
+
+        database.Dispose();
+
+        Assert.Equal([typeof(ObjectDisposedException), typeof(ObjectDisposedException), null], thrown);
+        Assert.Single(loader.Released);
+
+        void UseTheDatabase()
+        {
+            // Once: a Dispose that released the object again would call this without end.
+            if (!used)
+            {
+                used = true;
+                thrown.Add(Record.Exception(() => database.Get(_loaded))?.GetType());
+                thrown.Add(Record.Exception(() => database.LoadNow<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)))?.GetType());
+                thrown.Add(Record.Exception(database.Dispose)?.GetType());
+            }
+        }
     }
 
     [Theory]

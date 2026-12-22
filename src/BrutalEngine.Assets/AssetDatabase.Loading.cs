@@ -45,7 +45,8 @@ public sealed partial class AssetDatabase
     /// </list>
     /// </returns>
     /// <remarks>
-    /// The database owns the object. The loader runs inside this call, whatever its <see cref="AssetLoaderTraits.Thread"/>. This is for
+    /// The database owns the object, and releases it through its loader when the database is disposed; references can't be
+    /// given back yet. The loader runs inside this call, whatever its <see cref="AssetLoaderTraits.Thread"/>. This is for
     /// start-up and loading screens: it blocks while it reads, and allocates. An exception that
     /// <see cref="AssetPack.ReadContent"/> throws, from the pack's own stream, reaches the caller; nothing is kept then.
     /// </remarks>
@@ -216,5 +217,28 @@ public sealed partial class AssetDatabase
             $"{handle} is a handle from another asset database: here, it is the handle of asset {record.Id}, whose object isn't a {typeof(T)}.",
             nameof(handle));
         return record;
+    }
+
+    // Releases every loaded asset, the last loaded first.
+    private void ReleaseAll()
+    {
+        for (int i = _records.Count - 1; i >= 0; i--)
+        {
+            AssetRecord record = _records[i];
+            try
+            {
+                record.Loader.Release(record.Asset!, AssetReleaseReason.DatabaseDisposed);
+            }
+#pragma warning disable CA1031 // One loader's bug must not keep the other assets from being released (docs/design/assets.md section 3): any exception is logged instead.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                _log.Error($"Asset {record.Id}: its loader {record.Loader.LoaderType} threw while releasing it; the other assets are still released: {exception}");
+            }
+        }
+
+        // A disposed database that is still referenced keeps no object alive.
+        _records.Clear();
+        _loaded.Clear();
     }
 }
