@@ -7,10 +7,11 @@ public enum ImportReadKind
     File = 0,
 
     /// <summary>
-    /// No file: nothing, or a directory. It is recorded because the import may give something else once a file is there.
+    /// Not what was looked for: no file where one was to be read, or no directory where one was to be listed. There is
+    /// nothing, or the other of the two. It is recorded because the import may give something else once it is there.
     /// </summary>
     Absent,
 
-    /// <summary>The entries of a directory. Reserved: an import can't list directories yet.</summary>
+    /// <summary>The entries of a directory: their names and kinds.</summary>
     Listing,
 }

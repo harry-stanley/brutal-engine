@@ -7,8 +7,9 @@ using BrutalEngine.Platform.Vfs;
 namespace BrutalEngine.Importers.Tests;
 
 /// <summary>
-/// An <see cref="InMemoryFileSystem"/> that counts what is opened, what stays open and what is read. Its streams can't seek,
-/// and nothing fails, unless a test says so: then they claim a length, true or not, give their bytes in pieces, or throw.
+/// An <see cref="InMemoryFileSystem"/> that counts what is opened, what stays open, what is read and what is listed. Its
+/// streams can't seek, and nothing fails, unless a test says so: then they claim a length, true or not, give their bytes
+/// in pieces, or throw, and its directories have other entries, or the same in another order.
 /// </summary>
 internal sealed class TestFileSystem : IFileSystem
 {
@@ -26,11 +27,17 @@ internal sealed class TestFileSystem : IFileSystem
     /// <summary>How often a stream was read from, reads at its end included.</summary>
     public int Reads { get; private set; }
 
+    /// <summary>How often <see cref="List"/> was called, successful or not.</summary>
+    public int Lists { get; private set; }
+
     /// <summary>What <see cref="OpenRead"/> fails with instead of opening anything.</summary>
     public EngineError? OpenError { get; set; }
 
     /// <summary>What <see cref="OpenRead"/> throws, which a file system shouldn't do for a failure.</summary>
     public Exception? OpenException { get; set; }
+
+    /// <summary>What <see cref="List"/> gives for a directory, given its entries in ordinal order, or what it throws.</summary>
+    public Func<IReadOnlyList<VfsEntry>, Result<IReadOnlyList<VfsEntry>>>? Listed { get; set; }
 
     /// <summary>What every stream throws once it has given half of its bytes.</summary>
     public Exception? ReadError { get; set; }
@@ -86,7 +93,12 @@ internal sealed class TestFileSystem : IFileSystem
 
     public Result CreateDirectory(string relativePath) => _files.CreateDirectory(relativePath);
 
-    public Result<IReadOnlyList<VfsEntry>> List(string relativePath) => _files.List(relativePath);
+    public Result<IReadOnlyList<VfsEntry>> List(string relativePath)
+    {
+        Lists++;
+        Result<IReadOnlyList<VfsEntry>> listed = _files.List(relativePath);
+        return Listed is { } change && listed.TryGetValue(out IReadOnlyList<VfsEntry>? entries) ? change(entries) : listed;
+    }
 
     /// <summary>A stream over one file's bytes that behaves as its file system says.</summary>
     private sealed class TestStream(TestFileSystem owner, byte[] contents) : Stream

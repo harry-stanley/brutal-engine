@@ -1,16 +1,18 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Threading;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
+using BrutalEngine.Importers.Meta;
 using BrutalEngine.Platform.Vfs;
 
 namespace BrutalEngine.Importers;
 
 /// <summary>
 /// What an importer is given for one import: which source it imports, with which settings and within which limits, and
-/// the files it may read (docs/design/asset-pipeline.md, section 2).
+/// what it may read (docs/design/asset-pipeline.md, section 2).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,21 +21,25 @@ namespace BrutalEngine.Importers;
 /// </para>
 /// <para>
 /// <b>Reads.</b> <see cref="ReadSource"/> and <see cref="ReadFile"/> read a whole file into new memory, which belongs to
-/// the caller: the context keeps no file contents. Each file they read or refuse for its length, and each path where
-/// they found no file, is recorded as an <see cref="ImportRead"/>, once however often it is read. What is recorded is
-/// what the outputs depend on.
+/// the caller: the context keeps no file contents. <see cref="ResolveAsset"/> reads the sidecar of another source, and
+/// <see cref="ListDirectory"/> the entries of a directory. Each file they read or refuse for its length, each directory
+/// they list, and each path where they didn't find what they looked for is recorded as an <see cref="ImportRead"/>, once
+/// however often it is read. What is recorded is what the outputs depend on.
 /// </para>
 /// <para>
-/// <b>Limits.</b> A successful read costs its bytes of <see cref="ImportLimits.MaxReadBytes"/>, every time the file is
-/// read; a failed one costs none, so a file that is too long for what is left doesn't stop a shorter one after it. Each
-/// <see cref="ReadFile"/> costs one of <see cref="ImportLimits.MaxReadFiles"/> as soon as it tries to open the file,
-/// whatever comes of it. One that is refused before that costs none, and neither does <see cref="ReadSource"/>.
+/// <b>Limits.</b> A successful <see cref="ReadSource"/> or <see cref="ReadFile"/> costs its bytes of
+/// <see cref="ImportLimits.MaxReadBytes"/>, every time the file is read; a failed one costs none, so a file that is too
+/// long for what is left doesn't stop a shorter one after it. The other two cost no bytes. Each <see cref="ReadFile"/>,
+/// <see cref="ResolveAsset"/> and <see cref="ListDirectory"/> costs one of <see cref="ImportLimits.MaxReadFiles"/> as soon
+/// as it asks the file system for the file or the directory, whatever comes of it. One that is refused before that costs
+/// none, and neither does <see cref="ReadSource"/>.
 /// </para>
 /// <para>
-/// <b>Changes.</b> A file that is read again must still be what it was. If it has other bytes, is gone or has appeared
-/// since, the read fails, because the outputs would mix two versions; the record stays as it was.
+/// <b>Changes.</b> What is read again must still be what it was. If a file has other bytes, a directory has other entries,
+/// or either is gone or has appeared since, the read fails, because the outputs would mix two versions; the record stays
+/// as it was.
 /// </para>
-/// <para><b>Allocation.</b> The two reads allocate; the properties don't.</para>
+/// <para><b>Allocation.</b> The reads allocate; the properties don't.</para>
 /// </remarks>
 public sealed class ImportContext
 {
@@ -108,7 +114,7 @@ public sealed class ImportContext
     /// <remarks>
     /// What <see cref="ReadFile"/> says about the length a stream claims, and about exceptions, holds here too.
     /// </remarks>
-    public Result<ReadOnlyMemory<byte>> ReadSource() => Read(SourcePath, isSource: true);
+    public Result<ReadOnlyMemory<byte>> ReadSource() => Read(SourcePath, FileRole.Source);
 
     /// <summary>Reads another file the source needs, such as an image that a tileset names.</summary>
     /// <param name="path">The file's path. Only <c>res://</c> files can be read in an import.</param>
@@ -158,15 +164,172 @@ public sealed class ImportContext
     /// recorded. Only a <see cref="NotSupportedException"/> from the stream's length has a meaning: it isn't known.
     /// </para>
     /// </remarks>
-    public Result<ReadOnlyMemory<byte>> ReadFile(VfsPath path) => path.IsDefault
-        ? throw new ArgumentException("The path is default(VfsPath), which is not a path.", nameof(path))
-        : Read(path, isSource: false);
+    public Result<ReadOnlyMemory<byte>> ReadFile(VfsPath path)
+    {
+        ThrowIfDefault(path, nameof(path));
+        return Read(path, FileRole.File);
+    }
 
-    /// <summary>Reads a file and records what was found.</summary>
-    /// <param name="path">The file's path.</param>
-    /// <param name="isSource">Whether it is read as the source, which decides the limits it is held to.</param>
-    /// <returns>As <see cref="ReadFile"/> documents.</returns>
-    private Result<ReadOnlyMemory<byte>> Read(VfsPath path, bool isSource)
+    /// <summary>
+    /// Finds the id of an asset that another source cooks to, such as the image beside this source: reads the source's
+    /// sidecar, <c>&lt;source&gt;.meta</c>.
+    /// </summary>
+    /// <param name="source">The other source's path. It isn't opened, and need not exist. Only its sidecar is read.</param>
+    /// <param name="name">
+    /// The asset's name in the sidecar's <see cref="AssetMeta.Assets"/>, compared ordinally; <c>""</c> for the main asset.
+    /// </param>
+    /// <returns>
+    /// The id in the sidecar; or a failure:
+    /// <list type="bullet">
+    /// <item><description>
+    /// <see cref="ErrorKind.NotFound"/>, the file system's own: there is no sidecar. Its path is recorded as
+    /// <see cref="ImportReadKind.Absent"/>, because the import may give something else once the sidecar is there.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="ErrorKind.NotFound"/>: the sidecar lists no asset with that name. The sidecar is recorded as the file it
+    /// is, so adding the asset to it changes a recorded read too.
+    /// </description></item>
+    /// <item><description>
+    /// The failure of <see cref="AssetMeta.Read(ReadOnlySpan{byte}, VfsPath)"/>, which names the sidecar, when it is
+    /// malformed (<see cref="ErrorKind.InvalidData"/>) or has a newer version (<see cref="ErrorKind.Unsupported"/>).
+    /// Recorded like any file that was read.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="ErrorKind.InvalidData"/>: the sidecar is longer than 1 MiB, the most a sidecar may have. That is its only
+    /// limit: it costs nothing of <see cref="ImportLimits.MaxReadBytes"/>. Recorded with its length and without a hash, as
+    /// <see cref="ReadFile"/> records a file that is too long.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="ErrorKind.InvalidData"/>: <paramref name="source"/> can't have a sidecar, because it is the root of a
+    /// mount or its sidecar's path would be too long for a <see cref="VfsPath"/>. Nothing is read or recorded.
+    /// </description></item>
+    /// <item><description>
+    /// Every other failure of <see cref="ReadFile"/>, for the sidecar's path: another scheme than <c>res://</c>, too many
+    /// reads, a sidecar that changed during the import, a cancelled import, and an error of the file system.
+    /// </description></item>
+    /// </list>
+    /// </returns>
+    /// <exception cref="ArgumentException"><paramref name="source"/> is <c>default(VfsPath)</c>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
+    /// <remarks>What <see cref="ReadFile"/> says about exceptions holds here too.</remarks>
+    public Result<AssetId> ResolveAsset(VfsPath source, string name = "")
+    {
+        ThrowIfDefault(source, nameof(source));
+        ArgumentNullException.ThrowIfNull(name);
+
+        // The root is tested on its own: res://.meta is a path, but not the sidecar of anything.
+        VfsPath sidecar = default;
+        bool isRoot = source.RelativePath.Length == 0;
+        if (isRoot || !VfsPath.TryParse($"{source}.meta", out sidecar))
+        {
+            string why = isRoot ? "it is the root of a mount" : "the sidecar's path would be too long";
+            return RefuseCall(source, isCounted: false)
+                ?? new EngineError(ErrorKind.InvalidData, $"'{source}' can't have a .meta sidecar: {why}");
+        }
+
+        Result<ReadOnlyMemory<byte>> read = Read(sidecar, FileRole.Sidecar);
+        if (!read.TryGetValue(out ReadOnlyMemory<byte> contents))
+        {
+            return read.Error;
+        }
+
+        Result<AssetMeta> parsed = AssetMeta.Read(contents.Span, sidecar);
+        if (!parsed.TryGetValue(out AssetMeta? meta))
+        {
+            return parsed.Error;
+        }
+
+        foreach (AssetMetaEntry entry in meta.Assets)
+        {
+            if (string.Equals(entry.Name, name, StringComparison.Ordinal))
+            {
+                return entry.Id;
+            }
+        }
+
+        // The name can come from a source, so one that would spoil the message isn't quoted. No sidecar could list it.
+        bool isQuotable = name.Length <= 64 && !name.AsSpan().ContainsAnyExceptInRange(' ', '~');
+        return new EngineError(
+            ErrorKind.NotFound,
+            isQuotable ? $"'{sidecar}' lists no asset named '{name}'" : $"'{sidecar}' lists no asset with the name that was asked for");
+    }
+
+    /// <summary>Lists a directory's direct children, such as the images that an atlas takes from a folder.</summary>
+    /// <param name="directory">
+    /// The directory's path; <c>res://</c> for the root. Only <c>res://</c> directories can be listed in an import.
+    /// </param>
+    /// <returns>
+    /// The entries, in ordinal order of their names whatever order the file system gives them in, in a new list that
+    /// belongs to the caller; empty for an empty directory. Or a failure:
+    /// <list type="bullet">
+    /// <item><description>
+    /// <see cref="ErrorKind.NotFound"/>, the file system's own: there is no directory at the path (nothing, or a file), or
+    /// nothing is mounted at <c>res://</c>. Recorded as <see cref="ImportReadKind.Absent"/>.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="ErrorKind.InvalidData"/>, <see cref="ErrorKind.Unavailable"/> and <see cref="ErrorKind.Cancelled"/>, as
+    /// <see cref="ReadFile"/> returns them: another scheme than <c>res://</c>, too many reads, a directory whose entries
+    /// changed during the import, and a cancelled import.
+    /// </description></item>
+    /// <item><description>
+    /// Any other failure, as the file system gives it, such as <see cref="ErrorKind.Io"/>. Nothing is recorded.
+    /// </description></item>
+    /// </list>
+    /// </returns>
+    /// <exception cref="ArgumentException"><paramref name="directory"/> is <c>default(VfsPath)</c>.</exception>
+    /// <remarks>
+    /// <para>
+    /// Recorded as an <see cref="ImportReadKind.Listing"/> of the entries' names and kinds. What the files hold and how
+    /// long they are isn't part of it: a file the import uses is read, and so recorded, on its own. Temporary files that
+    /// another program hasn't renamed yet are entries like any other.
+    /// </para>
+    /// <para>
+    /// Don't ask for one path both as a file and as a directory in one import. The first call records what it found or
+    /// that it found nothing, and the second then fails with <see cref="ErrorKind.Unavailable"/>, "... changed during the
+    /// import", in either order and although nothing changed: a directory that <see cref="ReadFile"/> didn't find as a file
+    /// can't be told from one that has just appeared.
+    /// </para>
+    /// <para>An exception that the file system throws reaches the caller, and nothing is recorded.</para>
+    /// </remarks>
+    public Result<IReadOnlyList<VfsEntry>> ListDirectory(VfsPath directory)
+    {
+        ThrowIfDefault(directory, nameof(directory));
+        if (RefuseCall(directory, isCounted: true) is { } refused)
+        {
+            return refused;
+        }
+
+        Result<IReadOnlyList<VfsEntry>> listed = _files.List(directory);
+        if (!listed.TryGetValue(out IReadOnlyList<VfsEntry>? entries))
+        {
+            return RecordIfAbsent(directory, listed.Error);
+        }
+
+        VfsEntry[] sorted = DirectoryListing.Sort(entries);
+        return _reads.AddListing(directory, sorted).TryGetError(out EngineError changed) ? changed : sorted;
+    }
+
+    /// <summary>What a file is read as, which decides the limits it is held to.</summary>
+    private enum FileRole
+    {
+        Source,
+        File,
+        Sidecar,
+    }
+
+    private static void ThrowIfDefault(VfsPath path, string paramName)
+    {
+        if (path.IsDefault)
+        {
+            throw new ArgumentException("The path is default(VfsPath), which is not a path.", paramName);
+        }
+    }
+
+    /// <summary>Refuses a call that may not reach the file system, and counts one that may.</summary>
+    /// <param name="path">What is asked for.</param>
+    /// <param name="isCounted">Whether the call costs one of <see cref="ImportLimits.MaxReadFiles"/>.</param>
+    /// <returns>Why it is refused, or <see langword="null"/>.</returns>
+    private EngineError? RefuseCall(VfsPath path, bool isCounted)
     {
         if (CancellationToken.IsCancellationRequested)
         {
@@ -178,7 +341,7 @@ public sealed class ImportContext
             return new EngineError(ErrorKind.InvalidData, $"'{path}' can't be read in an import: only res:// files can");
         }
 
-        if (!isSource)
+        if (isCounted)
         {
             if (_readFiles == Limits.MaxReadFiles)
             {
@@ -190,16 +353,40 @@ public sealed class ImportContext
             _readFiles++;
         }
 
+        return null;
+    }
+
+    /// <summary>Records that nothing was found at a path, when that is what the file system's failure says.</summary>
+    /// <param name="path">The path.</param>
+    /// <param name="error">The file system's failure.</param>
+    /// <returns>That failure; or that something was there before.</returns>
+    private EngineError RecordIfAbsent(VfsPath path, EngineError error) =>
+        error.Kind == ErrorKind.NotFound && _reads.AddAbsent(path).TryGetError(out EngineError changed) ? changed : error;
+
+    /// <summary>Reads a file and records what was found.</summary>
+    /// <param name="path">The file's path.</param>
+    /// <param name="role">What it is read as.</param>
+    /// <returns>As <see cref="ReadFile"/> documents.</returns>
+    private Result<ReadOnlyMemory<byte>> Read(VfsPath path, FileRole role)
+    {
+        if (RefuseCall(path, isCounted: role != FileRole.Source) is { } refused)
+        {
+            return refused;
+        }
+
         Result<Stream> opened = _files.OpenRead(path);
         if (!opened.TryGetValue(out Stream? stream))
         {
-            return opened.Error.Kind == ErrorKind.NotFound && _reads.AddAbsent(path).TryGetError(out EngineError appeared)
-                ? appeared
-                : opened.Error;
+            return RecordIfAbsent(path, opened.Error);
         }
 
         long left = Limits.MaxReadBytes - _readBytes;
-        long max = Math.Min(isSource ? Math.Min(Limits.MaxSourceBytes, left) : left, Array.MaxLength);
+        long max = role switch
+        {
+            FileRole.Source => Math.Min(Limits.MaxSourceBytes, left),
+            FileRole.File => Math.Min(left, Array.MaxLength),
+            _ => AssetMeta.MaxBytes,
+        };
         Result<byte[]?> read = ReadToEnd(stream, path, max, out long length, out bool isExact);
         if (!read.TryGetValue(out byte[]? contents))
         {
@@ -215,7 +402,8 @@ public sealed class ImportContext
 
         if (contents is null)
         {
-            string over = isSource && max == Limits.MaxSourceBytes ? $"the MaxSourceBytes of {max}"
+            string over = role == FileRole.Sidecar ? $"the {max} that a sidecar may have"
+                : role == FileRole.Source && max == Limits.MaxSourceBytes ? $"the MaxSourceBytes of {max}"
                 : max == left ? $"the {left} left of the MaxReadBytes of {Limits.MaxReadBytes}"
                 : $"the {max} that an array can hold";
             return new EngineError(
@@ -223,7 +411,8 @@ public sealed class ImportContext
                 $"'{path}' is too long: its length is {(isExact ? string.Empty : "at least ")}{length}, over {over}");
         }
 
-        _readBytes += contents.Length;
+        // A sidecar is held to its own limit alone.
+        _readBytes += role == FileRole.Sidecar ? 0 : contents.Length;
         return new ReadOnlyMemory<byte>(contents);
     }
 
