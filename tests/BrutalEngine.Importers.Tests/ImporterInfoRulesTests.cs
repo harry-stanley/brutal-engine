@@ -30,6 +30,7 @@ public sealed class ImporterInfoRulesTests
         { info => info with { Id = "Image" }, IdRule },
         { info => info with { Id = "9patch" }, IdRule },
         { info => info with { Id = "image\n" }, IdRule },
+        { info => info with { Id = "a\u0663" }, IdRule }, // An Arabic digit: char.IsDigit is true for it.
         { info => info with { Version = 0 }, "Version must be at least 1, but it is 0" },
         { info => info with { Version = -1 }, "Version must be at least 1, but it is -1" },
         { info => info with { Version = 1 }, null },
@@ -55,11 +56,13 @@ public sealed class ImporterInfoRulesTests
         { info => info with { Extensions = [".a."] }, "Extensions[0]" + FormRule },
         { info => info with { Extensions = [".a/b"] }, "Extensions[0]" + FormRule },
         { info => info with { Extensions = [".é"] }, "Extensions[0]" + FormRule },
+        { info => info with { Extensions = [".\u0663"] }, "Extensions[0]" + FormRule },
         { info => info with { Extensions = [".png", ".a b"] }, "Extensions[1]" + FormRule },
         { info => info with { Extensions = [".meta"] }, "Extensions[0]" + MetaRule },
         { info => info with { Extensions = [".png", ".x.meta"] }, "Extensions[1]" + MetaRule },
         { info => info with { Extensions = [".xmeta", ".meta.json"] }, null },
         { info => info with { Extensions = [".a", ".b", ".a"] }, "Extensions[2] must be unique, but Extensions[0] is the same" },
+        { info => info with { Extensions = [".a", ".b", ".b"] }, "Extensions[2] must be unique, but Extensions[1] is the same" },
         { info => info with { MainKind = default }, "MainKind must be an asset kind, not default" },
         { info => info with { Fingerprint = "" }, null },
         { info => info with { Fingerprint = new string('é', 256) }, null },
@@ -67,6 +70,7 @@ public sealed class ImporterInfoRulesTests
         { info => info with { Fingerprint = new string('f', 257) }, FingerprintRule },
         { info => info with { Fingerprint = "slang 2026.5\n" }, FingerprintRule },
         { info => info with { Fingerprint = "\u0085slang" }, FingerprintRule },
+        { info => info with { Fingerprint = "slang\t2026.5" }, FingerprintRule },
     };
 
     [Theory]
