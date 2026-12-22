@@ -210,6 +210,9 @@ public sealed class Renderer2D : IDisposable
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the device's owner thread, even when the renderer is already disposed.
     /// </exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The device was disposed first, while the renderer still had its GPU objects.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("Renderer2D.Dispose");
