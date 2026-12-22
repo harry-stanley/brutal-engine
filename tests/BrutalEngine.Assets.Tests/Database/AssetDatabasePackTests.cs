@@ -200,6 +200,34 @@ public sealed class AssetDatabasePackTests : IDisposable
         AssertCatalogue((2, "BLOB"), (3, "BLOB"), (4, "BLOB"), (5, "BLOB"), (6, "BLOB"));
     }
 
+    [Theory]
+    [InlineData(false, "is still loading.")]
+    [InlineData(true, "has failed to load, but still has references.")]
+    public void UnmountPack_WithQueuedOrFailedAsset_Throws(bool failed, string state)
+    {
+        AssetPack pack = Open("used.bepack", (1, "BLOB"), (2, "BLOB"));
+        Mount(pack);
+        AssetHandle<BytesAsset> handle = _database.Load<BytesAsset>(Id(2)).Value;
+        if (failed)
+        {
+            pack.Dispose();
+            _database.ProcessCompletions();
+        }
+
+        AssertRefused(state);
+        _database.Release(handle);
+        AssertRefused("has no references left but isn't unloaded: call ProcessCompletions first.");
+        AssertCatalogue((1, "BLOB"), (2, "BLOB"));
+
+        _database.ProcessCompletions();
+        _database.UnmountPack(pack);
+        AssertCatalogue();
+
+        void AssertRefused(string reason) => Assert.Equal(
+            $"Pack used.bepack can't be unmounted, because its asset {Id(2)} {reason}",
+            Assert.Throws<InvalidOperationException>(() => _database.UnmountPack(pack)).Message);
+    }
+
     [Fact]
     public void DisposedPack_StaysInTheCatalogue()
     {

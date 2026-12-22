@@ -72,10 +72,10 @@ public sealed partial class AssetDatabase
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="pack"/> isn't mounted in this database; or an asset of it is loaded, also when only an asset of
-    /// another pack depends on it, and the message names one; or a loader called this, while the database is calling it.
-    /// Nothing changes then. An asset without references is loaded until the next <see cref="ProcessCompletions"/>, and the
-    /// message says to call it when only such assets are left.
+    /// <paramref name="pack"/> isn't mounted in this database; or an asset of it has a handle, whatever its state, also when
+    /// only an asset of another pack depends on it, and the message names one; or a loader called this, while the database
+    /// is calling it. Nothing changes then. An asset without references has its handle until the next
+    /// <see cref="ProcessCompletions"/>, and the message says to call it when only such assets are left.
     /// </exception>
     public void UnmountPack(AssetPack pack)
     {
@@ -91,9 +91,13 @@ public sealed partial class AssetDatabase
             ?? _records.Find(record => record?.Pack == pack);
         if (held is not null)
         {
-            string state = held.References > 0
-                ? "is loaded."
-                : "has no references left but isn't unloaded: call ProcessCompletions first.";
+            string state = held.State switch
+            {
+                _ when held.References == 0 => "has no references left but isn't unloaded: call ProcessCompletions first.",
+                AssetState.Loading => "is still loading.",
+                AssetState.Failed => "has failed to load, but still has references.",
+                _ => "is loaded.",
+            };
             throw new InvalidOperationException($"Pack {pack.Name} can't be unmounted, because its asset {held.Id} {state}");
         }
 
