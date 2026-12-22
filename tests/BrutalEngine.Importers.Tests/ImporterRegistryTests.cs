@@ -190,7 +190,10 @@ public sealed class ImporterRegistryTests
         ImporterRegistry registry = new();
         registry.Add(image);
 
+        // A difference, because the test runner reads Info too, for the row's display name.
+        int? reads = (refused as TestImporter)?.InfoReads;
         Assert.StartsWith(message, Assert.Throws(exception, () => registry.Add(refused!)).Message, StringComparison.Ordinal);
+        Assert.Equal(reads + 1, (refused as TestImporter)?.InfoReads);
 
         // The id and the extension some of the refused ones got past the checks with are still free.
         TestImporter next = new("new", ".new");
