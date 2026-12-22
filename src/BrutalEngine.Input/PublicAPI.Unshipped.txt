@@ -137,6 +137,7 @@ BrutalEngine.Input.InputProcessor.X.get -> float
 BrutalEngine.Input.InputProcessor.Y.get -> float
 BrutalEngine.Input.InputService
 BrutalEngine.Input.InputService.BeginFrame(BrutalEngine.Platform.PlatformEventBatch events, System.TimeSpan frameDelta) -> void
+BrutalEngine.Input.InputService.Frame.get -> BrutalEngine.Input.InputView!
 BrutalEngine.Input.InputService.FrameCount.get -> long
 BrutalEngine.Input.InputService.GetAxis1D(string! name) -> BrutalEngine.Input.Axis1DAction
 BrutalEngine.Input.InputService.GetAxis2D(string! name) -> BrutalEngine.Input.Axis2DAction
@@ -149,6 +150,12 @@ BrutalEngine.Input.InputService.MarkBatchesSkipped() -> void
 BrutalEngine.Input.InputService.Mouse.get -> BrutalEngine.Input.MouseSnapshot
 BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
 BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Input.ActionId action) -> bool
+BrutalEngine.Input.InputView
+BrutalEngine.Input.InputView.GetMagnitude(BrutalEngine.Input.ButtonAction action) -> float
+BrutalEngine.Input.InputView.GetPressCount(BrutalEngine.Input.ButtonAction action) -> int
+BrutalEngine.Input.InputView.IsPressed(BrutalEngine.Input.ButtonAction action) -> bool
+BrutalEngine.Input.InputView.WasPressed(BrutalEngine.Input.ButtonAction action) -> bool
+BrutalEngine.Input.InputView.WasReleased(BrutalEngine.Input.ButtonAction action) -> bool
 BrutalEngine.Input.MouseSnapshot
 BrutalEngine.Input.MouseSnapshot.Buttons.get -> BrutalEngine.Platform.MouseButtons
 BrutalEngine.Input.MouseSnapshot.Buttons.init -> void

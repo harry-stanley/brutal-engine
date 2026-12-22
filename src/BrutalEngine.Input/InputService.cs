@@ -6,8 +6,8 @@ using BrutalEngine.Platform;
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// The input service: it holds the game's input map, gives out the typed ids of the map's actions, and keeps the state of
-/// the keyboard and the mouse.
+/// The input service: it holds the game's input map, gives out the typed ids of the map's actions, keeps the state of the
+/// keyboard and the mouse, and works out from it which button actions are pressed.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,10 +16,10 @@ namespace BrutalEngine.Input;
 /// services have been created in the process, when the numbers that tell them apart start over).
 /// </para>
 /// <para>
-/// Give every batch of events the platform pumps to <see cref="BeginFrame"/>, one per frame, and read the raw state it
-/// leaves with <see cref="IsKeyDown"/> and <see cref="Mouse"/>. Nothing works out the state of the actions yet. Presses,
-/// motion and wheel amounts count from the input window (<see cref="InputOptions.Window"/>) while it has the focus. The
-/// service assumes that it has the focus at first, and after <see cref="MarkBatchesSkipped"/>.
+/// Give every batch of events the platform pumps to <see cref="BeginFrame"/>, one per frame. Then read the button actions
+/// through <see cref="Frame"/>, and the raw state with <see cref="IsKeyDown"/> and <see cref="Mouse"/>. Presses, motion
+/// and wheel amounts count from the input window (<see cref="InputOptions.Window"/>) while it has the focus. The service
+/// assumes that it has the focus at first, and after <see cref="MarkBatchesSkipped"/>.
 /// </para>
 /// <para>
 /// No key or button stays down because its release was lost. Releases count from any window, focused or not, and
@@ -50,7 +50,9 @@ public sealed class InputService
     private readonly ActionTable _actions = new();
     private readonly uint _token = NextToken(ref _lastToken);
     private readonly InputDevices _devices;
+    private readonly InputView _frame;
     private InputMap _map;
+    private ActionEvaluator _evaluator;
     private long _frameCount;
 
     /// <summary>Creates a service with a map. The calling thread owns the service.</summary>
@@ -64,7 +66,9 @@ public sealed class InputService
         options.Validate();
         _map = options.Map;
         _actions.Add(_map);
+        _evaluator = new ActionEvaluator(_map, _actions);
         _devices = new InputDevices(options.Window);
+        _frame = new InputView(this);
     }
 
     /// <summary>The current map: the one given to the constructor or to the last <see cref="SetMap"/> that succeeded.</summary>
@@ -102,8 +106,25 @@ public sealed class InputService
         }
     }
 
-    /// <summary>Starts a frame: applies one pump's events, in their order, to the state of the keyboard and the mouse.</summary>
+    /// <summary>The button actions in this frame: the same view for the service's life.</summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    public InputView Frame
+    {
+        get
+        {
+            _owner.ThrowIfNotCurrentThread("InputService.Frame");
+            return _frame;
+        }
+    }
+
+    /// <summary>
+    /// Starts a frame: applies one pump's events, in their order, to the state of the keyboard and the mouse and to the
+    /// button actions in <see cref="Frame"/>.
+    /// </summary>
     /// <remarks>
+    /// <para>
+    /// The press and release edges of the frame before are forgotten first, so <see cref="Frame"/> has those of this batch.
+    /// </para>
     /// <para>
     /// A key press counts once: OS key repeats, and presses of a key that is already down, change nothing. The same goes
     /// for mouse buttons. The other rules are under <see cref="IsKeyDown"/>, <see cref="Mouse"/> and
@@ -122,14 +143,15 @@ public sealed class InputService
     /// <param name="frameDelta">The time since the last frame, zero or more. Checked, and not used yet.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="frameDelta"/> is negative. No event was applied, the frame doesn't count, and a skip noted by
-    /// <see cref="MarkBatchesSkipped"/> still stands.
+    /// <paramref name="frameDelta"/> is negative. No event was applied, <see cref="Frame"/> reads as before, the frame
+    /// doesn't count, and a skip noted by <see cref="MarkBatchesSkipped"/> still stands.
     /// </exception>
     public void BeginFrame(PlatformEventBatch events, TimeSpan frameDelta)
     {
         _owner.ThrowIfNotCurrentThread("InputService.BeginFrame");
         ArgumentOutOfRangeException.ThrowIfLessThan(frameDelta, TimeSpan.Zero);
-        NoActions listener = default;
+        _evaluator.ClearEdges();
+        ActionListener listener = new(_evaluator);
         _devices.Apply(events, ref listener);
         _frameCount++;
     }
@@ -175,9 +197,17 @@ public sealed class InputService
 
     /// <summary>Replaces the map, for example after its file was edited while the game runs. Every id stays valid.</summary>
     /// <remarks>
+    /// <para>
     /// An action name the service has had keeps its id, and a new one gets the next id. The whole map is checked before
-    /// anything changes, so after an exception the service has the map, the names and the ids it had. Setting the current
-    /// map again is allowed and changes nothing. Allocates.
+    /// anything changes, so after an exception the service has the map, the names and the ids it had, and its actions read
+    /// as before. Allocates.
+    /// </para>
+    /// <para>
+    /// The actions start over, even when the map is the current one: every action in <see cref="Frame"/> reads idle, with
+    /// no edges. A key or mouse button that is down at the call drives no action and makes no edge until it has been
+    /// released and pressed again, so a new map never triggers an action by itself. <see cref="IsKeyDown"/> and
+    /// <see cref="Mouse"/> still show it as held.
+    /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -192,6 +222,7 @@ public sealed class InputService
         _owner.ThrowIfNotCurrentThread("InputService.SetMap");
         ArgumentNullException.ThrowIfNull(map);
         _actions.Add(map);
+        _evaluator = new ActionEvaluator(map, _actions);
         _map = map;
     }
 
@@ -296,6 +327,18 @@ public sealed class InputService
         return action.Slot;
     }
 
+    /// <summary>The state of a button action in the current frame, which the members of <see cref="InputView"/> read.</summary>
+    /// <param name="action">The id.</param>
+    /// <param name="apiName">The member that reads it, reported when the calling thread isn't the owner.</param>
+    /// <returns>The state, idle when the current map lacks the action.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
+    internal ButtonState StateOf(ButtonAction action, string apiName)
+    {
+        _owner.ThrowIfNotCurrentThread(apiName);
+        return _evaluator.StateOf(SlotOf(action.Id, nameof(action)));
+    }
+
     private ActionId Find(string name, ActionKind kind, string apiName)
     {
         _owner.ThrowIfNotCurrentThread(apiName);
@@ -315,15 +358,11 @@ public sealed class InputService
         return new ActionId(slot, _token, actual);
     }
 
-    // TODO(#859): evaluate the actions bound to the control here. Until then nothing needs the changes, only the state.
-    private readonly struct NoActions : IControlListener
+    private readonly struct ActionListener(ActionEvaluator evaluator) : IControlListener
     {
-        public void KeyChanged(Scancode scancode, Keycode keycode, bool isDown)
-        {
-        }
+        public void KeyChanged(Scancode scancode, Keycode keycode, bool isDown) =>
+            evaluator.ChangeKey(scancode, keycode, isDown);
 
-        public void ButtonChanged(MouseButton button, bool isDown)
-        {
-        }
+        public void ButtonChanged(MouseButton button, bool isDown) => evaluator.ChangeButton(button, isDown);
     }
 }

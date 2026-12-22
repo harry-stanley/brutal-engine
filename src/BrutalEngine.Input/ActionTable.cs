@@ -17,9 +17,18 @@ internal sealed class ActionTable
     private readonly Dictionary<string, int> _slots = new(StringComparer.Ordinal);
     private readonly List<(string Name, ActionKind Kind)> _actions = [];
 
+    /// <summary>The number of names, whose slots are 0 up to it.</summary>
+    public int Count => _actions.Count;
+
+    /// <summary>The actions of a map, in its order: its contexts, then each one's actions. Allocates.</summary>
+    /// <param name="map">The map.</param>
+    /// <returns>The actions, read from the map as they are enumerated.</returns>
+    public static IEnumerable<InputActionDefinition> ActionsOf(InputMap map) =>
+        map.Definition.Contexts.SelectMany(context => context.Actions);
+
     /// <summary>
-    /// Adds the map's actions the table doesn't have, in the map's order: its contexts, then each one's actions. The
-    /// whole map is checked first, so a refused map leaves the table as it was. Allocates.
+    /// Adds the map's actions the table doesn't have, in the order of <see cref="ActionsOf"/>. The whole map is
+    /// checked first, so a refused map leaves the table as it was. Allocates.
     /// </summary>
     /// <param name="map">The map.</param>
     /// <exception cref="InvalidOperationException">
@@ -29,7 +38,7 @@ internal sealed class ActionTable
     public void Add(InputMap map)
     {
         ThrowIfRefused(map);
-        foreach (InputActionDefinition action in Actions(map))
+        foreach (InputActionDefinition action in ActionsOf(map))
         {
             if (_slots.TryAdd(action.Name, _actions.Count))
             {
@@ -56,15 +65,12 @@ internal sealed class ActionTable
     /// <returns>The name.</returns>
     public string NameOf(int slot) => _actions[slot].Name;
 
-    private static IEnumerable<InputActionDefinition> Actions(InputMap map) =>
-        map.Definition.Contexts.SelectMany(context => context.Actions);
-
     // A valid map has each action name once, across all its contexts (InputMapRules), so counting the names the table
     // doesn't have counts the slots the map needs.
     private void ThrowIfRefused(InputMap map)
     {
         int count = _actions.Count;
-        foreach (InputActionDefinition action in Actions(map))
+        foreach (InputActionDefinition action in ActionsOf(map))
         {
             if (!TryFind(action.Name, out _, out ActionKind kind))
             {
