@@ -18,16 +18,17 @@ public sealed class PlannerAllocationTests
         var modes = new LayerSortMode[RenderLayer.Count];
         (modes[1], modes[2]) = (LayerSortMode.YSort, LayerSortMode.Submission);
         Sprite2D[] sprites = Sprites(100_000);
+        byte[] instances = new byte[sprites.Length * SpriteInstance.Size];
 
         // Warm-up: the same calls once on another scratch. The measured scratch starts with room for one entry, so all of
         // its growth is inside the window: the entries, both slot tables and the batches.
         HeapAllocator allocator = new();
-        long warm = Frames(new SpritePlanScratch(allocator, 1), sprites, modes);
+        long warm = Frames(new SpritePlanScratch(allocator, 1), sprites, modes, instances);
         SpritePlanScratch scratch = new(allocator, 1);
         GC.Collect();
         long before = GC.GetAllocatedBytesForCurrentThread();
 
-        long checksum = Frames(scratch, sprites, modes);
+        long checksum = Frames(scratch, sprites, modes, instances);
 
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
@@ -54,9 +55,9 @@ public sealed class PlannerAllocationTests
         Assert.Throws<ObjectDisposedException>(() => SpritePlanner.Plan([], _view, 0, modes, scratch).Order.Length);
     }
 
-    // Three frames of two views each, the second pixel-perfect, then Dispose.
+    // Three frames of two views each, the second pixel-perfect, planned and written, then Dispose.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static long Frames(SpritePlanScratch scratch, Sprite2D[] sprites, LayerSortMode[] modes)
+    private static long Frames(SpritePlanScratch scratch, Sprite2D[] sprites, LayerSortMode[] modes, Span<byte> instances)
     {
         long checksum = 0;
         for (int frame = 0; frame < 3; frame++)
@@ -65,9 +66,11 @@ public sealed class PlannerAllocationTests
             for (int view = 0; view < 2; view++)
             {
                 SpritePlan plan = SpritePlanner.Plan(sprites, _view, view == 0 ? 0.0 : 4.0, modes, scratch);
+                plan.WriteInstances(instances);
                 foreach (SpriteBatch batch in plan.Batches)
                 {
-                    checksum += (long)batch.FirstInstance * plan.Order[batch.FirstInstance];
+                    // The second byte of the batch's first instance's y.
+                    checksum += ((long)batch.FirstInstance * plan.Order[batch.FirstInstance]) + instances[(batch.FirstInstance * SpriteInstance.Size) + 21];
                 }
             }
         }
