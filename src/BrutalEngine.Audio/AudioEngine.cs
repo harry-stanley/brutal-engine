@@ -189,9 +189,7 @@ public sealed class AudioEngine : IAudioEngine
             _staging.PublishTo(_commands);
         }
 
-        // The mixer is done with a voice's clip before it reports the voice finished, so in this order one Update sees both.
-        _voices.CollectFinished();
-        _sources.CollectDone();
+        Collect();
         _time = _mixer.NextFrame;
     }
 
@@ -205,7 +203,12 @@ public sealed class AudioEngine : IAudioEngine
         ThrowIfPastEnd(clip, options);
         if (!_voices.HasFreeSlot || !_sources.HasFreePlace)
         {
-            return default;
+            // What has finished since the last Update makes room.
+            Collect();
+            if (!_voices.HasFreeSlot || !_sources.HasFreePlace)
+            {
+                return new AudioVoice(_voices.Reject());
+            }
         }
 
         // What can fail comes first, so a call that throws leaves no command, reference or handle behind: the staging
@@ -345,6 +348,9 @@ public sealed class AudioEngine : IAudioEngine
     /// <summary>Gets the number of live voices.</summary>
     internal int LiveVoices => _voices.LiveCount;
 
+    /// <summary>Gets the number of voices <see cref="Play"/> rejected.</summary>
+    internal long VoicesRejected => _voices.RejectedCount;
+
     /// <summary>Gets the number of commands staged for a later <see cref="Update"/>.</summary>
     internal int StagedCommands => _staging.Count;
 
@@ -414,6 +420,13 @@ public sealed class AudioEngine : IAudioEngine
             throw new ArgumentOutOfRangeException(
                 paramName, value, string.Create(CultureInfo.InvariantCulture, $"The value must be from {min} to {max}."));
         }
+    }
+
+    // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.
+    private void Collect()
+    {
+        _voices.CollectFinished();
+        _sources.CollectDone();
     }
 
     // Stages a command with one parameter, unless the voice has finished or is default.

@@ -177,7 +177,8 @@ public sealed class VoiceTests
     [Fact]
     public void Play_NoFreeVoice_ReturnsNone_ChangesNothing()
     {
-        // As many voices as the staging buffer holds commands, so the refused play finds the buffer full too.
+        // As many voices as the staging buffer holds commands, so the refused play finds the buffer full too. What it
+        // returns is no voice, and reads finished.
         using EngineRig rig = new(maxVoices: 256, commandCapacity: 256);
         AudioClip clip = rig.Clip();
         AudioVoice[] voices = rig.PlayMany(clip, 256);
@@ -185,7 +186,10 @@ public sealed class VoiceTests
 
         AudioVoice refused = rig.Engine.Play(clip, new AudioPlayOptions());
 
-        Assert.Equal(default, refused);
+        Assert.Equal(new Handle(256, 1), refused.Value);
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(refused));
+        Assert.All(voices, voice => Assert.True(rig.Engine.IsPlaying(voice)));
+        Assert.Equal(1, rig.Engine.VoicesRejected);
         Assert.Equal(256, rig.Engine.LiveVoices);
         Assert.Equal(256, rig.Engine.StagedCommands);
         Assert.Equal(256, rig.Engine.StagingCapacity);
@@ -503,7 +507,7 @@ public sealed class VoiceTests
     }
 
     [Fact]
-    public void Play_SourceTableFull_ReturnsNone_ChangesNothing()
+    public void Play_SourceTableFull_IsRejected_ChangesNothing()
     {
         // The audio side reports each voice finished and is done with none of the clips, so a slot is free for every play. The
         // table has 2 x 1 + 8 places.
@@ -513,7 +517,7 @@ public sealed class VoiceTests
         for (int i = 0; i < voices.Length; i++)
         {
             voices[i] = rig.Engine.Play(clip, new AudioPlayOptions());
-            Assert.False(voices[i].IsNone);
+            Assert.True(rig.Engine.IsPlaying(voices[i]));
             rig.Engine.ReportVoice(voices[i].Value, AudioVoiceState.Finished, AudioFinishReason.Ended);
             rig.Engine.Update();
         }
@@ -522,10 +526,11 @@ public sealed class VoiceTests
 
         for (int i = 0; i < 10_000; i++)
         {
-            Assert.Equal(default, rig.Engine.Play(clip, new AudioPlayOptions()));
+            Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(rig.Engine.Play(clip, new AudioPlayOptions())));
         }
 
         Assert.Equal((0, 0), (rig.Engine.LiveVoices, rig.Engine.StagedCommands));
+        Assert.Equal(10_000, rig.Engine.VoicesRejected);
         Assert.Equal(10, EngineRig.VoiceReferences(clip));
 
         // One place is enough for the next voice, on the handle no refused play has taken.
@@ -542,7 +547,6 @@ public sealed class VoiceTests
         AudioClip clip = rig.Clip();
         AudioVoice old = rig.Engine.Play(clip, new AudioPlayOptions());
         rig.Finish(old);
-        Assert.Equal(default, rig.Engine.Play(clip, new AudioPlayOptions()));
         rig.Engine.Update();
 
         // The slot's word still says that its last voice, of the older generation, has finished.
@@ -664,8 +668,13 @@ public sealed class VoiceTests
         var watch = Stopwatch.StartNew();
         for (int i = 0; i < Plays && watch.Elapsed < TimeSpan.FromSeconds(30);)
         {
-            AudioVoice voice = rig.Engine.Play(clips[i % 2], new AudioPlayOptions { StartAt = new AudioTime(i) });
-            i += voice.IsNone ? 0 : 1;
+            // Only while a slot is free, so every voice gets a report of its own.
+            if (rig.Engine.LiveVoices < 32)
+            {
+                _ = rig.Engine.Play(clips[i % 2], new AudioPlayOptions { StartAt = new AudioTime(i) });
+                i++;
+            }
+
             rig.Engine.Update();
         }
 
@@ -761,7 +770,7 @@ public sealed class VoiceTests
 
         static int RunFrame(AudioEngine engine, AudioClip clip)
         {
-            int refused = engine.Play(clip, new AudioPlayOptions()).IsNone ? 1 : 0;
+            int refused = engine.IsPlaying(engine.Play(clip, new AudioPlayOptions())) ? 0 : 1;
             engine.Update();
             return refused;
         }

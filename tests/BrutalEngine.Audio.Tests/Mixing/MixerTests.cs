@@ -608,7 +608,13 @@ public sealed class MixerTests
         {
             for (int i = 0; i < Plays && goesOn();)
             {
-                i += rig.Engine.Play(clips[i % 2], new AudioPlayOptions()).IsNone ? 0 : 1;
+                // Only while a slot is free, so every voice plays to its end.
+                if (rig.Engine.LiveVoices < 32)
+                {
+                    _ = rig.Engine.Play(clips[i % 2], new AudioPlayOptions());
+                    i++;
+                }
+
                 rig.Engine.Update();
             }
         });
@@ -640,13 +646,12 @@ public sealed class MixerTests
                 int loopStart = frames / 2;
                 AudioPlayOptions options = new() { Loops = i % 3, LoopStartFrame = loopStart };
                 var clip = AudioClip.Create(Ones(frames), new AudioFormat(48_000, 2), memory);
-                AudioVoice voice;
-                while ((voice = rig.Engine.Play(clip, options)).IsNone && goesOn())
+                while (rig.Engine.LiveVoices == 4 && goesOn())
                 {
                     LetGo();
                 }
 
-                playing.Add((voice, clip));
+                playing.Add((rig.Engine.Play(clip, options), clip));
                 rig.Engine.Update();
                 int repeated = options.Loops * (frames - loopStart);
                 expected += frames + repeated;

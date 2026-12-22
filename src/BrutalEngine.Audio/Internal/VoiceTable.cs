@@ -57,6 +57,9 @@ internal sealed unsafe class VoiceTable : IDisposable
     /// <summary>Gets whether <see cref="Add"/> can add a voice: some slot is neither live nor retired.</summary>
     internal bool HasFreeSlot => _handles.Count + _handles.RetiredCount < _handles.MaxSlots;
 
+    /// <summary>Gets the number of voices that never got a slot.</summary>
+    internal long RejectedCount { get; private set; }
+
     /// <summary>Gets the entry of the slot <paramref name="voice"/> names, whether or not the voice is still live.</summary>
     /// <param name="voice">A voice this table issued.</param>
     internal ref readonly VoiceEntry this[Handle voice] => ref _entries[voice.Index];
@@ -72,6 +75,13 @@ internal sealed unsafe class VoiceTable : IDisposable
         _entries[voice.Index].Voice = voice;
         return voice;
     }
+
+    /// <summary>Makes a handle for a voice that never gets a slot.</summary>
+    /// <returns>
+    /// A handle of a slot past the last one, which no voice can have: it reads finished for good. Each has another
+    /// generation.
+    /// </returns>
+    internal Handle Reject() => new((uint)Slots, (uint)(RejectedCount++ % uint.MaxValue) + 1);
 
     /// <summary>Gets a voice's state.</summary>
     /// <param name="voice">Any handle.</param>

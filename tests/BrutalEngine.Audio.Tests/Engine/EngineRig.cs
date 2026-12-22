@@ -109,7 +109,7 @@ internal sealed class EngineRig : IDisposable
         for (int i = 0; i < count; i++)
         {
             voices[i] = Engine.Play(clip, new AudioPlayOptions { StartAt = new AudioTime(i) });
-            Assert.False(voices[i].IsNone);
+            Assert.True(Engine.IsPlaying(voices[i]));
         }
 
         return voices;

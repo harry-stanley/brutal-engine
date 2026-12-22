@@ -66,7 +66,8 @@ public interface IAudioEngine : IDisposable
     /// <summary>Plays <paramref name="clip"/> on a new voice, from the next <see cref="Update"/> on.</summary>
     /// <param name="clip">
     /// The clip, which any number of voices can play at once. The caller still owns it. Each voice holds its own reference
-    /// on the clip's samples until the <see cref="Update"/> that sees the voice finish, or the engine's disposal, so
+    /// on the clip's samples until the mixer is done with them and an <see cref="Update"/>, or a play that finds every voice
+    /// in use, has seen that; or until the engine's disposal. So
     /// disposing the clip while it plays is safe: the next <see cref="Update"/> stops its voices with a fade of 5 ms
     /// (<see cref="AudioFinishReason.ClipDisposed"/>), and its samples are freed with the last reference.
     /// </param>
@@ -75,12 +76,18 @@ public interface IAudioEngine : IDisposable
     /// <see cref="AudioPlayOptions.Scope"/> and <see cref="AudioPlayOptions.Priority"/> are neither checked nor used yet.
     /// </param>
     /// <returns>
-    /// The voice; or <c>default(AudioVoice)</c> when <see cref="AudioEngineOptions.MaxVoices"/> voices are live already,
-    /// and then nothing was queued and the clip isn't referenced.
+    /// The voice, never <c>default(AudioVoice)</c>. A rejected one is <see cref="AudioVoiceState.Finished"/> from the start:
+    /// nothing was queued, and the clip isn't referenced.
     /// </returns>
     /// <remarks>
+    /// <para>
+    /// When all <see cref="AudioEngineOptions.MaxVoices"/> are in use, a voice that has finished since the last
+    /// <see cref="Update"/> makes room. Without one, the new voice is rejected.
+    /// </para>
+    /// <para>
     /// The checks run in the order the exceptions are listed, before anything changes: a call that throws leaves no voice,
     /// no reference on the clip and nothing queued.
+    /// </para>
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
