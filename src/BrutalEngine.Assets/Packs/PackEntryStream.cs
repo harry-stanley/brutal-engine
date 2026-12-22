@@ -14,9 +14,10 @@ namespace BrutalEngine.Assets.Packs;
 /// </para>
 /// <para>
 /// Disposing a view closes only the view: its members then throw <see cref="ObjectDisposedException"/>, except the
-/// three <c>Can</c> properties, which are <see langword="false"/>, <see cref="Flush"/>, and the writing members, which
-/// always throw <see cref="NotSupportedException"/>. Disposing the pack makes the view's reads throw
-/// <see cref="ObjectDisposedException"/>, the ones that would return 0 included.
+/// three <c>Can</c> properties, which are <see langword="false"/>, <see cref="Flush"/>, the writing members, which
+/// always throw <see cref="NotSupportedException"/>, and the inherited <c>ReadAsync</c> overloads, which throw it on a
+/// closed view. Disposing the pack makes the view's reads throw <see cref="ObjectDisposedException"/>, the ones that
+/// would return 0 included.
 /// </para>
 /// <para>
 /// The members declared here allocate nothing, unless one throws, a read has to wait for the pack's lock, or the pack's

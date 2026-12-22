@@ -56,8 +56,9 @@ public sealed partial class AssetPack
     /// <para>
     /// Before each 256 KiB chunk, the read gives way to the streams of <see cref="OpenContent"/>: when any is waiting for
     /// the lock, it lets one read of one of them go first. So a waiting stream waits for at most one chunk of each
-    /// <see cref="ReadContent"/> already running, plus one more each time another stream's read goes first, and streams
-    /// that are read without a pause can't stop a <see cref="ReadContent"/>.
+    /// <see cref="ReadContent"/> already running, plus, each time another stream's read goes first, one more chunk of
+    /// each <see cref="ReadContent"/> running then. Streams that are read without a pause can't stop a
+    /// <see cref="ReadContent"/>.
     /// </para>
     /// <para>
     /// An exception of the pack's stream other than an <see cref="IOException"/> or an
@@ -65,9 +66,9 @@ public sealed partial class AssetPack
     /// usable.
     /// </para>
     /// <para>
-    /// Reading an uncompressed entry allocates nothing, unless the read fails, has to wait for the lock, or the pack's
-    /// own stream allocates. Reading a compressed one allocates an array of <see cref="AssetPackEntry.StoredLength"/>
-    /// bytes and the decoder's state.
+    /// Reading an uncompressed entry allocates nothing, unless the read fails, has to wait for the lock or gives way to a
+    /// stream, or the pack's own stream allocates. Reading a compressed one allocates an array of
+    /// <see cref="AssetPackEntry.StoredLength"/> bytes and the decoder's state.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -245,7 +246,8 @@ public sealed partial class AssetPack
 
     // Waits until no view is waiting for the lock, or one has got it since the call. Lock isn't fair: without this, a
     // content read would nearly always take it for its next chunk before a waiting view wakes up. One view and no more,
-    // so that views that read without a pause can't hold up a content read for ever.
+    // so that views that read without a pause can't hold up a content read for ever. That one view ends the wait of every
+    // content read that is giving way, so each of them can read a chunk before the next view gets the lock.
     private void GiveWay()
     {
         long served = Volatile.Read(ref _servedViews);
