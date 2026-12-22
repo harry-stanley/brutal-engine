@@ -550,7 +550,7 @@ public sealed class MixerTests
         // in, repeat and end all the time, and a new play takes each free slot. In every block one voice is paused, one is
         // resumed, one gets another volume and pan, one another pitch and two are stopped, so the window covers everything a
         // block does. The voices take turns on 64 buses, 59 of which feed each other in a row. Some of the buses are panned,
-        // muted or soloed, and each has an effect in every slot: one of the test's, which only counts its blocks, or a filter of
+        // muted or soloed, but not master, which is heard. Each has an effect in every slot: one of the test's, which only counts its blocks, or a filter of
         // the engine's. Those play fewer blocks, because 256 filters take their time.
         var low = AudioEffectSettings.LowPass(new(900f, 2f));
         var high = AudioEffectSettings.HighPass(new(90f, 0.7071f));
@@ -559,7 +559,7 @@ public sealed class MixerTests
         {
             Buses = [.. BusTests.LongestRow().Resolve().Value.Select((bus, i) => bus.Bus with
             {
-                Mute = i % 7 == 3,
+                Mute = i % 7 == 2,
                 Solo = i % 20 == 9,
                 Pan = ((i % 5) - 2) / 2f,
                 Effects = filters

@@ -47,11 +47,12 @@ public sealed class BusEffectTests
     [InlineData("beside a soloed bus")]
     public void MutedBus_KeepsProcessing(string silent)
     {
+        // The first slot is empty, so the bus has an effect only because of its second one.
         List<float> seen = [];
         Dictionary<string, TestEffect> effects = new() { ["listen"] = new(block => seen.AddRange(block)) };
         using EngineRig rig = new(
             setup: Setup(
-                new() { Name = "music", Mute = silent == "muted", Effects = [AudioEffectSettings.Custom("listen")] },
+                new() { Name = "music", Mute = silent == "muted", Effects = [default, AudioEffectSettings.Custom("listen")] },
                 new() { Name = "ui", Solo = silent != "muted" }),
             effects: TestEffect.Named(effects));
         _ = rig.Engine.Play(Ramp(rig, 300), new AudioPlayOptions { Bus = rig.Engine.GetBus("music") });

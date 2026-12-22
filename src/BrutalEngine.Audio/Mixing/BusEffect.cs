@@ -31,6 +31,9 @@ internal abstract class BusEffect : IDisposable
     /// <summary>Forgets all past sound, so the next block is processed as if it were the first. Audio thread.</summary>
     internal abstract void Reset();
 
-    /// <summary>Frees the effect's memory. Owner thread; no other member is called after it.</summary>
+    /// <summary>
+    /// Frees the effect's memory. Owner thread; no other member is called after it. It must not throw: the effects behind it
+    /// wouldn't be disposed, nor would the engine's native memory be freed.
+    /// </summary>
     public abstract void Dispose();
 }
