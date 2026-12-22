@@ -156,6 +156,7 @@ public sealed class RecordFailureTests
     [InlineData("the target", typeof(InvalidOperationException), 1)]
     [InlineData("none", typeof(ArgumentException), 0)]
     [InlineData("format", typeof(ArgumentOutOfRangeException), 0)]
+    [InlineData("no image", typeof(ArgumentException), 0)]
     public void RefusedDraw_LeavesNoPassOpen(string fault, Type exception, int passes)
     {
         using RendererRig rig = new();
@@ -163,7 +164,7 @@ public sealed class RecordFailureTests
         SwapchainImage image = rig.NewTexture(TextureUsage.Sampled | TextureUsage.ColorTarget, 320, 200);
         rig.Renderer.Prepare([RendererRig.View(swapchain, rig.NewPacket(RendererRig.At(0f, fault == "none" ? default : image.View)))]);
 
-        image = fault == "format" ? image with { Format = TextureFormat.Bgra8Unorm } : image;
+        image = fault == "format" ? image with { Format = TextureFormat.Bgra8Unorm } : fault == "no image" ? default : image;
         Exception e = Assert.ThrowsAny<Exception>(() => rig.Record([new SwapchainFrame2D(swapchain, image)]));
 
         // The device finds the target among the sprites' textures only inside the pass.

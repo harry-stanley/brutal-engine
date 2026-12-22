@@ -26,6 +26,7 @@ internal sealed class RendererRig : IDisposable
     private readonly List<FramePacket2D> _packets = [];
     private readonly List<TextureHandle> _textures = [];
     private readonly List<SwapchainHandle> _swapchains = [];
+    private readonly Dictionary<SwapchainHandle, FakePlatformWindow> _windows = [];
     private Renderer2D? _renderer;
 
     /// <summary>Makes the device. The renderer comes with the first read of <see cref="Renderer"/>.</summary>
@@ -95,7 +96,9 @@ internal sealed class RendererRig : IDisposable
     /// <summary>Makes a swapchain with a window of its own; the rig destroys it.</summary>
     public SwapchainHandle NewSwapchain(int width = 320, int height = 200, SwapchainFormat format = SwapchainFormat.Srgb)
     {
-        SwapchainHandle swapchain = Device.CreateSwapchain(NewWindow(width, height), new SwapchainOptions { Format = format }).Value;
+        FakePlatformWindow window = NewWindow(width, height);
+        SwapchainHandle swapchain = Device.CreateSwapchain(window, new SwapchainOptions { Format = format }).Value;
+        _windows.Add(swapchain, window);
         Swapchains.Add(swapchain);
         _swapchains.Add(swapchain);
         return swapchain;
@@ -112,6 +115,9 @@ internal sealed class RendererRig : IDisposable
         _textures.Add(texture);
         return new SwapchainImage(texture, Device.GetDefaultView(texture), width, height, Format);
     }
+
+    /// <summary>Resizes a swapchain's window. The swapchain follows when a frame acquires its next image, not before.</summary>
+    public void Resize(SwapchainHandle swapchain, int width, int height) => _windows[swapchain].ChangePixelSize(new WindowSize(width, height));
 
     /// <summary>Destroys the swapchains, as a host that closes its windows.</summary>
     public void DestroySwapchains()
@@ -210,7 +216,11 @@ internal sealed class RendererRig : IDisposable
         }
     }
 
-    private IWindow NewWindow(int width, int height) => _platform.CreateWindow(new WindowOptions { ContentSize = new WindowSize(width, height) }).Value;
+    private FakePlatformWindow NewWindow(int width, int height)
+    {
+        _ = _platform.CreateWindow(new WindowOptions { ContentSize = new WindowSize(width, height) }).Value;
+        return _platform.Windows[^1];
+    }
 
     private static SwapchainImage Acquire(CommandList commands, SwapchainHandle swapchain)
     {

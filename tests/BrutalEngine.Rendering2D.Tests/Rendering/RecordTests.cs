@@ -183,6 +183,71 @@ public sealed class RecordTests
         Assert.Equal([images[1], images[1], images[0], images[0]], drawn.Passes.Select(pass => pass.Target.View));
     }
 
+    [Theory]
+    [InlineData(640, 400)]
+    [InlineData(40, 30)]
+    public void ResizedImage_IsReplanned(int width, int height)
+    {
+        using RendererRig rig = new();
+        SwapchainHandle[] swapchains = [rig.NewSwapchain(), rig.NewSwapchain()];
+        TextureViewHandle[] textures = [rig.Renderer.WhiteTexture, rig.NewTexture().View, rig.NewTexture().View];
+        FramePacket2D packet = rig.NewPacket([.. Enumerable.Range(0, 60).Select(i => RendererRig.At(i * 10f, textures[i / 7 % 3]))]);
+
+        // Four views, the second and the third given on the window that is resized; one of them fits its camera to it.
+        RenderView2D first = RendererRig.View(swapchains[0], packet);
+        RenderView2D second = RendererRig.View(swapchains[1], packet);
+        RenderView2D[] views =
+        [
+            first with { Order = 3 },
+            second,
+            second with { Order = 1, Clear = default(ColorValue), Viewport = new Rect2D(0f, 0f, 0.5f, 1f), Camera = new Camera2D { Scaling = CameraScaling.HdLetterbox, Zoom = 1f, ReferenceSize = new Vector2(100f, 100f) } },
+            first with { Order = 2, Clear = default(ColorValue) },
+        ];
+        Assert.True(rig.Draw(views).Result.IsSuccess);
+        Assert.Equal(0, rig.Renderer.ReplannedViews);
+
+        rig.Renderer.Prepare(views);
+        rig.Resize(swapchains[1], width, height);
+        RecordedFrame resized = rig.Record();
+
+        Assert.True(resized.Result.IsSuccess, resized.Result.ToString());
+        Assert.Equal((width, height), (rig.Images[1].Image.Width, rig.Images[1].Image.Height));
+        Assert.Equal((4, 2), (rig.Renderer.RecordedViews, rig.Renderer.ReplannedViews));
+
+        // Prepare knows the new size now, so this frame has a fresh plan.
+        RecordedFrame fresh = rig.Draw(views);
+        Assert.Equal((4, 0), (rig.Renderer.RecordedViews, rig.Renderer.ReplannedViews));
+        Assert.Equal(fresh.Passes.Select(What), resized.Passes.Select(What));
+
+        // Everything but the ids of the image and of the frame's bind groups.
+        static string What(RecordedPass pass) => $"{pass.Target.Load} " + string.Join("; ", pass.Draws.Select(draw =>
+            $"{draw.Texture} {draw.Viewport} {draw.Scissor} {draw.Push} {draw.Arguments} {string.Join(" ", draw.Instances)}"));
+    }
+
+    [Fact]
+    public void ResizedImage_PastTheSpriteLimit_Throws()
+    {
+        // The first view draws one sprite and the second one more at each 10 units, up to the limit of 33 at 320 pixels.
+        using RendererRig rig = new();
+        rig.Options = rig.Options with { MaxInstancesPerFrame = 33 };
+        SwapchainHandle[] swapchains = [rig.NewSwapchain(), rig.NewSwapchain()];
+        RenderView2D one = RendererRig.View(swapchains[0], rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture)));
+        RenderView2D many = RendererRig.View(
+            swapchains[1], rig.NewPacket([.. Enumerable.Range(0, 60).Select(i => RendererRig.At(i * 10f, rig.Renderer.WhiteTexture))]));
+        rig.Renderer.Prepare([one, many]);
+        rig.Resize(swapchains[1], 321, 200);
+
+        InvalidOperationException e = Assert.Throws<InvalidOperationException>(() => rig.Record());
+
+        // The rig has submitted the frame, with the view before it.
+        Assert.Contains("Renderer2DOptions.MaxInstancesPerFrame, which is 33", e.Message, StringComparison.Ordinal);
+        Assert.Single(Assert.Single(rig.LastPasses()).Draws);
+        rig.Resize(swapchains[1], 320, 200);
+        rig.Renderer.Prepare([one]);
+        Assert.Single(rig.Record().Passes);
+        Assert.Equal([1, 32], rig.Draw(one, many).Passes.Select(pass => pass.Draws.Single().Instances.Length));
+    }
+
     [Fact]
     public void MissingImage_SkipsTheView()
     {
@@ -203,12 +268,11 @@ public sealed class RecordTests
     [InlineData("twice", "there is no plan")]
     [InlineData("changed packet", "the packet 'World' was changed")]
     [InlineData("disposed packet", "FramePacket2D")]
-    [InlineData("another size", "views[0]: its image is 300 x 201 pixels, and Prepare planned it for 300 x 200")]
     public void WrongOrderOfCalls_Throws(string mistake, string message)
     {
         using RendererRig rig = new();
         SwapchainHandle swapchain = rig.NewSwapchain();
-        SwapchainHandle other = rig.NewSwapchain(300);
+        SwapchainHandle other = rig.NewSwapchain();
         FramePacket2D good = rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture));
         FramePacket2D changed = rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture));
         if (mistake != "no Prepare")
@@ -217,7 +281,6 @@ public sealed class RecordTests
             rig.Renderer.Prepare([RendererRig.View(other, changed) with { Order = 1 }, RendererRig.View(swapchain, good)]);
         }
 
-        SwapchainFrame2D[]? images = null;
         switch (mistake)
         {
             case "twice":
@@ -229,20 +292,17 @@ public sealed class RecordTests
             case "disposed packet":
                 changed.Dispose();
                 break;
-            case "another size":
-                images = [new(swapchain, rig.NewTexture(TextureUsage.ColorTarget, 320, 200)), new(other, rig.NewTexture(TextureUsage.ColorTarget, 300, 201))];
-                break;
             default:
                 break;
         }
 
-        InvalidOperationException e = Assert.ThrowsAny<InvalidOperationException>(() => rig.Record(images));
+        InvalidOperationException e = Assert.ThrowsAny<InvalidOperationException>(() => rig.Record());
 
         Assert.Equal(mistake == "disposed packet", e is ObjectDisposedException);
         Assert.Contains(message, e.Message, StringComparison.Ordinal);
 
-        // Checked before the first pass, apart from the size, which is checked before the view's own.
-        Assert.Equal(mistake == "another size" ? 1 : 0, rig.LastPasses().Length);
+        // Checked before the first pass.
+        Assert.Empty(rig.LastPasses());
 
         // It took the plan with it, and the next frame draws.
         Assert.Contains("there is no plan", Assert.Throws<InvalidOperationException>(() => rig.Record()).Message, StringComparison.Ordinal);
