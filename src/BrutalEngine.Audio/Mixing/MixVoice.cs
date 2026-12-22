@@ -46,6 +46,18 @@ internal unsafe struct MixVoice
     /// <summary>Whether the voice was last asked to pause, or to start paused, rather than to play on.</summary>
     internal bool IsPaused;
 
+    /// <summary>The frame of the last stop taken; a frame no voice reaches when there was none.</summary>
+    internal long StopAt;
+
+    /// <summary>The length of that stop's fade-out.</summary>
+    internal int StopFrames;
+
+    /// <summary>Why that stop ends the voice.</summary>
+    internal AudioFinishReason StopReason;
+
+    /// <summary>Whether a stop's frame has come: the voice fades out, and finishes for the stop's reason however it ends.</summary>
+    internal bool IsStopping;
+
     /// <summary>The state the owner thread was last told.</summary>
     internal AudioVoiceState Reported;
 
@@ -61,7 +73,7 @@ internal unsafe struct MixVoice
     /// <summary>The gain of the right side, its frames counted from the block's first one.</summary>
     internal GainRamp Right;
 
-    /// <summary>The gain of the fade-in, its frames counted from <see cref="Position"/>.</summary>
+    /// <summary>The gain of the fade-in, then of the fade-out, its frames counted from <see cref="Position"/>.</summary>
     internal GainRamp Fade;
 
     /// <summary>The gain of pausing and resuming, its frames counted from <see cref="Position"/>.</summary>
@@ -70,9 +82,15 @@ internal unsafe struct MixVoice
     /// <summary>Gets whether the voice is paused and silent: its clip doesn't move until it's resumed.</summary>
     internal readonly bool IsHeld => IsPaused && Pause.FramesLeft == 0;
 
+    /// <summary>Gets whether a fade-out has silenced the voice, or a pause during one.</summary>
+    internal readonly bool HasFadedOut => IsStopping && (Fade.FramesLeft == 0 || IsHeld);
+
     /// <summary>Gets the state to tell the owner thread.</summary>
     internal readonly AudioVoiceState State =>
-        IsHeld ? AudioVoiceState.Paused : HasStarted ? AudioVoiceState.Playing : AudioVoiceState.Pending;
+        IsStopping ? AudioVoiceState.Stopping
+        : IsHeld ? AudioVoiceState.Paused
+        : HasStarted ? AudioVoiceState.Playing
+        : AudioVoiceState.Pending;
 
     /// <summary>Gets how many frames can play in a row: up to the clip's end, or to the end of a pause's ramp.</summary>
     internal readonly long FramesInARow =>
@@ -83,6 +101,15 @@ internal unsafe struct MixVoice
     /// <param name="gain">The value.</param>
     /// <param name="frames">The ramp's length.</param>
     internal readonly void Change(ref GainRamp ramp, float gain, int frames) => ramp = HasStarted ? ramp.To(gain, frames) : new(gain);
+
+    /// <summary>Starts the fade-out of the last stop, from the gain the fade has reached.</summary>
+    /// <returns><see langword="false"/> when the voice makes no sound, so there is nothing to fade.</returns>
+    internal bool FadeOut()
+    {
+        IsStopping = true;
+        Fade = Fade.To(0f, StopFrames);
+        return HasStarted && Pause.Current > 0f;
+    }
 
     /// <summary>Adds the clip's frames from <see cref="Position"/> on to a stretch of the output, without moving on.</summary>
     /// <param name="output">Whole stereo frames, at most <see cref="FramesInARow"/>.</param>

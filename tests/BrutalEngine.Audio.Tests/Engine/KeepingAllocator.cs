@@ -21,6 +21,9 @@ internal sealed unsafe class KeepingAllocator(bool reuse) : INativeAllocator, ID
     /// <summary>The blocks that aren't freed yet.</summary>
     public int Live => _live.Count;
 
+    /// <summary>The managed ids of the threads that freed a block.</summary>
+    public HashSet<int> FreeingThreads { get; } = [];
+
     public void* Allocate(nuint byteCount, nuint alignment, [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
     {
         nint block = reuse ? _freed.FirstOrDefault(freed => freed.Value == byteCount).Key : 0;
@@ -41,6 +44,7 @@ internal sealed unsafe class KeepingAllocator(bool reuse) : INativeAllocator, ID
             return;
         }
 
+        _ = FreeingThreads.Add(Environment.CurrentManagedThreadId);
         Assert.True(_live.Remove((nint)memory, out nuint byteCount), "The block was freed twice, or isn't from this allocator.");
         if (!reuse)
         {

@@ -28,6 +28,9 @@ internal struct VoiceEntry
     /// <summary>How many times the clip repeats after its first pass; -1 for until stopped.</summary>
     internal int Loops;
 
+    /// <summary>Whether the stop of a disposed clip's voice was queued. Owner thread only.</summary>
+    internal bool IsDisposalQueued;
+
     /// <summary>
     /// Why the voice finished, from the update that saw it finish until a new voice takes the slot; otherwise
     /// <see cref="AudioFinishReason.None"/>. Owner thread only.

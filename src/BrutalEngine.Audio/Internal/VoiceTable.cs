@@ -99,6 +99,27 @@ internal sealed unsafe class VoiceTable : IDisposable
     /// <param name="voice">Any handle.</param>
     internal bool IsPlaying(Handle voice) => GetState(voice) is not (AudioVoiceState.None or AudioVoiceState.Finished);
 
+    /// <summary>Queues one stop for each voice still in play whose clip was disposed.</summary>
+    /// <param name="staging">Where the stops go.</param>
+    /// <exception cref="OutOfMemoryException">
+    /// The buffer was full and couldn't grow; the next call queues the stops that are missing.
+    /// </exception>
+    internal void StopDisposed(CommandStaging staging)
+    {
+        foreach (ref VoiceEntry entry in _entries.AsSpan())
+        {
+            if (entry.Clip is not { IsDisposed: true } || entry.IsDisposalQueued || !IsPlaying(entry.Voice))
+            {
+                continue;
+            }
+
+            AudioCommand stop = new() { Kind = AudioCommandKind.Stop, Voice = entry.Voice };
+            stop.Parameters[AudioCommand.ReasonWord] = (uint)AudioFinishReason.ClipDisposed;
+            staging.Stage(in stop);
+            entry.IsDisposalQueued = true;
+        }
+    }
+
     /// <summary>
     /// Ends every live voice the audio side has reported finished: notes the reason, frees the handle and releases the
     /// reference on the clip.

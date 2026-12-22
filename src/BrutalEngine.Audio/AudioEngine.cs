@@ -35,11 +35,11 @@ namespace BrutalEngine.Audio;
 /// voice, and the mixer's block of 256 stereo frames and its record of each voice in native memory, and the
 /// worker-to-owner ring (4 x <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two) and the
 /// voice and scope tables in managed memory. Only the staging buffer, which holds the calls made since the last
-/// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call finds it
-/// full (one frame with many calls, or a mixer that doesn't take them), keeps its new size, and logs the first
-/// growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a growth and a call that throws,
-/// <see cref="Update"/>, <see cref="Play"/> and the calls that take a voice allocate nothing. <see cref="Dispose"/> frees
-/// the native memory.
+/// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call, or the
+/// stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take them), keeps its
+/// new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a growth and a
+/// call that throws, <see cref="Update"/>, <see cref="Play"/> and the calls that take a voice allocate nothing.
+/// <see cref="Dispose"/> frees the native memory.
 /// </para>
 /// <para>
 /// Threading: the thread that calls <see cref="Create"/> owns the engine. Every member, <see cref="Dispose"/> included,
@@ -170,8 +170,17 @@ public sealed class AudioEngine : IAudioEngine
         ThrowIfUnusable("AudioEngine.Update");
 
         // Publishing first gets this frame's commands to the audio thread sooner. A slot freed after it can't mix up two
-        // voices: only a later Play takes the slot, and its command is staged behind every command of the voice before.
-        _staging.PublishTo(_commands);
+        // voices: only a later Play takes the slot, and its command is staged behind every command of the voice before. What
+        // is staged is published even when a stop finds no room, which makes room for it in the next Update.
+        try
+        {
+            _voices.StopDisposed(_staging);
+        }
+        finally
+        {
+            _staging.PublishTo(_commands);
+        }
+
         _voices.CollectFinished();
         _time = _mixer.NextFrame;
     }

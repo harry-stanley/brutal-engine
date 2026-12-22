@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Tests.Engine;
+using CsCheck;
 using Xunit;
 using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 
@@ -100,10 +101,87 @@ public sealed class VoiceRampTests
         AssertFrames(512, t => RampFrame(late + t, Math.Min((late + t + 1) / 240f, 1f)), rig.Render(512));
     }
 
+    [Fact]
+    public void RandomCalls_NeverJump()
+    {
+        // The clip is 1 everywhere, so a sample is the product of its side's gain, the fade's and the pause's. In one frame
+        // they move by at most 1/256, 1/240 and 1/240. Only a voice that starts without a fade-in may jump, from silence.
+        const float Limit = 3f / 240f;
+        int plays = 0;
+        int pauses = 0;
+        int fadeOuts = 0;
+
+        // A call, the number that picks its values, and the frames rendered after it.
+        Gen.Select(Gen.Int[0, 6], Gen.Int[0, 999], Gen.Int[1, 700]).Array[40].Sample(
+            calls =>
+            {
+                using EngineRig rig = new(maxVoices: 1);
+                AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, Ones(300)));
+                AudioVoice voice = default;
+                (float Left, float Right) last = default;
+                long frame = 0;
+                long jumpFrom = long.MaxValue;
+                foreach ((int call, int number, int frames) in calls)
+                {
+                    // The first frame that isn't mixed yet.
+                    long next = (frame + BlockFrames - 1) / BlockFrames * BlockFrames;
+                    rig.Engine.Update();
+                    if (rig.Engine.LiveVoices == 0)
+                    {
+                        plays++;
+                        bool fadesIn = number % 3 > 0;
+                        jumpFrom = fadesIn ? long.MaxValue : next;
+                        voice = rig.Engine.Play(clip, new AudioPlayOptions
+                        {
+                            Loops = -1,
+                            Volume = number % 7 / 6f,
+                            Pan = (number % 5 / 2f) - 1f,
+                            StartAt = new AudioTime(number % 2 == 0 ? 0 : next + number),
+                            StartPaused = number % 11 == 0,
+                            FadeInSeconds = fadesIn ? number / 50_000f : 0f,
+                        });
+                    }
+
+                    Assert.True(call switch
+                    {
+                        0 => rig.Engine.SetVolume(voice, number / 999f),
+                        1 => rig.Engine.SetPan(voice, (number % 9 / 4f) - 1f),
+                        2 => rig.Engine.SetPaused(voice, true),
+                        3 or 4 => rig.Engine.SetPaused(voice, false),
+                        5 => rig.Engine.Stop(voice, new AudioTime(next + number - 100), number % 4 * 0.02f),
+                        _ => rig.Engine.Stop(voice, AudioTime.Immediate, number / 10_000f),
+                    });
+                    rig.Engine.Update();
+                    float[] samples = rig.Render(frames);
+                    pauses += rig.Engine.GetState(voice) == AudioVoiceState.Paused ? 1 : 0;
+                    fadeOuts += rig.Engine.GetState(voice) == AudioVoiceState.Stopping ? 1 : 0;
+                    for (int i = 0; i < samples.Length; i += 2, frame++)
+                    {
+                        (float Left, float Right) sides = (samples[i], samples[i + 1]);
+                        float step = Math.Max(Math.Abs(sides.Left - last.Left), Math.Abs(sides.Right - last.Right));
+                        if (step > Limit)
+                        {
+                            Assert.True(last == default && frame >= jumpFrom, $"Frame {frame} jumps from {last} to {sides}.");
+                        }
+
+                        jumpFrom = sides != default && frame >= jumpFrom ? long.MaxValue : jumpFrom;
+                        last = sides;
+                    }
+                }
+            },
+            iter: 200,
+            threads: 1);
+
+        Assert.True(plays > 500, $"Only {plays} voices played.");
+        Assert.True(pauses > 200, $"Only {pauses} calls left a voice paused.");
+        Assert.True(fadeOuts > 200, $"Only {fadeOuts} calls left a voice fading out.");
+    }
+
     [Theory]
     [InlineData((int)AudioCommandKind.SetVolume)]
     [InlineData((int)AudioCommandKind.SetPan)]
     [InlineData((int)AudioCommandKind.SetPaused)]
+    [InlineData((int)AudioCommandKind.Stop)]
     public void CommandForTheSlotsOldVoice_IsDropped(int kind)
     {
         // The engine queues no command for a voice it knows has finished, so the test queues one, behind the play of the
