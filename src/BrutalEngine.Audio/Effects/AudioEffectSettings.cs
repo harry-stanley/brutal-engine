@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
+using BrutalEngine.Audio.Internal;
 
 namespace BrutalEngine.Audio.Effects;
 
@@ -113,6 +114,40 @@ public readonly record struct AudioEffectSettings
     {
         ArgumentNullException.ThrowIfNull(name);
         return new(AudioEffectKind.Custom, name: name);
+    }
+
+    /// <summary>
+    /// Checks the kind's payload: every setting against its documented range, or a custom effect's name against its
+    /// grammar.
+    /// </summary>
+    /// <param name="field">
+    /// The name of the payload's first field that is out of range, NaN or infinite (<c>CutoffHz</c>), or
+    /// <see cref="CustomName"/> for a name outside the grammar; <see langword="null"/> when the check passes.
+    /// </param>
+    /// <returns>
+    /// <see langword="true"/> when the payload is valid, and for <see cref="AudioEffectKind.None"/>, which is an empty
+    /// slot in a setup.
+    /// </returns>
+    /// <remarks>Allocates nothing. Safe to call from any thread.</remarks>
+    internal bool TryValidate([NotNullWhen(false)] out string? field)
+    {
+        switch (Kind)
+        {
+            case AudioEffectKind.LowPass or AudioEffectKind.HighPass:
+                return _filter.TryValidate(out field);
+            case AudioEffectKind.Reverb:
+                return _reverb.TryValidate(out field);
+            case AudioEffectKind.Compressor:
+                return _compressor.TryValidate(out field);
+            case AudioEffectKind.Limiter:
+                return _limiter.TryValidate(out field);
+            case AudioEffectKind.Custom:
+                field = AudioName.IsValid(_name!) ? null : nameof(CustomName);
+                return field is null;
+            default:
+                field = null;
+                return true;
+        }
     }
 
     // What the compiler's ToString prints between the braces. The compiler's own version would read every payload

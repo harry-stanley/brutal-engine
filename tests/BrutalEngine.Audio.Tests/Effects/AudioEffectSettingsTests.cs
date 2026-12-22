@@ -84,6 +84,28 @@ public sealed class AudioEffectSettingsTests
         Assert.Equal($"The effect's kind is {kind}, which has no {getter}.", exception.Message);
     }
 
+    // EffectSettingsTests covers every field and edge of the ranges; here one bad field per kind shows that the kind's
+    // own payload is the one checked.
+    [Theory]
+    [InlineData(AudioEffectKind.LowPass, "CutoffHz")]
+    [InlineData(AudioEffectKind.HighPass, "Q")]
+    [InlineData(AudioEffectKind.Reverb, "Width")]
+    [InlineData(AudioEffectKind.Compressor, "MakeupDb")]
+    [InlineData(AudioEffectKind.Limiter, "CeilingDb")]
+    [InlineData(AudioEffectKind.Custom, "CustomName")]
+    [InlineData(AudioEffectKind.None, null)]
+    public void TryValidate_NamesTheField(AudioEffectKind kind, string? badField)
+    {
+        Assert.True(Valid(kind).TryValidate(out string? field));
+        Assert.Null(field);
+
+        if (badField is not null)
+        {
+            Assert.False(Invalid(kind).TryValidate(out field));
+            Assert.Equal(badField, field);
+        }
+    }
+
     [Theory]
     [InlineData("none and default", true)]
     [InlineData("same filter", true)]
@@ -153,21 +175,26 @@ public sealed class AudioEffectSettingsTests
         // Warm up the exact calls first, so first-use runtime work (the default equality comparers) isn't counted.
         _ = Exercise(1);
         long before = GC.GetAllocatedBytesForCurrentThread();
-        long checksum = Exercise(Iterations);
+        (long checksum, int valid, int invalid) = Exercise(Iterations);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(0, allocated);
         Assert.NotEqual(0, checksum);
+
+        // Every kind has a valid value, and every kind but None an invalid one.
+        Assert.Equal((7 * Iterations, 6 * Iterations), (valid, invalid));
     }
 
     /// <summary>
     /// Calls every member of the union except <c>ToString</c> and <c>Equals(object)</c> on every kind, folding each
-    /// result into a checksum so none is dropped.
+    /// result into a checksum so none is dropped, and counts what the checks said.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static long Exercise(int iterations)
+    private static (long Checksum, int Valid, int Invalid) Exercise(int iterations)
     {
         long checksum = 0;
+        int valid = 0;
+        int invalid = 0;
         for (int i = 0; i < iterations; i++)
         {
             checksum += (long)Valid(AudioEffectKind.LowPass).Filter.CutoffHz + (long)Valid(AudioEffectKind.HighPass).Filter.Q;
@@ -182,10 +209,12 @@ public sealed class AudioEffectSettingsTests
                 AudioEffectSettings other = Invalid((AudioEffectKind)kind);
                 checksum += (int)effect.Kind + (effect.Equals(other) ? 1 : 2);
                 checksum += effect == other || effect != other ? effect.GetHashCode() : 0;
+                valid += effect.TryValidate(out _) ? 1 : 0;
+                invalid += other.TryValidate(out string? field) ? 0 : field.Length > 0 ? 1 : 0;
             }
         }
 
-        return checksum;
+        return (checksum, valid, invalid);
     }
 
     /// <summary>An effect of a kind whose settings are all in range; None is the default.</summary>
