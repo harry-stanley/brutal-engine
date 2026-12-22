@@ -903,15 +903,47 @@ public sealed class InputMapRulesTests
     }
 
     [Fact]
-    public void SimpleBinding_Parts_OnlyTheirControlsAreChecked()
+    public void SimpleBinding_Parts_Refused()
     {
-        InputBinding binding = Simple(_key) with { Parts = [new(CompositePart.None, OfKind(ControlKind.MouseDelta))] };
+        // Valid parts, and one whose control breaks a later rule: the parts are refused as such, whatever they hold.
+        foreach (IReadOnlyList<CompositeControl> parts in (IReadOnlyList<CompositeControl>[])
+            [Composite(CompositeKind.Axis2D).Parts, [new(CompositePart.Up, _key)], [new(CompositePart.Up, default)]])
+        {
+            AssertResult(
+                Create(Simple(_key) with { Parts = parts }),
+                false,
+                $"{ActionPlace} binding 1: {parts.Count} parts, expected none in a simple binding");
+        }
+    }
 
-        AssertCreated(Create(binding));
+    [Theory]
+    [InlineData(ControlKind.None, 0, ControlKind.MouseDelta)]
+    [InlineData(ControlKind.None, 0, ControlKind.MousePosition)]
+    [InlineData((ControlKind)8, 1, ControlKind.MouseDelta)]
+    [InlineData((ControlKind)8, 1, ControlKind.MousePosition)]
+    public void Vector2Parts_InvalidKind_NamesTheInvalidPart(ControlKind kind, uint code, ControlKind beside)
+    {
+        InputControl invalid = Forged.Control(kind, code);
+
         AssertResult(
-            Create(binding with { Parts = [new(CompositePart.Up, default)] }),
+            Create(Vector2(invalid, OfKind(beside))),
             false,
-            $"{ActionPlace} binding 1 part 0: control of kind None and code 0, {CodeRule}");
+            $"{ActionPlace} binding 1 part 0: control of kind {kind} and code {code}, {CodeRule}");
+        AssertResult(
+            Create(Vector2(OfKind(beside), invalid)),
+            false,
+            $"{ActionPlace} binding 1 part 1: control of kind {kind} and code {code}, {CodeRule}");
+    }
+
+    [Fact]
+    public void SimpleBinding_ControlAndModifierInvalid_ControlReported()
+    {
+        InputBinding binding = Simple(Forged.Control(ControlKind.Key, 0)) with
+        {
+            Modifiers = [Forged.Control(ControlKind.MouseButton, 6)],
+        };
+
+        AssertResult(Create(binding), false, $"{ActionPlace} binding 1: control of kind Key and code 0, {CodeRule}");
     }
 
     [Theory]

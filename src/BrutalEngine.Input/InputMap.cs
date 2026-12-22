@@ -65,13 +65,13 @@ public sealed class InputMap
     /// <para>
     /// Then the structure of its bindings, each rule again checked over every binding before the next.
     /// <see cref="InputBinding.Control"/> is <c>default</c> exactly when <see cref="InputBinding.Composite"/> isn't
-    /// <see cref="CompositeKind.None"/>. A composite has each part of its kind exactly once, in any order, and no other.
-    /// The parts of an <see cref="CompositeKind.Axis1D"/> or <see cref="CompositeKind.Axis2D"/> are button-like. Those of
-    /// a <see cref="CompositeKind.Vector2"/> aren't, and are all delta controls (<see cref="InputControl.IsDelta"/>) or
-    /// all level controls (<see cref="ControlKind.MousePosition"/>). Every control (a simple binding's own, then the
-    /// parts', then the modifiers) has a defined kind other than <see cref="ControlKind.None"/> and a code in the kind's
-    /// range, as the <see cref="InputControl"/> factories make it. Modifiers are button-like. A simple binding doesn't use
-    /// <see cref="InputBinding.Parts"/>, so only their controls are checked.
+    /// <see cref="CompositeKind.None"/>. A composite has each part of its kind exactly once, in any order, and no
+    /// other; a simple binding has no parts. The parts of an <see cref="CompositeKind.Axis1D"/> or
+    /// <see cref="CompositeKind.Axis2D"/> are button-like. Those of a <see cref="CompositeKind.Vector2"/> aren't, and
+    /// are all delta controls (<see cref="InputControl.IsDelta"/>) or all level controls
+    /// (<see cref="ControlKind.MousePosition"/>). Every control (a simple binding's own, then the parts', then the
+    /// modifiers) has a defined kind other than <see cref="ControlKind.None"/> and a code in the kind's range, as the
+    /// <see cref="InputControl"/> factories make it. Modifiers are button-like.
     /// </para>
     /// <para>
     /// Last, the processors, the action's and then each binding's: first that every kind is defined and not
