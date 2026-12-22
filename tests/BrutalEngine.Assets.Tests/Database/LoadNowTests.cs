@@ -118,6 +118,7 @@ public sealed class LoadNowTests : IDisposable
     [InlineData("a base type", ErrorKind.InvalidData, "asset 0f8fad5b-d9cb-469f-a165-708677289502: it can't be loaded as a System.Object, because the loader of its kind strm makes a BrutalEngine.Assets.Tests.Database.Hero")]
     [InlineData("too long", ErrorKind.Unsupported, "asset 0f8fad5b-d9cb-469f-a165-708677289502: its content is 5 bytes, but AssetDatabaseOptions.MaxAssetBytes is 4")]
     [InlineData("a compressed stream", ErrorKind.InvalidData, "asset 0f8fad5b-d9cb-469f-a165-708677289503: its content is compressed with Deflate, but its loader BrutalEngine.Assets.Tests.Database.TestLoader takes content as a stream, which has to be uncompressed")]
+    [InlineData("a Brotli stream", ErrorKind.InvalidData, "asset 0f8fad5b-d9cb-469f-a165-708677289505: its content is compressed with Brotli, but its loader BrutalEngine.Assets.Tests.Database.TestLoader takes content as a stream, which has to be uncompressed")]
     public void LoadNow_FailsBeforeReading(string failure, ErrorKind kind, string message)
     {
         using AssetDatabase database = Create(maxAssetBytes: 4);
@@ -127,7 +128,8 @@ public sealed class LoadNowTests : IDisposable
             Entry(1, "lost", [1, 2, 3, 4, 5]) with { Dependencies = dependencies },
             Entry(2, "strm", [1, 2, 3, 4, 5]) with { Dependencies = dependencies },
             Entry(3, "strm", [1, 2, 3, 4]) with { Dependencies = dependencies, Compression = PackCompression.Deflate },
-            Entry(4, "BLOB", []));
+            Entry(4, "BLOB", []),
+            Entry(5, "strm", [1, 2, 3, 4]) with { Dependencies = dependencies, Compression = PackCompression.Brotli });
         database.MountPack(pack).ThrowIfFailed();
 
         EngineError error = failure switch
@@ -138,13 +140,14 @@ public sealed class LoadNowTests : IDisposable
             "another type" => database.LoadNow<BytesAsset>(Id(2)).Error,
             "a base type" => database.LoadNow<object>(Id(2)).Error,
             "too long" => database.LoadNow<Hero>(Id(2)).Error,
+            "a Brotli stream" => database.LoadNow<Hero>(Id(5)).Error,
             _ => database.LoadNow<Hero>(Id(3)).Error,
         };
 
         Assert.Equal(new EngineError(kind, message), error);
         Assert.Empty(_streaming.Calls);
         Assert.Equal(0, pack.ReadLockHolds);
-        Assert.All(Enumerable.Range(1, 3), number => Assert.False(database.TryGetRecord(Id(number), out _)));
+        Assert.All(Enumerable.Range(1, 5), number => Assert.False(database.TryGetRecord(Id(number), out _)));
     }
 
     [Fact]
@@ -445,6 +448,27 @@ public sealed class LoadNowTests : IDisposable
                     break;
             }
         }
+    }
+
+    [Fact]
+    public void LoaderCallingTheDatabase_LetsItEscape_FailsItsLoad()
+    {
+        Mount(Entry(1, "hero", [1]), Entry(2, "hero", [2]));
+        _heroes.OnCall = () => _ = _database.LoadNow<Hero>(Id(2)).Value;
+
+        EngineError error = _database.LoadNow<Hero>(Id(1)).Error;
+
+        const string Refusal = "AssetDatabase.LoadNow was called by a loader, but a loader can't change the asset database that is calling its Load.";
+        Assert.Equal(
+            new EngineError(ErrorKind.Unspecified, $"asset {Id(1)}: its loader {typeof(TestLoader)} threw: {Refusal}"), error);
+        Assert.Contains($"System.InvalidOperationException: {Refusal}", Assert.Single(_sink.Entries), StringComparison.Ordinal);
+        Assert.Single(_heroes.Calls);
+        Assert.False(_database.TryGetRecord(Id(1), out _));
+
+        // The database works afterwards.
+        _heroes.OnCall = null;
+        Assert.True(_database.LoadNow<Hero>(Id(2)).IsSuccess);
+        Assert.True(_database.LoadNow<Hero>(Id(1)).IsSuccess);
     }
 
     [Fact]

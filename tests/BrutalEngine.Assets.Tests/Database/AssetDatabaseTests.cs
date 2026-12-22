@@ -363,14 +363,23 @@ public sealed class AssetDatabaseTests : IDisposable
         bool used = false;
         TestLoader loader = new("hero") { OnRelease = (_, _) => UseTheDatabase() };
         database.RegisterLoader(loader);
-        using AssetPack pack = Open("heroes.bepack", new PackEntry(TestPacks.SecondId, "hero", []));
+        const string LastId = "dddddddd-eeee-4fff-8000-111111111111";
+        using AssetPack pack = Open(
+            "heroes.bepack",
+            new(TestPacks.SecondId, "hero", []) { Path = "first" },
+            new(LastId, "hero", []) { Path = "last" });
         database.MountPack(pack).ThrowIfFailed();
         _ = database.LoadNow<Hero>(AssetId.Parse(TestPacks.SecondId)).Value;
+        _ = database.LoadNow<Hero>(AssetId.Parse(LastId)).Value;
 
         database.Dispose();
 
+        // The last hero's release lets the exception escape, and the first hero is still released.
         Assert.Equal([typeof(ObjectDisposedException), typeof(ObjectDisposedException), null], thrown);
-        Assert.Single(loader.Released);
+        Assert.Equal(["last", "first"], loader.Released.Select(released => released.Asset.Name));
+        string line = Assert.Single(_sink.Entries);
+        Assert.StartsWith($"Error Assets: Asset {LastId}: its loader {typeof(TestLoader)} threw while releasing it", line, StringComparison.Ordinal);
+        Assert.Contains("System.ObjectDisposedException: ", line, StringComparison.Ordinal);
 
         void UseTheDatabase()
         {
@@ -381,6 +390,7 @@ public sealed class AssetDatabaseTests : IDisposable
                 thrown.Add(Record.Exception(() => database.Get(_loaded))?.GetType());
                 thrown.Add(Record.Exception(() => database.LoadNow<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)))?.GetType());
                 thrown.Add(Record.Exception(database.Dispose)?.GetType());
+                _ = database.Get(_loaded);
             }
         }
     }
