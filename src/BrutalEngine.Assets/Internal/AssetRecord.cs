@@ -22,6 +22,12 @@ internal sealed class AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader)
     /// <summary>The object the loader made; <see langword="null"/> only until it has.</summary>
     internal object? Asset { get; set; }
 
+    /// <summary>
+    /// The source the loader was given, which ends once the object is released; <see langword="null"/> for a loader that
+    /// takes its content as bytes.
+    /// </summary>
+    internal AssetContentSource? Content { get; set; }
+
     /// <summary>The handle every load of the asset returns; null only until the object is made.</summary>
     internal Handle Handle { get; set; }
 

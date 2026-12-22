@@ -141,7 +141,8 @@ public sealed partial class AssetDatabase : IDisposable
     /// <remarks>
     /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/> is logged as an error, and the other objects are
     /// still released. The database counts as disposed from the start of this call, so a <c>Release</c> that uses it gets
-    /// the <see cref="ObjectDisposedException"/>, or nothing from a call to <see cref="Dispose"/>.
+    /// the <see cref="ObjectDisposedException"/>, or nothing from a call to <see cref="Dispose"/>. The content source of an
+    /// object (<see cref="AssetLoadContext.Content"/>) ends right after its release, so a <c>Release</c> can still read it.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public void Dispose()

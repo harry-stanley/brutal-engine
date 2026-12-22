@@ -21,12 +21,14 @@ public sealed class LoadNowTests : IDisposable
     private readonly List<AssetPack> _opened = [];
     private readonly AssetDatabase _database;
     private readonly TestLoader _heroes = new("hero");
+    private readonly TestLoader _streaming = new("strm") { TraitsToGive = new() { Content = AssetContentMode.Stream } };
 
     public LoadNowTests()
     {
         _logger = new(new LoggerOptions { Sinks = [_sink] });
         _database = Create();
         _database.RegisterLoader(_heroes);
+        _database.RegisterLoader(_streaming);
     }
 
     public void Dispose()
@@ -108,17 +110,16 @@ public sealed class LoadNowTests : IDisposable
     [InlineData("another type", ErrorKind.InvalidData, "asset 0f8fad5b-d9cb-469f-a165-708677289502: it can't be loaded as a BrutalEngine.Assets.Loaders.BytesAsset, because the loader of its kind strm makes a BrutalEngine.Assets.Tests.Database.Hero")]
     [InlineData("a base type", ErrorKind.InvalidData, "asset 0f8fad5b-d9cb-469f-a165-708677289502: it can't be loaded as a System.Object, because the loader of its kind strm makes a BrutalEngine.Assets.Tests.Database.Hero")]
     [InlineData("too long", ErrorKind.Unsupported, "asset 0f8fad5b-d9cb-469f-a165-708677289502: its content is 5 bytes, but AssetDatabaseOptions.MaxAssetBytes is 4")]
-    [InlineData("a stream", ErrorKind.Unsupported, "asset 0f8fad5b-d9cb-469f-a165-708677289503: its loader BrutalEngine.Assets.Tests.Database.TestLoader takes content as a stream, which the asset database can't give it yet")]
+    [InlineData("a compressed stream", ErrorKind.InvalidData, "asset 0f8fad5b-d9cb-469f-a165-708677289503: its content is compressed with Deflate, but its loader BrutalEngine.Assets.Tests.Database.TestLoader takes content as a stream, which has to be uncompressed")]
     public void LoadNow_FailsBeforeReading(string failure, ErrorKind kind, string message)
     {
         using AssetDatabase database = Create(maxAssetBytes: 4);
-        TestLoader streaming = new("strm") { TraitsToGive = new() { Content = AssetContentMode.Stream } };
-        database.RegisterLoader(streaming);
+        database.RegisterLoader(_streaming);
         string[] dependencies = [Id(4).ToString()];
         AssetPack pack = Open(
             Entry(1, "lost", [1, 2, 3, 4, 5]) with { Dependencies = dependencies },
             Entry(2, "strm", [1, 2, 3, 4, 5]) with { Dependencies = dependencies },
-            Entry(3, "strm", [1, 2, 3, 4]) with { Dependencies = dependencies },
+            Entry(3, "strm", [1, 2, 3, 4]) with { Dependencies = dependencies, Compression = PackCompression.Deflate },
             Entry(4, "BLOB", []));
         database.MountPack(pack).ThrowIfFailed();
 
@@ -134,7 +135,7 @@ public sealed class LoadNowTests : IDisposable
         };
 
         Assert.Equal(new EngineError(kind, message), error);
-        Assert.Empty(streaming.Calls);
+        Assert.Empty(_streaming.Calls);
         Assert.Equal(0, pack.ReadLockHolds);
         Assert.All(Enumerable.Range(1, 3), number => Assert.False(database.TryGetRecord(Id(number), out _)));
     }
@@ -221,10 +222,14 @@ public sealed class LoadNowTests : IDisposable
     [Fact]
     public void DisposedPack_IsUnavailable()
     {
-        AssetPack pack = Mount(Entry(1, "hero", [1]), Entry(2, "hero", []), Entry(3, "hero", new byte[40]) with { Compression = PackCompression.Brotli });
+        AssetPack pack = Mount(
+            Entry(1, "hero", [1]),
+            Entry(2, "hero", []),
+            Entry(3, "hero", new byte[40]) with { Compression = PackCompression.Brotli },
+            Entry(4, "strm", [4]));
         pack.Dispose();
 
-        for (int number = 1; number <= 3; number++)
+        for (int number = 1; number <= 4; number++)
         {
             Assert.Equal(
                 new EngineError(ErrorKind.Unavailable, $"asset {Id(number)}: its content can't be read, because its pack game.bepack, or the pack's stream, is disposed"),
@@ -233,6 +238,7 @@ public sealed class LoadNowTests : IDisposable
         }
 
         Assert.Empty(_heroes.Calls);
+        Assert.Empty(_streaming.Calls);
     }
 
     [Fact]
@@ -311,6 +317,70 @@ public sealed class LoadNowTests : IDisposable
 
         Assert.Equal(numbers, handles.Select(handle => (int)_database.Get(handle).Data.Span[0]));
         Assert.Equal(numbers.Select(Id), handles.Select(_database.GetId));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StreamLoader_GetsASource(bool releaseThrows)
+    {
+        // The releases run in the reverse order, and each still reads its own asset's content.
+        List<string> readOnRelease = [];
+        using AssetDatabase database = Create();
+        TestLoader? loader = null;
+        loader = new("strm")
+        {
+            TraitsToGive = new() { Content = AssetContentMode.Stream },
+            OnRelease = (hero, _) =>
+            {
+                readOnRelease.Add(ReadAll(loader!.Sources[loader.Loaded.IndexOf(hero)]));
+                if (releaseThrows)
+                {
+                    throw new TimeoutException("not ready");
+                }
+            },
+        };
+        database.RegisterLoader(loader);
+        AssetPack pack = Open(Entry(1, "strm", [1, 2, 3]), Entry(2, "strm", [4, 5]));
+        database.MountPack(pack).ThrowIfFailed();
+
+        AssetHandle<Hero> first = database.LoadNow<Hero>(Id(1)).Value;
+        _ = database.LoadNow<Hero>(Id(2)).Value;
+
+        // Nothing is read before the loader or its object does.
+        Assert.Equal(0, pack.ReadLockHolds);
+        Assert.Equal([(string.Empty, true), (string.Empty, true)], loader.Calls.Select(call => (call.Data, call.HasContent)));
+        Assert.Same(loader.Loaded[0], database.Get(first));
+        Assert.Equal([3L, 2L], loader.Sources.Select(source => source.Length));
+        Assert.Equal(["010203", "0405"], loader.Sources.Select(ReadAll));
+
+        database.Dispose();
+
+        Assert.Equal(["0405", "010203"], readOnRelease);
+        Assert.All(loader.Sources, source => Assert.Equal(ErrorKind.Unavailable, source.OpenRead().Error.Kind));
+    }
+
+    [Theory]
+    [InlineData("error")]
+    [InlineData("throws")]
+    [InlineData("null")]
+    public void StreamLoader_Fails_EndsItsSource(string cause)
+    {
+        Mount(Entry(1, "strm", [1]));
+        _streaming.OnCall = cause == "throws" ? () => throw new TimeoutException("not ready") : null;
+        _streaming.ResultToGive = cause == "null" ? new Result<Hero>((Hero)null!) : new EngineError(ErrorKind.InvalidData, "a hero needs a sword");
+
+        Assert.True(_database.LoadNow<Hero>(Id(1)).IsFailure);
+
+        Assert.Equal(ErrorKind.Unavailable, Assert.Single(_streaming.Sources).OpenRead().Error.Kind);
+    }
+
+    private static string ReadAll(AssetContentSource source)
+    {
+        using Stream stream = source.OpenRead().Value;
+        byte[] content = new byte[stream.Length];
+        stream.ReadExactly(content);
+        return Convert.ToHexString(content);
     }
 
     private int References(int number)
