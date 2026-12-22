@@ -19,10 +19,13 @@ namespace BrutalEngine.Audio.Mixing;
 /// frames asked for in total and never on how they were split into calls.
 /// </para>
 /// <para>
+/// A play whose start frame has passed starts with the next block and skips the clip's late frames, through its repeats,
+/// so it sounds as if it had started on time. A start at frame 0 or before is as soon as possible, and never late.
+/// </para>
+/// <para>
 /// What it doesn't do yet: every command but <see cref="AudioCommandKind.Play"/> is taken and dropped, and so are a play's
-/// pitch, fade-in and paused flag. A start frame that has passed is as soon as possible, and skips nothing. A clip
-/// advances one of its frames per output frame, whatever its rate. The voices add up straight into the output, which
-/// isn't clamped.
+/// pitch, fade-in and paused flag. A clip advances one of its frames per output frame, whatever its rate. The voices add
+/// up straight into the output, which isn't clamped.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
@@ -69,6 +72,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// <summary>Gets the first frame of the next block, which is the number of frames mixed so far. Any thread.</summary>
     /// <value>A multiple of <see cref="BlockFrames"/>, read with acquire semantics.</value>
     internal AudioTime NextFrame => new(Volatile.Read(ref _nextFrame));
+
+    /// <summary>Gets the number of plays whose start frame had passed when the mixer took them. Audio thread only.</summary>
+    internal long LateStarts { get; private set; }
 
     // Sound, both: _memory is live until Dispose, after which no member is used, and holds a block of samples, then
     // Slots records.
@@ -161,6 +167,14 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             LeftGain = volume * left,
             RightGain = volume * right,
         };
+        if (command.Frame > 0 && command.Frame < blockStart)
+        {
+            LateStarts++;
+            if (!voice.Advance(blockStart - command.Frame))
+            {
+                Finish(ref voice);
+            }
+        }
     }
 
     // Adds a voice's part of the block, and reports when it starts and when it has ended.

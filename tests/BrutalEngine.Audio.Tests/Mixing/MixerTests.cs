@@ -202,6 +202,45 @@ public sealed class MixerTests
         Assert.Equal(loops < 0 ? AudioVoiceState.Playing : AudioVoiceState.Finished, rig.Engine.GetState(voice));
     }
 
+    // The play reaches the mixer when 1,024 frames are mixed. The clip has 300 frames and loops from frame 100 on. An
+    // expected first frame of -1 is no sound at all.
+    [Theory]
+    [InlineData(924, 0, 0, 100, 1)]
+    [InlineData(725, 0, 0, 299, 1)]
+    [InlineData(724, 0, 0, -1, 1)]
+    [InlineData(724, 0, 1, 100, 1)]
+    [InlineData(924, 50, 0, 150, 1)]
+    [InlineData(274, 0, 3, 150, 1)]    // 750 late: 300 of the first pass, two repeats of 200, 50 into the third
+    [InlineData(125, 0, 3, 299, 1)]
+    [InlineData(124, 0, 3, -1, 1)]
+    [InlineData(1, 0, -1, 223, 1)]     // 1,023 late: 300, three repeats of 200, 123 into the fourth
+    [InlineData(1_023, 0, 0, 1, 1)]
+    [InlineData(1_024, 0, 0, 0, 0)]
+    [InlineData(0, 0, 0, 0, 0)]        // Immediate, and before it: as soon as possible, never late
+    [InlineData(-5, 0, 0, 0, 0)]
+    public void LateStart_SkipsAhead(int startAt, int startFrame, int loops, int firstFrame, int lateStarts)
+    {
+        using EngineRig rig = new();
+        _ = rig.Render(1_024);
+        AudioPlayOptions options = new() { StartAt = new AudioTime(startAt), StartFrame = startFrame, LoopStartFrame = 100, Loops = loops };
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, 300), options);
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(BlockFrames);
+
+        // The ramp's frame f holds f + 1, so 0 is silence.
+        Assert.Equal(firstFrame + 1f, samples[0]);
+        int late = lateStarts * (1_024 - startAt);
+        List<int> order = PlayOrder(300, startFrame, 100, loops, late + BlockFrames + 1);
+        AssertFrames(BlockFrames, t => late + t < order.Count ? RampFrame(order[late + t]) : default, samples);
+        bool ended = order.Count <= late + BlockFrames;
+        Assert.Equal(ended ? AudioVoiceState.Finished : AudioVoiceState.Playing, rig.Engine.GetState(voice));
+        rig.Engine.Update();
+        Assert.Equal(ended ? AudioFinishReason.Ended : AudioFinishReason.None, rig.Engine.GetEntry(voice.Value).FinishReason);
+        _ = rig.Render(BlockFrames);
+        Assert.Equal(lateStarts, rig.Engine.Mixer.LateStarts);
+    }
+
     [Fact]
     public void States_FollowTheVoice()
     {

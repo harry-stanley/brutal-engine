@@ -78,7 +78,11 @@ public readonly record struct AudioPlayOptions
     public long StartFrame { get; init; }
 
     /// <summary>When the voice starts, as a frame of the mixer's timeline.</summary>
-    /// <value><see cref="AudioTime.Immediate"/> by default, meaning as soon as the mixer takes the voice; any value.</value>
+    /// <value>
+    /// <see cref="AudioTime.Immediate"/> by default, meaning as soon as the mixer takes the voice, and so does any frame
+    /// below 0. When a later frame has passed by then, the voice skips what it would have played since, repeats included,
+    /// so it stays in time with the others; one that would have ended makes no sound.
+    /// </value>
     public AudioTime StartAt { get; init; }
 
     /// <summary>The length of the fade-in from silence, in seconds.</summary>
