@@ -385,7 +385,6 @@ public sealed class LoadNowTests : IDisposable
         Assert.Equal(ErrorKind.Unavailable, Assert.Single(_streaming.Sources).OpenRead().Error.Kind);
     }
 
-    // A sink that runs out of memory is the one whose exception a log call lets through.
     [Fact]
     public void StreamLoader_LogFails_EndsItsSource()
     {
@@ -603,13 +602,4 @@ public sealed class LoadNowTests : IDisposable
 
     // The ids sort by number, so a pack's entries are in the order of theirs.
     private static AssetId Id(int number) => AssetId.Parse($"0f8fad5b-d9cb-469f-a165-7086772895{number:00}");
-
-    private sealed class FullSink : ILogSink
-    {
-        public void Write(scoped in LogEntry entry) => throw new InsufficientMemoryException();
-
-        public void Flush()
-        {
-        }
-    }
 }

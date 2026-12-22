@@ -436,6 +436,50 @@ public sealed class ReferenceCountTests : IDisposable
             _sink.Entries);
     }
 
+    [Fact]
+    public void LogFailsWhileUnloading_TheAssetIsGone()
+    {
+        using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
+        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        bool thrown = false;
+        TestLoader loader = Streaming(
+            hero =>
+            {
+                if (hero.Name == "2" && !thrown)
+                {
+                    thrown = true;
+                    throw new TimeoutException("not ready");
+                }
+            },
+            database);
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(LoadHere)];
+        Array.ForEach(heroes, database.Release);
+
+        Assert.Throws<InsufficientMemoryException>(database.ProcessCompletions);
+
+        // The second asset is unloaded, and the third one still waits.
+        Assert.Throws<StaleHandleException>(() => database.Get(heroes[1]));
+        Assert.Equal(ErrorKind.Unavailable, loader.Sources[1].OpenRead().Error.Kind);
+        Assert.Equal(("3", 0), (database.Get(heroes[2]).Name, database.GetReferenceCount(heroes[2])));
+
+        // A new load makes a new object, and the next call unloads the third asset.
+        AssetHandle<Hero> again = LoadHere(2);
+        Assert.Same(loader.Loaded[3], database.Get(again));
+        database.ProcessCompletions();
+        Assert.Throws<StaleHandleException>(() => database.Get(heroes[2]));
+        Assert.Equal(1, database.GetReferenceCount(again));
+        database.Dispose();
+
+        // Each of the four objects is released once.
+        Assert.Equal(
+            ["1 Unloaded", "2 Unloaded", "3 Unloaded", "2 DatabaseDisposed"],
+            loader.Released.Select(released => $"{released.Asset.Name} {released.Reason}"));
+        Assert.Same(loader.Loaded[1], loader.Released[1].Asset);
+        Assert.Same(loader.Loaded[3], loader.Released[3].Asset);
+
+        AssetHandle<Hero> LoadHere(int number) => database.LoadNow<Hero>(Id(number)).Value;
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -649,15 +693,16 @@ public sealed class ReferenceCountTests : IDisposable
     }
 
     // Mounts heroes 1 to 3, whose loader, which this returns, takes its content as a stream.
-    private TestLoader Streaming(Action<Hero> onRelease)
+    private TestLoader Streaming(Action<Hero> onRelease, AssetDatabase? database = null)
     {
         TestLoader loader = new("strm")
         {
             TraitsToGive = new() { Content = AssetContentMode.Stream },
             OnRelease = (hero, _) => onRelease(hero),
         };
-        _database.RegisterLoader(loader);
-        Mount([.. Heroes(3).Select(entry => entry with { Kind = "strm" })]);
+        database ??= _database;
+        database.RegisterLoader(loader);
+        database.MountPack(Open([.. Heroes(3).Select(entry => entry with { Kind = "strm" })])).ThrowIfFailed();
         return loader;
     }
 

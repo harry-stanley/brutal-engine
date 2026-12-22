@@ -122,6 +122,16 @@ internal sealed class TextlessException(bool messageThrows = true, bool textThro
     public override string ToString() => textThrows ? throw new TimeoutException("no text") : "a text";
 }
 
+/// <summary>A log sink that runs out of memory, which is the exception a log call lets through to its caller.</summary>
+internal sealed class FullSink : ILogSink
+{
+    public void Write(scoped in LogEntry entry) => throw new InsufficientMemoryException();
+
+    public void Flush()
+    {
+    }
+}
+
 /// <summary>Keeps every log entry as <c>Level Category: message</c>.</summary>
 internal sealed class RecordingSink : ILogSink
 {
