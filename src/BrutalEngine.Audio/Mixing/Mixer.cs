@@ -9,8 +9,9 @@ using BrutalEngine.Core.Memory;
 namespace BrutalEngine.Audio.Mixing;
 
 /// <summary>
-/// The engine's mixer: takes the published play commands and renders their clips into stereo blocks, each voice from
-/// exactly the frame it was asked to start at (docs/design/audio.md section 3).
+/// The engine's mixer: takes the published commands and renders the voices' clips into stereo blocks, each voice from
+/// exactly the frame it was asked to start at, and every change of a sounding voice as a ramp (docs/design/audio.md
+/// section 3).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,9 +24,12 @@ namespace BrutalEngine.Audio.Mixing;
 /// so it sounds as if it had started on time. A start at frame 0 or before is as soon as possible, and never late.
 /// </para>
 /// <para>
-/// What it doesn't do yet: every command but <see cref="AudioCommandKind.Play"/> is taken and dropped, and so are a play's
-/// pitch, fade-in and paused flag. A clip advances one of its frames per output frame, whatever its rate. The voices add
-/// up straight into the output, which isn't clamped.
+/// A change of volume or pan ramps over the block that takes it, to the last value it brings. No ramp is needed where
+/// nothing is heard, so whatever changes before the voice's first frame applies at once.
+/// </para>
+/// <para>
+/// What it doesn't do yet: a stop, a pause, a pitch and a play's fade-in are taken and dropped. A clip advances one of
+/// its frames per output frame, whatever its rate. The voices add up straight into the output, which isn't clamped.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
@@ -53,7 +57,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private long _nextFrame;
 
     /// <summary>Creates a mixer at frame 0, with no voice.</summary>
-    /// <param name="commands">The ring the play commands come from; borrowed.</param>
+    /// <param name="commands">The ring the commands come from; borrowed.</param>
     /// <param name="table">What the voices play, and where the mixer reports on them; borrowed.</param>
     /// <param name="allocator">Where the mixer's memory comes from; it must outlive the mixer.</param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
@@ -122,9 +126,15 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         long blockStart = _nextFrame;
         while (_commands.TryRead(out AudioCommand command))
         {
+            // A voice can finish before a command for it arrives, and its slot can have a new voice by then.
+            ref MixVoice voice = ref Voices[(int)command.Voice.Index];
             if (command.Kind == AudioCommandKind.Play)
             {
-                Play(in command, blockStart);
+                Play(ref voice, in command, blockStart);
+            }
+            else if (voice.Voice == command.Voice)
+            {
+                Change(ref voice, in command);
             }
         }
 
@@ -143,30 +153,28 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
     // Copies all the voice needs, so the entry isn't read again. The voice's reference keeps the clip's samples alive
     // until it is reported finished.
-    private void Play(in AudioCommand command, long blockStart)
+    private void Play(ref MixVoice voice, in AudioCommand command, long blockStart)
     {
         ref readonly VoiceEntry entry = ref _table[command.Voice];
-        ref MixVoice voice = ref Voices[(int)command.Voice.Index];
         AudioClip? clip = entry.Clip;
         Debug.Assert(clip is not null, "The owner thread fills in the entry before it queues the play command.");
         Debug.Assert(voice.Voice.IsNull, "The owner thread reuses a slot only once its voice was reported finished.");
-        int channels = clip.Format.Channels;
-        (float left, float right) = PanGains(channels, BitConverter.UInt32BitsToSingle(command.Parameters[AudioCommand.PanWord]));
-        float volume = BitConverter.UInt32BitsToSingle(command.Parameters[AudioCommand.VolumeWord]);
         voice = new MixVoice
         {
             Voice = command.Voice,
             Samples = clip.SampleData,
             Format = clip.SampleFormat,
-            Channels = channels,
+            Channels = clip.Format.Channels,
             FrameCount = clip.FrameCount,
             LoopStartFrame = entry.LoopStartFrame,
             LoopsLeft = entry.Loops,
             Position = entry.StartFrame,
             StartAt = Math.Max(command.Frame, blockStart),
-            LeftGain = volume * left,
-            RightGain = volume * right,
+            Reported = AudioVoiceState.Pending,
+            Volume = command.GetParameter(AudioCommand.VolumeWord),
+            Pan = command.GetParameter(AudioCommand.PanWord),
         };
+        ChangeSides(ref voice);
         if (command.Frame > 0 && command.Frame < blockStart)
         {
             LateStarts++;
@@ -177,35 +185,54 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         }
     }
 
-    // Adds a voice's part of the block, and reports when it starts and when it has ended.
+    private static void Change(ref MixVoice voice, in AudioCommand command)
+    {
+        switch (command.Kind)
+        {
+            case AudioCommandKind.SetVolume:
+                voice.Volume = command.GetParameter(AudioCommand.VolumeWord);
+                ChangeSides(ref voice);
+                break;
+            case AudioCommandKind.SetPan:
+                voice.Pan = command.GetParameter(AudioCommand.PanWord);
+                ChangeSides(ref voice);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static void ChangeSides(ref MixVoice voice)
+    {
+        (float left, float right) = PanGains(voice.Channels, voice.Pan);
+        voice.Change(ref voice.Left, voice.Volume * left, BlockFrames);
+        voice.Change(ref voice.Right, voice.Volume * right, BlockFrames);
+    }
+
+    // Adds a voice's part of the block, and reports its state when that has changed.
     private void Mix(ref MixVoice voice, long blockStart)
     {
-        long wait = voice.StartAt - blockStart;
-        if (wait >= BlockFrames)
-        {
-            return;
-        }
-
-        int done = 0;
-        if (wait >= 0)
-        {
-            done = (int)wait;
-            _table.Report(voice.Voice, AudioVoiceState.Playing, AudioFinishReason.None);
-        }
-
         // Each turn plays up to the clip's end or the block's; a repeat goes on right behind the end.
-        bool playing = true;
-        while (playing && done < BlockFrames)
+        int done = (int)Math.Clamp(voice.StartAt - blockStart, 0, BlockFrames);
+        while (done < BlockFrames)
         {
+            voice.HasStarted = true;
             int count = (int)Math.Min(BlockFrames - done, voice.FrameCount - voice.Position);
-            voice.AddTo(Block.Slice(done * Channels, count * Channels));
+            voice.AddTo(Block.Slice(done * Channels, count * Channels), done);
             done += count;
-            playing = voice.Advance(count);
+            if (!voice.Advance(count))
+            {
+                Finish(ref voice);
+                return;
+            }
         }
 
-        if (!playing)
+        voice.Left.Advance(BlockFrames);
+        voice.Right.Advance(BlockFrames);
+        if (voice.State != voice.Reported)
         {
-            Finish(ref voice);
+            voice.Reported = voice.State;
+            _table.Report(voice.Voice, voice.State, AudioFinishReason.None);
         }
     }
 

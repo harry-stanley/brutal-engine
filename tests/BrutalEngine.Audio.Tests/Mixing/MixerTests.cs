@@ -15,7 +15,7 @@ namespace BrutalEngine.Audio.Tests.Mixing;
 /// </summary>
 public sealed class MixerTests
 {
-    private const int BlockFrames = 256;
+    internal const int BlockFrames = 256;
 
     // The square root of 1/2: what a mono clip in the centre plays at on each side.
     private const float Centre = 0.70710678f;
@@ -668,10 +668,10 @@ public sealed class MixerTests
     }
 
     /// <summary>The samples of a stereo clip in which every sample is 1.</summary>
-    private static float[] Ones(int frames) => [.. Enumerable.Repeat(1f, frames * 2)];
+    internal static float[] Ones(int frames) => [.. Enumerable.Repeat(1f, frames * 2)];
 
     /// <summary>A stereo clip in which every frame differs from the others, and its sides from each other.</summary>
-    private static AudioClip Ramp(EngineRig rig, int frames)
+    internal static AudioClip Ramp(EngineRig rig, int frames)
     {
         float[] samples = new float[frames * 2];
         for (int f = 0; f < frames; f++)
@@ -682,7 +682,8 @@ public sealed class MixerTests
         return rig.Clip(ClipPayloadWriter.Float32(2, samples));
     }
 
-    private static (float Left, float Right) RampFrame(long frame) => (frame + 1, -(frame + 1));
+    /// <summary>What a frame of that clip plays as at a gain.</summary>
+    internal static (float Left, float Right) RampFrame(long frame, float gain = 1f) => ((frame + 1) * gain, -(frame + 1) * gain);
 
     /// <summary>The frames of a clip in the order a voice plays them, stepped one by one, up to a limit.</summary>
     private static List<int> PlayOrder(int frames, int startFrame, int loopStart, int loops, int limit)
@@ -708,7 +709,7 @@ public sealed class MixerTests
     }
 
     /// <summary>Compares every sample with what <paramref name="expected"/> gives for its frame.</summary>
-    private static void AssertFrames(int frames, Func<int, (float Left, float Right)> expected, float[] actual)
+    internal static void AssertFrames(int frames, Func<int, (float Left, float Right)> expected, float[] actual)
     {
         float[] samples = new float[frames * 2];
         for (int t = 0; t < frames; t++)

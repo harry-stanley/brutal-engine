@@ -60,6 +60,10 @@ internal struct AudioCommand
     /// <param name="value">The value.</param>
     internal void SetParameter(int word, float value) => Parameters[word] = BitConverter.SingleToUInt32Bits(value);
 
+    /// <summary>Reads a parameter that was stored as a <see cref="float"/>'s bits.</summary>
+    /// <param name="word">The parameter's word, one of the constants above.</param>
+    internal readonly float GetParameter(int word) => BitConverter.UInt32BitsToSingle(Parameters[word]);
+
     /// <summary>Eight 32-bit parameter words.</summary>
     [InlineArray(8)]
     internal struct ParameterWords

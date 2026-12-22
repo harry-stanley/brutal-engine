@@ -113,10 +113,10 @@ public sealed class AudioEngineTests : IDisposable
 
         // The command ring and the staging buffer (512 slots of 64 bytes each), the audio-event ring (2 x 100 + 64 = 264,
         // rounded up to 512 slots of 24 bytes), the mixer's block and 100 completion words, each 64-byte aligned.
-        NativeAllocationInfo[] blocks = [.. _tracking.GetLiveAllocations().OrderByDescending(b => b.ByteCount)];
-        Assert.Equal(
-            [(nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes), MixerBytes(100), (nuint)(100 * WordBytes)],
-            blocks.Select(b => b.ByteCount));
+        NativeAllocationInfo[] blocks = [.. _tracking.GetLiveAllocations()];
+        nuint[] expected =
+            [(nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes), MixerBytes(100), (nuint)(100 * WordBytes)];
+        Assert.Equal(expected.Order(), blocks.Select(b => b.ByteCount).Order());
         Assert.All(blocks, b => Assert.Equal((nuint)64, b.Alignment));
 
         engine.Dispose();
