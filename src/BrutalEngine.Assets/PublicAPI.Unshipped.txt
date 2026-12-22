@@ -21,6 +21,16 @@ BrutalEngine.Assets.AssetKind.AssetKind() -> void
 BrutalEngine.Assets.AssetKind.Equals(BrutalEngine.Assets.AssetKind other) -> bool
 BrutalEngine.Assets.AssetKind.IsDefault.get -> bool
 BrutalEngine.Assets.AssetKind.Value.get -> uint
+BrutalEngine.Assets.AssetLoadContext
+BrutalEngine.Assets.AssetLoadContext.AssetLoadContext() -> void
+BrutalEngine.Assets.AssetLoadContext.CancellationToken.get -> System.Threading.CancellationToken
+BrutalEngine.Assets.AssetLoadContext.Data.get -> System.ReadOnlySpan<byte>
+BrutalEngine.Assets.AssetLoadContext.Dependencies.get -> System.ReadOnlySpan<BrutalEngine.Assets.AssetId>
+BrutalEngine.Assets.AssetLoadContext.GetDependency<TDep>(BrutalEngine.Assets.AssetId id) -> TDep!
+BrutalEngine.Assets.AssetLoadContext.GetDependencyHandle<TDep>(BrutalEngine.Assets.AssetId id) -> BrutalEngine.Assets.AssetHandle<TDep!>
+BrutalEngine.Assets.AssetLoadContext.Id.get -> BrutalEngine.Assets.AssetId
+BrutalEngine.Assets.AssetLoadContext.Kind.get -> BrutalEngine.Assets.AssetKind
+BrutalEngine.Assets.AssetLoadContext.Name.get -> string!
 BrutalEngine.Assets.AssetLoadThread
 BrutalEngine.Assets.AssetLoadThread.OwnerThread = 1 -> BrutalEngine.Assets.AssetLoadThread
 BrutalEngine.Assets.AssetLoadThread.Worker = 0 -> BrutalEngine.Assets.AssetLoadThread
