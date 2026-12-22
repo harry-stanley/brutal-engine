@@ -53,6 +53,9 @@ public sealed class LoaderContractTests
                 "System.Void Release(T asset, BrutalEngine.Assets.AssetReleaseReason reason)",
             ],
             Members(type, PublicDeclared | BindingFlags.NonPublic));
+
+        // No member has a default body: a loader that leaves one out, Release above all, must not compile.
+        Assert.All(type.GetMethods(PublicDeclared | BindingFlags.NonPublic), m => Assert.True(m.IsAbstract, m.Name));
     }
 
     [Fact]
@@ -201,11 +204,10 @@ public sealed class LoaderContractTests
         // Listed, and of the type asked for.
         AssertFound<Palette>(method, database, dependencies, listed);
 
-        // Listed, of another type: names the id, the type the object has and the one asked for.
+        // Listed, of another type: names the id, the asset being loaded, the type the object has and the one asked for.
         InvalidOperationException typed = Assert.Throws<InvalidOperationException>(
             () => _ = Lookup<Sprite>(method, database, dependencies, listed));
-        Assert.Contains(listed.ToString(), typed.Message, StringComparison.Ordinal);
-        Assert.Contains(SubjectText, typed.Message, StringComparison.Ordinal);
+        Assert.Contains($"Dependency {listed} of asset {SubjectText} is loaded as", typed.Message, StringComparison.Ordinal);
         Assert.Contains($"loaded as {typeof(Palette)}, which isn't a {typeof(Sprite)}", typed.Message, StringComparison.Ordinal);
 
         // Not listed: names the id and the type asked for, and the database is never asked.
@@ -293,8 +295,7 @@ public sealed class LoaderContractTests
             () => _ = Lookup<Palette>(method, database, ids, ids[1]));
 
         Assert.Equal([ids[1]], database.Asked);
-        Assert.Contains(ids[1].ToString(), error.Message, StringComparison.Ordinal);
-        Assert.Contains(SubjectText, error.Message, StringComparison.Ordinal);
+        Assert.Contains($"Asset {SubjectText} lists {ids[1]} as a dependency", error.Message, StringComparison.Ordinal);
         Assert.Contains(typeof(Palette).ToString(), error.Message, StringComparison.Ordinal);
         Assert.Contains("bug in the asset database", error.Message, StringComparison.Ordinal);
     }
