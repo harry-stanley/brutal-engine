@@ -112,6 +112,33 @@ public sealed class SdlAudioBackendTests : IDisposable
     }
 
     [Fact]
+    public unsafe void Dispose_MixerUsedElsewhere_KeepsItsCallbacks()
+    {
+        Assert.NotEqual(0, SdlMixer.PInvoke.Init());
+        try
+        {
+            // A mixer with no device: MIX_Generate mixes on this thread.
+            SdlAudioSpec spec = new() { format = SdlAudioFormat.F32, channels = 2, freq = 48_000 };
+            MixMixer mixer = SdlMixer.PInvoke.CreateMixer(&spec);
+            int calls = 0;
+            SdlMixer.SetPostMixCallback(mixer, (MixMixer _, in SdlAudioSpec _, Span<float> _) => calls++);
+
+            Create("dummy").Dispose();
+
+            // Sound: the buffer outlives the call, which writes at most the bytes it is told, 512 floats.
+            float* buffer = stackalloc float[512];
+            Assert.True(SdlMixer.PInvoke.Generate(mixer, buffer, 512 * sizeof(float)) >= 0, Sdl.PInvoke.GetError());
+            Assert.Equal(1, calls);
+        }
+        finally
+        {
+            // This test registered the callback, so it uses BRUTAL's wrapper, which frees the callback handles too.
+            SdlMixer.Quit();
+            Sdl.PInvoke.Quit();
+        }
+    }
+
+    [Fact]
     public void Dispose_Alone_StopsTheMixer()
     {
         using (Create("dummy"))

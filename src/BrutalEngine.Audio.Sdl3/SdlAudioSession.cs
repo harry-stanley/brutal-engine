@@ -174,8 +174,9 @@ internal sealed class SdlAudioSession : IAudioBackend
         bool hintMissing = (steps & StartSteps.DriverHint) != 0 && Sdl.PInvoke.ResetHint(DriverHint) == 0;
         if ((steps & StartSteps.Mixer) != 0)
         {
-            // BRUTAL's wrapper: MIX_Quit, then it frees its callback handles.
-            SdlMixer.Quit();
+            // MIX_Quit itself, which is counted, not BRUTAL's SdlMixer.Quit: the wrapper also frees the callback handles
+            // of every other SDL_mixer user in the process. The engine registers no SDL_mixer callbacks.
+            SdlMixer.PInvoke.Quit();
         }
 
         // SDL_Quit stops every subsystem, another SDL user's included, so only when none is left.
