@@ -168,6 +168,62 @@ public sealed class VoiceStealingTests
         }
     }
 
+    [Theory]
+    [InlineData(48_000, 0)]
+    [InlineData(192_000, 256)]
+    public void StolenWhilePausing_FadesOut(int sampleRate, int pausedFor)
+    {
+        // The voice is still heard, and the ramp of its pause goes on under the fade. Each of them takes 5 ms.
+        using EngineRig rig = new(maxVoices: 1, sampleRate: sampleRate);
+        AudioVoice stolen = rig.Engine.Play(Side(rig, 0), new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        Assert.True(rig.Engine.SetPaused(stolen, true));
+        if (pausedFor > 0)
+        {
+            rig.Engine.Update();
+            _ = rig.Render(pausedFor);
+        }
+
+        _ = rig.Engine.Play(Side(rig, 1), new AudioPlayOptions());
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(1_024);
+
+        float frames = sampleRate / 200f;
+        for (int t = 0; t < 1_024; t++)
+        {
+            float fade = Math.Max(0f, 1f - ((t + 1) / frames));
+            float pause = Math.Max(0f, 1f - ((pausedFor + t + 1) / frames));
+            Assert.Equal(fade * pause, samples[t * 2], 1e-6f);
+            Assert.Equal(1f, samples[(t * 2) + 1]);
+        }
+    }
+
+    [Theory]
+    [InlineData("volume", 0.5f)]
+    [InlineData("pan", 0.25f)]
+    public void ChangedWithTheSteal_StillRamps(string what, float to)
+    {
+        // The change ramps over the block, 256 frames, and the fade falls to 0 within 240 of them.
+        using EngineRig rig = new(maxVoices: 1);
+        AudioVoice stolen = rig.Engine.Play(Side(rig, 0), new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        Assert.True(what == "pan" ? rig.Engine.SetPan(stolen, 1f - to) : rig.Engine.SetVolume(stolen, to));
+        _ = rig.Engine.Play(Side(rig, 1), new AudioPlayOptions());
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(BlockFrames);
+
+        for (int t = 0; t < BlockFrames; t++)
+        {
+            float change = 1f + ((to - 1f) * ((t + 1) / 256f));
+            Assert.Equal(change * Math.Max(0f, 1f - ((t + 1) / 240f)), samples[t * 2], 1e-6f);
+            Assert.Equal(1f, samples[(t * 2) + 1]);
+        }
+    }
+
     [Fact]
     public void Fades_EndInAnyOrder()
     {
@@ -609,13 +665,14 @@ public sealed class VoiceStealingTests
         long outside = 0;
         double sum = 0;
         Exception? failure = null;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         var watch = Stopwatch.StartNew();
         Thread audio = new(() =>
         {
             try
             {
                 float[] block = new float[BlockFrames * 2];
-                for (int i = 0; i < Blocks && watch.Elapsed < TimeSpan.FromSeconds(30); i++)
+                for (int i = 0; i < Blocks && !stop.IsCancellationRequested && watch.Elapsed < TimeSpan.FromSeconds(30); i++)
                 {
                     rig.Engine.Mixer.Render(block);
                     foreach (float sample in block)
@@ -634,32 +691,40 @@ public sealed class VoiceStealingTests
         AudioClip kept = rig.Clip(ClipPayloadWriter.Float32(2, Ones(300)));
         AudioClip? next = null;
         int created = 0;
-        for (int i = 0; audio.IsAlive; i++)
+        try
         {
-            // One new clip for five blocks, because the memory of all of them is kept. A rejected one is played again.
-            if (next is null && created * 5L * BlockFrames <= rig.Engine.Time.Frame)
+            for (int i = 0; audio.IsAlive; i++)
             {
-                next = AudioClip.Create(Ones(1 + (created * 37 % 600)), new AudioFormat(48_000, 2), memory);
-                created++;
-            }
+                // One new clip for five blocks, because the memory of all of them is kept. A rejected one is played again.
+                if (next is null && created * 5L * BlockFrames <= rig.Engine.Time.Frame)
+                {
+                    next = AudioClip.Create(Ones(1 + (created * 37 % 600)), new AudioFormat(48_000, 2), memory);
+                    created++;
+                }
 
-            AudioClip clip = next ?? kept;
-            AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = (i % 3) - 1, Priority = (byte)(i % 5) });
-            if (rig.Engine.IsPlaying(voice))
-            {
-                playing.Add((voice, clip));
-                next = null;
-            }
+                AudioClip clip = next ?? kept;
+                AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = (i % 3) - 1, Priority = (byte)(i % 5) });
+                if (rig.Engine.IsPlaying(voice))
+                {
+                    playing.Add((voice, clip));
+                    next = null;
+                }
 
-            if (i % 3 == 0)
-            {
-                rig.Engine.Update();
-            }
+                if (i % 3 == 0)
+                {
+                    rig.Engine.Update();
+                }
 
-            LetGo();
+                LetGo();
+            }
+        }
+        finally
+        {
+            // Whatever failed above, the rig must not be disposed while the other thread still renders.
+            stop.Cancel();
+            Assert.True(audio.Join(TimeSpan.FromSeconds(30)), "The audio side didn't finish.");
         }
 
-        audio.Join();
         Assert.Null(failure);
         Assert.Equal(new AudioTime(Blocks * BlockFrames), rig.Engine.Mixer.NextFrame);
         Assert.Equal(0, outside);
