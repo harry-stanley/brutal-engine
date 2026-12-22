@@ -204,6 +204,10 @@ public sealed class InputService
     /// nothing counts twice. What is held, and where the mouse is, reads the same in all of them: as the last batch left it.
     /// </para>
     /// <para>
+    /// So the first step after a long time without one, such as a menu or a loading screen, gets everything of that time at
+    /// once, which can turn a camera around. Call <see cref="Rebase"/> before that step to leave it out.
+    /// </para>
+    /// <para>
     /// Before the first <see cref="BeginFrame"/> a step has nothing to report, and counts. Allocates nothing.
     /// </para>
     /// </remarks>

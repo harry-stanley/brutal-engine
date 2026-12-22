@@ -126,7 +126,18 @@ public sealed class RebaseTests
         Assert.Equal(expected, rig["jump"]);
     }
 
-    // At the call, before any frame or step after it, and through the processors.
+    [Fact]
+    public void OtherThread_ChangesNothing()
+    {
+        ButtonRig rig = new(Map(("jump", ["key:Space"])));
+        rig.Frame("+Space");
+
+        AssertRefusedOnAnotherThread(rig.Service.Rebase);
+
+        rig.AssertBothViews("jump", "step", "held +1 | held +1");
+    }
+
+    // At the call, and in a step before the next frame, and through the processors.
     [Fact]
     public void Position_IsReadAtOnce()
     {
@@ -136,6 +147,7 @@ public sealed class RebaseTests
 
         rig.Service.SetMap(map);
         Assert.Equal(("20 20", "20 20"), (rig["point"], rig.Fixed("point")));
+        rig.AssertBothViews("point", "step", "20 20 | 20 20", "", "20 20 | 20 20");
 
         rig.Service.SetMap(Map(Axis("height", "mouse-position:Y")));
         Assert.Equal(("0 0", "0 0"), (rig["point"], rig.Fixed("point")));

@@ -174,6 +174,19 @@ public sealed partial class FixedStepTests
     }
 
     [Fact]
+    public void BeginFixedStep_OtherThread_ChangesNothing()
+    {
+        ButtonRig rig = new(Map(Button("jump", "key:Space"), Axis("look", Look)));
+        rig.Frame("+Space move=3,4");
+
+        AssertRefusedOnAnotherThread(rig.Service.BeginFixedStep);
+
+        Assert.Equal((0, "idle"), (rig.Service.FixedStepCount, rig.Fixed("jump")));
+        rig.Service.BeginFixedStep();
+        Assert.Equal((1, "held +1", "3 4"), (rig.Service.FixedStepCount, rig.Fixed("jump"), rig.Fixed("look")));
+    }
+
+    [Fact]
     public void Counts_StopAtTheMaximum()
     {
         ButtonRig rig = new(Map(("next", ["mouse-wheel:Y+"])));

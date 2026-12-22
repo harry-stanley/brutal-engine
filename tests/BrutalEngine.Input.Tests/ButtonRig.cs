@@ -2,6 +2,8 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
+using System.Threading;
+using BrutalEngine.Core;
 using BrutalEngine.Platform;
 using Xunit;
 
@@ -132,6 +134,17 @@ internal sealed class ButtonRig(InputMap map)
                 Frame(call);
                 break;
         }
+    }
+
+    /// <summary>Makes a call on a thread of its own, which the service has to refuse.</summary>
+    public static void AssertRefusedOnAnotherThread(Action call)
+    {
+        Exception? failure = null;
+        Thread thread = new(() => failure = Record.Exception(call));
+        thread.Start();
+
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)));
+        _ = Assert.IsType<WrongThreadException>(failure);
     }
 
     public static InputBinding Binding(string text)
