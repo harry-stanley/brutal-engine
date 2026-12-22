@@ -32,16 +32,20 @@ public sealed partial class ButtonActionTests
     // What the samples have to come across. The rarest of these is in about 50 of the 1,000.
     private static readonly string[] _reach =
     [
-        "two bindings held", "modifiers held", "a keycode held by two keys", "a release under another keycode",
-        "a release by the focus", "a release by a restore", "a release by a skip", "a map set under a pressed action",
-        "a masked key released", "a masked key beside a pressed action", "a dropped action",
+        "two bindings held", "the same binding twice", "modifiers held", "a control as its own modifier", "the same modifier twice",
+        "a keycode held by two keys", "a release under another keycode",
+        "a release by the focus", "a release by a restore", "a release by a skip",
+        "a map set under a pressed action", "a dropped action", "a map without a button", "a map set without the focus",
+        "a map set with a skip pending", "a masked key released", "a masked key beside a pressed action",
+        "a release by the focus, masked", "a release by a restore, masked", "a release by a skip, masked",
     ];
 
-    // Up to 12 frames of up to 8 events. One in five comes after a skipped batch, and one in five after a new map.
+    // Up to 12 frames of up to 8 events. One in five comes after a skipped batch, and one in five after a new map. A binding
+    // can name a control twice, which asks for no second key, and an action can have a binding twice.
     [Fact]
     public void RandomInput_MatchesModel()
     {
-        Gen<string> genBinding = Pick(_controls).Array[1, 3].Select(controls => string.Join(' ', controls.Distinct()));
+        Gen<string> genBinding = Pick(_controls).Array[1, 3].Select(controls => string.Join(' ', controls));
         Gen<Actions> genMap = Gen.Select(genBinding.Array[0, 3].Array[_names.Length], Gen.Int[0, 99].Array[_names.Length])
             .Select((bindings, order) => _names.Zip(bindings).OrderBy(action => order[Array.IndexOf(_names, action.First)]).ToArray());
         Gen<Event[]> genEvents = Gen.Select(
@@ -61,11 +65,11 @@ public sealed partial class ButtonActionTests
                     rig.Service.MarkBatchesSkipped();
                 }
 
-                // The map can lack some of the names.
+                // The map can lack some of the names, or all of them.
                 if (map < Maps)
                 {
                     rig.Service.SetMap(ButtonRig.Map(maps[map][..count]));
-                    model.SetMap(maps[map][..count]);
+                    model.SetMap(maps[map][..count], isSkipPending: skip == 0);
                     AssertSame();
                 }
 
@@ -125,9 +129,13 @@ public sealed partial class ButtonActionTests
             return $"{(isPressed ? "held" : "idle")}{(presses > 0 ? $" +{presses}" : "")}{(wasReleased ? " -" : "")}";
         }
 
-        public void SetMap(Actions map)
+        public void SetMap(Actions map, bool isSkipPending)
         {
-            Reach("a map set under a pressed action", _reads.Values.Any(read => read.IsPressed));
+            bool isPressed = _reads.Values.Any(read => read.IsPressed);
+            Reach("a map set under a pressed action", isPressed);
+            Reach("a map without a button", isPressed && map.Length == 0);
+            Reach("a map set with a skip pending", isPressed && isSkipPending);
+            Reach("a map set without the focus", !_isFocused);
             Reach("a dropped action", _reads.Any(read => read.Value.IsPressed && map.All(action => action.Name != read.Key)));
             _map = map;
             _reads.Clear();
@@ -189,6 +197,7 @@ public sealed partial class ButtonActionTests
         private void ReleaseEverything(string cause)
         {
             Reach(cause, _reads.Values.Any(read => read.IsPressed));
+            Reach($"{cause}, masked", _held.Values.Any(source => source.IsMasked));
             _held.Clear();
             Evaluate();
         }
@@ -201,8 +210,16 @@ public sealed partial class ButtonActionTests
             foreach ((string name, string[] bindings) in _map)
             {
                 string[] held = [.. bindings.Where(binding => binding.Split(' ').All(controls.Contains))];
-                Reach("two bindings held", held.Length > 1);
-                Reach("modifiers held", held.Any(binding => binding.Contains(' ', StringComparison.Ordinal)));
+                int different = held.Distinct().Count();
+                Reach("two bindings held", different > 1);
+                Reach("the same binding twice", different < held.Length);
+                foreach (string[] parts in held.Select(binding => binding.Split(' ')))
+                {
+                    string[] modifiers = parts[..^1];
+                    Reach("modifiers held", modifiers.Length > 0);
+                    Reach("a control as its own modifier", modifiers.Contains(parts[^1]));
+                    Reach("the same modifier twice", modifiers.Distinct().Count() < modifiers.Length);
+                }
 
                 bool isPressed = held.Length > 0;
                 (bool wasPressed, int presses, bool wasReleased) = _reads.GetValueOrDefault(name);
