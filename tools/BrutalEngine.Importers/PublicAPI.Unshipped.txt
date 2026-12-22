@@ -75,6 +75,13 @@ BrutalEngine.Importers.ImporterInfo.SettingsVersion.get -> int
 BrutalEngine.Importers.ImporterInfo.SettingsVersion.init -> void
 BrutalEngine.Importers.ImporterInfo.Version.get -> int
 BrutalEngine.Importers.ImporterInfo.Version.init -> void
+BrutalEngine.Importers.ImporterRegistry
+BrutalEngine.Importers.ImporterRegistry.Add(BrutalEngine.Importers.IImporter! importer) -> void
+BrutalEngine.Importers.ImporterRegistry.Freeze() -> void
+BrutalEngine.Importers.ImporterRegistry.ImporterRegistry() -> void
+BrutalEngine.Importers.ImporterRegistry.Importers.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Importers.IImporter!>!
+BrutalEngine.Importers.ImporterRegistry.IsFrozen.get -> bool
+BrutalEngine.Importers.ImporterRegistry.TryGetById(string! id, out BrutalEngine.Importers.IImporter? importer) -> bool
 BrutalEngine.Importers.Meta.AssetCompression
 BrutalEngine.Importers.Meta.AssetCompression.Auto = 0 -> BrutalEngine.Importers.Meta.AssetCompression
 BrutalEngine.Importers.Meta.AssetCompression.Brotli = 3 -> BrutalEngine.Importers.Meta.AssetCompression

@@ -1,0 +1,226 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Xunit;
+
+namespace BrutalEngine.Importers.Tests;
+
+/// <summary>
+/// Which importers a registry takes, and which one it finds for an id (docs/design/asset-pipeline.md, section 2).
+/// </summary>
+public sealed class ImporterRegistryTests
+{
+    private const string Test = "BrutalEngine.Importers.Tests.TestImporter";
+
+    private const string Other = "BrutalEngine.Importers.Tests.ImporterRegistryTests+OtherImporter";
+
+    [Theory]
+    [InlineData("a a-b a0 aa ab b z")]
+    [InlineData("z b ab aa a0 a-b a")]
+    [InlineData("ab z a0 a b aa a-b")]
+    public void Importers_AreOrdinalById(string added)
+    {
+        // Danish sorts aa as å, after z.
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("da-DK");
+
+        ImporterRegistry registry = Frozen([.. added.Split(' ').Select(id => new TestImporter(id, "." + id))]);
+
+        Assert.Equal(["a", "a-b", "a0", "aa", "ab", "b", "z"], registry.Importers.Select(i => i.Info.Id));
+    }
+
+    [Fact]
+    public void Importers_IsReadOnly()
+    {
+        TestImporter image = new("image", ".png");
+        IList<IImporter> importers = Assert.IsType<IList<IImporter>>(Frozen(image).Importers, exactMatch: false);
+
+        Assert.Throws<NotSupportedException>(() => importers[0] = new TestImporter("other", ".other"));
+        Assert.Same(image, importers[0]);
+    }
+
+    /// <summary>
+    /// An importer that a registry holding <c>image</c> (<c>.png</c>, <c>.tga</c>) refuses, and the exception. Each breaks
+    /// the rules after the one that is reported too, where it can.
+    /// </summary>
+    public static TheoryData<IImporter?, Type, string> Refused => new()
+    {
+        { null, typeof(ArgumentNullException), "" },
+        { new OtherImporter(() => null!), typeof(ArgumentException), $"{Other} can't be registered: its Info is null" },
+        {
+            new OtherImporter(() => TestImporter.Declare("image", [".png"]) with { Version = 0 }),
+            typeof(ArgumentException),
+            $"{Other} can't be registered: Version must be at least 1, but it is 0"
+        },
+        {
+            new OtherImporter(() => TestImporter.Declare("image", null!)),
+            typeof(ArgumentException),
+            $"{Other} can't be registered: Extensions must have 1 to 32 entries, found 0"
+        },
+        {
+            new OtherImporter(() => TestImporter.Declare("image", [".new", ".png"])),
+            typeof(InvalidOperationException),
+            $"{Other} can't be registered: {Test} already has the id 'image'"
+        },
+        {
+            new OtherImporter(() => TestImporter.Declare("new", [".new", ".tga", ".png"])),
+            typeof(InvalidOperationException),
+            $"{Other} can't be registered: {Test} already claims the extension '.tga'"
+        },
+        { new OtherImporter(() => throw new NotSupportedException("no Info")), typeof(NotSupportedException), "no Info" },
+        {
+            new OtherImporter(() => TestImporter.Declare("new", new LiveList(() => throw new NotSupportedException("no list")))),
+            typeof(NotSupportedException),
+            "no list"
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(Refused))]
+    public void Add_Refused_ChangesNothing(IImporter? refused, Type exception, string message)
+    {
+        TestImporter image = new("image", ".png", ".tga");
+        ImporterRegistry registry = new();
+        registry.Add(image);
+
+        Assert.StartsWith(message, Assert.Throws(exception, () => registry.Add(refused!)).Message, StringComparison.Ordinal);
+
+        // The id and the extension some of the refused ones got past the checks with are still free.
+        TestImporter next = new("new", ".new");
+        registry.Add(next);
+        registry.Freeze();
+        Assert.Equal([image, next], registry.Importers);
+        Assert.Same(image, registry.FindById("image")?.Importer);
+    }
+
+    [Fact]
+    public void Info_IsReadOnceAndCopied()
+    {
+        List<string> extensions = [".one"];
+        ImporterInfo declared = TestImporter.Declare("first", extensions) with { Version = 7, Fingerprint = "lib 2" };
+        ImporterInfo info = declared;
+        TestImporter importer = new(() => info);
+        ImporterRegistry registry = new();
+
+        registry.Add(importer);
+        info = TestImporter.Declare("second", [".two"]);
+        extensions[0] = ".three";
+
+        // The clash is with what the importer said when it was added.
+        Assert.Throws<InvalidOperationException>(() => registry.Add(new TestImporter("other", ".one")));
+        registry.Freeze();
+        Assert.True(registry.TryGetById("first", out IImporter? byId));
+        Assert.Same(importer, byId);
+        Assert.False(registry.TryGetById("second", out _));
+
+        ImporterInfo kept = registry.FindById("first")!.Info;
+        Assert.Equal([".one"], kept.Extensions);
+        Assert.Equal(declared with { Extensions = kept.Extensions }, kept);
+        Assert.Equal(1, importer.InfoReads);
+    }
+
+    [Fact]
+    public void Add_ExtensionsDifferOnEachRead_FirstReadIsCheckedAndKept()
+    {
+        int reads = 0;
+        LiveList extensions = new(() => ++reads == 1 ? ".first" : "not an extension");
+        TestImporter importer = new(TestImporter.Declare("live", extensions));
+
+        ImporterRegistry registry = Frozen(importer);
+
+        Assert.Equal([".first"], registry.FindById("live")!.Info.Extensions);
+    }
+
+    /// <summary>
+    /// A call, whether the registry is frozen when it is made, and the exception with the parameter it names: null for a
+    /// call that does nothing. A wrong argument is reported ahead of the wrong moment.
+    /// </summary>
+    public static TheoryData<bool, Action<ImporterRegistry>, Type?, string?> Calls => new()
+    {
+        { false, r => _ = r.Importers, typeof(InvalidOperationException), null },
+        { false, r => r.TryGetById("image", out _), typeof(InvalidOperationException), null },
+        { false, r => r.TryGetById(null!, out _), typeof(ArgumentNullException), "id" },
+        { true, r => r.TryGetById(null!, out _), typeof(ArgumentNullException), "id" },
+        { true, r => r.Add(new TestImporter("late", ".late")), typeof(InvalidOperationException), null },
+        { true, r => r.Add(new TestImporter(() => throw new NotSupportedException())), typeof(InvalidOperationException), null },
+        { true, r => r.Add(null!), typeof(ArgumentNullException), "importer" },
+        { true, r => r.Freeze(), null, null },
+    };
+
+    [Theory]
+    [MemberData(nameof(Calls))]
+    public void FrozenRules(bool frozen, Action<ImporterRegistry> call, Type? exception, string? parameter)
+    {
+        TestImporter image = new("image", ".png");
+        ImporterRegistry registry = new();
+        registry.Add(image);
+        IReadOnlyList<IImporter>? importers = null;
+        if (frozen)
+        {
+            registry.Freeze();
+            importers = registry.Importers;
+        }
+
+        Exception? thrown = Record.Exception(() => call(registry));
+
+        Assert.Equal(exception, thrown?.GetType());
+        Assert.Equal(parameter, (thrown as ArgumentException)?.ParamName);
+        Assert.Equal(frozen, registry.IsFrozen);
+        registry.Freeze();
+        Assert.True(registry.IsFrozen);
+        Assert.Equal([image], registry.Importers);
+        Assert.Same(importers ?? registry.Importers, registry.Importers);
+    }
+
+    [Fact]
+    public void EmptyRegistry_Frozen_FindsNothing()
+    {
+        ImporterRegistry registry = Frozen();
+
+        Assert.Empty(registry.Importers);
+        Assert.False(registry.TryGetById("image", out IImporter? byId));
+        Assert.Null(byId);
+    }
+
+    [Theory]
+    [InlineData("image", true)]
+    [InlineData("Image", false)]
+    [InlineData("imag", false)]
+    [InlineData("image ", false)]
+    [InlineData("", false)]
+    [InlineData(".png", false)]
+    public void TryGetById_ExactIdOnly(string id, bool expected)
+    {
+        TestImporter image = new("image", ".png");
+
+        Assert.Equal(expected, Frozen(image).TryGetById(id, out IImporter? importer));
+        Assert.Same(expected ? image : null, importer);
+    }
+
+    private static ImporterRegistry Frozen(params IImporter[] importers)
+    {
+        ImporterRegistry registry = new();
+        Array.ForEach(importers, registry.Add);
+        registry.Freeze();
+        return registry;
+    }
+
+    /// <summary>A second importer type, so that a message can swap the two.</summary>
+    private sealed class OtherImporter(Func<ImporterInfo> info) : TestImporter(info);
+
+    /// <summary>A list of one extension that is asked for anew on every read.</summary>
+    private sealed class LiveList(Func<string> read) : IReadOnlyList<string>
+    {
+        public int Count => 1;
+
+        public string this[int index] => read();
+
+        public IEnumerator<string> GetEnumerator()
+        {
+            yield return read();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
