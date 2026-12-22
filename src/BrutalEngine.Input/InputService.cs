@@ -378,5 +378,13 @@ public sealed class InputService
             evaluator.ChangeKey(scancode, keycode, isDown);
 
         public void ButtonChanged(MouseButton button, bool isDown) => evaluator.ChangeButton(button, isDown);
+
+        public void KeyRepeated(Scancode scancode, Keycode keycode)
+        {
+        }
+
+        public void WheelTurned(Vector2 amounts)
+        {
+        }
     }
 }

@@ -57,6 +57,7 @@ public sealed partial class InputDevicesTests
                 model.Frame(inputs, skips > 0);
 
                 Assert.Equal(model.Changes, rig.Changes);
+                Assert.Equal(model.Others, rig.Others);
                 Assert.Equal(model.Keys.Keys.Order(), _someKeys.Where(rig.Devices.IsKeyDown).Order());
                 Assert.All(_someKeys, key =>
                     Assert.Equal(model.Keys.GetValueOrDefault(key), rig.Devices.KeycodeOf(key).Value));
@@ -102,6 +103,8 @@ public sealed partial class InputDevicesTests
 
         public List<string> Changes { get; } = [];
 
+        public List<string> Others { get; } = [];
+
         public Vector2 Position { get; private set; }
 
         public bool IsInWindow { get; private set; }
@@ -113,6 +116,7 @@ public sealed partial class InputDevicesTests
         public void Frame(Input[] inputs, bool wasSkipped)
         {
             Changes.Clear();
+            Others.Clear();
             (Motion, Wheel) = (default, default);
             if (wasSkipped)
             {
@@ -131,6 +135,10 @@ public sealed partial class InputDevicesTests
             if (e.Kind == PlatformEventKind.KeyDown && isNew && !e.IsRepeat && (int)e.Key is > 0 and <= 511 && Keys.TryAdd(e.Key, e.Keycode))
             {
                 Changes.Add($"+{e.Key}:{e.Keycode}");
+            }
+            else if (e.Kind == PlatformEventKind.KeyDown && isNew && e.IsRepeat && Keys.TryGetValue(e.Key, out uint pressed))
+            {
+                Others.Add($"{Before}~{e.Key}:{pressed}");
             }
             else if (e.Kind == PlatformEventKind.KeyUp && Keys.Remove(e.Key, out uint keycode))
             {
@@ -151,6 +159,7 @@ public sealed partial class InputDevicesTests
             else if (e.Kind == PlatformEventKind.MouseWheel && isNew && isNumber)
             {
                 Wheel = new(Wheel.X + e.X, Wheel.Y + e.Y);
+                Others.Add($"{Before}wheel {ButtonRig.Text(new Vector2(e.X, e.Y))}");
             }
             else if (e.Kind is Entered or Left && isOurs)
             {
@@ -162,6 +171,8 @@ public sealed partial class InputDevicesTests
                 ReleaseEverything();
             }
         }
+
+        private string Before => Changes.Count > 0 ? $"{Changes.Count}: " : "";
 
         private void ReleaseEverything()
         {
