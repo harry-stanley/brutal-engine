@@ -22,19 +22,20 @@ namespace BrutalEngine.Rendering2D;
 /// given allocator, none of which the renderer disposes.
 /// </para>
 /// <para>
-/// Device loss: the renderer doesn't survive one yet. Dispose it before <see cref="GraphicsDevice.Recover"/>, and create
-/// another once the device has recovered.
+/// Device loss: the renderer is a resource owner of its device. <see cref="GraphicsDevice.Recover"/> makes its GPU objects
+/// again, or returns the device's error for the first one it can't make. The layers' sort modes stay.
 /// </para>
 /// <para>
-/// Threading: the renderer belongs to the device's owner thread. Every member, <see cref="Dispose"/> included, checks
-/// that thread first in every build and throws <see cref="WrongThreadException"/> naming the member; then every member
-/// but <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the renderer is disposed; argument checks
-/// come last.
+/// Threading: the renderer belongs to the device's owner thread. Every instance member, <see cref="Dispose"/> included,
+/// checks that thread first in every build and throws <see cref="WrongThreadException"/> naming the member; then every
+/// one but <see cref="Dispose"/> throws <see cref="ObjectDisposedException"/> once the renderer is disposed; argument
+/// checks come last.
 /// </para>
 /// <para>
 /// Allocation: <see cref="Create"/> allocates the renderer, its GPU objects and its unmanaged memory, 24 bytes per sprite
 /// of <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part. <see cref="Device"/>,
-/// <see cref="GetLayerSort"/> and <see cref="SetLayerSort"/> allocate nothing, except the exception when one throws.
+/// <see cref="WhiteTexture"/>, <see cref="GetLayerSort"/> and <see cref="SetLayerSort"/> allocate nothing, except the
+/// exception when one throws.
 /// </para>
 /// </remarks>
 public sealed class Renderer2D : IDisposable
@@ -69,6 +70,23 @@ public sealed class Renderer2D : IDisposable
         {
             ThrowIfUnusable("Renderer2D.Device");
             return _device;
+        }
+    }
+
+    /// <summary>The default view of a texture of one opaque white texel, for sprites of one colour.</summary>
+    /// <value>
+    /// The renderer's current one; not owned. A recovery of the device makes another, so read it again after each one
+    /// instead of keeping it. <see langword="default"/>, the null handle, while the device is lost, and after a recovery
+    /// that couldn't make the renderer's GPU objects.
+    /// </value>
+    /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The renderer is disposed.</exception>
+    public TextureViewHandle WhiteTexture
+    {
+        get
+        {
+            ThrowIfUnusable("Renderer2D.WhiteTexture");
+            return _gpu.WhiteTexture;
         }
     }
 
@@ -182,7 +200,8 @@ public sealed class Renderer2D : IDisposable
     }
 
     /// <summary>
-    /// Frees the renderer's memory and destroys its GPU objects. Later calls do nothing; every other member then throws.
+    /// Frees the renderer's memory, destroys its GPU objects and unregisters it from the device. Later calls do nothing;
+    /// every other member then throws.
     /// </summary>
     /// <remarks>
     /// The device stays usable, and a frame already submitted may still use the objects: the device keeps each one until
@@ -190,6 +209,9 @@ public sealed class Renderer2D : IDisposable
     /// </remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the device's owner thread, even when the renderer is already disposed.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The device was disposed first, while the renderer still had its GPU objects.
     /// </exception>
     public void Dispose()
     {
