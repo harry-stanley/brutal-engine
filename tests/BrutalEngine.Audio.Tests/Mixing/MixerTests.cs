@@ -556,6 +556,7 @@ public sealed class MixerTests
         var low = AudioEffectSettings.LowPass(new(900f, 0.7071f));
         var high = AudioEffectSettings.HighPass(new(90f, 0.7071f));
         var compressor = AudioEffectSettings.Compressor(new(-30f, 4f, 10f, 100f, 0f));
+        var limiter = AudioEffectSettings.Limiter(new(-12f, 100f));
         List<TestEffect> effects = [];
         AudioMixerSetup setup = new()
         {
@@ -565,7 +566,7 @@ public sealed class MixerTests
                 Solo = i % 20 == 9,
                 Pan = ((i % 5) - 2) / 2f,
                 Effects = own
-                    ? [low, high, compressor]
+                    ? [low, high, compressor, limiter]
                     : [.. Enumerable.Repeat(AudioEffectSettings.Custom("counted"), 4)],
             })],
         };

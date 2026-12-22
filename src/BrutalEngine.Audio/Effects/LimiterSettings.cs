@@ -3,20 +3,22 @@ using System.Diagnostics.CodeAnalysis;
 namespace BrutalEngine.Audio.Effects;
 
 /// <summary>
-/// The settings of a limiter, which will keep a bus from getting louder than a ceiling (docs/design/audio.md section 1,
-/// "Mixer setup and effects", and section 3, "The DSP set").
+/// The settings of a limiter, which keeps a bus from getting louder than a ceiling (docs/design/audio.md section 1, "Mixer
+/// setup and effects", and section 3, "The DSP set"). It delays the bus by 1 ms: everything alike on <c>master</c>, but on
+/// another bus only what plays there.
 /// </summary>
 /// <param name="CeilingDb">
-/// The highest level a sample will leave the limiter with, in dBFS, from -12 to 0: 0 is full scale, a sample value of 1.
+/// The highest level a sample leaves the limiter with, in dBFS, from -12 to 0: 0 is full scale, a sample value of 1. The
+/// bus's volume comes after it, so one above 1 takes the bus above the ceiling again.
 /// </param>
 /// <param name="ReleaseMs">
-/// The time constant, in milliseconds, with which the gain will recover after a peak, from 10 to 1,000: the higher it is,
-/// the slower the recovery.
+/// The time constant, in milliseconds, with which the gain recovers after a peak, from 10 to 1,000: after this time 63 % of
+/// the way back is done. Before a peak the gain drops at once.
 /// </param>
 /// <remarks>
 /// <para>
 /// A plain value: setting a field checks nothing. The ranges above, edges included, are the ones
-/// <see cref="AudioMixerSetup.FromJson"/> checks; the engine runs no limiter yet.
+/// <see cref="AudioMixerSetup.FromJson"/> checks.
 /// </para>
 /// <para>
 /// Construct it with both values: <c>default(LimiterSettings)</c> isn't valid, because its <see cref="ReleaseMs"/> of 0

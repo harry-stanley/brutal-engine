@@ -101,14 +101,15 @@ public sealed class BusEffectTests
     public void Dynamics_RunInTheSlots()
     {
         // At 48,000 Hz the same settings would be more than twice as fast.
-        AudioEffectSettings[] slots = [AudioEffectSettings.Compressor(new(-30f, 4f, 5f, 50f, 6f))];
+        AudioEffectSettings[] slots = [AudioEffectSettings.Compressor(new(-30f, 4f, 5f, 50f, 6f)), AudioEffectSettings.Limiter(new(-12f, 50f))];
         float[] noise = ResamplerTests.Noise(2_048);
         using BusEffect compressor = DynamicsTests.Make(slots[0], 22_050);
+        using BusEffect limiter = DynamicsTests.Make(slots[1], 22_050);
         using EngineRig rig = new(sampleRate: 22_050, setup: Setup(new AudioBusSetup { Name = "music", Effects = slots }));
         _ = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, noise)), new AudioPlayOptions { Bus = rig.Engine.GetBus("music") });
         rig.Engine.Update();
 
-        Assert.Equal(BiquadEffectTests.Play(compressor, noise), rig.Render(1_024));
+        Assert.Equal(BiquadEffectTests.Play(limiter, BiquadEffectTests.Play(compressor, noise)), rig.Render(1_024));
     }
 
     [Theory]
@@ -122,8 +123,7 @@ public sealed class BusEffectTests
             "empty" => new AudioEffectSettings[4],
             _ =>
             [
-                AudioEffectSettings.Reverb(new(0.5f, 0.5f, 0.33f, 0.5f, 1f)), AudioEffectSettings.Limiter(new(-12f, 100f)),
-                AudioEffectSettings.Custom("echo"),
+                AudioEffectSettings.Reverb(new(0.5f, 0.5f, 0.33f, 0.5f, 1f)), AudioEffectSettings.Custom("echo"),
             ],
         };
 
