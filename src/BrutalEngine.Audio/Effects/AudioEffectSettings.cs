@@ -51,7 +51,7 @@ public readonly record struct AudioEffectSettings
         _name = name;
     }
 
-    /// <summary>The kind of effect, which names the one payload property that can be read.</summary>
+    /// <summary>The kind of effect, which decides which payload property can be read; none for <c>None</c>.</summary>
     public AudioEffectKind Kind { get; }
 
     /// <summary>The settings of a low-pass or high-pass filter, as given to the factory.</summary>
