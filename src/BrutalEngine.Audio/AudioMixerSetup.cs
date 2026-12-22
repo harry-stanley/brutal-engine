@@ -143,7 +143,8 @@ public sealed record AudioMixerSetup
     /// <see langword="null"/>; its name's grammar; no bus before it has that name; <see cref="AudioBusSetup.Volume"/>;
     /// <see cref="AudioBusSetup.Pan"/>; <see cref="AudioBusSetup.Effects"/> isn't <see langword="null"/> and holds at most
     /// 4; the effects, one after another. Then the number of buses, the built-in ones included; every parent, which must
-    /// exist, and which <c>master</c> must not have; and last, cycles.
+    /// exist, but <c>master</c> must have none: with any parent, one that doesn't exist included, the message says so; and
+    /// last, cycles.
     /// </para>
     /// <para>
     /// A cycle's message lists exactly the buses in it, each before the one it feeds, as <c>a -> b -> a</c>. It starts
