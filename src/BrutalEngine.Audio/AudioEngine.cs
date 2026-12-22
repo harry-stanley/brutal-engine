@@ -36,7 +36,8 @@ namespace BrutalEngine.Audio;
 /// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two), one 8-byte completion word per
 /// voice, the mixer's two blocks of 256 stereo frames and its record of each voice and each fade slot (a quarter of
 /// <see cref="AudioEngineOptions.MaxVoices"/>, at least 8), and a block of 256 stereo frames, 2 KiB, with a small record for
-/// each bus of <see cref="AudioEngineOptions.Setup"/> in native memory, and the worker-to-owner ring (4 x
+/// each bus of <see cref="AudioEngineOptions.Setup"/> in native memory, the effects of the buses with the memory each one
+/// needs, and the worker-to-owner ring (4 x
 /// <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice, scope and bus tables and the
 /// table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places and one per fade slot) in managed
 /// memory. Only the staging buffer, which holds the calls made since the last

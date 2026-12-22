@@ -54,7 +54,10 @@ internal sealed class BiquadEffect(int sampleRate) : BusEffect
         return (b0, lowPass ? 2 * b0 : -2 * b0, -2 * cos / a0, (1 - alpha) / a0);
     }
 
-    /// <summary>Takes the settings of a filter. What it remembers of past sound stays, so a change makes no click.</summary>
+    /// <summary>
+    /// Takes the settings of a filter. What it remembers of past sound stays, so a small change makes no click. A large one
+    /// can: a low-pass filter on a steady 1 swings from -0.92 to 3.12 when its cutoff jumps from 1,000 to 20,000 Hz.
+    /// </summary>
     /// <param name="settings">Checked settings of a low-pass or high-pass filter.</param>
     internal override void Configure(in AudioEffectSettings settings)
     {
