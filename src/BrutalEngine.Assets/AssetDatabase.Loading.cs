@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Linq;
 using System.Threading;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
@@ -13,7 +12,8 @@ namespace BrutalEngine.Assets;
 /// <content>Loading assets, and reading them through their handles.</content>
 public sealed partial class AssetDatabase
 {
-    // Every loaded asset, by its handle's slot; null for a slot that was given back and isn't used again yet.
+    // Every loaded asset, by its handle's slot; null for a slot that was given back and isn't used again yet. An asset
+    // that waits for its unload is still loaded.
     private readonly List<AssetRecord?> _records = [];
     private readonly Dictionary<AssetId, AssetRecord> _loaded = [];
     private readonly HandleAllocator _handles = new();
@@ -51,14 +51,17 @@ public sealed partial class AssetDatabase
     /// </list>
     /// </returns>
     /// <remarks>
-    /// The database owns the object, and releases it through its loader when the database is disposed; references can't be
-    /// given back yet. The loader runs inside this call, whatever its <see cref="AssetLoaderTraits.Thread"/>. This is for
-    /// start-up and loading screens: it blocks while it reads, and allocates. An exception that
-    /// <see cref="AssetPack.ReadContent"/> throws, from the pack's own stream, reaches the caller; nothing is kept then.
+    /// Each call that succeeds is paired with one <see cref="Release"/>. The database owns the object, and releases it
+    /// through its loader once the asset has no references left (<see cref="ProcessCompletions"/>), or when the database is
+    /// disposed. The loader runs inside this call, whatever its <see cref="AssetLoaderTraits.Thread"/>. This is for start-up
+    /// and loading screens: it blocks while it reads, and allocates. An exception that <see cref="AssetPack.ReadContent"/>
+    /// throws, from the pack's own stream, reaches the caller; nothing is kept then.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="InvalidOperationException">Called by a loader, from the <c>Load</c> this database is calling.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Called by a loader, while the database is calling it; or the asset has <see cref="int.MaxValue"/> references.
+    /// </exception>
     public Result<AssetHandle<T>> LoadNow<T>(AssetId id)
         where T : class
     {
@@ -89,7 +92,13 @@ public sealed partial class AssetDatabase
             }
         }
 
-        record.References++;
+        if (record.Pending.List is not null)
+        {
+            // It lost its last reference, and is needed again before its unload.
+            _pending.Remove(record.Pending);
+        }
+
+        CountReference(record);
         return new AssetHandle<T>(record.Handle);
     }
 
@@ -100,7 +109,8 @@ public sealed partial class AssetDatabase
     /// The object, when this returns <see langword="true"/>. The database owns it, so the caller never disposes it.
     /// </param>
     /// <returns>
-    /// Whether the asset is loaded. So far that is always <see langword="true"/>: a load that fails returns no handle.
+    /// Whether the asset is loaded. So far that is always <see langword="true"/>: a load that fails returns no handle, and
+    /// an asset keeps its object until its handle is stale.
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -247,30 +257,5 @@ public sealed partial class AssetDatabase
             $"{handle} is a handle from another asset database: here, it is the handle of asset {record.Id}, whose object isn't a {typeof(T)}.",
             nameof(handle));
         return record;
-    }
-
-    // Releases every loaded asset, the last loaded first.
-    private void ReleaseAll()
-    {
-        foreach (AssetRecord record in _loaded.Values.OrderByDescending(record => record.LoadNumber))
-        {
-            try
-            {
-                record.Loader.Release(record.Asset!, AssetReleaseReason.DatabaseDisposed);
-            }
-#pragma warning disable CA1031 // One loader's bug must not keep the other assets from being released (docs/design/assets.md section 3): any exception is logged instead.
-            catch (Exception exception)
-#pragma warning restore CA1031
-            {
-                _log.Error($"Asset {record.Id}: its loader {record.Loader.LoaderType} threw while releasing it; the other assets are still released: {exception}");
-            }
-
-            // After the object, which may read from it until it's released.
-            record.Content?.Release();
-        }
-
-        // A disposed database that is still referenced keeps no object alive.
-        _records.Clear();
-        _loaded.Clear();
     }
 }

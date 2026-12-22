@@ -1,0 +1,184 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using BrutalEngine.Assets.Internal;
+using BrutalEngine.Core;
+
+namespace BrutalEngine.Assets;
+
+/// <content>Counting the references to loaded assets, and unloading the assets that have none left.</content>
+public sealed partial class AssetDatabase
+{
+    // The assets without references, in the order in which they lost their last one. A record brings its own node, so
+    // giving the last reference back, and taking a revived asset out again, neither allocates nor searches.
+    private readonly LinkedList<AssetRecord> _pending = new();
+
+    /// <summary>Adds a reference to a loaded asset, for one more user of its handle. Allocates nothing.</summary>
+    /// <typeparam name="T">The type of the asset's object.</typeparam>
+    /// <param name="handle">A handle from this database.</param>
+    /// <remarks>
+    /// Each reference, from here or from <see cref="LoadNow"/>, is given back with one call of <see cref="Release"/>. This
+    /// can't bring back an asset that has no references left; <see cref="LoadNow"/> does.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The asset has no references left, so the caller kept its handle past the last <see cref="Release"/>; or it has
+    /// <see cref="int.MaxValue"/>, the most it can have; or a loader called this while the database is calling it. Nothing
+    /// changes then.
+    /// </exception>
+    public void AddReference<T>(AssetHandle<T> handle)
+        where T : class
+    {
+        ThrowIfUnchangeable("AssetDatabase.AddReference");
+        AssetRecord record = Find(handle, out _);
+        if (record.References == 0)
+        {
+            throw new InvalidOperationException(
+                $"Asset {record.Id} has no references left, so none can be added: its handle was kept past the last Release.");
+        }
+
+        CountReference(record);
+    }
+
+    /// <summary>
+    /// Gives one reference to an asset back. An asset without references is unloaded by the next
+    /// <see cref="ProcessCompletions"/>. Allocates nothing.
+    /// </summary>
+    /// <typeparam name="T">The type of the asset's object.</typeparam>
+    /// <param name="handle">A handle from this database.</param>
+    /// <remarks>
+    /// Until that call the asset's handle still works, and <see cref="LoadNow"/> brings the asset back: it returns the same
+    /// handle, and the asset isn't unloaded.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The asset has no references left, so this is one call too many; or a loader called this while the database is calling
+    /// it. Nothing changes then.
+    /// </exception>
+    public void Release<T>(AssetHandle<T> handle)
+        where T : class
+    {
+        ThrowIfUnchangeable("AssetDatabase.Release");
+        AssetRecord record = Find(handle, out _);
+        if (record.References == 0)
+        {
+            throw new InvalidOperationException(
+                $"Asset {record.Id} has no references left, so none can be released: Release was called more often than its references were taken.");
+        }
+
+        record.References--;
+        if (record.References == 0)
+        {
+            _pending.AddLast(record.Pending);
+        }
+    }
+
+    /// <summary>
+    /// Gets how many references an asset has: its loads and the references added to it, less the ones given back.
+    /// Allocates nothing.
+    /// </summary>
+    /// <typeparam name="T">The type of the asset's object.</typeparam>
+    /// <param name="handle">A handle from this database.</param>
+    /// <returns>The count; 0 for an asset that the next <see cref="ProcessCompletions"/> unloads.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
+    public int GetReferenceCount<T>(AssetHandle<T> handle)
+        where T : class
+    {
+        ThrowIfUnusable("AssetDatabase.GetReferenceCount");
+        return Find(handle, out _).References;
+    }
+
+    /// <summary>
+    /// Unloads the assets that have no references left, in the order in which they lost their last one. Call it once a
+    /// frame, at a point where nothing uses the object of an asset it has released.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Unloading an asset releases its object through its loader, with <see cref="AssetReleaseReason.Unloaded"/>, then ends
+    /// its content source (<see cref="AssetLoadContext.Content"/>), and then frees its handle. Until then the handle works,
+    /// also inside that <see cref="IAssetLoader{T}.Release"/>. Afterwards every copy of it is stale, and
+    /// <see cref="LoadNow"/> reads the asset again and gives it another handle.
+    /// </para>
+    /// <para>With nothing to unload, this allocates nothing.</para>
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a loader, while the database is calling it.</exception>
+    public void ProcessCompletions()
+    {
+        ThrowIfUnchangeable("AssetDatabase.ProcessCompletions");
+        _loaderRuns = true;
+        try
+        {
+            // No loader can change the list while it is walked.
+            while (_pending.First is LinkedListNode<AssetRecord> first)
+            {
+                AssetRecord record = first.Value;
+                _pending.RemoveFirst();
+                ReleaseObject(record, AssetReleaseReason.Unloaded);
+                _loaded.Remove(record.Id);
+                _records[(int)record.Handle.Index] = null;
+                _handles.Free(record.Handle);
+            }
+        }
+        finally
+        {
+            _loaderRuns = false;
+        }
+    }
+
+    // Counts one more reference to an asset, which may have none yet.
+    private static void CountReference(AssetRecord record)
+    {
+        if (record.References == int.MaxValue)
+        {
+            throw new InvalidOperationException(string.Create(
+                CultureInfo.InvariantCulture,
+                $"Asset {record.Id} has {int.MaxValue} references, the most an asset can have, so none can be added."));
+        }
+
+        record.References++;
+    }
+
+    // Gives an asset's object back to its loader, and then ends its content source.
+    private void ReleaseObject(AssetRecord record, AssetReleaseReason reason)
+    {
+        try
+        {
+            record.Loader.Release(record.Asset!, reason);
+        }
+#pragma warning disable CA1031 // One loader's bug must not keep the other assets from being released (docs/design/assets.md section 3): any exception is logged instead.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            _log.Error($"Asset {record.Id}: its loader {record.Loader.LoaderType} threw while releasing it; the other assets are still released: {exception}");
+        }
+
+        // After the object, which may read from it until it's released.
+        record.Content?.Release();
+    }
+
+    // Releases every loaded asset, the last loaded first, whether it has references or not.
+    private void ReleaseAll()
+    {
+        foreach (AssetRecord record in _loaded.Values.OrderByDescending(record => record.LoadNumber))
+        {
+            ReleaseObject(record, AssetReleaseReason.DatabaseDisposed);
+        }
+
+        // A disposed database that is still referenced keeps no object alive.
+        _records.Clear();
+        _loaded.Clear();
+        _pending.Clear();
+    }
+}

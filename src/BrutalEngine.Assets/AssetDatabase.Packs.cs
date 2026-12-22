@@ -30,8 +30,8 @@ public sealed partial class AssetDatabase
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="pack"/> is already mounted in this database; or a loader called this, from the <c>Load</c> this
-    /// database is calling.
+    /// <paramref name="pack"/> is already mounted in this database; or a loader called this, while the database is calling
+    /// it.
     /// </exception>
     public Result MountPack(AssetPack pack)
     {
@@ -73,7 +73,7 @@ public sealed partial class AssetDatabase
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="pack"/> isn't mounted in this database; or an asset of it is loaded, and the message names one; or a
-    /// loader called this, from the <c>Load</c> this database is calling. Nothing changes then.
+    /// loader called this, while the database is calling it. Nothing changes then.
     /// </exception>
     public void UnmountPack(AssetPack pack)
     {

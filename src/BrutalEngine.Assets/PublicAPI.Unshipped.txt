@@ -6,13 +6,17 @@ BrutalEngine.Assets.AssetContentSource
 BrutalEngine.Assets.AssetContentSource.Length.get -> long
 BrutalEngine.Assets.AssetContentSource.OpenRead() -> BrutalEngine.Core.Result<System.IO.Stream!>
 BrutalEngine.Assets.AssetDatabase
+BrutalEngine.Assets.AssetDatabase.AddReference<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> void
 BrutalEngine.Assets.AssetDatabase.Contains(BrutalEngine.Assets.AssetId id) -> bool
 BrutalEngine.Assets.AssetDatabase.Dispose() -> void
 BrutalEngine.Assets.AssetDatabase.Get<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> T!
 BrutalEngine.Assets.AssetDatabase.GetId<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Assets.AssetId
+BrutalEngine.Assets.AssetDatabase.GetReferenceCount<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> int
 BrutalEngine.Assets.AssetDatabase.LoadNow<T>(BrutalEngine.Assets.AssetId id) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.MountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> BrutalEngine.Core.Result
+BrutalEngine.Assets.AssetDatabase.ProcessCompletions() -> void
 BrutalEngine.Assets.AssetDatabase.RegisterLoader<T>(BrutalEngine.Assets.IAssetLoader<T!>! loader) -> void
+BrutalEngine.Assets.AssetDatabase.Release<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> void
 BrutalEngine.Assets.AssetDatabase.TryGet<T>(BrutalEngine.Assets.AssetHandle<T!> handle, out T? asset) -> bool
 BrutalEngine.Assets.AssetDatabase.TryGetKind(BrutalEngine.Assets.AssetId id, out BrutalEngine.Assets.AssetKind kind) -> bool
 BrutalEngine.Assets.AssetDatabase.UnmountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> void

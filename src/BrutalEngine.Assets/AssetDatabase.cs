@@ -28,13 +28,20 @@ namespace BrutalEngine.Assets;
 /// </para>
 /// <para>
 /// <b>Loading.</b> <see cref="LoadNow"/> loads an asset and returns its handle, through which <see cref="Get"/> and
-/// <see cref="TryGet"/> give the object. An asset stays loaded until the database is disposed: references can't be given
-/// back yet.
+/// <see cref="TryGet"/> give the object.
 /// </para>
 /// <para>
-/// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/>, the members that change it throw
-/// <see cref="InvalidOperationException"/>: <see cref="LoadNow"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>,
-/// <see cref="UnmountPack"/> and <see cref="Dispose"/>. The others work.
+/// <b>References.</b> The database counts the references to each asset: <see cref="LoadNow"/> and
+/// <see cref="AddReference"/> add one, and <see cref="Release"/> gives one back. An asset without references is unloaded by
+/// the next <see cref="ProcessCompletions"/>, which a game calls once a frame, and never in between. Handles are plain
+/// values: copying one, or dropping it, changes no count.
+/// </para>
+/// <para>
+/// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/> or
+/// <see cref="IAssetLoader{T}.Release"/>, the members that change it throw <see cref="InvalidOperationException"/>:
+/// <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>, <see cref="ProcessCompletions"/>,
+/// <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/> and <see cref="Dispose"/>. The others
+/// work. In a <c>Release</c> that <see cref="Dispose"/> calls, no member works.
 /// </para>
 /// <para>
 /// <b>Threads.</b> The thread that calls <see cref="Create"/> owns the database. Every other member,
@@ -59,7 +66,7 @@ public sealed partial class AssetDatabase : IDisposable
     private readonly long _maxAssetBytes;
     private bool _disposed;
 
-    // While a loader's Load, or the reading of its content, runs.
+    // While a loader's Load or the reading of its content runs, or its Release in ProcessCompletions.
     private bool _loaderRuns;
 
     private AssetDatabase(AssetDatabaseOptions options)
@@ -107,7 +114,7 @@ public sealed partial class AssetDatabase : IDisposable
     /// <exception cref="InvalidOperationException">
     /// The kind already has a loader; the message names the kind and the types of both loaders. Or the loader's traits set
     /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/>, which needs a graphics device, and a database can't be given
-    /// one yet. Or another loader called this, from the <c>Load</c> this database is calling.
+    /// one yet. Or another loader called this, while the database is calling it.
     /// </exception>
     public void RegisterLoader<T>(IAssetLoader<T> loader)
         where T : class
@@ -148,7 +155,7 @@ public sealed partial class AssetDatabase : IDisposable
     /// object (<see cref="AssetLoadContext.Content"/>) ends right after its release, so a <c>Release</c> can still read it.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
-    /// <exception cref="InvalidOperationException">Called by a loader, from the <c>Load</c> this database is calling.</exception>
+    /// <exception cref="InvalidOperationException">Called by a loader, while the database is calling it.</exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("AssetDatabase.Dispose");
@@ -202,13 +209,13 @@ public sealed partial class AssetDatabase : IDisposable
         ThrowIfLoaderRuns(apiName);
     }
 
-    // A loader could otherwise unload what is being loaded, or load it again without end.
+    // A loader could otherwise unload what is being loaded, load it again without end, or revive what is being released.
     private void ThrowIfLoaderRuns(string apiName)
     {
         if (_loaderRuns)
         {
             throw new InvalidOperationException(
-                $"{apiName} was called by a loader, but a loader can't change the asset database that is calling its Load.");
+                $"{apiName} was called by a loader, but a loader can't change the asset database that is calling it.");
         }
     }
 
