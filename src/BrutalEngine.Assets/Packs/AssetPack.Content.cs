@@ -10,8 +10,9 @@ namespace BrutalEngine.Assets.Packs;
 // Reading entries' contents (docs/design/assets.md, section 6, "Reading packs" and step 4 of the reader's checks).
 public sealed partial class AssetPack
 {
-    // The most bytes read per hold of the lock, so that a large read lets other readers in between its chunks.
-    private const int ChunkSize = 256 * 1024;
+    // The most bytes read per hold of the lock, so that a large read lets other readers in between its chunks. Also the
+    // most that one read of a view (PackEntryStream) returns.
+    internal const int ChunkSize = 256 * 1024;
 
     // The entry table's DataCrc32 field.
     private const int DataCrcOffset = 48;
@@ -81,6 +82,77 @@ public sealed partial class AssetPack
         byte[] stored = GC.AllocateUninitializedArray<byte>((int)entry.StoredLength);
         Result read = ReadStored(index, stored);
         return read.IsSuccess ? Decompress(index, entry.Compression, stored, destination) : read;
+    }
+
+    /// <summary>
+    /// Opens a read-only, seekable stream over an uncompressed entry's content, for reading it piece by piece, such as a
+    /// long piece of music.
+    /// </summary>
+    /// <param name="index">The entry's index, from 0 to <see cref="EntryCount"/> - 1.</param>
+    /// <returns>
+    /// The stream, at position 0, which the caller disposes; or <see cref="ErrorKind.Unsupported"/>, naming the pack, the
+    /// entry and its compression, when the entry's <see cref="AssetPackEntry.Compression"/> isn't
+    /// <see cref="PackCompression.None"/>.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Safe on any thread. It reads nothing, and allocates the stream. The index is checked before the pack's disposal.
+    /// </para>
+    /// <para>
+    /// <b>Reads.</b> One read takes the pack's lock once and returns at most 256 KiB, so a caller that needs more loops,
+    /// as with any <see cref="Stream"/>; at the entry's end or past it, a read returns 0. The bytes go straight into the
+    /// caller's buffer, and a read allocates nothing, unless it throws, has to wait for the lock, or the pack's own
+    /// stream allocates. The position can be set past the entry's end, but not below 0. The writing members throw
+    /// <see cref="NotSupportedException"/>.
+    /// </para>
+    /// <para>
+    /// <b>The bytes aren't checked</b> against the entry's <c>DataCrc32</c>, which covers the whole entry:
+    /// <see cref="ReadContent"/> checks it. A read that fails throws the exception of the pack's stream, not a
+    /// <see cref="Result"/>: an <see cref="EndOfStreamException"/> for a file that ends early.
+    /// </para>
+    /// <para>
+    /// <b>Threads and disposal.</b> A stream belongs to one reader at a time, but several streams and
+    /// <see cref="ReadContent"/> calls can run at once. Disposing a stream closes only that stream. After the pack is
+    /// disposed, a stream's reads throw <see cref="ObjectDisposedException"/>.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="index"/> is negative, or <see cref="EntryCount"/> or more.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The pack is disposed.</exception>
+    public Result<Stream> OpenContent(int index)
+    {
+        ReadOnlySpan<byte> entry = Entry(index);
+        ObjectDisposedException.ThrowIf(_stream is null, this);
+        var compression = (PackCompression)entry[CompressionOffset];
+        if (compression != PackCompression.None)
+        {
+            return Fail(
+                ErrorKind.Unsupported,
+                Name,
+                $"entry {index} Compression {compression}, but only an uncompressed entry can be read as a stream");
+        }
+
+        // Open checked that the entry's bytes lie inside the file and, uncompressed, are Length long.
+        return new PackEntryStream(
+            this,
+            (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[DataOffsetOffset..]),
+            (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[LengthOffset..]));
+    }
+
+    /// <summary>Fills a view's buffer from a file position, in one hold of the lock; none for an empty buffer.</summary>
+    /// <param name="position">The position in the pack's stream. Not used for an empty buffer.</param>
+    /// <param name="chunk">Receives the bytes; at most <see cref="ChunkSize"/>, inside the view's entry.</param>
+    /// <exception cref="ObjectDisposedException">The pack is disposed.</exception>
+    internal void ReadView(long position, Span<byte> chunk)
+    {
+        if (chunk.IsEmpty)
+        {
+            ObjectDisposedException.ThrowIf(_stream is null, this);
+            return;
+        }
+
+        ReadChunk(position, chunk);
     }
 
     // Reads all of an entry's stored bytes into stored, which has their length, then checks their CRC outside the lock.
