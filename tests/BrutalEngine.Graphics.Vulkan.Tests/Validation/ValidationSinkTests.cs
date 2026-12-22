@@ -188,7 +188,7 @@ public sealed class ValidationSinkTests(DriverResidency residency)
         {
             ValidationSink.HandleTracker tracker = new();
             InstanceFactory.DestroyTracker destroys = new();
-            VulkanInstance instance = GpuValidation.Create(category, handles: tracker, destroys: destroys);
+            using VulkanInstance instance = GpuValidation.Create(category, handles: tracker, destroys: destroys);
             ValidationSink sink = instance.Sink!;
             Assert.Equal(1, tracker.Live);
 

@@ -424,7 +424,7 @@ public sealed class LossInjectionTests(VulkanSwapchainTests.SurfaceFixture fixtu
 
     // Destroys an abandoned device's core once the GPU finished (its children with it, which the layer reports on the
     // row's own instance).
-    private static unsafe void ReleaseAbandoned(TestDevice d)
+    internal static unsafe void ReleaseAbandoned(TestDevice d)
     {
         Device device = d.Core.Device;
 

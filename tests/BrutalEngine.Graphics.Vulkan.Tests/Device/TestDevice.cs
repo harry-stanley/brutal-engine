@@ -6,6 +6,7 @@ using BrutalEngine.Graphics.Backend;
 using BrutalEngine.Graphics.Vulkan.Devices;
 using BrutalEngine.Graphics.Vulkan.Instances;
 using BrutalEngine.Graphics.Vulkan.Recording;
+using BrutalEngine.Graphics.Vulkan.Tests.DeviceLoss;
 using BrutalEngine.Graphics.Vulkan.Tests.Devices;
 using BrutalEngine.Graphics.Vulkan.Tests.Recording;
 using BrutalEngine.Graphics.Vulkan.Tests.Validation;
@@ -94,6 +95,12 @@ internal sealed class TestDevice : IDisposable
         }
         finally
         {
+            // Left alive only when a row failed after a timeout loss, before it released the abandoned device itself.
+            if (!Core.IsDisposed)
+            {
+                LossInjectionTests.ReleaseAbandoned(this);
+            }
+
             _logger.Dispose();
         }
     }

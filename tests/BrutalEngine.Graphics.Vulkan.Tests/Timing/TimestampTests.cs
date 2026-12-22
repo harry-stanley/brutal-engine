@@ -226,6 +226,7 @@ public sealed class TimestampTests(TimingFixture fixture) : IClassFixture<Timing
             DeviceExtensionSet.Selection extensions = DeviceExtensionSet.Choose(new HashSet<string>(adapter.Candidate.DeviceExtensions.ToArray(), StringComparer.Ordinal), fixture.Instance.EnabledExtensions);
             Result<VulkanDeviceCore> core = VulkanDeviceCore.Create(fixture.Instance, adapter.Device, adapter.Family, features, extensions, gate);
             Assert.True(core.IsSuccess, core.ToString());
+            using VulkanDeviceCore owned = core.Value;
             BackendDeviceRequest request = new() { Logger = logger, Allocator = allocator, Validation = true, FramesInFlight = 2, GpuTimeout = TimeSpan.FromSeconds(5), ApplicationName = nameof(TimestampTests) };
             GraphicsAdapterInfo info = new() { Index = 0, Name = adapter.Candidate.Name, Type = adapter.Candidate.Type, Driver = "test", ApiVersion = "test", RejectionReasons = [] };
             Result<VulkanDevice> created = VulkanDevice.Create(new VulkanDevice.Parts(fixture.Instance, false, core.Value, gate, info, category), request, new BackendObjectTable());

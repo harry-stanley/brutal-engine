@@ -116,7 +116,7 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
         foreach (int index in suitable)
         {
             (int devices, int instances, int start) = (rig.Devices.Destroyed, rig.Instances.Destroyed, rig.Sink.Entries.Count);
-            VulkanDevice device = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), rig.Probes()).Value;
+            using VulkanDevice device = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), rig.Probes()).Value;
             _ = device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "kept" }, BackendMemory.DeviceLocal);
             List<string> trace = [];
             device.DisposeTrace = trace;
@@ -169,6 +169,7 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
         {
             int start = rig.Sink.Entries.Count;
             VulkanDevice device = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), rig.Probes()).Value;
+            using AbandonedDevice release = new(device);
             (int devices, int instances) = (rig.Devices.Destroyed, rig.Instances.Destroyed);
             _ = device.CreateBuffer(new BufferDescription { Size = 16, Usage = BufferUsage.Vertex, DebugName = "kept" }, BackendMemory.DeviceLocal);
             Assert.True(device.BeginFrame(0).IsSuccess && device.Execute(GraphicsInternals.NewFramePlan(0, 0, [], [])).IsSuccess);
@@ -201,7 +202,6 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
             Assert.False(device.Core.IsDisposed || device.Instance.IsDisposed);
             Assert.Equal(0, rig.Allocator.LiveAllocationCount);
             Assert.DoesNotContain(rig.Sink.Entries.Skip(start), e => e.Level >= LogLevel.Warning && e.Message != Abandoned);
-            Release(device);
         }
 
         Assert.NotEmpty(suitable);
@@ -268,7 +268,7 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
     {
         ValidationLog sink = new();
         (Logger logger, LogCategory category) = ValidationLog.Create(sink);
-        VulkanInstance instance = GpuDevices.CreateInstance(category, []);
+        using VulkanInstance instance = GpuDevices.CreateInstance(category, []);
         List<string> problems = [];
         List<string> ran = [];
         foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(instance))
@@ -360,6 +360,19 @@ public sealed class VulkanDeviceDisposeTests(VulkanSwapchainTests.SurfaceFixture
         _ = native.PInvoke.vkDeviceWaitIdle.Invoke(native.Handle);
         device.Core.Dispose();
         device.Instance.Dispose();
+    }
+
+    // Releases a row's device when the row ends, also when an assertion failed before or after the device was abandoned.
+    private sealed class AbandonedDevice(VulkanDevice device) : IDisposable
+    {
+        public void Dispose()
+        {
+            device.Dispose();
+            if (!device.Core.IsDisposed)
+            {
+                Release(device);
+            }
+        }
     }
 
     // Runs the body once per presenting adapter on a test device of its own, then checks that validation reported no error

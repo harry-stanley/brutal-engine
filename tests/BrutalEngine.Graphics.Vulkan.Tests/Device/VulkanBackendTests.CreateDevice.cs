@@ -58,7 +58,7 @@ public sealed class VulkanBackendTests
         {
             int instances = rig.Instances.Destroyed;
             int devices = rig.Devices.Destroyed;
-            VulkanDevice device = Created(rig.Backend.CreateDevice(request, adapter.Index, new BackendObjectTable(), rig.Probes()));
+            using VulkanDevice device = Created(rig.Backend.CreateDevice(request, adapter.Index, new BackendObjectTable(), rig.Probes()));
 
             Assert.Equal((adapter.Index, adapter.Name, adapter.Type, adapter.Driver, adapter.ApiVersion), (device.Adapter.Index, device.Adapter.Name, device.Adapter.Type, device.Adapter.Driver, device.Adapter.ApiVersion));
             Assert.Empty(device.Adapter.RejectionReasons);
@@ -171,6 +171,7 @@ public sealed class VulkanBackendTests
         int adapterIndex = pastTheCount ? count + index : index;
 
         Result<VulkanDevice> created = rig.Backend.CreateDevice(request, adapterIndex, new BackendObjectTable(), rig.Probes());
+        using VulkanDevice? device = created.IsSuccess ? created.Value : null;
 
         Assert.True(created.IsFailure, $"adapter {adapterIndex} was created");
         Assert.Equal(ErrorKind.Unavailable, created.Error.Kind);
@@ -201,6 +202,7 @@ public sealed class VulkanBackendTests
             VulkanBackend.DeviceProbes probes = rig.Probes() with { Candidate = c => (withSurface ? WithoutPresent(c) : c) with { SamplerAnisotropy = false } };
 
             Result<VulkanDevice> created = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), probes);
+            using VulkanDevice? device = created.IsSuccess ? created.Value : null;
 
             Assert.True(created.IsFailure, $"adapter {index} was created");
             Assert.Equal(ErrorKind.Unsupported, created.Error.Kind);
@@ -230,6 +232,7 @@ public sealed class VulkanBackendTests
             int surfaces = rig.Surfaces.Destroyed;
 
             Result<VulkanDevice> created = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), rig.Probes() with { Candidate = WithoutPresent });
+            using VulkanDevice? device = created.IsSuccess ? created.Value : null;
 
             Assert.True(created.IsFailure, $"adapter {index} was created");
             Assert.Equal(ErrorKind.Unsupported, created.Error.Kind);
@@ -257,6 +260,7 @@ public sealed class VulkanBackendTests
         faults.FailNth(call, 1, VkResult.ErrorOutOfHostMemory);
 
         Result<VulkanDevice> created = rig.Backend.CreateDevice(request, index, new BackendObjectTable(), rig.Probes(faults));
+        using VulkanDevice? device = created.IsSuccess ? created.Value : null;
 
         Assert.False(VulkanDeviceTests.StillArmed(faults, call), $"{call} wasn't reached");
         Assert.True(created.IsFailure, $"created despite a fault at {call}");
@@ -275,6 +279,7 @@ public sealed class VulkanBackendTests
         ScriptedSurfaceSource source = new(window) { Mode = ScriptedSurfaceSource.Creation.Fail };
 
         Result<VulkanDevice> created = rig.Backend.CreateDevice(rig.Request(BackendRig.Source(window, source)), 0, new BackendObjectTable(), rig.Probes());
+        using VulkanDevice? device = created.IsSuccess ? created.Value : null;
 
         Assert.Equal(1, source.Calls);
         Assert.True(created.IsFailure);

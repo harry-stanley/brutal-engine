@@ -80,6 +80,11 @@ public sealed class InstanceValidationTests
 
         Assert.Equal((int)VkResult.ErrorExtensionNotPresent, result.Error.NativeCode);
         Assert.Equal(0, tracker.Live);
+
+        // BRUTAL's constructor threw, so nothing can dispose its half-built wrapper, and the wrapper's finalizer logs a
+        // warning. It runs here, where no log is attached to BRUTAL's, rather than in a later test that checks its log.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
     }
 
     [Fact]

@@ -588,11 +588,19 @@ public sealed unsafe class VulkanSwapchainTests(VulkanSwapchainTests.SurfaceFixt
             Raw = raw;
             Adapter = adapter;
             Core = raw.CreateDevice(adapter, new VulkanCallGate(), withoutMaintenance1);
-            Result<SurfaceFacts> facts = SurfaceQueries.Read(Core, raw.Surface, new VulkanCallGate());
-            Assert.True(facts.IsSuccess, facts.ToString());
-            Result<SwapchainPlan> plan = SwapchainPlanner.Plan(facts.Value, new VkExtent2D(64, 64), new SwapchainOptions { PresentMode = PresentMode.Mailbox });
-            Assert.True(plan.IsSuccess, plan.ToString());
-            Plan = plan.Value;
+            try
+            {
+                Result<SurfaceFacts> facts = SurfaceQueries.Read(Core, raw.Surface, new VulkanCallGate());
+                Assert.True(facts.IsSuccess, facts.ToString());
+                Result<SwapchainPlan> plan = SwapchainPlanner.Plan(facts.Value, new VkExtent2D(64, 64), new SwapchainOptions { PresentMode = PresentMode.Mailbox });
+                Assert.True(plan.IsSuccess, plan.ToString());
+                Plan = plan.Value;
+            }
+            catch
+            {
+                Core.Dispose();
+                throw;
+            }
         }
 
         public RawSurface Raw { get; }

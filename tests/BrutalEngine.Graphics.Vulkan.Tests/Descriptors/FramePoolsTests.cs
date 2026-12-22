@@ -233,7 +233,7 @@ public sealed unsafe class FramePoolsTests(GpuResourceFixture fixture) : IClassF
         foreach (GpuDevices.Adapter adapter in GpuDevices.Suitable(fixture.Instance))
         {
             (long Errors, long Warnings) counts = (fixture.Instance.ValidationErrors, fixture.Instance.ValidationWarnings);
-            VulkanDeviceCore core = GpuAllocators.CreateDevice(fixture.Instance, adapter, withoutBudget: false);
+            using VulkanDeviceCore core = GpuAllocators.CreateDevice(fixture.Instance, adapter, withoutBudget: false);
             VulkanFaultInjector faults = new();
             VulkanCallGate gate = new() { Faults = faults };
             SetLayoutFactory sets = new(core, gate);
