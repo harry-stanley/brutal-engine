@@ -77,7 +77,16 @@ internal sealed class SpriteGpuObjects : IGpuResourceOwner, IDisposable
             return error;
         }
 
-        objects._registration = device.RegisterOwner(objects);
+        try
+        {
+            objects._registration = device.RegisterOwner(objects);
+        }
+        catch
+        {
+            objects.DestroyObjects();
+            throw;
+        }
+
         return objects;
     }
 
