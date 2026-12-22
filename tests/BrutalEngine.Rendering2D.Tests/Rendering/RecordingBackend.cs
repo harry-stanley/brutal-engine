@@ -23,6 +23,20 @@ internal sealed class RecordingBackend(FakeGraphicsBackend inner) : IGraphicsBac
     /// <summary>A copy of the code of each shader module in <see cref="Created"/>.</summary>
     public List<byte[]> ShaderCodes { get; } = [];
 
+    /// <summary>
+    /// The description of each sampler and graphics pipeline, by its backend id: what a recorded command means by it.
+    /// </summary>
+    public Dictionary<ulong, object> Made { get; } = [];
+
+    /// <summary>
+    /// The texture and the sampler of each bind group, by its backend id, in creation order. Not kept while the script
+    /// records no calls, because it allocates.
+    /// </summary>
+    public List<(ulong Id, TextureViewHandle Texture, SamplerDescription Sampler)> BindGroups { get; } = [];
+
+    /// <summary>The memory of each host-visible buffer, by its backend id.</summary>
+    public Dictionary<ulong, nint> Mapped { get; } = [];
+
     /// <summary>The creation that fails, by its index in <see cref="Created"/>; -1 (the default) for none.</summary>
     public int FailAt { get; set; } = -1;
 
@@ -41,8 +55,10 @@ internal sealed class RecordingBackend(FakeGraphicsBackend inner) : IGraphicsBac
 
     public Result<IBackendDevice> CreateDevice(BackendDeviceRequest request, int adapterIndex, BackendObjectTable objects) =>
         inner.CreateDevice(request, adapterIndex, objects).TryGetValue(out IBackendDevice? device)
-            ? new Device(device, this)
+            ? new Device(device, this, objects)
             : throw new InvalidOperationException("The fake backend made no device.");
+
+    private bool KeepsCalls => inner.Script.RecordCalls;
 
     // Records a creation; true with the error when it is the one that fails.
     private bool Fails(object description, out EngineError error)
@@ -52,7 +68,7 @@ internal sealed class RecordingBackend(FakeGraphicsBackend inner) : IGraphicsBac
         return Created.Count - 1 == FailAt && (Exception is null ? true : throw Exception);
     }
 
-    private sealed class Device(IBackendDevice inner, RecordingBackend records) : IBackendDevice
+    private sealed class Device(IBackendDevice inner, RecordingBackend records, BackendObjectTable objects) : IBackendDevice
     {
         public GraphicsAdapterInfo Adapter => inner.Adapter;
         public GraphicsCapabilities Capabilities => inner.Capabilities;
@@ -60,8 +76,16 @@ internal sealed class RecordingBackend(FakeGraphicsBackend inner) : IGraphicsBac
         public long ValidationWarnings => inner.ValidationWarnings;
         public FormatSupport GetFormatSupport(TextureFormat format) => inner.GetFormatSupport(format);
 
-        public Result<BackendBuffer> CreateBuffer(in BufferDescription description, BackendMemory memory) =>
-            records.Fails(description, out EngineError error) ? error : inner.CreateBuffer(description, memory);
+        public Result<BackendBuffer> CreateBuffer(in BufferDescription description, BackendMemory memory)
+        {
+            Result<BackendBuffer> made = records.Fails(description, out EngineError error) ? error : inner.CreateBuffer(description, memory);
+            if (made.TryGetValue(out BackendBuffer buffer))
+            {
+                records.Mapped[buffer.Id] = buffer.MappedPointer;
+            }
+
+            return made;
+        }
 
         public Result<ulong> CreateTexture(in TextureDescription description) =>
             records.Fails(description, out EngineError error) ? error : inner.CreateTexture(description);
@@ -70,7 +94,7 @@ internal sealed class RecordingBackend(FakeGraphicsBackend inner) : IGraphicsBac
             records.Fails(description, out EngineError error) ? error : inner.CreateTextureView(description);
 
         public Result<ulong> CreateSampler(in SamplerDescription description) =>
-            records.Fails(description, out EngineError error) ? error : inner.CreateSampler(description);
+            Keep(records.Fails(description, out EngineError error) ? error : inner.CreateSampler(description), description);
 
         public Result<ulong> CreateShaderModule(in ShaderModuleDescription description)
         {
@@ -85,9 +109,20 @@ internal sealed class RecordingBackend(FakeGraphicsBackend inner) : IGraphicsBac
             records.Fails(description, out EngineError error) ? error : inner.CreatePipelineLayout(description);
 
         public Result<ulong> CreateGraphicsPipeline(GraphicsPipelineDescription description) =>
-            records.Fails(description, out EngineError error) ? error : inner.CreateGraphicsPipeline(description);
+            Keep(records.Fails(description, out EngineError error) ? error : inner.CreateGraphicsPipeline(description), description);
 
-        public Result<ulong> CreateBindGroup(in BindGroupDescription description) => inner.CreateBindGroup(description);
+        public Result<ulong> CreateBindGroup(in BindGroupDescription description)
+        {
+            Result<ulong> made = inner.CreateBindGroup(description);
+            if (records.KeepsCalls && made.TryGetValue(out ulong id))
+            {
+                var sampler = (SamplerDescription)records.Made[objects.GetId(description.Entries[1].Sampler)];
+                records.BindGroups.Add((id, description.Entries[0].View, sampler));
+            }
+
+            return made;
+        }
+
         public Result<ulong> CreateComputePipeline(ComputePipelineDescription description) => inner.CreateComputePipeline(description);
         public void SetDebugName(BackendObjectKind kind, ulong id, ReadOnlySpan<byte> utf8Name) => inner.SetDebugName(kind, id, utf8Name);
         public void Destroy(BackendObjectKind kind, ulong id) => inner.Destroy(kind, id);
@@ -110,5 +145,15 @@ internal sealed class RecordingBackend(FakeGraphicsBackend inner) : IGraphicsBac
         public void InjectValidationError() => inner.InjectValidationError();
         public void Dispose() => inner.Dispose();
         public void DisposeForRecovery() => inner.DisposeForRecovery();
+
+        private Result<ulong> Keep(Result<ulong> made, object description)
+        {
+            if (made.TryGetValue(out ulong id))
+            {
+                records.Made[id] = description;
+            }
+
+            return made;
+        }
     }
 }

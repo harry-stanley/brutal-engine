@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Text;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
+using BrutalEngine.Platform;
 using BrutalEngine.Rendering2D.Tests.Planning;
 using BrutalEngine.TestUtilities;
 using Xunit;
@@ -18,7 +20,11 @@ namespace BrutalEngine.Rendering2D.Tests.Rendering;
 internal sealed class RendererRig : IDisposable
 {
     private readonly Logger _logger;
+    private readonly FakePlatform _platform = new(new FakePlatformOptions { Headless = HeadlessMode.None });
     private readonly List<Renderer2D> _renderers = [];
+    private readonly List<FramePacket2D> _packets = [];
+    private readonly List<TextureHandle> _textures = [];
+    private readonly List<SwapchainHandle> _swapchains = [];
     private Renderer2D? _renderer;
 
     /// <summary>Makes the device. The renderer comes with the first read of <see cref="Renderer"/>.</summary>
@@ -29,11 +35,12 @@ internal sealed class RendererRig : IDisposable
         Script = new FakeBackendScript
         {
             Capabilities = defaults with { Limits = defaults.Limits with { MaxPushConstantBytes = pushConstantBytes } },
+            RecordPlans = true,
         };
         Backend = new FakeGraphicsBackend(Script);
         Recorder = new RecordingBackend(Backend);
         _logger = new Logger(new LoggerOptions { Sinks = [new ListSink(Log)], MinimumLevel = LogLevel.Trace });
-        Device = GraphicsDevice.Create(Recorder, new GraphicsDeviceOptions { Logger = _logger, Allocator = DeviceMemory }).Value;
+        Device = GraphicsDevice.Create(Recorder, new GraphicsDeviceOptions { Logger = _logger, Allocator = DeviceMemory, CompatibleWindow = NewWindow(320, 200) }).Value;
         Options = new Renderer2DOptions
         {
             Device = Device,
@@ -53,7 +60,7 @@ internal sealed class RendererRig : IDisposable
     public GraphicsDevice Device { get; }
 
     /// <summary>What <see cref="Renderer"/> is created from: the rig's device, logger and allocator, and 1,000 sprites.</summary>
-    public Renderer2DOptions Options { get; }
+    public Renderer2DOptions Options { get; set; }
 
     /// <summary>The renderer, created on the first read.</summary>
     public Renderer2D Renderer => _renderer ??= Create(Options).Value;
@@ -81,6 +88,64 @@ internal sealed class RendererRig : IDisposable
         return created;
     }
 
+    /// <summary>The swapchains whose images a frame acquires: every one made, in creation order, unless a row removes it.</summary>
+    public List<SwapchainHandle> Swapchains { get; } = [];
+
+    /// <summary>Makes a swapchain with a window of its own; the rig destroys it.</summary>
+    public SwapchainHandle NewSwapchain(int width = 320, int height = 200, SwapchainFormat format = SwapchainFormat.Srgb)
+    {
+        SwapchainHandle swapchain = Device.CreateSwapchain(NewWindow(width, height), new SwapchainOptions { Format = format }).Value;
+        Swapchains.Add(swapchain);
+        _swapchains.Add(swapchain);
+        return swapchain;
+    }
+
+    /// <summary>Makes a texture that the rig destroys, as an image with its default view.</summary>
+    public SwapchainImage NewTexture(TextureUsage usage = TextureUsage.Sampled, int width = 4, int height = 4)
+    {
+        const TextureFormat Format = TextureFormat.Bgra8UnormSrgb;
+        TextureHandle texture = Device.CreateTexture(new TextureDescription { Format = Format, Width = width, Height = height, Usage = usage }).Value;
+        _textures.Add(texture);
+        return new SwapchainImage(texture, Device.GetDefaultView(texture), width, height, Format);
+    }
+
+    /// <summary>Destroys the swapchains, as a host that closes its windows.</summary>
+    public void DestroySwapchains()
+    {
+        _swapchains.ForEach(Device.Destroy);
+        _swapchains.Clear();
+    }
+
+    /// <summary>Destroys the textures, which makes their views stale.</summary>
+    public void DestroyTextures()
+    {
+        _textures.ForEach(Device.Destroy);
+        _textures.Clear();
+    }
+
+    /// <summary>Makes a packet that the rig disposes.</summary>
+    public FramePacket2D NewPacket(params ReadOnlySpan<Sprite2D> sprites)
+    {
+        FramePacket2D packet = new(new FramePacket2DOptions { Name = "World" });
+        _packets.Add(packet);
+        sprites.CopyTo(packet.Append(sprites.Length));
+        return packet;
+    }
+
+    /// <summary>A view of a whole target, at one pixel per unit from the origin.</summary>
+    public static RenderView2D View(SwapchainHandle swapchain, FramePacket2D packet) =>
+        new() { Camera = Camera2D.Default, Target = RenderTarget2D.Swapchain(swapchain), Packet = packet };
+
+    /// <summary>A sprite of 10 by 10 units with its left top at (x, 0).</summary>
+    public static Sprite2D At(float x, TextureViewHandle texture) => new()
+    {
+        Transform = Matrix3x2.CreateTranslation(x, 0f),
+        Quad = new Rect2D(0f, 0f, 10f, 10f),
+        Uv = new Rect2D(0f, 0f, 1f, 1f),
+        Texture = texture,
+        Color = 0xFFFFFFFF,
+    };
+
     /// <summary>Loses the device as a driver would: opening its next frame fails.</summary>
     public void LoseDevice()
     {
@@ -94,6 +159,9 @@ internal sealed class RendererRig : IDisposable
         try
         {
             _renderers.ForEach(renderer => renderer.Dispose());
+            _packets.ForEach(packet => packet.Dispose());
+            DestroyTextures();
+            DestroySwapchains();
             Device.ThrowIfLeaks();
             Device.Dispose();
             RendererMemory.ThrowIfLeaks();
@@ -102,8 +170,11 @@ internal sealed class RendererRig : IDisposable
         finally
         {
             _logger.Dispose();
+            _platform.Dispose();
         }
     }
+
+    private IWindow NewWindow(int width, int height) => _platform.CreateWindow(new WindowOptions { ContentSize = new WindowSize(width, height) }).Value;
 
     internal sealed class ListSink(List<(LogLevel Level, string Category, string Message)> entries) : ILogSink
     {
