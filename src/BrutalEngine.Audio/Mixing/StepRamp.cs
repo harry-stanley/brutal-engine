@@ -5,8 +5,8 @@ namespace BrutalEngine.Audio.Mixing;
 /// in an even ramp over one block.
 /// </summary>
 /// <remarks>
-/// Behind frame k of the block's N, from 0 on, comes <c>from + (to - from) * (k + 1) / N</c>, cut to a whole unit, so the
-/// last frame of the block has exactly the new step. A value; allocates nothing.
+/// Behind frame k of the block's N, from 0 on, comes <c>from + (to - from) * (k + 1) / N</c>, with the change cut to a whole
+/// unit, so the last frame of the block has exactly the new step. A value; allocates nothing.
 /// </remarks>
 /// <param name="from">The step the block before ended with.</param>
 /// <param name="to">The step this block ends with.</param>
