@@ -155,27 +155,27 @@ public sealed class DependencyWalkTests : IDisposable
     }
 
     // A chain of assets 1 to count, whose last one depends on the asset given, or on nothing.
-    private static PackEntry[] Chain(int count, int last = 0) =>
+    internal static PackEntry[] Chain(int count, int last = 0) =>
     [
         .. Enumerable.Range(1, count).Select(number => number < count || last > 0
             ? Entry(number, "hero", number < count ? number + 1 : last)
             : Entry(number, "hero")),
     ];
 
-    private static PackEntry Entry(int number, string kind, params int[] dependencies) =>
+    internal static PackEntry Entry(int number, string kind, params int[] dependencies) =>
         new(Id(number).ToString(), kind, []) { Dependencies = [.. dependencies.Select(dependency => Id(dependency).ToString())] };
 
-    private static AssetId Id(int number) => AssetId.Parse($"0f8fad5b-d9cb-469f-a165-{number:000000000000}");
+    internal static AssetId Id(int number) => AssetId.Parse($"0f8fad5b-d9cb-469f-a165-{number:000000000000}");
 
     private static IEnumerable<AssetId> Ids(string numbers) => numbers.Split(' ').Select(number => Id(Number(number)));
 
-    private static string Text(string message) => Regex.Replace(message, @"\{(\d+)\}", match => Id(Number(match.Groups[1].Value)).ToString());
+    internal static string Text(string message) => Regex.Replace(message, @"\{(\d+)\}", match => Id(Number(match.Groups[1].Value)).ToString());
 
     private static int Number(string text) => int.Parse(text, CultureInfo.InvariantCulture);
 
     private Catalogue Read(string assets) => Read([.. assets.Split('|').Select(ReadPack)]);
 
-    private static PackEntry[] ReadPack(string assets) =>
+    internal static PackEntry[] ReadPack(string assets) =>
     [
         .. assets.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(asset => asset.Split(':')).Select(asset => Entry(
             Number(asset[0].TrimEnd('!')),

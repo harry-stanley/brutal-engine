@@ -15,11 +15,13 @@ internal sealed class AssetRecord
     /// <param name="id">The asset's id.</param>
     /// <param name="pack">The mounted pack the asset is read from.</param>
     /// <param name="loader">The slot of the loader that makes the object, and later releases it.</param>
-    internal AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader)
+    /// <param name="dependencies">The records of the assets it depends on, in ascending id order.</param>
+    internal AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader, AssetRecord[] dependencies)
     {
         Id = id;
         Pack = pack;
         Loader = loader;
+        Dependencies = dependencies;
         Pending = new LinkedListNode<AssetRecord>(this);
     }
 
@@ -28,6 +30,12 @@ internal sealed class AssetRecord
     internal AssetPack Pack { get; }
 
     internal LoaderSlot Loader { get; }
+
+    /// <summary>
+    /// The records of the assets it depends on, in ascending id order. It holds one reference to each, from before its
+    /// loader runs until it's unloaded.
+    /// </summary>
+    internal AssetRecord[] Dependencies { get; }
 
     /// <summary>Its node for the list of assets that wait for their unload. It's in that list while the count is 0.</summary>
     internal LinkedListNode<AssetRecord> Pending { get; }
@@ -44,9 +52,18 @@ internal sealed class AssetRecord
     /// <summary>The handle every load of the asset returns; null only until the object is made.</summary>
     internal Handle Handle { get; set; }
 
-    /// <summary>Its place in the order of loading, given with the handle: the higher of two was loaded later.</summary>
+    /// <summary>
+    /// Its place in the order of loading, given with the handle: the higher of two was loaded later. So the number of a
+    /// dependency is always lower: it's loaded before what depends on it, and can't be unloaded while that is loaded.
+    /// </summary>
     internal long LoadNumber { get; set; }
 
-    /// <summary>How many references the asset has: its loads and the ones added, less the ones given back.</summary>
+    /// <summary>
+    /// How many references the asset has: its loads and the ones added, less the ones given back, and
+    /// <see cref="HeldReferences"/>. While it's 0, the asset is on the list of those that wait for their unload.
+    /// </summary>
     internal int References { get; set; }
+
+    /// <summary>How many of <see cref="References"/> are held by assets that depend on this one. The others are the game's.</summary>
+    internal int HeldReferences { get; set; }
 }

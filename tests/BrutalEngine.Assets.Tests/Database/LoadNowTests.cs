@@ -109,7 +109,8 @@ public sealed class LoadNowTests : IDisposable
         Assert.Equal(2, References(1));
     }
 
-    // Every asset but the unknown ones is wrong in each way that is checked after the one its row expects.
+    // Every asset but the unknown ones is wrong in each way that is checked after the one its row expects. The last way is
+    // that no pack has what it depends on.
     [Theory]
     [InlineData("none", ErrorKind.NotFound, "asset 00000000-0000-0000-0000-000000000000: no mounted pack has it")]
     [InlineData("unknown", ErrorKind.NotFound, "asset 0f8fad5b-d9cb-469f-a165-708677289508: no mounted pack has it")]
@@ -123,7 +124,7 @@ public sealed class LoadNowTests : IDisposable
     {
         using AssetDatabase database = Create(maxAssetBytes: 4);
         database.RegisterLoader(_streaming);
-        string[] dependencies = [Id(4).ToString()];
+        string[] dependencies = [Id(8).ToString()];
         AssetPack pack = Open(
             Entry(1, "lost", [1, 2, 3, 4, 5]) with { Dependencies = dependencies },
             Entry(2, "strm", [1, 2, 3, 4, 5]) with { Dependencies = dependencies },
@@ -251,21 +252,6 @@ public sealed class LoadNowTests : IDisposable
         Assert.Empty(_streaming.Calls);
     }
 
-    [Fact]
-    public void Dependencies_AreUnsupported()
-    {
-        Mount(Entry(1, "hero", [1]), Entry(2, "hero", [2]) with { Dependencies = [Id(1).ToString()] });
-        _ = _database.LoadNow<Hero>(Id(1)).Value;
-
-        // Also when what it depends on is loaded.
-        Assert.Equal(
-            new EngineError(ErrorKind.Unsupported, $"asset {Id(2)}: the number of assets it depends on is 1, and the asset database can't load an asset with dependencies yet"),
-            _database.LoadNow<Hero>(Id(2)).Error);
-
-        Assert.Single(_heroes.Calls);
-        Assert.False(_database.TryGetRecord(Id(2), out _));
-    }
-
     [Theory]
     [InlineData("default")]
     [InlineData("stale")]
@@ -283,7 +269,7 @@ public sealed class LoadNowTests : IDisposable
         AssetHandle<Hero> nextSlot = another.LoadNow<Hero>(Id(3)).Value;
         Assert.Equal(live.Value, sameSlot.Value);
 
-        // No reference can be given back yet, so the stale handle is made by hand: the live one's slot, once reused.
+        // The stale handle is made by hand: the live one's slot, once reused.
         AssetHandle<Hero> handle = invalid switch
         {
             "default" => default,

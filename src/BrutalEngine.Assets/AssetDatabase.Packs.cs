@@ -72,9 +72,10 @@ public sealed partial class AssetDatabase
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="pack"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="pack"/> isn't mounted in this database; or an asset of it is loaded, and the message names one; or a
-    /// loader called this, while the database is calling it. Nothing changes then. An asset without references is loaded
-    /// until the next <see cref="ProcessCompletions"/>, and the message says to call it when only such assets are left.
+    /// <paramref name="pack"/> isn't mounted in this database; or an asset of it is loaded, also when only an asset of
+    /// another pack depends on it, and the message names one; or a loader called this, while the database is calling it.
+    /// Nothing changes then. An asset without references is loaded until the next <see cref="ProcessCompletions"/>, and the
+    /// message says to call it when only such assets are left.
     /// </exception>
     public void UnmountPack(AssetPack pack)
     {

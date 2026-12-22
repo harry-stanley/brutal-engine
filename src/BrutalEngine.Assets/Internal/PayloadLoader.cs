@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
@@ -19,10 +18,11 @@ internal static class PayloadLoader
     /// </summary>
     /// <param name="pack">The pack that has the asset.</param>
     /// <param name="index">
-    /// The asset's entry in <paramref name="pack"/>. It has no dependencies: the context lists none. It is uncompressed when
-    /// <paramref name="loader"/> takes its content as a stream.
+    /// The asset's entry in <paramref name="pack"/>. It is uncompressed when <paramref name="loader"/> takes its content as a
+    /// stream.
     /// </param>
     /// <param name="loader">The loader of the entry's kind.</param>
+    /// <param name="dependencies">What the loader is given of the entry's dependencies: all of them, and no others.</param>
     /// <param name="log">Gets one <see cref="LogLevel.Error"/> line, with the stack, when the loader throws.</param>
     /// <param name="cancellationToken">Passed on to the loader. Nothing else looks at it.</param>
     /// <param name="content">
@@ -42,6 +42,7 @@ internal static class PayloadLoader
         AssetPack pack,
         int index,
         LoaderSlot loader,
+        LoadedDependencies dependencies,
         LogCategory log,
         CancellationToken cancellationToken,
         out AssetContentSource? content)
@@ -56,7 +57,7 @@ internal static class PayloadLoader
         {
             Result<object> loaded = Read(pack, index, content is not null, data).TryGetError(out EngineError unread)
                 ? unread
-                : Call(entry, data, content, loader, log, cancellationToken);
+                : Call(entry, data, content, loader, dependencies, log, cancellationToken);
             succeeded = loaded.IsSuccess;
             return loaded;
         }
@@ -96,11 +97,12 @@ internal static class PayloadLoader
         byte[] data,
         AssetContentSource? content,
         LoaderSlot loader,
+        LoadedDependencies dependencies,
         LogCategory log,
         CancellationToken cancellationToken)
     {
         AssetLoadContext context = new(
-            entry.Id, entry.Kind, entry.Path ?? entry.Id.ToString(), data, content, [], new NoDependencies(), cancellationToken);
+            entry.Id, entry.Kind, entry.Path ?? entry.Id.ToString(), data, content, dependencies.Ids, dependencies, cancellationToken);
         try
         {
             Result<object> loaded = loader.Load(in context);
@@ -117,17 +119,6 @@ internal static class PayloadLoader
             log.Error($"Asset {entry.Id} failed to load, because its loader {loader.LoaderType} threw: {ExceptionText.Full(exception)}");
             return new EngineError(
                 ErrorKind.Unspecified, $"asset {entry.Id}: its loader {loader.LoaderType} threw: {ExceptionText.Message(exception)}");
-        }
-    }
-
-    // For a context that lists no dependencies, which therefore never asks.
-    private sealed class NoDependencies : AssetLoadContext.IDependencyResolver
-    {
-        public bool TryResolve(AssetId id, [NotNullWhen(true)] out object? asset, out Handle handle)
-        {
-            asset = null;
-            handle = default;
-            return false;
         }
     }
 }

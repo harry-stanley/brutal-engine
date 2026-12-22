@@ -20,8 +20,9 @@ public sealed partial class AssetDatabase
     private long _loadNumber;
 
     /// <summary>
-    /// Loads an asset on the calling thread, and returns when it's loaded: reads its content from its pack, checks it,
-    /// and gives it to the loader of its kind. An asset that is loaded already isn't read again.
+    /// Loads an asset on the calling thread, after everything it depends on, and returns when it's loaded: reads its
+    /// content from its pack, checks it, and gives it to the loader of its kind. An asset that is loaded already isn't read
+    /// again.
     /// </summary>
     /// <typeparam name="T">
     /// The type of the asset's object: exactly the one the loader of its kind is registered with, not a base type or an
@@ -42,7 +43,11 @@ public sealed partial class AssetDatabase
     /// <see cref="ErrorKind.InvalidData"/>: its loader takes content as a stream
     /// (<see cref="AssetContentMode.Stream"/>), but its content is compressed.
     /// </item>
-    /// <item><see cref="ErrorKind.Unsupported"/>: it depends on other assets, which the database can't load yet.</item>
+    /// <item><see cref="ErrorKind.InvalidData"/>: it depends on itself, through other assets. The message names the cycle.</item>
+    /// <item>
+    /// The error of the first dependency that can't be loaded, with the message <c>dependency &lt;id&gt; failed: ...</c>.
+    /// Nothing is loaded yet when no mounted pack has a dependency, when its kind has no loader, or when it's on a cycle.
+    /// </item>
     /// <item><see cref="ErrorKind.Unavailable"/>: its pack is disposed.</item>
     /// <item>
     /// The error of <see cref="AssetPack.ReadContent"/> or of the loader; or <see cref="ErrorKind.Unspecified"/> when the
@@ -51,17 +56,25 @@ public sealed partial class AssetDatabase
     /// </list>
     /// </returns>
     /// <remarks>
+    /// <para>
     /// Each call that succeeds is paired with one <see cref="Release"/>. The database owns the object, and releases it
     /// through its loader once the asset has no references left (<see cref="ProcessCompletions"/>), or when the database is
     /// disposed. The loader runs inside this call, whatever its <see cref="AssetLoaderTraits.Thread"/>. This is for start-up
     /// and loading screens: it blocks while it reads, and allocates. An exception that <see cref="AssetPack.ReadContent"/>
     /// throws, from the pack's own stream, reaches the caller; nothing is kept then. So does one from the log call for a
     /// loader's exception, as when a log sink runs out of memory.
+    /// </para>
+    /// <para>
+    /// The dependencies are loaded in id order, depth first. An asset holds one reference to each of its own until it's
+    /// unloaded. When a load fails or throws, the dependencies that it did load stay without a reference, so the next
+    /// <see cref="ProcessCompletions"/> unloads them, unless another load needs them before.
+    /// </para>
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="InvalidOperationException">
-    /// Called by a loader, while the database is calling it; or the asset has <see cref="int.MaxValue"/> references.
+    /// Called by a loader, while the database is calling it; or the asset, or one it depends on, has
+    /// <see cref="int.MaxValue"/> references.
     /// </exception>
     public Result<AssetHandle<T>> LoadNow<T>(AssetId id)
         where T : class
@@ -69,12 +82,12 @@ public sealed partial class AssetDatabase
         ThrowIfUnchangeable("AssetDatabase.LoadNow");
         if (!_catalogue.TryGetValue(id, out CatalogueEntry source))
         {
-            return new EngineError(ErrorKind.NotFound, $"asset {id}: no mounted pack has it");
+            return DependencyWalk.NotFound(id);
         }
 
         if (!_loaders.TryGetValue(source.Kind, out LoaderSlot? loader))
         {
-            return new EngineError(ErrorKind.Unsupported, $"asset {id}: no loader is registered for its kind {source.Kind}");
+            return DependencyWalk.NoLoader(id, source.Kind);
         }
 
         if (loader.AssetType != typeof(T))
@@ -86,20 +99,14 @@ public sealed partial class AssetDatabase
 
         if (!TryGetRecord(id, out AssetRecord? record))
         {
-            Result<AssetRecord> loaded = Load(id, source, loader);
+            Result<AssetRecord> loaded = LoadWithDependencies(id, source, loader);
             if (!loaded.TryGetValue(out record))
             {
                 return loaded.Error;
             }
         }
 
-        if (record.Pending.List is not null)
-        {
-            // It lost its last reference, and is needed again before its unload.
-            _pending.Remove(record.Pending);
-        }
-
-        CountReference(record);
+        TakeReference(record);
         return new AssetHandle<T>(record.Handle);
     }
 
@@ -169,8 +176,35 @@ public sealed partial class AssetDatabase
     internal bool TryGetRecord(AssetId id, [NotNullWhen(true)] out AssetRecord? record) =>
         _loaded.TryGetValue(id, out record);
 
-    // Loads an asset that has no record, and keeps its record, without a reference, when that succeeds.
-    private Result<AssetRecord> Load(AssetId id, in CatalogueEntry source, LoaderSlot loader)
+    // Loads an asset that has no record, after everything it depends on that has none.
+    private Result<AssetRecord> LoadWithDependencies(AssetId id, in CatalogueEntry source, LoaderSlot loader)
+    {
+        // Nothing is loaded for an asset whose own content is certain to be refused.
+        if (CheckContent(id, source, loader).TryGetError(out EngineError refused))
+        {
+            return refused;
+        }
+
+        Result<DependencyWalk.Plan> walked = DependencyWalk.Find(id, new Catalogue(this));
+        if (!walked.TryGetValue(out DependencyWalk.Plan? plan))
+        {
+            return walked.Error;
+        }
+
+        foreach (AssetId next in plan.Assets)
+        {
+            CatalogueEntry entry = _catalogue[next];
+            if (Load(next, entry, _loaders[entry.Kind]).TryGetError(out EngineError error))
+            {
+                return plan.Fail(next, error);
+            }
+        }
+
+        return _loaded[id];
+    }
+
+    // What can be told of an asset's content without reading it.
+    private Result CheckContent(AssetId id, in CatalogueEntry source, LoaderSlot loader)
     {
         AssetPackEntry entry = source.Pack.GetEntry(source.Index);
         if (entry.Length > _maxAssetBytes)
@@ -187,39 +221,72 @@ public sealed partial class AssetDatabase
                 $"asset {id}: its content is compressed with {entry.Compression}, but its loader {loader.LoaderType} takes content as a stream, which has to be uncompressed");
         }
 
-        int dependencies = source.Pack.GetDependencies(source.Index).Length;
-        if (dependencies > 0)
+        return Result.Success;
+    }
+
+    // Loads an asset that has no record, but whose dependencies have theirs. The record of a loaded asset goes on the
+    // pending list at once, where whoever needs the asset takes it off. So whatever happens later in the same LoadNow, no
+    // asset is left without a reference and off that list, where nothing would ever unload it.
+    private Result Load(AssetId id, in CatalogueEntry source, LoaderSlot loader)
+    {
+        if (CheckContent(id, source, loader).TryGetError(out EngineError refused))
         {
-            return new EngineError(ErrorKind.Unsupported, string.Create(
-                CultureInfo.InvariantCulture,
-                $"asset {id}: the number of assets it depends on is {dependencies}, and the asset database can't load an asset with dependencies yet"));
+            return refused;
         }
 
         // What can run out of memory comes before the loader runs: keeping the object it makes can't fail then, so the
         // object can't be lost. The list's doubling sets the capacity of all three.
-        AssetRecord record = new(id, source.Pack, loader);
+        ReadOnlySpan<AssetId> ids = source.Pack.GetDependencies(source.Index);
+        var dependencies = new AssetRecord[ids.Length];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            dependencies[i] = _loaded[ids[i]];
+        }
+
+        AssetRecord record = new(id, source.Pack, loader, dependencies);
+        LoadedDependencies given = new(dependencies);
         _records.EnsureCapacity(_records.Count + 1);
         _loaded.EnsureCapacity(_records.Capacity);
         _handles.EnsureCapacity(_records.Capacity);
 
-        Result<object> made;
-        AssetContentSource? content;
+        int held = 0;
+        bool loaded = false;
         _loaderRuns = true;
         try
         {
-            made = PayloadLoader.Load(source.Pack, source.Index, loader, _log, CancellationToken.None, out content);
+            for (; held < dependencies.Length; held++)
+            {
+                Hold(dependencies[held]);
+            }
+
+            Result<object> made = PayloadLoader.Load(
+                source.Pack, source.Index, loader, given, _log, CancellationToken.None, out AssetContentSource? content);
+            if (made.TryGetError(out EngineError error))
+            {
+                return error;
+            }
+
+            Keep(record, made.Value, content);
+            loaded = true;
+            return Result.Success;
         }
         finally
         {
             _loaderRuns = false;
+            if (!loaded)
+            {
+                foreach (AssetRecord dependency in dependencies.AsSpan(0, held))
+                {
+                    LetGo(dependency);
+                }
+            }
         }
+    }
 
-        if (made.TryGetError(out EngineError error))
-        {
-            return error;
-        }
-
-        record.Asset = made.Value;
+    // Makes a record one of a loaded asset. Allocates nothing: Load reserved the room.
+    private void Keep(AssetRecord record, object asset, AssetContentSource? content)
+    {
+        record.Asset = asset;
         record.Content = content;
         record.Handle = _handles.Allocate();
         record.LoadNumber = _loadNumber++;
@@ -234,8 +301,8 @@ public sealed partial class AssetDatabase
             _records[slot] = record;
         }
 
-        _loaded.Add(id, record);
-        return record;
+        _loaded.Add(record.Id, record);
+        _pending.AddLast(record.Pending);
     }
 
     // The checks every member that takes a handle makes, and what it needs from the record.
@@ -259,5 +326,26 @@ public sealed partial class AssetDatabase
             $"{handle} is a handle from another asset database: here, it is the handle of asset {record.Id}, whose object isn't a {typeof(T)}.",
             nameof(handle));
         return record;
+    }
+
+    // What the walk over dependencies asks about assets.
+    private sealed class Catalogue(AssetDatabase database) : DependencyWalk.ICatalogue
+    {
+        public bool IsLoaded(AssetId id) => database._loaded.ContainsKey(id);
+
+        public bool TryGetKind(AssetId id, out AssetKind kind)
+        {
+            bool found = database._catalogue.TryGetValue(id, out CatalogueEntry entry);
+            kind = entry.Kind;
+            return found;
+        }
+
+        public bool HasLoader(AssetKind kind) => database._loaders.ContainsKey(kind);
+
+        public ReadOnlySpan<AssetId> GetDependencies(AssetId id)
+        {
+            CatalogueEntry entry = database._catalogue[id];
+            return entry.Pack.GetDependencies(entry.Index);
+        }
     }
 }

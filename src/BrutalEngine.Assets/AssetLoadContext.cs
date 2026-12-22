@@ -189,7 +189,10 @@ public readonly ref struct AssetLoadContext
     private static InvalidOperationException NotCreated() =>
         new("This is default(AssetLoadContext), not created by the asset database, so it describes no load.");
 
-    /// <summary>Gives a context its dependencies' objects and handles. The asset database will implement it.</summary>
+    /// <summary>
+    /// Gives a context its dependencies' objects and handles. The asset database's are
+    /// <see cref="Internal.LoadedDependencies"/>.
+    /// </summary>
     /// <remarks>
     /// A context calls it on the thread its load runs on: the database's owner thread or a worker. Several workers load
     /// at once, so an implementation contexts share must be thread-safe.
