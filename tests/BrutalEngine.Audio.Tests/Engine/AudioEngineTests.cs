@@ -197,6 +197,20 @@ public sealed class AudioEngineTests : IDisposable
         Assert.Equal(0, _tracking.TotalAllocationCount);
     }
 
+    [Fact]
+    public void Create_LoggerWithNoRoomForACategory_ThrowsBeforeAllocating()
+    {
+        using Logger full = new(new LoggerOptions { Sinks = [] });
+        for (int i = 0; i < 1_024; i++)
+        {
+            _ = full.CreateCategory($"Other.{i}");
+        }
+
+        _ = Assert.Throws<InvalidOperationException>(() => AudioEngine.Create(null, Options() with { Logger = full }));
+
+        Assert.Equal(0, _tracking.TotalAllocationCount);
+    }
+
     [Theory]
     [InlineData(1, 1, 1, 256, 128, 4)]
     [InlineData(32, 4, 2, 512, 128, 16)]
