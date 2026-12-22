@@ -22,6 +22,12 @@ public sealed class AssetPackReadTests
 
     private const int AllocationIterations = 100;
 
+    // What a compressed read may allocate beyond its StoredLength bytes. Measured on linux-x64: the array's header and
+    // alignment (at most 31 bytes) with either codec's objects (Deflate about 300 bytes, Brotli 32). DeflateStream also
+    // rents an 8 KiB input buffer from the shared array pool, which allocates it (8,216 bytes) after a collection has
+    // trimmed the pool.
+    private const int DecoderAllocationBound = 9_216;
+
     // Bytes on both sides of every destination, which no read may change.
     private const int GuardSize = 32;
     private const byte GuardByte = 0xA5;
@@ -37,8 +43,16 @@ public sealed class AssetPackReadTests
     [InlineData(ReaderCompression.None, ChunkSize)]
     [InlineData(ReaderCompression.None, ChunkSize + 1)]
     [InlineData(ReaderCompression.None, MiB)]
+    [InlineData(ReaderCompression.Deflate, 1)]
+    [InlineData(ReaderCompression.Deflate, 40)]
+    [InlineData(ReaderCompression.Deflate, MiB)]
+    [InlineData(ReaderCompression.Brotli, 1)]
+    [InlineData(ReaderCompression.Brotli, 40)]
+    [InlineData(ReaderCompression.Brotli, MiB)]
     public void Read_EachCompression_RoundTrips(ReaderCompression compression, int size)
     {
+        // Noise, whose compressed form is as long as it is, so 1 MiB takes several chunks with every compression; then
+        // one repeated byte, whose compressed form is tiny.
         foreach (byte[] content in new[] { Noise(size), Repeated(size) })
         {
             using AssetPack pack = Open(PackWith(content, compression));
@@ -51,12 +65,23 @@ public sealed class AssetPackReadTests
         }
     }
 
+    [Fact]
+    public void Read_WorkedExample_Contents()
+    {
+        using AssetPack pack = Open(TestPacks.WorkedExampleFixture());
+
+        AssertReads(pack, 0, "Hello, pack!"u8.ToArray());
+        AssertReads(pack, 1, Enumerable.Repeat((byte)'A', 32).ToArray());
+    }
+
     [Theory]
     [InlineData(ReaderCompression.None, 0, 0)]
     [InlineData(ReaderCompression.None, 1, 1)]
     [InlineData(ReaderCompression.None, ChunkSize, 1)]
     [InlineData(ReaderCompression.None, ChunkSize + 1, 2)]
     [InlineData(ReaderCompression.None, MiB, 4)]
+    [InlineData(ReaderCompression.Deflate, MiB, 5)] // Noise, stored in a little more than 1 MiB.
+    [InlineData(ReaderCompression.Brotli, MiB, 5)]
     public void Read_LockHolds_OnePerChunk(ReaderCompression compression, int size, int holds)
     {
         var stream = new TrackingStream(PackWith(Noise(size), compression));
@@ -76,6 +101,10 @@ public sealed class AssetPackReadTests
     [Theory]
     [InlineData(ReaderCompression.None, false)]
     [InlineData(ReaderCompression.None, true)]
+    [InlineData(ReaderCompression.Deflate, false)]
+    [InlineData(ReaderCompression.Deflate, true)]
+    [InlineData(ReaderCompression.Brotli, false)]
+    [InlineData(ReaderCompression.Brotli, true)]
     public void Read_CrcMismatch_InvalidData(ReaderCompression compression, bool lastByte)
     {
         // Two chunks, so the last byte is in another chunk than the first.
@@ -97,6 +126,67 @@ public sealed class AssetPackReadTests
         using AssetPack pack = Open(bytes);
 
         AssertFails(pack, ErrorKind.InvalidData, "game.bepack: entry 1 DataCrc32 0x00000001, expected 0x00000000");
+    }
+
+    [Theory]
+    [InlineData(ReaderCompression.Deflate, 40, 39, "entry 1 Length 39 is below its decompressed size")] // The stream gives Length + 1.
+    [InlineData(ReaderCompression.Deflate, 40, 41, "entry 1 Length 41, expected 40 (its decompressed size)")] // Length - 1.
+    [InlineData(ReaderCompression.Deflate, MiB, 1, "entry 1 Length 1 is below its decompressed size")] // A bomb.
+    [InlineData(ReaderCompression.Deflate, MiB, MiB - 1, "entry 1 Length 1048575 is below its decompressed size")]
+    [InlineData(ReaderCompression.Brotli, 40, 39, "entry 1 Length 39 is below its decompressed size")]
+    [InlineData(ReaderCompression.Brotli, 40, 41, "entry 1 Length 41, expected 40 (its decompressed size)")]
+    [InlineData(ReaderCompression.Brotli, MiB, 1, "entry 1 Length 1 is below its decompressed size")]
+    [InlineData(ReaderCompression.Brotli, MiB, MiB - 1, "entry 1 Length 1048575 is below its decompressed size")]
+    public void Read_LengthMismatch_InvalidData(ReaderCompression compression, int decompressed, int length, string message)
+    {
+        PackEntry entry = Entry(Repeated(decompressed), compression) with { Length = length };
+        using AssetPack pack = Open(PackWith(entry));
+
+        AssertFails(pack, ErrorKind.InvalidData, "game.bepack: " + message);
+    }
+
+    [Theory]
+    [InlineData(ReaderCompression.Deflate, "07")] // Block type 3, which RFC 1951 reserves.
+    [InlineData(ReaderCompression.Deflate, "FFFFFFFFFF")]
+    [InlineData(ReaderCompression.Brotli, "11")] // A window size RFC 7932 reserves.
+    [InlineData(ReaderCompression.Brotli, "FFFFFFFFFF")]
+    public void Read_CorruptStream_InvalidData(ReaderCompression compression, string stored)
+    {
+        PackEntry entry = Entry(Repeated(40), compression) with { Stored = Convert.FromHexString(stored) };
+        using AssetPack pack = Open(PackWith(entry));
+
+        AssertFails(pack, ErrorKind.InvalidData, Text($"game.bepack: entry 1 data is not a valid {compression} stream"));
+    }
+
+    [Theory]
+    [InlineData(ReaderCompression.Deflate, false)] // Cut after its last output byte: every byte of Length comes out.
+    [InlineData(ReaderCompression.Deflate, true)]
+    [InlineData(ReaderCompression.Brotli, false)]
+    [InlineData(ReaderCompression.Brotli, true)]
+    public void Read_CutStream_InvalidData(ReaderCompression compression, bool empty)
+    {
+        byte[] stored = empty ? [] : PackWriter.Compress(Repeated(40), (PackCompression)compression)[..^1];
+        PackEntry entry = Entry(Repeated(40), compression) with { Stored = stored };
+        using AssetPack pack = Open(PackWith(entry));
+
+        AssertFails(pack, ErrorKind.InvalidData, Text($"game.bepack: entry 1 StoredLength {stored.Length} ends inside its {compression} stream"));
+    }
+
+    [Theory]
+    [InlineData(ReaderCompression.Deflate, 1)]
+    [InlineData(ReaderCompression.Deflate, 9_000)] // More than DeflateStream reads at a time (8 KiB).
+    [InlineData(ReaderCompression.Brotli, 1)]
+    [InlineData(ReaderCompression.Brotli, 9_000)]
+    public void Read_BytesAfterStream_InvalidData(ReaderCompression compression, int extra)
+    {
+        byte[] stream = PackWriter.Compress(Repeated(40), (PackCompression)compression);
+        PackEntry entry = Entry(Repeated(40), compression) with { Stored = [.. stream, .. new byte[extra]] };
+        using AssetPack pack = Open(PackWith(entry));
+
+        AssertFails(
+            pack,
+            ErrorKind.InvalidData,
+            Text($"game.bepack: entry 1 StoredLength {stream.Length + extra}, expected {stream.Length} (the end of its {compression} stream)"));
     }
 
     // The typical pack: entry 0 is 12 bytes uncompressed, entry 1 40 bytes of Deflate, entry 2 105 bytes of Brotli.
@@ -159,6 +249,8 @@ public sealed class AssetPackReadTests
 
     [Theory]
     [InlineData(ReaderCompression.None, 40, 1)]
+    [InlineData(ReaderCompression.Deflate, 40, 1)]
+    [InlineData(ReaderCompression.Brotli, 40, 1)]
     [InlineData(ReaderCompression.None, ChunkSize + 1, 100_000)] // Three reads for the first chunk.
     public void Read_ShortReads_ReadsOn(ReaderCompression compression, int size, int bytesPerRead)
     {
@@ -172,6 +264,8 @@ public sealed class AssetPackReadTests
     [Theory]
     [InlineData(ReaderCompression.None, false)]
     [InlineData(ReaderCompression.None, true)] // Not an IOException, as an operating system's refusal isn't.
+    [InlineData(ReaderCompression.Deflate, false)]
+    [InlineData(ReaderCompression.Brotli, true)]
     public void Read_StreamFails_Io(ReaderCompression compression, bool unauthorised)
     {
         // Reads fail from entry 1's second chunk on.
@@ -192,6 +286,8 @@ public sealed class AssetPackReadTests
     [InlineData(ReaderCompression.None, 0)]
     [InlineData(ReaderCompression.None, 1)]
     [InlineData(ReaderCompression.None, ChunkSize)] // In the second chunk.
+    [InlineData(ReaderCompression.Deflate, 1)]
+    [InlineData(ReaderCompression.Brotli, ChunkSize)]
     public void Read_FileEndsEarly_Io(ReaderCompression compression, int bytesLeft)
     {
         byte[] bytes = PackWith(Noise(ChunkSize + 1), compression);
@@ -234,6 +330,27 @@ public sealed class AssetPackReadTests
         Assert.Equal(3 * (AllocationIterations + 1), succeeded);
     }
 
+    [Theory]
+    [InlineData(ReaderCompression.Deflate, false)] // Noise: StoredLength is about Length, so a second copy shows.
+    [InlineData(ReaderCompression.Deflate, true)] // A repeated byte: Length is far above StoredLength, so a copy of the output shows.
+    [InlineData(ReaderCompression.Brotli, false)]
+    [InlineData(ReaderCompression.Brotli, true)]
+    public void Read_Compressed_AllocationBounded(ReaderCompression compression, bool repeated)
+    {
+        byte[] content = repeated ? Repeated(MiB) : Noise(MiB);
+        using AssetPack pack = AssetPack.Open(new MemoryStream(PackWith(content, compression)), PackName).Value;
+        byte[] destination = new byte[MiB];
+        Assert.True(pack.ReadContent(1, destination).IsSuccess);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Result result = pack.ReadContent(1, destination);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.True(result.IsSuccess);
+        long storedLength = pack.GetEntry(1).StoredLength;
+        Assert.InRange(allocated, storedLength, storedLength + DecoderAllocationBound);
+    }
+
     [Fact]
     public void RandomPacks_RoundTrip()
     {
@@ -244,7 +361,12 @@ public sealed class AssetPackReadTests
             from length in size
             from seed in Gen.Int
             from repeated in Gen.Bool
-            select new PackEntry(id.ToString(), "BLOB", repeated ? Repeated(length) : Noise(length, seed));
+            from compression in Gen.Int[0, 2]
+            select new PackEntry(id.ToString(), "BLOB", repeated ? Repeated(length) : Noise(length, seed))
+            {
+                // Compressed entries can't be empty (section 6, Length).
+                Compression = length == 0 ? PackCompression.None : (PackCompression)compression,
+            };
 
         entry.Array[0, 5].Sample(entries =>
         {

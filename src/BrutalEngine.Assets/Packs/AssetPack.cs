@@ -57,7 +57,7 @@ namespace BrutalEngine.Assets.Packs;
 /// header's <c>DependencyCount</c>, and the sum of their <c>PathLength</c> the header's <c>PathTableLength</c>, so no
 /// dependency id or path byte is unused; and the last entry's data ends at <c>FileLength</c> (with no entries,
 /// <c>DataStart</c> equals <c>FileLength</c>). <c>DataCrc32</c> isn't checked at open: <see cref="ReadContent"/> checks
-/// it.
+/// it, and that compressed data decompresses to exactly <c>Length</c> bytes.
 /// </para>
 /// <para>
 /// <b>Path rules.</b> Last, the paths are sorted ordinally (by UTF-16 code unit, ties by entry index) into the path
@@ -80,7 +80,7 @@ namespace BrutalEngine.Assets.Packs;
 /// array; each path's string, decoded once; one array of references to those strings, one per entry; and the path
 /// index, one array of entry indexes. Checking the paths allocates temporary strings too. <see cref="GetEntry"/>,
 /// <see cref="GetDependencies"/>, <see cref="TryFind"/> and <see cref="TryFindPath"/> allocate nothing, and
-/// <see cref="ReadContent"/> only when it fails or waits for the pack's lock.
+/// <see cref="ReadContent"/> only for a compressed entry or a failure (see its remarks).
 /// </para>
 /// <para>
 /// <b>Ownership.</b> The pack owns the stream it is opened with and closes it in <see cref="Dispose"/>. A pack is

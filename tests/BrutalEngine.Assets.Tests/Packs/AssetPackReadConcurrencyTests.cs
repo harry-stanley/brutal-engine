@@ -23,11 +23,12 @@ public sealed class AssetPackReadConcurrencyTests
     [Fact]
     public void ParallelReads_Correct()
     {
-        // Up to three chunks each.
+        // Every compression, up to three chunks each.
         int[] sizes = [0, 1, 40, 5_000, 70_000, ChunkSize, ChunkSize + 1, 600_000];
         PackEntry[] entries =
         [
-            .. sizes.Select((size, i) => new PackEntry(Id(i), "BLOB", Noise(size, i))),
+            .. sizes.SelectMany((size, i) => Enumerable.Range(size == 0 ? 2 : 0, size == 0 ? 1 : 3)
+                .Select(c => new PackEntry(Id((3 * i) + c), "BLOB", Noise(size, (3 * i) + c)) { Compression = (PackCompression)(2 - c) })),
         ];
 
         // The yield lets another reader in between a chunk's seek and its read, if nothing keeps it out.
@@ -125,6 +126,8 @@ public sealed class AssetPackReadConcurrencyTests
 
     [Theory]
     [InlineData(ReaderCompression.None)]
+    [InlineData(ReaderCompression.Deflate)]
+    [InlineData(ReaderCompression.Brotli)]
     public void Dispose_BetweenTwoChunks_ReadThrows(ReaderCompression compression)
     {
         PackEntry entry = new(Id(0), "BLOB", Noise(ChunkSize + 1, 1)) { Compression = (PackCompression)compression };
