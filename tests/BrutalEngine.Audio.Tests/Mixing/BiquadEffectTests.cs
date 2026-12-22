@@ -200,7 +200,7 @@ public sealed class BiquadEffectTests
     }
 
     /// <summary>White noise from -1 to 1, the same in every run.</summary>
-    private static float[] Noise(int blocks)
+    internal static float[] Noise(int blocks)
     {
         Random random = new(847);
         return [.. Enumerable.Range(0, blocks * Mixer.BlockSamples).Select(_ => (random.NextSingle() * 2f) - 1f)];
