@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using BrutalEngine.Core;
 using BrutalEngine.Platform;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Input.Tests;
@@ -249,6 +250,22 @@ public sealed class InputMapJsonWriteTests
             WithBinding(ActionKind.Axis1D, new() { Composite = CompositeKind.Axis1D, Parts = parts, Processors = [processor] });
     }
 
+    [Fact]
+    public void RandomMaps_RoundTripCanonical() =>
+        InputMapPropertyTests.ValidMap.Sample(
+            definition =>
+            {
+                InputMap map = Create(definition);
+                byte[] json = map.ToJson();
+
+                InputMap read = Read(json);
+
+                InputMapJsonReadTests.AssertSame(PartsInOrder(definition), read.Definition);
+                Assert.Equal(json, read.ToJson());
+                Assert.Equal(Hash(map), Hash(read));
+            },
+            iter: 1000);
+
     // The map of the fixture. Of the two flags of a context, and of an action, one object sets each on its own and one
     // sets both, so swapping them and writing them in the other order both show.
     private static InputMapDefinition FixtureDefinition() => new()
@@ -381,6 +398,18 @@ public sealed class InputMapJsonWriteTests
     {
         Composite = CompositeKind.Vector2,
         Parts = [new(CompositePart.X, control(AxisComponent.X)), new(CompositePart.Y, control(AxisComponent.Y))],
+    };
+
+    // The definition as a map read from its canonical form has it.
+    private static InputMapDefinition PartsInOrder(InputMapDefinition map) => map with
+    {
+        Contexts = [.. map.Contexts.Select(context => context with
+        {
+            Actions = [.. context.Actions.Select(action => action with
+            {
+                Bindings = [.. action.Bindings.Select(binding => binding with { Parts = [.. binding.Parts.OrderBy(part => part.Part)] })],
+            })],
+        })],
     };
 
     private static InputMap Create(InputMapDefinition definition) => Success(InputMap.Create(definition));

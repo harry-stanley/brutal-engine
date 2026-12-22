@@ -69,13 +69,22 @@ public sealed class InputMapPropertyTests
 
     private static readonly Gen<InputActionDefinition> _action = Gen.Enum<ActionKind>().SelectMany(Action);
 
-    private static readonly Gen<InputMapDefinition> _map = _action.Array[0, 3].Array[1, 3].Select(contexts => new InputMapDefinition
+    private static readonly Gen<InputContextDefinition> _context =
+        Gen.Select(_action.Array[0, 3], Gen.Bool, Gen.Bool, (actions, textEntry, blocksLowerContexts) => new InputContextDefinition
+        {
+            Name = "context",
+            Actions = actions,
+            TextEntry = textEntry,
+            BlocksLowerContexts = blocksLowerContexts,
+        });
+
+    private static readonly Gen<InputMapDefinition> _map = _context.Array[1, 3].Select(contexts => new InputMapDefinition
     {
         Name = "player",
-        Contexts = [.. contexts.Select((actions, c) => new InputContextDefinition
+        Contexts = [.. contexts.Select((context, c) => context with
         {
             Name = Text($"c{c}"),
-            Actions = [.. actions.Select((action, a) => action with { Name = Text($"c{c}.a{a}") })],
+            Actions = [.. context.Actions.Select((action, a) => action with { Name = Text($"c{c}.a{a}") })],
         })],
     });
 
@@ -129,6 +138,9 @@ public sealed class InputMapPropertyTests
             BreakProcessor("0 or 1 for each", Bad(ProcessorKind.Invert, float.NaN, 0.5f, -1f, 2f)),
             BreakProcessor("0 for both", Bad(ProcessorKind.Normalize, float.NaN, 0.5f, -1f, 1f)))),
     ];
+
+    // Random valid maps, for the tests of other classes.
+    internal static Gen<InputMapDefinition> ValidMap => _map;
 
     [Fact]
     public void ValidMaps_Pass()
@@ -259,15 +271,16 @@ public sealed class InputMapPropertyTests
             ActionKind.Axis1D => Gen.OneOf(_simple, _axisComposite.Where(b => b.Composite == CompositeKind.Axis1D)),
             _ => Gen.OneOf(_vector2, _axisComposite.Where(b => b.Composite == CompositeKind.Axis2D)),
         };
-        return Gen.Select(binding.Array[0, 4], _processor.Array[0, 8], Gen.Int[1, 100], Gen.Bool, (bindings, processors, threshold, flag) =>
-            new InputActionDefinition
+        return Gen.Select(binding.Array[0, 4], _processor.Array[0, 8], Gen.Int[1, 100], Gen.Bool, Gen.Bool,
+            (bindings, processors, threshold, passThrough, keyRepeat) => new InputActionDefinition
             {
                 Name = "broken",
                 Kind = kind,
                 Bindings = bindings,
                 Processors = processors,
+                PassThrough = passThrough,
                 PressThreshold = threshold / 100f,
-                KeyRepeat = flag && kind == ActionKind.Button,
+                KeyRepeat = keyRepeat && kind == ActionKind.Button,
             });
     }
 
