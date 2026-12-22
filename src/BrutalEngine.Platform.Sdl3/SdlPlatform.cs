@@ -41,6 +41,7 @@ public sealed class SdlPlatform : IPlatform
     private readonly SdlPaths _paths;
     private readonly SdlCursors _cursors = new();
     private readonly WindowRegistry _windows = new();
+    private readonly SdlGamepads _gamepads;
     private readonly SdlEventPump _pump;
     private readonly Func<Result<IReadOnlyList<DisplayInfo>>> _displaySource;
     private readonly Func<DisplayId, Result<IReadOnlyList<DisplayMode>>> _modeSource;
@@ -64,7 +65,8 @@ public sealed class SdlPlatform : IPlatform
         _log = options.Logger?.CreateCategory("Platform") ?? default;
         _bridgesBrutalLog = options.Logger is not null;
         _paths = new SdlPaths(options);
-        _pump = new SdlEventPump(options.EventCapacity, options.TextCapacityBytes, options.Clock, _windows);
+        _gamepads = new SdlGamepads(_log);
+        _pump = new SdlEventPump(options.EventCapacity, options.TextCapacityBytes, options.Clock, _windows, _gamepads);
         _displays = displays;
         (_displaySource, _modeSource) = sources;
     }
@@ -111,6 +113,22 @@ public sealed class SdlPlatform : IPlatform
             }
 
             return _displays;
+        }
+    }
+
+    /// <summary>Gets the connected gamepads, in the order they were connected.</summary>
+    /// <value>
+    /// The same list, with no allocation, until a pump takes a gamepad event. Empty before the first
+    /// <see cref="PumpEvents"/>: a gamepad connected before the platform started arrives with it.
+    /// </value>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    internal IReadOnlyList<GamepadInfo> Gamepads
+    {
+        get
+        {
+            ThrowIfUnusable("IPlatform.Gamepads");
+            return _gamepads.Gamepads;
         }
     }
 
@@ -260,8 +278,8 @@ public sealed class SdlPlatform : IPlatform
     }
 
     /// <summary>
-    /// Destroys every window the host didn't dispose, logging a warning naming each one's title, then frees the cursors
-    /// and stops SDL's gamepad and video subsystems, in that order, and marks the platform disposed;
+    /// Destroys every window the host didn't dispose, logging a warning naming each one's title, then frees the cursors,
+    /// closes the gamepads and stops SDL's gamepad and video subsystems, in that order, and marks the platform disposed;
     /// SDL itself (<c>SDL_Quit</c>) is stopped only when no other SDL subsystem is running. Later calls do nothing. A
     /// platform created with <see cref="PlatformOptions.Logger"/> also stops forwarding BRUTAL's log messages to it and
     /// disables BRUTAL's logging; one created without leaves BRUTAL's logging as it is.
@@ -281,6 +299,7 @@ public sealed class SdlPlatform : IPlatform
 
         _windows.DestroyForgotten(_log);
         _cursors.Dispose();
+        _gamepads.Dispose();
         _session.Dispose();
         if (_bridgesBrutalLog)
         {

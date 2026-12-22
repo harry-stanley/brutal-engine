@@ -28,7 +28,7 @@ public sealed unsafe class SdlPlatformTests
     private static readonly string[] _mainThreadMemberNames =
     [
         "GetUserDataDirectory", "CreateWindow", "PumpEvents", "Events", "WaitForEvents", "Displays", "GetFullscreenModes",
-        "GetClipboardText", "SetClipboardText", "SetCursor", "SetCursorVisible", "ShowMessageBox", "Dispose",
+        "GetClipboardText", "SetClipboardText", "SetCursor", "SetCursorVisible", "ShowMessageBox", "Gamepads", "Dispose",
     ];
 
     public static TheoryData<string> MainThreadMembers { get; } = new(_mainThreadMemberNames);
@@ -271,6 +271,28 @@ public sealed unsafe class SdlPlatformTests
         Assert.Equal(2, records.Count);
         Assert.All(records, record => Assert.Equal((LogLevel.Warning, "Platform"), (record.Level, record.Category)));
         Assert.All(expected, text => Assert.Single(records, record => record.Message.Contains(text, StringComparison.Ordinal)));
+    }
+
+    // The held subsystem keeps SDL's gamepads running past the platform, so only the platform's own close can close them.
+    [Fact]
+    public void Dispose_ClosesOpenGamepads()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using HeldSubsystem gamepads = new(SdlInitFlags.Gamepad);
+        using var first = VirtualGamepad.Attach("First pad", 0x0001);
+        using var second = VirtualGamepad.Attach("Second pad", 0x0002);
+        SdlPlatform platform = SdlPlatform.Create(Options()).Value;
+        try
+        {
+            _ = platform.PumpEvents();
+            Assert.False(Sdl.PInvoke.GetGamepadFromID(first.Id).IsNull() || Sdl.PInvoke.GetGamepadFromID(second.Id).IsNull());
+        }
+        finally
+        {
+            platform.Dispose();
+        }
+
+        Assert.True(Sdl.PInvoke.GetGamepadFromID(first.Id).IsNull() && Sdl.PInvoke.GetGamepadFromID(second.Id).IsNull());
     }
 
     [Fact]
@@ -629,6 +651,7 @@ public sealed unsafe class SdlPlatformTests
         "Events" => platform.Events.Events.Length,
         "WaitForEvents" => platform.WaitForEvents(TimeSpan.FromMilliseconds(-2)),
         "Displays" => platform.Displays,
+        "Gamepads" => platform.Gamepads,
         "GetFullscreenModes" => platform.GetFullscreenModes(default),
         "GetClipboardText" => platform.GetClipboardText(),
         "SetClipboardText" => platform.SetClipboardText(null!),

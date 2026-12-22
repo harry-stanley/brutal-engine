@@ -32,6 +32,9 @@ public sealed unsafe class SdlEventPumpTests
     // A lookup that knows no window and records nothing, for rows that don't look at the hooks.
     private static readonly LiveWindows _noWindows = new();
 
+    // Gamepad events are ignored, so a real controller on the machine changes no row.
+    private static readonly FakeGamepads _noGamepads = new();
+
     private static WindowOptions NoSurfaceWindow { get; } = new() { Title = "Platform.Sdl3.Tests", ContentSize = new(320, 200), Surface = WindowSurface.None };
 
     [Fact]
@@ -40,7 +43,7 @@ public sealed unsafe class SdlEventPumpTests
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
         ScriptedClock clock = new();
-        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows, _noGamepads);
         PlatformEventBuffer buffer = pump.Buffer;
 
         // One event of each payload shape, with an ignored user event in the middle.
@@ -88,7 +91,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         PlatformEventBuffer buffer = pump.Buffer;
         PushMotions(0, 150);
 
@@ -114,7 +117,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         PlatformEventBuffer buffer = pump.Buffer;
 
         // Three 600-byte texts: after two, 848 bytes are free, below the 1,024 HasRoom keeps, though 62 events fit.
@@ -152,7 +155,7 @@ public sealed unsafe class SdlEventPumpTests
             row =>
             {
                 Sdl.PInvoke.FlushEvents(FirstType, LastType);
-                SdlEventPump pump = new(row.Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+                SdlEventPump pump = new(row.Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
                 PlatformEventBuffer buffer = pump.Buffer;
                 PushMotions(0, row.Count);
 
@@ -183,7 +186,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         PlatformEventBuffer buffer = pump.Buffer;
         PushMotions(0, Capacity);
 
@@ -200,7 +203,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         PlatformEventBuffer buffer = pump.Buffer;
 
         // A polling pump that took exactly what was queued leaves SDL's poll sentinel at the front of the queue.
@@ -230,7 +233,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         PlatformEventBuffer buffer = pump.Buffer;
 
         // SDL_WaitEventTimeout takes the first event and queues its sentinel behind the 64 still queued.
@@ -264,7 +267,7 @@ public sealed unsafe class SdlEventPumpTests
         using SdlPlatformWindow window = session.CreateWindow(options).Value;
         Sdl.PInvoke.FlushEvents(FirstType, LastType);
         SdlEvent[] events = EveryKind(window.Id.Value, Sdl.PInvoke.GetPrimaryDisplay());
-        SdlEventPump pump = new(1024, 8192, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(1024, 8192, new ScriptedClock(), _noWindows, _noGamepads);
         PlatformEventBuffer buffer = pump.Buffer;
         long checksum = PumpEach(pump, events, 1); // warm-up: JIT and first-call costs
 
@@ -285,7 +288,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         PlatformEventBuffer buffer = pump.Buffer;
         session.Dispose();
 
@@ -300,10 +303,11 @@ public sealed unsafe class SdlEventPumpTests
     [Fact]
     public void Constructor_InvalidArguments_Throw()
     {
-        Assert.Equal("clock", Assert.Throws<ArgumentNullException>(() => new SdlEventPump(Capacity, TextCapacity, null!, _noWindows)).ParamName);
-        Assert.Equal("windows", Assert.Throws<ArgumentNullException>(() => new SdlEventPump(Capacity, TextCapacity, new ScriptedClock(), null!)).ParamName);
-        Assert.Equal("eventCapacity", Assert.Throws<ArgumentOutOfRangeException>(() => new SdlEventPump(Capacity - 1, TextCapacity, new ScriptedClock(), _noWindows)).ParamName);
-        Assert.Equal("textCapacityBytes", Assert.Throws<ArgumentOutOfRangeException>(() => new SdlEventPump(Capacity, TextCapacity - 1, new ScriptedClock(), _noWindows)).ParamName);
+        Assert.Equal("clock", Assert.Throws<ArgumentNullException>(() => new SdlEventPump(Capacity, TextCapacity, null!, _noWindows, _noGamepads)).ParamName);
+        Assert.Equal("windows", Assert.Throws<ArgumentNullException>(() => new SdlEventPump(Capacity, TextCapacity, new ScriptedClock(), null!, _noGamepads)).ParamName);
+        Assert.Equal("gamepads", Assert.Throws<ArgumentNullException>(() => new SdlEventPump(Capacity, TextCapacity, new ScriptedClock(), _noWindows, null!)).ParamName);
+        Assert.Equal("eventCapacity", Assert.Throws<ArgumentOutOfRangeException>(() => new SdlEventPump(Capacity - 1, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads)).ParamName);
+        Assert.Equal("textCapacityBytes", Assert.Throws<ArgumentOutOfRangeException>(() => new SdlEventPump(Capacity, TextCapacity - 1, new ScriptedClock(), _noWindows, _noGamepads)).ParamName);
     }
 
     [Fact]
@@ -312,7 +316,7 @@ public sealed unsafe class SdlEventPumpTests
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
         ScriptedClock clock = new();
-        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows, _noGamepads);
         byte[] source = Pinned("h\u00E9llo\0"u8);
         Push(Text(source));
         Push(Motion(1f));
@@ -342,7 +346,7 @@ public sealed unsafe class SdlEventPumpTests
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
         ScriptedClock clock = new();
-        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows, _noGamepads);
 
         // Zero only checks; one tick rounds up to a 1 ms wait. Nothing is queued, so each times out.
         Assert.False(pump.WaitForEvents(TimeSpan.Zero));
@@ -358,7 +362,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
 
         // SDL's poll sentinel at the front, an event behind it: SDL_WaitEventTimeout(0) would stop at the sentinel.
         PushMotions(0, 1);
@@ -380,7 +384,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         Push(Text(_hello));
         Push(Motion(1f));
         PlatformEventBatch batch = pump.Pump();
@@ -416,7 +420,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         byte[] source = PinnedText(string.Concat(Enumerable.Repeat(unit, repeat)));
         byte[] original = source.AsSpan(0, source.Length - 1).ToArray();
         Push(Text(source));
@@ -438,7 +442,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         byte[] source = Pinned(bytes);
         SdlEvent textEvent = isNull ? new SdlEvent { text = new SdlTextInputEvent { type = SdlEventType.TextInput, windowID = WindowIdValue } } : Text(source);
         Push(textEvent);
@@ -458,7 +462,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
 
         // Valid up to well past the capacity plus 4 bytes the wait keeps, then a byte that is never valid UTF-8: the
         // whole text is checked, as the translator checks a pumped one, not only the copied part.
@@ -482,7 +486,7 @@ public sealed unsafe class SdlEventPumpTests
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
         ScriptedClock clock = new();
-        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows, _noGamepads);
         PushMotions(1, 2);
 
         Assert.True(pump.WaitForEvents(TimeSpan.FromSeconds(30)));
@@ -499,7 +503,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         PushMotions(0, Capacity + 1);
 
         Assert.True(pump.WaitForEvents(TimeSpan.FromSeconds(30)));
@@ -527,7 +531,7 @@ public sealed unsafe class SdlEventPumpTests
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
         ScriptedClock clock = new();
-        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, clock, _noWindows, _noGamepads);
         PushMotions(1, 1);
 
         ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(() => pump.WaitForEvents(TimeSpan.FromTicks(ticks)));
@@ -550,7 +554,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         PushMotions(3, 1);
 
         Assert.True(pump.WaitForEvents(TimeSpan.FromTicks(ticks)));
@@ -579,7 +583,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
         session.Dispose();
 
         // A stopped queue makes SDL_WaitEventTimeout return false, like a timeout; the pump must say why instead. SDL
@@ -598,7 +602,7 @@ public sealed unsafe class SdlEventPumpTests
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        SdlEventPump pump = new(1024, 8192, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(1024, 8192, new ScriptedClock(), _noWindows, _noGamepads);
         SdlEvent text = Text(_hello);
         int handed = WaitEach(pump, text, 1); // warm-up: JIT and first-call costs
 
@@ -638,7 +642,7 @@ public sealed unsafe class SdlEventPumpTests
         using SdlVideoSession session = StartDummy();
         using SdlPlatformWindow window = session.CreateWindow(NoSurfaceWindow).Value;
         SdlWindow handle = Sdl.PInvoke.GetWindowFromID(window.Id.Value);
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), new LiveWindows(window));
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), new LiveWindows(window), _noGamepads);
         _ = pump.Pump();
 
         // The OS resizes the window (a raw SDL_SetWindowSize, as a user dragging its edge would): the getters keep the
@@ -695,7 +699,7 @@ public sealed unsafe class SdlEventPumpTests
         using SdlVideoSession session = StartDummy();
         FakeWindows windows = new();
         FakeWindow live = windows.Add(WindowIdValue);
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows, _noGamepads);
 
         // The live window, a window id the lookup doesn't know, and no window at all (id 0).
         Push(new SdlEvent { window = new SdlWindowEvent { type = type, windowID = WindowIdValue } });
@@ -728,7 +732,7 @@ public sealed unsafe class SdlEventPumpTests
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
         FakeWindows windows = new();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows, _noGamepads);
         Assert.False(pump.DisplaysChanged);
 
         Push(new SdlEvent { display = new SdlDisplayEvent { type = type, displayID = DisplayIdValue } });
@@ -754,7 +758,7 @@ public sealed unsafe class SdlEventPumpTests
         using SdlVideoSession session = StartDummy();
         FakeWindows windows = new();
         FakeWindow live = windows.Add(WindowIdValue);
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows, _noGamepads);
 
         // A held window event refreshes at the pump that hands it out, so the snapshot changes only in the pump.
         Push(new SdlEvent { window = new SdlWindowEvent { type = SdlEventType.WindowEnterFullscreen, windowID = WindowIdValue } });
@@ -771,6 +775,34 @@ public sealed unsafe class SdlEventPumpTests
         Assert.Equal(1, live.Refreshes);
     }
 
+    // Added, removed and remapped events reach the hook once each, in order, with their own id; every other type,
+    // the joystick and gamepad ones beside them included, doesn't. A held event reaches it at the pump, not the wait.
+    [Fact]
+    public void GamepadDeviceEvents_CallTheHookOnce()
+    {
+        using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
+        using SdlVideoSession session = StartDummy();
+        FakeGamepads gamepads = new();
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, gamepads);
+        Push(Gamepad(SdlEventType.GamepadAdded, FakeGamepads.FirstId));
+        Assert.True(pump.WaitForEvents(TimeSpan.FromSeconds(30)));
+        Assert.Empty(gamepads.Calls);
+        SdlEventType[] types =
+        [
+            SdlEventType.GamepadRemapped, SdlEventType.GamepadRemoved, SdlEventType.JoystickAdded, SdlEventType.JoystickRemoved,
+            SdlEventType.GamepadButtonUp, SdlEventType.GamepadTouchpadDown, SdlEventType.WindowHitTest, SdlEventType.DisplayMoved,
+        ];
+        for (uint i = 0; i < types.Length; i++)
+        {
+            Push(Gamepad(types[i], FakeGamepads.FirstId + 1 + i));
+        }
+
+        PlatformEventBatch batch = pump.Pump();
+
+        Assert.Equal(["Added 0", "Remapped 1", "Removed 2"], gamepads.Calls);
+        Assert.Empty(batch.Events.ToArray());
+    }
+
     // A display event pumped and not acknowledged, then a wait for a non-display event: the pump that hands out the
     // held event keeps the flag set.
     [Fact]
@@ -779,7 +811,7 @@ public sealed unsafe class SdlEventPumpTests
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
         FakeWindows windows = new();
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows, _noGamepads);
         Push(new SdlEvent { display = new SdlDisplayEvent { type = SdlEventType.DisplayMoved, displayID = DisplayIdValue } });
         _ = pump.Pump();
         Assert.True(pump.DisplaysChanged);
@@ -805,7 +837,7 @@ public sealed unsafe class SdlEventPumpTests
         WindowOptions options = NoSurfaceWindow with { Mode = WindowMode.BorderlessFullscreen };
         using SdlPlatformWindow window = SdlPlatformWindow.Create(options, session.VideoDriver, session.Headless, estimateScale: 2f).Value;
         SdlWindow handle = Sdl.PInvoke.GetWindowFromID(window.Id.Value);
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), new LiveWindows(window));
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), new LiveWindows(window), _noGamepads);
         _ = pump.Pump();
         Assert.Equal(WindowMode.BorderlessFullscreen, window.Mode);
 
@@ -832,7 +864,7 @@ public sealed unsafe class SdlEventPumpTests
         WindowOptions options = NoSurfaceWindow with { Mode = WindowMode.BorderlessFullscreen };
         using SdlPlatformWindow window = SdlPlatformWindow.Create(options, session.VideoDriver, session.Headless, estimateScale: 2f).Value;
         SdlWindow handle = Sdl.PInvoke.GetWindowFromID(window.Id.Value);
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), new LiveWindows(window));
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), new LiveWindows(window), _noGamepads);
         Push(new SdlEvent { window = new SdlWindowEvent { type = SdlEventType.WindowEnterFullscreen, windowID = window.Id.Value } });
         _ = pump.Pump();
         Assert.Equal(WindowMode.BorderlessFullscreen, window.Mode);
@@ -852,7 +884,7 @@ public sealed unsafe class SdlEventPumpTests
         FakeWindow working = windows.Add(WindowIdValue + 1);
         failing.Failures.Enqueue(new EngineError(ErrorKind.Native, "SDL_GetWindowSize failed: first"));
         failing.Failures.Enqueue(new EngineError(ErrorKind.Native, "SDL_GetWindowSize failed: second"));
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), windows, _noGamepads);
         Push(new SdlEvent { window = new SdlWindowEvent { type = SdlEventType.WindowResized, windowID = WindowIdValue, data1 = 640, data2 = 480 } });
         Push(new SdlEvent { window = new SdlWindowEvent { type = SdlEventType.WindowShown, windowID = WindowIdValue + 1 } });
         Push(new SdlEvent { window = new SdlWindowEvent { type = SdlEventType.WindowMoved, windowID = WindowIdValue } });
@@ -881,7 +913,7 @@ public sealed unsafe class SdlEventPumpTests
     [Fact]
     public void RefreshFailure_NoneYet_DefaultError()
     {
-        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows);
+        SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, _noGamepads);
 
         Assert.Equal(0, pump.RefreshFailureCount);
         Assert.Equal(default, pump.LastRefreshError);
@@ -899,7 +931,7 @@ public sealed unsafe class SdlEventPumpTests
         // Every kind the translator maps, every window-range and display-range type it ignores, and two other ignored
         // types, all for the live window and display, so each pump refreshes the window on every window type.
         SdlEvent[] events = [.. EveryKind(window.Id.Value, Sdl.PInvoke.GetPrimaryDisplay()), .. IgnoredHookTypes(window.Id.Value, Sdl.PInvoke.GetPrimaryDisplay())];
-        SdlEventPump pump = new(1024, 8192, new ScriptedClock(), new LiveWindows(window));
+        SdlEventPump pump = new(1024, 8192, new ScriptedClock(), new LiveWindows(window), _noGamepads);
         bool textInput = window.IsTextInputActive;
         long checksum = PumpEachWithGetters(pump, window, textInput, events, 1); // warm-up: JIT and first-call costs
 
@@ -1117,6 +1149,10 @@ public sealed unsafe class SdlEventPumpTests
     private static SdlEvent Motion(float x) =>
         new() { motion = new SdlMouseMotionEvent { type = SdlEventType.MouseMotion, windowID = WindowIdValue, x = x } };
 
+    // which is at the same offset as a window or display event's id, so the other types carry it too.
+    private static SdlEvent Gamepad(SdlEventType type, uint id) =>
+        new() { gdevice = new SdlGamepadDeviceEvent { type = type, which = id } };
+
     // Pushes count motion events whose x positions count up from first, so the batches show their order.
     private static void PushMotions(int first, int count)
     {
@@ -1215,6 +1251,29 @@ public sealed unsafe class SdlEventPumpTests
         {
             Lookups.Add(window.Value);
             return _windows.GetValueOrDefault(window.Value);
+        }
+    }
+
+    // Records each call with the id's distance from FirstId, which is far above the ids SDL gives real devices; a
+    // call for any other id (a real controller) isn't recorded.
+    private sealed class FakeGamepads : SdlEventPump.IGamepadEvents
+    {
+        public const uint FirstId = 4_000_000_000;
+
+        public List<string> Calls { get; } = [];
+
+        public void Added(uint id) => Record(nameof(Added), id);
+
+        public void Removed(uint id) => Record(nameof(Removed), id);
+
+        public void Remapped(uint id) => Record(nameof(Remapped), id);
+
+        private void Record(string call, uint id)
+        {
+            if (id >= FirstId)
+            {
+                Calls.Add($"{call} {id - FirstId}");
+            }
         }
     }
 

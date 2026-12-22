@@ -284,6 +284,7 @@ public sealed class SdlVideoSessionTests
         }).Value;
 
         Assert.Equal(0, platform.PumpEvents().Events.Length);
+        Assert.Empty(platform.Gamepads);
         Assert.Equal(SdlInitFlags.Video, Sdl.PInvoke.WasInit(VideoAndGamepad));
         (LogLevel level, string category, string message) = Assert.Single(Records(logger, sink));
         Assert.Equal((LogLevel.Warning, "Platform"), (level, category));
