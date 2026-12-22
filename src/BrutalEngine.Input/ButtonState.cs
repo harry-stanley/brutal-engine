@@ -59,7 +59,15 @@ internal struct ButtonState
     /// <param name="count">The number of presses.</param>
     public void AddPresses(int count) => PressCount = (int)Math.Min((long)PressCount + count, int.MaxValue);
 
-    /// <summary>Forgets the edges and keeps the level: the start of a frame.</summary>
+    /// <summary>Adds the edges of another state to this one's, and keeps the level.</summary>
+    /// <param name="other">The other state. Not changed.</param>
+    public void AddEdgesOf(in ButtonState other)
+    {
+        AddPresses(other.PressCount);
+        WasReleased |= other.WasReleased;
+    }
+
+    /// <summary>Forgets the edges and keeps the level.</summary>
     public void ClearEdges()
     {
         PressCount = 0;

@@ -23,6 +23,11 @@ namespace BrutalEngine.Input;
 /// that it has the focus at first, and after <see cref="MarkBatchesSkipped"/>.
 /// </para>
 /// <para>
+/// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>
+/// before each step, after the frame's <see cref="BeginFrame"/>. A frame can have any number of steps, none included, and
+/// each press, release and movement still reaches exactly one of them.
+/// </para>
+/// <para>
 /// No key or button stays down because its release was lost. Releases count from any window, focused or not, and
 /// everything held is released when the input window loses the focus, gets it back or is restored. The price is that a key
 /// still held at that moment has to be pressed again. If a pumped batch never reaches <see cref="BeginFrame"/>, call
@@ -52,9 +57,11 @@ public sealed class InputService
     private readonly uint _token = NextToken(ref _lastToken);
     private readonly InputDevices _devices;
     private readonly InputView _frame;
+    private readonly InputView _fixed;
     private InputMap _map;
     private ActionEvaluator _evaluator;
     private long _frameCount;
+    private long _fixedStepCount;
 
     /// <summary>Creates a service with a map. The calling thread owns the service.</summary>
     /// <param name="options">The settings. Read here and not kept.</param>
@@ -69,7 +76,8 @@ public sealed class InputService
         _actions.Add(_map);
         _evaluator = new ActionEvaluator(_map, _actions);
         _devices = new InputDevices(options.Window);
-        _frame = new InputView(this);
+        _frame = new InputView(this, InputViewKind.Frame);
+        _fixed = new InputView(this, InputViewKind.FixedStep);
     }
 
     /// <summary>The current map: the one given to the constructor or to the last <see cref="SetMap"/> that succeeded.</summary>
@@ -91,6 +99,17 @@ public sealed class InputService
         {
             _owner.ThrowIfNotCurrentThread("InputService.FrameCount");
             return _frameCount;
+        }
+    }
+
+    /// <summary>The number of <see cref="BeginFixedStep"/> calls so far.</summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    public long FixedStepCount
+    {
+        get
+        {
+            _owner.ThrowIfNotCurrentThread("InputService.FixedStepCount");
+            return _fixedStepCount;
         }
     }
 
@@ -119,12 +138,27 @@ public sealed class InputService
     }
 
     /// <summary>
+    /// The actions in the current fixed step: the same view for the service's life. Every action in it reads idle until the
+    /// first <see cref="BeginFixedStep"/>.
+    /// </summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    public InputView Fixed
+    {
+        get
+        {
+            _owner.ThrowIfNotCurrentThread("InputService.Fixed");
+            return _fixed;
+        }
+    }
+
+    /// <summary>
     /// Starts a frame: applies one pump's events, in their order, to the state of the keyboard and the mouse and to the
     /// button actions in <see cref="Frame"/>, then works out its axis actions.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The press and release edges of the frame before are forgotten first, so <see cref="Frame"/> has those of this batch.
+    /// <see cref="Fixed"/> doesn't change: what the batch brings waits for the next <see cref="BeginFixedStep"/>.
     /// </para>
     /// <para>
     /// A key press counts once: a press of a key that is already down changes nothing, and an OS key repeat only adds a press
@@ -151,11 +185,32 @@ public sealed class InputService
     {
         _owner.ThrowIfNotCurrentThread("InputService.BeginFrame");
         ArgumentOutOfRangeException.ThrowIfLessThan(frameDelta, TimeSpan.Zero);
-        _evaluator.ClearEdges();
+        _evaluator.BeginFrame();
         ActionListener listener = new(_evaluator);
         _devices.Apply(events, ref listener);
-        _evaluator.EvaluateAxes(_devices.Motion, _devices.Wheel, _devices.Mouse.Position);
+        _evaluator.EndFrame(_devices.Motion, _devices.Wheel, _devices.Mouse.Position);
         _frameCount++;
+    }
+
+    /// <summary>
+    /// Starts a fixed step: moves everything that has happened since the step before into <see cref="Fixed"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The first step after a batch gets every press and release, all the motion and all the wheel amounts that no step has
+    /// had yet, those of frames without a step included. More steps in the same frame get none of them, so nothing is lost and
+    /// nothing counts twice. What is held, and where the mouse is, reads the same in all of them: as the last batch left it.
+    /// </para>
+    /// <para>
+    /// Before the first <see cref="BeginFrame"/> a step has nothing to report, and counts. Allocates nothing.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    public void BeginFixedStep()
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.BeginFixedStep");
+        _evaluator.BeginFixedStep();
+        _fixedStepCount++;
     }
 
     /// <summary>
@@ -205,10 +260,11 @@ public sealed class InputService
     /// as before. Allocates.
     /// </para>
     /// <para>
-    /// The actions start over, even when the map is the current one: every action in <see cref="Frame"/> reads idle, with
-    /// no edges, and a part of a wheel notch is forgotten. A key or mouse button that is down at the call drives no
-    /// action and makes no edge until it has been released and pressed again, so a new map never triggers an action by
-    /// itself. <see cref="IsKeyDown"/> and <see cref="Mouse"/> still show it as held.
+    /// The actions start over, even when the map is the current one: every action in <see cref="Frame"/> and
+    /// <see cref="Fixed"/> reads idle, with no edges. What no fixed step has had yet is forgotten, and so is a part of a wheel
+    /// notch. A key or mouse button that is down at the call drives no action and makes no edge until it has been released
+    /// and pressed again, so a new map never triggers an action by itself. <see cref="IsKeyDown"/> and <see cref="Mouse"/>
+    /// still show it as held.
     /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
@@ -329,28 +385,35 @@ public sealed class InputService
         return action.Slot;
     }
 
-    /// <summary>The state of a button action in the current frame, which the members of <see cref="InputView"/> read.</summary>
+    /// <summary>Checks the thread for a member of <see cref="InputView"/> that reads nothing from the service.</summary>
+    /// <param name="apiName">The member, reported when the calling thread isn't the owner.</param>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    internal void ThrowIfNotOwnerThread(string apiName) => _owner.ThrowIfNotCurrentThread(apiName);
+
+    /// <summary>The state of a button action in a view, which the members of <see cref="InputView"/> read.</summary>
+    /// <param name="kind">The view's kind.</param>
     /// <param name="action">The id.</param>
     /// <param name="apiName">The member that reads it, reported when the calling thread isn't the owner.</param>
     /// <returns>The state, idle when the current map lacks the action.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
-    internal ButtonState StateOf(ButtonAction action, string apiName)
+    internal ButtonState StateOf(InputViewKind kind, ButtonAction action, string apiName)
     {
         _owner.ThrowIfNotCurrentThread(apiName);
-        return _evaluator.StateOf(SlotOf(action.Id, nameof(action)));
+        return _evaluator.StateOf(kind, SlotOf(action.Id, nameof(action)));
     }
 
-    /// <summary>The value of an axis action in the current frame, which <see cref="InputView"/> reads.</summary>
+    /// <summary>The value of an axis action in a view, which <see cref="InputView"/> reads.</summary>
+    /// <param name="kind">The view's kind.</param>
     /// <param name="action">The id of an axis action.</param>
     /// <param name="apiName">The member that reads it, reported when the calling thread isn't the owner.</param>
     /// <returns>The value, a 1D axis's in X. Zero when the current map lacks the action.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
-    internal Vector2 ValueOf(ActionId action, string apiName)
+    internal Vector2 ValueOf(InputViewKind kind, ActionId action, string apiName)
     {
         _owner.ThrowIfNotCurrentThread(apiName);
-        return _evaluator.ValueOf(SlotOf(action, nameof(action)));
+        return _evaluator.ValueOf(kind, SlotOf(action, nameof(action)));
     }
 
     private ActionId Find(string name, ActionKind kind, string apiName)

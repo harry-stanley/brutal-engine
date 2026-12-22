@@ -5,13 +5,20 @@ using BrutalEngine.Core;
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// The state of an <see cref="InputService"/>'s actions in the current frame: which buttons are held, which were pressed or
-/// released by the events of the last <see cref="InputService.BeginFrame"/>, and what the axes read after them.
+/// The state of an <see cref="InputService"/>'s actions over an interval, which is a frame or a fixed step: which buttons
+/// are held at its end, which were pressed or released in it, and what the axes read.
 /// </summary>
 /// <remarks>
 /// <para>
+/// <see cref="InputService.Frame"/>, for code that runs once per frame, covers the batch of the last
+/// <see cref="InputService.BeginFrame"/>. <see cref="InputService.Fixed"/>, for code that runs in fixed steps, covers
+/// everything since the step before, up to the last <see cref="InputService.BeginFixedStep"/>, and reads the same until the
+/// next one. So a press is in exactly one frame, and in exactly one step, however many steps a frame has. "Pressed in this
+/// step" is <see cref="WasPressed"/>, and "held in this step" is <see cref="IsPressed"/>.
+/// </para>
+/// <para>
 /// A key or mouse button reads 1 while it is held, and otherwise 0. <see cref="ControlKind.MouseDelta"/> and
-/// <see cref="ControlKind.MouseWheel"/> read the frame's amounts, added up over its events, and
+/// <see cref="ControlKind.MouseWheel"/> read the interval's amounts, added up over its events, and
 /// <see cref="ControlKind.MousePosition"/> the last position, which stays when the mouse doesn't move.
 /// <see cref="CompositeKind"/> says how a composite puts its parts together. A binding reads 0 unless all its modifiers are
 /// held; the order they go down in doesn't matter.
@@ -28,12 +35,12 @@ namespace BrutalEngine.Input;
 /// <para>
 /// A button is pressed while the absolute value of the result is at least its
 /// <see cref="InputActionDefinition.PressThreshold"/>. Going from not pressed to pressed is a press edge, and the way back
-/// a release edge. Edges are found event by event, so a press and a release within one frame both show. A second binding
+/// a release edge. Edges are found event by event, so a press and a release within one interval both show. A second binding
 /// that goes down while the action is pressed makes no edge.
 /// </para>
 /// <para>
-/// An axis is worked out once per frame, after the last event, and its modifiers are read then too: one that was pressed
-/// and released within the frame doesn't count.
+/// An axis is worked out once per interval, at its end. Its processors run on the sum of a movement and not on each part of
+/// it, and its keys and modifiers are read then too: one that was pressed and released within the interval doesn't count.
 /// </para>
 /// <para>
 /// A key or mouse button that was already down at <see cref="InputService.SetMap"/> doesn't count as held here until it has
@@ -64,55 +71,74 @@ namespace BrutalEngine.Input;
 /// Contexts have no effect yet, so every action of the map is live.
 /// </para>
 /// <para>
-/// Get it once, from <see cref="InputService.Frame"/>: it belongs to the service, which keeps the same one for its life.
-/// Every member throws <see cref="WrongThreadException"/> when called from a thread other than the service's, before it
-/// checks the id. An id whose action the current map lacks is valid and reads idle: not pressed, no edges, 0. So does every
-/// action between <see cref="InputService.SetMap"/> and the next <see cref="InputService.BeginFrame"/>. No member
-/// allocates, except when it throws.
+/// Get a view once: it belongs to the service, which keeps the same two for its life. Every member throws
+/// <see cref="WrongThreadException"/> when called from a thread other than the service's, before it checks the id. An id
+/// whose action the current map lacks is valid and reads idle: not pressed, no edges, 0. So does every action after <see cref="InputService.SetMap"/> until the next <see cref="InputService.BeginFrame"/>, and in the view of
+/// the fixed steps until the first step after that. No member allocates, except when it throws.
 /// </para>
 /// </remarks>
 public sealed class InputView
 {
     private readonly InputService _service;
+    private readonly InputViewKind _kind;
 
-    /// <summary>Creates the view of a service.</summary>
+    /// <summary>Creates a view of a service.</summary>
     /// <param name="service">The service, which owns the view.</param>
-    internal InputView(InputService service) => _service = service;
+    /// <param name="kind">The interval it covers.</param>
+    internal InputView(InputService service, InputViewKind kind)
+    {
+        _service = service;
+        _kind = kind;
+    }
 
-    /// <summary>Whether an action is pressed after the frame's last event.</summary>
+    /// <summary>
+    /// The interval this view covers: <see cref="InputViewKind.Frame"/> for <see cref="InputService.Frame"/>,
+    /// <see cref="InputViewKind.FixedStep"/> for <see cref="InputService.Fixed"/>.
+    /// </summary>
+    /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
+    public InputViewKind Kind
+    {
+        get
+        {
+            _service.ThrowIfNotOwnerThread("InputView.Kind");
+            return _kind;
+        }
+    }
+
+    /// <summary>Whether an action is pressed at the end of the interval.</summary>
     /// <param name="action">An id the service gave out.</param>
     /// <returns><see langword="true"/> while the action is pressed.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
-    public bool IsPressed(ButtonAction action) => _service.StateOf(action, "InputView.IsPressed").IsPressed;
+    public bool IsPressed(ButtonAction action) => _service.StateOf(_kind, action, "InputView.IsPressed").IsPressed;
 
     /// <summary>
-    /// Whether an action went from not pressed to pressed in this frame, even if it was released again in the same frame, or
-    /// got a press from a key repeat.
+    /// Whether an action went from not pressed to pressed in the interval, even if it was released again in it, or got a press
+    /// from a key repeat.
     /// </summary>
     /// <param name="action">An id the service gave out.</param>
-    /// <returns><see langword="true"/> when the frame has at least one press edge.</returns>
+    /// <returns><see langword="true"/> when the interval has at least one press edge.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
-    public bool WasPressed(ButtonAction action) => _service.StateOf(action, "InputView.WasPressed").PressCount > 0;
+    public bool WasPressed(ButtonAction action) => _service.StateOf(_kind, action, "InputView.WasPressed").PressCount > 0;
 
     /// <summary>
-    /// Whether an action went from pressed to not pressed in this frame, even if it was pressed again in the same frame.
+    /// Whether an action went from pressed to not pressed in the interval, even if it was pressed again in it.
     /// </summary>
     /// <param name="action">An id the service gave out.</param>
-    /// <returns><see langword="true"/> when the frame has at least one release edge.</returns>
+    /// <returns><see langword="true"/> when the interval has at least one release edge.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
-    public bool WasReleased(ButtonAction action) => _service.StateOf(action, "InputView.WasReleased").WasReleased;
+    public bool WasReleased(ButtonAction action) => _service.StateOf(_kind, action, "InputView.WasReleased").WasReleased;
 
-    /// <summary>How often an action was pressed in this frame, by key repeats too.</summary>
+    /// <summary>How often an action was pressed in the interval, by key repeats too.</summary>
     /// <param name="action">An id the service gave out.</param>
     /// <returns>The number of press edges. It stops at <see cref="int.MaxValue"/>.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
-    public int GetPressCount(ButtonAction action) => _service.StateOf(action, "InputView.GetPressCount").PressCount;
+    public int GetPressCount(ButtonAction action) => _service.StateOf(_kind, action, "InputView.GetPressCount").PressCount;
 
-    /// <summary>How far an action is pressed after the frame's last event, before the press threshold is applied.</summary>
+    /// <summary>How far an action is pressed at the end of the interval, before the press threshold is applied.</summary>
     /// <param name="action">An id the service gave out.</param>
     /// <returns>
     /// The absolute value of the action after its processors. Without any it is 1 while a binding is held, otherwise 0. It
@@ -120,9 +146,9 @@ public sealed class InputView
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
-    public float GetMagnitude(ButtonAction action) => _service.StateOf(action, "InputView.GetMagnitude").Magnitude;
+    public float GetMagnitude(ButtonAction action) => _service.StateOf(_kind, action, "InputView.GetMagnitude").Magnitude;
 
-    /// <summary>The value of a 1D axis action after the frame's last event.</summary>
+    /// <summary>The value of a 1D axis action at the end of the interval.</summary>
     /// <param name="action">An id the service gave out.</param>
     /// <returns>
     /// The value after the action's processors. Any range: -1 to 1 from keys and buttons without processors, and window
@@ -130,9 +156,9 @@ public sealed class InputView
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
-    public float GetValue(Axis1DAction action) => _service.ValueOf(action.Id, "InputView.GetValue").X;
+    public float GetValue(Axis1DAction action) => _service.ValueOf(_kind, action.Id, "InputView.GetValue").X;
 
-    /// <summary>The value of a 2D axis action after the frame's last event.</summary>
+    /// <summary>The value of a 2D axis action at the end of the interval.</summary>
     /// <param name="action">An id the service gave out.</param>
     /// <returns>
     /// The value after the action's processors, with +X right and +Y down, as in window coordinates. Only the wheel's Y is
@@ -141,5 +167,5 @@ public sealed class InputView
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
-    public Vector2 GetValue(Axis2DAction action) => _service.ValueOf(action.Id, "InputView.GetValue");
+    public Vector2 GetValue(Axis2DAction action) => _service.ValueOf(_kind, action.Id, "InputView.GetValue");
 }

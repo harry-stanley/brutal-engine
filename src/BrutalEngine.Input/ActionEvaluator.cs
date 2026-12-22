@@ -8,7 +8,7 @@ namespace BrutalEngine.Input;
 
 /// <summary>
 /// Works out the state of one map's actions: its buttons at every key and mouse button that goes down or up, every key
-/// repeat and every notch of the wheel, and its axes once at the end of a frame.
+/// repeat and every notch of the wheel, and its axes once at the end of a frame and once at a fixed step.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -24,6 +24,11 @@ namespace BrutalEngine.Input;
 /// <para>
 /// A notch of the wheel holds its control only while the buttons that use it are evaluated. So the control is up again
 /// before anything else is, the axes included.
+/// </para>
+/// <para>
+/// There are two sets of results: the frame's, and the last fixed step's. A frame's edges and amounts are also added to what
+/// is pending, which the next fixed step takes over whole. The levels are the same in both: the step copies the buttons as
+/// they are, and evaluates the axes again, with the pending amounts.
 /// </para>
 /// <para>
 /// Not thread-safe: its service uses it on one thread. Only the constructor allocates. The arrays hold no references and
@@ -50,13 +55,20 @@ internal sealed class ActionEvaluator
     private readonly IndexLists<InputProcessor> _bindingProcessorsOf;
 
     // By action, which is its slot in the service's action table. One that the map lacks has no bindings here, so it never
-    // changes and reads idle. An axis action has no state in _states, and a button no value in _values.
+    // changes and reads idle. An axis action has no state in the arrays of states, and a button no value in those of values.
     private readonly IndexLists<int> _bindingsOf;
     private readonly IndexLists<InputProcessor> _actionProcessorsOf;
     private readonly bool[] _is2D;
     private readonly float[] _thresholds;
     private readonly ButtonState[] _states;
     private readonly Vector2[] _values;
+    private readonly ButtonState[] _fixedStates;
+    private readonly Vector2[] _fixedValues;
+
+    // What no fixed step has had yet. Only the edges of the states count.
+    private readonly ButtonState[] _pendingEdges;
+    private Vector2 _pendingMotion;
+    private Vector2 _pendingWheel;
 
     // The slots of the map's axis actions, and of its buttons with KeyRepeat.
     private readonly int[] _axes;
@@ -77,6 +89,9 @@ internal sealed class ActionEvaluator
         _thresholds = new float[table.Count];
         _states = new ButtonState[table.Count];
         _values = new Vector2[table.Count];
+        _fixedStates = new ButtonState[table.Count];
+        _fixedValues = new Vector2[table.Count];
+        _pendingEdges = new ButtonState[table.Count];
         _controls = [.. ActionTable.ActionsOf(map).SelectMany(action => action.Bindings).SelectMany(ControlsOf).Distinct().Order()];
         _holders = new int[_controls.Length];
         _amounts = new float[_controls.Length];
@@ -129,8 +144,8 @@ internal sealed class ActionEvaluator
         _bindingProcessorsOf = new(bindings.Count, bindingProcessors);
     }
 
-    /// <summary>Forgets every action's edges and keeps the levels: the start of a frame.</summary>
-    public void ClearEdges()
+    /// <summary>Forgets the edges of the frame before and keeps the levels: the start of a frame.</summary>
+    public void BeginFrame()
     {
         foreach (ref ButtonState state in _states.AsSpan())
         {
@@ -138,15 +153,20 @@ internal sealed class ActionEvaluator
         }
     }
 
-    /// <summary>The state of a button action after the last change.</summary>
+    /// <summary>The state of a button action: after the last change, or as the last fixed step took it.</summary>
+    /// <param name="kind">Which of the two.</param>
     /// <param name="slot">The action's slot in the table: one it had when the evaluator was created.</param>
     /// <returns>The state, idle when the map has no such button.</returns>
-    public ButtonState StateOf(int slot) => _states[slot];
+    public ButtonState StateOf(InputViewKind kind, int slot) =>
+        (kind == InputViewKind.FixedStep ? _fixedStates : _states)[slot];
 
-    /// <summary>The value of an axis action after the last <see cref="EvaluateAxes"/>.</summary>
+    /// <summary>
+    /// The value of an axis action after the last <see cref="EndFrame"/> or the last <see cref="BeginFixedStep"/>.
+    /// </summary>
+    /// <param name="kind">Which of the two.</param>
     /// <param name="slot">The action's slot in the table: one it had when the evaluator was created.</param>
     /// <returns>The value, a 1D axis's in X. Zero when the map has no such axis.</returns>
-    public Vector2 ValueOf(int slot) => _values[slot];
+    public Vector2 ValueOf(InputViewKind kind, int slot) => (kind == InputViewKind.FixedStep ? _fixedValues : _values)[slot];
 
     /// <summary>Takes a key's change into account.</summary>
     /// <param name="scancode">The key, one that <see cref="InputDevices"/> tracks.</param>
@@ -207,20 +227,39 @@ internal sealed class ActionEvaluator
     }
 
     /// <summary>
-    /// Evaluates the map's axis actions from the keys and mouse buttons as they are now and from the mouse: the end of a
-    /// frame, after its last event.
+    /// Ends a frame, after its last event: evaluates the axis actions, from the keys and mouse buttons as they are now and
+    /// from the mouse, and keeps the frame's edges and amounts for the next fixed step.
     /// </summary>
     /// <param name="motion">The motion of the frame, added up.</param>
     /// <param name="wheel">The wheel amounts of the frame, added up.</param>
     /// <param name="position">The pointer's last position.</param>
-    public void EvaluateAxes(Vector2 motion, Vector2 wheel, Vector2 position)
+    public void EndFrame(Vector2 motion, Vector2 wheel, Vector2 position)
     {
-        SetAmounts(ControlKind.MouseDelta, motion);
-        SetAmounts(ControlKind.MouseWheel, wheel);
         SetAmounts(ControlKind.MousePosition, position);
-        foreach (int action in _axes)
+        EvaluateAxes(motion, wheel, _values);
+        _pendingMotion += motion;
+        _pendingWheel += wheel;
+        for (int action = 0; action < _states.Length; action++)
         {
-            _values[action] = Evaluate(action, _bindingsOf[action]);
+            _pendingEdges[action].AddEdgesOf(in _states[action]);
+        }
+    }
+
+    /// <summary>
+    /// Starts a fixed step: it gets the pending edges and amounts, which are none after that, and the levels as they are.
+    /// </summary>
+    public void BeginFixedStep()
+    {
+        EvaluateAxes(_pendingMotion, _pendingWheel, _fixedValues);
+        _pendingMotion = Vector2.Zero;
+        _pendingWheel = Vector2.Zero;
+        for (int action = 0; action < _states.Length; action++)
+        {
+            ref ButtonState state = ref _fixedStates[action];
+            state = _states[action];
+            state.ClearEdges();
+            state.AddEdgesOf(in _pendingEdges[action]);
+            _pendingEdges[action] = default;
         }
     }
 
@@ -263,6 +302,16 @@ internal sealed class ActionEvaluator
         {
             _holders[control] += isDown ? 1 : -1;
             _amounts[control] = _holders[control] > 0 ? 1f : 0f;
+        }
+    }
+
+    private void EvaluateAxes(Vector2 motion, Vector2 wheel, Vector2[] values)
+    {
+        SetAmounts(ControlKind.MouseDelta, motion);
+        SetAmounts(ControlKind.MouseWheel, wheel);
+        foreach (int action in _axes)
+        {
+            values[action] = Evaluate(action, _bindingsOf[action]);
         }
     }
 

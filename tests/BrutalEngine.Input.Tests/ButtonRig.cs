@@ -11,30 +11,22 @@ namespace BrutalEngine.Input.Tests;
 /// A service over a map, with its input and its reads as short texts. A binding is its modifiers, then its control, then its
 /// processors: <c>key:Lctrl key:S scale=0.5,1</c>. A composite is its kind, then its parts in the order of
 /// <see cref="CompositePart"/>: <c>axis1d=key:A,key:D</c>. A frame is key events: <c>+W</c> for a press, <c>-W</c> for a
-/// release and <c>~W</c> for a repeat, with the keycode the event reports after a slash: <c>+W/w</c>.
+/// release and <c>~W</c> for a repeat, with the keycode the event reports after a slash: <c>+W/w</c>. <c>move=3,4</c> is the
+/// mouse's motion and <c>wheel=0,1</c> a turn of the wheel.
 /// </summary>
 internal sealed class ButtonRig(InputMap map)
 {
     public InputService Service { get; } = new(new() { Map = map });
 
     /// <summary>
-    /// The five reads of a button as one text: <c>held</c> or <c>idle</c>, then <c>+2</c> for two press edges in the frame,
-    /// then the magnitude, unless it is the usual 1 or 0, then <c>-</c> for a release edge. For an axis, its value: <c>0.5</c>
-    /// or <c>0 -1</c>.
+    /// The five reads of a button in the frame's view as one text: <c>held</c> or <c>idle</c>, then <c>+2</c> for two press
+    /// edges, then the magnitude, unless it is the usual 1 or 0, then <c>-</c> for a release edge. For an axis, its value:
+    /// <c>0.5</c> or <c>0 -1</c>.
     /// </summary>
-    public string this[string action]
-    {
-        get
-        {
-            Assert.True(Service.TryGetAction(action, out ActionId id));
-            return id.Kind switch
-            {
-                ActionKind.Button => Read(Service.Frame, Service.GetButton(action)),
-                ActionKind.Axis1D => Text(Service.Frame.GetValue(Service.GetAxis1D(action))),
-                _ => Text(Service.Frame.GetValue(Service.GetAxis2D(action))),
-            };
-        }
-    }
+    public string this[string action] => Read(Service.Frame, action);
+
+    /// <summary>What an action reads in the view of the fixed steps, in the same form.</summary>
+    public string Fixed(string action) => Read(Service.Fixed, action);
 
     public static InputActionDefinition Button(string name, params string[] bindings) =>
         new() { Name = name, Kind = ActionKind.Button, Bindings = [.. bindings.Select(Binding)] };
@@ -64,6 +56,13 @@ internal sealed class ButtonRig(InputMap map)
         InputBatch batch = new(64);
         foreach (string text in events.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
+            if (text.Split('=', ',') is [string kind, string x, string y])
+            {
+                (float amountX, float amountY) = (float.Parse(x, CultureInfo.InvariantCulture), float.Parse(y, CultureInfo.InvariantCulture));
+                _ = kind == "move" ? batch.Motion(amountX, amountY, 10 * amountX, 10 * amountY) : batch.Wheel(amountX, amountY);
+                continue;
+            }
+
             string[] key = text[1..].Split('/');
             Scancode scancode = Enum.Parse<Scancode>(key[0]);
             uint keycode = key.Length > 1 ? key[1][0] : 0u;
@@ -106,6 +105,31 @@ internal sealed class ButtonRig(InputMap map)
         }
     }
 
+    /// <summary>
+    /// Makes calls, each followed by what the action must read after it in the frame's view and in that of the fixed steps:
+    /// <c>held +1 | idle</c>. A call is <c>step</c>, or a frame's events.
+    /// </summary>
+    public void AssertBothViews(string action, params string[] callsAndReads)
+    {
+        for (int i = 0; i < callsAndReads.Length; i += 2)
+        {
+            Call(callsAndReads[i]);
+            Assert.Equal((i, callsAndReads[i + 1]), (i, $"{this[action]} | {Fixed(action)}"));
+        }
+    }
+
+    public void Call(string call)
+    {
+        if (call == "step")
+        {
+            Service.BeginFixedStep();
+        }
+        else
+        {
+            Frame(call);
+        }
+    }
+
     public static InputBinding Binding(string text)
     {
         string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -138,6 +162,17 @@ internal sealed class ButtonRig(InputMap map)
         float[] arguments = [.. parts[1..].Select(argument => float.Parse(argument, CultureInfo.InvariantCulture)), 0f, 0f];
         return InputProcessor.Unchecked(Enum.Parse<ProcessorKind>(parts[0], ignoreCase: true), arguments[0], arguments[1]);
     })];
+
+    private string Read(InputView view, string action)
+    {
+        Assert.True(Service.TryGetAction(action, out ActionId id));
+        return id.Kind switch
+        {
+            ActionKind.Button => Read(view, Service.GetButton(action)),
+            ActionKind.Axis1D => Text(view.GetValue(Service.GetAxis1D(action))),
+            _ => Text(view.GetValue(Service.GetAxis2D(action))),
+        };
+    }
 
     private static InputControl Control(string text)
     {
