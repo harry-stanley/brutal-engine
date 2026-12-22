@@ -1,0 +1,198 @@
+using System.Numerics;
+using BrutalEngine.Platform;
+
+namespace BrutalEngine.Input;
+
+/// <summary>
+/// The raw state of the keyboard and the mouse, kept by applying each pump's events in order: which keys and buttons are
+/// held, where the pointer is, and how far it and the wheel moved in the last batch.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Presses, motion and wheel amounts count from the input window, and from events that name no window. Releases count
+/// from any window, so a key pressed in the game's window and released over another one doesn't stay down.
+/// </para>
+/// <para>
+/// Not thread-safe: its service uses it on one thread. Only the constructor allocates. The state has a fixed size, so a
+/// batch of any size allocates nothing.
+/// </para>
+/// </remarks>
+internal sealed class InputDevices
+{
+    /// <summary>
+    /// The number of scancodes with a state of their own: SDL's scancodes end at 511. Scancode 0 is among them but never
+    /// goes down, because it stands for every key the backend can't tell apart.
+    /// </summary>
+    public const int ScancodeCount = 512;
+
+    private const int BitsPerWord = 64;
+
+    private readonly WindowId _window;
+    private readonly ulong[] _keysDown = new ulong[ScancodeCount / BitsPerWord];
+
+    // The keycode each held key was pressed under, and default for a key that is up.
+    private readonly Keycode[] _keycodes = new Keycode[ScancodeCount];
+    private MouseButtons _buttons;
+    private Vector2 _position;
+    private bool _isInWindow;
+
+    /// <summary>Creates the state with nothing held and the pointer outside the window.</summary>
+    /// <param name="window">The input window, or default when every window is one.</param>
+    public InputDevices(WindowId window) => _window = window;
+
+    /// <summary>The pointer and the buttons after the last change.</summary>
+    public MouseSnapshot Mouse => new(_position, _buttons, _isInWindow);
+
+    /// <summary>The motion of the last batch, added up over its events, in window coordinates.</summary>
+    public Vector2 Motion { get; private set; }
+
+    /// <summary>The wheel amounts of the last batch, added up over its events: +X scrolls right, +Y away from the user.</summary>
+    public Vector2 Wheel { get; private set; }
+
+    /// <summary>Whether a key is held.</summary>
+    /// <param name="scancode">The key. Any value: one without a state of its own is never held.</param>
+    /// <returns><see langword="true"/> while the key is down.</returns>
+    public bool IsKeyDown(Scancode scancode) =>
+        IsTracked(scancode) && (_keysDown[(int)scancode / BitsPerWord] & BitOf((int)scancode)) != 0;
+
+    /// <summary>The keycode a held key was pressed under.</summary>
+    /// <param name="scancode">The key. Any value.</param>
+    /// <returns>The keycode its press reported, or default when the key isn't held.</returns>
+    public Keycode KeycodeOf(Scancode scancode) => IsTracked(scancode) ? _keycodes[(int)scancode] : default;
+
+    /// <summary>
+    /// Starts a frame: zeroes <see cref="Motion"/> and <see cref="Wheel"/>, then applies the batch's events in order.
+    /// </summary>
+    /// <typeparam name="TListener">The listener's type.</typeparam>
+    /// <param name="events">The batch. Read here and not kept.</param>
+    /// <param name="listener">Told about each key and button that changes. See <see cref="IControlListener"/>.</param>
+    public void Apply<TListener>(PlatformEventBatch events, ref TListener listener)
+        where TListener : struct, IControlListener
+    {
+        Motion = Vector2.Zero;
+        Wheel = Vector2.Zero;
+        foreach (ref readonly PlatformEvent platformEvent in events.Events)
+        {
+            ApplyEvent(in platformEvent, ref listener);
+        }
+    }
+
+    private static bool IsTracked(Scancode scancode) => scancode != Scancode.Unknown && (int)scancode < ScancodeCount;
+
+    private static ulong BitOf(int scancode) => 1UL << (scancode % BitsPerWord);
+
+    private static bool IsFinite(Vector2 value) => float.IsFinite(value.X) && float.IsFinite(value.Y);
+
+    // The button's flag, or none for a value without a member. Without the range check a shift would wrap: button 33
+    // would be Left.
+    private static MouseButtons FlagOf(MouseButton button) =>
+        button is >= MouseButton.Left and <= MouseButton.X2 ? (MouseButtons)(1 << ((int)button - 1)) : MouseButtons.None;
+
+    private void ApplyEvent<TListener>(in PlatformEvent platformEvent, ref TListener listener)
+        where TListener : struct, IControlListener
+    {
+        switch (platformEvent.Kind)
+        {
+            case PlatformEventKind.KeyDown when IsFromInputWindow(in platformEvent):
+                PressKey(platformEvent.Key, ref listener);
+                break;
+            case PlatformEventKind.KeyUp:
+                ReleaseKey(platformEvent.Key.Scancode, ref listener);
+                break;
+            case PlatformEventKind.MouseButtonDown when IsFromInputWindow(in platformEvent):
+                PressButton(platformEvent.MouseButton.Button, ref listener);
+                break;
+            case PlatformEventKind.MouseButtonUp:
+                ReleaseButton(platformEvent.MouseButton.Button, ref listener);
+                break;
+            case PlatformEventKind.MouseMotion when IsFromInputWindow(in platformEvent):
+                Move(platformEvent.MouseMotion);
+                break;
+            case PlatformEventKind.MouseWheel when IsFromInputWindow(in platformEvent):
+                Scroll(platformEvent.MouseWheel);
+                break;
+            case PlatformEventKind.WindowMouseEntered when IsFromInputWindow(in platformEvent):
+                _isInWindow = true;
+                break;
+            case PlatformEventKind.WindowMouseLeft when IsFromInputWindow(in platformEvent):
+                _isInWindow = false;
+                break;
+            default:
+                break;
+        }
+    }
+
+    private bool IsFromInputWindow(in PlatformEvent platformEvent) =>
+        _window == default || platformEvent.Window == default || platformEvent.Window == _window;
+
+    private void PressKey<TListener>(KeyEventData key, ref TListener listener)
+        where TListener : struct, IControlListener
+    {
+        if (key.IsRepeat || !IsTracked(key.Scancode) || IsKeyDown(key.Scancode))
+        {
+            return;
+        }
+
+        int index = (int)key.Scancode;
+        _keysDown[index / BitsPerWord] |= BitOf(index);
+        _keycodes[index] = key.Keycode;
+        listener.KeyChanged(key.Scancode, key.Keycode, isDown: true);
+    }
+
+    private void ReleaseKey<TListener>(Scancode scancode, ref TListener listener)
+        where TListener : struct, IControlListener
+    {
+        if (!IsKeyDown(scancode))
+        {
+            return;
+        }
+
+        int index = (int)scancode;
+        Keycode keycode = _keycodes[index];
+        _keysDown[index / BitsPerWord] &= ~BitOf(index);
+        _keycodes[index] = default;
+        listener.KeyChanged(scancode, keycode, isDown: false);
+    }
+
+    private void PressButton<TListener>(MouseButton button, ref TListener listener)
+        where TListener : struct, IControlListener
+    {
+        MouseButtons flag = FlagOf(button);
+        if ((_buttons | flag) != _buttons)
+        {
+            _buttons |= flag;
+            listener.ButtonChanged(button, isDown: true);
+        }
+    }
+
+    private void ReleaseButton<TListener>(MouseButton button, ref TListener listener)
+        where TListener : struct, IControlListener
+    {
+        MouseButtons flag = FlagOf(button);
+        if ((_buttons & flag) != 0)
+        {
+            _buttons &= ~flag;
+            listener.ButtonChanged(button, isDown: false);
+        }
+    }
+
+    private void Move(MouseMotionData motion)
+    {
+        Vector2 position = new(motion.X, motion.Y);
+        Vector2 delta = new(motion.DeltaX, motion.DeltaY);
+        if (IsFinite(position) && IsFinite(delta))
+        {
+            _position = position;
+            Motion += delta;
+        }
+    }
+
+    private void Scroll(MouseWheelData wheel)
+    {
+        Vector2 amounts = new(wheel.X, wheel.Y);
+        if (IsFinite(amounts) && IsFinite(new(wheel.MouseX, wheel.MouseY)))
+        {
+            Wheel += amounts;
+        }
+    }
+}
