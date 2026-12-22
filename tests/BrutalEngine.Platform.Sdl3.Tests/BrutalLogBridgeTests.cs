@@ -26,6 +26,9 @@ public sealed class BrutalLogBridgeTests
 {
     private const string VideoDriverVariable = "SDL_VIDEO_DRIVER";
 
+    // Set on the host, it makes SDL refuse the session's hint, which logs a line: the rows that count lines clear it.
+    private const string BackgroundEventsVariable = "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS";
+
     [Fact]
     public void BrutalError_ReachesEngineLogger()
     {
@@ -33,6 +36,7 @@ public sealed class BrutalLogBridgeTests
         using (logger)
         {
             using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+            using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
             using SdlPlatform platform = SdlPlatform.Create(Options(logger)).Value;
             int code = 7;
 
@@ -54,6 +58,7 @@ public sealed class BrutalLogBridgeTests
         using (logger)
         {
             using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+            using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
             using SdlPlatform platform = SdlPlatform.Create(Options(logger)).Value;
             int code = 3;
 
@@ -70,6 +75,7 @@ public sealed class BrutalLogBridgeTests
         using (logger)
         {
             using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+            using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
             using SdlPlatform platform = SdlPlatform.Create(Options(logger)).Value;
             var sdl = BrutalLogCategory.Get("Sdl");
 
@@ -100,6 +106,7 @@ public sealed class BrutalLogBridgeTests
         using (logger)
         {
             using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+            using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
             SdlPlatform platform = SdlPlatform.Create(Options(logger)).Value;
             try
             {
@@ -137,6 +144,7 @@ public sealed class BrutalLogBridgeTests
         using (second)
         {
             using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+            using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
             ILogger? installed;
             using (SdlPlatform.Create(Options(first)).Value)
             {
@@ -144,6 +152,8 @@ public sealed class BrutalLogBridgeTests
                 Assert.True(BrutalLogBridge.IsInstalled);
             }
 
+            // Cleared again: stopping SDL dropped its copy of the environment, and the change with it.
+            using var backgroundAgain = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
             using SdlPlatform next = SdlPlatform.Create(Options(second)).Value;
             int code = 2;
             BrutalLogCategory.Get("Sdl").Error($"to the second logger {code}");
@@ -179,6 +189,7 @@ public sealed class BrutalLogBridgeTests
         using (logger)
         {
             using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+            using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
             bool installed = BrutalLogBridge.IsInstalled;
             EngineError expected = new(ErrorKind.Native, "SDL_GetDisplays failed: scripted");
 

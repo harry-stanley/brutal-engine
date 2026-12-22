@@ -16,7 +16,10 @@ public sealed class SdlVideoSessionTests
     private const string VideoDriverVariable = "SDL_VIDEO_DRIVER";
     private const string VulkanLibraryVariable = "SDL_VULKAN_LIBRARY";
     private const string UnrelatedHint = "BRUTALENGINE_TEST_UNRELATED_HINT";
+
+    // Set on the host, it makes SDL refuse the session's hint, which logs a line: the rows that count lines clear it.
     private const string BackgroundEventsVariable = "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS";
+
     private const SdlInitFlags VideoAndGamepad = SdlInitFlags.Video | SdlInitFlags.Gamepad;
 
     // A driver name SDL doesn't have, so SDL_Init(SDL_INIT_VIDEO) fails.
@@ -273,6 +276,7 @@ public sealed class SdlVideoSessionTests
         MemoryLogSink sink = new(16, 4096);
         using Logger logger = new(new LoggerOptions { Sinks = [sink] });
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
 
         // The seam fails as SDL does: a 0 status with an error text set, here by opening a gamepad that doesn't exist.
         string? sdlError = null;
@@ -376,6 +380,7 @@ public sealed class SdlVideoSessionTests
         MemoryLogSink sink = new(16, 4096);
         using Logger logger = new(new LoggerOptions { Sinks = [sink], MinimumLevel = LogLevel.Debug });
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
         using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, null);
 
         SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), new() { VulkanLibraryPath = Path.GetTempPath() }).Value.Dispose();
@@ -389,6 +394,7 @@ public sealed class SdlVideoSessionTests
         MemoryLogSink sink = new(16, 4096);
         using Logger logger = new(new LoggerOptions { Sinks = [sink], MinimumLevel = LogLevel.Debug });
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
         using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, "from-environment");
 
         SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), new() { VulkanLibraryPath = Path.GetTempPath() }).Value.Dispose();
@@ -408,6 +414,7 @@ public sealed class SdlVideoSessionTests
         InvalidOperationException clockFailure = new("clock failure");
         using Logger logger = new(new LoggerOptions { Sinks = [new MemoryLogSink(16, 4096)], MinimumLevel = LogLevel.Debug, TimeProvider = new ThrowingClock(2, clockFailure) });
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
         using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, "from-environment");
 
         // A hint the session never touches: only SDL_Quit clears it, so its absence afterwards shows SDL fully stopped.
@@ -429,6 +436,7 @@ public sealed class SdlVideoSessionTests
         InvalidOperationException clockFailure = new("clock failure");
         using Logger logger = new(new LoggerOptions { Sinks = [new MemoryLogSink(16, 4096)], MinimumLevel = LogLevel.Debug, TimeProvider = new ThrowingClock(2, clockFailure) });
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
         using var vulkan = NativeEnvironmentVariable.Set(VulkanLibraryVariable, "from-environment");
         SdlVideoSession first = SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), new() { VulkanLibraryPath = Path.GetTempPath() }).Value;
         Assert.Same(clockFailure, Assert.Throws<InvalidOperationException>(first.Dispose));
@@ -594,6 +602,7 @@ public sealed class SdlVideoSessionTests
         MemoryLogSink sink = new(16, 4096);
         using Logger logger = new(new LoggerOptions { Sinks = [sink] });
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
         using var vulkan = NativeEnvironmentVariable.Set("SDL_VULKAN_LIBRARY", "from-environment");
 
         using (SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), new() { VulkanLibraryPath = Path.GetTempPath() }).Value)
