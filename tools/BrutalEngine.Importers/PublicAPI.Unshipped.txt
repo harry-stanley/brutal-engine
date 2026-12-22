@@ -1,4 +1,25 @@
 #nullable enable
+BrutalEngine.Importers.DiagnosticSeverity
+BrutalEngine.Importers.DiagnosticSeverity.Error = 0 -> BrutalEngine.Importers.DiagnosticSeverity
+BrutalEngine.Importers.DiagnosticSeverity.Info = 2 -> BrutalEngine.Importers.DiagnosticSeverity
+BrutalEngine.Importers.DiagnosticSeverity.Warning = 1 -> BrutalEngine.Importers.DiagnosticSeverity
+BrutalEngine.Importers.ImportDiagnostic
+BrutalEngine.Importers.ImportDiagnostic.Code.get -> string!
+BrutalEngine.Importers.ImportDiagnostic.Code.init -> void
+BrutalEngine.Importers.ImportDiagnostic.Column.get -> int
+BrutalEngine.Importers.ImportDiagnostic.Column.init -> void
+BrutalEngine.Importers.ImportDiagnostic.Equals(BrutalEngine.Importers.ImportDiagnostic other) -> bool
+BrutalEngine.Importers.ImportDiagnostic.File.get -> BrutalEngine.Platform.Vfs.VfsPath?
+BrutalEngine.Importers.ImportDiagnostic.File.init -> void
+BrutalEngine.Importers.ImportDiagnostic.ImportDiagnostic() -> void
+BrutalEngine.Importers.ImportDiagnostic.Line.get -> int
+BrutalEngine.Importers.ImportDiagnostic.Line.init -> void
+BrutalEngine.Importers.ImportDiagnostic.Message.get -> string!
+BrutalEngine.Importers.ImportDiagnostic.Message.init -> void
+BrutalEngine.Importers.ImportDiagnostic.Offset.get -> long
+BrutalEngine.Importers.ImportDiagnostic.Offset.init -> void
+BrutalEngine.Importers.ImportDiagnostic.Severity.get -> BrutalEngine.Importers.DiagnosticSeverity
+BrutalEngine.Importers.ImportDiagnostic.Severity.init -> void
 BrutalEngine.Importers.Meta.AssetMeta
 BrutalEngine.Importers.Meta.AssetMeta.<Clone>$() -> BrutalEngine.Importers.Meta.AssetMeta!
 BrutalEngine.Importers.Meta.AssetMeta.AssetMeta() -> void
@@ -22,14 +43,19 @@ BrutalEngine.Importers.Meta.AssetMetaEntry.Kind.get -> BrutalEngine.Assets.Asset
 BrutalEngine.Importers.Meta.AssetMetaEntry.Kind.init -> void
 BrutalEngine.Importers.Meta.AssetMetaEntry.Name.get -> string!
 BrutalEngine.Importers.Meta.AssetMetaEntry.Name.init -> void
+override BrutalEngine.Importers.ImportDiagnostic.GetHashCode() -> int
 override BrutalEngine.Importers.Meta.AssetMeta.Equals(object? obj) -> bool
 override BrutalEngine.Importers.Meta.AssetMeta.GetHashCode() -> int
 override BrutalEngine.Importers.Meta.AssetMeta.ToString() -> string!
 override BrutalEngine.Importers.Meta.AssetMetaEntry.GetHashCode() -> int
+static BrutalEngine.Importers.ImportDiagnostic.operator !=(BrutalEngine.Importers.ImportDiagnostic left, BrutalEngine.Importers.ImportDiagnostic right) -> bool
+static BrutalEngine.Importers.ImportDiagnostic.operator ==(BrutalEngine.Importers.ImportDiagnostic left, BrutalEngine.Importers.ImportDiagnostic right) -> bool
 static BrutalEngine.Importers.Meta.AssetMeta.Read(System.ReadOnlySpan<byte> utf8Json, BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<BrutalEngine.Importers.Meta.AssetMeta!>
 static BrutalEngine.Importers.Meta.AssetMeta.operator !=(BrutalEngine.Importers.Meta.AssetMeta? left, BrutalEngine.Importers.Meta.AssetMeta? right) -> bool
 static BrutalEngine.Importers.Meta.AssetMeta.operator ==(BrutalEngine.Importers.Meta.AssetMeta? left, BrutalEngine.Importers.Meta.AssetMeta? right) -> bool
 static BrutalEngine.Importers.Meta.AssetMetaEntry.operator !=(BrutalEngine.Importers.Meta.AssetMetaEntry left, BrutalEngine.Importers.Meta.AssetMetaEntry right) -> bool
 static BrutalEngine.Importers.Meta.AssetMetaEntry.operator ==(BrutalEngine.Importers.Meta.AssetMetaEntry left, BrutalEngine.Importers.Meta.AssetMetaEntry right) -> bool
+~override BrutalEngine.Importers.ImportDiagnostic.Equals(object obj) -> bool
+~override BrutalEngine.Importers.ImportDiagnostic.ToString() -> string
 ~override BrutalEngine.Importers.Meta.AssetMetaEntry.Equals(object obj) -> bool
 ~override BrutalEngine.Importers.Meta.AssetMetaEntry.ToString() -> string

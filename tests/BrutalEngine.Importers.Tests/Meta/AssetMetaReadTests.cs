@@ -11,7 +11,7 @@ using Xunit;
 namespace BrutalEngine.Importers.Tests.Meta;
 
 /// <summary>
-/// <see cref="AssetMeta.Read"/>: the format version and the reading limits of docs/design/asset-pipeline.md section 1.
+/// <see cref="AssetMeta.Read(ReadOnlySpan{byte}, VfsPath)"/>: the format version and the reading limits of docs/design/asset-pipeline.md section 1.
 /// Expected positions are worked by hand from the inputs: lines and columns are 1-based, columns count bytes.
 /// </summary>
 public sealed class AssetMetaReadTests
@@ -44,6 +44,9 @@ public sealed class AssetMetaReadTests
         }
 
         """;
+
+    // A valid assets property, for inputs that test something else.
+    private const string Assets = "\"assets\": [{\"name\": \"\", \"id\": \"0f8fad5b-d9cb-469f-a165-70867728950e\", \"kind\": \"TXTR\"}]";
 
     private static readonly VfsPath _path = VfsPath.Parse(PathText);
 
@@ -85,29 +88,18 @@ public sealed class AssetMetaReadTests
     }
 
     [Fact]
-    public void OnlyVersion_OtherPropertiesReadAsEmpty()
-    {
-        AssetMeta meta = ReadSuccess("""{"version": 1}""");
-
-        Assert.Equal("", meta.Importer);
-        Assert.Equal(0, meta.SettingsVersion);
-        Assert.True(meta.Settings.IsEmpty);
-        Assert.Empty(meta.Assets);
-    }
-
-    [Fact]
     public void Compression_IsAKnownProperty()
     {
-        AssetMeta meta = ReadSuccess("""{"version": 1, "compression": "deflate"}""");
+        AssetMeta meta = ReadSuccess($$"""{"version": 1, "importer": "png", "settingsVersion": 1, "settings": {}, "compression": "deflate", {{Assets}}}""");
 
-        Assert.Equal("", meta.Importer);
+        Assert.Equal("png", meta.Importer);
     }
 
     [Fact]
     public void Entries_IdAndKind_AcceptedAsTheirParsersAccept()
     {
         AssetMeta meta = ReadSuccess("""
-            {"version": 1, "assets": [{"name": "a", "id": "7C9E6679-7425-40DE-944B-E07FC1F90AE7", "kind": "ab12"}]}
+            {"version": 1, "importer": "png", "settingsVersion": 1, "settings": {}, "assets": [{"name": "a", "id": "7C9E6679-7425-40DE-944B-E07FC1F90AE7", "kind": "ab12"}]}
             """);
 
         AssetMetaEntry entry = Assert.Single(meta.Assets);
@@ -131,7 +123,7 @@ public sealed class AssetMetaReadTests
     [InlineData(AssetMeta.MaxBytes + 1, false)]
     public void Size_Limit(int size, bool accepted)
     {
-        byte[] json = Padded("""{"version": 1, "importer": "png"}""", size);
+        byte[] json = Padded($$"""{"version": 1, "importer": "png", "settingsVersion": 1, "settings": {}, {{Assets}}}""", size);
 
         Result<AssetMeta> result = AssetMeta.Read(json, _path);
 
@@ -181,7 +173,7 @@ public sealed class AssetMetaReadTests
         // The root object is depth 1, the settings object 2, and each nested object one more.
         int nested = depth - 2;
         string settings = new StringBuilder().Insert(0, "{\"a\": ", nested).Append("{}").Append('}', nested).ToString();
-        string json = $$"""{"version": 1, "settings": {{settings}}}""";
+        string json = $$"""{"version": 1, "settings": {{settings}}, "importer": "png", "settingsVersion": 1, {{Assets}}}""";
 
         Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
 
@@ -193,7 +185,7 @@ public sealed class AssetMetaReadTests
         {
             // The settings object opens at byte 27 (0-based) and each "{\"a\": " is 6 bytes, so the 33rd '{' is at
             // byte 27 + 6 * 31 = 213 of the only line: column 214.
-            AssertFailure(result, ErrorKind.InvalidData, "depth of 32 has been exceeded");
+            AssertFailure(result, ErrorKind.InvalidData, "the sidecar nests deeper than 32 objects or arrays");
             AssertFailure(result, ErrorKind.InvalidData, "(line 1, column 214)");
         }
     }
@@ -208,7 +200,7 @@ public sealed class AssetMetaReadTests
 
         Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
 
-        AssertFailure(result, ErrorKind.InvalidData, $"{PathText}: The maximum configured depth of 32 has been exceeded");
+        AssertFailure(result, ErrorKind.InvalidData, $"{PathText}: the sidecar nests deeper than 32 objects or arrays");
         Assert.EndsWith(" (line 1, column 214)", result.Error.Message, StringComparison.Ordinal);
     }
 
@@ -220,7 +212,7 @@ public sealed class AssetMetaReadTests
         AssertFailure(
             AssetMeta.Read("""{"version": 2} x"""u8, _path),
             ErrorKind.InvalidData,
-            $"{PathText}: 'x' is invalid after a single JSON value. Expected end of data. (line 1, column 16)");
+            $"{PathText}: malformed JSON (line 1, column 16)");
     }
 
     [Theory]
@@ -230,9 +222,10 @@ public sealed class AssetMetaReadTests
     [InlineData("2", ErrorKind.Unsupported, "version 2 is newer than this reader (line 2, column 14)")]
     public void Version_Rules(string? version, ErrorKind? expected, string? message)
     {
+        const string Rest = "  \"importer\": \"aseprite\",\n  \"settingsVersion\": 1,\n  \"settings\": {},\n  " + Assets + "\n}\n";
         string json = version is null
-            ? "{\n  \"importer\": \"aseprite\"\n}\n"
-            : $"{{\n  \"version\": {version},\n  \"importer\": \"aseprite\"\n}}\n";
+            ? "{\n" + Rest
+            : $"{{\n  \"version\": {version},\n{Rest}";
 
         Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
 
@@ -282,7 +275,7 @@ public sealed class AssetMetaReadTests
     [Fact]
     public void Settings_DoNotShareTheInput()
     {
-        byte[] json = Encoding.UTF8.GetBytes("""{"version": 1, "settings": {"a": 1}}""");
+        byte[] json = Encoding.UTF8.GetBytes($$"""{"version": 1, "settings": {"a": 1}, "importer": "png", "settingsVersion": 1, {{Assets}}}""");
         AssetMeta meta = AssetMeta.Read(json, _path).Value;
 
         json.AsSpan().Fill((byte)' ');
@@ -311,16 +304,16 @@ public sealed class AssetMetaReadTests
     public static TheoryData<string, string, int, int> MalformedJson => new()
     {
         // Truncated: the input ends after the importer's value, 24 bytes into line 3.
-        { "{\n  \"version\": 1,\n  \"importer\": \"aseprite\"", "", 3, 25 },
+        { "{\n  \"version\": 1,\n  \"importer\": \"aseprite\"", "malformed JSON", 3, 25 },
 
         // A trailing comma: the '}' that follows it is the first byte of line 3.
-        { "{\n  \"version\": 1,\n}", "trailing comma", 3, 1 },
+        { "{\n  \"version\": 1,\n}", "malformed JSON", 3, 1 },
 
-        // A duplicate property: it is refused once its value is read, which ends 17 bytes into line 4.
-        { "{\n  \"version\": 1,\n  \"importer\": \"a\",\n  \"importer\": \"b\"\n}", "$.importer: Duplicate property 'importer'", 4, 18 },
+        // A duplicate property: it is refused at the repeated value, 14 bytes into line 4.
+        { "{\n  \"version\": 1,\n  \"importer\": \"a\",\n  \"importer\": \"b\"\n}", "importer appears more than once", 4, 15 },
 
-        // An unknown top-level property: it is refused once its name and colon are read, 12 bytes into line 3.
-        { "{\n  \"version\": 1,\n  \"importr\": \"a\"\n}", "$.importr: The JSON property 'importr' could not be mapped", 3, 13 },
+        // An unknown top-level property: it is refused at its name, 2 bytes into line 3.
+        { "{\n  \"version\": 1,\n  \"importr\": \"a\"\n}", "importr isn't a sidecar property", 3, 3 },
     };
 
     [Theory]
@@ -339,14 +332,14 @@ public sealed class AssetMetaReadTests
     [InlineData("", "(line 1, column 1)")]
     [InlineData("[1]", "the sidecar must be a JSON object (line 1, column 1)")]
     [InlineData("{\"version\": 1} x", "(line 1, column 16)")]
-    [InlineData("{\"version\": 1, \"importer\": 5}", "$.importer")]
-    [InlineData("{\"version\": 1, \"Importer\": \"a\"}", "$.Importer: The JSON property 'Importer' could not be mapped")]
-    [InlineData("{\"version\": 1, \"settings\": {\"a\": 1, \"a\": 2}}", "$.settings: Duplicate property 'a'")]
-    [InlineData("{\"version\": 1, \"assets\": [null]}", "$.assets[0]: The JSON value could not be converted")]
-    [InlineData("{\"version\": 1, \"assets\": [{\"id\": \"7c9e6679-7425-40de-944b-e07fc1f90ae7\", \"kind\": \"TXTR\"}]}", "including: 'name'")]
-    [InlineData("{\"version\": 1, \"assets\": [{\"name\": null, \"id\": \"7c9e6679-7425-40de-944b-e07fc1f90ae7\", \"kind\": \"TXTR\"}]}", "$.assets[0].name")]
-    [InlineData("{\"version\": 1, \"assets\": [{\"name\": \"\", \"kind\": \"TXTR\"}]}", "including: 'id'")]
-    [InlineData("{\"version\": 1, \"assets\": [{\"name\": \"\", \"id\": \"7c9e6679-7425-40de-944b-e07fc1f90ae7\"}]}", "including: 'kind'")]
+    [InlineData("{\"version\": 1, \"importer\": 5}", "importer must be an importer id")]
+    [InlineData("{\"version\": 1, \"Importer\": \"a\"}", "Importer isn't a sidecar property")]
+    [InlineData("{\"version\": 1, \"settings\": {\"a\": 1, \"a\": 2}}", "a appears more than once")]
+    [InlineData("{\"version\": 1, \"assets\": [null]}", "assets[0] must be an object, found null")]
+    [InlineData("{\"version\": 1, \"assets\": [{\"id\": \"7c9e6679-7425-40de-944b-e07fc1f90ae7\", \"kind\": \"TXTR\"}]}", "assets[0].name is missing")]
+    [InlineData("{\"version\": 1, \"assets\": [{\"name\": null, \"id\": \"7c9e6679-7425-40de-944b-e07fc1f90ae7\", \"kind\": \"TXTR\"}]}", "assets[0].name must be a string, found null")]
+    [InlineData("{\"version\": 1, \"assets\": [{\"name\": \"\", \"kind\": \"TXTR\"}]}", "assets[0].id is missing")]
+    [InlineData("{\"version\": 1, \"assets\": [{\"name\": \"\", \"id\": \"7c9e6679-7425-40de-944b-e07fc1f90ae7\"}]}", "assets[0].kind is missing")]
     public void OtherMalformedJson_InvalidData(string json, string fragment)
     {
         Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
@@ -358,10 +351,10 @@ public sealed class AssetMetaReadTests
     }
 
     [Theory]
-    [InlineData("\"nope\"", "$.assets[1].id: is not an asset id")]
-    [InlineData("\"00000000-0000-0000-0000-000000000000\"", "$.assets[1].id: is not an asset id")]
-    [InlineData("\"{7c9e6679-7425-40de-944b-e07fc1f90ae7}\"", "$.assets[1].id: is not an asset id")]
-    [InlineData("5", "$.assets[1].id: is not an asset id")]
+    [InlineData("\"nope\"", "assets[1].id must be an asset id")]
+    [InlineData("\"00000000-0000-0000-0000-000000000000\"", "assets[1].id must be an asset id")]
+    [InlineData("\"{7c9e6679-7425-40de-944b-e07fc1f90ae7}\"", "assets[1].id must be an asset id")]
+    [InlineData("5", "assets[1].id must be an asset id")]
     public void Entries_MalformedId_InvalidData(string id, string fragment)
     {
         string json = $$"""
@@ -382,7 +375,7 @@ public sealed class AssetMetaReadTests
             {"version": 1, "assets": [{"name": "", "id": "0f8fad5b-d9cb-469f-a165-70867728950e", "kind": "ATLS"}, {"name": "b", "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "kind": {{kind}}}]}
             """;
 
-        AssertFailure(AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path), ErrorKind.InvalidData, $"{PathText}: $.assets[1].kind: is not an asset kind");
+        AssertFailure(AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path), ErrorKind.InvalidData, $"{PathText}: assets[1].kind must be an asset kind");
     }
 
     [Fact]

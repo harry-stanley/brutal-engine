@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
@@ -18,7 +19,7 @@ namespace BrutalEngine.Importers.Meta;
 /// files, written only by the importer library.
 /// </para>
 /// <para>
-/// An instance as returned by <see cref="Read"/> is immutable and safe to read from any thread: its
+/// An instance as returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> is immutable and safe to read from any thread: its
 /// <see cref="Assets"/> list is read-only and its <see cref="Settings"/> bytes are its own copy. An instance built
 /// with an object initialiser holds whatever list and memory the caller passed. Equality is the compiler-generated
 /// record equality: <see cref="Settings"/> and <see cref="Assets"/> compare by reference, not by content.
@@ -36,7 +37,7 @@ public sealed record AssetMeta
 
     /// <summary>Gets the importer's settings: the sidecar's <c>settings</c> object as UTF-8 JSON.</summary>
     /// <value>
-    /// The settings object's JSON text as it was read. As returned by <see cref="Read"/>, the memory is a copy owned by
+    /// The settings object's JSON text as it was read. As returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/>, the memory is a copy owned by
     /// this instance and never changed.
     /// </value>
     public required ReadOnlyMemory<byte> Settings { get; init; }
@@ -45,189 +46,477 @@ public sealed record AssetMeta
     /// <value>The <c>assets</c> list of the sidecar, the main asset (name <c>""</c>) first.</value>
     public required IReadOnlyList<AssetMetaEntry> Assets { get; init; }
 
-    /// <summary>The largest sidecar <see cref="Read"/> accepts, in bytes: 1 MiB.</summary>
+    /// <summary>The largest sidecar <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> accepts, in bytes: 1 MiB.</summary>
     internal const int MaxBytes = 1024 * 1024;
 
-    /// <summary>The deepest nesting <see cref="Read"/> accepts: 32 objects or arrays, the root object included.</summary>
+    /// <summary>The deepest nesting <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> accepts: 32 objects or arrays, the root object included.</summary>
     internal const int MaxDepth = 32;
 
     /// <summary>The sidecar format version this reader understands.</summary>
     internal const int FormatVersion = 1;
 
-    /// <summary>Reads a <c>.meta</c> sidecar.</summary>
+    /// <summary>Reads a <c>.meta</c> sidecar and checks it against the property table of the note's section 1.</summary>
     /// <param name="utf8Json">The sidecar's bytes: UTF-8 JSON without a byte-order mark.</param>
     /// <param name="path">The sidecar's path. Only used to name the file in error messages.</param>
     /// <returns>
-    /// <para>The sidecar, or a failure whose message names <paramref name="path"/>. Every failure except the size limit
-    /// also names the line and column (1-based; columns count bytes) where reading stopped, and the property where one
-    /// applies:</para>
-    /// <list type="bullet">
+    /// <para>The sidecar, or a failure whose message is <c>&lt;path&gt;: &lt;problem&gt; (line L, column C)</c>: the path, the
+    /// problem in the importer's words naming the property, and the 1-based line and column (columns count bytes) of the
+    /// offending token. That is the property's value (the second one for a repeated property), the name itself when it
+    /// is unknown or isn't text, and the object's <c>{</c> when a property is missing. The size limit has no position.
+    /// The name of an unknown or repeated property is quoted as the file writes it, escapes included, and cut to 64
+    /// bytes. The failures, in the order they are checked (<see cref="ErrorKind.InvalidData"/> unless stated):</para>
+    /// <list type="number">
     /// <item><description>
-    /// <see cref="ErrorKind.InvalidData"/>: more than 1 MiB (checked before anything is parsed), a leading UTF-8
-    /// byte-order mark, nesting deeper than 32 objects or arrays, malformed JSON (anything
-    /// <see cref="System.Text.Json.Utf8JsonReader"/> refuses, a property that appears twice in one object, a JSON
-    /// <c>null</c> where a value is required), a root that isn't an object, an unknown top-level property, a property of
-    /// the wrong JSON type, <c>version</c> missing, 0 or negative, or an <c>assets</c> entry whose <c>name</c>,
-    /// <c>id</c> or <c>kind</c> is missing, or whose <c>id</c> isn't an <see cref="AssetId"/> text form or whose
-    /// <c>kind</c> isn't an <see cref="AssetKind"/> code.
+    /// Before anything is parsed: more than 1 MiB, then a leading UTF-8 byte-order mark.
     /// </description></item>
     /// <item><description>
-    /// <see cref="ErrorKind.Unsupported"/>: <c>version</c> above 1. The version is checked as soon as the JSON is
-    /// known to be well formed, before the properties, so a newer sidecar whose other properties this reader doesn't
-    /// know is reported as newer.
+    /// While the whole input is read once, the first of these reached: malformed JSON, a root that isn't an object,
+    /// nesting deeper than 32 objects or arrays, a property that appears twice in one object (at any depth), a property
+    /// name that isn't valid Unicode text (at any depth), or a <c>version</c> that isn't a whole number.
+    /// </description></item>
+    /// <item><description>
+    /// <c>version</c> missing, below 1, or above 1 (<see cref="ErrorKind.Unsupported"/>). This comes before the other
+    /// properties, wherever <c>version</c> is, so a newer sidecar whose other properties this reader doesn't know is
+    /// reported as newer.
+    /// </description></item>
+    /// <item><description>
+    /// The other properties, in document order: an unknown top-level property; <c>importer</c> not a string matching
+    /// <c>^[a-z][a-z0-9-]{0,31}$</c>; <c>settingsVersion</c> not a JSON integer from 1 to <see cref="int.MaxValue"/>
+    /// (<c>1.0</c> and <c>"1"</c> included); <c>settings</c> not an object; <c>compression</c>, when present, not exactly
+    /// <c>auto</c>, <c>none</c>, <c>deflate</c> or <c>brotli</c>; <c>assets</c> not an array; or an <c>assets</c> entry
+    /// that isn't an object, whose <c>name</c>, <c>id</c> or <c>kind</c> is missing, whose <c>name</c> isn't a string of
+    /// valid Unicode text, whose <c>id</c> isn't an <see cref="AssetId"/> text form or whose <c>kind</c> isn't an
+    /// <see cref="AssetKind"/> code. A JSON <c>null</c> is never a value of these properties.
+    /// </description></item>
+    /// <item><description>
+    /// The first missing of <c>importer</c>, <c>settingsVersion</c>, <c>settings</c> and <c>assets</c>.
     /// </description></item>
     /// </list>
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
     /// <remarks>
     /// <para>
-    /// This checks the format version and the reading limits only. A missing <c>importer</c> reads as <c>""</c>, a
-    /// missing <c>settingsVersion</c> as 0, a missing <c>settings</c> as empty <see cref="Settings"/> and a missing
-    /// <c>assets</c> as an empty list; the property values themselves, unknown properties inside <c>settings</c> or an
-    /// entry, the order of the entries and <c>compression</c> (which is accepted as a property) aren't checked.
+    /// Not checked here: whether the importer is in the registry, the settings version against the importer's, the
+    /// settings against the importer's schema, unknown properties inside <c>settings</c> or an entry, whether the strings
+    /// in those are valid Unicode text, and the <c>assets</c> entry rules (their count, names, order and unique ids).
     /// </para>
     /// <para>
     /// Deserialisation goes through source-generated metadata, never reflection, so it works under NativeAOT. Safe to
-    /// call from any thread. Allocates the result, and a JSON document for the settings while reading.
+    /// call from any thread. Allocates the result, the property names of the objects while checking, and a JSON
+    /// document for the settings.
     /// </para>
     /// </remarks>
-    public static Result<AssetMeta> Read(ReadOnlySpan<byte> utf8Json, VfsPath path)
+    public static Result<AssetMeta> Read(ReadOnlySpan<byte> utf8Json, VfsPath path) => Read(utf8Json, path, out _);
+
+    /// <summary>
+    /// Reads a sidecar as <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> does and gives its failure as a diagnostic,
+    /// for the import seam.
+    /// </summary>
+    /// <param name="utf8Json">The sidecar's bytes.</param>
+    /// <param name="path">The sidecar's path: the diagnostic's <see cref="ImportDiagnostic.File"/>.</param>
+    /// <param name="diagnostic">
+    /// <c>default</c> on success. On failure: <see cref="DiagnosticSeverity.Error"/>, code <c>BEC1002</c> (a malformed
+    /// sidecar) or <c>BEC1006</c> (a newer version, <see cref="ErrorKind.Unsupported"/>), the problem as
+    /// <see cref="ImportDiagnostic.Message"/>, and its line and column (0 for the size limit). The failure's message is
+    /// this diagnostic as text.
+    /// </param>
+    /// <returns>The sidecar, or the failure.</returns>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
+    internal static Result<AssetMeta> Read(ReadOnlySpan<byte> utf8Json, VfsPath path, out ImportDiagnostic diagnostic)
     {
         if (path.IsDefault)
         {
             throw new ArgumentException("The sidecar path is default(VfsPath); pass the path the bytes were read from.", nameof(path));
         }
 
-        if (utf8Json.Length > MaxBytes)
-        {
-            return Failure(ErrorKind.InvalidData, Invariant($"{path}: the sidecar is {utf8Json.Length} bytes, more than the limit of {MaxBytes} bytes"));
-        }
-
-        if (utf8Json.StartsWith(Utf8ByteOrderMark))
-        {
-            return Failure(ErrorKind.InvalidData, $"{path}: the sidecar starts with a UTF-8 byte-order mark (line 1, column 1)");
-        }
-
+        ErrorKind kind = ErrorKind.InvalidData;
+        string message;
+        int line = 0;
+        int column = 0;
         try
         {
-            if (CheckVersion(utf8Json, path) is { } versionError)
+            if (Check(utf8Json) is not { } problem)
             {
-                return new Result<AssetMeta>(versionError);
+                diagnostic = default;
+
+                // Check has proved the shape the document type declares, and that its names and strings are text, so
+                // this neither fails nor returns null.
+                MetaDocument document = JsonSerializer.Deserialize(utf8Json, MetaJsonContext.Default.MetaDocument)!;
+                return new Result<AssetMeta>(FromDocument(document));
             }
 
-            // CheckVersion has read the whole input as one JSON object, so the document isn't null.
-            MetaDocument document = JsonSerializer.Deserialize(utf8Json, MetaJsonContext.Default.MetaDocument)!;
-            return new Result<AssetMeta>(FromDocument(document));
+            (kind, message) = (problem.Kind, problem.Message);
+            if (problem.Offset >= 0)
+            {
+                (line, column) = Position(utf8Json, problem.Offset);
+            }
         }
         catch (JsonException exception)
         {
-            string property = exception.Path is null ? string.Empty : exception.Path + ": ";
-            long line = (exception.LineNumber ?? 0) + 1;
-            long column = (exception.BytePositionInLine ?? 0) + 1;
-            return Failure(ErrorKind.InvalidData, Invariant($"{path}: {property}{Reason(exception.Message)} (line {line}, column {column})"));
+            // Utf8JsonReader refused the input. Its own reason names reader internals, so only the position is kept.
+            message = "malformed JSON";
+            line = (int)(exception.LineNumber ?? 0) + 1;
+            column = (int)(exception.BytePositionInLine ?? 0) + 1;
         }
+
+        diagnostic = new ImportDiagnostic
+        {
+            Severity = DiagnosticSeverity.Error,
+            Code = kind == ErrorKind.Unsupported ? "BEC1006" : "BEC1002",
+            Message = message,
+            File = path,
+            Line = line,
+            Column = column,
+        };
+        string position = line == 0 ? string.Empty : Invariant($" (line {line}, column {column})");
+        return new Result<AssetMeta>(new EngineError(kind, $"{path}: {message}{position}"));
     }
+
+    /// <summary>The most bytes of a property name that a message quotes.</summary>
+    private const int MaxQuotedBytes = 64;
+
+    private const string ImporterRule =
+        "an importer id: a lower-case ASCII letter, then at most 31 lower-case ASCII letters, digits or '-'";
 
     private static ReadOnlySpan<byte> Utf8ByteOrderMark => [0xEF, 0xBB, 0xBF];
 
+    /// <summary>One level deeper than <see cref="MaxDepth"/>, so the checks report the deeper level in their own words.</summary>
+    private static JsonReaderOptions ReaderOptions => new() { MaxDepth = MaxDepth + 1 };
+
+    /// <summary>The first problem of the input, or <see langword="null"/> when it is a sidecar this reader accepts.</summary>
+    /// <exception cref="JsonException">The input isn't well-formed JSON.</exception>
+    private static Problem? Check(ReadOnlySpan<byte> utf8Json) =>
+        utf8Json.Length > MaxBytes ? new Problem(Invariant($"the sidecar is {utf8Json.Length} bytes, more than the limit of {MaxBytes} bytes"), -1)
+        : utf8Json.StartsWith(Utf8ByteOrderMark) ? new Problem("the sidecar starts with a UTF-8 byte-order mark", 0)
+        : CheckVersion(utf8Json) ?? CheckProperties(utf8Json);
+
     /// <summary>
-    /// Reads the whole input once with the depth limit, so malformed JSON throws wherever it is, and checks the root is
-    /// an object and its <c>version</c> is 1. Other properties are skipped: a newer sidecar is reported as newer
-    /// before its properties are judged by this version's rules.
+    /// Reads the whole input once, so malformed JSON throws wherever it is, and checks the nesting depth, repeated
+    /// property names in every object, that the root is an object and that its <c>version</c> is 1. The other
+    /// properties are judged only afterwards: a newer sidecar is reported as newer before this version's rules.
     /// </summary>
-    /// <returns>The version error, or <see langword="null"/> when the version is 1.</returns>
-    /// <exception cref="JsonException">The input isn't well-formed JSON, or nests deeper than <see cref="MaxDepth"/>.</exception>
-    private static EngineError? CheckVersion(ReadOnlySpan<byte> utf8Json, VfsPath path)
+    /// <returns>The problem, or <see langword="null"/> when the input is well formed and its version is 1.</returns>
+    /// <exception cref="JsonException">The input isn't well-formed JSON.</exception>
+    private static Problem? CheckVersion(ReadOnlySpan<byte> utf8Json)
     {
-        Utf8JsonReader reader = new(utf8Json, new JsonReaderOptions { MaxDepth = MaxDepth });
+        Utf8JsonReader reader = new(utf8Json, ReaderOptions);
         _ = reader.Read();
         if (reader.TokenType != JsonTokenType.StartObject)
         {
-            return Error(ErrorKind.InvalidData, path, "the sidecar must be a JSON object", utf8Json, reader.TokenStartIndex);
+            return new Problem("the sidecar must be a JSON object", reader.TokenStartIndex);
         }
 
         long rootAt = reader.TokenStartIndex;
         long versionAt = -1;
         int version = 0;
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
-        {
-            bool isVersion = reader.ValueTextEquals("version"u8);
-            _ = reader.Read();
-            if (!isVersion)
-            {
-                reader.Skip();
-                continue;
-            }
 
-            if (versionAt >= 0)
-            {
-                return Error(ErrorKind.InvalidData, path, "version appears more than once", utf8Json, reader.TokenStartIndex);
-            }
-
-            versionAt = reader.TokenStartIndex;
-            if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt32(out version))
-            {
-                return Error(ErrorKind.InvalidData, path, "version must be a whole number", utf8Json, versionAt);
-            }
-        }
-
-        // The rest of the input may only be whitespace: the reader throws on anything after the root object.
+        // The property names of each open object or array, the innermost last; null for an array.
+        List<HashSet<string>?> open = [new HashSet<string>(StringComparer.Ordinal)];
         while (reader.Read())
         {
+            if (reader.TokenType == JsonTokenType.PropertyName)
+            {
+                string? name = Text(ref reader);
+                if (name is null)
+                {
+                    return new Problem("a property name isn't valid Unicode text", reader.TokenStartIndex);
+                }
+
+                ReadOnlySpan<byte> rawName = reader.ValueSpan;
+                bool repeated = !open[^1]!.Add(name);
+                bool isVersion = open.Count == 1 && name == "version";
+                _ = reader.Read();
+                if (repeated)
+                {
+                    return new Problem(Quote(rawName) + " appears more than once", reader.TokenStartIndex);
+                }
+
+                if (isVersion)
+                {
+                    versionAt = reader.TokenStartIndex;
+                    if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt32(out version))
+                    {
+                        return new Problem("version must be a whole number", versionAt);
+                    }
+                }
+            }
+
+            if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+            {
+                if (open.Count == MaxDepth)
+                {
+                    return new Problem(Invariant($"the sidecar nests deeper than {MaxDepth} objects or arrays"), reader.TokenStartIndex);
+                }
+
+                open.Add(reader.TokenType == JsonTokenType.StartObject ? new HashSet<string>(StringComparer.Ordinal) : null);
+            }
+            else if (reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray)
+            {
+                open.RemoveAt(open.Count - 1);
+            }
         }
 
-        return versionAt < 0 ? Error(ErrorKind.InvalidData, path, "version is missing", utf8Json, rootAt)
-            : version > FormatVersion ? Error(ErrorKind.Unsupported, path, Invariant($"version {version} is newer than this reader"), utf8Json, versionAt)
-            : version < FormatVersion ? Error(ErrorKind.InvalidData, path, Invariant($"version {version} isn't a sidecar version; the first is {FormatVersion}"), utf8Json, versionAt)
+        return versionAt < 0 ? new Problem("version is missing", rootAt)
+            : version > FormatVersion ? new Problem(Invariant($"version {version} is newer than this reader"), versionAt, ErrorKind.Unsupported)
+            : version < FormatVersion ? new Problem(Invariant($"version {version} isn't a sidecar version; the first is {FormatVersion}"), versionAt)
             : null;
     }
 
+    /// <summary>
+    /// Checks the top-level properties of input <see cref="CheckVersion"/> has accepted: each known, of its JSON type
+    /// and following its rule, in document order; then that the required ones are present.
+    /// </summary>
+    private static Problem? CheckProperties(ReadOnlySpan<byte> utf8Json)
+    {
+        Utf8JsonReader reader = new(utf8Json, ReaderOptions);
+        _ = reader.Read();
+        long rootAt = reader.TokenStartIndex;
+        MetaProperty found = MetaProperty.None;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            MetaProperty property = Identify(ref reader);
+            if (property == MetaProperty.None)
+            {
+                return new Problem(
+                    Quote(reader.ValueSpan) + " isn't a sidecar property; the properties are version, importer, settingsVersion, settings, compression and assets",
+                    reader.TokenStartIndex);
+            }
+
+            found |= property;
+            _ = reader.Read();
+            Problem? problem = property switch
+            {
+                MetaProperty.Importer => CheckImporter(ref reader),
+                MetaProperty.SettingsVersion => CheckSettingsVersion(ref reader),
+                MetaProperty.Settings => CheckSettings(ref reader),
+                MetaProperty.Compression => CheckCompression(ref reader),
+                MetaProperty.Assets => CheckAssets(ref reader),
+                _ => null, // version: CheckVersion has checked it.
+            };
+            if (problem is not null)
+            {
+                return problem;
+            }
+        }
+
+        string? missing = (found & MetaProperty.Importer) == 0 ? "importer"
+            : (found & MetaProperty.SettingsVersion) == 0 ? "settingsVersion"
+            : (found & MetaProperty.Settings) == 0 ? "settings"
+            : (found & MetaProperty.Assets) == 0 ? "assets"
+            : null;
+        return missing is null ? null : new Problem(missing + " is missing", rootAt);
+    }
+
+    private static MetaProperty Identify(ref Utf8JsonReader reader) => Text(ref reader) switch
+    {
+        "version" => MetaProperty.Version,
+        "importer" => MetaProperty.Importer,
+        "settingsVersion" => MetaProperty.SettingsVersion,
+        "settings" => MetaProperty.Settings,
+        "compression" => MetaProperty.Compression,
+        "assets" => MetaProperty.Assets,
+        _ => MetaProperty.None,
+    };
+
+    private static Problem? CheckImporter(ref Utf8JsonReader reader) =>
+        Text(ref reader) is { } id && IsImporterId(id)
+            ? null
+            : Expected(ref reader, "importer", ImporterRule, JsonTokenType.String);
+
+    /// <summary>Whether <paramref name="id"/> matches <c>^[a-z][a-z0-9-]{0,31}$</c>.</summary>
+    private static bool IsImporterId(string id)
+    {
+        if (id.Length is 0 or > 32 || !char.IsAsciiLetterLower(id[0]))
+        {
+            return false;
+        }
+
+        foreach (char c in id.AsSpan(1))
+        {
+            if (!char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '-')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static Problem? CheckSettingsVersion(ref Utf8JsonReader reader) =>
+        reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int settingsVersion) && settingsVersion >= 1
+            ? null
+            : Expected(ref reader, "settingsVersion", "a whole number from 1 to 2147483647", JsonTokenType.Number);
+
+    private static Problem? CheckSettings(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            return Expected(ref reader, "settings", "an object", JsonTokenType.StartObject);
+        }
+
+        reader.Skip();
+        return null;
+    }
+
+    private static Problem? CheckCompression(ref Utf8JsonReader reader) =>
+        Text(ref reader) is "auto" or "none" or "deflate" or "brotli"
+            ? null
+            : Expected(ref reader, "compression", "\"auto\", \"none\", \"deflate\" or \"brotli\"", JsonTokenType.String);
+
+    private static Problem? CheckAssets(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            return Expected(ref reader, "assets", "an array", JsonTokenType.StartArray);
+        }
+
+        for (int index = 0; reader.Read() && reader.TokenType != JsonTokenType.EndArray; index++)
+        {
+            if (CheckEntry(ref reader, index) is { } problem)
+            {
+                return problem;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Checks one <c>assets</c> entry's shape: an object with a string <c>name</c>, an <c>id</c> and a <c>kind</c>.</summary>
+    private static Problem? CheckEntry(ref Utf8JsonReader reader, int index)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            return Expected(ref reader, Invariant($"assets[{index}]"), "an object", JsonTokenType.StartObject);
+        }
+
+        long entryAt = reader.TokenStartIndex;
+        bool name = false;
+        bool id = false;
+        bool kind = false;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            string? property = Text(ref reader);
+            _ = reader.Read();
+            string? expected = property switch
+            {
+                "name" => Text(ref reader) is null ? "a string" : null,
+                "id" => AssetId.TryParse(Text(ref reader), out _)
+                    ? null
+                    : "an asset id: 32 hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero",
+                "kind" => AssetKind.TryFromCode(Text(ref reader), out _) ? null : "an asset kind: four ASCII letters or digits",
+                _ => null, // Other entry properties aren't checked here.
+            };
+            if (expected is not null)
+            {
+                return Expected(ref reader, Invariant($"assets[{index}].{property}"), expected, JsonTokenType.String);
+            }
+
+            name |= property == "name";
+            id |= property == "id";
+            kind |= property == "kind";
+            reader.Skip();
+        }
+
+        string? missing = !name ? "name" : !id ? "id" : !kind ? "kind" : null;
+        return missing is null ? null : new Problem(Invariant($"assets[{index}].{missing} is missing"), entryAt);
+    }
+
+    /// <summary>
+    /// The problem at the reader's current value: "<paramref name="property"/> must be <paramref name="expected"/>", and
+    /// what was found when the value isn't a <paramref name="type"/> token or is a string that isn't text.
+    /// </summary>
+    private static Problem Expected(ref Utf8JsonReader reader, string property, string expected, JsonTokenType type)
+    {
+        string found = reader.TokenType != type ? ", found " + Describe(reader.TokenType)
+            : type == JsonTokenType.String && Text(ref reader) is null ? ", found text that isn't valid Unicode"
+            : string.Empty;
+        return new Problem($"{property} must be {expected}{found}", reader.TokenStartIndex);
+    }
+
+    /// <summary>
+    /// The text of the reader's current name or string, or <see langword="null"/> when the token is neither or isn't
+    /// valid Unicode: the reader accepts an escaped lone surrogate and bytes that aren't UTF-8, and only throws when the
+    /// text is asked for. Every name and string is read through this, so that such text fails at its position.
+    /// </summary>
+    private static string? Text(ref Utf8JsonReader reader)
+    {
+        try
+        {
+            return reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName ? reader.GetString() : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A property name as a message quotes it: as the file writes it, still escaped (JSON allows no raw LF, CR, ESC or
+    /// other character below U+0020 in a name), and at most <see cref="MaxQuotedBytes"/> bytes of it, then <c>...</c>
+    /// when it is longer. The cut never splits a character.
+    /// </summary>
+    private static string Quote(ReadOnlySpan<byte> rawName)
+    {
+        int end = Math.Min(rawName.Length, MaxQuotedBytes);
+        while (end < rawName.Length && (rawName[end] & 0xC0) == 0x80)
+        {
+            end--; // The first byte left out continues a UTF-8 sequence: leave out its start too.
+        }
+
+        return Encoding.UTF8.GetString(rawName[..end]) + (end < rawName.Length ? "..." : string.Empty);
+    }
+
+    /// <summary>A value token's JSON type in words.</summary>
+    private static string Describe(JsonTokenType token) => token switch
+    {
+        JsonTokenType.String => "a string",
+        JsonTokenType.Number => "a number",
+        JsonTokenType.True or JsonTokenType.False => "a boolean",
+        JsonTokenType.Null => "null",
+        JsonTokenType.StartObject => "an object",
+        _ => "an array",
+    };
+
     private static AssetMeta FromDocument(MetaDocument document)
     {
-        MetaEntryDocument[] entries = document.Assets ?? [];
-        var assets = new AssetMetaEntry[entries.Length];
-        for (int i = 0; i < entries.Length; i++)
+        var assets = new AssetMetaEntry[document.Assets.Length];
+        for (int i = 0; i < assets.Length; i++)
         {
-            assets[i] = new AssetMetaEntry(entries[i].Name, entries[i].Id, entries[i].Kind);
+            assets[i] = new AssetMetaEntry(document.Assets[i].Name, document.Assets[i].Id, document.Assets[i].Kind);
         }
 
         return new AssetMeta
         {
-            Importer = document.Importer ?? string.Empty,
+            Importer = document.Importer,
             SettingsVersion = document.SettingsVersion,
-            Settings = document.Settings.ValueKind == JsonValueKind.Undefined
-                ? ReadOnlyMemory<byte>.Empty
-                : JsonMarshal.GetRawUtf8Value(document.Settings).ToArray(),
+            Settings = JsonMarshal.GetRawUtf8Value(document.Settings).ToArray(),
             Assets = Array.AsReadOnly(assets),
         };
     }
 
-    /// <summary>An error naming the path and the 1-based line and byte column of <paramref name="offset"/>.</summary>
-    private static EngineError Error(ErrorKind kind, VfsPath path, string reason, ReadOnlySpan<byte> utf8Json, long offset)
+    /// <summary>The 1-based line and byte column of <paramref name="offset"/>.</summary>
+    private static (int Line, int Column) Position(ReadOnlySpan<byte> utf8Json, long offset)
     {
         // The reader counts a line at each LF (a CR is whitespace), and so does this.
         ReadOnlySpan<byte> before = utf8Json[..(int)offset];
-        int line = before.Count((byte)'\n') + 1;
-        long column = offset - before.LastIndexOf((byte)'\n');
-        return new EngineError(kind, Invariant($"{path}: {reason} (line {line}, column {column})"));
+        return (before.Count((byte)'\n') + 1, before.Length - before.LastIndexOf((byte)'\n'));
     }
-
-    /// <summary>
-    /// The reason in a <see cref="JsonException"/>'s message, without the position System.Text.Json appends
-    /// (<c> Path: ... | LineNumber: ... | BytePositionInLine: ...</c>, 0-based): the caller adds its own, 1-based.
-    /// </summary>
-    private static string Reason(string message)
-    {
-        int cut = message.IndexOf(" Path: ", StringComparison.Ordinal);
-        if (cut < 0)
-        {
-            cut = message.IndexOf(" LineNumber: ", StringComparison.Ordinal);
-        }
-
-        return cut < 0 ? message : message[..cut];
-    }
-
-    private static Result<AssetMeta> Failure(ErrorKind kind, string message) => new(new EngineError(kind, message));
 
     private static string Invariant(FormattableString text) => FormattableString.Invariant(text);
+
+    /// <summary>A problem the checks found: its message, the byte offset of the offending token (-1: none) and its kind.</summary>
+    private readonly record struct Problem(string Message, long Offset, ErrorKind Kind = ErrorKind.InvalidData);
+
+    /// <summary>The top-level properties of a sidecar, as flags so the checks can note which are present.</summary>
+    [Flags]
+    private enum MetaProperty
+    {
+        None = 0,
+        Version = 1,
+        Importer = 2,
+        SettingsVersion = 4,
+        Settings = 8,
+        Compression = 16,
+        Assets = 32,
+    }
 }
