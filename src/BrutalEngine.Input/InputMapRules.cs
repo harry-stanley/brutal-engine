@@ -82,10 +82,7 @@ internal static class InputMapRules
 
                 if (InputActionRules.FirstError(actions[a]) is { } error)
                 {
-                    string rule = error.Rule.ToString(CultureInfo.InvariantCulture);
-                    return error.Binding is int b
-                        ? Fail(mapName, $"context '{contextName}' action {a} binding {b}: {rule}")
-                        : Fail(mapName, $"context '{contextName}' action {a}: {rule}");
+                    return Fail(mapName, $"context '{contextName}' action {a}{error.Place}: {error.Rule}");
                 }
             }
         }

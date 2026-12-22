@@ -36,7 +36,9 @@ public sealed class InputMap
     /// <summary>The number of actions in the map, across all its contexts: 0 to 4,096.</summary>
     public int ActionCount { get; }
 
-    /// <summary>Copies a definition and checks the map's and its actions' rules, creating a map from the copy.</summary>
+    /// <summary>
+    /// Copies a definition and checks the rules of the map, its actions and their bindings, creating a map from the copy.
+    /// </summary>
     /// <remarks>
     /// <para>
     /// The definition records are immutable, but the lists they hold may not be, so the copy is a new definition whose
@@ -61,9 +63,19 @@ public sealed class InputMap
     /// <see cref="CompositeKind.Axis2D"/> and <see cref="CompositeKind.Vector2"/> composites.
     /// </para>
     /// <para>
-    /// A failure's message starts with the map and where the rule failed, then names the rule, for example
-    /// <c>input map 'player': context 'gameplay' action 3: name 'Jump' doesn't match [a-z0-9][a-z0-9._-]{0,63}</c> or
-    /// <c>input map 'player': context 'gameplay' action 3 binding 0: 5 modifiers, expected at most 4</c>.
+    /// Then the structure of its bindings, each rule again checked over every binding before the next.
+    /// <see cref="InputBinding.Control"/> is <c>default</c> exactly when <see cref="InputBinding.Composite"/> isn't
+    /// <see cref="CompositeKind.None"/>. A composite has each part of its kind exactly once, in any order, and no other.
+    /// The parts of an <see cref="CompositeKind.Axis1D"/> or <see cref="CompositeKind.Axis2D"/> are button-like. Those of
+    /// a <see cref="CompositeKind.Vector2"/> aren't, and are all delta controls (<see cref="InputControl.IsDelta"/>) or
+    /// all level controls (<see cref="ControlKind.MousePosition"/>).
+    /// </para>
+    /// <para>
+    /// A failure's message starts with the map and where the rule failed (down to the index of a binding and
+    /// of a part), then names the rule, for example
+    /// <c>input map 'player': context 'gameplay' action 3: name 'Jump' doesn't match [a-z0-9][a-z0-9._-]{0,63}</c>,
+    /// <c>input map 'player': context 'gameplay' action 3 binding 0: 5 modifiers, expected at most 4</c> or
+    /// <c>input map 'player': context 'gameplay' action 3 binding 2 part 1: Up part, expected each of X, Y once</c>.
     /// </para>
     /// </remarks>
     /// <param name="definition">The definition. Not changed, and not kept.</param>

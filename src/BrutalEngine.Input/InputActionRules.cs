@@ -6,8 +6,9 @@ namespace BrutalEngine.Input;
 /// <summary>
 /// The rules <see cref="InputMap.Create"/> checks on one action, after its name. In order: the number of bindings,
 /// each binding's modifiers, the action's processors and then each binding's, the press threshold, the key repeat, the
-/// action's kind, and whether that kind takes each binding. Every binding passes a rule before the next rule runs.
-/// Allocates only the error. Stateless and thread-safe.
+/// action's kind, whether that kind takes each binding, and the rules of <see cref="InputBindingRules"/>. Every binding
+/// passes a rule before the next rule runs. Allocates (see <see cref="InputBindingRules"/>); not used in a frame.
+/// Stateless and thread-safe.
 /// </summary>
 internal static class InputActionRules
 {
@@ -23,10 +24,10 @@ internal static class InputActionRules
     /// <summary>Checks a copied action.</summary>
     /// <param name="action">The action, with no null in it.</param>
     /// <returns>
-    /// The first failure, as the rule's message and the index of the binding that broke it (<see langword="null"/>
-    /// when it's the action itself), or <see langword="null"/>.
+    /// The first failure, as the rule's message and the place that broke it (<c> binding 2 part 1</c>, with its leading
+    /// space; <see langword="null"/> when it's the action itself), or <see langword="null"/>.
     /// </returns>
-    public static (int? Binding, FormattableString Rule)? FirstError(InputActionDefinition action)
+    public static (FormattableString? Place, FormattableString Rule)? FirstError(InputActionDefinition action)
     {
         IReadOnlyList<InputBinding> bindings = action.Bindings;
         if (bindings.Count > MaxBindings)
@@ -39,7 +40,7 @@ internal static class InputActionRules
             int modifiers = bindings[b].Modifiers.Count;
             if (modifiers > MaxModifiers)
             {
-                return (b, $"{modifiers} modifiers, expected at most {MaxModifiers}");
+                return ($" binding {b}", $"{modifiers} modifiers, expected at most {MaxModifiers}");
             }
         }
 
@@ -52,7 +53,7 @@ internal static class InputActionRules
         {
             if (bindings[b].Processors.Count > MaxProcessors)
             {
-                return (b, TooManyProcessors(bindings[b].Processors.Count));
+                return ($" binding {b}", TooManyProcessors(bindings[b].Processors.Count));
             }
         }
 
@@ -77,11 +78,11 @@ internal static class InputActionRules
         {
             if (KindError(action.Kind, bindings[b]) is { } rule)
             {
-                return (b, rule);
+                return ($" binding {b}", rule);
             }
         }
 
-        return null;
+        return InputBindingRules.FirstError(action);
     }
 
     private static FormattableString TooManyProcessors(int count) =>

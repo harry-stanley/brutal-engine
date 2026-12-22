@@ -340,7 +340,7 @@ public sealed class ControlTextTests
     [InlineData((ControlKind)99, 1u, "kind-99:1")]
     public void ToString_NonFactoryValue_WritesRejectedText(ControlKind kind, uint code, string written)
     {
-        InputControl control = Forge(kind, code);
+        InputControl control = Forged.Control(kind, code);
 
         Assert.Equal(written, control.ToString());
         Assert.False(InputControl.TryParse(written, out _));
@@ -406,12 +406,4 @@ public sealed class ControlTextTests
         ControlKind.MousePosition => InputControl.ForMousePosition((AxisComponent)code),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
-
-    // A control no factory makes. InputControl declares its code first (offset 0) and its kind second (offset 4), and
-    // InputControlTests.Layout_SizeAndFields pins its 8 bytes; every supported target is little-endian.
-    private static InputControl Forge(ControlKind kind, uint code)
-    {
-        ulong raw = code | ((ulong)kind << 32);
-        return Unsafe.As<ulong, InputControl>(ref raw);
-    }
 }
