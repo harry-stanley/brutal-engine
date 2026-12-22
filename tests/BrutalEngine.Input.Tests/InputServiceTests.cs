@@ -169,10 +169,11 @@ public sealed partial class InputServiceTests
     public void Members_OtherThread_Throw(string member, bool valid)
     {
         InputService service = Player();
+        InputMap map = service.Map;
         ActionId jump = service.GetButton("jump").Id;
         Exception? failure = null;
 
-        Thread thread = new(() => failure = Record.Exception(() => Call(service, member, valid, jump)));
+        Thread thread = new(() => failure = Record.Exception(() => Call(service, member, valid, map, jump)));
         thread.Start();
 
         Assert.True(thread.Join(_timeout));
@@ -181,7 +182,7 @@ public sealed partial class InputServiceTests
         Assert.Equal(Environment.CurrentManagedThreadId, e.ExpectedThreadId);
 
         // On the service's own thread the call succeeds, or its arguments are refused.
-        Exception? own = Record.Exception(() => Call(service, member, valid, jump));
+        Exception? own = Record.Exception(() => Call(service, member, valid, map, jump));
         Assert.True(valid ? own is null : own is ArgumentException);
     }
 
@@ -221,11 +222,12 @@ public sealed partial class InputServiceTests
         return checksum;
     }
 
-    private static void Call(InputService service, string member, bool valid, ActionId id)
+    private static void Call(InputService service, string member, bool valid, InputMap map, ActionId id)
     {
         _ = member switch
         {
             "get_Map" => service.Map,
+            nameof(InputService.SetMap) => SetMap(service, valid ? map : null!),
             nameof(InputService.GetButton) => service.GetButton(valid ? "jump" : null!),
             nameof(InputService.GetAxis1D) => service.GetAxis1D(valid ? "steer" : null!),
             nameof(InputService.GetAxis2D) => service.GetAxis2D(valid ? "move" : null!),

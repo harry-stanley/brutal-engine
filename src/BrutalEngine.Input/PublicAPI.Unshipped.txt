@@ -140,6 +140,7 @@ BrutalEngine.Input.InputService.GetButton(string! name) -> BrutalEngine.Input.Bu
 BrutalEngine.Input.InputService.GetName(BrutalEngine.Input.ActionId action) -> string!
 BrutalEngine.Input.InputService.InputService(BrutalEngine.Input.InputOptions! options) -> void
 BrutalEngine.Input.InputService.Map.get -> BrutalEngine.Input.InputMap!
+BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
 BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Input.ActionId action) -> bool
 BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.ProcessorKind.Deadzone = 1 -> BrutalEngine.Input.ProcessorKind

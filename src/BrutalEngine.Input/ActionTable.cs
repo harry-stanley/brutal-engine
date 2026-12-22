@@ -11,20 +11,30 @@ namespace BrutalEngine.Input;
 /// </summary>
 internal sealed class ActionTable
 {
+    /// <summary>The most names a table holds: a slot is 16 bits in an <see cref="ActionId"/>.</summary>
+    public const int MaxActions = ushort.MaxValue + 1;
+
     private readonly Dictionary<string, int> _slots = new(StringComparer.Ordinal);
     private readonly List<(string Name, ActionKind Kind)> _actions = [];
 
     /// <summary>
-    /// Adds the map's actions the table doesn't have, in the map's order: its contexts, then each one's actions.
-    /// Allocates.
+    /// Adds the map's actions the table doesn't have, in the map's order: its contexts, then each one's actions. The
+    /// whole map is checked first, so a refused map leaves the table as it was. Allocates.
     /// </summary>
     /// <param name="map">The map.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The table has one of the map's names with another kind, or the map's new names would take it past
+    /// <see cref="MaxActions"/>.
+    /// </exception>
     public void Add(InputMap map)
     {
+        ThrowIfRefused(map);
         foreach (InputActionDefinition action in Actions(map))
         {
-            _slots.Add(action.Name, _actions.Count);
-            _actions.Add((action.Name, action.Kind));
+            if (_slots.TryAdd(action.Name, _actions.Count))
+            {
+                _actions.Add((action.Name, action.Kind));
+            }
         }
     }
 
@@ -48,4 +58,28 @@ internal sealed class ActionTable
 
     private static IEnumerable<InputActionDefinition> Actions(InputMap map) =>
         map.Definition.Contexts.SelectMany(context => context.Actions);
+
+    // A valid map has each action name once, across all its contexts (InputMapRules), so counting the names the table
+    // doesn't have counts the slots the map needs.
+    private void ThrowIfRefused(InputMap map)
+    {
+        int count = _actions.Count;
+        foreach (InputActionDefinition action in Actions(map))
+        {
+            if (!TryFind(action.Name, out _, out ActionKind kind))
+            {
+                count++;
+                if (count > MaxActions)
+                {
+                    throw new InvalidOperationException(
+                        $"Input map '{map.Name}': action '{action.Name}' would be the service's 65,537th different action name, and a service holds at most 65,536.");
+                }
+            }
+            else if (kind != action.Kind)
+            {
+                throw new InvalidOperationException(
+                    $"Input map '{map.Name}': action '{action.Name}' is of kind {action.Kind}, but an earlier map of the service has it as {kind}, the kind its ids keep.");
+            }
+        }
+    }
 }
