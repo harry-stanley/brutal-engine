@@ -216,6 +216,28 @@ public sealed class AudioMixerSetupJsonTests
         Assert.Equal("{\n  \"version\": 1\n}", Encoding.UTF8.GetString(new AudioMixerSetup().ToJson()));
     }
 
+    [Fact]
+    public void ValuesBesideADefault_AreWritten()
+    {
+        AudioBusSetup[] buses =
+        [
+            new() { Name = "above", Volume = MathF.BitIncrement(1f), Pan = float.Epsilon },
+            new() { Name = "below", Volume = MathF.BitDecrement(1f), Pan = -float.Epsilon },
+        ];
+
+        AssertSame(buses, AssertRead(Encoding.UTF8.GetString(new AudioMixerSetup { Buses = buses }.ToJson())).Buses);
+    }
+
+    // It means the same as no parent, but isn't the property's default.
+    [Fact]
+    public void ParentMaster_IsWritten()
+    {
+        byte[] written = new AudioMixerSetup { Buses = [_wind with { Parent = "master" }] }.ToJson();
+
+        Assert.Equal("name=\"wind\" parent=\"master\"", Text(JsonElement.Parse(written).GetProperty("buses")[0]));
+        Assert.Equal("master", AssertRead(Encoding.UTF8.GetString(written)).Buses[0].Parent);
+    }
+
     [Theory]
     [InlineData("volume NaN", "bus 1 'wind': Volume is NaN, expected 0 to 4")]
     [InlineData("used name", "bus 1 'sfx': the name is already used by bus 0")]
@@ -263,30 +285,39 @@ public sealed class AudioMixerSetupJsonTests
         Assert.Equal(copy, setup.ToJson());
     }
 
-    // As many buses and effects as a setup may have, with the longest names and numbers: far below the 1 MiB FromJson takes.
+    // The largest JSON the rules allow, far below the 1 MiB FromJson takes: every bus a setup may list, the longest names,
+    // and 4 effects each of the kind with the longest text. Every number needs 9 digits, the most a float does, in the
+    // longest form of its range. The size was worked out with another JSON writer in the same layout.
     [Fact]
     public void LargestSetup_IsReadBack()
     {
-        var effect = AudioEffectSettings.Compressor(new(-12.345678f, 12.345678f, 12.345678f, 1234.5678f, 12.345678f));
+        var effect = AudioEffectSettings.Compressor(
+            new(ThresholdDb: -1.42117315E-05f, Ratio: 12.0879135f, AttackMs: 0.118496455f, ReleaseMs: 126.870895f, MakeupDb: 1.42117315E-05f));
+        string[] names =
+        [
+            .. Enumerable.Range(0, MixerSetups.MaxUserBuses).Select(i => $"{i}".PadLeft(64, 'a')), "master", "music", "sfx", "ui", "voice",
+        ];
+
+        // Every parent is a longest name, but for the first bus's, which leads to master, and master's.
         AudioBusSetup[] buses =
         [
-            .. Enumerable.Range(0, MixerSetups.MaxUserBuses).Select(i => new AudioBusSetup
+            .. names.Select(name => new AudioBusSetup
             {
-                Name = $"{i}".PadLeft(64, 'a'),
-                Parent = "0".PadLeft(64, 'a'),
-                Volume = 0.12345678f,
-                Pan = -0.12345678f,
+                Name = name,
+                Parent = name == "master" ? null : name == names[0] ? "master" : names[0],
+                Volume = 1.42117315E-05f,
+                Pan = -1.42117315E-05f,
                 Mute = true,
                 Solo = true,
                 Effects = [effect, effect, effect, effect],
             }),
         ];
-        buses[0] = buses[0] with { Parent = null };
 
         byte[] written = new AudioMixerSetup { Buses = buses }.ToJson();
 
         AssertSame(buses, AssertRead(Encoding.UTF8.GetString(written)).Buses);
-        Assert.InRange(written.Length, 50_000, MaxBytes / 8);
+        Assert.Equal(64, buses.Length);
+        Assert.Equal(78_890, written.Length);
     }
 
     // What the mapping refuses, after the serializer has read the whole file: without a position.
