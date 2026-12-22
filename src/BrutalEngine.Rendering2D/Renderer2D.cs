@@ -345,7 +345,8 @@ public sealed class Renderer2D : IDisposable
     /// <exception cref="StaleHandleException">
     /// The texture of a drawn sprite isn't live on the device, or a view's label isn't. Or an image isn't live any more: its
     /// swapchain was recreated or destroyed since, or the device recovered. An older image that is still live isn't noticed.
-    /// Or <paramref name="commands"/> is another device's open frame, in which a pass may have been recorded by then.
+    /// Or <paramref name="commands"/> is another device's open frame, in which a pass may have been recorded by then. That
+    /// isn't always noticed: a view that clears its whole target and has no sprite is recorded there without an error.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// A drawn sprite has no texture (<see cref="WhiteTexture"/> is one for sprites of one colour), or one that can't be
