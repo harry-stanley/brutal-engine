@@ -107,7 +107,7 @@ internal sealed class ButtonRig(InputMap map)
 
     /// <summary>
     /// Makes calls, each followed by what the action must read after it in the frame's view and in that of the fixed steps:
-    /// <c>held +1 | idle</c>. A call is <c>step</c>, or a frame's events.
+    /// <c>held +1 | idle</c>. A call is <c>step</c>, <c>rebase</c>, or a frame's events.
     /// </summary>
     public void AssertBothViews(string action, params string[] callsAndReads)
     {
@@ -120,13 +120,17 @@ internal sealed class ButtonRig(InputMap map)
 
     public void Call(string call)
     {
-        if (call == "step")
+        switch (call)
         {
-            Service.BeginFixedStep();
-        }
-        else
-        {
-            Frame(call);
+            case "step":
+                Service.BeginFixedStep();
+                break;
+            case "rebase":
+                Service.Rebase();
+                break;
+            default:
+                Frame(call);
+                break;
         }
     }
 

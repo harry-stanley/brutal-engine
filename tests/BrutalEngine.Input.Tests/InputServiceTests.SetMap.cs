@@ -179,6 +179,12 @@ public sealed partial class InputServiceTests
         }
     }
 
+    private static object? Rebase(InputService service)
+    {
+        service.Rebase();
+        return null;
+    }
+
     private static object? SetMap(InputService service, InputMap map)
     {
         service.SetMap(map);

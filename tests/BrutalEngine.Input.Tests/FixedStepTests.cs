@@ -30,6 +30,16 @@ public sealed partial class FixedStepTests
             ["+Space", "held +1 | idle", "step", "held +1 | held +1", "-Space +Space", "held +1 - | held +1", "step", "held +1 - | held +1 -"] },
         { "mouse delta over a frame with zero steps", "look",
             ["move=3,4", "3 4 | 0 0", "move=1,-6", "1 -6 | 0 0", "step", "1 -6 | 4 -2", "step", "1 -6 | 0 0", "", "0 0 | 0 0"] },
+        { "Rebase while the key of a button is held, then steps in that frame", "jump",
+            ["+Space", "held +1 | idle", "rebase", "idle | idle", "step", "idle | idle", "step", "idle | idle", "-Space", "idle | idle", "step", "idle | idle"] },
+        { "a press and release still pending, then Rebase", "jump",
+            ["+Space -Space", "idle +1 - | idle", "rebase", "idle | idle", "step", "idle | idle"] },
+        { "repeats of a key held across Rebase", "menu",
+            ["+Down", "held +1 | idle", "step", "held +1 | held +1", "rebase", "idle | idle", "~Down ~Down", "idle | idle", "step", "idle | idle"] },
+        { "half a wheel notch before Rebase, half after", "next",
+            ["wheel=0,0.5", "idle | idle", "rebase", "idle | idle", "wheel=0,0.5", "idle | idle", "step", "idle | idle"] },
+        { "a key held across Rebase, released, then pressed again", "jump",
+            ["+Space", "held +1 | idle", "rebase", "idle | idle", "-Space", "idle | idle", "+Space", "held +1 | idle", "step", "held +1 | held +1"] },
     };
 
     [Theory]
@@ -37,7 +47,10 @@ public sealed partial class FixedStepTests
     public void NoteTable_BothViews(string row, string action, string[] callsAndReads)
     {
         Assert.NotEmpty(row);
-        new ButtonRig(Map(Button("jump", "key:Space"), Axis("look", Look))).AssertBothViews(action, callsAndReads);
+        ButtonRig rig = new(Map(
+            Button("jump", "key:Space"), Button("menu", "key:Down") with { KeyRepeat = true }, Button("next", "mouse-wheel:Y+"), Axis("look", Look)));
+
+        rig.AssertBothViews(action, callsAndReads);
     }
 
     // The step that gets the edges of a frame without steps gets those of its own frame too, whatever made them.

@@ -17,9 +17,9 @@ namespace BrutalEngine.Input;
 /// actions that use one of its controls are evaluated from these counts. No other button can have changed.
 /// </para>
 /// <para>
-/// Only a press that the evaluator is told of counts. A key or mouse button that was already down when it was created is
-/// masked: it holds no control, its release only takes the mask off, and it has to be pressed again to count. Nothing has
-/// to be carried over from one evaluator to the next for that, so a mask can't outlive its key.
+/// Only a press that the evaluator is told of counts. A key or mouse button that was already down when it was created, or
+/// at the last <see cref="Rebase"/>, is masked: it holds no control, its release only takes the mask off, and it has to be
+/// pressed again to count. Nothing has to be kept about it for that, so a mask can't outlive its key.
 /// </para>
 /// <para>
 /// A notch of the wheel holds its control only while the buttons that use it are evaluated. So the control is up again
@@ -261,6 +261,29 @@ internal sealed class ActionEvaluator
             state.AddEdgesOf(in _pendingEdges[action]);
             _pendingEdges[action] = default;
         }
+    }
+
+    /// <summary>
+    /// Starts over: masks every key and mouse button that is down, forgets the edges, what is pending and the parts of a
+    /// notch, and evaluates every action for both results from what is left, without an edge.
+    /// </summary>
+    /// <param name="position">The pointer's position.</param>
+    public void Rebase(Vector2 position)
+    {
+        Array.Clear(_isCounted);
+        Array.Clear(_holders);
+        Array.Clear(_amounts);
+        Array.Clear(_partialNotches);
+        Array.Clear(_pendingEdges);
+        _pendingMotion = Vector2.Zero;
+        _pendingWheel = Vector2.Zero;
+
+        // With nothing held every button reads 0. An axis can still read the position.
+        Array.Clear(_states);
+        Array.Clear(_fixedStates);
+        SetAmounts(ControlKind.MousePosition, position);
+        EvaluateAxes(Vector2.Zero, Vector2.Zero, _values);
+        EvaluateAxes(Vector2.Zero, Vector2.Zero, _fixedValues);
     }
 
     private static ulong Pack(InputControl control) => Pack(control.Kind, control.Code);

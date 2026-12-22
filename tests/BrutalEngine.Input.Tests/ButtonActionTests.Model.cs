@@ -197,6 +197,11 @@ public sealed partial class ButtonActionTests
             Reach("a map with axes only", map.Length > 0 && map.All(action => action.Kind != ActionKind.Button));
             Reach("a dropped action", _reads.Any(read => read.Value.IsPressed && map.All(action => action.Name != read.Key)));
             _map = map;
+            Rebase();
+        }
+
+        public void Rebase()
+        {
             _reads.Clear();
             _values.Clear();
             _notches.Clear();
@@ -204,6 +209,9 @@ public sealed partial class ButtonActionTests
             {
                 _held[source] = (_held[source].Controls, true);
             }
+
+            _motion = _wheel = Vector2.Zero;
+            EvaluateAxes();
         }
 
         public void Frame(Event[] events, bool wasSkipped)
@@ -222,6 +230,11 @@ public sealed partial class ButtonActionTests
             }
 
             Array.ForEach(events, Step);
+            EvaluateAxes();
+        }
+
+        private void EvaluateAxes()
+        {
             foreach (InputActionDefinition axis in _map.Where(action => action.Kind != ActionKind.Button))
             {
                 _values[axis.Name] = ValueOf(axis);
