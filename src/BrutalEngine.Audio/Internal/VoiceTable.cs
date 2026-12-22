@@ -7,13 +7,12 @@ using BrutalEngine.Core.Memory;
 namespace BrutalEngine.Audio.Internal;
 
 /// <summary>
-/// The engine's voices as the owner thread sees them: the handles of a fixed number of slots, and for each slot what its
-/// voice plays (the object table) and its completion word (docs/design/audio.md section 4).
+/// The engine's voices as the owner thread sees them: the handles of a fixed number of slots, and for each slot what the
+/// owner thread notes of its voice and its completion word (docs/design/audio.md section 4).
 /// </summary>
 /// <remarks>
 /// <para>
-/// A live voice holds one reference on its clip, which this table releases. Owner thread only, except <see cref="Report"/>.
-/// Only the constructor allocates.
+/// Owner thread only, except <see cref="Report"/>. Only the constructor allocates.
 /// </para>
 /// <para>
 /// A completion word is 64 bits: the voice's generation in the high 32, the finish reason in bits 8 to 15 and the state in
@@ -63,14 +62,11 @@ internal sealed unsafe class VoiceTable : IDisposable
     internal ref readonly VoiceEntry this[Handle voice] => ref _entries[voice.Index];
 
     /// <summary>Makes a voice live. Never throws while <see cref="HasFreeSlot"/> is true.</summary>
-    /// <param name="entry">
-    /// What it plays; the table fills in the voice. The caller has taken the voice's reference on the clip; the table
-    /// releases it.
-    /// </param>
+    /// <param name="entry">What to note of it; the table fills in the voice.</param>
     /// <returns>The voice's handle.</returns>
     internal Handle Add(in VoiceEntry entry)
     {
-        Debug.Assert(HasFreeSlot, "The caller checks HasFreeSlot before it takes the clip's reference.");
+        Debug.Assert(HasFreeSlot, "The caller checks HasFreeSlot first.");
         Handle voice = _handles.Allocate();
         _entries[voice.Index] = entry;
         _entries[voice.Index].Voice = voice;
@@ -121,8 +117,8 @@ internal sealed unsafe class VoiceTable : IDisposable
     }
 
     /// <summary>
-    /// Ends every live voice the audio side has reported finished: notes the reason, frees the handle and releases the
-    /// reference on the clip.
+    /// Ends every live voice the audio side has reported finished: notes the reason and frees the handle. The reference on
+    /// the clip goes with <see cref="SourceTable.CollectDone"/>.
     /// </summary>
     internal void CollectFinished()
     {
@@ -138,8 +134,8 @@ internal sealed unsafe class VoiceTable : IDisposable
             if (IsReportOn(entry.Voice, word) && StateOf(word) == AudioVoiceState.Finished)
             {
                 entry.FinishReason = (AudioFinishReason)(byte)(word >> ReasonShift);
+                entry.Clip = null;
                 _handles.Free(entry.Voice);
-                ReleaseClip(ref entry);
             }
         }
     }
@@ -158,28 +154,12 @@ internal sealed unsafe class VoiceTable : IDisposable
             ref _words[voice.Index], ((ulong)voice.Generation << GenerationShift) | ((ulong)reason << ReasonShift) | (ulong)state);
     }
 
-    /// <summary>
-    /// Releases every live voice's reference on its clip, then frees the completion words. Call it once the audio side has
-    /// stopped; the table isn't used after it.
-    /// </summary>
+    /// <summary>Frees the completion words. Call it once the audio side has stopped; the table isn't used after it.</summary>
     public void Dispose()
     {
-        foreach (ref VoiceEntry entry in _entries.AsSpan())
-        {
-            ReleaseClip(ref entry);
-        }
-
         // Sound: the block came from this allocator; Free ignores the null left by an earlier Dispose.
         _allocator.Free(_words);
         _words = null;
-    }
-
-    // Forgets the clip before releasing it, so no failure releases one voice's reference twice.
-    private static void ReleaseClip(ref VoiceEntry entry)
-    {
-        AudioClip? clip = entry.Clip;
-        entry.Clip = null;
-        clip?.ReleaseVoiceReference();
     }
 
     private static bool IsReportOn(Handle voice, ulong word) => (uint)(word >> GenerationShift) == voice.Generation;

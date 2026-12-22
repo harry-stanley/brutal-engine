@@ -66,6 +66,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
     private readonly NativeRing<AudioCommand> _commands;
     private readonly VoiceTable _table;
+    private readonly SourceTable _sources;
     private readonly INativeAllocator _allocator;
     private readonly int _sampleRate;
     private readonly int _shortestFade;
@@ -75,14 +76,16 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
     /// <summary>Creates a mixer at frame 0, with no voice.</summary>
     /// <param name="commands">The ring the commands come from; borrowed.</param>
-    /// <param name="table">What the voices play, and where the mixer reports on them; borrowed.</param>
+    /// <param name="table">Where the mixer reports on the voices; borrowed.</param>
+    /// <param name="sources">What the voices play; borrowed.</param>
     /// <param name="sampleRate">The output's frames per second, by which the lengths of fades are counted.</param>
     /// <param name="allocator">Where the mixer's memory comes from; it must outlive the mixer.</param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
-    internal Mixer(NativeRing<AudioCommand> commands, VoiceTable table, int sampleRate, INativeAllocator allocator)
+    internal Mixer(NativeRing<AudioCommand> commands, VoiceTable table, SourceTable sources, int sampleRate, INativeAllocator allocator)
     {
         _commands = commands;
         _table = table;
+        _sources = sources;
         _allocator = allocator;
         _sampleRate = sampleRate;
         _shortestFade = (sampleRate + ShortestFadesPerSecond - 1) / ShortestFadesPerSecond;
@@ -176,24 +179,26 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         Volatile.Write(ref _nextFrame, blockStart + BlockFrames);
     }
 
-    // Copies all the voice needs, so the entry isn't read again. The voice's reference keeps the clip's samples alive
-    // until it is reported finished.
+    // Copies all the voice needs, so the source isn't read again. Its reference keeps the clip's samples alive until the
+    // mixer marks it done.
     private void Play(ref MixVoice voice, in AudioCommand command, long blockStart)
     {
-        ref readonly VoiceEntry entry = ref _table[command.Voice];
-        AudioClip? clip = entry.Clip;
-        Debug.Assert(clip is not null, "The owner thread fills in the entry before it queues the play command.");
+        int place = (int)command.Parameters[AudioCommand.SourceWord];
+        ref readonly VoiceSource source = ref _sources[place];
+        AudioClip? clip = source.Clip;
+        Debug.Assert(clip is not null && source.Voice == command.Voice, "The owner thread fills in the source before it queues the play.");
         Debug.Assert(voice.Voice.IsNull, "The owner thread reuses a slot only once its voice was reported finished.");
         float fadeIn = command.GetParameter(AudioCommand.FadeWord);
         voice = new MixVoice
         {
             Voice = command.Voice,
+            Source = place,
             Samples = clip.SampleData,
             Format = clip.SampleFormat,
             Channels = clip.Format.Channels,
             SampleCount = (int)clip.SampleCount,
             SampleRate = clip.Format.SampleRate,
-            Cursor = new ClipCursor(clip.FrameCount, entry.StartFrame, entry.LoopStartFrame, entry.Loops),
+            Cursor = new ClipCursor(clip.FrameCount, source.StartFrame, source.LoopStartFrame, source.Loops),
             StartAt = command.Frame > 0 ? command.Frame : blockStart,
             StopAt = long.MaxValue,
             Reported = AudioVoiceState.Pending,
@@ -336,9 +341,11 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         }
     }
 
-    // The mixer is done with the clip before it reports: the owner thread may free the samples as soon as it reads that.
+    // Nothing reads the clip behind the done word: the owner thread may free the samples as soon as it sees that. The report
+    // comes second, so whoever reads it finds the source done too.
     private void Finish(ref MixVoice voice)
     {
+        _sources.Finish(voice.Source);
         _table.Report(voice.Voice, AudioVoiceState.Finished, voice.IsStopping ? voice.StopReason : AudioFinishReason.Ended);
         voice = default;
     }

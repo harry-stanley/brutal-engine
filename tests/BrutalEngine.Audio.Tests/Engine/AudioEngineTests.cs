@@ -212,14 +212,14 @@ public sealed class AudioEngineTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1, 1, 1, 256, 128, 4)]
-    [InlineData(32, 4, 2, 512, 128, 16)]
-    [InlineData(33, 5, 3, 1024, 256, 32)]
-    [InlineData(64, 8, 32, 4096, 256, 32)]
-    [InlineData(100, 3, 255, 8192, 512, 16)]
-    [InlineData(1024, 64, 256, 65_536, 4096, 256)]
+    [InlineData(1, 1, 1, 256, 128, 4, 10)]
+    [InlineData(32, 4, 2, 512, 128, 16, 72)]
+    [InlineData(33, 5, 3, 1024, 256, 32, 74)]
+    [InlineData(64, 8, 32, 4096, 256, 32, 144)]
+    [InlineData(100, 3, 255, 8192, 512, 16, 225)]
+    [InlineData(1024, 64, 256, 65_536, 4096, 256, 2304)]
     public void Create_SizesRingsAndTables_FromOptions(
-        int maxVoices, int maxStreams, int maxScopes, int commandCapacity, int eventCapacity, int streamEventCapacity)
+        int maxVoices, int maxStreams, int maxScopes, int commandCapacity, int eventCapacity, int streamEventCapacity, int sources)
     {
         AudioEngineOptions options = Options() with
         {
@@ -236,6 +236,7 @@ public sealed class AudioEngineTests : IDisposable
         Assert.Equal(eventCapacity, engine.EventRingCapacity);
         Assert.Equal(streamEventCapacity, engine.StreamEventRingCapacity);
         Assert.Equal(maxVoices, engine.VoiceSlots);
+        Assert.Equal(sources, engine.Sources.Places);
         Assert.Equal(maxScopes, engine.ScopeSlots);
         nuint[] expectedBlocks =
         [

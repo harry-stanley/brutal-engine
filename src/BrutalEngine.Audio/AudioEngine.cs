@@ -33,8 +33,9 @@ namespace BrutalEngine.Audio;
 /// (<see cref="AudioEngineOptions.CommandCapacity"/> commands of 64 bytes each), the audio-event ring (2 x
 /// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two), one 8-byte completion word per
 /// voice, and the mixer's block of 256 stereo frames and its record of each voice in native memory, and the
-/// worker-to-owner ring (4 x <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two) and the
-/// voice and scope tables in managed memory. Only the staging buffer, which holds the calls made since the last
+/// worker-to-owner ring (4 x <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice
+/// and scope tables and the table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places, and a
+/// quarter of that number or 8 more, whichever is larger) in managed memory. Only the staging buffer, which holds the calls made since the last
 /// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call, or the
 /// stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take them), keeps its
 /// new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a growth and a
@@ -55,6 +56,11 @@ public sealed class AudioEngine : IAudioEngine
     private const int ExtraEventSlots = 64;
     private const int StreamEventSlotsPerStream = 4;
 
+    // The source table of the same section: a voice's slot can be free again before the mixer is done with its clip.
+    private const int SourcesPerVoice = 2;
+    private const int MinExtraSources = 8;
+    private const int VoicesPerExtraSource = 4;
+
     private const string LogCategoryName = "Audio";
 
     private readonly ThreadAffinity _owner;
@@ -66,6 +72,7 @@ public sealed class AudioEngine : IAudioEngine
     private readonly ManagedRing<StreamEventEntry> _streamEvents;
     private readonly CommandStaging _staging;
     private readonly VoiceTable _voices;
+    private readonly SourceTable _sources;
     private readonly Mixer _mixer;
     private readonly HandleAllocator _scopes;
     private AudioTime _time;
@@ -83,6 +90,7 @@ public sealed class AudioEngine : IAudioEngine
         int streamSlots = (int)BitOperations.RoundUpToPowerOf2((uint)(StreamEventSlotsPerStream * options.MaxStreams));
         _streamEvents = new ManagedRing<StreamEventEntry>(streamSlots);
         _scopes = new HandleAllocator(options.MaxScopes, options.MaxScopes);
+        _sources = new SourceTable((SourcesPerVoice * options.MaxVoices) + Math.Max(MinExtraSources, options.MaxVoices / VoicesPerExtraSource));
         _voices = new VoiceTable(options.MaxVoices, allocator);
         try
         {
@@ -90,7 +98,7 @@ public sealed class AudioEngine : IAudioEngine
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, log);
-            _mixer = new Mixer(_commands, _voices, _outputFormat.SampleRate, allocator);
+            _mixer = new Mixer(_commands, _voices, _sources, _outputFormat.SampleRate, allocator);
         }
         catch
         {
@@ -181,7 +189,9 @@ public sealed class AudioEngine : IAudioEngine
             _staging.PublishTo(_commands);
         }
 
+        // The mixer is done with a voice's clip before it reports the voice finished, so in this order one Update sees both.
         _voices.CollectFinished();
+        _sources.CollectDone();
         _time = _mixer.NextFrame;
     }
 
@@ -193,7 +203,7 @@ public sealed class AudioEngine : IAudioEngine
         ObjectDisposedException.ThrowIf(clip.IsDisposed, clip);
         options.Validate();
         ThrowIfPastEnd(clip, options);
-        if (!_voices.HasFreeSlot)
+        if (!_voices.HasFreeSlot || !_sources.HasFreePlace)
         {
             return default;
         }
@@ -202,8 +212,10 @@ public sealed class AudioEngine : IAudioEngine
         // buffer's growth, then the reference, which a Dispose of the clip on another thread can still refuse.
         _staging.EnsureRoom();
         clip.AddVoiceReference();
-        Handle voice = _voices.Add(new VoiceEntry
+        Handle voice = _voices.Add(new VoiceEntry { Clip = clip });
+        int source = _sources.Add(new VoiceSource
         {
+            Voice = voice,
             Clip = clip,
             StartFrame = options.StartFrame,
             LoopStartFrame = options.LoopStartFrame < 0 ? clip.LoopStartFrame : options.LoopStartFrame,
@@ -215,6 +227,7 @@ public sealed class AudioEngine : IAudioEngine
         command.SetParameter(AudioCommand.PanWord, options.Pan);
         command.SetParameter(AudioCommand.FadeWord, options.FadeInSeconds);
         command.Parameters[AudioCommand.PausedWord] = options.StartPaused ? 1u : 0u;
+        command.Parameters[AudioCommand.SourceWord] = (uint)source;
         _staging.Stage(in command);
         return new AudioVoice(voice);
     }
@@ -283,7 +296,7 @@ public sealed class AudioEngine : IAudioEngine
     }
 
     /// <summary>
-    /// Disposes the engine on the owner thread: releases every live voice's reference on its clip, so a clip disposed
+    /// Disposes the engine on the owner thread: releases every reference its voices hold on clips, so a clip disposed
     /// before frees its samples now, then frees the engine's native memory. Never disposes a clip, the backend or a given
     /// allocator. Later calls do nothing.
     /// </summary>
@@ -303,6 +316,7 @@ public sealed class AudioEngine : IAudioEngine
         // Section 9's order: the device, the stream worker and sources first once they exist, then the voices' clips, then
         // the effects; the engine's native memory is freed last. The backend and a given allocator are borrowed and stay
         // as they are, and the engine's own HeapAllocator is stateless, so it holds nothing more to release.
+        _sources.Dispose();
         _voices.Dispose();
         _mixer.Dispose();
         _staging.Dispose();
@@ -356,9 +370,15 @@ public sealed class AudioEngine : IAudioEngine
     /// <returns><see langword="false"/> when no published command is left.</returns>
     internal bool TryTakeCommand(out AudioCommand command) => _commands.TryRead(out command);
 
-    /// <summary>Gets what the voice in a slot plays, as the audio side reads it once it has taken the play command.</summary>
-    /// <param name="voice">The voice a taken command names.</param>
-    /// <returns>The entry of the voice's slot.</returns>
+    /// <summary>
+    /// Gets what the voices play. For tests that stand in for the mixer, which alone reads it and marks its places done
+    /// otherwise.
+    /// </summary>
+    internal SourceTable Sources => _sources;
+
+    /// <summary>Gets what the owner thread notes of the voice in a slot.</summary>
+    /// <param name="voice">A voice this engine issued.</param>
+    /// <returns>The entry of the voice's slot, which can have another voice by now.</returns>
     internal VoiceEntry GetEntry(Handle voice) => _voices[voice];
 
     /// <summary>
@@ -366,7 +386,9 @@ public sealed class AudioEngine : IAudioEngine
     /// <see cref="Update"/>. For tests that stand in for the mixer, which makes every report otherwise.
     /// </summary>
     /// <param name="voice">A voice whose play command the audio side has taken.</param>
-    /// <param name="state">Its state. After <see cref="AudioVoiceState.Finished"/> the audio side is done with the voice.</param>
+    /// <param name="state">
+    /// Its state. Before it reports <see cref="AudioVoiceState.Finished"/>, the audio side marks the voice's source done.
+    /// </param>
     /// <param name="reason">Why it finished; <see cref="AudioFinishReason.None"/> with any other state.</param>
     internal void ReportVoice(Handle voice, AudioVoiceState state, AudioFinishReason reason) => _voices.Report(voice, state, reason);
 

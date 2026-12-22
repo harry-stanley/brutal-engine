@@ -64,13 +64,15 @@ public sealed class VoiceTests
         Assert.Equal(-0.25f, EngineRig.Parameter(command, 2));
         Assert.Equal(1.5f, EngineRig.Parameter(command, 3));
 
-        // The paused word, then three words no option uses yet: the bus, the scope and the priority aren't sent.
-        Assert.Equal([1u, 0u, 0u, 0u], [command.Parameters[4], command.Parameters[5], command.Parameters[6], command.Parameters[7]]);
-        VoiceEntry entry = rig.Engine.GetEntry(command.Voice);
-        Assert.Same(clip, entry.Clip);
-        Assert.Equal(11, entry.StartFrame);
-        Assert.Equal(7, entry.LoopStartFrame);
-        Assert.Equal(3, entry.Loops);
+        // The paused word, a stop's reason, the place of the source, and a word nothing uses yet: the bus, the scope and the
+        // priority aren't sent.
+        Assert.Equal([1u, 0u, 1u, 0u], [command.Parameters[4], command.Parameters[5], command.Parameters[6], command.Parameters[7]]);
+        VoiceSource source = rig.Engine.Sources[1];
+        Assert.Equal(voice.Value, source.Voice);
+        Assert.Same(clip, source.Clip);
+        Assert.Equal(11, source.StartFrame);
+        Assert.Equal(7, source.LoopStartFrame);
+        Assert.Equal(3, source.Loops);
 
         // Taking the command isn't a report: the voice stays pending until the audio side says otherwise.
         rig.Engine.Update();
@@ -90,9 +92,9 @@ public sealed class VoiceTests
         AudioVoice voice = rig.Engine.Play(rig.Clip(frames: 100, loopStart: 40), options);
 
         // Frame 99, the last one, passes for both options. A start in the past is recorded as given.
-        VoiceEntry entry = rig.Engine.GetEntry(voice.Value);
-        Assert.Equal(expected, entry.LoopStartFrame);
-        Assert.Equal(99, entry.StartFrame);
+        VoiceSource source = rig.Engine.Sources[rig.SourceOf(voice)];
+        Assert.Equal(expected, source.LoopStartFrame);
+        Assert.Equal(99, source.StartFrame);
         rig.Engine.Update();
         AudioCommand command = Assert.Single(rig.TakeCommands());
         Assert.Equal(-5, command.Frame);
@@ -472,6 +474,68 @@ public sealed class VoiceTests
     }
 
     [Fact]
+    public void Update_FinishedVoice_KeepsItsClipUntilTheSourceIsDone()
+    {
+        // The handle and the slot are free as soon as the voice is reported finished, and its samples when the audio side has
+        // marked the source done, whatever has the slot by then.
+        using EngineRig rig = new(maxVoices: 1);
+        AudioClip clip = rig.Clip();
+        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions());
+        int place = rig.SourceOf(voice);
+        clip.Dispose();
+        rig.Engine.ReportVoice(voice.Value, AudioVoiceState.Finished, AudioFinishReason.Ended);
+        rig.Engine.Update();
+        AudioVoice next = rig.Engine.Play(rig.Clip(), new AudioPlayOptions());
+        rig.Engine.Update();
+
+        Assert.Equal(new Handle(0, 2), next.Value);
+        Assert.Equal(1, EngineRig.VoiceReferences(clip));
+        Assert.Equal(2, rig.ClipMemory.LiveAllocationCount);
+
+        rig.Engine.Sources.Finish(place);
+        Assert.Equal(2, rig.ClipMemory.LiveAllocationCount);
+        rig.Engine.Update();
+        rig.Engine.Update();
+
+        Assert.Equal(0, EngineRig.VoiceReferences(clip));
+        Assert.Equal(1, rig.ClipMemory.LiveAllocationCount);
+        Assert.True(rig.Engine.IsPlaying(next));
+    }
+
+    [Fact]
+    public void Play_SourceTableFull_ReturnsNone_ChangesNothing()
+    {
+        // The audio side reports each voice finished and is done with none of the clips, so a slot is free for every play. The
+        // table has 2 x 1 + 8 places.
+        using EngineRig rig = new(maxVoices: 1);
+        AudioClip clip = rig.Clip();
+        var voices = new AudioVoice[10];
+        for (int i = 0; i < voices.Length; i++)
+        {
+            voices[i] = rig.Engine.Play(clip, new AudioPlayOptions());
+            Assert.False(voices[i].IsNone);
+            rig.Engine.ReportVoice(voices[i].Value, AudioVoiceState.Finished, AudioFinishReason.Ended);
+            rig.Engine.Update();
+        }
+
+        Assert.Equal(0, rig.Engine.LiveVoices);
+
+        for (int i = 0; i < 10_000; i++)
+        {
+            Assert.Equal(default, rig.Engine.Play(clip, new AudioPlayOptions()));
+        }
+
+        Assert.Equal((0, 0), (rig.Engine.LiveVoices, rig.Engine.StagedCommands));
+        Assert.Equal(10, EngineRig.VoiceReferences(clip));
+
+        // One place is enough for the next voice, on the handle no refused play has taken.
+        rig.Engine.Sources.Finish(rig.SourceOf(voices[4]));
+        rig.Engine.Update();
+        Assert.Equal(new Handle(0, 11), rig.Engine.Play(clip, new AudioPlayOptions()).Value);
+        Assert.Equal(10, EngineRig.VoiceReferences(clip));
+    }
+
+    [Fact]
     public void Update_SlotReused_OldWordDoesNotFinishNewVoice()
     {
         using EngineRig rig = new(maxVoices: 1);
@@ -541,14 +605,16 @@ public sealed class VoiceTests
     [Fact]
     public void Dispose_FinishedVoices_EachReleasedOnce()
     {
-        // One voice live, one reported finished but not collected, and one collected before.
+        // One voice live, one reported finished but not collected, one collected before, and one collected while the audio
+        // side isn't done with its clip.
         using EngineRig rig = new();
         AudioClip clip = rig.Clip();
-        AudioVoice[] voices = rig.PlayMany(clip, 3);
+        AudioVoice[] voices = rig.PlayMany(clip, 4);
         rig.Finish(voices[0]);
+        rig.Engine.ReportVoice(voices[3].Value, AudioVoiceState.Finished, AudioFinishReason.Ended);
         rig.Engine.Update();
         rig.Finish(voices[1]);
-        Assert.Equal(2, EngineRig.VoiceReferences(clip));
+        Assert.Equal((2, 3), (rig.Engine.LiveVoices, EngineRig.VoiceReferences(clip)));
 
         rig.Engine.Dispose();
 
@@ -559,8 +625,8 @@ public sealed class VoiceTests
     [Fact]
     public void AudioSideOnAnotherThread_EveryVoiceFinishes()
     {
-        // The other thread is the audio side: it reads each played voice's clip through the entry the play command
-        // published, then reports the voice finished, while this thread keeps reusing the slots.
+        // The other thread is the audio side: it reads each played voice's clip through the source the play command
+        // published, marks it done and reports the voice finished, while this thread keeps reusing the slots and places.
         const int Plays = 5_000;
         using EngineRig rig = new(maxVoices: 32, commandCapacity: 256);
         AudioClip[] clips = [rig.Clip(frames: 10), rig.Clip(frames: 20)];
@@ -581,9 +647,11 @@ public sealed class VoiceTests
                     }
 
                     // Play i starts at frame i, on the clip with i's parity.
-                    VoiceEntry entry = rig.Engine.GetEntry(command.Voice);
-                    wrong += ReferenceEquals(entry.Clip, clips[command.Frame % 2]) && entry.Voice == command.Voice ? 0 : 1;
-                    rig.Finish(new AudioVoice(command.Voice));
+                    int place = (int)command.Parameters[AudioCommand.SourceWord];
+                    VoiceSource source = rig.Engine.Sources[place];
+                    wrong += ReferenceEquals(source.Clip, clips[command.Frame % 2]) && source.Voice == command.Voice ? 0 : 1;
+                    rig.Engine.Sources.Finish(place);
+                    rig.Engine.ReportVoice(command.Voice, AudioVoiceState.Finished, AudioFinishReason.Ended);
                     taken++;
                 }
             }
@@ -651,6 +719,7 @@ public sealed class VoiceTests
             {
                 if (command.Kind == AudioCommandKind.Play)
                 {
+                    engine.Sources.Finish((int)command.Parameters[AudioCommand.SourceWord]);
                     engine.ReportVoice(command.Voice, AudioVoiceState.Finished, AudioFinishReason.Ended);
                 }
             }

@@ -12,8 +12,8 @@ namespace BrutalEngine.Audio.Internal;
 /// <remarks>
 /// The fields follow the note: what the command does, the voice it targets, the frame it takes effect at and eight
 /// parameter words. Each parameter has its own word whatever the kind, and a word the kind doesn't use is 0. What
-/// belongs to the source of a voice doesn't fit here: it's in the <see cref="VoiceEntry"/> of the voice's slot. A value
-/// copied by the rings; holds no managed reference.
+/// a voice plays doesn't fit here: it's in the <see cref="SourceTable"/>, at the place the source word names. A value copied
+/// by the rings; holds no managed reference.
 /// </remarks>
 [StructLayout(LayoutKind.Sequential, Size = SizeInBytes)]
 internal struct AudioCommand
@@ -42,13 +42,15 @@ internal struct AudioCommand
     /// </summary>
     internal const int ReasonWord = 5;
 
+    /// <summary>The word that holds the place of a play's source in the <see cref="SourceTable"/>.</summary>
+    internal const int SourceWord = 6;
+
     /// <summary>What the command does.</summary>
     internal AudioCommandKind Kind;
 
     /// <summary>
     /// The voice the command targets: its slot and generation. A command can arrive after its voice has finished, so the
-    /// audio side compares the generation with its own record of the slot, never with the <see cref="VoiceEntry"/>, and
-    /// drops the command without a report.
+    /// audio side compares the generation with its own record of the slot, and drops the command without a report.
     /// </summary>
     internal Handle Voice;
 
