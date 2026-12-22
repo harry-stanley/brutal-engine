@@ -192,7 +192,7 @@ public sealed class PngDecoderTests
     {
         // Checks the test's own bomb with the BCL alone, so the bomb row can't pass on a stream that is merely corrupt.
         using var zlib = new ZLibStream(new MemoryStream(PngBuilder.Bomb(1_000)), CompressionMode.Decompress);
-        var output = new MemoryStream();
+        using var output = new MemoryStream();
         zlib.CopyTo(output);
 
         Assert.Equal(1 + (258 * 1_000), output.Length);

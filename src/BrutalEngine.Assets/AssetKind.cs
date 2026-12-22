@@ -115,7 +115,7 @@ public readonly struct AssetKind : IEquatable<AssetKind>
         for (int i = 0; i < CodeLength; i++)
         {
             uint b = (value >> (8 * i)) & 0xFF;
-            if (!IsCodeCharacter(b))
+            if (!IsCodeCharacter((char)b))
             {
                 throw new ArgumentException(
                     string.Create(CultureInfo.InvariantCulture, $"An asset kind value is {CodeLength} ASCII letters or digits, but byte {i} of 0x{value:X8} is 0x{b:X2}."),
@@ -162,8 +162,7 @@ public readonly struct AssetKind : IEquatable<AssetKind>
     public static bool operator !=(AssetKind left, AssetKind right) => !left.Equals(right);
 
     // Whether a character, or a byte of a value, may appear in a code: A-Z, a-z or 0-9.
-    private static bool IsCodeCharacter(uint c) =>
-        (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    private static bool IsCodeCharacter(char c) => char.IsAsciiLetterOrDigit(c);
 
     // The index of the first character of the code that isn't a code character, or -1 when there is none.
     private static int FirstInvalidCharacter(ReadOnlySpan<char> code)

@@ -23,6 +23,7 @@ internal sealed class ConfigFixture : IDisposable
     private LogLevel _runtimeLevel = LogLevel.None;
     private LogLevel _gameLevel = LogLevel.None;
 
+    /// <summary>Creates the harness, whose platform gets the file before the host reads it.</summary>
     /// <param name="contents">The file's text, written as UTF-8 without a byte order mark; <see langword="null"/> for none.</param>
     /// <param name="directory">Puts a directory where the file goes, so it can't be read.</param>
     /// <param name="setup">Runs on the platform after the file is written.</param>
