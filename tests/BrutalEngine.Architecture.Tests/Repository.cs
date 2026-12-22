@@ -45,18 +45,32 @@ internal static class Repository
     }
 
     /// <summary>Every src/*/*.csproj except Roslyn components: the engine libraries the rules apply to.</summary>
-    public static IReadOnlyList<ProjectFile> EngineSourceProjects()
-    {
-        string src = Path.Combine(Root(), "src");
-        return
-        [
-            .. Directory.EnumerateDirectories(src)
-                .SelectMany(directory => Directory.EnumerateFiles(directory, "*.csproj"))
-                .Select(path => new ProjectFile(Path.GetFileNameWithoutExtension(path), Path.GetFullPath(path)))
-                .Where(project => !LayerMap.IsRoslynComponentName(project.Name))
-                .OrderBy(project => project.Name, StringComparer.Ordinal),
-        ];
-    }
+    public static IReadOnlyList<ProjectFile> EngineSourceProjects() => EngineSourceProjectsIn(Root());
+
+    /// <summary>
+    /// The projects the ship gate (ADR-0016) covers: the engine libraries, then every tools/*/*.csproj that declares a
+    /// milestone, then every templates/*/*.csproj, each group in ordinal name order. A tool without a milestone never
+    /// packs, so it isn't listed; a template without one is, because every template ships.
+    /// </summary>
+    public static IReadOnlyList<ProjectFile> ShippedProjects() => ShippedProjectsIn(Root());
+
+    /// <summary><see cref="ShippedProjects"/> of the tree at <paramref name="root"/>, which has all three folders.</summary>
+    public static IReadOnlyList<ProjectFile> ShippedProjectsIn(string root) =>
+    [
+        .. EngineSourceProjectsIn(root),
+        .. Projects(root, "tools").Where(project => ShipGateRule.DeclaresMilestone(File.ReadAllText(project.Path))),
+        .. Projects(root, "templates"),
+    ];
+
+    private static IReadOnlyList<ProjectFile> EngineSourceProjectsIn(string root) =>
+        [.. Projects(root, "src").Where(project => !LayerMap.IsRoslynComponentName(project.Name))];
+
+    /// <summary>Every <c>folder/*/*.csproj</c> under <paramref name="root"/>, in ordinal name order.</summary>
+    private static IEnumerable<ProjectFile> Projects(string root, string folder) =>
+        Directory.EnumerateDirectories(Path.Combine(root, folder))
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.csproj"))
+            .Select(path => new ProjectFile(Path.GetFileNameWithoutExtension(path), Path.GetFullPath(path)))
+            .OrderBy(project => project.Name, StringComparer.Ordinal);
 
     public static ProjectFile ArchitectureTestProject()
     {

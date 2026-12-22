@@ -1,0 +1,12 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <!-- dotnet new template packages (docs/design/publishing.md, section 9). Every project here ships as a package. -->
+  <PropertyGroup>
+    <!-- Packs unless the ship gate turns it off (templates/Directory.Build.targets). -->
+    <IsPackable>true</IsPackable>
+
+    <!-- The ship gate's release milestone (ADR-0016), read from src/Directory.Build.props as tools/Directory.Build.props reads it. -->
+    <BrutalEngineReleaseMilestone>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../src/Directory.Build.props')), '(?is)\A(?!(?:.*&lt;BrutalEngineReleaseMilestone\b){2}).*&lt;BrutalEngineReleaseMilestone&gt;([^&lt;]*)&lt;/BrutalEngineReleaseMilestone&gt;').Groups[1].Value)</BrutalEngineReleaseMilestone>
+  </PropertyGroup>
+</Project>

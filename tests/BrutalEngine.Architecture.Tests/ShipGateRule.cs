@@ -11,12 +11,13 @@ namespace BrutalEngine.Architecture.Tests;
 
 /// <summary>
 /// ADR-0016's ship gate: every engine library's csproj declares <c>BrutalEngineMilestone</c>, the milestone that first
-/// ships it, and never sets <c>IsPackable</c>, which src/Directory.Build.targets derives from the milestone. A library
-/// packs only when its milestone is at most <c>BrutalEngineReleaseMilestone</c>, which only src/Directory.Build.props
-/// sets: a csproj that set it would move the line for itself alone.
+/// ships it, and never sets <c>IsPackable</c>, which src/BrutalEngine.ShipGate.targets derives from the milestone. A
+/// library packs only when its milestone is at most <c>BrutalEngineReleaseMilestone</c>, which only
+/// src/Directory.Build.props sets: a csproj that set it would move the line for itself alone. The same holds for every
+/// template, and for each tool that declares a milestone, which is how a tool opts into packing.
 /// </summary>
 /// <remarks>
-/// A milestone is 1 to 9 decimal digits, set once, unconditionally. src/Directory.Build.targets and
+/// A milestone is 1 to 9 decimal digits, set once, unconditionally. src/BrutalEngine.ShipGate.targets and
 /// .github/scripts/check-packages.sh accept the same values, so the three agree on what packs. MSBuild property names
 /// are case-insensitive, so the rule matches names ignoring case, as MSBuild does, and reports a milestone spelled in
 /// any other case: check-packages.sh reads the exact name, and would otherwise disagree with what MSBuild evaluates.
@@ -24,7 +25,7 @@ namespace BrutalEngine.Architecture.Tests;
 internal static partial class ShipGateRule
 {
     public const string Name =
-        "every engine library declares one integer BrutalEngineMilestone and never sets IsPackable or BrutalEngineReleaseMilestone";
+        "every engine library, tool that packs and template declares one integer BrutalEngineMilestone and never sets IsPackable or BrutalEngineReleaseMilestone";
 
     public const string MilestoneProperty = "BrutalEngineMilestone";
 
@@ -36,7 +37,10 @@ internal static partial class ShipGateRule
     /// Reads every project's milestone and finds the projects that break the rule. Each violation starts with
     /// "<c>name (path): </c>".
     /// </summary>
-    /// <param name="projects">The engine projects, as <see cref="Repository.EngineSourceProjects"/> lists them.</param>
+    /// <param name="projects">
+    /// The projects the gate covers, as <see cref="Repository.ShippedProjects"/> lists them, or the engine libraries alone
+    /// (<see cref="Repository.EngineSourceProjects"/>).
+    /// </param>
     /// <param name="readProject">Returns a project file's text from its full path.</param>
     public static Report Check(IEnumerable<ProjectFile> projects, Func<string, string> readProject)
     {
@@ -64,7 +68,8 @@ internal static partial class ShipGateRule
             if (Properties(document, "IsPackable").Count != 0)
             {
                 isPackableViolations.Add(
-                    $"{prefix}sets IsPackable. src/Directory.Build.targets derives it from {MilestoneProperty} (ADR-0016): remove it.");
+                    $"{prefix}sets IsPackable. The ship gate, which src/Directory.Build.targets and its tools/ and templates/ "
+                    + $"counterparts import, derives it from {MilestoneProperty} (ADR-0016): remove it.");
             }
 
             if (Properties(document, ReleaseMilestoneProperty).Count != 0)
@@ -86,6 +91,25 @@ internal static partial class ShipGateRule
         }
 
         return new Report(milestones, milestoneViolations, isPackableViolations, releaseMilestoneViolations);
+    }
+
+    /// <summary>
+    /// Whether a project file declares a <c>BrutalEngineMilestone</c>, valid or not, in any case, as MSBuild reads names. A
+    /// comment that names the property declares nothing. Text that isn't XML counts, so <see cref="Check"/> reports it
+    /// instead of the project going unseen.
+    /// </summary>
+    public static bool DeclaresMilestone(string projectText)
+    {
+        ArgumentNullException.ThrowIfNull(projectText);
+
+        try
+        {
+            return Properties(XDocument.Parse(projectText), MilestoneProperty).Count != 0;
+        }
+        catch (XmlException)
+        {
+            return true;
+        }
     }
 
     /// <summary>Reads <c>BrutalEngineReleaseMilestone</c> from the text of src/Directory.Build.props.</summary>
