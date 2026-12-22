@@ -77,6 +77,12 @@ check full "image diff result (compiled into the smoke harness)" "tests/TestUtil
 check fast "image diff's own tests" "tests/TestUtilities.Tests/ImageDiffTests.cs"
 check fast "TestUtilities file named like the image diff" "tests/TestUtilities/ImageDiffs.cs"
 check fast "docs page named like the overlay tests" "docs/a.md${nl}docs/tests/BrutalEngine.DebugOverlay.Tests/Gpu.md${nl}src/BrutalEngine.Analyzers/DiscardedStatusResultAnalyzer.cs"
+# The 2D renderer's tests hold Gpu-trait tests over its shader and pipelines.
+check full "2D renderer" "src/BrutalEngine.Rendering2D/Internal/Rendering/SpriteGpuObjects.cs"
+check full "2D renderer shader next to docs" "docs/a.md${nl}src/BrutalEngine.Rendering2D/Shaders/sprite2d.slang"
+check full "2D renderer GPU tests (Gpu trait)" "tests/BrutalEngine.Rendering2D.Tests/Gpu/SpriteShaderGpuTests.cs"
+check full "2D renderer CPU tests (same project)" "tests/BrutalEngine.Rendering2D.Tests/Rect2DTests.cs"
+check docs "docs page named like the 2D renderer" "docs/src/BrutalEngine.Rendering2D/notes.md"
 check full "CI workflow" ".github/workflows/ci.yml"
 check full "pinned natives" "natives/macos-vulkan/pins.env"
 check full "composite action" ".github/actions/setup-software-vulkan/action.yml"

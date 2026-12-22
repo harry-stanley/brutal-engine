@@ -5,18 +5,25 @@ using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Internal.Planning;
+using BrutalEngine.Rendering2D.Internal.Rendering;
 
 namespace BrutalEngine.Rendering2D;
 
 /// <summary>The 2D renderer of one graphics device (docs/design/rendering2d.md, section 1).</summary>
 /// <remarks>
 /// <para>
-/// The renderer doesn't draw yet: it holds how each layer sorts and the working memory that sorting and batching a
-/// frame's sprites needs.
+/// The renderer doesn't draw yet: it holds how each layer sorts, the working memory that sorting and batching a frame's
+/// sprites needs, and the GPU objects every sprite draw shares (the sprite shader, its pipelines for
+/// <see cref="TextureFormat.Rgba8UnormSrgb"/> and <see cref="TextureFormat.Bgra8UnormSrgb"/> targets, two samplers and a
+/// white texture).
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the renderer and disposes it before the device, the logger and a
 /// given allocator, none of which the renderer disposes.
+/// </para>
+/// <para>
+/// Device loss: the renderer doesn't survive one yet. Dispose it before <see cref="GraphicsDevice.Recover"/>, and create
+/// another once the device has recovered.
 /// </para>
 /// <para>
 /// Threading: the renderer belongs to the device's owner thread. Every member, <see cref="Dispose"/> included, checks
@@ -25,33 +32,30 @@ namespace BrutalEngine.Rendering2D;
 /// come last.
 /// </para>
 /// <para>
-/// Allocation: <see cref="Create"/> allocates the renderer and its unmanaged memory, 24 bytes per sprite of
-/// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part. <see cref="Device"/>,
+/// Allocation: <see cref="Create"/> allocates the renderer, its GPU objects and its unmanaged memory, 24 bytes per sprite
+/// of <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part. <see cref="Device"/>,
 /// <see cref="GetLayerSort"/> and <see cref="SetLayerSort"/> allocate nothing, except the exception when one throws.
 /// </para>
 /// </remarks>
 public sealed class Renderer2D : IDisposable
 {
-    // One sprite draw pushes 64 bytes of constants (docs/design/rendering2d.md, section 4).
-    private const int PushConstantBytes = 64;
-
     private readonly ThreadAffinity _owner;
     private readonly GraphicsDevice _device;
+    private readonly SpriteGpuObjects _gpu;
     private readonly SpritePlanScratch _scratch;
 
     // One mode per layer, by the layer's value. Batched is 0, so a new array holds the default.
     private readonly LayerSortMode[] _layerSort = new LayerSortMode[RenderLayer.Count];
     private bool _disposed;
 
-    // The caller checked the options and the device, on the device's thread.
-    private Renderer2D(Renderer2DOptions options)
+    // The caller checked the options and the device, on the device's thread. The scratch frees itself when it fails
+    // part-way, so a constructor that throws leaves nothing allocated; the objects then stay the caller's.
+    private Renderer2D(Renderer2DOptions options, LogCategory log, SpriteGpuObjects gpu)
     {
         _owner = ThreadAffinity.CurrentThread();
         _device = options.Device;
-
-        // Before the unmanaged memory: a disposed logger throws here. The scratch comes last, and frees itself when it
-        // fails part-way, so a constructor that throws leaves nothing allocated.
-        Log = options.Logger.CreateCategory("Rendering2D");
+        Log = log;
+        _gpu = gpu;
         _scratch = new SpritePlanScratch(options.Allocator ?? new HeapAllocator(), options.MaxInstancesPerFrame);
     }
 
@@ -74,14 +78,15 @@ public sealed class Renderer2D : IDisposable
     /// <summary>Creates a renderer for a device, on the device's owner thread.</summary>
     /// <param name="options">The renderer's settings.</param>
     /// <returns>
-    /// The renderer, owned by the caller; or an error, with nothing allocated from the options' allocator:
-    /// <see cref="ErrorKind.Unavailable"/> while the device is lost (<see cref="GraphicsDevice.Recover"/> it first), or
-    /// <see cref="ErrorKind.Unsupported"/> when its <see cref="GraphicsLimits.MaxPushConstantBytes"/> is below the 64
-    /// bytes a sprite draw needs (the message names both numbers).
+    /// The renderer, owned by the caller; or an error, with nothing allocated from the options' allocator and no GPU
+    /// object left: <see cref="ErrorKind.Unavailable"/> while the device is lost (<see cref="GraphicsDevice.Recover"/> it
+    /// first), <see cref="ErrorKind.Unsupported"/> when its <see cref="GraphicsLimits.MaxPushConstantBytes"/> is below the
+    /// 64 bytes a sprite draw needs (the message names both numbers), or the device's own error for the first GPU object it
+    /// can't make.
     /// </returns>
     /// <remarks>
-    /// Load-time work: it allocates the renderer's memory (see the type's remarks). It checks the options, then the
-    /// device, and only then allocates; it makes no GPU object yet.
+    /// Load-time work: it checks the options, then the device, then makes the GPU objects, and last allocates the
+    /// renderer's memory (see the type's remarks). An exception also leaves no GPU object behind.
     /// </remarks>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/>, its <see cref="Renderer2DOptions.Device"/> or its
@@ -114,16 +119,32 @@ public sealed class Renderer2D : IDisposable
         }
 
         int limit = options.Device.Capabilities.Limits.MaxPushConstantBytes;
-        if (limit < PushConstantBytes)
+        if (limit < SpritePushData.Size)
         {
             return new EngineError(
                 ErrorKind.Unsupported,
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Renderer2D.Create: the device's MaxPushConstantBytes is {limit}, and a sprite draw needs {PushConstantBytes}."));
+                    $"Renderer2D.Create: the device's MaxPushConstantBytes is {limit}, and a sprite draw needs {SpritePushData.Size}."));
         }
 
-        return new Renderer2D(options);
+        // Before the GPU objects: a disposed logger throws here.
+        LogCategory log = options.Logger.CreateCategory("Rendering2D");
+        Result<SpriteGpuObjects> gpu = SpriteGpuObjects.Create(options.Device);
+        if (gpu.TryGetError(out EngineError error))
+        {
+            return error;
+        }
+
+        try
+        {
+            return new Renderer2D(options, log, gpu.Value);
+        }
+        catch
+        {
+            gpu.Value.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Returns how a layer orders the sprites that share an order value.</summary>
@@ -160,8 +181,13 @@ public sealed class Renderer2D : IDisposable
         _layerSort[layer.Value] = mode;
     }
 
-    /// <summary>Frees the renderer's memory. Later calls do nothing; every other member then throws.</summary>
-    /// <remarks>Calls nothing on the device, which stays usable, and doesn't dispose the options' allocator.</remarks>
+    /// <summary>
+    /// Frees the renderer's memory and destroys its GPU objects. Later calls do nothing; every other member then throws.
+    /// </summary>
+    /// <remarks>
+    /// The device stays usable, and a frame already submitted may still use the objects: the device keeps each one until
+    /// that frame has completed. Works on a lost device. Doesn't dispose the options' allocator.
+    /// </remarks>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the device's owner thread, even when the renderer is already disposed.
     /// </exception>
@@ -175,6 +201,7 @@ public sealed class Renderer2D : IDisposable
 
         _disposed = true;
         _scratch.Dispose();
+        _gpu.Dispose();
     }
 
     private void ThrowIfUnusable(string apiName)

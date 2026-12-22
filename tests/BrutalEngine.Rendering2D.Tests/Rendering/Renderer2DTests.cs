@@ -41,11 +41,11 @@ public sealed class Renderer2DTests
             _ => rig.Options with { SpriteFilter = (Filter)2 },
         };
 
-        ArgumentException e = Assert.ThrowsAny<ArgumentException>(() => Renderer2D.Create(options));
+        ArgumentException e = Assert.ThrowsAny<ArgumentException>(() => rig.Create(options));
 
         Assert.Equal("options", e.ParamName);
         Assert.Contains(option, e.Message, StringComparison.Ordinal);
-        Assert.Equal(0, rig.RendererMemory.TotalAllocations);
+        AssertNothingMade(rig);
     }
 
     [Theory]
@@ -63,18 +63,33 @@ public sealed class Renderer2DTests
             rig.LoseDevice();
         }
 
-        Result<Renderer2D> created = Renderer2D.Create(rig.Options);
+        Result<Renderer2D> created = rig.Create(rig.Options);
 
         if (expected is null)
         {
-            created.Value.Dispose();
+            Assert.True(created.IsSuccess, created.ToString());
             return;
         }
 
         Assert.False(created.IsSuccess);
         Assert.Equal(expected, created.Error.Kind);
         Assert.Contains(message, created.Error.Message, StringComparison.Ordinal);
+        AssertNothingMade(rig);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(12)]
+    public void Create_GpuObjectFails_ReturnsTheDevicesError(int step)
+    {
+        using RendererRig rig = new();
+        rig.Recorder.FailAt = step;
+
+        Result<Renderer2D> created = rig.Create(rig.Options);
+
+        Assert.Equal(rig.Recorder.Error, created.Error);
         Assert.Equal(0, rig.RendererMemory.TotalAllocations);
+        Assert.Equal(0, rig.Device.Statistics.LiveObjects);
     }
 
     [Fact]
@@ -99,10 +114,10 @@ public sealed class Renderer2DTests
         logger.Dispose();
         Renderer2DOptions options = option == "Device" ? rig.Options with { Device = device } : rig.Options with { Logger = logger };
 
-        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => Renderer2D.Create(options));
+        ObjectDisposedException e = Assert.Throws<ObjectDisposedException>(() => rig.Create(options));
 
         Assert.EndsWith(option, e.ObjectName, StringComparison.Ordinal);
-        Assert.Equal(0, rig.RendererMemory.TotalAllocations);
+        AssertNothingMade(rig);
     }
 
     [Fact]
@@ -112,16 +127,18 @@ public sealed class Renderer2DTests
         _ = rig.Renderer;
         long blocks = rig.RendererMemory.TotalAllocations;
         Assert.NotEqual(0, blocks);
+        int objects = rig.Device.Statistics.LiveObjects;
 
         for (int succeeded = 0; succeeded < blocks; succeeded++)
         {
             PlanningAllocator allocator = new() { FailAfter = succeeded };
 
-            Exception thrown = Assert.ThrowsAny<OutOfMemoryException>(() => Renderer2D.Create(rig.Options with { Allocator = allocator }));
+            Exception thrown = Assert.ThrowsAny<OutOfMemoryException>(() => rig.Create(rig.Options with { Allocator = allocator }));
 
             Assert.Same(allocator.Failure, thrown);
             Assert.Equal(succeeded, allocator.TotalAllocations);
             allocator.ThrowIfLeaks();
+            Assert.Equal(objects, rig.Device.Statistics.LiveObjects);
         }
     }
 
@@ -146,7 +163,7 @@ public sealed class Renderer2DTests
     {
         using RendererRig rig = new();
 
-        using Renderer2D renderer = Renderer2D.Create(rig.Options with { Allocator = null }).Value;
+        Renderer2D renderer = rig.Create(rig.Options with { Allocator = null }).Value;
 
         Assert.Same(rig.Device, renderer.Device);
         Assert.Equal(0, rig.RendererMemory.TotalAllocations);
@@ -258,19 +275,39 @@ public sealed class Renderer2DTests
     {
         using RendererRig rig = new();
         Renderer2D renderer = rig.Renderer;
-        int deviceCalls = rig.Backend.LastDevice!.Calls.Count;
         Assert.NotEqual(0, rig.RendererMemory.LiveAllocations);
+        Assert.NotEqual(0, rig.Device.Statistics.LiveObjects);
 
         renderer.Dispose();
         rig.RendererMemory.ThrowIfLeaks();
+        rig.Device.ThrowIfLeaks();
         renderer.Dispose();
-        Assert.Equal(deviceCalls, rig.Backend.LastDevice.Calls.Count);
 
         // The device and the allocator still work: the device submits a frame, and both serve another renderer.
         Assert.Equal(FrameStatus.Ready, rig.Device.BeginFrame(out CommandList commands));
         Assert.Equal(FrameStatus.Ready, rig.Device.SubmitFrame(commands));
-        using Renderer2D second = Renderer2D.Create(rig.Options).Value;
+        _ = rig.Create(rig.Options).Value;
         Assert.NotEqual(0, rig.RendererMemory.LiveAllocations);
+    }
+
+    [Fact]
+    public void Dispose_LostDevice_FreesEverything()
+    {
+        using RendererRig rig = new();
+        Renderer2D renderer = rig.Renderer;
+        rig.LoseDevice();
+
+        renderer.Dispose();
+
+        rig.RendererMemory.ThrowIfLeaks();
+        rig.Device.ThrowIfLeaks();
+    }
+
+    // The checks come before anything is made: no memory, and nothing asked of the backend.
+    private static void AssertNothingMade(RendererRig rig)
+    {
+        Assert.Equal(0, rig.RendererMemory.TotalAllocations);
+        Assert.Empty(rig.Recorder.Created);
     }
 
     private static LayerSortMode[] Modes(Renderer2D renderer) =>
