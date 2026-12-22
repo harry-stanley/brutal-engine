@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
+using System.Threading;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Assets.Packs;
@@ -19,6 +20,11 @@ public sealed partial class AssetPack
 
     // Written under _readLock.
     private long _readLockHolds;
+
+    // What a content read gives way to (GiveWay): the view reads waiting for the lock, changed with Interlocked, and how
+    // many have got it, written under the lock.
+    private int _waitingViews;
+    private long _servedViews;
 
     /// <summary>Gets how many times reads have taken the lock, for the tests that check a large read releases it between chunks.</summary>
     internal long ReadLockHolds => _readLockHolds;
@@ -43,6 +49,12 @@ public sealed partial class AssetPack
     /// Safe on any thread, also while others read and while <see cref="Dispose"/> runs. The stored bytes are read under
     /// the pack's lock, at most 256 KiB at a time, and checked and decompressed outside it. The arguments are checked
     /// before the pack's disposal.
+    /// </para>
+    /// <para>
+    /// Before each 256 KiB chunk, the read gives way to the streams of <see cref="OpenContent"/>: when any is waiting for
+    /// the lock, it lets one read of one of them go first. So a waiting stream waits for at most one chunk of each
+    /// <see cref="ReadContent"/> already running, plus one more each time another stream's read goes first, and streams
+    /// that are read without a pause can't stop a <see cref="ReadContent"/>.
     /// </para>
     /// <para>
     /// Reading an uncompressed entry allocates nothing, unless the read fails, has to wait for the lock, or the pack's
@@ -152,7 +164,27 @@ public sealed partial class AssetPack
             return;
         }
 
-        ReadChunk(position, chunk);
+        bool nested = _readLock.IsHeldByCurrentThread;
+        _ = Interlocked.Increment(ref _waitingViews);
+        try
+        {
+            _readLock.Enter();
+        }
+        finally
+        {
+            // Also when the wait is interrupted: a view left in the count would hold up every content read for ever.
+            _ = Interlocked.Decrement(ref _waitingViews);
+        }
+
+        try
+        {
+            _servedViews++;
+            ReadLocked(position, chunk, nested);
+        }
+        finally
+        {
+            _readLock.Exit();
+        }
     }
 
     // Reads all of an entry's stored bytes into stored, which has their length, then checks their CRC outside the lock.
@@ -187,18 +219,44 @@ public sealed partial class AssetPack
             : Fail(ErrorKind.InvalidData, Name, $"entry {index} DataCrc32 0x{storedCrc:x8}, expected 0x{computedCrc:x8}");
     }
 
-    // Fills chunk from the file position, in one hold of the lock.
+    // Fills chunk from the file position for a content read, in one hold of the lock, after giving way to a view.
     private void ReadChunk(long position, Span<byte> chunk)
     {
-        // The lock is re-entrant: a hold inside another one lets nobody in when it ends, so it isn't counted.
+        // The lock is re-entrant, and no view can get it while this thread holds it: giving way would never end.
         bool nested = _readLock.IsHeldByCurrentThread;
+        if (!nested)
+        {
+            GiveWay();
+        }
+
         lock (_readLock)
         {
-            ObjectDisposedException.ThrowIf(_stream is null, this);
-            _readLockHolds += nested ? 0 : 1;
-            _stream.Position = position;
-            _stream.ReadExactly(chunk);
+            ReadLocked(position, chunk, nested);
         }
+    }
+
+    // Waits until no view is waiting for the lock, or one has got it since the call. Lock isn't fair: without this, a
+    // content read would nearly always take it for its next chunk before a waiting view wakes up. One view and no more,
+    // so that views that read without a pause can't hold up a content read for ever.
+    private void GiveWay()
+    {
+        long served = Volatile.Read(ref _servedViews);
+        var spinner = new SpinWait();
+        while (Volatile.Read(ref _waitingViews) != 0 && Volatile.Read(ref _servedViews) == served)
+        {
+            spinner.SpinOnce();
+        }
+    }
+
+    // Fills chunk from the file position. The caller holds the lock; nested says that it held it before too.
+    private void ReadLocked(long position, Span<byte> chunk, bool nested)
+    {
+        ObjectDisposedException.ThrowIf(_stream is null, this);
+
+        // A hold inside another one lets nobody in when it ends, so it isn't counted.
+        _readLockHolds += nested ? 0 : 1;
+        _stream.Position = position;
+        _stream.ReadExactly(chunk);
     }
 
     // Decompresses all of an entry's stored bytes into exactly destination.
