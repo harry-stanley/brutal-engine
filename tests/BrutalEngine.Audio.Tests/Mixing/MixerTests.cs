@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using BrutalEngine.Audio.Tests.Engine;
 using Xunit;
 
@@ -278,6 +280,119 @@ public sealed class MixerTests
             Assert.Equal(before, rig.Engine.Time);
             rig.Engine.Update();
             Assert.Equal(new AudioTime(blocks * BlockFrames), rig.Engine.Time);
+        }
+    }
+
+    [Fact]
+    public void Render_DoesNotAllocate()
+    {
+        // 64 voices are live in every block, in each format. They wait, start and end all the time, and a new play takes
+        // each free slot, so the window covers everything a block does.
+        const int Blocks = 10_000;
+        using EngineRig rig = new(maxVoices: 64);
+        AudioClip[] clips =
+        [
+            rig.Clip(ClipPayloadWriter.Int16(1, new short[700])),
+            rig.Clip(ClipPayloadWriter.Int16(2, new short[1_400])),
+            rig.Clip(ClipPayloadWriter.Float32(1, new float[700])),
+            rig.Clip(ClipPayloadWriter.Float32(2, new float[1_400])),
+        ];
+        float[] block = new float[BlockFrames * 2];
+
+        // Warm up the exact calls first, so first-use runtime work isn't counted.
+        int plays = RunBlocks(20);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        plays += RunBlocks(Blocks);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(64, rig.Engine.LiveVoices);
+        Assert.True(plays > 10 * Blocks, $"Only {plays} voices played.");
+
+        int RunBlocks(int count)
+        {
+            int plays = 0;
+            for (int i = 0; i < count; i++)
+            {
+                // The first Update frees the slots of the voices that ended in the last block, the second one publishes.
+                rig.Engine.Update();
+                while (rig.Engine.LiveVoices < 64)
+                {
+                    AudioTime start = new(rig.Engine.Time.Frame + (plays % 300));
+                    _ = rig.Engine.Play(clips[plays++ % 4], new AudioPlayOptions { StartAt = start });
+                }
+
+                rig.Engine.Update();
+                rig.Engine.Mixer.Render(block);
+            }
+
+            return plays;
+        }
+    }
+
+    [Fact]
+    public void TwoThreads_FinishEveryVoice()
+    {
+        // The other thread renders while this one plays and updates. Every sample of the clips is 1, so the sum of one
+        // side is the number of frames played: a voice lost, cut short or mixed twice changes it.
+        const int Plays = 5_000;
+        int[] splits = [100, 256, 7, 513];
+        using EngineRig rig = new(maxVoices: 32);
+        AudioClip[] clips = [Ones(700), Ones(300)];
+        double sum = 0;
+        long frames = 0;
+        Exception? failure = null;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        Thread audio = new(() =>
+        {
+            try
+            {
+                for (int i = 0; !stop.IsCancellationRequested; i++)
+                {
+                    Add(rig.Render(splits[i % splits.Length]));
+                }
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+        });
+        audio.Start();
+        var watch = Stopwatch.StartNew();
+        for (int i = 0; i < Plays && audio.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(30);)
+        {
+            i += rig.Engine.Play(clips[i % 2], new AudioPlayOptions()).IsNone ? 0 : 1;
+            rig.Engine.Update();
+        }
+
+        while (rig.Engine.LiveVoices > 0 && audio.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            rig.Engine.Update();
+        }
+
+        stop.Cancel();
+        Assert.True(audio.Join(TimeSpan.FromSeconds(30)), "The audio side didn't finish.");
+        Assert.Null(failure);
+
+        // The rest of the last block, now that no other thread renders.
+        Add(rig.Render(BlockFrames));
+        rig.Engine.Update();
+        Assert.Equal(0, rig.Engine.LiveVoices);
+        Assert.All(clips, clip => Assert.Equal(0, EngineRig.VoiceReferences(clip)));
+
+        // 2,500 plays of each clip.
+        Assert.Equal(2_500_000.0, sum);
+        Assert.Equal((frames + BlockFrames - 1) / BlockFrames * BlockFrames, rig.Engine.Time.Frame);
+
+        AudioClip Ones(int count) => rig.Clip(ClipPayloadWriter.Float32(2, [.. Enumerable.Repeat(1f, count * 2)]));
+
+        void Add(float[] samples)
+        {
+            frames += samples.Length / 2;
+            for (int i = 0; i < samples.Length; i += 2)
+            {
+                sum += samples[i];
+            }
         }
     }
 
