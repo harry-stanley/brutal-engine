@@ -1,15 +1,201 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
 using BrutalEngine.Assets.Internal;
+using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using Xunit;
 
 namespace BrutalEngine.Assets.Tests.Database;
 
-/// <summary>The asset database's loaders (docs/design/assets.md section 3).</summary>
-public sealed class AssetDatabaseTests
+/// <summary>
+/// The asset database's lifetime, its loaders, and the checks every member makes (docs/design/assets.md section 3).
+/// </summary>
+public sealed class AssetDatabaseTests : IDisposable
 {
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(30);
+
+    private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
+
+    // Every public instance member, read by reflection and named with its parameter types, so a new member or a new
+    // overload without a case in Call fails its rows. The flag is whether the call's arguments are valid; a member with
+    // no parameters has only the valid row.
+    public static TheoryData<string, bool> Members()
+    {
+        TheoryData<string, bool> rows = [];
+        const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly;
+        foreach (MethodInfo method in typeof(AssetDatabase).GetMethods(Declared))
+        {
+            rows.Add(method.ToString()!, true);
+            if (method.GetParameters().Length > 0)
+            {
+                rows.Add(method.ToString()!, false);
+            }
+        }
+
+        return rows;
+    }
+
+    public void Dispose() => _logger.Dispose();
+
+    [Fact]
+    public void Create_ValidAndInvalidOptions()
+    {
+        ArgumentNullException noOptions = Assert.Throws<ArgumentNullException>(() => AssetDatabase.Create(null!));
+        ArgumentNullException noLogger = Assert.Throws<ArgumentNullException>(() => AssetDatabase.Create(new() { Logger = null! }));
+        Assert.Equal("options", noOptions.ParamName);
+        Assert.Equal("options", noLogger.ParamName);
+        Assert.Contains("AssetDatabaseOptions.Logger must not be null", noLogger.Message, StringComparison.Ordinal);
+
+        Result<AssetDatabase> created = AssetDatabase.Create(new() { Logger = _logger });
+
+        Assert.True(created.IsSuccess);
+        using AssetDatabase database = created.Value;
+        Assert.Equal(typeof(BytesLoader), LoaderType(database, "BLOB"));
+        InvalidOperationException taken = Assert.Throws<InvalidOperationException>(() => database.RegisterLoader(new TestLoader("BLOB")));
+        Assert.Contains($"{typeof(BytesLoader)} is registered already", taken.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RegisterLoader_Accepts()
+    {
+        using AssetDatabase database = Create();
+
+        // Every thread with every content mode, and kinds that differ only in letter case.
+        AssetLoaderTraits[] traits =
+        [
+            default,
+            new() { Thread = AssetLoadThread.OwnerThread },
+            new() { Content = AssetContentMode.Stream },
+            new() { Thread = AssetLoadThread.OwnerThread, Content = AssetContentMode.Stream },
+        ];
+        string[] kinds = ["hero", "Hero", "hEro", "TXTR"];
+        foreach ((string kind, AssetLoaderTraits given) in kinds.Zip(traits))
+        {
+            database.RegisterLoader(new TestLoader(kind) { TraitsToGive = given });
+        }
+
+        // A loader of another asset type beside them.
+        database.RegisterLoader(new MapLoader());
+
+        foreach ((string kind, AssetLoaderTraits given) in kinds.Zip(traits))
+        {
+            LoaderSlot slot = Slot(database, kind);
+            Assert.Equal((typeof(TestLoader), typeof(Hero), given), (slot.LoaderType, slot.AssetType, slot.Traits));
+        }
+
+        Assert.Equal((typeof(MapLoader), typeof(Map)), (Slot(database, "lmap").LoaderType, Slot(database, "lmap").AssetType));
+        Assert.Equal(typeof(BytesLoader), LoaderType(database, "BLOB"));
+    }
+
+    [Theory]
+
+    // One fault. "TILE" is taken by the test.
+    [InlineData(null, 0, 0, false, true, "has no kind: its Kind is default(AssetKind).")]
+    [InlineData("hero", 2, 0, false, true, "for kind hero has traits with an undefined Thread: 2.")]
+    [InlineData("hero", -1, 0, false, true, "for kind hero has traits with an undefined Thread: -1.")]
+    [InlineData("hero", 0, 2, false, true, "for kind hero has traits with an undefined Content: 2.")]
+    [InlineData("hero", 0, -1, false, true, "for kind hero has traits with an undefined Content: -1.")]
+    [InlineData("hero", 0, 0, true, false, "can't be registered for kind hero: its traits set RecreateOnDeviceLoss, which needs a graphics device")]
+    [InlineData("TILE", 0, 0, false, false, "can't be registered for kind TILE: a kind has one loader, and BrutalEngine.Assets.Tests.Database.AssetDatabaseTests+MapLoader is registered already.")]
+
+    // Two faults: the first in the order of the checks is reported, and the arguments come before the table.
+    [InlineData(null, 2, 0, false, true, "has no kind")]
+    [InlineData("hero", 2, 2, false, true, "undefined Thread: 2.")]
+    [InlineData("hero", 0, 2, true, true, "undefined Content: 2.")]
+    [InlineData("TILE", 2, 0, false, true, "undefined Thread: 2.")]
+    [InlineData("TILE", 0, 2, false, true, "undefined Content: 2.")]
+    [InlineData("TILE", 0, 0, true, false, "is registered already.")]
+    public void RegisterLoader_Refusals(string? kind, int thread, int content, bool recreate, bool isArgument, string message)
+    {
+        using AssetDatabase database = Create();
+        database.RegisterLoader(new MapLoader { Code = "TILE" });
+        TestLoader loader = new(kind)
+        {
+            TraitsToGive = new() { Thread = (AssetLoadThread)thread, Content = (AssetContentMode)content, RecreateOnDeviceLoss = recreate },
+        };
+
+        Exception? refused = Record.Exception(() => database.RegisterLoader(loader));
+
+        Assert.IsType(isArgument ? typeof(ArgumentException) : typeof(InvalidOperationException), refused);
+        Assert.Equal(isArgument ? "loader" : null, (refused as ArgumentException)?.ParamName);
+        Assert.StartsWith($"Asset loader {typeof(TestLoader)} ", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(message, refused.Message, StringComparison.Ordinal);
+        Assert.Equal((1, 1), (loader.KindReads, loader.TraitsReads));
+
+        // The table is as it was, so a good loader still gets the kind.
+        Assert.Equal(typeof(MapLoader), LoaderType(database, "TILE"));
+        Assert.Null(LoaderType(database, "hero"));
+        database.RegisterLoader(new TestLoader("hero"));
+        Assert.Equal(typeof(TestLoader), LoaderType(database, "hero"));
+    }
+
+    [Fact]
+    public void RegisterLoader_Null_Throws()
+    {
+        using AssetDatabase database = Create();
+
+        Assert.Equal("loader", Assert.Throws<ArgumentNullException>(() => database.RegisterLoader<Hero>(null!)).ParamName);
+    }
+
+    [Fact]
+    public void RegisterLoader_ReadsTheContractOnce()
+    {
+        using AssetDatabase database = Create();
+
+        // From the second read on, the loader gives a kind that is taken and traits that are refused.
+        TestLoader loader = new("hero")
+        {
+            TraitsToGive = new() { Thread = AssetLoadThread.OwnerThread },
+            LaterKind = "BLOB",
+            LaterTraits = new() { Thread = (AssetLoadThread)9, RecreateOnDeviceLoss = true },
+        };
+
+        database.RegisterLoader(loader);
+
+        Assert.Equal((1, 1), (loader.KindReads, loader.TraitsReads));
+        Assert.Equal(new() { Thread = AssetLoadThread.OwnerThread }, Slot(database, "hero").Traits);
+        Assert.Equal((1, 1), (loader.KindReads, loader.TraitsReads));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RegisterLoader_GetterThrows_RegistersNothing(bool kind)
+    {
+        using AssetDatabase database = Create();
+        TimeoutException failure = new("not ready");
+        TestLoader loader = kind
+            ? new("hero") { OnKind = () => throw failure }
+            : new("hero") { OnTraits = () => throw failure };
+
+        Assert.Same(failure, Assert.Throws<TimeoutException>(() => database.RegisterLoader(loader)));
+
+        Assert.Null(LoaderType(database, "hero"));
+        database.RegisterLoader(new TestLoader("hero"));
+        Assert.Equal(typeof(TestLoader), LoaderType(database, "hero"));
+    }
+
+    [Fact]
+    public void RegisterLoader_GetterRegistersAnother_KeepsTheFirst()
+    {
+        using AssetDatabase database = Create();
+
+        // Another kind: both are registered. The same kind: the inner one was first, so the outer one is refused.
+        database.RegisterLoader(new TestLoader("hero") { OnTraits = () => database.RegisterLoader(new MapLoader()) });
+        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => database.RegisterLoader(
+            new TestLoader("TILE") { OnTraits = () => database.RegisterLoader(new MapLoader { Code = "TILE" }) }));
+
+        Assert.Contains($"{typeof(MapLoader)} is registered already", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(typeof(TestLoader), LoaderType(database, "hero"));
+        Assert.Equal(typeof(MapLoader), LoaderType(database, "lmap"));
+        Assert.Equal(typeof(MapLoader), LoaderType(database, "TILE"));
+    }
+
     [Fact]
     public void LoaderSlot_PassesCallsToItsLoader()
     {
@@ -32,6 +218,95 @@ public sealed class AssetDatabaseTests
         Assert.Single(loader.Released);
     }
 
+    [Fact]
+    public void Dispose_LeavesLoaders()
+    {
+        AssetDatabase database = Create();
+        TestLoader loader = new("hero");
+        database.RegisterLoader(loader);
+
+        database.Dispose();
+        Assert.Null(Record.Exception(database.Dispose));
+
+        // The loaders and the logger are the caller's.
+        Assert.Equal(0, loader.Disposals);
+        Assert.Equal("Test", _logger.CreateCategory("Test").Name);
+        using AssetDatabase next = Create();
+        next.RegisterLoader(loader);
+    }
+
+    [Theory]
+    [MemberData(nameof(Members))]
+    public void Members_AfterDispose_Throw(string member, bool valid)
+    {
+        AssetDatabase database = Create();
+        database.Dispose();
+
+        Exception? failure = Record.Exception(() => Call(database, member, valid));
+
+        if (NameOf(member) == nameof(AssetDatabase.Dispose))
+        {
+            Assert.Null(failure);
+            return;
+        }
+
+        Assert.Equal(typeof(AssetDatabase).FullName, Assert.IsType<ObjectDisposedException>(failure).ObjectName);
+    }
+
+    [Theory]
+    [MemberData(nameof(Members))]
+    public void Members_OtherThread_Throw(string member, bool valid)
+    {
+        using AssetDatabase database = Create();
+        AssetDatabase disposed = Create();
+        disposed.Dispose();
+
+        foreach (AssetDatabase subject in (AssetDatabase[])[database, disposed])
+        {
+            Exception? failure = null;
+            Thread thread = new(() => failure = Record.Exception(() => Call(subject, member, valid)));
+            thread.Start();
+
+            Assert.True(thread.Join(_timeout));
+            WrongThreadException e = Assert.IsType<WrongThreadException>(failure);
+            Assert.Equal("AssetDatabase." + NameOf(member), e.ApiName);
+            Assert.Equal(Environment.CurrentManagedThreadId, e.ExpectedThreadId);
+        }
+
+        // The refused calls did nothing, a Dispose included: on the owner thread the member still does its work, or
+        // refuses its arguments.
+        Exception? own = Record.Exception(() => Call(database, member, valid));
+        Assert.True(valid ? own is null : own is ArgumentException, own?.ToString());
+    }
+
+    // Calls a member of Members, with arguments a new database takes, or with ones the member refuses.
+    private static void Call(AssetDatabase database, string member, bool valid)
+    {
+        switch (member)
+        {
+            case "Void RegisterLoader[T](BrutalEngine.Assets.IAssetLoader`1[T])":
+                database.RegisterLoader(valid ? new TestLoader("hero") : null!);
+                break;
+            case "Void Dispose()":
+                database.Dispose();
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(member), member, "Add a case for this member.");
+        }
+    }
+
+    // "Dispose" of "Void Dispose()", and "RegisterLoader" of "Void RegisterLoader[T](...)".
+    private static string NameOf(string member) => member.Split(' ', '[', '(')[1];
+
+    private static LoaderSlot Slot(AssetDatabase database, string kind)
+    {
+        Assert.True(database.TryGetLoader(AssetKind.FromCode(kind), out LoaderSlot? slot), $"No loader for {kind}.");
+        return slot;
+    }
+
+    private static Type? LoaderType(AssetDatabase database, string kind) =>
+        database.TryGetLoader(AssetKind.FromCode(kind), out LoaderSlot? slot) ? slot.LoaderType : null;
+
     private static Result<object> Load(LoaderSlot slot, string name)
     {
         AssetLoadContext context = new(
@@ -39,16 +314,33 @@ public sealed class AssetDatabaseTests
         return slot.Load(in context);
     }
 
+    private AssetDatabase Create() => AssetDatabase.Create(new() { Logger = _logger }).Value;
+
     private sealed record Hero(string Name);
 
     private sealed record Map;
 
-    /// <summary>A loader that counts the reads of its getters.</summary>
-    private sealed class TestLoader(string kind) : IAssetLoader<Hero>
+    /// <summary>
+    /// A loader whose contract the rows choose: what its getters give on the first read and on later ones, and what they
+    /// do first. It counts the reads and its disposals.
+    /// </summary>
+    private sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
     {
+        public AssetLoaderTraits TraitsToGive { get; init; }
+
+        public string? LaterKind { get; init; }
+
+        public AssetLoaderTraits? LaterTraits { get; init; }
+
+        public Action? OnKind { get; init; }
+
+        public Action? OnTraits { get; init; }
+
         public int KindReads { get; private set; }
 
         public int TraitsReads { get; private set; }
+
+        public int Disposals { get; private set; }
 
         public List<Hero> Loaded { get; } = [];
 
@@ -58,8 +350,9 @@ public sealed class AssetDatabaseTests
         {
             get
             {
-                KindReads++;
-                return AssetKind.FromCode(kind);
+                OnKind?.Invoke();
+                string? code = ++KindReads > 1 ? LaterKind ?? kind : kind;
+                return code is null ? default : AssetKind.FromCode(code);
             }
         }
 
@@ -67,8 +360,8 @@ public sealed class AssetDatabaseTests
         {
             get
             {
-                TraitsReads++;
-                return default;
+                OnTraits?.Invoke();
+                return ++TraitsReads > 1 ? LaterTraits ?? TraitsToGive : TraitsToGive;
             }
         }
 
@@ -85,6 +378,24 @@ public sealed class AssetDatabaseTests
         }
 
         public void Release(Hero asset, AssetReleaseReason reason) => Released.Add((asset, reason));
+
+        public void Dispose() => Disposals++;
+    }
+
+    /// <summary>A loader of another asset type.</summary>
+    private sealed class MapLoader : IAssetLoader<Map>
+    {
+        public string Code { get; init; } = "lmap";
+
+        public AssetKind Kind => AssetKind.FromCode(Code);
+
+        public AssetLoaderTraits Traits => default;
+
+        public Result<Map> Load(in AssetLoadContext context) => new Map();
+
+        public void Release(Map asset, AssetReleaseReason reason)
+        {
+        }
     }
 
     private sealed class NoDependencies : AssetLoadContext.IDependencyResolver
