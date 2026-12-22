@@ -23,5 +23,7 @@ internal unsafe struct SlotMap
     /// Per entry 0 when it is empty, otherwise its slot plus 1. A handle value of 0 is a real key, so the values can't
     /// mark empty entries.
     /// </summary>
+    // Sound: the block holds Capacity values followed by Capacity slots, so the address is inside it. It's aligned for a
+    // uint, because it follows ulongs. A default map gives null.
     public readonly uint* Slots => (uint*)(Values + Capacity);
 }

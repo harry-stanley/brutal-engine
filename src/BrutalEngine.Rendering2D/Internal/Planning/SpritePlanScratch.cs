@@ -93,6 +93,8 @@ internal sealed unsafe class SpritePlanScratch : IDisposable
         get
         {
             ThrowIfDisposed();
+
+            // Sound: until Dispose, _counters is a live block of CounterCount uints.
             return new Span<uint>(_counters, CounterCount);
         }
     }

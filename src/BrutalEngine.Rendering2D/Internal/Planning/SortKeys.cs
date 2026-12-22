@@ -47,7 +47,7 @@ internal static class SortKeys
     /// <summary>Maps a float to 32 bits whose unsigned order is the float order, infinities and subnormals included.</summary>
     /// <param name="y">
     /// The value; not NaN, which has no place in the order. Culling drops NaN entries first, so this is checked in Debug
-    /// builds only.
+    /// builds only. A Release build doesn't throw for a NaN: it returns bits beyond the infinity of the NaN's sign.
     /// </param>
     /// <returns>The bits. -0.0 and +0.0, which compare equal, both give <c>0x8000_0000</c>.</returns>
     internal static uint YBits(float y)

@@ -104,6 +104,8 @@ internal static unsafe class SlotTable
     {
         // The new block first, so a throwing allocator leaves the table as it was.
         SlotMap larger = Create(allocator, map.Capacity * 2);
+
+        // Sound: i is below map's Capacity and Find returns an index below larger's. Both blocks are live, and separate.
         for (int i = 0; i < map.Capacity; i++)
         {
             if (map.Slots[i] != 0)
