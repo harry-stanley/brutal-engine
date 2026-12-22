@@ -5,10 +5,45 @@ namespace BrutalEngine.Rendering2D.Internal.Planning;
 
 /// <summary>
 /// The 2D renderer's planner: pure CPU work over unmanaged scratch, with no device call (docs/design/rendering2d.md,
-/// sections 3 and 4). It culls a packet's entries against a view and puts those the view keeps in draw order.
+/// sections 3 and 4). It culls a packet's entries against a view, puts those the view keeps in draw order and cuts them
+/// into batches.
 /// </summary>
 internal static class SpritePlanner
 {
+    /// <summary>
+    /// Plans one view of a packet: <see cref="Cull"/>, then <see cref="Sort"/>, then the batches. A batch is a run of
+    /// entries with the same texture view and the same material, compared as handles and never as slots, so textures that
+    /// share the last slot still get batches of their own. A change of layer or order alone doesn't end a batch.
+    /// </summary>
+    /// <param name="sprites">The packet's entries.</param>
+    /// <param name="visibleBounds">The view's <see cref="CameraView2D.VisibleBounds"/>.</param>
+    /// <param name="pixelsPerUnit">The virtual pixels per world unit, or 0 for no snapping: see <see cref="Cull"/>.</param>
+    /// <param name="layerModes">Each layer's sort mode, by <see cref="RenderLayer.Value"/>: 64 modes.</param>
+    /// <param name="scratch">
+    /// The working memory, grown to fit. The caller calls <see cref="SpritePlanScratch.BeginFrame"/> once per frame, before
+    /// the first view.
+    /// </param>
+    /// <returns>
+    /// The plan. It lives in the scratch, so the next plan on the same scratch replaces it, also when that one throws.
+    /// </returns>
+    /// <remarks>Allocates no managed memory, growth included, except the exception when it throws.</remarks>
+    /// <exception cref="ObjectDisposedException"><paramref name="scratch"/> is disposed.</exception>
+    /// <exception cref="ArgumentException"><paramref name="layerModes"/> doesn't hold 64 modes.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A kept entry's layer has an undefined mode.</exception>
+    /// <exception cref="OutOfMemoryException">The scratch can't grow. It can still plan again.</exception>
+    internal static SpritePlan Plan(
+        ReadOnlySpan<Sprite2D> sprites,
+        in Rect2D visibleBounds,
+        double pixelsPerUnit,
+        ReadOnlySpan<LayerSortMode> layerModes,
+        SpritePlanScratch scratch)
+    {
+        ReadOnlySpan<uint> visible = Cull(sprites, visibleBounds, pixelsPerUnit, scratch);
+        ReadOnlySpan<uint> order = Sort(sprites, visible, layerModes, scratch);
+        CutBatches(sprites, order, scratch);
+        return new SpritePlan(order, scratch.Batches);
+    }
+
     /// <summary>
     /// Finds the entries a view keeps: those whose quad, flipped and transformed, has axis-aligned bounds that overlap the
     /// view's (<see cref="Rect2D.Intersects"/>: touching an edge isn't enough).
@@ -145,4 +180,26 @@ internal static class SpritePlanner
             (float)(visibleBounds.Width + (2.0 * pixel)),
             (float)(visibleBounds.Height + (2.0 * pixel)));
     }
+
+    private static void CutBatches(ReadOnlySpan<Sprite2D> sprites, ReadOnlySpan<uint> order, SpritePlanScratch scratch)
+    {
+        scratch.ClearBatches();
+        int first = 0;
+        while (first < order.Length)
+        {
+            ref readonly Sprite2D start = ref sprites[(int)order[first]];
+            int end = first + 1;
+            while (end < order.Length && SharesBatch(start, sprites[(int)order[end]]))
+            {
+                end++;
+            }
+
+            scratch.AddBatch(new SpriteBatch(first, end - first, start.Texture, start.Material, BatchKind.Sprites));
+            first = end;
+        }
+    }
+
+    // What breaks a batch between two entries (section 4): another texture view or another material. The section also names
+    // a retained draw and a render hook, which no packet can hold yet: their breaks belong here, with a BatchKind.
+    private static bool SharesBatch(in Sprite2D a, in Sprite2D b) => a.Texture == b.Texture && a.Material == b.Material;
 }
