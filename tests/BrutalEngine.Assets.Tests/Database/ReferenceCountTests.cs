@@ -133,6 +133,21 @@ public sealed class ReferenceCountTests : IDisposable
     }
 
     [Fact]
+    public void LoadAsAnotherType_StaysPending()
+    {
+        Mount(Heroes(1));
+        AssetHandle<Hero> hero = Load(1);
+        _database.Release(hero);
+
+        Assert.Equal(ErrorKind.InvalidData, _database.LoadNow<BytesAsset>(Id(1)).Error.Kind);
+
+        Assert.Equal(0, _database.GetReferenceCount(hero));
+        _database.ProcessCompletions();
+        Assert.Equal(["1 Unloaded"], Released());
+        AssertStale(hero);
+    }
+
+    [Fact]
     public void LoadNow_AfterIt_LoadsAgain()
     {
         Mount(Heroes(1));
@@ -372,6 +387,33 @@ public sealed class ReferenceCountTests : IDisposable
                 default:
                     _database.Dispose();
                     break;
+            }
+        }
+    }
+
+    [Fact]
+    public void ReadsInsideRelease_SeeWhatIsLoadedThen()
+    {
+        Mount(Heroes(3));
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(Load)];
+        Array.ForEach(heroes, _database.Release);
+        List<string> seen = [];
+        _heroes.OnCall = () => seen.Add(string.Join(' ', heroes.Select(Read)));
+
+        _database.ProcessCompletions();
+
+        // What was unloaded just before is stale. The asset itself and the ones that still wait can be read.
+        Assert.Equal(["1 2 3", "stale 2 3", "stale stale 3"], seen);
+
+        string Read(AssetHandle<Hero> handle)
+        {
+            try
+            {
+                return _database.Get(handle).Name;
+            }
+            catch (StaleHandleException)
+            {
+                return "stale";
             }
         }
     }
