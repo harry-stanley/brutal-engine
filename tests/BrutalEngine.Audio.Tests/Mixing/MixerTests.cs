@@ -568,7 +568,8 @@ public sealed class MixerTests
                 }
 
                 rig.Engine.Update();
-                expected += frames + (options.Loops * (frames - loopStart));
+                int repeated = options.Loops * (frames - loopStart);
+                expected += frames + repeated;
             }
         });
 
