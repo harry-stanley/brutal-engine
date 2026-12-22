@@ -3,12 +3,19 @@ using System;
 namespace BrutalEngine.Rendering2D.Internal.Planning;
 
 /// <summary>
-/// The planner's stable sort of (key, packet index) pairs: a least-significant-digit radix sort with 16-bit digits
-/// (docs/design/rendering2d.md, section 3, "Sprites and sort keys").
+/// The planner's stable sort of (key, packet index) pairs: a least-significant-digit radix sort with 16-bit digits, and an
+/// insertion sort for up to <see cref="InsertionSortLimit"/> pairs (docs/design/rendering2d.md, section 3, "Sprites and
+/// sort keys").
 /// </summary>
 /// <remarks>Works only in the given spans and the scratch. Allocates nothing except the exception when it throws.</remarks>
 internal static class RadixSort
 {
+    /// <summary>
+    /// The most pairs the insertion sort takes. Each radix pass clears and sums all 65,536 counters however few the pairs
+    /// are, which adds up over many small views.
+    /// </summary>
+    internal const int InsertionSortLimit = 64;
+
     private const int DigitBits = 16;
     private const int KeyBits = 64;
 
@@ -19,7 +26,8 @@ internal static class RadixSort
     /// </param>
     /// <param name="scratch">Provides the second buffers and the counters; it must have room for every key.</param>
     /// <returns>
-    /// The passes that ran, 0 to 4: a pass whose 16 bits are equal in every key changes nothing and is skipped.
+    /// The radix passes that ran, 0 to 4: a pass whose 16 bits are equal in every key changes nothing and is skipped. 0 for
+    /// up to <see cref="InsertionSortLimit"/> pairs, which leave the scratch's counters as they are.
     /// </returns>
     /// <exception cref="ObjectDisposedException"><paramref name="scratch"/> is disposed.</exception>
     /// <exception cref="ArgumentException">
@@ -36,6 +44,12 @@ internal static class RadixSort
         if (keys.Length > scratch.Capacity)
         {
             throw new ArgumentException("The scratch has no room for every key.", nameof(scratch));
+        }
+
+        if (keys.Length <= InsertionSortLimit)
+        {
+            InsertionSort(keys, indices);
+            return 0;
         }
 
         // The bits that aren't the same in every key.
@@ -76,6 +90,23 @@ internal static class RadixSort
         }
 
         return passes;
+    }
+
+    private static void InsertionSort(Span<ulong> keys, Span<uint> indices)
+    {
+        for (int i = 1; i < keys.Length; i++)
+        {
+            (ulong key, uint index) = (keys[i], indices[i]);
+
+            // Only past larger keys, so pairs with equal keys keep their order.
+            int at = i;
+            for (; at > 0 && keys[at - 1] > key; at--)
+            {
+                (keys[at], indices[at]) = (keys[at - 1], indices[at - 1]);
+            }
+
+            (keys[at], indices[at]) = (key, index);
+        }
     }
 
     // One pass: moves every pair to its place by the 16 bits at shift. Reading and writing front to back keeps pairs with
