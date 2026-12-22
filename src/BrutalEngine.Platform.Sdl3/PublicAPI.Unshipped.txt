@@ -7,11 +7,13 @@ BrutalEngine.Platform.Sdl3.SdlPlatform.CreateWindow(BrutalEngine.Platform.Window
 BrutalEngine.Platform.Sdl3.SdlPlatform.Displays.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.DisplayInfo!>!
 BrutalEngine.Platform.Sdl3.SdlPlatform.Dispose() -> void
 BrutalEngine.Platform.Sdl3.SdlPlatform.Events.get -> BrutalEngine.Platform.PlatformEventBatch
+BrutalEngine.Platform.Sdl3.SdlPlatform.Gamepads.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.GamepadInfo!>!
 BrutalEngine.Platform.Sdl3.SdlPlatform.GetClipboardText() -> BrutalEngine.Core.Result<string!>
 BrutalEngine.Platform.Sdl3.SdlPlatform.GetFullscreenModes(BrutalEngine.Platform.DisplayId display) -> BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.DisplayMode>!>
 BrutalEngine.Platform.Sdl3.SdlPlatform.GetUserDataDirectory() -> BrutalEngine.Core.Result<string!>
 BrutalEngine.Platform.Sdl3.SdlPlatform.Headless.get -> BrutalEngine.Platform.HeadlessMode
 BrutalEngine.Platform.Sdl3.SdlPlatform.PumpEvents() -> BrutalEngine.Platform.PlatformEventBatch
+BrutalEngine.Platform.Sdl3.SdlPlatform.RumbleGamepad(BrutalEngine.Platform.GamepadId gamepad, BrutalEngine.Platform.GamepadRumble rumble) -> BrutalEngine.Core.Result
 BrutalEngine.Platform.Sdl3.SdlPlatform.SetClipboardText(string! text) -> BrutalEngine.Core.Result
 BrutalEngine.Platform.Sdl3.SdlPlatform.SetCursor(BrutalEngine.Platform.SystemCursor cursor) -> BrutalEngine.Core.Result
 BrutalEngine.Platform.Sdl3.SdlPlatform.SetCursorVisible(bool visible) -> BrutalEngine.Core.Result

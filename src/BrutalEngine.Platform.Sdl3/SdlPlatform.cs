@@ -116,14 +116,8 @@ public sealed class SdlPlatform : IPlatform
         }
     }
 
-    /// <summary>Gets the connected gamepads, in the order they were connected.</summary>
-    /// <value>
-    /// The same list, with no allocation, until a pump takes a gamepad event. Empty before the first
-    /// <see cref="PumpEvents"/>: a gamepad connected before the platform started arrives with it.
-    /// </value>
-    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
-    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
-    internal IReadOnlyList<GamepadInfo> Gamepads
+    /// <inheritdoc/>
+    public IReadOnlyList<GamepadInfo> Gamepads
     {
         get
         {
@@ -131,9 +125,6 @@ public sealed class SdlPlatform : IPlatform
             return _gamepads.Gamepads;
         }
     }
-
-    /// <inheritdoc/>
-    IReadOnlyList<GamepadInfo> IPlatform.Gamepads => Gamepads;
 
     /// <summary>Starts SDL video and creates the platform on the calling thread, which becomes its main thread.</summary>
     /// <param name="options">The backend-neutral options, validated first (see <see cref="PlatformOptions"/>).</param>
@@ -241,7 +232,7 @@ public sealed class SdlPlatform : IPlatform
     }
 
     /// <inheritdoc/>
-    Result IPlatform.RumbleGamepad(GamepadId gamepad, GamepadRumble rumble)
+    public Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble)
     {
         ThrowIfUnusable("IPlatform.RumbleGamepad");
         return _gamepads.Rumble(gamepad, rumble);

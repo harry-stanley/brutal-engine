@@ -400,11 +400,11 @@ public sealed class SdlGamepadsTests
         Assert.Equal(2002, pad.Rumbles.Count);
     }
 
-    private static Result Rumble(IPlatform platform, uint gamepad, GamepadRumble rumble) =>
+    private static Result Rumble(SdlPlatform platform, uint gamepad, GamepadRumble rumble) =>
         platform.RumbleGamepad(new GamepadId(gamepad), rumble);
 
     // Two rumbles per round, whose strengths differ so SDL sends each; returns how many succeeded.
-    private static int RumbleOnAndOff(IPlatform platform, uint gamepad, int rounds)
+    private static int RumbleOnAndOff(SdlPlatform platform, uint gamepad, int rounds)
     {
         int succeeded = 0;
         for (int i = 0; i < rounds; i++)
@@ -419,13 +419,13 @@ public sealed class SdlGamepadsTests
     private static SdlPlatform Create() =>
         SdlPlatform.Create(new() { Organization = "BrutalEngine", Application = "Platform.Sdl3.Tests", Headless = HeadlessMode.NoSurface }).Value;
 
-    private static GamepadInfo[] Listed(IPlatform platform, params VirtualGamepad[] pads) =>
+    private static GamepadInfo[] Listed(SdlPlatform platform, params VirtualGamepad[] pads) =>
         [.. platform.Gamepads.Where(info => pads.Any(pad => pad.Id == info.Id.Value))];
 
     private static bool IsOpen(VirtualGamepad pad) => !Sdl.PInvoke.GetGamepadFromID(pad.Id).IsNull();
 
     // Pumps and reads the list once per frame; returns how often it was the given one.
-    private static int CountSame(IPlatform platform, IReadOnlyList<GamepadInfo> list, int frames)
+    private static int CountSame(SdlPlatform platform, IReadOnlyList<GamepadInfo> list, int frames)
     {
         int same = 0;
         for (int i = 0; i < frames; i++)
