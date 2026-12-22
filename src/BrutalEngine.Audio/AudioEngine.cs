@@ -1,9 +1,11 @@
 using System;
+using System.Globalization;
 using System.Numerics;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 
 namespace BrutalEngine.Audio;
@@ -20,11 +22,19 @@ namespace BrutalEngine.Audio;
 /// everything.
 /// </para>
 /// <para>
-/// Memory: <see cref="Create"/> allocates everything the engine keeps, once: the command ring
-/// (<see cref="AudioEngineOptions.CommandCapacity"/> slots of 64 bytes) and the audio-event ring (2 x
+/// The engine has no mixer yet: <see cref="Play"/> and <see cref="Update"/> queue and publish what a mixer will read,
+/// but nothing is heard, no voice finishes and the published commands stay in their ring.
+/// </para>
+/// <para>
+/// Memory: <see cref="Create"/> allocates everything the engine keeps: the command ring and the staging buffer
+/// (<see cref="AudioEngineOptions.CommandCapacity"/> commands of 64 bytes each) and the audio-event ring (2 x
 /// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two) in native memory, and the
 /// worker-to-owner ring (4 x <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two) and the
-/// voice and scope handle tables in managed memory. <see cref="Dispose"/> frees the native memory.
+/// voice and scope tables in managed memory. Only the staging buffer, which holds the calls made since the last
+/// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call finds it
+/// full (one frame with many calls, or a mixer that doesn't take them), keeps its new size, and logs the first
+/// growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a growth and a call that throws,
+/// <see cref="Play"/> and <see cref="Update"/> allocate nothing. <see cref="Dispose"/> frees the native memory.
 /// </para>
 /// <para>
 /// Threading: the thread that calls <see cref="Create"/> owns the engine. Every member, <see cref="Dispose"/> included,
@@ -40,6 +50,8 @@ public sealed class AudioEngine : IAudioEngine
     private const int ExtraEventSlots = 64;
     private const int StreamEventSlotsPerStream = 4;
 
+    private const string LogCategoryName = "Audio";
+
     private readonly ThreadAffinity _owner;
     private readonly AudioEngineOptions _options;
     private readonly IAudioBackend? _backend;
@@ -47,30 +59,34 @@ public sealed class AudioEngine : IAudioEngine
     private readonly NativeRing<AudioCommand> _commands;
     private readonly NativeRing<AudioEventEntry> _events;
     private readonly ManagedRing<StreamEventEntry> _streamEvents;
-    private readonly HandleAllocator _voices;
+    private readonly CommandStaging _staging;
+    private readonly VoiceTable _voices;
     private readonly HandleAllocator _scopes;
     private bool _disposed;
 
-    // The caller validated the options. Allocates the managed parts first, so only the native rings need undoing when an
-    // allocation fails: a failure part-way frees the ring allocated before it.
+    // The caller validated the options. Allocates the managed parts first, so only the native blocks need undoing when an
+    // allocation fails: a failure part-way frees the blocks allocated before it.
     private AudioEngine(IAudioBackend? backend, AudioEngineOptions options, INativeAllocator allocator)
     {
         _owner = ThreadAffinity.CurrentThread();
         _options = options;
         _backend = backend;
+        LogCategory log = options.Logger.CreateCategory(LogCategoryName);
         _outputFormat = new AudioFormat(options.SampleRate ?? AudioEngineOptions.DefaultSampleRate, 2);
         int streamSlots = (int)BitOperations.RoundUpToPowerOf2((uint)(StreamEventSlotsPerStream * options.MaxStreams));
         _streamEvents = new ManagedRing<StreamEventEntry>(streamSlots);
-        _voices = new HandleAllocator(options.MaxVoices, options.MaxVoices);
+        _voices = new VoiceTable(options.MaxVoices);
         _scopes = new HandleAllocator(options.MaxScopes, options.MaxScopes);
         _commands = new NativeRing<AudioCommand>(options.CommandCapacity, allocator);
         try
         {
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
+            _staging = new CommandStaging(options.CommandCapacity, allocator, log);
         }
         catch
         {
+            _events?.Dispose();
             _commands.Dispose();
             throw;
         }
@@ -115,15 +131,64 @@ public sealed class AudioEngine : IAudioEngine
     /// <exception cref="ArgumentOutOfRangeException">
     /// An option is outside its range; the message names the option, and nothing was allocated.
     /// </exception>
+    /// <exception cref="ObjectDisposedException">
+    /// <see cref="AudioEngineOptions.Logger"/> is disposed; no native memory was allocated.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="AudioEngineOptions.Logger"/> already holds 1,024 categories, none of them <c>Audio</c>; no native
+    /// memory was allocated.
+    /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// The allocator failed; whatever <see cref="Create"/> had allocated before is freed first.
     /// </exception>
     /// <remarks>Allocates the engine's memory (see the type's remarks); opens no device.</remarks>
     public static AudioEngine Create(IAudioBackend? backend, AudioEngineOptions options) => CreateCore(backend, options, null);
 
+    /// <inheritdoc />
+    public void Update()
+    {
+        ThrowIfUnusable("AudioEngine.Update");
+        _staging.PublishTo(_commands);
+    }
+
+    /// <inheritdoc />
+    public AudioVoice Play(AudioClip clip, in AudioPlayOptions options)
+    {
+        ThrowIfUnusable("AudioEngine.Play");
+        ArgumentNullException.ThrowIfNull(clip);
+        ObjectDisposedException.ThrowIf(clip.IsDisposed, clip);
+        options.Validate();
+        ThrowIfPastEnd(clip, options);
+        if (!_voices.HasFreeSlot)
+        {
+            return default;
+        }
+
+        // What can fail comes first, so a call that throws leaves no command, reference or handle behind: the staging
+        // buffer's growth, then the reference, which a Dispose of the clip on another thread can still refuse.
+        _staging.EnsureRoom();
+        clip.AddVoiceReference();
+        Handle voice = _voices.Add(new VoiceEntry
+        {
+            Clip = clip,
+            StartFrame = options.StartFrame,
+            LoopStartFrame = options.LoopStartFrame < 0 ? clip.LoopStartFrame : options.LoopStartFrame,
+            Loops = options.Loops,
+        });
+        AudioCommand command = new() { Kind = AudioCommandKind.Play, Voice = voice, Frame = options.StartAt.Frame };
+        command.SetParameter(AudioCommand.VolumeWord, options.Volume);
+        command.SetParameter(AudioCommand.PitchWord, options.Pitch);
+        command.SetParameter(AudioCommand.PanWord, options.Pan);
+        command.SetParameter(AudioCommand.FadeWord, options.FadeInSeconds);
+        command.Parameters[AudioCommand.PausedWord] = options.StartPaused ? 1u : 0u;
+        _staging.Stage(in command);
+        return new AudioVoice(voice);
+    }
+
     /// <summary>
-    /// Disposes the engine on the owner thread: frees the engine's native memory, last of everything it owns. Never
-    /// disposes the backend or a given allocator. Later calls do nothing.
+    /// Disposes the engine on the owner thread: releases every live voice's reference on its clip, so a clip disposed
+    /// before frees its samples now, then frees the engine's native memory. Never disposes a clip, the backend or a given
+    /// allocator. Later calls do nothing.
     /// </summary>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the owner thread, disposed or not; nothing is freed then.
@@ -138,9 +203,11 @@ public sealed class AudioEngine : IAudioEngine
 
         _disposed = true;
 
-        // Section 9's order: the device, the stream worker, sources, clips and effects come first once they exist; the
-        // engine's native memory is freed last. The backend and a given allocator are borrowed and stay as they are, and
-        // the engine's own HeapAllocator is stateless, so it holds nothing more to release.
+        // Section 9's order: the device, the stream worker and sources first once they exist, then the voices' clips, then
+        // the effects; the engine's native memory is freed last. The backend and a given allocator are borrowed and stay
+        // as they are, and the engine's own HeapAllocator is stateless, so it holds nothing more to release.
+        _voices.ReleaseClips();
+        _staging.Dispose();
         _events.Dispose();
         _commands.Dispose();
     }
@@ -158,7 +225,16 @@ public sealed class AudioEngine : IAudioEngine
     internal int StreamEventRingCapacity => _streamEvents.Capacity;
 
     /// <summary>Gets the most voice handles the voice table issues at once.</summary>
-    internal int VoiceSlots => _voices.MaxSlots;
+    internal int VoiceSlots => _voices.Slots;
+
+    /// <summary>Gets the number of live voices.</summary>
+    internal int LiveVoices => _voices.LiveCount;
+
+    /// <summary>Gets the number of commands staged for a later <see cref="Update"/>.</summary>
+    internal int StagedCommands => _staging.Count;
+
+    /// <summary>Gets the number of commands the staging buffer holds before it grows.</summary>
+    internal int StagingCapacity => _staging.Capacity;
 
     /// <summary>Gets the most scope handles the scope table issues at once.</summary>
     internal int ScopeSlots => _scopes.MaxSlots;
@@ -169,6 +245,33 @@ public sealed class AudioEngine : IAudioEngine
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         return new AudioEngine(backend, options, options.Allocator ?? defaultAllocator ?? new HeapAllocator());
+    }
+
+    /// <summary>
+    /// The audio side's end of the command ring: takes the oldest published command. The ring has one consumer, which is
+    /// the tests until the mixer exists.
+    /// </summary>
+    /// <param name="command">The command, when there was one; otherwise <see langword="default"/>.</param>
+    /// <returns><see langword="false"/> when no published command is left.</returns>
+    internal bool TryTakeCommand(out AudioCommand command) => _commands.TryRead(out command);
+
+    /// <summary>Gets what the voice in a slot plays, as the audio side reads it once it has taken the play command.</summary>
+    /// <param name="voice">The voice a taken command names.</param>
+    /// <returns>The entry of the voice's slot.</returns>
+    internal VoiceEntry GetEntry(Handle voice) => _voices[voice];
+
+    // In the order of AudioPlayOptions.Validate, which has checked both frames against the options' own ranges.
+    private static void ThrowIfPastEnd(AudioClip clip, in AudioPlayOptions options)
+    {
+        bool loop = options.LoopStartFrame >= clip.FrameCount;
+        if (loop || options.StartFrame >= clip.FrameCount)
+        {
+            string option = loop ? nameof(options.LoopStartFrame) : nameof(options.StartFrame);
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                loop ? options.LoopStartFrame : options.StartFrame,
+                string.Create(CultureInfo.InvariantCulture, $"AudioPlayOptions.{option} must be less than the clip's FrameCount ({clip.FrameCount})."));
+        }
     }
 
     private void ThrowIfUnusable(string apiName)

@@ -26,6 +26,8 @@ BrutalEngine.Audio.AudioEngine
 BrutalEngine.Audio.AudioEngine.Backend.get -> BrutalEngine.Audio.Backend.IAudioBackend?
 BrutalEngine.Audio.AudioEngine.Dispose() -> void
 BrutalEngine.Audio.AudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
+BrutalEngine.Audio.AudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
+BrutalEngine.Audio.AudioEngine.Update() -> void
 BrutalEngine.Audio.AudioEngineOptions
 BrutalEngine.Audio.AudioEngineOptions.<Clone>$() -> BrutalEngine.Audio.AudioEngineOptions!
 BrutalEngine.Audio.AudioEngineOptions.Allocator.get -> BrutalEngine.Core.Memory.INativeAllocator?
@@ -217,6 +219,8 @@ BrutalEngine.Audio.Effects.ReverbSettings.Width.get -> float
 BrutalEngine.Audio.Effects.ReverbSettings.Width.init -> void
 BrutalEngine.Audio.IAudioEngine
 BrutalEngine.Audio.IAudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
+BrutalEngine.Audio.IAudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
+BrutalEngine.Audio.IAudioEngine.Update() -> void
 override BrutalEngine.Audio.AudioBus.GetHashCode() -> int
 override BrutalEngine.Audio.AudioEngineOptions.Equals(object? obj) -> bool
 override BrutalEngine.Audio.AudioEngineOptions.GetHashCode() -> int

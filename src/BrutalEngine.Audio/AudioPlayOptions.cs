@@ -13,8 +13,8 @@ namespace BrutalEngine.Audio;
 /// instead, and isn't valid: its <see cref="Pitch"/> of 0 is out of range.
 /// </para>
 /// <para>
-/// Setting a property checks nothing. The ranges in the property docs are the ones <c>Play</c> checks, the engine call
-/// these options are for; the engine doesn't have that call yet.
+/// Setting a property checks nothing. The ranges in the property docs are the ones
+/// <see cref="IAudioEngine.Play(AudioClip, in AudioPlayOptions)"/> checks.
 /// </para>
 /// <para>
 /// Equality compares every property. Immutable and safe to use from any thread. No member allocates, except
@@ -55,7 +55,10 @@ public readonly record struct AudioPlayOptions
     /// <value>0 by default; from -1 to 1.</value>
     public float Pan { get; init; }
 
-    /// <summary>How strongly the voice holds its slot when every voice is in use: a higher priority keeps it.</summary>
+    /// <summary>
+    /// How strongly the voice holds its slot when every voice is in use. Reserved for voice stealing, which the engine
+    /// doesn't have yet: a new voice will take the slot of a voice whose priority is lower than its own or equal to it.
+    /// </summary>
     /// <value>128 by default; any value.</value>
     public byte Priority { get; init; } = 128;
 
@@ -93,8 +96,8 @@ public readonly record struct AudioPlayOptions
     /// any value.
     /// </summary>
     /// <remarks>
-    /// Checks what the options alone can show, not the frames against a source's length. Nothing calls it until the
-    /// engine has <c>Play</c>. Allocates only when it throws. Safe to call from any thread.
+    /// Checks what the options alone can show; <c>Play</c> also checks the frames against the source's length. Allocates
+    /// only when it throws. Safe to call from any thread.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     /// An option is outside its range, or is NaN or infinite. The message names the option and

@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using BrutalEngine.Core;
@@ -10,7 +11,8 @@ namespace BrutalEngine.Audio.Internal;
 /// </summary>
 /// <remarks>
 /// The fields follow the note: what the command does, the voice it targets, the frame it takes effect at and eight
-/// parameter words whose meaning depends on <see cref="Kind"/>. The kinds arrive with the calls that queue them. A value
+/// parameter words. Each parameter has its own word whatever the kind, and a word the kind doesn't use is 0. What
+/// belongs to the source of a voice doesn't fit here: it's in the <see cref="VoiceEntry"/> of the voice's slot. A value
 /// copied by the rings; holds no managed reference.
 /// </remarks>
 [StructLayout(LayoutKind.Sequential, Size = SizeInBytes)]
@@ -19,17 +21,37 @@ internal struct AudioCommand
     /// <summary>The size of one command, a cache line.</summary>
     internal const int SizeInBytes = 64;
 
+    /// <summary>The word that holds a volume, as <see cref="float"/> bits.</summary>
+    internal const int VolumeWord = 0;
+
+    /// <summary>The word that holds a pitch, as <see cref="float"/> bits.</summary>
+    internal const int PitchWord = 1;
+
+    /// <summary>The word that holds a pan, as <see cref="float"/> bits.</summary>
+    internal const int PanWord = 2;
+
+    /// <summary>The word that holds the length of a fade in seconds, as <see cref="float"/> bits.</summary>
+    internal const int FadeWord = 3;
+
+    /// <summary>The word that holds whether the voice is paused: 1 or 0.</summary>
+    internal const int PausedWord = 4;
+
     /// <summary>What the command does.</summary>
-    internal int Kind;
+    internal AudioCommandKind Kind;
 
     /// <summary>The voice the command targets: its slot and generation.</summary>
     internal Handle Voice;
 
-    /// <summary>The output frame the command takes effect at.</summary>
+    /// <summary>The output frame the command takes effect at; one in the past, or negative, is as soon as possible.</summary>
     internal long Frame;
 
     /// <summary>The command's parameters.</summary>
     internal ParameterWords Parameters;
+
+    /// <summary>Stores a <see cref="float"/> parameter's bits.</summary>
+    /// <param name="word">The parameter's word, one of the constants above.</param>
+    /// <param name="value">The value.</param>
+    internal void SetParameter(int word, float value) => Parameters[word] = BitConverter.SingleToUInt32Bits(value);
 
     /// <summary>Eight 32-bit parameter words.</summary>
     [InlineArray(8)]

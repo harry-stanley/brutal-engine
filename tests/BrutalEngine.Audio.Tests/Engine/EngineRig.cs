@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Threading;
+using BrutalEngine.Audio.Internal;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Memory;
+using Xunit;
+
+namespace BrutalEngine.Audio.Tests.Engine;
+
+/// <summary>
+/// One engine with a leak-checked allocator, clips to play on it and the log it wrote. The rig also stands in for the
+/// audio thread, which doesn't exist yet: it is the command ring's one consumer.
+/// </summary>
+internal sealed class EngineRig : IDisposable
+{
+    private readonly RecordingSink _sink = new();
+    private readonly Logger _logger;
+    private readonly List<AudioClip> _clips = [];
+
+    public EngineRig(int maxVoices = 64, int commandCapacity = 256)
+    {
+        _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Trace });
+        EngineMemory = new TrackingAllocator(new HeapAllocator(), "engine");
+        ClipMemory = new TrackingAllocator(new HeapAllocator(), "clips");
+        Allocator = new FailingAllocator(EngineMemory);
+        Engine = AudioEngine.Create(null, new AudioEngineOptions
+        {
+            Logger = _logger,
+            Allocator = Allocator,
+            MaxVoices = maxVoices,
+            MaxStreams = 1,
+            CommandCapacity = commandCapacity,
+        });
+    }
+
+    public AudioEngine Engine { get; }
+
+    public FailingAllocator Allocator { get; }
+
+    public TrackingAllocator EngineMemory { get; }
+
+    public TrackingAllocator ClipMemory { get; }
+
+    /// <summary>Every log entry so far, as "Level Category: message".</summary>
+    public IReadOnlyList<string> Log => _sink.Entries;
+
+    /// <summary>The voices' references on a clip, read from its counter: bit 0 is the owner's, the bits above count voices.</summary>
+    public static long VoiceReferences(AudioClip clip) => Volatile.Read(ref References(clip)) >> 1;
+
+    public static float Parameter(in AudioCommand command, int word) => BitConverter.UInt32BitsToSingle(command.Parameters[word]);
+
+    /// <summary>A stereo clip, so a limit in samples instead of frames shows. The rig disposes it, once.</summary>
+    public AudioClip Clip(int frames = 100, int loopStart = 0)
+    {
+        ClipPayloadWriter payload = ClipPayloadWriter.Int16(2, new short[frames * 2]) with { LoopStart = (uint)loopStart };
+        AudioClip clip = AudioClip.Load(payload.Write(), ClipMemory, null).Value;
+        _clips.Add(clip);
+        return clip;
+    }
+
+    /// <summary>Takes every published command.</summary>
+    public List<AudioCommand> TakeCommands()
+    {
+        List<AudioCommand> taken = [];
+        while (Engine.TryTakeCommand(out AudioCommand command))
+        {
+            taken.Add(command);
+        }
+
+        return taken;
+    }
+
+    /// <summary>Plays a clip <paramref name="count"/> times; the start frame of play i is i, to tell the commands apart.</summary>
+    public AudioVoice[] PlayMany(AudioClip clip, int count)
+    {
+        var voices = new AudioVoice[count];
+        for (int i = 0; i < count; i++)
+        {
+            voices[i] = Engine.Play(clip, new AudioPlayOptions { StartAt = new AudioTime(i) });
+            Assert.False(voices[i].IsNone);
+        }
+
+        return voices;
+    }
+
+    public void Dispose()
+    {
+        Engine.Dispose();
+        foreach (AudioClip clip in _clips)
+        {
+            clip.Dispose();
+        }
+
+        _logger.Dispose();
+        EngineMemory.ThrowIfLeaks();
+        ClipMemory.ThrowIfLeaks();
+    }
+
+    // AudioClip has no reference count to read: this binds to its private field by name at run time.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_references")]
+    private static extern ref long References(AudioClip clip);
+
+    private sealed class RecordingSink : ILogSink
+    {
+        public List<string> Entries { get; } = [];
+
+        public void Write(scoped in LogEntry entry) =>
+            Entries.Add($"{entry.Level} {entry.Category}: {Encoding.UTF8.GetString(entry.Message)}");
+
+        public void Flush()
+        {
+        }
+    }
+}
