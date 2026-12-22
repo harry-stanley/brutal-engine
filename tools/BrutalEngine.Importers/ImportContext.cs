@@ -23,6 +23,10 @@ namespace BrutalEngine.Importers;
 /// recorded as an <see cref="ImportRead"/>, once however often it is read. What is recorded is what the outputs depend
 /// on. Reads aren't held to <see cref="Limits"/> yet, and don't look at <see cref="CancellationToken"/>.
 /// </para>
+/// <para>
+/// <b>Changes.</b> A file that is read again must still be what it was. If it has other bytes, is gone or has appeared
+/// since, the read fails, because the outputs would mix two versions; the record stays as it was.
+/// </para>
 /// <para><b>Allocation.</b> The two reads allocate; the properties don't.</para>
 /// </remarks>
 public sealed class ImportContext
@@ -102,6 +106,10 @@ public sealed class ImportContext
     /// the path can come from a source. The file isn't opened, and nothing is recorded.
     /// </description></item>
     /// <item><description>
+    /// <see cref="ErrorKind.Unavailable"/>, "... changed during the import": the path was read before, and what is there
+    /// now isn't what was there then.
+    /// </description></item>
+    /// <item><description>
     /// <see cref="ErrorKind.Io"/> when reading fails part way, and any other failure to open the file as the file system
     /// gives it, such as <see cref="ErrorKind.Unavailable"/>. Nothing is recorded: it says nothing about the file.
     /// </description></item>
@@ -122,16 +130,13 @@ public sealed class ImportContext
             return new EngineError(ErrorKind.InvalidData, $"'{path}' can't be read in an import: only res:// files can");
         }
 
-        // TODO(#853): hold reads to Limits and the cancellation token, and refuse a file that changed since it was read.
+        // TODO(#853): hold reads to Limits and the cancellation token.
         Result<Stream> opened = _files.OpenRead(path);
         if (!opened.TryGetValue(out Stream? stream))
         {
-            if (opened.Error.Kind == ErrorKind.NotFound)
-            {
-                _reads.AddAbsent(path);
-            }
-
-            return opened.Error;
+            return opened.Error.Kind == ErrorKind.NotFound && _reads.AddAbsent(path).TryGetError(out EngineError appeared)
+                ? appeared
+                : opened.Error;
         }
 
         Result<byte[]> read = ReadToEnd(stream, path);
@@ -140,8 +145,9 @@ public sealed class ImportContext
             return read.Error;
         }
 
-        _reads.AddFile(path, contents);
-        return new ReadOnlyMemory<byte>(contents);
+        return _reads.AddFile(path, contents).TryGetError(out EngineError changed)
+            ? changed
+            : new Result<ReadOnlyMemory<byte>>(contents);
     }
 
     /// <summary>Reads a stream to its end and disposes it, whatever happens.</summary>
