@@ -356,6 +356,34 @@ public sealed class AssetDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void Dispose_ReleasesEachOnce()
+    {
+        // In the order of loading: one with two references, one that waits for its unload, one that is unloaded already,
+        // and one that waited for its unload and was loaded again.
+        AssetDatabase database = Create();
+        TestLoader loader = new("hero");
+        database.RegisterLoader(loader);
+        string[] ids = [TestPacks.SecondId, TestPacks.FirstId, "dddddddd-eeee-4fff-8000-111111111111", TestPacks.ThirdId];
+        string[] names = ["used", "waiting", "gone", "revived"];
+        using AssetPack pack = Open("heroes.bepack", [.. ids.Zip(names, (id, name) => new PackEntry(id, "hero", []) { Path = name })]);
+        database.MountPack(pack).ThrowIfFailed();
+        AssetHandle<Hero>[] heroes = [.. ids.Select(id => database.LoadNow<Hero>(AssetId.Parse(id)).Value)];
+        database.AddReference(heroes[0]);
+        database.Release(heroes[2]);
+        database.ProcessCompletions();
+        database.Release(heroes[3]);
+        database.Release(heroes[1]);
+        Assert.Equal(heroes[3], database.LoadNow<Hero>(AssetId.Parse(ids[3])).Value);
+
+        database.Dispose();
+        database.Dispose();
+
+        Assert.Equal(
+            ["gone Unloaded", "revived DatabaseDisposed", "waiting DatabaseDisposed", "used DatabaseDisposed"],
+            loader.Released.Select(released => $"{released.Asset.Name} {released.Reason}"));
+    }
+
+    [Fact]
     public void Dispose_ReleaseUsesTheDatabase_FindsItDisposed()
     {
         AssetDatabase database = CreateWithPack();

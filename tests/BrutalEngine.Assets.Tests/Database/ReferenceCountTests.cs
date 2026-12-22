@@ -376,6 +376,33 @@ public sealed class ReferenceCountTests : IDisposable
         }
     }
 
+    [Fact]
+    public void ThrowingRelease_OthersStillUnload()
+    {
+        TestLoader broken = new("boss") { OnRelease = (_, _) => throw new TimeoutException("not ready") };
+        _database.RegisterLoader(broken);
+        PackEntry[] entries = Heroes(3);
+        entries[1] = entries[1] with { Kind = "boss" };
+        Mount(entries);
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 3).Select(Load)];
+        Array.ForEach(heroes, _database.Release);
+
+        _database.ProcessCompletions();
+
+        Assert.All(heroes, AssertStale);
+        Assert.Equal(["1 Unloaded", "3 Unloaded"], Released());
+        Assert.Equal("2", Assert.Single(broken.Released).Asset.Name);
+        string line = Assert.Single(_sink.Entries);
+        Assert.StartsWith($"Error Assets: Asset {Id(2)}: its loader {typeof(TestLoader)} threw while releasing it", line, StringComparison.Ordinal);
+        Assert.Contains("System.TimeoutException: not ready", line, StringComparison.Ordinal);
+        Assert.Contains("   at ", line, StringComparison.Ordinal);
+
+        // The asset is gone: it isn't released again, and it can be loaded again.
+        _database.ProcessCompletions();
+        Assert.Single(broken.Released);
+        Assert.Equal(1, _database.GetReferenceCount(Load(2)));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -407,6 +434,40 @@ public sealed class ReferenceCountTests : IDisposable
         Assert.Equal(
             [$"Error Assets: Asset {Id(2)}: its loader {typeof(TestLoader)} threw while releasing it; the other assets are still released: {typeof(TextlessException)}"],
             _sink.Entries);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StreamAsset_SourceCloses(bool releaseThrows)
+    {
+        AssetContentSource? source = null;
+        bool openedInRelease = false;
+        TestLoader loader = Streaming(_ =>
+        {
+            openedInRelease = source!.OpenRead().IsSuccess;
+            if (releaseThrows)
+            {
+                throw new TimeoutException("not ready");
+            }
+        });
+        AssetHandle<Hero> hero = Load(2);
+        source = Assert.Single(loader.Sources);
+        using Stream before = source.OpenRead().Value;
+
+        // Without references, the source works until the unload, and until the object is released.
+        _database.Release(hero);
+        using (Stream waiting = source.OpenRead().Value)
+        {
+            Assert.Equal(2, waiting.ReadByte());
+        }
+
+        _database.ProcessCompletions();
+
+        Assert.True(openedInRelease);
+        Assert.Equal(ErrorKind.Unavailable, source.OpenRead().Error.Kind);
+        Assert.Equal(2, before.ReadByte());
+        Assert.Equal(-1, before.ReadByte());
     }
 
     [Fact]
