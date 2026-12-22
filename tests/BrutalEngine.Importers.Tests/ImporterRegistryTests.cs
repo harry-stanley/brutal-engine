@@ -3,7 +3,9 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using BrutalEngine.Platform.Vfs;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Importers.Tests;
@@ -60,6 +62,52 @@ public sealed class ImporterRegistryTests
             Assert.Equal(expected, importer?.Info.Id);
             Assert.Same(importer, registry.FindForPath(source)?.Importer);
         }
+    }
+
+    [Fact]
+    public void RandomExtensions_MatchPlainSearch()
+    {
+        // Few parts, so that extensions are often the ends of each other and names often end in several of them.
+        string[] extensionParts = [".a", ".b", ".ab", ".k", ".b-", "._k"];
+        string[] nameParts = ["a", "B", ".a", ".A", ".b", ".aB", ".K", ".k", ".\u212A", ".b-", "._k", ".x"];
+        Gen<string> extension = Joined(extensionParts, 1, 3);
+        int contested = 0;
+
+        Gen.Select(extension.Array[1, 3].Array[0, 6], Joined(nameParts, 0, 5)).Sample(
+            (claims, name) =>
+            {
+                Dictionary<string, IImporter> owners = new(StringComparer.Ordinal);
+                ImporterRegistry registry = new();
+                foreach (string[] claim in claims)
+                {
+                    string[] free = [.. claim.Distinct().Where(e => !owners.ContainsKey(e))];
+                    if (free.Length > 0)
+                    {
+                        TestImporter importer = new($"i{owners.Count}", free);
+                        registry.Add(importer);
+                        Array.ForEach(free, e => owners.Add(e, importer));
+                    }
+                }
+
+                registry.Freeze();
+                string lower = string.Concat(name.Select(c => c is >= 'A' and <= 'Z' ? (char)(c + 32) : c));
+                string[] matches = [.. owners.Keys.Where(e => lower.Length > e.Length && lower.EndsWith(e, StringComparison.Ordinal))];
+
+                bool found = registry.TryGetForPath(VfsPath.Parse("res://" + name), out IImporter? actual);
+
+                Assert.Equal(matches.Length > 0, found);
+                Assert.Same(matches.MaxBy(e => e.Length) is { } longest ? owners[longest] : null, actual);
+                if (matches.Length > 1)
+                {
+                    _ = Interlocked.Increment(ref contested);
+                }
+            },
+            iter: 2_000);
+
+        Assert.True(contested > 0, "No name ended in two extensions.");
+
+        static Gen<string> Joined(string[] parts, int fewest, int most) =>
+            Gen.Int[0, parts.Length - 1].Array[fewest, most].Select(picks => string.Concat(picks.Select(i => parts[i])));
     }
 
     [Theory]
