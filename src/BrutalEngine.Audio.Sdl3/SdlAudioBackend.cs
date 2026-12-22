@@ -41,7 +41,8 @@ public static class SdlAudioBackend
     /// <para>
     /// Neither this call nor <see cref="IDisposable.Dispose"/> may overlap another thread that uses SDL's audio or
     /// SDL_mixer in any way, decoding included, or that starts or stops any part of SDL. SDL doesn't guard against it:
-    /// starting or stopping its audio subsystem beside such a thread corrupts memory inside SDL.
+    /// starting or stopping its audio subsystem beside a thread that uses its audio or SDL_mixer corrupts memory inside
+    /// SDL.
     /// </para>
     /// <para>
     /// Every member of the backend, <see cref="IDisposable.Dispose"/> included, throws <see cref="WrongThreadException"/>
