@@ -118,6 +118,22 @@ BrutalEngine.Platform.GamepadId.GamepadId() -> void
 BrutalEngine.Platform.GamepadId.GamepadId(uint Value) -> void
 BrutalEngine.Platform.GamepadId.Value.get -> uint
 BrutalEngine.Platform.GamepadId.Value.init -> void
+BrutalEngine.Platform.GamepadInfo
+BrutalEngine.Platform.GamepadInfo.<Clone>$() -> BrutalEngine.Platform.GamepadInfo!
+BrutalEngine.Platform.GamepadInfo.Equals(BrutalEngine.Platform.GamepadInfo? other) -> bool
+BrutalEngine.Platform.GamepadInfo.GamepadInfo() -> void
+BrutalEngine.Platform.GamepadInfo.HasRumble.get -> bool
+BrutalEngine.Platform.GamepadInfo.HasRumble.init -> void
+BrutalEngine.Platform.GamepadInfo.Id.get -> BrutalEngine.Platform.GamepadId
+BrutalEngine.Platform.GamepadInfo.Id.init -> void
+BrutalEngine.Platform.GamepadInfo.Name.get -> string!
+BrutalEngine.Platform.GamepadInfo.Name.init -> void
+BrutalEngine.Platform.GamepadInfo.ProductId.get -> ushort
+BrutalEngine.Platform.GamepadInfo.ProductId.init -> void
+BrutalEngine.Platform.GamepadInfo.Type.get -> BrutalEngine.Platform.GamepadType
+BrutalEngine.Platform.GamepadInfo.Type.init -> void
+BrutalEngine.Platform.GamepadInfo.VendorId.get -> ushort
+BrutalEngine.Platform.GamepadInfo.VendorId.init -> void
 BrutalEngine.Platform.GamepadType
 BrutalEngine.Platform.GamepadType.Gamecube = 11 -> BrutalEngine.Platform.GamepadType
 BrutalEngine.Platform.GamepadType.NintendoSwitchJoyconLeft = 8 -> BrutalEngine.Platform.GamepadType
@@ -796,6 +812,9 @@ override BrutalEngine.Platform.GamepadAxisData.ToString() -> string!
 override BrutalEngine.Platform.GamepadButtonData.GetHashCode() -> int
 override BrutalEngine.Platform.GamepadDeviceData.GetHashCode() -> int
 override BrutalEngine.Platform.GamepadId.GetHashCode() -> int
+override BrutalEngine.Platform.GamepadInfo.Equals(object? obj) -> bool
+override BrutalEngine.Platform.GamepadInfo.GetHashCode() -> int
+override BrutalEngine.Platform.GamepadInfo.ToString() -> string!
 override BrutalEngine.Platform.KeyEventData.GetHashCode() -> int
 override BrutalEngine.Platform.Keycode.GetHashCode() -> int
 override BrutalEngine.Platform.Keycode.ToString() -> string!
@@ -844,6 +863,8 @@ static BrutalEngine.Platform.GamepadDeviceData.operator !=(BrutalEngine.Platform
 static BrutalEngine.Platform.GamepadDeviceData.operator ==(BrutalEngine.Platform.GamepadDeviceData left, BrutalEngine.Platform.GamepadDeviceData right) -> bool
 static BrutalEngine.Platform.GamepadId.operator !=(BrutalEngine.Platform.GamepadId left, BrutalEngine.Platform.GamepadId right) -> bool
 static BrutalEngine.Platform.GamepadId.operator ==(BrutalEngine.Platform.GamepadId left, BrutalEngine.Platform.GamepadId right) -> bool
+static BrutalEngine.Platform.GamepadInfo.operator !=(BrutalEngine.Platform.GamepadInfo? left, BrutalEngine.Platform.GamepadInfo? right) -> bool
+static BrutalEngine.Platform.GamepadInfo.operator ==(BrutalEngine.Platform.GamepadInfo? left, BrutalEngine.Platform.GamepadInfo? right) -> bool
 static BrutalEngine.Platform.KeyEventData.operator !=(BrutalEngine.Platform.KeyEventData left, BrutalEngine.Platform.KeyEventData right) -> bool
 static BrutalEngine.Platform.KeyEventData.operator ==(BrutalEngine.Platform.KeyEventData left, BrutalEngine.Platform.KeyEventData right) -> bool
 static BrutalEngine.Platform.Keycode.FromScancode(BrutalEngine.Platform.Scancode scancode) -> BrutalEngine.Platform.Keycode
