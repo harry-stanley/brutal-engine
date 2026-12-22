@@ -542,8 +542,8 @@ public sealed class MixerTests
     }
 
     [Theory]
-    [InlineData(10_000, false)]
-    [InlineData(1_000, true)]
+    [InlineData(1_000, false)]
+    [InlineData(250, true)]
     public void Render_DoesNotAllocate(int count, bool own)
     {
         // 64 voices are live in every block, in each format and at mixed rates and pitches. They wait, start, start late, fade
@@ -552,7 +552,7 @@ public sealed class MixerTests
         // block does. The voices take turns on 64 buses, 59 of which feed each other in a row. Some of the buses are panned,
         // muted or soloed, but not master, which is heard. Each has an effect in every slot: one of the test's, which only counts its blocks, or each kind
         // of the engine's own. Those play fewer blocks, because so many take their time, and the clips are loud, so that each
-        // has work to do.
+        // has work to do. The longest cycle below is 300 plays, which 60 blocks are enough for.
         var low = AudioEffectSettings.LowPass(new(900f, 0.7071f));
         var high = AudioEffectSettings.HighPass(new(90f, 0.7071f));
         var compressor = AudioEffectSettings.Compressor(new(-30f, 4f, 10f, 100f, 0f));
