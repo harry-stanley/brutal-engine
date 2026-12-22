@@ -21,19 +21,21 @@ public sealed partial class InputServiceTests
     private static readonly (string Name, ActionKind Kind)[] _driving =
         [("throttle", ActionKind.Axis1D), ("horn", ActionKind.Button), ("steer", ActionKind.Axis1D)];
 
-    // A row per public member, read by reflection and named with its parameter types, so an overload is a member of its
-    // own: a member without a case in Call fails its rows. A second row has invalid arguments, where there are any.
-    public static TheoryData<string, bool> Members()
+    // A row per public member of the service and its view, read by reflection and named with its parameter types, so an
+    // overload is a member of its own: a member without a case in Call fails its rows. A second row has invalid arguments,
+    // where there are any.
+    public static TheoryData<string, string, bool> Members()
     {
-        TheoryData<string, bool> rows = [];
+        TheoryData<string, string, bool> rows = [];
         const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly;
-        foreach (MethodInfo method in typeof(InputService).GetMethods(Declared))
+        foreach (MethodInfo method in typeof(InputService).GetMethods(Declared).Concat(typeof(InputView).GetMethods(Declared)))
         {
+            string type = method.DeclaringType!.Name;
             string member = $"{method.Name}({string.Join(',', method.GetParameters().Select(p => p.ParameterType.Name))})";
-            rows.Add(member, true);
+            rows.Add(type, member, true);
             if (method.GetParameters().Length > 0 && member != "IsKeyDown(Scancode)")
             {
-                rows.Add(member, false);
+                rows.Add(type, member, false);
             }
         }
 
@@ -169,24 +171,25 @@ public sealed partial class InputServiceTests
 
     [Theory]
     [MemberData(nameof(Members))]
-    public void Members_OtherThread_Throw(string member, bool valid)
+    public void Members_OtherThread_Throw(string type, string member, bool valid)
     {
         InputService service = Player();
+        InputView view = service.Frame;
         InputMap map = service.Map;
-        ActionId jump = service.GetButton("jump").Id;
+        ButtonAction jump = service.GetButton("jump");
         Exception? failure = null;
 
-        Thread thread = new(() => failure = Record.Exception(() => Call(service, member, valid, map, jump)));
+        Thread thread = new(() => failure = Record.Exception(() => Call(service, view, member, valid, map, jump)));
         thread.Start();
 
         Assert.True(thread.Join(_timeout));
         WrongThreadException e = Assert.IsType<WrongThreadException>(failure);
         string name = member[..member.IndexOf('(', StringComparison.Ordinal)];
-        Assert.Equal("InputService." + name.Replace("get_", "", StringComparison.Ordinal), e.ApiName);
+        Assert.Equal($"{type}.{name.Replace("get_", "", StringComparison.Ordinal)}", e.ApiName);
         Assert.Equal(Environment.CurrentManagedThreadId, e.ExpectedThreadId);
 
         // On the service's own thread the call succeeds, or its arguments are refused.
-        Exception? own = Record.Exception(() => Call(service, member, valid, map, jump));
+        Exception? own = Record.Exception(() => Call(service, view, member, valid, map, jump));
         Assert.True(valid ? own is null : own is ArgumentException);
     }
 
@@ -226,13 +229,15 @@ public sealed partial class InputServiceTests
         return checksum;
     }
 
-    private static void Call(InputService service, string member, bool valid, InputMap map, ActionId id)
+    private static void Call(InputService service, InputView view, string member, bool valid, InputMap map, ButtonAction jump)
     {
+        ButtonAction button = valid ? jump : default;
         _ = member switch
         {
             "get_Map()" => service.Map,
             "get_FrameCount()" => service.FrameCount,
             "get_Mouse()" => service.Mouse,
+            "get_Frame()" => service.Frame,
             "SetMap(InputMap)" => SetMap(service, valid ? map : null!),
             "BeginFrame(PlatformEventBatch,TimeSpan)" => BeginFrame(service, valid ? TimeSpan.Zero : TimeSpan.MinValue),
             "MarkBatchesSkipped()" => MarkBatchesSkipped(service),
@@ -241,7 +246,12 @@ public sealed partial class InputServiceTests
             "GetAxis1D(String)" => service.GetAxis1D(valid ? "steer" : null!),
             "GetAxis2D(String)" => service.GetAxis2D(valid ? "move" : null!),
             "TryGetAction(String,ActionId&)" => service.TryGetAction(valid ? "jump" : null!, out _),
-            "GetName(ActionId)" => (object)service.GetName(valid ? id : default),
+            "GetName(ActionId)" => (object)service.GetName(button.Id),
+            "IsPressed(ButtonAction)" => view.IsPressed(button),
+            "WasPressed(ButtonAction)" => view.WasPressed(button),
+            "WasReleased(ButtonAction)" => view.WasReleased(button),
+            "GetPressCount(ButtonAction)" => view.GetPressCount(button),
+            "GetMagnitude(ButtonAction)" => view.GetMagnitude(button),
             _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Add a case for this member."),
         };
     }
