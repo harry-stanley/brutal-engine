@@ -204,6 +204,22 @@ public sealed class SdlGamepadsTests
         Assert.True(IsOpen(pad));
     }
 
+    // Opening counts in SDL, so a remap that opened the gamepad again would leave it open after the one close.
+    [Fact]
+    public void Remapped_ThenRemoved_ClosesThePad()
+    {
+        using HeldSubsystem subsystem = new(SdlInitFlags.Gamepad);
+        using var pad = VirtualGamepad.Attach("Pad", 0x0001);
+        using SdlGamepads gamepads = new(default);
+        gamepads.Added(pad.Id);
+
+        gamepads.Remapped(pad.Id);
+        Assert.True(IsOpen(pad));
+        gamepads.Removed(pad.Id);
+
+        Assert.False(IsOpen(pad));
+    }
+
     [Fact]
     public void Dispose_ClosesEveryPadAndEmptiesTheList()
     {
