@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
@@ -432,78 +431,7 @@ public sealed class AssetDatabaseTests : IDisposable
         return database;
     }
 
-    private sealed record Hero(string Name);
-
     private sealed record Map;
-
-    /// <summary>
-    /// A loader whose contract the rows choose: what its getters give on the first read and on later ones, and what they,
-    /// or <see cref="Load"/> and <see cref="Release"/>, do first. It counts the reads and its disposals.
-    /// </summary>
-    private sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
-    {
-        public AssetLoaderTraits TraitsToGive { get; init; }
-
-        public string? LaterKind { get; init; }
-
-        public AssetLoaderTraits? LaterTraits { get; init; }
-
-        public Action? OnKind { get; init; }
-
-        public Action? OnTraits { get; init; }
-
-        public Action? OnCall { get; init; }
-
-        public int KindReads { get; private set; }
-
-        public int TraitsReads { get; private set; }
-
-        public int Disposals { get; private set; }
-
-        public List<Hero> Loaded { get; } = [];
-
-        public List<(Hero Asset, AssetReleaseReason Reason)> Released { get; } = [];
-
-        public AssetKind Kind
-        {
-            get
-            {
-                OnKind?.Invoke();
-                string? code = ++KindReads > 1 ? LaterKind ?? kind : kind;
-                return code is null ? default : AssetKind.FromCode(code);
-            }
-        }
-
-        public AssetLoaderTraits Traits
-        {
-            get
-            {
-                OnTraits?.Invoke();
-                return ++TraitsReads > 1 ? LaterTraits ?? TraitsToGive : TraitsToGive;
-            }
-        }
-
-        public Result<Hero> Load(in AssetLoadContext context)
-        {
-            OnCall?.Invoke();
-            if (context.Name.Length == 0)
-            {
-                return new EngineError(ErrorKind.InvalidData, "a hero needs a name", 7);
-            }
-
-            Hero hero = new(context.Name);
-            Loaded.Add(hero);
-            return hero;
-        }
-
-        public void Release(Hero asset, AssetReleaseReason reason)
-        {
-            OnCall?.Invoke();
-            Released.Add((asset, reason));
-        }
-
-        public void Dispose() => Disposals++;
-    }
 
     /// <summary>A loader of another asset type.</summary>
     private sealed class MapLoader : IAssetLoader<Map>
