@@ -16,6 +16,10 @@ updates:
         patterns: ["xunit*", "CsCheck", "Microsoft.Testing.*"]
       build-tooling:
         patterns: ["MinVer", "Microsoft.CodeAnalysis.*"]
+    # An analyzer built against a newer Roslyn than the SDK's compiler fails to load (see Directory.Packages.props).
+    # Moving this package is part of an SDK change, made by hand.
+    ignore:
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp"
 
   - package-ecosystem: dotnet-sdk
     directory: "/"
