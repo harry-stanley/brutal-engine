@@ -34,12 +34,12 @@ public sealed class SdlGlobalCommandStressTests
     private const int MaxWindows = 5_000;
     private const string VideoDriverHint = "SDL_VIDEO_DRIVER";
 
-    // The workers create and dispose 50 devices between them (the iterations), round robin over the adapters the backend
-    // accepts, while this thread keeps making windows until they are done, and at least 50: each window starts SDL's
-    // video, creates a hidden Vulkan window (SDL loads the Vulkan library and reads its driver's instance extensions)
-    // and a surface on it, then destroys both and quits video, so the library is loaded again for the next. Every
-    // window, surface and device must succeed, nothing may be logged at Warning or above, and every allocator must be
-    // empty. A crash ends the test host, which is the result this test exists to show.
+    // The workers create and dispose 50 devices between them (the iterations), one worker at a time and round robin over
+    // the adapters the backend accepts, while this thread keeps making windows until they are done, and at least 50: each
+    // window starts SDL's video, creates a hidden Vulkan window (SDL loads the Vulkan library and reads its driver's
+    // instance extensions) and a surface on it, then destroys both and quits video, so the library is loaded again for
+    // the next. Every window, surface and device must succeed, nothing may be logged at Warning or above, and every
+    // allocator must be empty. A crash ends the test host, which is the result this test exists to show.
     [Fact]
     public void SurfacesWhileCreatingDevices()
     {
@@ -59,6 +59,11 @@ public sealed class SdlGlobalCommandStressTests
         ConcurrentQueue<Exception> failures = new();
         int devices = 0;
         int claimed = 0;
+
+        // Creating a device creates an instance and then a VMA allocator, and disposing it frees both: two workers doing
+        // that at once could crash inside lavapipe (DeviceLifetimeSchemeTests). SDL creates no instance, so the windows'
+        // thread takes no lock and still runs beside every creation and disposal.
+        Lock lifetimes = new();
         using Barrier start = new(DeviceThreads + 1);
         var workers = new Thread[DeviceThreads];
         for (int t = 0; t < DeviceThreads; t++)
@@ -72,9 +77,18 @@ public sealed class SdlGlobalCommandStressTests
                     Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(30)), "the windows' thread never started");
                     for (int i = first; Interlocked.Increment(ref claimed) <= Iterations && failures.IsEmpty; i++)
                     {
-                        Result<VulkanDevice> created = rig.Backend.CreateDevice(request, suitable[i % suitable.Length], new BackendObjectTable(), new VulkanBackend.DeviceProbes(new VulkanCallGate()));
+                        Result<VulkanDevice> created;
+                        lock (lifetimes)
+                        {
+                            created = rig.Backend.CreateDevice(request, suitable[i % suitable.Length], new BackendObjectTable(), new VulkanBackend.DeviceProbes(new VulkanCallGate()));
+                        }
+
                         Assert.True(created.IsSuccess, created.ToString());
-                        created.Value.Dispose();
+                        lock (lifetimes)
+                        {
+                            created.Value.Dispose();
+                        }
+
                         _ = Interlocked.Increment(ref devices);
                     }
                 }
