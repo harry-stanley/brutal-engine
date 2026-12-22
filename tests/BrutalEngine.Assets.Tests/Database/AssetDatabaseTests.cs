@@ -252,6 +252,16 @@ public sealed class AssetDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void LoaderSlot_LoaderThrows_PassesTheException()
+    {
+        TimeoutException failure = new("not ready");
+        LoaderSlot slot = new LoaderSlot<Hero>(new TestLoader("hero") { OnCall = () => throw failure }, default);
+
+        Assert.Same(failure, Record.Exception(() => Load(slot, "sprites/hero.png").ToResult().ThrowIfFailed()));
+        Assert.Same(failure, Record.Exception(() => slot.Release(new Hero("sprites/hero.png"), AssetReleaseReason.Unloaded)));
+    }
+
+    [Fact]
     public void Dispose_LeavesPacksAndLoaders()
     {
         AssetDatabase database = Create();
@@ -427,8 +437,8 @@ public sealed class AssetDatabaseTests : IDisposable
     private sealed record Map;
 
     /// <summary>
-    /// A loader whose contract the rows choose: what its getters give on the first read and on later ones, and what they
-    /// do first. It counts the reads and its disposals.
+    /// A loader whose contract the rows choose: what its getters give on the first read and on later ones, and what they,
+    /// or <see cref="Load"/> and <see cref="Release"/>, do first. It counts the reads and its disposals.
     /// </summary>
     private sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
     {
@@ -441,6 +451,8 @@ public sealed class AssetDatabaseTests : IDisposable
         public Action? OnKind { get; init; }
 
         public Action? OnTraits { get; init; }
+
+        public Action? OnCall { get; init; }
 
         public int KindReads { get; private set; }
 
@@ -473,6 +485,7 @@ public sealed class AssetDatabaseTests : IDisposable
 
         public Result<Hero> Load(in AssetLoadContext context)
         {
+            OnCall?.Invoke();
             if (context.Name.Length == 0)
             {
                 return new EngineError(ErrorKind.InvalidData, "a hero needs a name", 7);
@@ -483,7 +496,11 @@ public sealed class AssetDatabaseTests : IDisposable
             return hero;
         }
 
-        public void Release(Hero asset, AssetReleaseReason reason) => Released.Add((asset, reason));
+        public void Release(Hero asset, AssetReleaseReason reason)
+        {
+            OnCall?.Invoke();
+            Released.Add((asset, reason));
+        }
 
         public void Dispose() => Disposals++;
     }
