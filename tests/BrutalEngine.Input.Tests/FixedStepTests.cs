@@ -30,6 +30,16 @@ public sealed partial class FixedStepTests
             ["+Space", "held +1 | idle", "step", "held +1 | held +1", "-Space +Space", "held +1 - | held +1", "step", "held +1 - | held +1 -"] },
         { "mouse delta over a frame with zero steps", "look",
             ["move=3,4", "3 4 | 0 0", "move=1,-6", "1 -6 | 0 0", "step", "1 -6 | 4 -2", "step", "1 -6 | 0 0", "", "0 0 | 0 0"] },
+        { "Rebase while the key of a button is held, then steps in that frame", "jump",
+            ["+Space", "held +1 | idle", "rebase", "idle | idle", "step", "idle | idle", "step", "idle | idle", "-Space", "idle | idle", "step", "idle | idle"] },
+        { "a press and release still pending, then Rebase", "jump",
+            ["+Space -Space", "idle +1 - | idle", "rebase", "idle | idle", "step", "idle | idle"] },
+        { "repeats of a key held across Rebase", "menu",
+            ["+Down", "held +1 | idle", "step", "held +1 | held +1", "rebase", "idle | idle", "~Down ~Down", "idle | idle", "step", "idle | idle"] },
+        { "half a wheel notch before Rebase, half after", "next",
+            ["wheel=0,0.5", "idle | idle", "rebase", "idle | idle", "wheel=0,0.5", "idle | idle", "step", "idle | idle"] },
+        { "a key held across Rebase, released, then pressed again", "jump",
+            ["+Space", "held +1 | idle", "rebase", "idle | idle", "-Space", "idle | idle", "+Space", "held +1 | idle", "step", "held +1 | held +1"] },
     };
 
     [Theory]
@@ -37,7 +47,10 @@ public sealed partial class FixedStepTests
     public void NoteTable_BothViews(string row, string action, string[] callsAndReads)
     {
         Assert.NotEmpty(row);
-        new ButtonRig(Map(Button("jump", "key:Space"), Axis("look", Look))).AssertBothViews(action, callsAndReads);
+        ButtonRig rig = new(Map(
+            Button("jump", "key:Space"), Button("menu", "key:Down") with { KeyRepeat = true }, Button("next", "mouse-wheel:Y+"), Axis("look", Look)));
+
+        rig.AssertBothViews(action, callsAndReads);
     }
 
     // The step that gets the edges of a frame without steps gets those of its own frame too, whatever made them.
@@ -161,6 +174,19 @@ public sealed partial class FixedStepTests
     }
 
     [Fact]
+    public void BeginFixedStep_OtherThread_ChangesNothing()
+    {
+        ButtonRig rig = new(Map(Button("jump", "key:Space"), Axis("look", Look)));
+        rig.Frame("+Space move=3,4");
+
+        AssertRefusedOnAnotherThread(rig.Service.BeginFixedStep);
+
+        Assert.Equal((0, "idle"), (rig.Service.FixedStepCount, rig.Fixed("jump")));
+        rig.Service.BeginFixedStep();
+        Assert.Equal((1, "held +1", "3 4"), (rig.Service.FixedStepCount, rig.Fixed("jump"), rig.Fixed("look")));
+    }
+
+    [Fact]
     public void Counts_StopAtTheMaximum()
     {
         ButtonRig rig = new(Map(("next", ["mouse-wheel:Y+"])));
@@ -191,19 +217,20 @@ public sealed partial class FixedStepTests
         rig.AssertBothViews("jump", "", "idle | held +1", "step", "idle | idle -", "step", "idle | idle");
     }
 
-    // Every read on both views, over every kind of edge, delta and level, with 0 to 3 steps in a frame.
+    // Every read on both views, over every kind of edge, delta and level, with 0 to 3 steps in a frame and a rebase after every
+    // tenth, while a key is held. Every other one comes after a frame without a step, whose edges are still pending.
     [Fact]
     public void FramesAndSteps_DoNotAllocate()
     {
         ButtonRig rig = new(Map(
             Button("jump", "key:Space"), Button("menu", "key:Down") with { KeyRepeat = true }, Button("next", "mouse-wheel:Y+"),
-            Axis("steer", "axis1d=key:A,key:Space"), Axis("zoom", "mouse-wheel:Y scale=2,2"), Axis("look", $"{Look} normalize"),
+            Button("aim", "key:W"), Axis("steer", "axis1d=key:A,key:W"), Axis("zoom", "mouse-wheel:Y scale=2,2"), Axis("look", $"{Look} normalize"),
             Axis("point", "vector2=mouse-position:X,mouse-position:Y")));
         InputService service = rig.Service;
-        ButtonAction[] buttons = [.. ((string[])["jump", "menu", "next"]).Select(service.GetButton)];
+        ButtonAction[] buttons = [.. ((string[])["jump", "menu", "next", "aim"]).Select(service.GetButton)];
         Axis1DAction[] axes = [.. ((string[])["steer", "zoom"]).Select(service.GetAxis1D)];
         Axis2DAction[] axes2D = [.. ((string[])["look", "point"]).Select(service.GetAxis2D)];
-        InputBatch batch = Keys("+Space -Space +Down ~Down -Down wheel=0,1.5 move=3,4");
+        InputBatch batch = Keys("-W +Space -Space +Down ~Down -Down wheel=0,1.5 move=3,4 +W");
         _ = Exercise(4);
 
         // A collection between warm-up and the window rebuilds any cache that only a weak handle keeps.
@@ -215,8 +242,9 @@ public sealed partial class FixedStepTests
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
 
-        // Every four frames: 4 jumps, 8 presses of the menu and 6 notches. The fixed steps get as many.
-        Assert.Equal((250 * 18, 250 * 18), (presses, fixedPresses));
+        // A frame has 4 presses by keys. It has 1 or 2 notches in turn, starting over with 1 after a rebase: 1,499 in all. The
+        // fixed steps get as many, but for the 50 frames before a rebase that had no step: 1 notch in the first, 2 in the others.
+        Assert.Equal((4000 + 1499, 4000 + 1499 - (50 * 4) - 99), (presses, fixedPresses));
         Assert.True(checksum > 0);
 
         (long Presses, long FixedPresses, double Checksum) Exercise(int frames)
@@ -229,6 +257,13 @@ public sealed partial class FixedStepTests
                 for (int step = i % 4; step < 3; step++)
                 {
                     service.BeginFixedStep();
+                    fixedPresses += Read(service.Fixed, ref checksum);
+                }
+
+                if (i % 10 == 7)
+                {
+                    service.Rebase();
+                    presses += Read(service.Frame, ref checksum);
                     fixedPresses += Read(service.Fixed, ref checksum);
                 }
             }

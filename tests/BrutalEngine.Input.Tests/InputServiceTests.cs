@@ -245,6 +245,7 @@ public sealed partial class InputServiceTests
             "BeginFrame(PlatformEventBatch,TimeSpan)" => BeginFrame(service, valid ? TimeSpan.Zero : TimeSpan.MinValue),
             "BeginFixedStep()" => BeginFixedStep(service),
             "MarkBatchesSkipped()" => MarkBatchesSkipped(service),
+            "Rebase()" => Rebase(service),
             "IsKeyDown(Scancode)" => service.IsKeyDown(Scancode.A),
             "GetButton(String)" => service.GetButton(valid ? "jump" : null!),
             "GetAxis1D(String)" => service.GetAxis1D(valid ? "steer" : null!),

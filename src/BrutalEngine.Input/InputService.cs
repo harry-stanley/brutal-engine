@@ -25,7 +25,8 @@ namespace BrutalEngine.Input;
 /// <para>
 /// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>
 /// before each step, after the frame's <see cref="BeginFrame"/>. A frame can have any number of steps, none included, and
-/// each press, release and movement still reaches exactly one of them.
+/// each press, release and movement still reaches exactly one of them. Call <see cref="Rebase"/> where the game's input
+/// starts, for example after a loading screen, so that nothing from before reaches an action.
 /// </para>
 /// <para>
 /// No key or button stays down because its release was lost. Releases count from any window, focused or not, and
@@ -138,8 +139,8 @@ public sealed class InputService
     }
 
     /// <summary>
-    /// The actions in the current fixed step: the same view for the service's life. Every action in it reads idle until the
-    /// first <see cref="BeginFixedStep"/>.
+    /// The actions in the current fixed step: the same view for the service's life. Until the first
+    /// <see cref="BeginFixedStep"/> it reads an interval without events.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public InputView Fixed
@@ -193,13 +194,18 @@ public sealed class InputService
     }
 
     /// <summary>
-    /// Starts a fixed step: moves everything that has happened since the step before into <see cref="Fixed"/>.
+    /// Starts a fixed step: moves everything that has happened since the step before, or since a later
+    /// <see cref="Rebase"/>, into <see cref="Fixed"/>.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The first step after a batch gets every press and release, all the motion and all the wheel amounts that no step has
     /// had yet, those of frames without a step included. More steps in the same frame get none of them, so nothing is lost and
     /// nothing counts twice. What is held, and where the mouse is, reads the same in all of them: as the last batch left it.
+    /// </para>
+    /// <para>
+    /// So the first step after a long time without one, such as a menu or a loading screen, gets everything of that time at
+    /// once, which can turn a camera around. Call <see cref="Rebase"/> before that step to leave it out.
     /// </para>
     /// <para>
     /// Before the first <see cref="BeginFrame"/> a step has nothing to report, and counts. Allocates nothing.
@@ -211,6 +217,33 @@ public sealed class InputService
         _owner.ThrowIfNotCurrentThread("InputService.BeginFixedStep");
         _evaluator.BeginFixedStep();
         _fixedStepCount++;
+    }
+
+    /// <summary>
+    /// Makes this moment the start of the game's input, for example after a loading screen: nothing from before it reaches an
+    /// action.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A key or mouse button that is down now drives no action until it has been released and pressed again. Neither this
+    /// call nor that release makes an edge, and its key repeats add no presses. <see cref="IsKeyDown"/> and
+    /// <see cref="Mouse"/> still show it as held.
+    /// </para>
+    /// <para>
+    /// <see cref="Frame"/> and <see cref="Fixed"/> change at once, to an interval without events: no edges, no motion and no
+    /// wheel amounts. What no fixed step has had yet is forgotten, and so is a part of a wheel notch. The mouse's position is
+    /// kept, and an axis bound to it reads it.
+    /// </para>
+    /// <para>
+    /// <see cref="FrameCount"/> and <see cref="FixedStepCount"/> don't change, and a skip noted by
+    /// <see cref="MarkBatchesSkipped"/> still stands. Allocates nothing.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    public void Rebase()
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.Rebase");
+        _evaluator.Rebase(_devices.Mouse.Position);
     }
 
     /// <summary>
@@ -260,11 +293,9 @@ public sealed class InputService
     /// as before. Allocates.
     /// </para>
     /// <para>
-    /// The actions start over, even when the map is the current one: every action in <see cref="Frame"/> and
-    /// <see cref="Fixed"/> reads idle, with no edges. What no fixed step has had yet is forgotten, and so is a part of a wheel
-    /// notch. A key or mouse button that is down at the call drives no action and makes no edge until it has been released
-    /// and pressed again, so a new map never triggers an action by itself. <see cref="IsKeyDown"/> and <see cref="Mouse"/>
-    /// still show it as held.
+    /// The actions then start over as with <see cref="Rebase"/>, even when the map is the current one. So a new map never
+    /// triggers an action by itself: a key or mouse button that is down drives no action until it has been released and
+    /// pressed again, and what no fixed step has had yet is forgotten.
     /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
@@ -281,6 +312,7 @@ public sealed class InputService
         ArgumentNullException.ThrowIfNull(map);
         _actions.Add(map);
         _evaluator = new ActionEvaluator(map, _actions);
+        _evaluator.Rebase(_devices.Mouse.Position);
         _map = map;
     }
 

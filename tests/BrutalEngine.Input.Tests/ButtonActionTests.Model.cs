@@ -55,16 +55,16 @@ public sealed partial class ButtonActionTests
         "a keycode held by two keys", "a release under another keycode",
         "a release by the focus", "a release by a restore", "a release by a skip",
         "a map set under a pressed action", "a dropped action", "a map without a button", "a map set without the focus",
-        "a map set with a skip pending", "a masked key released", "a masked key beside a pressed action",
+        "a map set with a skip pending", "a rebase under a pressed action", "a masked key released", "a masked key beside a pressed action",
         "a release by the focus, masked", "a release by a restore, masked", "a release by a skip, masked",
         "a map with axes only", "a button below its threshold", "an axis with a choice", "an axis with a tie",
         "a notch", "a notch while pressed", "a notch from a sum below 1", "a part of a notch forgotten",
         "a repeat", "a repeat of a key that isn't enough", "a repeat, masked",
     ];
 
-    // Up to 12 frames of up to 8 events. One in five comes after a skipped batch, and one in five after a new map. A binding
-    // can name a control twice, which asks for no second key, and an action can have a binding twice. An axis takes any mix of
-    // the bindings its kind allows.
+    // Up to 12 frames of up to 8 events. One in five comes after a skipped batch, one in five after a new map, and one in 15
+    // after a rebase. A binding can name a control twice, which asks for no second key, and an action can have a binding
+    // twice. An axis takes any mix of the bindings its kind allows.
     [Fact]
     public void RandomInput_MatchesModel()
     {
@@ -108,6 +108,12 @@ public sealed partial class ButtonActionTests
                 {
                     rig.Service.SetMap(ButtonRig.Map(maps[map][..count]));
                     model.SetMap(maps[map][..count], isSkipPending: skip == 0);
+                    AssertSame();
+                }
+                else if (map == Maps)
+                {
+                    rig.Service.Rebase();
+                    model.Rebase();
                     AssertSame();
                 }
 
@@ -197,6 +203,12 @@ public sealed partial class ButtonActionTests
             Reach("a map with axes only", map.Length > 0 && map.All(action => action.Kind != ActionKind.Button));
             Reach("a dropped action", _reads.Any(read => read.Value.IsPressed && map.All(action => action.Name != read.Key)));
             _map = map;
+            Rebase();
+        }
+
+        public void Rebase()
+        {
+            Reach("a rebase under a pressed action", _reads.Values.Any(read => read.IsPressed));
             _reads.Clear();
             _values.Clear();
             _notches.Clear();
@@ -204,6 +216,9 @@ public sealed partial class ButtonActionTests
             {
                 _held[source] = (_held[source].Controls, true);
             }
+
+            _motion = _wheel = Vector2.Zero;
+            EvaluateAxes();
         }
 
         public void Frame(Event[] events, bool wasSkipped)
@@ -222,6 +237,11 @@ public sealed partial class ButtonActionTests
             }
 
             Array.ForEach(events, Step);
+            EvaluateAxes();
+        }
+
+        private void EvaluateAxes()
+        {
             foreach (InputActionDefinition axis in _map.Where(action => action.Kind != ActionKind.Button))
             {
                 _values[axis.Name] = ValueOf(axis);

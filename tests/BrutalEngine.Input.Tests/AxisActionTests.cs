@@ -160,7 +160,7 @@ public sealed class AxisActionTests
         Assert.Equal(expected, rig["axis"]);
     }
 
-    // Held at SetMap: as a part, as a control of its own and as a modifier. The mouse isn't masked.
+    // Held at SetMap: as a part, as a control of its own and as a modifier. The mouse isn't masked, and keeps its position.
     [Fact]
     public void SetMap_MasksHeldKeysOnly()
     {
@@ -173,7 +173,7 @@ public sealed class AxisActionTests
 
         rig.Service.SetMap(map);
 
-        AssertReads("0", "0 0", "0", "0", "0 0", "0 0");
+        AssertReads("0", "0 0", "0", "0", "0 0", "3 4");
         rig.Frame(new InputBatch().Motion(5, 6, 7, 8));
         AssertReads("0", "0 0", "0", "0", "5 6", "7 8");
         rig.Frame("-D");
