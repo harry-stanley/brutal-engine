@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 
 namespace BrutalEngine.Audio;
 
@@ -7,9 +9,22 @@ namespace BrutalEngine.Audio;
 /// engine"). <see cref="AudioEngine"/> is the engine's own mixer behind it.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Threading: every member, <see cref="IDisposable.Dispose"/> included, may be called only on the owner thread, the
 /// thread that created the engine; a call from any other thread throws <see cref="Core.WrongThreadException"/> naming
 /// the member, before any other check.
+/// </para>
+/// <para>
+/// Voices: a voice ends on the mixer's side whenever its sound does, which a game can't predict, so a call on a voice that
+/// has finished isn't an error. The calls that change a voice return <see langword="false"/> and do nothing when
+/// <see cref="IsPlaying"/> is false for it: it has finished, or is <c>default(AudioVoice)</c>. A value out of range is an
+/// error whatever the voice's state: it throws <see cref="ArgumentOutOfRangeException"/> and changes nothing. A handle
+/// carries no engine: one that another engine issued is a finished voice here or, if a live voice of this engine has the
+/// same slot and generation, that voice.
+/// </para>
+/// <para>
+/// Nothing a call asks for reaches the mixer before the next <see cref="Update"/>.
+/// </para>
 /// </remarks>
 public interface IAudioEngine : IDisposable
 {
@@ -19,7 +34,10 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     public AudioFormat OutputFormat { get; }
 
-    /// <summary>Hands the calls made since the last update to the mixer, together and in the order they were made.</summary>
+    /// <summary>
+    /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
+    /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced.
+    /// </summary>
     /// <remarks>
     /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost.
     /// </remarks>
@@ -30,7 +48,8 @@ public interface IAudioEngine : IDisposable
     /// <summary>Plays <paramref name="clip"/> on a new voice, from the next <see cref="Update"/> on.</summary>
     /// <param name="clip">
     /// The clip, which any number of voices can play at once. The caller still owns it. Each voice holds its own reference
-    /// on the clip's samples, so disposing the clip while it plays is safe: they're freed once the last voice lets go.
+    /// on the clip's samples until the <see cref="Update"/> that sees the voice finish, or the engine's disposal, so
+    /// disposing the clip while it plays is safe: its samples are freed with the last reference.
     /// </param>
     /// <param name="options">
     /// How to play it; start from <c>new AudioPlayOptions()</c>. <see cref="AudioPlayOptions.Bus"/>,
@@ -55,4 +74,100 @@ public interface IAudioEngine : IDisposable
     /// </exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public AudioVoice Play(AudioClip clip, in AudioPlayOptions options);
+
+    /// <summary>Stops a voice as soon as possible, with the shortest fade-out: 5 ms, which avoids a click.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <remarks>The same as <see cref="Stop(AudioVoice, AudioTime, float)"/> at <see cref="AudioTime.Immediate"/> over 0 s.</remarks>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "The audio design note's name. Stop is a keyword only in Visual Basic, which can still implement the member as [Stop].")]
+    public bool Stop(AudioVoice voice);
+
+    /// <summary>Stops a voice at a frame: it fades out from there and has finished when the fade ends.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="at">
+    /// The frame of the mixer's timeline the fade starts at. One in the past, a negative one included, means as soon as
+    /// possible, as <see cref="AudioTime.Immediate"/> does.
+    /// </param>
+    /// <param name="fadeSeconds">The length of the fade in seconds, from 0 to 60. No fade of the mixer is shorter than 5 ms.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fadeSeconds"/> is NaN or outside 0 to 60.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "The audio design note's name. Stop is a keyword only in Visual Basic, which can still implement the member as [Stop].")]
+    public bool Stop(AudioVoice voice, AudioTime at, float fadeSeconds);
+
+    /// <summary>Pauses a voice, which keeps its position, or resumes it.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="paused"><see langword="true"/> to pause it, <see langword="false"/> to resume it.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    public bool SetPaused(AudioVoice voice, bool paused);
+
+    /// <summary>Sets a voice's volume.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="volume">A linear gain from 0 (silent) to 4 (about +12 dB); 1 leaves the sound as it is.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="volume"/> is NaN or outside 0 to 4.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    public bool SetVolume(AudioVoice voice, float volume);
+
+    /// <summary>Sets a voice's playback speed, which moves its pitch with it.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="pitch">The speed as a factor from 0.25 to 4: 2 is twice as fast, an octave up.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pitch"/> is NaN or outside 0.25 to 4.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    public bool SetPitch(AudioVoice voice, float pitch);
+
+    /// <summary>Sets a voice's place between the speakers.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="pan">From -1 (left) through 0 (the centre) to 1 (right).</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pan"/> is NaN or outside -1 to 1.</exception>
+    /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
+    public bool SetPan(AudioVoice voice, float pan);
+
+    /// <summary>Moves a spatial voice. No voice is spatial yet, so for now this does nothing.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <param name="position">The position in world units; not checked yet.</param>
+    /// <returns><see langword="false"/>, for every voice.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public bool SetPosition(AudioVoice voice, Vector2 position);
+
+    /// <summary>Gets whether a voice is still in play: pending, playing, paused or fading out.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public bool IsPlaying(AudioVoice voice);
+
+    /// <summary>Gets where a voice is in its life, as the mixer last reported it.</summary>
+    /// <param name="voice">The voice.</param>
+    /// <returns>
+    /// <see cref="AudioVoiceState.Pending"/> from <see cref="Play"/> until the mixer reports another state;
+    /// <see cref="AudioVoiceState.Finished"/> for good once it has finished; <see cref="AudioVoiceState.None"/> only for
+    /// <c>default(AudioVoice)</c>.
+    /// </returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public AudioVoiceState GetState(AudioVoice voice);
 }

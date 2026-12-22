@@ -13,12 +13,22 @@ public sealed class AudioEngineTests : IDisposable
 {
     private const int CommandBytes = 64;
     private const int EventEntryBytes = 24;
+    private const int WordBytes = 8;
 
     // Written by hand from docs/design/audio.md section 1, "The engine": each later row adds its members here.
     private static readonly string[] _noteMembers =
     [
         "BrutalEngine.Audio.AudioFormat OutputFormat { get; }",
         "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options)",
+        "BrutalEngine.Audio.AudioVoiceState GetState(BrutalEngine.Audio.AudioVoice voice)",
+        "System.Boolean IsPlaying(BrutalEngine.Audio.AudioVoice voice)",
+        "System.Boolean SetPan(BrutalEngine.Audio.AudioVoice voice, System.Single pan)",
+        "System.Boolean SetPaused(BrutalEngine.Audio.AudioVoice voice, System.Boolean paused)",
+        "System.Boolean SetPitch(BrutalEngine.Audio.AudioVoice voice, System.Single pitch)",
+        "System.Boolean SetPosition(BrutalEngine.Audio.AudioVoice voice, System.Numerics.Vector2 position)",
+        "System.Boolean SetVolume(BrutalEngine.Audio.AudioVoice voice, System.Single volume)",
+        "System.Boolean Stop(BrutalEngine.Audio.AudioVoice voice)",
+        "System.Boolean Stop(BrutalEngine.Audio.AudioVoice voice, BrutalEngine.Audio.AudioTime at, System.Single fadeSeconds)",
         "System.Void Update()",
     ];
 
@@ -27,7 +37,11 @@ public sealed class AudioEngineTests : IDisposable
 
     public static TheoryData<string> Members => [.. MembersButDispose.Select(row => row.Data), "Dispose"];
 
-    public static TheoryData<string> MembersButDispose => ["Backend", "OutputFormat", "Update", "Play"];
+    public static TheoryData<string> MembersButDispose =>
+    [
+        "Backend", "OutputFormat", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan", "SetPosition",
+        "IsPlaying", "GetState",
+    ];
 
     public void Dispose()
     {
@@ -67,13 +81,13 @@ public sealed class AudioEngineTests : IDisposable
     {
         DisposableAllocator allocator = new(_tracking);
         var engine = AudioEngine.Create(null, Options() with { Allocator = allocator });
-        Assert.Equal(3, allocator.Allocations);
+        Assert.Equal(4, allocator.Allocations);
 
         engine.Dispose();
         engine.Dispose();
 
         Assert.Equal(0, allocator.DisposeCount);
-        Assert.Equal(3, allocator.Frees);
+        Assert.Equal(4, allocator.Frees);
     }
 
     [Fact]
@@ -83,7 +97,7 @@ public sealed class AudioEngineTests : IDisposable
 
         Assert.Null(engine.Backend);
         Assert.Equal(new AudioFormat(44_100, 2), engine.OutputFormat);
-        Assert.Equal(3, _tracking.LiveAllocationCount);
+        Assert.Equal(4, _tracking.LiveAllocationCount);
     }
 
     [Fact]
@@ -91,11 +105,12 @@ public sealed class AudioEngineTests : IDisposable
     {
         var engine = AudioEngine.Create(null, Options() with { CommandCapacity = 512, MaxVoices = 100 });
 
-        // The command ring and the staging buffer (512 slots of 64 bytes each) and the audio-event ring (2 x 100 + 64 =
-        // 264, rounded up to 512 slots of 24 bytes), each 64-byte aligned.
+        // The command ring and the staging buffer (512 slots of 64 bytes each), the audio-event ring (2 x 100 + 64 = 264,
+        // rounded up to 512 slots of 24 bytes) and 100 completion words, each 64-byte aligned.
         NativeAllocationInfo[] blocks = [.. _tracking.GetLiveAllocations().OrderByDescending(b => b.ByteCount)];
         Assert.Equal(
-            [(nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes)], blocks.Select(b => b.ByteCount));
+            [(nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes), (nuint)(100 * WordBytes)],
+            blocks.Select(b => b.ByteCount));
         Assert.All(blocks, b => Assert.Equal((nuint)64, b.Alignment));
 
         engine.Dispose();
@@ -103,7 +118,7 @@ public sealed class AudioEngineTests : IDisposable
 
         engine.Dispose();
         Assert.Equal(0, _tracking.LiveAllocationCount);
-        Assert.Equal(3, _tracking.TotalAllocationCount);
+        Assert.Equal(4, _tracking.TotalAllocationCount);
     }
 
     [Fact]
@@ -111,12 +126,12 @@ public sealed class AudioEngineTests : IDisposable
     {
         TrackingAllocator ownHeap = new(new HeapAllocator(), "Own heap");
         var engine = AudioEngine.CreateCore(null, Options() with { Allocator = null }, ownHeap);
-        Assert.Equal(3, ownHeap.LiveAllocationCount);
+        Assert.Equal(4, ownHeap.LiveAllocationCount);
 
         engine.Dispose();
 
         ownHeap.ThrowIfLeaks();
-        Assert.Equal(3, ownHeap.TotalAllocationCount);
+        Assert.Equal(4, ownHeap.TotalAllocationCount);
         Assert.Equal(0, _tracking.TotalAllocationCount);
     }
 
@@ -126,7 +141,7 @@ public sealed class AudioEngineTests : IDisposable
         TrackingAllocator ownHeap = new(new HeapAllocator(), "Own heap");
         using (AudioEngine.CreateCore(null, Options(), ownHeap))
         {
-            Assert.Equal(3, _tracking.LiveAllocationCount);
+            Assert.Equal(4, _tracking.LiveAllocationCount);
         }
 
         Assert.Equal(0, ownHeap.TotalAllocationCount);
@@ -146,6 +161,7 @@ public sealed class AudioEngineTests : IDisposable
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
+    [InlineData(3)]
     public void Create_FailsPartWay_FreesEarlierAllocations(int failAfter)
     {
         FailingAllocator failing = new(_tracking) { FailAfter = failAfter };
@@ -158,7 +174,7 @@ public sealed class AudioEngineTests : IDisposable
 
         // The allocator works again, and so does the next Create.
         using var engine = AudioEngine.Create(null, Options() with { Allocator = failing });
-        Assert.Equal(3, _tracking.LiveAllocationCount);
+        Assert.Equal(4, _tracking.LiveAllocationCount);
     }
 
     [Fact]
@@ -201,7 +217,10 @@ public sealed class AudioEngineTests : IDisposable
         Assert.Equal(maxVoices, engine.VoiceSlots);
         Assert.Equal(maxScopes, engine.ScopeSlots);
         nuint[] expectedBlocks =
-            [(nuint)(commandCapacity * CommandBytes), (nuint)(commandCapacity * CommandBytes), (nuint)(eventCapacity * EventEntryBytes)];
+        [
+            (nuint)(commandCapacity * CommandBytes), (nuint)(commandCapacity * CommandBytes), (nuint)(eventCapacity * EventEntryBytes),
+            (nuint)(maxVoices * WordBytes),
+        ];
         Assert.Equal(expectedBlocks.Order(), _tracking.GetLiveAllocations().Select(b => b.ByteCount).Order());
     }
 
@@ -227,13 +246,13 @@ public sealed class AudioEngineTests : IDisposable
             Exception? failure = RunOnOtherThread(() => Call(engine, member));
 
             WrongThreadException e = Assert.IsType<WrongThreadException>(failure);
-            Assert.Equal($"AudioEngine.{member}", e.ApiName);
+            Assert.Equal($"AudioEngine.{ApiName(member)}", e.ApiName);
             Assert.Equal(Environment.CurrentManagedThreadId, e.ExpectedThreadId);
 
             // Nothing changed, Dispose included: the engine still works on its own thread and holds its memory.
             Assert.Same(backend, engine.Backend);
             Assert.Equal(new AudioFormat(44_100, 2), engine.OutputFormat);
-            Assert.Equal(3, _tracking.LiveAllocationCount);
+            Assert.Equal(4, _tracking.LiveAllocationCount);
         }
 
         Assert.Equal(0, backend.DisposeCount);
@@ -249,7 +268,7 @@ public sealed class AudioEngineTests : IDisposable
         Exception? failure = RunOnOtherThread(() => Call(engine, member));
 
         WrongThreadException e = Assert.IsType<WrongThreadException>(failure);
-        Assert.Equal($"AudioEngine.{member}", e.ApiName);
+        Assert.Equal($"AudioEngine.{ApiName(member)}", e.ApiName);
     }
 
     [Fact]
@@ -262,28 +281,61 @@ public sealed class AudioEngineTests : IDisposable
         Assert.Equal("BrutalEngine.Audio", type.Namespace);
         Assert.Equal([typeof(IDisposable)], type.GetInterfaces());
         Assert.Equal([.. _noteMembers.Order(StringComparer.Ordinal)], Signatures.DeclaredMembers(type));
+
+        // No member has a default body, so an engine that forgets one doesn't compile.
+        Assert.All(type.GetMethods(), m => Assert.True(m.IsAbstract, m.Name));
         Assert.True(typeof(IAudioEngine).IsAssignableFrom(typeof(AudioEngine)));
     }
 
+    // "Stop(at)" is the row of Stop's second overload.
+    private static string ApiName(string member) => member.Split('(')[0];
+
     // Calls with arguments the member rejects, so the rows also show that the thread and disposal checks come first.
-    private static void Call(AudioEngine engine, string member)
+    private static void Call(IAudioEngine engine, string member)
     {
         switch (member)
         {
             case "Backend":
-                _ = engine.Backend;
+                _ = ((AudioEngine)engine).Backend;
                 break;
             case "OutputFormat":
-                _ = ((IAudioEngine)engine).OutputFormat;
+                _ = engine.OutputFormat;
                 break;
             case "Update":
-                ((IAudioEngine)engine).Update();
+                engine.Update();
                 break;
             case "Play":
-                _ = ((IAudioEngine)engine).Play(null!, default);
+                _ = engine.Play(null!, default);
+                break;
+            case "Stop":
+                _ = engine.Stop(default);
+                break;
+            case "Stop(at)":
+                _ = engine.Stop(default, default, float.NaN);
+                break;
+            case "SetPaused":
+                _ = engine.SetPaused(default, true);
+                break;
+            case "SetVolume":
+                _ = engine.SetVolume(default, float.NaN);
+                break;
+            case "SetPitch":
+                _ = engine.SetPitch(default, float.NaN);
+                break;
+            case "SetPan":
+                _ = engine.SetPan(default, float.NaN);
+                break;
+            case "SetPosition":
+                _ = engine.SetPosition(default, default);
+                break;
+            case "IsPlaying":
+                _ = engine.IsPlaying(default);
+                break;
+            case "GetState":
+                _ = engine.GetState(default);
                 break;
             case "Dispose":
-                ((IAudioEngine)engine).Dispose();
+                engine.Dispose();
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(member), member, "No such member.");

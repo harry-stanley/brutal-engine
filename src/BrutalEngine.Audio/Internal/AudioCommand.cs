@@ -39,7 +39,11 @@ internal struct AudioCommand
     /// <summary>What the command does.</summary>
     internal AudioCommandKind Kind;
 
-    /// <summary>The voice the command targets: its slot and generation.</summary>
+    /// <summary>
+    /// The voice the command targets: its slot and generation. A command can arrive after its voice has finished, so the
+    /// audio side compares the generation with its own record of the slot, never with the <see cref="VoiceEntry"/>, and
+    /// drops the command without a report.
+    /// </summary>
     internal Handle Voice;
 
     /// <summary>The output frame the command takes effect at; one in the past, or negative, is as soon as possible.</summary>

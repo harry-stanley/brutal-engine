@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Threading;
@@ -22,19 +23,22 @@ namespace BrutalEngine.Audio;
 /// everything.
 /// </para>
 /// <para>
-/// The engine has no mixer yet: <see cref="Play"/> and <see cref="Update"/> queue and publish what a mixer will read,
-/// but nothing is heard, no voice finishes and the published commands stay in their ring.
+/// The engine has no mixer yet: <see cref="Play"/>, the calls that change a voice and <see cref="Update"/> queue and
+/// publish what a mixer will read, but nothing is heard, every voice stays <see cref="AudioVoiceState.Pending"/> and the
+/// published commands stay in their ring.
 /// </para>
 /// <para>
 /// Memory: <see cref="Create"/> allocates everything the engine keeps: the command ring and the staging buffer
-/// (<see cref="AudioEngineOptions.CommandCapacity"/> commands of 64 bytes each) and the audio-event ring (2 x
-/// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two) in native memory, and the
+/// (<see cref="AudioEngineOptions.CommandCapacity"/> commands of 64 bytes each), the audio-event ring (2 x
+/// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two) and one 8-byte completion word
+/// per voice in native memory, and the
 /// worker-to-owner ring (4 x <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two) and the
 /// voice and scope tables in managed memory. Only the staging buffer, which holds the calls made since the last
 /// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call finds it
 /// full (one frame with many calls, or a mixer that doesn't take them), keeps its new size, and logs the first
 /// growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a growth and a call that throws,
-/// <see cref="Play"/> and <see cref="Update"/> allocate nothing. <see cref="Dispose"/> frees the native memory.
+/// <see cref="Update"/>, <see cref="Play"/> and the calls that take a voice allocate nothing. <see cref="Dispose"/> frees
+/// the native memory.
 /// </para>
 /// <para>
 /// Threading: the thread that calls <see cref="Create"/> owns the engine. Every member, <see cref="Dispose"/> included,
@@ -64,8 +68,8 @@ public sealed class AudioEngine : IAudioEngine
     private readonly HandleAllocator _scopes;
     private bool _disposed;
 
-    // The caller validated the options. Allocates the managed parts first, so only the native blocks need undoing when an
-    // allocation fails: a failure part-way frees the blocks allocated before it.
+    // The caller validated the options. The log category, which a disposed logger refuses, comes before any native block,
+    // and a failure part-way frees the blocks allocated before it.
     private AudioEngine(IAudioBackend? backend, AudioEngineOptions options, INativeAllocator allocator)
     {
         _owner = ThreadAffinity.CurrentThread();
@@ -75,11 +79,11 @@ public sealed class AudioEngine : IAudioEngine
         _outputFormat = new AudioFormat(options.SampleRate ?? AudioEngineOptions.DefaultSampleRate, 2);
         int streamSlots = (int)BitOperations.RoundUpToPowerOf2((uint)(StreamEventSlotsPerStream * options.MaxStreams));
         _streamEvents = new ManagedRing<StreamEventEntry>(streamSlots);
-        _voices = new VoiceTable(options.MaxVoices);
         _scopes = new HandleAllocator(options.MaxScopes, options.MaxScopes);
-        _commands = new NativeRing<AudioCommand>(options.CommandCapacity, allocator);
+        _voices = new VoiceTable(options.MaxVoices, allocator);
         try
         {
+            _commands = new NativeRing<AudioCommand>(options.CommandCapacity, allocator);
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, log);
@@ -87,7 +91,8 @@ public sealed class AudioEngine : IAudioEngine
         catch
         {
             _events?.Dispose();
-            _commands.Dispose();
+            _commands?.Dispose();
+            _voices.Dispose();
             throw;
         }
     }
@@ -148,7 +153,11 @@ public sealed class AudioEngine : IAudioEngine
     public void Update()
     {
         ThrowIfUnusable("AudioEngine.Update");
+
+        // Publishing first gets this frame's commands to the audio thread sooner. A slot freed after it can't mix up two
+        // voices: only a later Play takes the slot, and its command is staged behind every command of the voice before.
         _staging.PublishTo(_commands);
+        _voices.CollectFinished();
     }
 
     /// <inheritdoc />
@@ -185,6 +194,69 @@ public sealed class AudioEngine : IAudioEngine
         return new AudioVoice(voice);
     }
 
+    /// <inheritdoc />
+    public bool Stop(AudioVoice voice) => Stop(voice, AudioTime.Immediate, 0f);
+
+    /// <inheritdoc />
+    public bool Stop(AudioVoice voice, AudioTime at, float fadeSeconds)
+    {
+        ThrowIfUnusable("AudioEngine.Stop");
+        ThrowIfOutside(fadeSeconds, 0f, 60f);
+        return Queue(AudioCommandKind.Stop, voice, AudioCommand.FadeWord, BitConverter.SingleToUInt32Bits(fadeSeconds), at.Frame);
+    }
+
+    /// <inheritdoc />
+    public bool SetPaused(AudioVoice voice, bool paused)
+    {
+        ThrowIfUnusable("AudioEngine.SetPaused");
+        return Queue(AudioCommandKind.SetPaused, voice, AudioCommand.PausedWord, paused ? 1u : 0u);
+    }
+
+    /// <inheritdoc />
+    public bool SetVolume(AudioVoice voice, float volume)
+    {
+        ThrowIfUnusable("AudioEngine.SetVolume");
+        ThrowIfOutside(volume, 0f, 4f);
+        return Queue(AudioCommandKind.SetVolume, voice, AudioCommand.VolumeWord, BitConverter.SingleToUInt32Bits(volume));
+    }
+
+    /// <inheritdoc />
+    public bool SetPitch(AudioVoice voice, float pitch)
+    {
+        ThrowIfUnusable("AudioEngine.SetPitch");
+        ThrowIfOutside(pitch, 0.25f, 4f);
+        return Queue(AudioCommandKind.SetPitch, voice, AudioCommand.PitchWord, BitConverter.SingleToUInt32Bits(pitch));
+    }
+
+    /// <inheritdoc />
+    public bool SetPan(AudioVoice voice, float pan)
+    {
+        ThrowIfUnusable("AudioEngine.SetPan");
+        ThrowIfOutside(pan, -1f, 1f);
+        return Queue(AudioCommandKind.SetPan, voice, AudioCommand.PanWord, BitConverter.SingleToUInt32Bits(pan));
+    }
+
+    /// <inheritdoc />
+    public bool SetPosition(AudioVoice voice, Vector2 position)
+    {
+        ThrowIfUnusable("AudioEngine.SetPosition");
+        return false;
+    }
+
+    /// <inheritdoc />
+    public bool IsPlaying(AudioVoice voice)
+    {
+        ThrowIfUnusable("AudioEngine.IsPlaying");
+        return _voices.IsPlaying(voice.Value);
+    }
+
+    /// <inheritdoc />
+    public AudioVoiceState GetState(AudioVoice voice)
+    {
+        ThrowIfUnusable("AudioEngine.GetState");
+        return _voices.GetState(voice.Value);
+    }
+
     /// <summary>
     /// Disposes the engine on the owner thread: releases every live voice's reference on its clip, so a clip disposed
     /// before frees its samples now, then frees the engine's native memory. Never disposes a clip, the backend or a given
@@ -206,7 +278,7 @@ public sealed class AudioEngine : IAudioEngine
         // Section 9's order: the device, the stream worker and sources first once they exist, then the voices' clips, then
         // the effects; the engine's native memory is freed last. The backend and a given allocator are borrowed and stay
         // as they are, and the engine's own HeapAllocator is stateless, so it holds nothing more to release.
-        _voices.ReleaseClips();
+        _voices.Dispose();
         _staging.Dispose();
         _events.Dispose();
         _commands.Dispose();
@@ -260,6 +332,15 @@ public sealed class AudioEngine : IAudioEngine
     /// <returns>The entry of the voice's slot.</returns>
     internal VoiceEntry GetEntry(Handle voice) => _voices[voice];
 
+    /// <summary>
+    /// The audio side's report on a voice, which the owner thread reads in <see cref="GetState"/> and
+    /// <see cref="Update"/>. One thread makes every report; it is the tests' until the mixer exists.
+    /// </summary>
+    /// <param name="voice">A voice whose play command the audio side has taken.</param>
+    /// <param name="state">Its state. After <see cref="AudioVoiceState.Finished"/> the audio side is done with the voice.</param>
+    /// <param name="reason">Why it finished; <see cref="AudioFinishReason.None"/> with any other state.</param>
+    internal void ReportVoice(Handle voice, AudioVoiceState state, AudioFinishReason reason) => _voices.Report(voice, state, reason);
+
     // In the order of AudioPlayOptions.Validate, which has checked both frames against the options' own ranges.
     private static void ThrowIfPastEnd(AudioClip clip, in AudioPlayOptions options)
     {
@@ -272,6 +353,30 @@ public sealed class AudioEngine : IAudioEngine
                 loop ? options.LoopStartFrame : options.StartFrame,
                 string.Create(CultureInfo.InvariantCulture, $"AudioPlayOptions.{option} must be less than the clip's FrameCount ({clip.FrameCount})."));
         }
+    }
+
+    private static void ThrowIfOutside(float value, float min, float max, [CallerArgumentExpression(nameof(value))] string? paramName = null)
+    {
+        // Accepts what is inside rather than rejecting what is outside: every comparison with NaN is false.
+        if (!(value >= min && value <= max))
+        {
+            throw new ArgumentOutOfRangeException(
+                paramName, value, string.Create(CultureInfo.InvariantCulture, $"The value must be from {min} to {max}."));
+        }
+    }
+
+    // Stages a command with one parameter, unless the voice has finished or is default.
+    private bool Queue(AudioCommandKind kind, AudioVoice voice, int word, uint bits, long frame = 0)
+    {
+        if (!_voices.IsPlaying(voice.Value))
+        {
+            return false;
+        }
+
+        AudioCommand command = new() { Kind = kind, Voice = voice.Value, Frame = frame };
+        command.Parameters[word] = bits;
+        _staging.Stage(in command);
+        return true;
     }
 
     private void ThrowIfUnusable(string apiName)

@@ -11,4 +11,19 @@ internal enum AudioCommandKind
     /// volume, pitch, pan, fade (a fade-in) and paused words.
     /// </summary>
     Play = 1,
+
+    /// <summary>Fades the voice out over the fade word's seconds, from the command's frame, then finishes it.</summary>
+    Stop = 2,
+
+    /// <summary>Pauses or resumes the voice: the paused word.</summary>
+    SetPaused = 3,
+
+    /// <summary>Sets the voice's volume: the volume word.</summary>
+    SetVolume = 4,
+
+    /// <summary>Sets the voice's pitch: the pitch word.</summary>
+    SetPitch = 5,
+
+    /// <summary>Sets the voice's pan: the pan word.</summary>
+    SetPan = 6,
 }

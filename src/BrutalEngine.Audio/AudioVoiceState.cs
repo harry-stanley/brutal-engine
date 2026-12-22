@@ -4,7 +4,7 @@ namespace BrutalEngine.Audio;
 /// <remarks>The values are fixed: new members are only ever added, never renumbered (docs/design/audio.md section 1).</remarks>
 public enum AudioVoiceState
 {
-    /// <summary>No voice (value 0, the default): the state of <c>default(AudioVoice)</c>.</summary>
+    /// <summary>No voice (value 0, the default): the state of <c>default(AudioVoice)</c> and of nothing else.</summary>
     None = 0,
 
     /// <summary>
@@ -23,7 +23,8 @@ public enum AudioVoiceState
 
     /// <summary>
     /// The voice has finished and never plays again; an <see cref="AudioFinishReason"/> says why. A rejected voice is
-    /// finished from the start.
+    /// finished from the start. A voice keeps this state for good: its slot goes to new voices, but its handle never
+    /// refers to one of them. It's also the state of a handle the engine never issued.
     /// </summary>
     Finished = 5,
 }

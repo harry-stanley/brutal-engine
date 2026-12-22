@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core.Logging;
@@ -75,29 +76,33 @@ public sealed class CommandQueueTests
     public void StagingGrows_LoggedOnce_AllPublished()
     {
         const int Commands = 10_000;
-        using Rig rig = new(RingCapacity);
-        for (int i = 0; i < Commands; i++)
+        using EngineRig rig = new(maxVoices: 1, commandCapacity: RingCapacity);
+        AudioVoice voice = Assert.Single(rig.PlayMany(rig.Clip(), 1));
+        for (int i = 1; i < Commands; i++)
         {
-            rig.Staging.Stage(new AudioCommand { Frame = i });
+            Assert.True(rig.Engine.Stop(voice, new AudioTime(i), 0f));
         }
 
-        Assert.Equal(16_384, rig.Staging.Capacity);
-        Assert.Equal(Commands, rig.Staging.Count);
+        // Six growths, from 256 to 16,384.
+        Assert.Equal(16_384, rig.Engine.StagingCapacity);
+        Assert.Contains("grew from 256 to 512", Assert.Single(rig.Log), StringComparison.Ordinal);
         List<long> frames = [];
         for (int update = 0; update < 40; update++)
         {
-            Assert.Equal(Commands - frames.Count, rig.Staging.Count);
-            rig.Staging.PublishTo(rig.Ring);
-            frames.AddRange(rig.Take());
+            Assert.Equal(Commands - frames.Count, rig.Engine.StagedCommands);
+            rig.Engine.Update();
+            frames.AddRange(rig.TakeCommands().Select(c => c.Frame));
         }
 
         Assert.Equal(Enumerable.Range(0, Commands).Select(i => (long)i), frames);
-        Assert.Equal(0, rig.Staging.Count);
+        Assert.Equal(0, rig.Engine.StagedCommands);
 
-        // The buffer keeps its size: one block besides the ring's.
-        Assert.Equal(16_384, rig.Staging.Capacity);
-        Assert.Equal([16_384 * 64, RingCapacity * 64], rig.Memory.GetLiveAllocations().Select(b => (int)b.ByteCount).OrderDescending());
-        Assert.All(rig.Memory.GetLiveAllocations(), b => Assert.Equal((nuint)64, b.Alignment));
+        // The buffer keeps its size, in one block: the old ones are freed.
+        Assert.Equal(16_384, rig.Engine.StagingCapacity);
+        Assert.Equal(4, rig.EngineMemory.LiveAllocationCount);
+        NativeAllocationInfo buffer = Assert.Single(rig.EngineMemory.GetLiveAllocations(), b => b.ByteCount == 16_384 * 64);
+        Assert.Equal((nuint)64, buffer.Alignment);
+        _ = Assert.Single(rig.Log);
     }
 
     [Fact]
@@ -146,6 +151,76 @@ public sealed class CommandQueueTests
         rig.Staging.PublishTo(rig.Ring);
         frames.AddRange(rig.Take());
         Assert.Equal(Enumerable.Range(100, 257).Select(i => (long)i), frames);
+    }
+
+    [Fact]
+    public void PublishTo_ReaderOnAnotherThread_SeesWholeBatches()
+    {
+        // Each batch is published into an empty ring and taken whole, so the other thread, which stands in for the
+        // audio side, sees no command or all 200. Any other count is a batch published in parts.
+        const int Batches = 3_000;
+        const int BatchSize = 200;
+        using Rig rig = new(RingCapacity);
+        int taken = 0;
+        int partial = 0;
+        Exception? failure = null;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        stop.CancelAfter(TimeSpan.FromSeconds(30));
+        Thread audio = new(() =>
+        {
+            try
+            {
+                while (taken < Batches && !stop.IsCancellationRequested)
+                {
+                    int count = rig.Ring.Count;
+                    if (count == 0)
+                    {
+                        _ = Thread.Yield();
+                        continue;
+                    }
+
+                    if (count != BatchSize)
+                    {
+                        partial = count;
+                        stop.Cancel();
+                        return;
+                    }
+
+                    // Exactly one batch: once the last command is taken, the next batch can already be there.
+                    for (int i = 0; i < BatchSize; i++)
+                    {
+                        Assert.True(rig.Ring.TryRead(out _));
+                    }
+
+                    taken++;
+                }
+            }
+            catch (Exception e)
+            {
+                failure = e;
+                stop.Cancel();
+            }
+        });
+        audio.Start();
+        for (int batch = 0; batch < Batches && !stop.IsCancellationRequested; batch++)
+        {
+            for (int i = 0; i < BatchSize; i++)
+            {
+                rig.Staging.Stage(default);
+            }
+
+            while (rig.Ring.Count > 0 && !stop.IsCancellationRequested)
+            {
+                _ = Thread.Yield();
+            }
+
+            rig.Staging.PublishTo(rig.Ring);
+        }
+
+        Assert.True(audio.Join(TimeSpan.FromSeconds(60)), "The audio side didn't finish.");
+        Assert.Null(failure);
+        Assert.Equal(0, partial);
+        Assert.Equal(Batches, taken);
     }
 
     [Fact]

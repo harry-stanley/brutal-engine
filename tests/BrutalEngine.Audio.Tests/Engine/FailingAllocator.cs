@@ -7,6 +7,7 @@ namespace BrutalEngine.Audio.Tests.Engine;
 /// <summary>
 /// Passes calls through to another allocator, and throws <see cref="InsufficientMemoryException"/> for the allocation
 /// after <see cref="FailAfter"/> more successes. <see cref="BeforeNext"/> runs code in the middle of a call that allocates.
+/// Every block starts out dirty: each of its words reads as the completion word of a finished voice of generation 1.
 /// </summary>
 internal sealed unsafe class FailingAllocator(INativeAllocator inner) : INativeAllocator
 {
@@ -36,7 +37,9 @@ internal sealed unsafe class FailingAllocator(INativeAllocator inner) : INativeA
         }
 
         Allocations++;
-        return inner.Allocate(byteCount, alignment, callerFile, callerLine);
+        void* memory = inner.Allocate(byteCount, alignment, callerFile, callerLine);
+        new Span<ulong>(memory, (int)(byteCount / sizeof(ulong))).Fill((1ul << 32) | (ulong)AudioVoiceState.Finished);
+        return memory;
     }
 
     public void Free(void* memory) => inner.Free(memory);
