@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using BrutalEngine.Audio.Tests.Engine;
+using BrutalEngine.Core.Logging;
 using Xunit;
 
 namespace BrutalEngine.Audio.Tests.Mixing;
@@ -336,10 +337,93 @@ public sealed class MixerTests
         // The other thread renders while this one plays and updates. Every sample of the clips is 1, so the sum of one
         // side is the number of frames played: a voice lost, cut short or mixed twice changes it.
         const int Plays = 5_000;
-        int[] splits = [100, 256, 7, 513];
         using EngineRig rig = new(maxVoices: 32);
-        AudioClip[] clips = [Ones(700), Ones(300)];
+        AudioClip[] clips = [rig.Clip(ClipPayloadWriter.Float32(2, Ones(700))), rig.Clip(ClipPayloadWriter.Float32(2, Ones(300)))];
+
+        (double sum, long nans, long frames) = RenderDuring(rig, goesOn =>
+        {
+            for (int i = 0; i < Plays && goesOn();)
+            {
+                i += rig.Engine.Play(clips[i % 2], new AudioPlayOptions()).IsNone ? 0 : 1;
+                rig.Engine.Update();
+            }
+        });
+
+        Assert.All(clips, clip => Assert.Equal(0, EngineRig.VoiceReferences(clip)));
+        Assert.Equal(0, nans);
+
+        // 2,500 plays of each clip.
+        Assert.Equal(2_500_000.0, sum);
+        Assert.Equal((frames + BlockFrames - 1) / BlockFrames * BlockFrames, rig.Engine.Time.Frame);
+    }
+
+    [Fact]
+    public void TwoThreads_ClipsDisposedWhilePlaying_KeepTheirSamples()
+    {
+        // The game lets go of each clip right after its play, so the clip's samples are freed as soon as the engine sees that
+        // the voice has finished. They are 1 until then and NaN after it.
+        const int Plays = 10_000;
+        using KeepingAllocator memory = new(reuse: false);
+        using EngineRig rig = new(maxVoices: 4);
+        double expected = 0;
+
+        (double sum, long nans, _) = RenderDuring(rig, goesOn =>
+        {
+            for (int i = 0; i < Plays && goesOn(); i++)
+            {
+                int frames = 1 + (i * 37 % 600);
+                using (var clip = AudioClip.Create(Ones(frames), new AudioFormat(48_000, 2), memory))
+                {
+                    while (rig.Engine.Play(clip, new AudioPlayOptions()).IsNone && goesOn())
+                    {
+                        rig.Engine.Update();
+                    }
+                }
+
+                rig.Engine.Update();
+                expected += frames;
+            }
+        });
+
+        Assert.Equal(0, nans);
+        Assert.Equal(expected, sum);
+        Assert.Equal(0, memory.Live);
+    }
+
+    [Fact]
+    public void Create_OnAnEarlierEnginesMemory_StartsSilent()
+    {
+        // The first engine is disposed while its voice plays, and the second one gets its memory as it was left.
+        using Logger logger = new(new LoggerOptions { Sinks = [] });
+        using KeepingAllocator memory = new(reuse: true);
+        using EngineRig rig = new();
+        AudioClip clip = Ramp(rig, 2_000);
+        AudioEngineOptions options = new() { Logger = logger, Allocator = memory, MaxVoices = 4, MaxStreams = 1 };
+        float[] block = new float[BlockFrames * 2];
+        using (var first = AudioEngine.Create(null, options))
+        {
+            _ = first.Play(clip, new AudioPlayOptions());
+            first.Update();
+            first.Mixer.Render(block);
+            Assert.NotEqual(0f, block[^1]);
+        }
+
+        using var second = AudioEngine.Create(null, options);
+        second.Mixer.Render(block);
+
+        Assert.All(block, sample => Assert.Equal(0f, sample));
+    }
+
+    /// <summary>
+    /// Renders on another thread, in spans of mixed lengths, while <paramref name="play"/> runs on this one and until every
+    /// voice has finished, then the rest of the last block. What <paramref name="play"/> is given turns false when it has to
+    /// give up. Returns the sum of the left side, the NaN samples on both and the frames rendered.
+    /// </summary>
+    private static (double Sum, long NaNs, long Frames) RenderDuring(EngineRig rig, Action<Func<bool>> play)
+    {
+        int[] splits = [100, 256, 7, 513];
         double sum = 0;
+        long nans = 0;
         long frames = 0;
         Exception? failure = null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -359,32 +443,30 @@ public sealed class MixerTests
         });
         audio.Start();
         var watch = Stopwatch.StartNew();
-        for (int i = 0; i < Plays && audio.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(30);)
+        try
         {
-            i += rig.Engine.Play(clips[i % 2], new AudioPlayOptions()).IsNone ? 0 : 1;
-            rig.Engine.Update();
+            play(GoesOn);
+            while (rig.Engine.LiveVoices > 0 && GoesOn())
+            {
+                rig.Engine.Update();
+            }
+        }
+        finally
+        {
+            // Whatever failed above, the caller must not dispose the rig while the other thread still renders.
+            stop.Cancel();
+            Assert.True(audio.Join(TimeSpan.FromSeconds(30)), "The audio side didn't finish.");
         }
 
-        while (rig.Engine.LiveVoices > 0 && audio.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(30))
-        {
-            rig.Engine.Update();
-        }
-
-        stop.Cancel();
-        Assert.True(audio.Join(TimeSpan.FromSeconds(30)), "The audio side didn't finish.");
         Assert.Null(failure);
 
         // The rest of the last block, now that no other thread renders.
         Add(rig.Render(BlockFrames));
         rig.Engine.Update();
         Assert.Equal(0, rig.Engine.LiveVoices);
-        Assert.All(clips, clip => Assert.Equal(0, EngineRig.VoiceReferences(clip)));
+        return (sum, nans, frames);
 
-        // 2,500 plays of each clip.
-        Assert.Equal(2_500_000.0, sum);
-        Assert.Equal((frames + BlockFrames - 1) / BlockFrames * BlockFrames, rig.Engine.Time.Frame);
-
-        AudioClip Ones(int count) => rig.Clip(ClipPayloadWriter.Float32(2, [.. Enumerable.Repeat(1f, count * 2)]));
+        bool GoesOn() => audio.IsAlive && watch.Elapsed < TimeSpan.FromSeconds(30);
 
         void Add(float[] samples)
         {
@@ -392,9 +474,13 @@ public sealed class MixerTests
             for (int i = 0; i < samples.Length; i += 2)
             {
                 sum += samples[i];
+                nans += (float.IsNaN(samples[i]) ? 1 : 0) + (float.IsNaN(samples[i + 1]) ? 1 : 0);
             }
         }
     }
+
+    /// <summary>The samples of a stereo clip in which every sample is 1.</summary>
+    private static float[] Ones(int frames) => [.. Enumerable.Repeat(1f, frames * 2)];
 
     /// <summary>A stereo clip in which every frame differs from the others, and its sides from each other.</summary>
     private static AudioClip Ramp(EngineRig rig, int frames)
