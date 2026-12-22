@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using BrutalEngine.Core;
+using BrutalEngine.Platform.Vfs;
+
+namespace BrutalEngine.Importers.Tests;
+
+/// <summary>
+/// An <see cref="InMemoryFileSystem"/> that counts what is opened and what stays open, and whose streams can't seek. Opens
+/// and reads fail when a test says so.
+/// </summary>
+internal sealed class TestFileSystem : IFileSystem
+{
+    private readonly InMemoryFileSystem _files = new();
+
+    /// <summary>How often <see cref="OpenRead"/> was called, successful or not.</summary>
+    public int Opens { get; private set; }
+
+    /// <summary>How many streams were handed out.</summary>
+    public int Streams { get; private set; }
+
+    /// <summary>How many of them aren't disposed.</summary>
+    public int OpenStreams { get; private set; }
+
+    /// <summary>What <see cref="OpenRead"/> fails with instead of opening anything.</summary>
+    public EngineError? OpenError { get; set; }
+
+    /// <summary>What every stream throws once it has given half of its bytes.</summary>
+    public Exception? ReadError { get; set; }
+
+    public bool IsReadOnly => _files.IsReadOnly;
+
+    public Result<Stream> OpenRead(string relativePath)
+    {
+        Opens++;
+        if (OpenError is { } error)
+        {
+            return error;
+        }
+
+        Result<byte[]> contents = _files.ReadAllBytes(relativePath);
+        if (contents.IsFailure)
+        {
+            return contents.Error;
+        }
+
+        Streams++;
+        OpenStreams++;
+        return new TestStream(this, contents.Value);
+    }
+
+    public Result<byte[]> ReadAllBytes(string relativePath) => _files.ReadAllBytes(relativePath);
+
+    public Result<VfsEntryKind> GetEntryKind(string relativePath) => _files.GetEntryKind(relativePath);
+
+    public Result WriteAllBytes(string relativePath, ReadOnlySpan<byte> contents) => _files.WriteAllBytes(relativePath, contents);
+
+    public Result Delete(string relativePath) => _files.Delete(relativePath);
+
+    public Result CreateDirectory(string relativePath) => _files.CreateDirectory(relativePath);
+
+    public Result<IReadOnlyList<VfsEntry>> List(string relativePath) => _files.List(relativePath);
+
+    /// <summary>A stream over one file's bytes that behaves as its file system says.</summary>
+    private sealed class TestStream(TestFileSystem owner, byte[] contents) : Stream
+    {
+        private int _position;
+        private bool _isDisposed;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int end = contents.Length;
+            if (owner.ReadError is { } error)
+            {
+                end /= 2;
+                if (_position == end)
+                {
+                    throw error;
+                }
+            }
+
+            int read = Math.Min(count, end - _position);
+            contents.AsSpan(_position, read).CopyTo(buffer.AsSpan(offset));
+            _position += read;
+            return read;
+        }
+
+        public override void Flush() => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (!_isDisposed)
+            {
+                _isDisposed = true;
+                owner.OpenStreams--;
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+}

@@ -10,7 +10,8 @@ namespace BrutalEngine.Importers;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Nothing in this library calls importers yet; this is the contract they will be called under.
+/// Nothing in this library imports with them yet; this is the contract they will be called under. An
+/// <see cref="ImporterRegistry"/> reads only their <see cref="Info"/>.
 /// </para>
 /// <para>
 /// <b>Threads.</b> An importer is thread-safe: several threads call it at once, for different sources.
@@ -25,7 +26,7 @@ namespace BrutalEngine.Importers;
 /// random numbers, the environment, the machine's culture or the order of an unordered collection: the same inputs give
 /// the same bytes on every machine. So it computes its output with integers, or with <c>+ - * /</c> and
 /// <c>Math.Sqrt</c> in a fixed order: the last bits of <c>Math.Sin</c>, <c>Exp</c>, <c>Pow</c> and other functions the C
-/// runtime computes differ between Windows and Linux. The context has no members yet to read files or to add outputs.
+/// runtime computes differ between Windows and Linux. The context has no members yet to add outputs.
 /// </para>
 /// <para>
 /// <b>Versions.</b> Raise <see cref="ImporterInfo.Version"/> in the same commit as any change that can give other output

@@ -43,7 +43,7 @@ public sealed class ImporterContractTests
 
         IImporter importer = new LevelImporter();
         using var settings = JsonDocument.Parse("""{"a": 1}""");
-        ImportContext context = new(VfsPath.Parse("res://one.level"), _id, settings.RootElement, new ImportLimits(), TestContext.Current.CancellationToken);
+        ImportContext context = new(new VirtualFileSystem(), new ReadRecorder(), VfsPath.Parse("res://one.level"), _id, settings.RootElement, new ImportLimits(), TestContext.Current.CancellationToken);
 
         Assert.Equal("level", importer.Info.Id);
         Assert.Equal("""{"a": 1}"""u8, importer.NormalizeSettings(settings.RootElement, 1).Value.Span);
@@ -66,6 +66,19 @@ public sealed class ImporterContractTests
         Assert.Equal(output, new ImportOutput("page-0", AssetKind.Texture, data, dependencies));
         Assert.NotEqual(output, output with { Data = data.ToArray() });
         Assert.NotEqual(output, output with { Dependencies = [_id] });
+
+        ImportRead read = new(VfsPath.Parse("res://a"), ImportReadKind.File, 2, data);
+        Assert.Equal(read, new ImportRead(VfsPath.Parse("res://a"), ImportReadKind.File, 2, data));
+        Assert.NotEqual(read, read with { Sha256 = data.ToArray() });
+    }
+
+    [Fact]
+    public void ReadKind_MatchesTable()
+    {
+        // Written from the note's section 2.
+        Assert.Equal(
+            [("File", 0), ("Absent", 1), ("Listing", 2)],
+            Enum.GetValues<ImportReadKind>().Select(k => (k.ToString(), (int)k)));
     }
 
     [Fact]
@@ -94,7 +107,7 @@ public sealed class ImporterContractTests
         var path = VfsPath.Parse("res://levels/one.level");
         ImportLimits limits = new() { MaxOutputs = 3 };
 
-        ImportContext context = new(path, _id, settings.RootElement, limits, source.Token);
+        ImportContext context = new(new VirtualFileSystem(), new ReadRecorder(), path, _id, settings.RootElement, limits, source.Token);
 
         Assert.Equal(path, context.SourcePath);
         Assert.Equal(_id, context.Id);
@@ -146,7 +159,7 @@ public sealed class ImporterContractTests
     }
 
     private static ImportContext Context(ImportLimits limits) =>
-        new(VfsPath.Parse("res://one.level"), _id, default, limits, TestContext.Current.CancellationToken);
+        new(new VirtualFileSystem(), new ReadRecorder(), VfsPath.Parse("res://one.level"), _id, default, limits, TestContext.Current.CancellationToken);
 
     /// <summary>The least an importer can be: it hands its settings back and imports nothing.</summary>
     private sealed class LevelImporter : IImporter
