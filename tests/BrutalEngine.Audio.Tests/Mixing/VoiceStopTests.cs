@@ -487,7 +487,7 @@ public sealed class VoiceStopTests
             {
                 clip.Dispose();
                 rig.Engine.Update();
-                rig.Engine.Mixer.Render(block);
+                rig.RenderInto(block);
                 rig.Engine.Update();
             }
         }

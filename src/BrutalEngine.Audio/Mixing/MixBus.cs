@@ -7,8 +7,17 @@ internal struct MixBus
     /// <summary>The slot of the bus it feeds; -1 for <c>master</c>, which feeds the output.</summary>
     internal int Parent;
 
-    /// <summary>What its samples are multiplied by on their way there.</summary>
-    internal float Volume;
+    /// <summary>What the samples of its left side are multiplied by on their way there: the volume times the balance.</summary>
+    internal float Left;
+
+    /// <summary>The same for its right side.</summary>
+    internal float Right;
+
+    /// <summary>
+    /// Whether nothing of it gets there, because it is muted or not audible beside the soloed buses. The buses that feed it go
+    /// on all the same.
+    /// </summary>
+    internal bool IsSilent;
 
     /// <summary>Whether anything was added to it in the block at hand. If not, its samples are those of an earlier block.</summary>
     internal bool HasSound;

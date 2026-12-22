@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
@@ -21,10 +22,17 @@ internal sealed class EngineRig : IDisposable
     private readonly RecordingSink _sink = new();
     private readonly Logger _logger;
     private readonly List<AudioClip> _clips = [];
+    private readonly float _headroom;
 
-    /// <summary>Creates the engine, without <paramref name="setup"/> with the five built-in buses and no effects.</summary>
-    public EngineRig(int maxVoices = 64, int commandCapacity = 256, int sampleRate = 48_000, AudioMixerSetup? setup = null)
+    /// <summary>
+    /// Creates the engine, without <paramref name="setup"/> with the five built-in buses and no effects. The rows' samples go
+    /// far beyond 1, where the mixer clamps them: master is turned down by <paramref name="headroom"/>, and
+    /// <see cref="RenderInto"/> turns the output up again. A power of two changes no bit of a sample either way.
+    /// </summary>
+    public EngineRig(
+        int maxVoices = 64, int commandCapacity = 256, int sampleRate = 48_000, AudioMixerSetup? setup = null, float headroom = 65_536f)
     {
+        _headroom = headroom;
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Trace });
         EngineMemory = new TrackingAllocator(new HeapAllocator(), "engine");
         ClipMemory = new TrackingAllocator(new HeapAllocator(), "clips");
@@ -37,7 +45,7 @@ internal sealed class EngineRig : IDisposable
             MaxStreams = 1,
             CommandCapacity = commandCapacity,
             SampleRate = sampleRate,
-            Setup = setup ?? new AudioMixerSetup(),
+            Setup = TurnDown(setup ?? new AudioMixerSetup(), headroom),
         });
     }
 
@@ -48,6 +56,12 @@ internal sealed class EngineRig : IDisposable
     public TrackingAllocator EngineMemory { get; }
 
     public TrackingAllocator ClipMemory { get; }
+
+    /// <summary>
+    /// How many samples of the output the test makes NaN or infinite. The mixer turns each into 0, so only its count tells of
+    /// one that a mistake made, such as reading a clip whose memory is freed.
+    /// </summary>
+    public long NonFiniteSamples { get; set; }
 
     /// <summary>Every log entry so far, as "Level Category: message".</summary>
     public IReadOnlyList<string> Log => _sink.Entries;
@@ -79,8 +93,18 @@ internal sealed class EngineRig : IDisposable
         // NaN first, so a sample the mixer doesn't write shows.
         float[] samples = new float[frames * 2];
         Array.Fill(samples, float.NaN);
-        Engine.Mixer.Render(samples);
+        RenderInto(samples);
         return samples;
+    }
+
+    /// <summary>Renders into <paramref name="samples"/>. Allocates nothing.</summary>
+    public void RenderInto(Span<float> samples)
+    {
+        Engine.Mixer.Render(samples);
+        foreach (ref float sample in samples)
+        {
+            sample *= _headroom;
+        }
     }
 
     /// <summary>The mixer's own record of a voice's slot.</summary>
@@ -152,6 +176,15 @@ internal sealed class EngineRig : IDisposable
         _logger.Dispose();
         EngineMemory.ThrowIfLeaks();
         ClipMemory.ThrowIfLeaks();
+        Assert.Equal(NonFiniteSamples, Engine.Mixer.NonFiniteSamples);
+    }
+
+    // The engine adds a bus that a setup leaves out behind the others, and master first, so this changes no bus's slot.
+    private static AudioMixerSetup TurnDown(AudioMixerSetup setup, float headroom)
+    {
+        bool hasMaster = setup.Buses.Any(bus => bus.Name == "master");
+        AudioBusSetup[] buses = hasMaster ? [.. setup.Buses] : [.. setup.Buses, new() { Name = "master" }];
+        return new() { Buses = [.. buses.Select(bus => bus.Name == "master" ? bus with { Volume = bus.Volume / headroom } : bus)] };
     }
 
     // AudioClip has no reference count to read: this binds to its private field by name at run time.
