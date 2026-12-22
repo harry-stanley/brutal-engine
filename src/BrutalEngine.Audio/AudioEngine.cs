@@ -31,7 +31,8 @@ namespace BrutalEngine.Audio;
 /// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two) in native memory, and the
 /// worker-to-owner ring (4 x <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two) and the
 /// voice and scope tables in managed memory. Only the staging buffer, which holds the calls made since the last
-/// <see cref="Update"/>, grows after that: it doubles when a call finds it full, keeps its new size, and logs the first
+/// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call finds it
+/// full (one frame with many calls, or a mixer that doesn't take them), keeps its new size, and logs the first
 /// growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a growth and a call that throws,
 /// <see cref="Play"/> and <see cref="Update"/> allocate nothing. <see cref="Dispose"/> frees the native memory.
 /// </para>

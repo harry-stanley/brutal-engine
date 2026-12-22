@@ -79,7 +79,7 @@ internal sealed unsafe class CommandStaging : IDisposable
         if (!_growthLogged)
         {
             _growthLogged = true;
-            _log.Warning($"One frame queued more audio commands than the staging buffer holds, so it grew from {previous} to {capacity}; later growth isn't logged. Raise AudioEngineOptions.CommandCapacity to size it up front.");
+            _log.Warning($"The audio commands waiting for the mixer filled the staging buffer, so it grew from {previous} to {capacity}; later growth isn't logged. Either one frame makes more calls than AudioEngineOptions.CommandCapacity, so raise it, or the mixer isn't taking them fast enough.");
         }
     }
 

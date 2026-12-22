@@ -115,6 +115,7 @@ public sealed class CommandQueueTests
         Assert.StartsWith("Warning Audio: ", entry, StringComparison.Ordinal);
         Assert.Contains("grew from 256 to 512", entry, StringComparison.Ordinal);
         Assert.Contains("AudioEngineOptions.CommandCapacity", entry, StringComparison.Ordinal);
+        Assert.Contains("the mixer isn't taking them", entry, StringComparison.Ordinal);
 
         _ = rig.PlayMany(clip, 256);
         Assert.Equal(1024, rig.Engine.StagingCapacity);
