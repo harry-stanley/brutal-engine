@@ -40,9 +40,9 @@ namespace BrutalEngine.Importers;
 /// as it was.
 /// </para>
 /// <para>
-/// <b>Outputs.</b> <see cref="AddOutput"/> takes what the import made, and <see cref="GetOutputId"/> gives an output's id. What is the importer's mistake, such as a name that no
-/// output can have, throws; what comes from the source, such as too many outputs, is a failure. <see cref="Report"/>
-/// takes what people should know about the source.
+/// <b>Outputs.</b> <see cref="AddOutput"/> takes what the import made, <see cref="GetOutputId"/> gives an output's id, and
+/// <see cref="Report"/> takes what people should know about the source. What is the importer's mistake, such as a name that
+/// no output can have, throws; what comes from the source, such as too many outputs, is a failure.
 /// </para>
 /// <para><b>Allocation.</b> Every method may allocate; the properties don't.</para>
 /// </remarks>
