@@ -196,7 +196,7 @@ public sealed partial class AssetDatabase
 
         // What can run out of memory comes before the loader runs: keeping the object it makes can't fail then, so the
         // object can't be lost. The list's doubling sets the capacity of all three.
-        AssetRecord record = new(id, source.Pack, loader, _loadNumber++);
+        AssetRecord record = new(id, source.Pack, loader);
         _records.EnsureCapacity(_records.Count + 1);
         _loaded.EnsureCapacity(_records.Capacity);
         _handles.EnsureCapacity(_records.Capacity);
@@ -221,6 +221,7 @@ public sealed partial class AssetDatabase
         record.Asset = made.Value;
         record.Content = content;
         record.Handle = _handles.Allocate();
+        record.LoadNumber = _loadNumber++;
         int slot = (int)record.Handle.Index;
         if (slot == _records.Count)
         {
