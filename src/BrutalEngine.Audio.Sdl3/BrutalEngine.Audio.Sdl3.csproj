@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>BrutalEngine SDL 3 audio backend: starts SDL's audio and SDL_mixer through BRUTAL's bindings, behind BrutalEngine.Audio's backend interface.</Description>
+    <PackageTags>gamedev;game-engine;2d;brutal;audio;sdl3</PackageTags>
+    <BrutalEngineMilestone>2</BrutalEngineMilestone>
+  </PropertyGroup>
+
+  <!--
+    InternalsVisibleTo for BrutalEngine.Audio.Sdl3.Tests is inherited from src/Directory.Build.props.
+    Both BRUTAL packages bring Microsoft.Extensions.ObjectPool transitively; it is pinned centrally (ADR-0011).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Audio/BrutalEngine.Audio.csproj" />
+    <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+    <PackageReference Include="Ahwoo.Brutal.Sdl" />
+    <PackageReference Include="Ahwoo.Brutal.Sdl.Mixer" />
+  </ItemGroup>
+</Project>

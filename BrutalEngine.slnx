@@ -3,6 +3,7 @@
     <Project Path="src/BrutalEngine.Analyzers/BrutalEngine.Analyzers.csproj" />
     <Project Path="src/BrutalEngine.Assets/BrutalEngine.Assets.csproj" />
     <Project Path="src/BrutalEngine.Audio/BrutalEngine.Audio.csproj" />
+    <Project Path="src/BrutalEngine.Audio.Sdl3/BrutalEngine.Audio.Sdl3.csproj" />
     <Project Path="src/BrutalEngine.Core/BrutalEngine.Core.csproj" />
     <Project Path="src/BrutalEngine.DebugOverlay/BrutalEngine.DebugOverlay.csproj" />
     <Project Path="src/BrutalEngine.Generators/BrutalEngine.Generators.csproj" />
@@ -30,6 +31,7 @@
     <Project Path="tests/BrutalEngine.Architecture.Tests/BrutalEngine.Architecture.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Assets.Tests/BrutalEngine.Assets.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Audio.Tests/BrutalEngine.Audio.Tests.csproj" />
+    <Project Path="tests/BrutalEngine.Audio.Sdl3.Tests/BrutalEngine.Audio.Sdl3.Tests.csproj" />
     <Project Path="tests/BrutalEngine.Benchmarks/BrutalEngine.Benchmarks.csproj" />
     <Project Path="tests/BrutalEngine.Core.Tests/BrutalEngine.Core.Tests.csproj" />
     <Project Path="tests/BrutalEngine.DebugOverlay.Tests/BrutalEngine.DebugOverlay.Tests.csproj" />

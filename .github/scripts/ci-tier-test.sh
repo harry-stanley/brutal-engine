@@ -61,6 +61,7 @@ check full "debug overlay (loads the native imgui library)" "src/BrutalEngine.De
 check full "Text (loads FreeType)" "src/BrutalEngine.Text/Interop/FreeTypeNative.cs"
 check full "SDL3 platform backend" "src/BrutalEngine.Platform.Sdl3/SdlPlatform.cs"
 check full "SDL3 platform backend tests (Gpu trait)" "tests/BrutalEngine.Platform.Sdl3.Tests/SdlWindowTests.cs"
+check full "SDL3 audio backend tests" "tests/BrutalEngine.Audio.Sdl3.Tests/SdlAudioBackendTests.cs"
 check full "Vulkan backend tests (Gpu trait)" "tests/BrutalEngine.Graphics.Vulkan.Tests/LoaderSetupTests.cs"
 check full "graphics conformance suite" "tests/BrutalEngine.Graphics.Conformance/Device/DeviceTests.cs"
 check full "graphics conformance suite's project and lock file" "tests/BrutalEngine.Graphics.Conformance/BrutalEngine.Graphics.Conformance.csproj${nl}tests/BrutalEngine.Graphics.Conformance/packages.lock.json"

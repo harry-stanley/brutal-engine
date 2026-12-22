@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/BrutalEngine.Assets/BrutalEngine.Assets.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.Audio/BrutalEngine.Audio.csproj" />
+    <ProjectReference Include="../../src/BrutalEngine.Audio.Sdl3/BrutalEngine.Audio.Sdl3.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.Core/BrutalEngine.Core.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.DebugOverlay/BrutalEngine.DebugOverlay.csproj" />
     <ProjectReference Include="../../src/BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
