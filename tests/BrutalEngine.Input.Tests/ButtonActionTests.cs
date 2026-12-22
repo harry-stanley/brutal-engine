@@ -7,8 +7,11 @@ using static BrutalEngine.Input.Tests.ButtonRig;
 
 namespace BrutalEngine.Input.Tests;
 
-public sealed class ButtonActionTests
+public sealed partial class ButtonActionTests
 {
+    // Any window: the rig's service reads them all. A window's own events have to name one.
+    private static readonly WindowId _window = new(1);
+
     /// <summary>The members of <see cref="InputView"/> that take a button's id, read by reflection.</summary>
     public static TheoryData<string> Reads =>
         new(typeof(InputView).GetMethods().Where(TakesButton).Select(method => method.Name));
@@ -269,6 +272,52 @@ public sealed class ButtonActionTests
         Assert.Equal("held +2 -", rig["fire"]);
     }
 
+    // What the service releases itself comes up like any other key: here before a press of the same key in the same batch.
+    // No event says that a batch was skipped.
+    [Theory]
+    [InlineData(PlatformEventKind.WindowFocusLost)]
+    [InlineData(PlatformEventKind.WindowFocusGained)]
+    [InlineData(PlatformEventKind.WindowRestored)]
+    [InlineData(null)]
+    public void ReleasedByTheService_MakesAnEdge(PlatformEventKind? cause)
+    {
+        ButtonRig rig = new(Map(("fire", ["key:Space", "mouse:Left"]), ("save", ["key:Lctrl key:S"])));
+        rig.Frame(Keys("+Space +Lctrl +S").Down(MouseButton.Left));
+
+        rig.Frame(ReleaseBy(rig, cause).Down(Scancode.Space));
+        Assert.Equal(("held +1 -", "idle -"), (rig["fire"], rig["save"]));
+
+        // The releases that arrive late make no second edge.
+        rig.Frame(Keys("-Lctrl -S").Up(MouseButton.Left));
+        Assert.Equal(("held", "idle"), (rig["fire"], rig["save"]));
+
+        // Without the focus a press does nothing, until a skipped batch may have held the event that gave it back.
+        rig.Frame(new InputBatch().In(_window).Add(PlatformEventKind.WindowFocusLost).Down(Scancode.Space));
+        Assert.Equal("idle -", rig["fire"]);
+        rig.Service.MarkBatchesSkipped();
+        rig.AssertFrames("fire", "+Space", "held +1");
+    }
+
+    // The key is still down after the release, which its repeats show, and has to be pressed again.
+    [Theory]
+    [InlineData(PlatformEventKind.WindowFocusLost)]
+    [InlineData(PlatformEventKind.WindowFocusGained)]
+    [InlineData(PlatformEventKind.WindowRestored)]
+    [InlineData(null)]
+    public void ReleasedByTheService_Masked_MakesNoEdge(PlatformEventKind? cause)
+    {
+        InputMap map = Map(("fire", ["key:Space"]));
+        ButtonRig rig = new(map);
+        rig.Frame("+Space");
+        rig.Service.SetMap(map);
+
+        rig.Frame(ReleaseBy(rig, cause).Down(Scancode.Space, isRepeat: true));
+
+        Assert.Equal("idle", rig["fire"]);
+        Assert.False(rig.Service.IsKeyDown(Scancode.Space));
+        rig.AssertFrames("fire", "-Space", "idle", "+Space", "held +1", "-Space", "idle -");
+    }
+
     // Through every kind of control, as an action's own and as a modifier.
     [Fact]
     public void Frames_DoNotAllocate()
@@ -312,6 +361,19 @@ public sealed class ButtonActionTests
 
             return sum;
         }
+    }
+
+    // A batch that releases everything held, for a cause or for a skipped batch, and leaves the window with the focus.
+    private static InputBatch ReleaseBy(ButtonRig rig, PlatformEventKind? cause)
+    {
+        if (cause is not { } kind)
+        {
+            rig.Service.MarkBatchesSkipped();
+            return new();
+        }
+
+        InputBatch batch = new InputBatch().In(_window).Add(kind);
+        return kind == PlatformEventKind.WindowFocusLost ? batch.Add(PlatformEventKind.WindowFocusGained) : batch;
     }
 
     private static bool TakesButton(MethodInfo method) =>
