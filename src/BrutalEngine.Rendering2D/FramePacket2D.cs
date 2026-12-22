@@ -153,6 +153,7 @@ public sealed unsafe class FramePacket2D : IDisposable
     {
         ThrowIfUnusable("FramePacket2D.Clear");
         _count = 0;
+        Version++;
     }
 
     /// <summary>Adds a copy of <paramref name="sprite"/> after the existing entries, growing the packet if it's full.</summary>
@@ -178,6 +179,7 @@ public sealed unsafe class FramePacket2D : IDisposable
         // Sound: the check above leaves room for one more entry in the live block.
         _entries[_count] = entry;
         _count++;
+        Version++;
     }
 
     /// <summary>
@@ -210,6 +212,7 @@ public sealed unsafe class FramePacket2D : IDisposable
         Span<Sprite2D> added = new(_entries + _count, count);
         added.Clear();
         _count += count;
+        Version++;
         return added;
     }
 
@@ -234,6 +237,17 @@ public sealed unsafe class FramePacket2D : IDisposable
         _count = 0;
         _capacity = 0;
     }
+
+    /// <summary>
+    /// A number that rises with every <see cref="Clear"/>, <see cref="Add"/> and <see cref="Append"/> that returns, whether
+    /// it changed an entry or not, and with nothing else.
+    /// </summary>
+    /// <remarks>
+    /// Whoever keeps indices into the packet compares it to see whether they still name the same entries. The spans
+    /// <see cref="Append"/> gave can be written without raising it: that changes what an entry holds, never which entries
+    /// there are. It has 64 bits, so it doesn't wrap in practice. Checks neither the thread nor disposal.
+    /// </remarks>
+    internal ulong Version { get; private set; }
 
     /// <summary>The allocator the packet's memory comes from, for tests.</summary>
     internal INativeAllocator Allocator => _allocator;
