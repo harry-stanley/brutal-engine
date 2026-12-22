@@ -2,6 +2,9 @@
 BrutalEngine.Assets.AssetContentMode
 BrutalEngine.Assets.AssetContentMode.Bytes = 0 -> BrutalEngine.Assets.AssetContentMode
 BrutalEngine.Assets.AssetContentMode.Stream = 1 -> BrutalEngine.Assets.AssetContentMode
+BrutalEngine.Assets.AssetContentSource
+BrutalEngine.Assets.AssetContentSource.Length.get -> long
+BrutalEngine.Assets.AssetContentSource.OpenRead() -> BrutalEngine.Core.Result<System.IO.Stream!>
 BrutalEngine.Assets.AssetHandle<T>
 BrutalEngine.Assets.AssetHandle<T>.AssetHandle() -> void
 BrutalEngine.Assets.AssetHandle<T>.Equals(BrutalEngine.Assets.AssetHandle<T!> other) -> bool
