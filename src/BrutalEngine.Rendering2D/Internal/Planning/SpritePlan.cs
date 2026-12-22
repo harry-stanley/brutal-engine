@@ -12,7 +12,8 @@ namespace BrutalEngine.Rendering2D.Internal.Planning;
 /// <remarks>
 /// A view of the packet's entries and of the memory that holds the plan. <see cref="SpritePlanner.Plan"/> gives one over its
 /// scratch, valid until the scratch plans again, grows or is disposed, and <see cref="FramePlan.GetPlan"/> one over the
-/// frame's storage, valid until that plan changes. Either is valid only until the packet changes. No member allocates, except the exception when one throws.
+/// frame's storage, valid until that plan changes. Either is valid only until the packet changes. No member allocates,
+/// except the exception when one throws.
 /// </remarks>
 internal readonly ref struct SpritePlan(
     ReadOnlySpan<Sprite2D> sprites, ReadOnlySpan<uint> order, ReadOnlySpan<SpriteBatch> batches, double pixelsPerUnit)

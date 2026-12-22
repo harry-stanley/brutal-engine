@@ -181,7 +181,9 @@ internal sealed unsafe class FramePlan : IDisposable
     /// It reads the packet as it is now, and the layers' sort modes as <see cref="Plan"/> got them. The views before it are
     /// run through the planner once more, because the view's sort depends on the slots they took: when every view has a new
     /// size, <see cref="Plan"/> is cheaper. Storage of the views after it moves when the view draws more or less than
-    /// before, so every span read from the plan is invalid afterwards.
+    /// before, so every span read from the plan is invalid afterwards. Only this view's entries are checked for stale
+    /// materials: when the packet of a view before it has got one since, a new <see cref="Plan"/> would throw and this
+    /// doesn't, but that view's <see cref="PlannedView.PacketVersion"/> shows the change.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="place"/> has no view. The plan stays as it is.</exception>
     /// <exception cref="ObjectDisposedException">The packet of this view or of one before it is disposed.</exception>
@@ -192,7 +194,7 @@ internal sealed unsafe class FramePlan : IDisposable
     /// <see cref="Camera2D.ComputeView"/> refuses the size. The message names the view by its index in the last
     /// <see cref="Plan"/>.
     /// </exception>
-    /// <exception cref="StaleHandleException">As for <see cref="Plan"/>.</exception>
+    /// <exception cref="StaleHandleException">As for <see cref="Plan"/>, in this view's packet.</exception>
     /// <exception cref="OutOfMemoryException">The allocator can't provide the memory to grow.</exception>
     public void PlanView(int place, TargetSize size)
     {

@@ -47,8 +47,8 @@ internal static class SpritePlanner
     }
 
     /// <summary>
-    /// Finds the entries a view keeps: those on a layer it draws whose quad, flipped and transformed, has axis-aligned bounds that overlap the
-    /// view's (<see cref="Rect2D.Intersects"/>: touching an edge isn't enough).
+    /// Finds the entries a view keeps: those on a layer it draws whose quad, flipped and transformed, has axis-aligned
+    /// bounds that overlap the view's (<see cref="Rect2D.Intersects"/>: touching an edge isn't enough).
     /// </summary>
     /// <param name="sprites">The packet's entries.</param>
     /// <param name="visibleBounds">
