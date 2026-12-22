@@ -83,7 +83,9 @@ public sealed class InputMap
     /// modifier or processor), then names the rule, for example
     /// <c>input map 'player': context 'gameplay' action 3: name 'Jump' doesn't match [a-z0-9][a-z0-9._-]{0,63}</c>,
     /// <c>input map 'player': context 'gameplay' action 3 binding 0: 5 modifiers, expected at most 4</c> or
-    /// <c>input map 'player': context 'gameplay' action 3 binding 2 part 1: Up part, expected each of X, Y once</c>.
+    /// <c>input map 'player': context 'gameplay' action 3 binding 2 part 1: Up part, expected each of X, Y once</c>. A
+    /// refused name is quoted up to its 256th character, then <c>...</c>, with control characters and lone surrogates
+    /// written as <c>\uXXXX</c>.
     /// </para>
     /// </remarks>
     /// <param name="definition">The definition. Not changed, and not kept.</param>
