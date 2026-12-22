@@ -37,7 +37,10 @@ internal unsafe struct MixVoice
     /// <summary>The clip's frame that plays next; less than <see cref="FrameCount"/>.</summary>
     internal long Position;
 
-    /// <summary>The output frame the voice starts at; when it passes while the voice is paused, the voice starts at the resume.</summary>
+    /// <summary>
+    /// The output frame the voice was asked to start at, which has passed for a late voice. When it passes while the voice is
+    /// paused, it moves to the resume.
+    /// </summary>
     internal long StartAt;
 
     /// <summary>Whether the voice's first frame has been played.</summary>

@@ -114,6 +114,22 @@ public sealed class VoiceStopTests
         }
     }
 
+    [Theory]
+    [InlineData(1_124)]     // in the block that takes the play and the stop
+    [InlineData(1_400)]     // in the one after it
+    public void Stop_OfALatePlay_LeavesItInTime(int at)
+    {
+        using EngineRig rig = new();
+        _ = rig.Render(1_024);
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, 3_000), new AudioPlayOptions { StartAt = new AudioTime(924) });
+        Assert.True(rig.Engine.Stop(voice, new AudioTime(at), 0f));
+        rig.Engine.Update();
+
+        float[] gains = Gains(1_024, at - 1_024, 240);
+        AssertFrames(1_024, t => RampFrame(100 + t, gains[t]), rig.Render(1_024));
+        Assert.Equal(1, rig.Engine.Mixer.LateStarts);
+    }
+
     [Fact]
     public void TwoStops_InOneBlock_TheLastCounts()
     {
