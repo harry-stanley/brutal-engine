@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Internal.Planning;
 using Xunit;
@@ -77,6 +78,42 @@ public sealed class RadixSortTests
     }
 
     [Fact]
+    public void SortAndBuild_DoNotAllocate()
+    {
+        // 100,000 entries over 4 layers, 3 modes, 300 textures and 200 materials: every pass runs, and the scratch grows
+        // from 1 entry and both tables from 128 values inside the window.
+        const int Count = 100_000;
+        var modes = new LayerSortMode[RenderLayer.Count];
+        (modes[1], modes[2]) = (LayerSortMode.YSort, LayerSortMode.Submission);
+        var sprites = new Sprite2D[Count];
+        uint[] visible = new uint[Count];
+        for (int i = 0; i < Count; i++)
+        {
+            uint random = (uint)(Mix(i) >> 32);
+            sprites[i].Layer = new RenderLayer((int)(random % 4));
+            sprites[i].Order = (short)(random >> 16);
+            sprites[i].Transform.M32 = random % 1000;
+            sprites[i].Texture = Unsafe.BitCast<ulong, TextureViewHandle>(random % 300);
+            sprites[i].Material = new MaterialHandle((ushort)(random % 200), 0);
+            visible[i] = (uint)i;
+        }
+
+        // Warm-up: the same calls once on another scratch.
+        HeapAllocator allocator = new();
+        long warm = Frames(new SpritePlanScratch(allocator, 1), sprites, visible, modes);
+        SpritePlanScratch scratch = new(allocator, 1);
+        GC.Collect();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        long checksum = Frames(scratch, sprites, visible, modes);
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Equal(warm, checksum);
+        Assert.NotEqual(0, checksum);
+    }
+
+    [Fact]
     public void Scratch_FreesEverything()
     {
         PlanningAllocator allocator = new();
@@ -97,6 +134,25 @@ public sealed class RadixSortTests
 
         // A second Dispose does nothing.
         scratch.Dispose();
+    }
+
+    // Three frames through the planner, then Dispose.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long Frames(SpritePlanScratch scratch, Sprite2D[] sprites, uint[] visible, LayerSortMode[] modes)
+    {
+        long checksum = 0;
+        for (int frame = 0; frame < 3; frame++)
+        {
+            scratch.BeginFrame();
+            ReadOnlySpan<uint> order = SpritePlanner.Sort(sprites, visible, modes, scratch);
+            for (int i = 0; i < order.Length; i++)
+            {
+                checksum += (long)i * order[i];
+            }
+        }
+
+        scratch.Dispose();
+        return checksum;
     }
 
     // Each varying digit is 0, 0x5555 or 0xAAAA; the others are the same in every key.
