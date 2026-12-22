@@ -41,6 +41,7 @@ public sealed class SdlPlatform : IPlatform
     private readonly SdlPaths _paths;
     private readonly SdlCursors _cursors = new();
     private readonly WindowRegistry _windows = new();
+    private readonly SdlGamepads _gamepads;
     private readonly SdlEventPump _pump;
     private readonly Func<Result<IReadOnlyList<DisplayInfo>>> _displaySource;
     private readonly Func<DisplayId, Result<IReadOnlyList<DisplayMode>>> _modeSource;
@@ -64,7 +65,8 @@ public sealed class SdlPlatform : IPlatform
         _log = options.Logger?.CreateCategory("Platform") ?? default;
         _bridgesBrutalLog = options.Logger is not null;
         _paths = new SdlPaths(options);
-        _pump = new SdlEventPump(options.EventCapacity, options.TextCapacityBytes, options.Clock, _windows);
+        _gamepads = new SdlGamepads(_log);
+        _pump = new SdlEventPump(options.EventCapacity, options.TextCapacityBytes, options.Clock, _windows, _gamepads);
         _displays = displays;
         (_displaySource, _modeSource) = sources;
     }
@@ -114,6 +116,22 @@ public sealed class SdlPlatform : IPlatform
         }
     }
 
+    /// <summary>Gets the connected gamepads, in the order they were connected.</summary>
+    /// <value>
+    /// The same list, with no allocation, until a pump takes a gamepad event. Empty before the first
+    /// <see cref="PumpEvents"/>: a gamepad connected before the platform started arrives with it.
+    /// </value>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    internal IReadOnlyList<GamepadInfo> Gamepads
+    {
+        get
+        {
+            ThrowIfUnusable("IPlatform.Gamepads");
+            return _gamepads.Gamepads;
+        }
+    }
+
     /// <summary>Starts SDL video and creates the platform on the calling thread, which becomes its main thread.</summary>
     /// <param name="options">The backend-neutral options, validated first (see <see cref="PlatformOptions"/>).</param>
     /// <param name="sdlOptions">The SDL-specific options, or <see langword="null"/> for the defaults.</param>
@@ -125,10 +143,11 @@ public sealed class SdlPlatform : IPlatform
     /// displays.
     /// </returns>
     /// <remarks>
-    /// In order: validates the options, checks the macOS main-thread rule, sets the hints, starts SDL video, reads the
-    /// base directory, lists the displays, allocates the event buffer and the pump, then, when
+    /// In order: validates the options, checks the macOS main-thread rule, sets the hints, starts SDL video and SDL's
+    /// gamepads, reads the base directory, lists the displays, allocates the event buffer and the pump, then, when
     /// <see cref="PlatformOptions.Logger"/> is set, forwards BRUTAL's log categories to it. A failed creation forwards
-    /// nothing. The user data directory is resolved later, on first use. Allocates.
+    /// nothing. When SDL can't start its gamepads, the platform is created without them and logs a warning. The user
+    /// data directory is resolved later, on first use. Allocates.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
@@ -259,9 +278,9 @@ public sealed class SdlPlatform : IPlatform
     }
 
     /// <summary>
-    /// Destroys every window the host didn't dispose, logging a warning naming each one's title, then frees the cursors
-    /// and stops SDL's video subsystem, in that order, and marks the platform disposed; SDL itself (<c>SDL_Quit</c>) is
-    /// stopped only when no other SDL subsystem is running. Later calls do nothing. A
+    /// Destroys every window the host didn't dispose, logging a warning naming each one's title, then frees the cursors,
+    /// closes the gamepads and stops SDL's gamepad and video subsystems, in that order, and marks the platform disposed;
+    /// SDL itself (<c>SDL_Quit</c>) is stopped only when no other SDL subsystem is running. Later calls do nothing. A
     /// platform created with <see cref="PlatformOptions.Logger"/> also stops forwarding BRUTAL's log messages to it and
     /// disables BRUTAL's logging; one created without leaves BRUTAL's logging as it is.
     /// </summary>
@@ -280,6 +299,7 @@ public sealed class SdlPlatform : IPlatform
 
         _windows.DestroyForgotten(_log);
         _cursors.Dispose();
+        _gamepads.Dispose();
         _session.Dispose();
         if (_bridgesBrutalLog)
         {
@@ -304,14 +324,18 @@ public sealed class SdlPlatform : IPlatform
     /// Lists a display's fullscreen modes for <see cref="GetFullscreenModes"/>, before de-duplication;
     /// <see langword="null"/> for <see cref="SdlDisplays.GetFullscreenModes"/>.
     /// </param>
+    /// <param name="startGamepads">
+    /// Starts SDL's gamepad subsystem and returns SDL's status; <see langword="null"/> for SDL's own call.
+    /// </param>
     /// <returns>As the public overload; a failure the source returns, as it returned it.</returns>
     internal static Result<SdlPlatform> Create(
         PlatformOptions options,
         SdlPlatformOptions? sdlOptions,
         Func<Result<IReadOnlyList<DisplayInfo>>> displaySource,
-        Func<DisplayId, Result<IReadOnlyList<DisplayMode>>>? modeSource = null)
+        Func<DisplayId, Result<IReadOnlyList<DisplayMode>>>? modeSource = null,
+        Func<byte>? startGamepads = null)
     {
-        Result<SdlVideoSession> started = SdlVideoSession.Start(options, sdlOptions);
+        Result<SdlVideoSession> started = SdlVideoSession.Start(options, sdlOptions, startGamepads);
         if (!started.TryGetValue(out SdlVideoSession? session))
         {
             return started.Error;

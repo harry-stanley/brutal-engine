@@ -43,6 +43,10 @@ namespace BrutalEngine.Platform.Sdl3;
 /// counted (<see cref="RefreshFailureCount"/>, <see cref="LastRefreshError"/>).
 /// </para>
 /// <para>
+/// <b>Gamepads:</b> after translating a gamepad added, removed or remapped event, the pump passes its id to
+/// <see cref="IGamepadEvents"/>, so the platform opens, closes or reads that gamepad inside the pump.
+/// </para>
+/// <para>
 /// <b>Timestamps:</b> the clock's <see cref="TimeProvider.GetTimestamp"/>, read once for each event taken from SDL,
 /// whether the translator keeps it or ignores it; a waited-for event keeps the reading taken when the wait received
 /// it. SDL's own event time is never used.
@@ -50,7 +54,7 @@ namespace BrutalEngine.Platform.Sdl3;
 /// <para>
 /// <b>Threads:</b> the thread that started SDL video, which owns the buffer; the platform checks it. Not thread-safe.
 /// <b>Allocation:</b> the constructor allocates the buffer and the held text's storage; nothing else allocates, except
-/// the message of a failure. <b>Ownership:</b> the pump owns its buffer; the platform owns the pump and the clock.
+/// the gamepad hook and the message of a failure. <b>Ownership:</b> the pump owns its buffer; the platform owns the pump and the clock.
 /// </para>
 /// </remarks>
 internal sealed class SdlEventPump
@@ -74,6 +78,7 @@ internal sealed class SdlEventPump
     private readonly PlatformEventBuffer _buffer;
     private readonly TimeProvider _clock;
     private readonly IWindowLookup _windows;
+    private readonly IGamepadEvents _gamepads;
     private bool _displaysChanged;
 
     // The event a wait received, raw, until the next pump translates it; its text, if any, points into _heldText.
@@ -83,28 +88,31 @@ internal sealed class SdlEventPump
     private bool _hasHeld;
 
     /// <summary>
-    /// Creates a pump with its own event buffer, a clock for the event timestamps and the platform's windows for the
-    /// snapshot refreshes.
+    /// Creates a pump with its own event buffer, a clock for the event timestamps, the platform's windows for the
+    /// snapshot refreshes and its gamepads for the gamepad device events.
     /// </summary>
     /// <param name="eventCapacity">How many events one pump can hold: 64 to 65536.</param>
     /// <param name="textCapacityBytes">How many bytes of UTF-8 text one pump can hold: 2048 to 1048576.</param>
     /// <param name="clock">The platform clock, read once for each event taken from SDL.</param>
     /// <param name="windows">The platform's live windows, looked up by the window events' ids.</param>
+    /// <param name="gamepads">The platform's gamepads, told when one is added, removed or remapped.</param>
     /// <remarks>
     /// Allocates the buffer and the held text's storage (<paramref name="textCapacityBytes"/> plus 5 bytes, pinned),
     /// once. The pump creates the buffer so the held text's storage always matches its text capacity.
     /// </remarks>
     /// <exception cref="ArgumentNullException">
-    /// <paramref name="clock"/> or <paramref name="windows"/> is <see langword="null"/>.
+    /// <paramref name="clock"/>, <paramref name="windows"/> or <paramref name="gamepads"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">A capacity is outside its range.</exception>
-    public SdlEventPump(int eventCapacity, int textCapacityBytes, TimeProvider clock, IWindowLookup windows)
+    public SdlEventPump(int eventCapacity, int textCapacityBytes, TimeProvider clock, IWindowLookup windows, IGamepadEvents gamepads)
     {
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(windows);
+        ArgumentNullException.ThrowIfNull(gamepads);
         _buffer = new PlatformEventBuffer(eventCapacity, textCapacityBytes);
         _clock = clock;
         _windows = windows;
+        _gamepads = gamepads;
 
         // Pinned, so the held event can point SDL's text field at it until the next pump reads it.
         _heldText = GC.AllocateArray<byte>(textCapacityBytes + HeldTextExtraBytes + 1, pinned: true);
@@ -125,6 +133,26 @@ internal sealed class SdlEventPump
         /// Called on the pumping thread, once for each window-range event that names a window. Must not allocate.
         /// </remarks>
         public SdlPlatformWindow.ISnapshotRefresh? Find(WindowId window);
+    }
+
+    /// <summary>
+    /// Follows the gamepads SDL connects and disconnects. The platform implements it over its open gamepads; tests use
+    /// fakes.
+    /// </summary>
+    /// <remarks>Called on the pumping thread, once per event. May allocate.</remarks>
+    internal interface IGamepadEvents
+    {
+        /// <summary>A gamepad was connected (<c>SDL_EVENT_GAMEPAD_ADDED</c>).</summary>
+        /// <param name="id">Its SDL joystick id.</param>
+        public void Added(uint id);
+
+        /// <summary>A gamepad was disconnected (<c>SDL_EVENT_GAMEPAD_REMOVED</c>).</summary>
+        /// <param name="id">Its SDL joystick id.</param>
+        public void Removed(uint id);
+
+        /// <summary>A gamepad's mapping changed (<c>SDL_EVENT_GAMEPAD_REMAPPED</c>).</summary>
+        /// <param name="id">Its SDL joystick id.</param>
+        public void Remapped(uint id);
     }
 
     /// <summary>Gets the buffer each pump clears and fills, which the host reads through its batch.</summary>
@@ -161,10 +189,10 @@ internal sealed class SdlEventPump
     /// </returns>
     /// <remarks>
     /// An event the translator ignores is removed from SDL's queue, or from the held slot, and adds nothing, but still
-    /// runs the window and display hooks. A window's refresh throws <see cref="ObjectDisposedException"/> or
+    /// runs the window, display and gamepad hooks. A window's refresh throws <see cref="ObjectDisposedException"/> or
     /// <see cref="WrongThreadException"/> if the lookup returned a disposed window or the pump runs off the windows'
     /// thread, which are bugs in the caller; the buffer then keeps the events added before. Allocates nothing, except
-    /// the message when it throws.
+    /// the new gamepad list when a gamepad is added, removed or remapped, and the message when it throws.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// <c>SDL_PeepEvents</c> failed, which it does only when SDL's event queue isn't running (SDL video was stopped):
@@ -282,8 +310,8 @@ internal sealed class SdlEventPump
     }
 
     // Translates one event, taken from SDL or held by a wait, then runs the hooks for its type range: a window event
-    // refreshes the snapshot of the live window it names, even when the translator ignores its type, and a display
-    // event marks the display list for a rebuild.
+    // refreshes the snapshot of the live window it names, even when the translator ignores its type, a display event
+    // marks the display list for a rebuild, and a gamepad device event reaches the platform's gamepads.
     private void Take(in SdlEvent sdlEvent, long timestamp, ref SdlEventTranslator.SdlScaleSource scales)
     {
         _ = SdlEventTranslator.TryAdd(sdlEvent, _buffer, timestamp, ref scales);
@@ -295,6 +323,18 @@ internal sealed class SdlEventPump
         else if (type >= DisplayFirstType && type <= DisplayLastType)
         {
             _displaysChanged = true;
+        }
+        else if (sdlEvent.type == SdlEventType.GamepadAdded)
+        {
+            _gamepads.Added(sdlEvent.gdevice.which);
+        }
+        else if (sdlEvent.type == SdlEventType.GamepadRemoved)
+        {
+            _gamepads.Removed(sdlEvent.gdevice.which);
+        }
+        else if (sdlEvent.type == SdlEventType.GamepadRemapped)
+        {
+            _gamepads.Remapped(sdlEvent.gdevice.which);
         }
     }
 
