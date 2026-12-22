@@ -7,7 +7,10 @@ public enum AudioFinishReason
     /// <summary>No reason (value 0, the default): nothing finished.</summary>
     None = 0,
 
-    /// <summary>The voice played to the end of its clip or stream, after every loop pass it was asked for.</summary>
+    /// <summary>
+    /// The voice played to the end of its clip or stream, after every loop pass it was asked for; or its start came so
+    /// late that nothing was left to play.
+    /// </summary>
     Ended = 1,
 
     /// <summary>A stop request ended the voice, after its declick or fade-out.</summary>

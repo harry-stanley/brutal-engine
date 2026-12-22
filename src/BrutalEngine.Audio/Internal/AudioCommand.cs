@@ -46,7 +46,10 @@ internal struct AudioCommand
     /// </summary>
     internal Handle Voice;
 
-    /// <summary>The output frame the command takes effect at; one in the past, or negative, is as soon as possible.</summary>
+    /// <summary>
+    /// The output frame the command takes effect at; one in the past, or negative, is as soon as possible. A play whose
+    /// frame has passed also skips the frames it is late by, unless the frame is 0 or negative.
+    /// </summary>
     internal long Frame;
 
     /// <summary>The command's parameters.</summary>
