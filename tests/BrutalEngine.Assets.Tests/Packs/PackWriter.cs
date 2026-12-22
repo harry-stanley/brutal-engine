@@ -54,6 +54,12 @@ internal sealed record PackEntry(string Id, string Kind, byte[] Content)
 
     /// <summary>The path table bytes to write instead of <see cref="Path"/> in UTF-8, when set: invalid UTF-8 included.</summary>
     public byte[]? PathBytes { get; init; }
+
+    /// <summary>The bytes to store instead of the compressed <c>Content</c>, when set: for the stream rejection rows.</summary>
+    public byte[]? Stored { get; init; }
+
+    /// <summary>The <c>Length</c> field to write instead of the size of <c>Content</c>, when set.</summary>
+    public int? Length { get; init; }
 }
 
 /// <summary>
@@ -78,7 +84,7 @@ internal static class PackWriter
     public static byte[] Write(IReadOnlyList<PackEntry> entries, Func<PackHeaderFields, PackHeaderFields>? header = null)
     {
         PackEntry[] sorted = [.. entries.OrderBy(e => IdBytes(e.Id), _idOrder)];
-        byte[][] stored = [.. sorted.Select(e => Compress(e.Content, e.Compression))];
+        byte[][] stored = [.. sorted.Select(e => e.Stored ?? Compress(e.Content, e.Compression))];
         byte[][] paths = [.. sorted.Select(e => e.PathBytes ?? Encoding.UTF8.GetBytes(e.Path ?? string.Empty))];
         int dependencyCount = sorted.Sum(e => e.Dependencies.Count);
         int pathTableLength = paths.Sum(p => p.Length);
@@ -107,7 +113,7 @@ internal static class PackWriter
             entry[20] = (byte)e.Compression;
             BinaryPrimitives.WriteUInt64LittleEndian(entry[24..], (ulong)offsets[i]);
             BinaryPrimitives.WriteUInt64LittleEndian(entry[32..], (ulong)stored[i].Length);
-            BinaryPrimitives.WriteUInt64LittleEndian(entry[40..], (ulong)e.Content.Length);
+            BinaryPrimitives.WriteUInt64LittleEndian(entry[40..], (ulong)(e.Length ?? e.Content.Length));
             BinaryPrimitives.WriteUInt32LittleEndian(entry[48..], BitwiseCrc32(stored[i]));
             BinaryPrimitives.WriteUInt32LittleEndian(entry[52..], (uint)firstDependency);
             BinaryPrimitives.WriteUInt16LittleEndian(entry[56..], (ushort)e.Dependencies.Count);
