@@ -1,46 +1,62 @@
 using System;
+using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using BrutalEngine.Platform;
 using Xunit;
 
 namespace BrutalEngine.Input.Tests;
 
 /// <summary>
-/// A service over button actions, with its input and its reads as short texts. A binding is its modifiers, then its
-/// control: <c>key:Lctrl key:S</c>. A frame is key events: <c>+W</c> for a press and <c>-W</c> for a release, with the
-/// keycode the event reports after a slash: <c>+W/w</c>.
+/// A service over a map, with its input and its reads as short texts. A binding is its modifiers, then its control, then its
+/// processors: <c>key:Lctrl key:S scale=0.5,1</c>. A composite is its kind, then its parts in the order of
+/// <see cref="CompositePart"/>: <c>axis1d=key:A,key:D</c>. A frame is key events: <c>+W</c> for a press and <c>-W</c> for a
+/// release, with the keycode the event reports after a slash: <c>+W/w</c>.
 /// </summary>
 internal sealed class ButtonRig(InputMap map)
 {
     public InputService Service { get; } = new(new() { Map = map });
 
     /// <summary>
-    /// The five reads of an action as one text: <c>held</c> or <c>idle</c>, then <c>+2</c> for two press edges in the
-    /// frame, then <c>-</c> for a release edge.
+    /// The five reads of a button as one text: <c>held</c> or <c>idle</c>, then <c>+2</c> for two press edges in the frame,
+    /// then the magnitude, unless it is the usual 1 or 0, then <c>-</c> for a release edge. For an axis, its value: <c>0.5</c>
+    /// or <c>0 -1</c>.
     /// </summary>
-    public string this[string action] => Read(Service.Frame, Service.GetButton(action));
+    public string this[string action]
+    {
+        get
+        {
+            Assert.True(Service.TryGetAction(action, out ActionId id));
+            return id.Kind switch
+            {
+                ActionKind.Button => Read(Service.Frame, Service.GetButton(action)),
+                ActionKind.Axis1D => Text(Service.Frame.GetValue(Service.GetAxis1D(action))),
+                _ => Text(Service.Frame.GetValue(Service.GetAxis2D(action))),
+            };
+        }
+    }
+
+    public static InputActionDefinition Button(string name, params string[] bindings) =>
+        new() { Name = name, Kind = ActionKind.Button, Bindings = [.. bindings.Select(Binding)] };
+
+    /// <summary>An axis action: 2D when its first binding is a 2D composite.</summary>
+    public static InputActionDefinition Axis(string name, params string[] bindings)
+    {
+        InputBinding[] parsed = [.. bindings.Select(Binding)];
+        bool is2D = parsed[0].Composite is CompositeKind.Axis2D or CompositeKind.Vector2;
+        return new() { Name = name, Kind = is2D ? ActionKind.Axis2D : ActionKind.Axis1D, Bindings = parsed };
+    }
 
     /// <summary>A map with one context and a button action for each name.</summary>
-    public static InputMap Map(params (string Name, string[] Bindings)[] actions) =>
+    public static InputMap Map(params (string Name, string[] Bindings)[] buttons) =>
+        Map([.. buttons.Select(button => Button(button.Name, button.Bindings))]);
+
+    /// <summary>A map with one context.</summary>
+    public static InputMap Map(params InputActionDefinition[] actions) =>
         InputMap.Create(new()
         {
-            Name = "buttons",
-            Contexts =
-            [
-                new()
-                {
-                    Name = "game",
-                    Actions =
-                    [
-                        .. actions.Select(action => new InputActionDefinition
-                        {
-                            Name = action.Name,
-                            Kind = ActionKind.Button,
-                            Bindings = [.. action.Bindings.Select(Binding)],
-                        }),
-                    ],
-                },
-            ],
+            Name = "map",
+            Contexts = [new() { Name = "game", Actions = actions }],
         }).Value;
 
     public static InputBatch Keys(string events)
@@ -62,9 +78,19 @@ internal sealed class ButtonRig(InputMap map)
         bool isPressed = view.IsPressed(action);
         int presses = view.GetPressCount(action);
         Assert.Equal(presses > 0, view.WasPressed(action));
-        Assert.Equal(isPressed ? 1f : 0f, view.GetMagnitude(action));
-        return (isPressed ? "held" : "idle") + (presses != 0 ? $" +{presses}" : "") + (view.WasReleased(action) ? " -" : "");
+        return Text(isPressed, presses, view.GetMagnitude(action), view.WasReleased(action));
     }
+
+    public static string Text(bool isPressed, int presses, float magnitude, bool wasReleased) =>
+        (isPressed ? "held" : "idle")
+        + (presses != 0 ? $" +{presses}" : "")
+        + (magnitude != (isPressed ? 1f : 0f) ? $" {Text(magnitude)}" : "")
+        + (wasReleased ? " -" : "");
+
+    public static string Text(Vector2 value) => $"{Text(value.X)} {Text(value.Y)}";
+
+    // Adding 0 makes 0 of a negative zero, which is the same number.
+    public static string Text(float value) => (value + 0f).ToString(CultureInfo.InvariantCulture);
 
     public void Frame(string keys = "") => Frame(Keys(keys));
 
@@ -80,13 +106,42 @@ internal sealed class ButtonRig(InputMap map)
         }
     }
 
-    private static InputBinding Binding(string text)
+    public static InputBinding Binding(string text)
     {
-        InputControl[] controls = [.. text.Split(' ').Select(control =>
+        string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string[] controls = [.. words.TakeWhile(word => !Enum.TryParse<ProcessorKind>(word.Split('=')[0], ignoreCase: true, out _))];
+        InputBinding binding = new()
         {
-            Assert.True(InputControl.TryParse(control, out InputControl parsed), control);
-            return parsed;
-        })];
-        return new() { Control = controls[^1], Modifiers = controls[..^1] };
+            Modifiers = [.. controls[..^1].Select(Control)],
+            Processors = Processors(string.Join(' ', words[controls.Length..])),
+        };
+        string[] source = controls[^1].Split('=', ',');
+        if (source.Length == 1)
+        {
+            return binding with { Control = Control(source[0]) };
+        }
+
+        CompositeKind kind = Enum.Parse<CompositeKind>(source[0], ignoreCase: true);
+        CompositePart first = kind switch
+        {
+            CompositeKind.Axis1D => CompositePart.Negative,
+            CompositeKind.Axis2D => CompositePart.Up,
+            _ => CompositePart.X,
+        };
+        return binding with { Composite = kind, Parts = [.. source[1..].Select((part, i) => new CompositeControl((CompositePart)((int)first + i), Control(part)))] };
+    }
+
+    /// <summary>Processors from their text: <c>scale=0.5,1 invert=1,0 deadzone=0.25,0.75 normalize</c>.</summary>
+    public static InputProcessor[] Processors(string text) => [.. text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(word =>
+    {
+        string[] parts = word.Split('=', ',');
+        float[] arguments = [.. parts[1..].Select(argument => float.Parse(argument, CultureInfo.InvariantCulture)), 0f, 0f];
+        return InputProcessor.Unchecked(Enum.Parse<ProcessorKind>(parts[0], ignoreCase: true), arguments[0], arguments[1]);
+    })];
+
+    private static InputControl Control(string text)
+    {
+        Assert.True(InputControl.TryParse(text, out InputControl control), text);
+        return control;
     }
 }

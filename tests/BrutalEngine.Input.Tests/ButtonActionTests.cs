@@ -12,9 +12,9 @@ public sealed partial class ButtonActionTests
     // Any window: the rig's service reads them all. A window's own events have to name one.
     private static readonly WindowId _window = new(1);
 
-    /// <summary>The members of <see cref="InputView"/> that take a button's id, read by reflection.</summary>
-    public static TheoryData<string> Reads =>
-        new(typeof(InputView).GetMethods().Where(TakesButton).Select(method => method.Name));
+    /// <summary>The members of <see cref="InputView"/>, each with the kind of the id it takes, read by reflection.</summary>
+    public static TheoryData<string, ActionKind> Reads =>
+        new(typeof(InputView).GetMethods().Where(TakesId).Select(method => (method.Name, KindOfId(method)!.Value)));
 
     // Each frame's key events, then what the action reads after it.
     [Theory]
@@ -55,6 +55,42 @@ public sealed partial class ButtonActionTests
         rig.AssertFrames(
             "redo",
             "+Lctrl +S", "idle", "+Lshift", "held +1", "-Lctrl", "idle -", "+Lctrl", "held +1", "-S", "idle -", "+S", "held +1");
+    }
+
+    [Fact]
+    public void ControlNamedTwice_NeedsOneKey() =>
+        new ButtonRig(Map(("fire", ["key:Space key:Space"]))).AssertFrames("fire", "+Space", "held +1", "-Space", "idle -");
+
+    // The magnitude is the absolute value after the binding's processors, then the action's.
+    [Theory]
+    [InlineData("scale=0.4,0.4", "", 0.5f, "idle 0.4")]
+    [InlineData("scale=0.4,0.4", "", 0.4f, "held +1 0.4")]
+    [InlineData("", "scale=0.4,0.4", 0.5f, "idle 0.4")]
+    [InlineData("", "scale=0.4,0.4", 0.4f, "held +1 0.4")]
+    [InlineData("invert=1,0", "", 0.5f, "held +1")]
+    [InlineData("scale=2,1", "invert=1,0", 1f, "held +1 2")]
+    [InlineData("scale=0.25,1 deadzone=0.25,0.75", "", 0.5f, "idle")]
+    [InlineData("scale=0,1", "", 0.5f, "idle")]
+    public void Processors_DecideThePress(string ofBinding, string ofAction, float threshold, string expected)
+    {
+        InputActionDefinition fire = Button("fire", $"key:Space {ofBinding}");
+        ButtonRig rig = new(Map(fire with { Processors = Processors(ofAction), PressThreshold = threshold }));
+
+        rig.AssertFrames(
+            "fire",
+            "", "idle", "+Space", expected, "", expected.Replace(" +1", "", StringComparison.Ordinal),
+            "-Space", expected.StartsWith("held", StringComparison.Ordinal) ? "idle -" : "idle");
+    }
+
+    // The largest absolute value counts, and a second binding can press an action whose first is held.
+    [Fact]
+    public void Processors_LargestMagnitudeWins()
+    {
+        ButtonRig rig = new(Map(("fire", ["key:Space scale=0.25,1", "key:Return scale=-0.75,1", "key:W scale=0.5,1"])));
+
+        rig.AssertFrames(
+            "fire",
+            "+Space", "idle 0.25", "+Return", "held +1 0.75", "+W", "held 0.75", "-Return", "held 0.5", "-W", "idle 0.25 -");
     }
 
     // The key at the place of W on a US keyboard is Z on a French one, and the layout can change while a key is held.
@@ -175,22 +211,28 @@ public sealed partial class ButtonActionTests
 
     [Theory]
     [MemberData(nameof(Reads))]
-    public void InvalidIds_Throw(string member)
+    public void InvalidIds_Throw(string member, ActionKind kind)
     {
-        InputMap map = Map(("fire", ["key:Space"]));
+        InputMap map = Map(Button("fire", "key:Space"), Axis("steer", "key:A"), Axis("move", "axis2d=key:W,key:S,key:A,key:D"));
         ButtonRig rig = new(map);
-        MethodInfo read = typeof(InputView).GetMethods().Single(method => method.Name == member && TakesButton(method));
-        Assert.NotNull(Call(rig.Service.GetButton("fire")));
+        MethodInfo read = typeof(InputView).GetMethods().Single(method => method.Name == member && KindOfId(method) == kind);
+        Assert.NotNull(Call(IdFrom(rig.Service)));
 
-        ArgumentException noAction = Assert.Throws<ArgumentException>(() => Call(default));
-        ArgumentException foreign = Assert.Throws<ArgumentException>(() => Call(new ButtonRig(map).Service.GetButton("fire")));
+        ArgumentException noAction = Assert.Throws<ArgumentException>(() => Call(null)); // the parameter's default
+        ArgumentException foreign = Assert.Throws<ArgumentException>(() => Call(IdFrom(new ButtonRig(map).Service)));
 
         Assert.Equal(("action", "action"), (noAction.ParamName, foreign.ParamName));
         Assert.Contains("identifies no action", noAction.Message, StringComparison.Ordinal);
         Assert.Contains("given out by another input service", foreign.Message, StringComparison.Ordinal);
 
-        object? Call(ButtonAction action) =>
-            read.Invoke(rig.Service.Frame, BindingFlags.DoNotWrapExceptions, null, [action], null);
+        object? Call(object? action) => read.Invoke(rig.Service.Frame, BindingFlags.DoNotWrapExceptions, null, [action], null);
+
+        object IdFrom(InputService service) => kind switch
+        {
+            ActionKind.Button => service.GetButton("fire"),
+            ActionKind.Axis1D => service.GetAxis1D("steer"),
+            _ => (object)service.GetAxis2D("move"),
+        };
     }
 
     [Theory]
@@ -243,6 +285,49 @@ public sealed partial class ButtonActionTests
         rig.Service.SetMap(map);
 
         rig.AssertFrames("forward", "+Z/w", "held +1", "-W", "held", "-Z", "idle -", "+W/w", "held +1", "-W", "idle -");
+    }
+
+    // The key is held through all three maps, the middle one of which has no action.
+    [Fact]
+    public void SetMap_WithoutActions_ForgetsThem()
+    {
+        InputMap map = Map(("fire", ["key:Space"]));
+        ButtonRig rig = new(map);
+        rig.Frame("+Space");
+
+        rig.Service.SetMap(Map(Array.Empty<InputActionDefinition>()));
+        rig.AssertFrames("fire", "", "idle", "-Space +Space", "idle");
+        rig.Service.SetMap(map);
+
+        rig.AssertFrames("fire", "", "idle", "-Space", "idle", "+Space", "held +1");
+    }
+
+    [Fact]
+    public void SetMap_WithASkipPending_ReleasesWithoutAnEdge()
+    {
+        InputMap map = Map(("fire", ["key:Space"]));
+        ButtonRig rig = new(map);
+        rig.Frame("+Space");
+        rig.Service.MarkBatchesSkipped();
+
+        rig.Service.SetMap(map);
+
+        // The skip still releases the key, so its next press counts.
+        rig.AssertFrames("fire", "", "idle", "+Space", "held +1");
+    }
+
+    [Fact]
+    public void SetMap_WithoutTheFocus_StillIgnoresPresses()
+    {
+        InputMap map = Map(("fire", ["key:Space"]));
+        ButtonRig rig = new(map);
+        rig.Frame(new InputBatch().In(_window).Add(PlatformEventKind.WindowFocusLost));
+
+        rig.Service.SetMap(map);
+
+        rig.AssertFrames("fire", "+Space", "idle");
+        rig.Frame(new InputBatch().In(_window).Add(PlatformEventKind.WindowFocusGained).Down(Scancode.Space));
+        Assert.Equal("held +1", rig["fire"]);
     }
 
     [Fact]
@@ -376,6 +461,13 @@ public sealed partial class ButtonActionTests
         return kind == PlatformEventKind.WindowFocusLost ? batch.Add(PlatformEventKind.WindowFocusGained) : batch;
     }
 
-    private static bool TakesButton(MethodInfo method) =>
-        method.GetParameters() is [{ } parameter] && parameter.ParameterType == typeof(ButtonAction);
+    private static bool TakesId(MethodInfo method) => KindOfId(method) is not null;
+
+    private static ActionKind? KindOfId(MethodInfo method) => method.GetParameters() switch
+    {
+        [{ ParameterType: { } type }] when type == typeof(ButtonAction) => ActionKind.Button,
+        [{ ParameterType: { } type }] when type == typeof(Axis1DAction) => ActionKind.Axis1D,
+        [{ ParameterType: { } type }] when type == typeof(Axis2DAction) => ActionKind.Axis2D,
+        _ => null,
+    };
 }

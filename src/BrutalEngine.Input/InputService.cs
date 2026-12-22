@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Platform;
@@ -7,7 +8,7 @@ namespace BrutalEngine.Input;
 
 /// <summary>
 /// The input service: it holds the game's input map, gives out the typed ids of the map's actions, keeps the state of the
-/// keyboard and the mouse, and works out from it which button actions are pressed.
+/// keyboard and the mouse, and works out from it which button actions are pressed and what the axis actions read.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,10 +17,10 @@ namespace BrutalEngine.Input;
 /// services have been created in the process, when the numbers that tell them apart start over).
 /// </para>
 /// <para>
-/// Give every batch of events the platform pumps to <see cref="BeginFrame"/>, one per frame. Then read the button actions
-/// through <see cref="Frame"/>, and the raw state with <see cref="IsKeyDown"/> and <see cref="Mouse"/>. Presses, motion
-/// and wheel amounts count from the input window (<see cref="InputOptions.Window"/>) while it has the focus. The service
-/// assumes that it has the focus at first, and after <see cref="MarkBatchesSkipped"/>.
+/// Give every batch of events the platform pumps to <see cref="BeginFrame"/>, one per frame. Then read the actions through
+/// <see cref="Frame"/>, and the raw state with <see cref="IsKeyDown"/> and <see cref="Mouse"/>. Presses, motion and wheel
+/// amounts count from the input window (<see cref="InputOptions.Window"/>) while it has the focus. The service assumes
+/// that it has the focus at first, and after <see cref="MarkBatchesSkipped"/>.
 /// </para>
 /// <para>
 /// No key or button stays down because its release was lost. Releases count from any window, focused or not, and
@@ -106,7 +107,7 @@ public sealed class InputService
         }
     }
 
-    /// <summary>The button actions in this frame: the same view for the service's life.</summary>
+    /// <summary>The actions in this frame: the same view for the service's life.</summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public InputView Frame
     {
@@ -119,7 +120,7 @@ public sealed class InputService
 
     /// <summary>
     /// Starts a frame: applies one pump's events, in their order, to the state of the keyboard and the mouse and to the
-    /// button actions in <see cref="Frame"/>.
+    /// button actions in <see cref="Frame"/>, then works out its axis actions.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -153,6 +154,7 @@ public sealed class InputService
         _evaluator.ClearEdges();
         ActionListener listener = new(_evaluator);
         _devices.Apply(events, ref listener);
+        _evaluator.EvaluateAxes(_devices.Motion, _devices.Wheel, _devices.Mouse.Position);
         _frameCount++;
     }
 
@@ -337,6 +339,18 @@ public sealed class InputService
     {
         _owner.ThrowIfNotCurrentThread(apiName);
         return _evaluator.StateOf(SlotOf(action.Id, nameof(action)));
+    }
+
+    /// <summary>The value of an axis action in the current frame, which <see cref="InputView"/> reads.</summary>
+    /// <param name="action">The id of an axis action.</param>
+    /// <param name="apiName">The member that reads it, reported when the calling thread isn't the owner.</param>
+    /// <returns>The value, a 1D axis's in X. Zero when the current map lacks the action.</returns>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
+    internal Vector2 ValueOf(ActionId action, string apiName)
+    {
+        _owner.ThrowIfNotCurrentThread(apiName);
+        return _evaluator.ValueOf(SlotOf(action, nameof(action)));
     }
 
     private ActionId Find(string name, ActionKind kind, string apiName)

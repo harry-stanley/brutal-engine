@@ -1,18 +1,20 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// Works out the state of one map's button actions from the keys and mouse buttons that go down and up.
+/// Works out the state of one map's actions: its buttons at every key and mouse button that goes down or up, and its axes
+/// once at the end of a frame.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every control the map's buttons use, as a binding's own control or as a modifier, counts the keys and mouse buttons
-/// that hold it. That is one at most, but for a keycode, which several keys can be pressed under at once. After a change,
-/// the actions that use one of its controls are evaluated from these counts. No other action can have changed.
+/// Every key and mouse button that the map uses, as a control of a binding or as a modifier, has a count of what holds it.
+/// That is one at most, but for a keycode, which several keys can be pressed under at once. After a change, the button
+/// actions that use one of its controls are evaluated from these counts. No other button can have changed.
 /// </para>
 /// <para>
 /// Only a press that the evaluator is told of counts. A key or mouse button that was already down when it was created is
@@ -28,17 +30,28 @@ internal sealed class ActionEvaluator
 {
     // The map's distinct controls in ascending order, each packed by Pack. The index in here identifies a control below.
     private readonly ulong[] _controls;
+
+    // By control: how many keys or mouse buttons hold it, what it reads, and the button actions that use it.
     private readonly int[] _holders;
+    private readonly float[] _amounts;
+    private readonly IndexLists<int> _buttonsOf;
 
-    // By control: the actions that use it. By action: its bindings. By binding: its control and its modifiers.
-    private readonly IndexLists _actionsOf;
-    private readonly IndexLists _bindingsOf;
-    private readonly IndexLists _controlsOf;
+    // By binding: the controls of its modifiers, its parts with their controls, and its processors.
+    private readonly IndexLists<int> _modifiersOf;
+    private readonly IndexLists<(CompositePart Part, int Control)> _partsOf;
+    private readonly IndexLists<InputProcessor> _bindingProcessorsOf;
 
-    // By action, which is its slot in the service's action table. An axis action and one that the map lacks have no
-    // bindings here, so they never change and read idle.
+    // By action, which is its slot in the service's action table. One that the map lacks has no bindings here, so it never
+    // changes and reads idle. An axis action has no state in _states, and a button no value in _values.
+    private readonly IndexLists<int> _bindingsOf;
+    private readonly IndexLists<InputProcessor> _actionProcessorsOf;
+    private readonly bool[] _is2D;
     private readonly float[] _thresholds;
     private readonly ButtonState[] _states;
+    private readonly Vector2[] _values;
+
+    // The slots of the map's axis actions.
+    private readonly int[] _axes;
 
     // The scancodes, then the mouse buttons: whether the key or button is down through a press that counted.
     private readonly bool[] _isCounted = new bool[InputDevices.ScancodeCount + (int)MouseButton.X2 + 1];
@@ -48,29 +61,53 @@ internal sealed class ActionEvaluator
     /// <param name="table">The service's action table, which has the map's actions.</param>
     public ActionEvaluator(InputMap map, ActionTable table)
     {
+        _is2D = new bool[table.Count];
         _thresholds = new float[table.Count];
         _states = new ButtonState[table.Count];
+        _values = new Vector2[table.Count];
+        _controls = [.. ActionTable.ActionsOf(map).SelectMany(action => action.Bindings).SelectMany(ControlsOf).Distinct().Order()];
+        _holders = new int[_controls.Length];
+        _amounts = new float[_controls.Length];
+
+        List<int> axes = [];
+        List<(int Control, int Action)> buttons = [];
         List<(int Action, int Binding)> bindings = [];
-        List<(int Binding, ulong Control)> uses = [];
-        foreach (InputActionDefinition action in ActionTable.ActionsOf(map).Where(action => action.Kind == ActionKind.Button))
+        List<(int Action, InputProcessor Processor)> actionProcessors = [];
+        List<(int Binding, int Control)> modifiers = [];
+        List<(int Binding, (CompositePart Part, int Control) Part)> parts = [];
+        List<(int Binding, InputProcessor Processor)> bindingProcessors = [];
+        foreach (InputActionDefinition action in ActionTable.ActionsOf(map))
         {
             _ = table.TryFind(action.Name, out ushort slot, out _);
+            _is2D[slot] = action.Kind == ActionKind.Axis2D;
             _thresholds[slot] = action.PressThreshold;
+            actionProcessors.AddRange(action.Processors.Select(processor => ((int)slot, processor)));
+            if (action.Kind == ActionKind.Button)
+            {
+                buttons.AddRange(action.Bindings.SelectMany(ControlsOf).Distinct().Select(control => (IndexOf(control), (int)slot)));
+            }
+            else
+            {
+                axes.Add(slot);
+            }
+
             foreach (InputBinding binding in action.Bindings)
             {
                 int index = bindings.Count;
                 bindings.Add((slot, index));
-                uses.Add((index, Pack(binding.Control.Kind, binding.Control.Code)));
-                uses.AddRange(binding.Modifiers.Select(modifier => (index, Pack(modifier.Kind, modifier.Code))));
+                modifiers.AddRange(binding.Modifiers.Select(control => (index, IndexOf(Pack(control)))));
+                parts.AddRange(PartsOf(binding).Select(part => (index, (part.Part, IndexOf(Pack(part.Control))))));
+                bindingProcessors.AddRange(binding.Processors.Select(processor => (index, processor)));
             }
         }
 
-        _controls = [.. uses.Select(use => use.Control).Distinct().Order()];
-        _holders = new int[_controls.Length];
+        _axes = [.. axes];
+        _buttonsOf = new(_controls.Length, buttons);
         _bindingsOf = new(table.Count, bindings);
-        _controlsOf = new(bindings.Count, [.. uses.Select(use => (use.Binding, IndexOf(use.Control)))]);
-        _actionsOf = new(
-            _controls.Length, [.. uses.Select(use => (IndexOf(use.Control), bindings[use.Binding].Action)).Distinct()]);
+        _actionProcessorsOf = new(table.Count, actionProcessors);
+        _modifiersOf = new(bindings.Count, modifiers);
+        _partsOf = new(bindings.Count, parts);
+        _bindingProcessorsOf = new(bindings.Count, bindingProcessors);
     }
 
     /// <summary>Forgets every action's edges and keeps the levels: the start of a frame.</summary>
@@ -82,10 +119,15 @@ internal sealed class ActionEvaluator
         }
     }
 
-    /// <summary>The state of an action after the last change.</summary>
+    /// <summary>The state of a button action after the last change.</summary>
     /// <param name="slot">The action's slot in the table: one it had when the evaluator was created.</param>
     /// <returns>The state, idle when the map has no such button.</returns>
     public ButtonState StateOf(int slot) => _states[slot];
+
+    /// <summary>The value of an axis action after the last <see cref="EvaluateAxes"/>.</summary>
+    /// <param name="slot">The action's slot in the table: one it had when the evaluator was created.</param>
+    /// <returns>The value, a 1D axis's in X. Zero when the map has no such axis.</returns>
+    public Vector2 ValueOf(int slot) => _values[slot];
 
     /// <summary>Takes a key's change into account.</summary>
     /// <param name="scancode">The key, one that <see cref="InputDevices"/> tracks.</param>
@@ -104,7 +146,37 @@ internal sealed class ActionEvaluator
     public void ChangeButton(MouseButton button, bool isDown) =>
         Change(InputDevices.ScancodeCount + (int)button, IndexOf(Pack(ControlKind.MouseButton, (uint)button)), -1, isDown);
 
+    /// <summary>
+    /// Evaluates the map's axis actions from the keys and mouse buttons as they are now and from the mouse: the end of a
+    /// frame, after its last event.
+    /// </summary>
+    /// <param name="motion">The motion of the frame, added up.</param>
+    /// <param name="wheel">The wheel amounts of the frame, added up.</param>
+    /// <param name="position">The pointer's last position.</param>
+    public void EvaluateAxes(Vector2 motion, Vector2 wheel, Vector2 position)
+    {
+        SetAmounts(ControlKind.MouseDelta, motion);
+        SetAmounts(ControlKind.MouseWheel, wheel);
+        SetAmounts(ControlKind.MousePosition, position);
+        foreach (int action in _axes)
+        {
+            _values[action] = Evaluate(action);
+        }
+    }
+
+    private static ulong Pack(InputControl control) => Pack(control.Kind, control.Code);
+
     private static ulong Pack(ControlKind kind, uint code) => ((ulong)kind << 32) | code;
+
+    // A simple binding is its control as the only part, X, which is where a scalar goes.
+    private static IEnumerable<CompositeControl> PartsOf(InputBinding binding) =>
+        binding.Composite == CompositeKind.None ? [new(CompositePart.X, binding.Control)] : binding.Parts;
+
+    private static IEnumerable<ulong> ControlsOf(InputBinding binding) =>
+        PartsOf(binding).Select(part => part.Control).Concat(binding.Modifiers).Select(Pack);
+
+    private static Vector2 Process(ReadOnlySpan<InputProcessor> processors, Vector2 value, bool is2D) =>
+        is2D ? ProcessorMath.Run(processors, value) : new(ProcessorMath.Run(processors, value.X), 0f);
 
     // Negative when no binding uses the control.
     private int IndexOf(ulong control) => _controls.AsSpan().BinarySearch(control);
@@ -121,8 +193,8 @@ internal sealed class ActionEvaluator
         _isCounted[source] = isDown;
         Hold(control, isDown);
         Hold(secondControl, isDown);
-        EvaluateActionsOf(control);
-        EvaluateActionsOf(secondControl);
+        EvaluateButtonsOf(control);
+        EvaluateButtonsOf(secondControl);
     }
 
     private void Hold(int control, bool isDown)
@@ -130,38 +202,80 @@ internal sealed class ActionEvaluator
         if (control >= 0)
         {
             _holders[control] += isDown ? 1 : -1;
+            _amounts[control] = _holders[control] > 0 ? 1f : 0f;
         }
     }
 
-    private void EvaluateActionsOf(int control)
+    private void SetAmounts(ControlKind kind, Vector2 amounts)
+    {
+        SetAmount(IndexOf(Pack(kind, (uint)AxisComponent.X)), amounts.X);
+        SetAmount(IndexOf(Pack(kind, (uint)AxisComponent.Y)), amounts.Y);
+    }
+
+    private void SetAmount(int control, float amount)
+    {
+        if (control >= 0)
+        {
+            _amounts[control] = amount;
+        }
+    }
+
+    private void EvaluateButtonsOf(int control)
     {
         if (control < 0)
         {
             return;
         }
 
-        foreach (int action in _actionsOf[control])
+        foreach (int action in _buttonsOf[control])
         {
-            float magnitude = 0;
-            foreach (int binding in _bindingsOf[action])
-            {
-                magnitude = Math.Max(magnitude, Read(binding));
-            }
-
-            _states[action].Update(magnitude, _thresholds[action]);
+            _states[action].Update(MathF.Abs(Evaluate(action).X), _thresholds[action]);
         }
     }
 
-    private float Read(int binding)
+    // The value of the binding with the largest magnitude after its own processors, through the action's processors.
+    private Vector2 Evaluate(int action)
     {
-        foreach (int control in _controlsOf[binding])
+        bool is2D = _is2D[action];
+        Vector2 largest = Vector2.Zero;
+        float largestMagnitude = 0f;
+        foreach (int binding in _bindingsOf[action])
         {
-            if (_holders[control] == 0)
+            Vector2 value = Process(_bindingProcessorsOf[binding], Read(binding), is2D);
+            float magnitude = is2D ? ProcessorMath.Length(value) : MathF.Abs(value.X);
+            if (magnitude > largestMagnitude)
             {
-                return 0;
+                largest = value;
+                largestMagnitude = magnitude;
             }
         }
 
-        return 1;
+        return Process(_actionProcessorsOf[action], largest, is2D);
+    }
+
+    private Vector2 Read(int binding)
+    {
+        foreach (int modifier in _modifiersOf[binding])
+        {
+            if (_amounts[modifier] == 0f)
+            {
+                return Vector2.Zero;
+            }
+        }
+
+        Vector2 value = Vector2.Zero;
+        foreach ((CompositePart part, int control) in _partsOf[binding])
+        {
+            float amount = _amounts[control];
+            value += part switch
+            {
+                CompositePart.Negative or CompositePart.Left => new(-amount, 0f),
+                CompositePart.Up => new(0f, -amount),
+                CompositePart.Down or CompositePart.Y => new(0f, amount),
+                _ => new(amount, 0f), // Positive, Right and X
+            };
+        }
+
+        return value;
     }
 }

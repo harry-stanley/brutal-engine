@@ -176,10 +176,10 @@ public sealed partial class InputServiceTests
         InputService service = Player();
         InputView view = service.Frame;
         InputMap map = service.Map;
-        ButtonAction jump = service.GetButton("jump");
+        ActionId[] ids = [service.GetButton("jump").Id, service.GetAxis1D("steer").Id, service.GetAxis2D("move").Id];
         Exception? failure = null;
 
-        Thread thread = new(() => failure = Record.Exception(() => Call(service, view, member, valid, map, jump)));
+        Thread thread = new(() => failure = Record.Exception(() => Call(service, view, member, valid, map, ids)));
         thread.Start();
 
         Assert.True(thread.Join(_timeout));
@@ -189,7 +189,7 @@ public sealed partial class InputServiceTests
         Assert.Equal(Environment.CurrentManagedThreadId, e.ExpectedThreadId);
 
         // On the service's own thread the call succeeds, or its arguments are refused.
-        Exception? own = Record.Exception(() => Call(service, view, member, valid, map, jump));
+        Exception? own = Record.Exception(() => Call(service, view, member, valid, map, ids));
         Assert.True(valid ? own is null : own is ArgumentException);
     }
 
@@ -229,9 +229,10 @@ public sealed partial class InputServiceTests
         return checksum;
     }
 
-    private static void Call(InputService service, InputView view, string member, bool valid, InputMap map, ButtonAction jump)
+    // The ids are a button's, a 1D axis's and a 2D axis's.
+    private static void Call(InputService service, InputView view, string member, bool valid, InputMap map, ActionId[] ids)
     {
-        ButtonAction button = valid ? jump : default;
+        ButtonAction button = valid ? new(ids[0]) : default;
         _ = member switch
         {
             "get_Map()" => service.Map,
@@ -252,6 +253,8 @@ public sealed partial class InputServiceTests
             "WasReleased(ButtonAction)" => view.WasReleased(button),
             "GetPressCount(ButtonAction)" => view.GetPressCount(button),
             "GetMagnitude(ButtonAction)" => view.GetMagnitude(button),
+            "GetValue(Axis1DAction)" => view.GetValue(valid ? new Axis1DAction(ids[1]) : default),
+            "GetValue(Axis2DAction)" => view.GetValue(valid ? new Axis2DAction(ids[2]) : default),
             _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Add a case for this member."),
         };
     }
