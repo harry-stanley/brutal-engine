@@ -117,6 +117,9 @@ public sealed unsafe class AudioClip : IDisposable
     /// The block's address; it never changes. It may be read only while the reader holds a reference: the owner before
     /// it calls <see cref="Dispose"/>, or a voice between its <see cref="AddVoiceReference"/> and its
     /// <see cref="ReleaseVoiceReference"/>. Reading it after the last reference is dropped reads freed memory.
+    /// <see cref="SampleFormat"/> gives the samples' type (<see cref="short"/> or <see cref="float"/>), and
+    /// <see cref="SampleCount"/> counts samples of that type: reading an <see cref="AudioSampleFormat.Int16"/> block as
+    /// floats runs past its end.
     /// </value>
     internal void* SampleData => _samples;
 
@@ -180,8 +183,8 @@ public sealed unsafe class AudioClip : IDisposable
 
     /// <summary>Loads a clip from a cooked clip payload (kind <c>ACLP</c>), copying its samples into native memory.</summary>
     /// <param name="payload">
-    /// The whole payload and nothing else, at any address: a 20-byte little-endian header, then the interleaved samples.
-    /// The clip keeps a copy, so the span may change afterwards.
+    /// The whole payload and nothing else, at any address: a 20-byte header, then the interleaved samples, all of it
+    /// little-endian. The clip keeps a copy, so the span may change afterwards.
     /// </param>
     /// <param name="allocator">Where the PCM block comes from; it must outlive the clip's last reference.</param>
     /// <param name="name">The clip's <see cref="Name"/>, kept as given; <see langword="null"/> for none.</param>

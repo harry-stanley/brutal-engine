@@ -133,6 +133,8 @@ internal readonly record struct ClipPayload(AudioFormat Format, AudioSampleForma
             return;
         }
 
+        // For a big-endian host, where the payload's little-endian samples must be swapped. Never run on a real one: every
+        // host the engine is built and tested on is little-endian.
         if (SampleFormat == AudioSampleFormat.Int16)
         {
             Span<short> samples = MemoryMarshal.Cast<byte, short>(destination);
