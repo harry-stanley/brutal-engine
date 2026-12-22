@@ -281,6 +281,9 @@ public sealed class AudioEngineTests : IDisposable
         Assert.Equal("BrutalEngine.Audio", type.Namespace);
         Assert.Equal([typeof(IDisposable)], type.GetInterfaces());
         Assert.Equal([.. _noteMembers.Order(StringComparer.Ordinal)], Signatures.DeclaredMembers(type));
+
+        // No member has a default body, so an engine that forgets one doesn't compile.
+        Assert.All(type.GetMethods(), m => Assert.True(m.IsAbstract, m.Name));
         Assert.True(typeof(IAudioEngine).IsAssignableFrom(typeof(AudioEngine)));
     }
 
