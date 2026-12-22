@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using BrutalEngine.Core;
 using BrutalEngine.Importers.Meta;
@@ -168,8 +169,8 @@ public sealed class AssetMetaPropertyTests
     }
 
     [Theory]
-    [InlineData("""{"assets": [], "version": 1, "settings": {}}""", "importer")]
-    [InlineData("""{"assets": [], "version": 1, "importer": "png"}""", "settingsVersion")]
+    [InlineData("{\"assets\": " + OneEntry + ", \"version\": 1, \"settings\": {}}", "importer")]
+    [InlineData("{\"assets\": " + OneEntry + ", \"version\": 1, \"importer\": \"png\"}", "settingsVersion")]
     [InlineData("""{"version": 1, "importer": "png", "settingsVersion": 1}""", "settings")]
     public void RequiredProperty_SeveralMissing_TheFirstInTableOrderIsNamed(string json, string property)
     {
@@ -185,15 +186,6 @@ public sealed class AssetMetaPropertyTests
     {
         // "{\"version\": 1, \"assets\": [" is 26 bytes, so the entry's '{' is byte 27.
         AssertFailure($$"""{"version": 1, "assets": [{{entry}}]}""", $"assets[0].{property} is missing (line 1, column 27)");
-    }
-
-    [Fact]
-    public void Entry_OtherProperties_AreSkipped()
-    {
-        AssetMeta meta = ReadSuccess(Sidecar(
-            assets: """[{"name": "", "extra": {"name": 5, "x": [1, {"id": null}]}, "id": "0f8fad5b-d9cb-469f-a165-70867728950e", "kind": "TXTR", "more": null}]"""));
-
-        Assert.Equal("", Assert.Single(meta.Assets).Name);
     }
 
     [Fact]
@@ -248,13 +240,18 @@ public sealed class AssetMetaPropertyTests
         { """{"version": 1, "settings": {"a": 1, "\u0061": 2}}""", "\\u0061 appears more than once", 1, 47 },
         { """{"version": 1, "Version": 1}""", $"Version{UnknownProperty}", 1, 16 },
 
+        // At one token, a repeated name comes before the rule of its value: the version's, and the nesting depth (31
+        // objects of 6 bytes to the first value, then "{\"b\": 1, \"b\": " in the 32nd, so the 33rd '{' is byte 201).
+        { """{"version": 1, "version": "x"}""", "version appears more than once", 1, 27 },
+        { string.Concat(Enumerable.Repeat("{\"a\": ", 31)) + "{\"b\": 1, \"b\": {}}" + new string('}', 31), "b appears more than once", 1, 201 },
+
         // Columns are bytes, not characters: the 5 is byte 54 and character 51, because é is 2 bytes and € is 3.
         { """{"version": 1, "settings": {"é€": 1}, "importer": 5}""", $"{ImporterRule}, found a number", 1, 54 },
 
         // The version is judged before the other properties, wherever it is; as a type error, even before the rest is read.
         { """{"importer": "A"}""", "version is missing", 1, 1 },
         { """{"importer": "A", "version": 0}""", "version 0 isn't a sidecar version; the first is 1", 1, 30 },
-        { """{"version": "1", "importer": "A",}""", "version must be a whole number", 1, 13 },
+        { """{"version": "1", "importer": "A",}""", "version must be a whole number from 1 to 2147483647, found a string", 1, 13 },
 
         // Malformed JSON: the '}' after the trailing comma is the first byte of line 3.
         { "{\n  \"version\": 1,\n}", "malformed JSON", 3, 1 },
@@ -266,7 +263,7 @@ public sealed class AssetMetaPropertyTests
         // The root, the byte-order mark (U+FEFF encodes as EF BB BF) and the version's own rules.
         { "\n[1]", "the sidecar must be a JSON object", 2, 1 },
         { "\uFEFF{\"version\": 1}", "the sidecar starts with a UTF-8 byte-order mark", 1, 1 },
-        { "{\"version\": \"1\"}", "version must be a whole number", 1, 13 },
+        { "{\"version\": \"1\"}", "version must be a whole number from 1 to 2147483647, found a string", 1, 13 },
         { "{\"version\": 0}", "version 0 isn't a sidecar version; the first is 1", 1, 13 },
     };
 

@@ -43,7 +43,11 @@ public sealed record AssetMeta
     public required ReadOnlyMemory<byte> Settings { get; init; }
 
     /// <summary>Gets the assets the source cooks to.</summary>
-    /// <value>The <c>assets</c> list of the sidecar, the main asset (name <c>""</c>) first.</value>
+    /// <value>
+    /// The <c>assets</c> list of the sidecar, the main asset (name <c>""</c>) first. As returned by
+    /// <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/>, it has 1 to 1,024 entries, the others in ordinal order of their
+    /// names, and no two have the same name or id.
+    /// </value>
     public required IReadOnlyList<AssetMetaEntry> Assets { get; init; }
 
     /// <summary>The largest sidecar <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> accepts, in bytes: 1 MiB.</summary>
@@ -51,6 +55,15 @@ public sealed record AssetMeta
 
     /// <summary>The deepest nesting <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> accepts: 32 objects or arrays, the root object included.</summary>
     internal const int MaxDepth = 32;
+
+    /// <summary>
+    /// The longest property name or string value <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> accepts, in bytes as
+    /// the file writes it between its quotes.
+    /// </summary>
+    internal const int MaxStringBytes = 1024;
+
+    /// <summary>The most <c>assets</c> entries <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> accepts.</summary>
+    internal const int MaxAssets = 1024;
 
     /// <summary>The sidecar format version this reader understands.</summary>
     internal const int FormatVersion = 1;
@@ -62,17 +75,22 @@ public sealed record AssetMeta
     /// <para>The sidecar, or a failure whose message is <c>&lt;path&gt;: &lt;problem&gt; (line L, column C)</c>: the path, the
     /// problem in the importer's words naming the property, and the 1-based line and column (columns count bytes) of the
     /// offending token. That is the property's value (the second one for a repeated property), the name itself when it
-    /// is unknown or isn't text, and the object's <c>{</c> when a property is missing. The size limit has no position.
+    /// is unknown, too long or isn't text, the object's <c>{</c> when a property is missing, the <c>[</c> of an empty
+    /// <c>assets</c>, and the 1,025th entry of one with too many. The size limit has no position.
     /// The name of an unknown or repeated property is quoted as the file writes it, escapes included, and cut to 64
-    /// bytes. The failures, in the order they are checked (<see cref="ErrorKind.InvalidData"/> unless stated):</para>
+    /// bytes; one that is too long or isn't text isn't quoted, and nor is a string that is too long. The failures, in the
+    /// order they are checked (<see cref="ErrorKind.InvalidData"/> unless stated):</para>
     /// <list type="number">
     /// <item><description>
     /// Before anything is parsed: more than 1 MiB, then a leading UTF-8 byte-order mark.
     /// </description></item>
     /// <item><description>
-    /// While the whole input is read once, the first of these reached: malformed JSON, a root that isn't an object,
-    /// nesting deeper than 32 objects or arrays, a property that appears twice in one object (at any depth), a property
-    /// name that isn't valid Unicode text (at any depth), or a <c>version</c> that isn't a whole number.
+    /// While the whole input is read once, the first of these reached, and at one token the first in this order:
+    /// malformed JSON; a root that isn't an object; a property name longer than 1,024 bytes; a property name that isn't
+    /// valid Unicode text; a property that appears twice in one object; a <c>version</c> that isn't a JSON integer or
+    /// doesn't fit an <see cref="int"/>; a string value longer than 1,024 bytes; or nesting deeper than 32 objects or
+    /// arrays. Names and strings are checked at any depth, <c>settings</c> included, and their bytes are counted as the
+    /// file writes them between the quotes, escapes included.
     /// </description></item>
     /// <item><description>
     /// <c>version</c> missing, below 1, or above 1 (<see cref="ErrorKind.Unsupported"/>). This comes before the other
@@ -83,27 +101,42 @@ public sealed record AssetMeta
     /// The other properties, in document order: an unknown top-level property; <c>importer</c> not a string matching
     /// <c>^[a-z][a-z0-9-]{0,31}$</c>; <c>settingsVersion</c> not a JSON integer from 1 to <see cref="int.MaxValue"/>
     /// (<c>1.0</c> and <c>"1"</c> included); <c>settings</c> not an object; <c>compression</c>, when present, not exactly
-    /// <c>auto</c>, <c>none</c>, <c>deflate</c> or <c>brotli</c>; <c>assets</c> not an array; or an <c>assets</c> entry
-    /// that isn't an object, whose <c>name</c>, <c>id</c> or <c>kind</c> is missing, whose <c>name</c> isn't a string of
-    /// valid Unicode text, whose <c>id</c> isn't an <see cref="AssetId"/> text form or whose <c>kind</c> isn't an
-    /// <see cref="AssetKind"/> code. A JSON <c>null</c> is never a value of these properties.
+    /// <c>auto</c>, <c>none</c>, <c>deflate</c> or <c>brotli</c>; or <c>assets</c> not an array or breaking an entry rule
+    /// (below). A JSON <c>null</c> is never a value of these properties.
     /// </description></item>
     /// <item><description>
     /// The first missing of <c>importer</c>, <c>settingsVersion</c>, <c>settings</c> and <c>assets</c>.
     /// </description></item>
+    /// </list>
+    /// <para>The entry rules of <c>assets</c>, checked one whole entry after another, are in this order (messages name the
+    /// entry by its 0-based index, as in <c>assets[3].name</c>):</para>
+    /// <list type="number">
+    /// <item><description>
+    /// An empty list; or a 1,025th entry, found after the 1,024 before it are checked and before it is looked at itself.
+    /// </description></item>
+    /// <item><description>An entry that isn't an object.</description></item>
+    /// <item><description>
+    /// The entry's properties, in document order. One other than <c>name</c>, <c>id</c> and <c>kind</c>. A <c>name</c>
+    /// that isn't a string of valid Unicode text; in the first entry, isn't <c>""</c>; in a later one, doesn't match
+    /// <c>^[a-z0-9][a-z0-9._-]{0,63}$</c>, then equals the name of the entry before it or doesn't come after that name in
+    /// ordinal order (<see cref="string.CompareOrdinal(string, string)"/>). An <c>id</c> that isn't an
+    /// <see cref="AssetId"/> text form, then is the id of an earlier entry, in either letter case. A <c>kind</c> that
+    /// isn't an <see cref="AssetKind"/> code.
+    /// </description></item>
+    /// <item><description>The first missing of <c>name</c>, <c>id</c> and <c>kind</c>.</description></item>
     /// </list>
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
     /// <remarks>
     /// <para>
     /// Not checked here: whether the importer is in the registry, the settings version against the importer's, the
-    /// settings against the importer's schema, unknown properties inside <c>settings</c> or an entry, whether the strings
-    /// in those are valid Unicode text, and the <c>assets</c> entry rules (their count, names, order and unique ids).
+    /// settings against the importer's schema, unknown properties inside <c>settings</c>, whether the strings in it are
+    /// valid Unicode text, and each entry's kind against the asset the importer produces.
     /// </para>
     /// <para>
     /// Deserialisation goes through source-generated metadata, never reflection, so it works under NativeAOT. Safe to
-    /// call from any thread. Allocates the result, the property names of the objects while checking, and a JSON
-    /// document for the settings.
+    /// call from any thread. Allocates the result, a JSON document for the settings and, while checking, the names and
+    /// strings it compares and a table of the ids.
     /// </para>
     /// </remarks>
     public static Result<AssetMeta> Read(ReadOnlySpan<byte> utf8Json, VfsPath path) => Read(utf8Json, path, out _);
@@ -175,8 +208,17 @@ public sealed record AssetMeta
     /// <summary>The most bytes of a property name that a message quotes.</summary>
     private const int MaxQuotedBytes = 64;
 
+    /// <summary>What <c>version</c> and <c>settingsVersion</c> must be.</summary>
+    private const string VersionRule = "a whole number from 1 to 2147483647";
+
     private const string ImporterRule =
         "an importer id: a lower-case ASCII letter, then at most 31 lower-case ASCII letters, digits or '-'";
+
+    private const string AssetNameRule =
+        "an asset name: a lower-case ASCII letter or digit, then at most 63 lower-case ASCII letters, digits, '.', '_' or '-'";
+
+    private const string AssetIdRule =
+        "an asset id: 32 hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero";
 
     private static ReadOnlySpan<byte> Utf8ByteOrderMark => [0xEF, 0xBB, 0xBF];
 
@@ -191,9 +233,10 @@ public sealed record AssetMeta
         : CheckVersion(utf8Json) ?? CheckProperties(utf8Json);
 
     /// <summary>
-    /// Reads the whole input once, so malformed JSON throws wherever it is, and checks the nesting depth, repeated
-    /// property names in every object, that the root is an object and that its <c>version</c> is 1. The other
-    /// properties are judged only afterwards: a newer sidecar is reported as newer before this version's rules.
+    /// Reads the whole input once, so malformed JSON throws wherever it is, and checks the nesting depth, the length of
+    /// every name and string, repeated property names in every object, that the root is an object and that its
+    /// <c>version</c> is 1. The other properties are judged only afterwards: a newer sidecar is reported as newer before
+    /// this version's rules.
     /// </summary>
     /// <returns>The problem, or <see langword="null"/> when the input is well formed and its version is 1.</returns>
     /// <exception cref="JsonException">The input isn't well-formed JSON.</exception>
@@ -216,6 +259,11 @@ public sealed record AssetMeta
         {
             if (reader.TokenType == JsonTokenType.PropertyName)
             {
+                if (reader.ValueSpan.Length > MaxStringBytes)
+                {
+                    return TooLong(ref reader, "a property name");
+                }
+
                 string? name = Text(ref reader);
                 if (name is null)
                 {
@@ -236,9 +284,14 @@ public sealed record AssetMeta
                     versionAt = reader.TokenStartIndex;
                     if (reader.TokenType != JsonTokenType.Number || !reader.TryGetInt32(out version))
                     {
-                        return new Problem("version must be a whole number", versionAt);
+                        return Expected(ref reader, "version", VersionRule, JsonTokenType.Number);
                     }
                 }
+            }
+
+            if (reader.TokenType == JsonTokenType.String && reader.ValueSpan.Length > MaxStringBytes)
+            {
+                return TooLong(ref reader, "a string");
             }
 
             if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
@@ -261,6 +314,10 @@ public sealed record AssetMeta
             : version < FormatVersion ? new Problem(Invariant($"version {version} isn't a sidecar version; the first is {FormatVersion}"), versionAt)
             : null;
     }
+
+    /// <summary>The problem of a name or string longer than <see cref="MaxStringBytes"/>, at the reader's current token.</summary>
+    private static Problem TooLong(ref Utf8JsonReader reader, string what) =>
+        new(Invariant($"{what} is {reader.ValueSpan.Length} bytes, more than the limit of {MaxStringBytes} bytes"), reader.TokenStartIndex);
 
     /// <summary>
     /// Checks the top-level properties of input <see cref="CheckVersion"/> has accepted: each known, of its JSON type
@@ -345,7 +402,7 @@ public sealed record AssetMeta
     private static Problem? CheckSettingsVersion(ref Utf8JsonReader reader) =>
         reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int settingsVersion) && settingsVersion >= 1
             ? null
-            : Expected(ref reader, "settingsVersion", "a whole number from 1 to 2147483647", JsonTokenType.Number);
+            : Expected(ref reader, "settingsVersion", VersionRule, JsonTokenType.Number);
 
     private static Problem? CheckSettings(ref Utf8JsonReader reader)
     {
@@ -370,19 +427,32 @@ public sealed record AssetMeta
             return Expected(ref reader, "assets", "an array", JsonTokenType.StartArray);
         }
 
-        for (int index = 0; reader.Read() && reader.TokenType != JsonTokenType.EndArray; index++)
+        long arrayAt = reader.TokenStartIndex;
+        string previousName = string.Empty;
+        Dictionary<AssetId, int> ids = [];
+        int index = 0;
+        for (; reader.Read() && reader.TokenType != JsonTokenType.EndArray; index++)
         {
-            if (CheckEntry(ref reader, index) is { } problem)
+            if (index == MaxAssets)
+            {
+                return new Problem(Invariant($"assets must have 1 to {MaxAssets} entries, found more"), reader.TokenStartIndex);
+            }
+
+            if (CheckEntry(ref reader, index, ref previousName, ids) is { } problem)
             {
                 return problem;
             }
         }
 
-        return null;
+        return index > 0 ? null : new Problem(Invariant($"assets must have 1 to {MaxAssets} entries, found none"), arrayAt);
     }
 
-    /// <summary>Checks one <c>assets</c> entry's shape: an object with a string <c>name</c>, an <c>id</c> and a <c>kind</c>.</summary>
-    private static Problem? CheckEntry(ref Utf8JsonReader reader, int index)
+    /// <summary>Checks one <c>assets</c> entry: an object with exactly a <c>name</c>, an <c>id</c> and a <c>kind</c>, each following its rule.</summary>
+    /// <param name="reader">The reader, at the entry's first token. On success, left at its last.</param>
+    /// <param name="index">The entry's index.</param>
+    /// <param name="previousName">The name of the entry before. On success, this entry's name.</param>
+    /// <param name="ids">The ids of the entries before, with their indices. This entry's id is added.</param>
+    private static Problem? CheckEntry(ref Utf8JsonReader reader, int index, ref string previousName, Dictionary<AssetId, int> ids)
     {
         if (reader.TokenType != JsonTokenType.StartObject)
         {
@@ -390,35 +460,89 @@ public sealed record AssetMeta
         }
 
         long entryAt = reader.TokenStartIndex;
-        bool name = false;
-        bool id = false;
-        bool kind = false;
+        string? name = null;
+        bool hasId = false;
+        bool hasKind = false;
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
             string? property = Text(ref reader);
+            if (property is not ("name" or "id" or "kind"))
+            {
+                return new Problem(
+                    Invariant($"assets[{index}].{Quote(reader.ValueSpan)} isn't an entry property; the properties are name, id and kind"),
+                    reader.TokenStartIndex);
+            }
+
             _ = reader.Read();
+            string? text = Text(ref reader);
             string? expected = property switch
             {
-                "name" => Text(ref reader) is null ? "a string" : null,
-                "id" => AssetId.TryParse(Text(ref reader), out _)
-                    ? null
-                    : "an asset id: 32 hexadecimal digits with hyphens at indices 8, 13, 18 and 23, not all zero",
-                "kind" => AssetKind.TryFromCode(Text(ref reader), out _) ? null : "an asset kind: four ASCII letters or digits",
-                _ => null, // Other entry properties aren't checked here.
+                "name" => text is null ? "a string" : ExpectedName(text, index, previousName),
+                "id" => !AssetId.TryParse(text, out AssetId id) ? AssetIdRule
+                    : ids.TryAdd(id, index) ? null
+                    : Invariant($"unique, but assets[{ids[id]}] has the same id"),
+                _ => AssetKind.TryFromCode(text, out _) ? null : "an asset kind: four ASCII letters or digits",
             };
             if (expected is not null)
             {
                 return Expected(ref reader, Invariant($"assets[{index}].{property}"), expected, JsonTokenType.String);
             }
 
-            name |= property == "name";
-            id |= property == "id";
-            kind |= property == "kind";
-            reader.Skip();
+            name = property == "name" ? text : name;
+            hasId |= property == "id";
+            hasKind |= property == "kind";
         }
 
-        string? missing = !name ? "name" : !id ? "id" : !kind ? "kind" : null;
-        return missing is null ? null : new Problem(Invariant($"assets[{index}].{missing} is missing"), entryAt);
+        if (name is null || !hasId || !hasKind)
+        {
+            string missing = name is null ? "name" : !hasId ? "id" : "kind";
+            return new Problem(Invariant($"assets[{index}].{missing} is missing"), entryAt);
+        }
+
+        previousName = name;
+        return null;
+    }
+
+    /// <summary>What the name of entry <paramref name="index"/> must be, or <see langword="null"/> when it follows its rules.</summary>
+    /// <remarks>
+    /// Every name after the first must come after the one before it, so comparing neighbours also proves that no two are
+    /// equal. A message quotes a name only once the grammar has passed it, so it needs no escaping or cutting.
+    /// </remarks>
+    private static string? ExpectedName(string name, int index, string previousName)
+    {
+        if (index == 0)
+        {
+            return name.Length == 0 ? null : "\"\": the first entry is the main asset";
+        }
+
+        if (!IsAssetName(name))
+        {
+            return AssetNameRule;
+        }
+
+        int order = string.CompareOrdinal(name, previousName);
+        return order > 0 ? null
+            : order == 0 ? Invariant($"unique, but \"{name}\" is a duplicate name: assets[{index - 1}] has it")
+            : Invariant($"after \"{previousName}\", the name of assets[{index - 1}], in ordinal order");
+    }
+
+    /// <summary>Whether <paramref name="name"/> matches <c>^[a-z0-9][a-z0-9._-]{0,63}$</c>.</summary>
+    private static bool IsAssetName(string name)
+    {
+        if (name.Length is 0 or > 64 || name[0] is '.' or '_' or '-')
+        {
+            return false;
+        }
+
+        foreach (char c in name)
+        {
+            if (!char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c is not ('.' or '_' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -453,7 +577,7 @@ public sealed record AssetMeta
     /// <summary>
     /// A property name as a message quotes it: as the file writes it, still escaped (JSON allows no raw LF, CR, ESC or
     /// other character below U+0020 in a name), and at most <see cref="MaxQuotedBytes"/> bytes of it, then <c>...</c>
-    /// when it is longer. The cut never splits a character.
+    /// when it is longer. The cut never splits a character, but it can fall inside a JSON escape.
     /// </summary>
     private static string Quote(ReadOnlySpan<byte> rawName)
     {

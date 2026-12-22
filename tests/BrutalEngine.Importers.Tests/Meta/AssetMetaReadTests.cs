@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Text.Json.Nodes;
 using BrutalEngine.Assets;
@@ -19,7 +20,7 @@ public sealed class AssetMetaReadTests
     private const string PathText = "res://hero.png.meta";
 
     // The example of the note's section 1, byte for byte (LF line endings).
-    private const string NoteExample = """
+    internal const string NoteExample = """
         {
           "version": 1,
           "importer": "aseprite",
@@ -79,12 +80,12 @@ public sealed class AssetMetaReadTests
     [Fact]
     public void SettingsVersion_ReadAsWritten()
     {
-        AssetMeta meta = ReadSuccess("""{"version": 1, "importer": "png", "settingsVersion": 7, "settings": {}, "assets": []}""");
+        AssetMeta meta = ReadSuccess($$"""{"version": 1, "importer": "png", "settingsVersion": 7, "settings": {}, {{Assets}}}""");
 
         Assert.Equal(7, meta.SettingsVersion);
         Assert.Equal("png", meta.Importer);
         Assert.Equal("{}", Encoding.UTF8.GetString(meta.Settings.Span));
-        Assert.Empty(meta.Assets);
+        Assert.Single(meta.Assets);
     }
 
     [Fact]
@@ -99,13 +100,13 @@ public sealed class AssetMetaReadTests
     public void Entries_IdAndKind_AcceptedAsTheirParsersAccept()
     {
         AssetMeta meta = ReadSuccess("""
-            {"version": 1, "importer": "png", "settingsVersion": 1, "settings": {}, "assets": [{"name": "a", "id": "7C9E6679-7425-40DE-944B-E07FC1F90AE7", "kind": "ab12"}]}
+            {"version": 1, "importer": "png", "settingsVersion": 1, "settings": {}, "assets": [{"name": "", "id": "7C9E6679-7425-40DE-944B-E07FC1F90AE7", "kind": "ab12"}]}
             """);
 
         AssetMetaEntry entry = Assert.Single(meta.Assets);
         Assert.Equal(AssetId.Parse("7c9e6679-7425-40de-944b-e07fc1f90ae7"), entry.Id);
         Assert.Equal(AssetKind.FromCode("ab12"), entry.Kind);
-        Assert.Equal("a", entry.Name);
+        Assert.Equal("", entry.Name);
     }
 
     [Fact]
@@ -152,6 +153,79 @@ public sealed class AssetMetaReadTests
         byte[] json = Padded("""{"version": 2}""", AssetMeta.MaxBytes);
 
         AssertFailure(AssetMeta.Read(json, _path), ErrorKind.Unsupported, "version 2 is newer than this reader");
+    }
+
+    /// <summary>
+    /// A name or string between its quotes, and whether it is within the limit of 1,024 bytes as the file writes them:
+    /// an escape counts all its bytes, and a character all of its UTF-8 bytes (3 for a euro sign).
+    /// </summary>
+    public static TheoryData<string, int, bool> LongTexts => new()
+    {
+        { new string('s', 1024), 1024, true },
+        { new string('s', 1025), 1025, false },
+        { string.Concat(Enumerable.Repeat(@"\n", 512)), 1024, true },
+        { string.Concat(Enumerable.Repeat(@"\n", 512)) + "s", 1025, false },
+        { string.Concat(Enumerable.Repeat(@"\u0073", 171)), 1026, false },
+        { new string('\u20ac', 341) + "s", 1024, true },
+        { new string('\u20ac', 342), 1026, false },
+    };
+
+    [Theory]
+    [MemberData(nameof(LongTexts))]
+    public void StringLength_Limit(string text, int bytes, bool accepted)
+    {
+        // "settings" opens at byte 69: a name in it is at byte 70, the value of "a" at 75 and one in an array at 76.
+        AssertLimit($$"""{"{{text}}": 1}""", $"a property name is {bytes} bytes", 70);
+        AssertLimit($$"""{"a": "{{text}}"}""", $"a string is {bytes} bytes", 75);
+        AssertLimit($$"""{"a": ["{{text}}"]}""", $"a string is {bytes} bytes", 76);
+
+        void AssertLimit(string settings, string problem, int column)
+        {
+            string json = $$"""{"version": 1, "importer": "png", "settingsVersion": 1, "settings": {{settings}}, {{Assets}}}""";
+            Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
+
+            if (accepted)
+            {
+                Assert.True(result.IsSuccess, result.IsFailure ? result.Error.Message : null);
+                Assert.Equal(settings, Encoding.UTF8.GetString(result.Value.Settings.Span));
+            }
+            else
+            {
+                AssertFailure(result, ErrorKind.InvalidData, problem);
+                Assert.Equal($"{PathText}: {problem}, more than the limit of 1024 bytes (line 1, column {column})", result.Error.Message);
+            }
+        }
+    }
+
+    [Fact]
+    public void StringLength_Limit_DoesNotApplyToNumbers()
+    {
+        string settings = $$"""{"a": {{new string('1', 1025)}}}""";
+
+        AssetMeta meta = ReadSuccess($$"""{"version": 1, "importer": "png", "settingsVersion": 1, "settings": {{settings}}, {{Assets}}}""");
+
+        Assert.Equal(settings, Encoding.UTF8.GetString(meta.Settings.Span));
+    }
+
+    // '@' stands for 1,025 letters. The first problem in the text is reported, before a newer version and the property
+    // rules; at one token, a name's length comes before its other checks and a string's after them.
+    [Theory]
+    [InlineData("""{"version": 2, "future": "@"}""", "a string is 1025 bytes, more than the limit of 1024 bytes", 26)]
+    [InlineData("""{"version": 2, "@": 1}""", "a property name is 1025 bytes, more than the limit of 1024 bytes", 16)]
+    [InlineData("""{"importer": "@", "version": 0}""", "a string is 1025 bytes, more than the limit of 1024 bytes", 14)]
+    [InlineData("""{"a": "@", "a": 1,}""", "a string is 1025 bytes, more than the limit of 1024 bytes", 7)]
+    [InlineData("""{"a": 1, "a": "@"}""", "a appears more than once", 15)]
+    [InlineData("""{"version": "@"}""", "version must be a whole number from 1 to 2147483647, found a string", 13)]
+    [InlineData("""{"version": 1, "a": "\ud800@"}""", "a string is 1031 bytes, more than the limit of 1024 bytes", 21)]
+    [InlineData("""{"version": 1, "\ud800@": 1}""", "a property name is 1031 bytes, more than the limit of 1024 bytes", 16)]
+    public void StringLength_CheckedInDocumentOrder(string json, string message, int column)
+    {
+        json = json.Replace("@", new string('s', 1025), StringComparison.Ordinal);
+
+        Result<AssetMeta> result = AssetMeta.Read(Encoding.UTF8.GetBytes(json), _path);
+
+        AssertFailure(result, ErrorKind.InvalidData, message);
+        Assert.Equal($"{PathText}: {message} (line 1, column {column})", result.Error.Message);
     }
 
     [Fact]
@@ -243,10 +317,11 @@ public sealed class AssetMetaReadTests
 
     [Theory]
     [InlineData("-1", "version -1 isn't a sidecar version; the first is 1")]
-    [InlineData("\"1\"", "version must be a whole number")]
-    [InlineData("1.5", "version must be a whole number")]
-    [InlineData("2147483648", "version must be a whole number")]
-    [InlineData("null", "version must be a whole number")]
+    [InlineData("\"1\"", "version must be a whole number from 1 to 2147483647, found a string")]
+    [InlineData("1.5", "version must be a whole number from 1 to 2147483647")]
+    [InlineData("2147483648", "version must be a whole number from 1 to 2147483647")]
+    [InlineData("-2147483649", "version must be a whole number from 1 to 2147483647")]
+    [InlineData("null", "version must be a whole number from 1 to 2147483647, found null")]
     public void Version_NotAPositiveWholeNumber_InvalidData(string version, string message)
     {
         string json = $"{{\n  \"version\": {version}\n}}";
