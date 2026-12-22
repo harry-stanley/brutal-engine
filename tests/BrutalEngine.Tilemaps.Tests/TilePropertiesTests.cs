@@ -215,6 +215,7 @@ public sealed class TilePropertiesTests
     [InlineData(0, 4, "count")]
     [InlineData(1, 3, "count")] // ends one past the store
     [InlineData(3, 1, "count")]
+    [InlineData(1, int.MaxValue, "count")] // first + count overflows to a negative sum
     public void Constructor_OutsideStore_Throws(int first, int count, string parameter)
     {
         var store = new TileProperty[3];

@@ -127,6 +127,7 @@ public sealed class TileObjectTests
     [InlineData(0, 6, "pointCount")]
     [InlineData(1, 5, "pointCount")] // ends one past the store
     [InlineData(5, 1, "pointCount")]
+    [InlineData(1, int.MaxValue, "pointCount")] // first + count overflows to a negative sum
     public void Constructor_PointsOutsideStore_Throws(int first, int count, string parameter)
     {
         ArgumentOutOfRangeException ex = Assert.Throws<ArgumentOutOfRangeException>(

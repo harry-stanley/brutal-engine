@@ -107,6 +107,12 @@ public sealed class TileDefinitionTests
         Assert.NotEqual(original, original with { Properties = new TileProperties(_store, 1, 1) });
         Assert.NotEqual(original, original with { Properties = new TileProperties(_store, 0, 2) });
         Assert.NotEqual(original, original with { Properties = new TileProperties(copy, 0, 1) });
+
+        // Two empty views are compared the same way: by table, start and count.
+        TileDefinition empty = original with { Properties = new TileProperties(_store, 0, 0) };
+        Assert.Equal(empty, original with { Properties = new TileProperties(_store, 0, 0) });
+        Assert.NotEqual(empty, original with { Properties = new TileProperties(_store, 1, 0) });
+        Assert.NotEqual(empty, original with { Properties = default });
     }
 
     [Fact]
