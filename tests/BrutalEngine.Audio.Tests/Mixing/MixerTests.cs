@@ -255,6 +255,32 @@ public sealed class MixerTests
         Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(old));
     }
 
+    [Fact]
+    public void Time_FollowsWholeBlocks()
+    {
+        using EngineRig rig = new();
+        rig.Engine.Update();
+        Assert.Equal(AudioTime.Immediate, rig.Engine.Time);
+
+        // Each row renders some frames more, up to the total in the comment.
+        foreach ((int frames, long blocks) in ((int, long)[])
+            [
+                (0, 0),
+                (1, 1),     // 1
+                (255, 1),   // 256
+                (1, 2),     // 257
+                (767, 4),   // 1,024
+                (1_300, 10),   // 2,324
+            ])
+        {
+            AudioTime before = rig.Engine.Time;
+            _ = rig.Render(frames);
+            Assert.Equal(before, rig.Engine.Time);
+            rig.Engine.Update();
+            Assert.Equal(new AudioTime(blocks * BlockFrames), rig.Engine.Time);
+        }
+    }
+
     /// <summary>A stereo clip in which every frame differs from the others, and its sides from each other.</summary>
     private static AudioClip Ramp(EngineRig rig, int frames)
     {

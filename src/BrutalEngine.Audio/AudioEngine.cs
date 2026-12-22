@@ -25,8 +25,8 @@ namespace BrutalEngine.Audio;
 /// </para>
 /// <para>
 /// The engine opens no device yet, so nothing asks its mixer for sound: <see cref="Play"/>, the calls that change a voice
-/// and <see cref="Update"/> queue and publish what the mixer will read, but nothing is heard, every voice
-/// stays <see cref="AudioVoiceState.Pending"/> and the published commands stay in their ring.
+/// and <see cref="Update"/> queue and publish what the mixer will read, but nothing is heard, <see cref="Time"/> stays 0,
+/// every voice stays <see cref="AudioVoiceState.Pending"/> and the published commands stay in their ring.
 /// </para>
 /// <para>
 /// Memory: <see cref="Create"/> allocates everything the engine keeps: the command ring and the staging buffer
@@ -68,6 +68,7 @@ public sealed class AudioEngine : IAudioEngine
     private readonly VoiceTable _voices;
     private readonly Mixer _mixer;
     private readonly HandleAllocator _scopes;
+    private AudioTime _time;
     private bool _disposed;
 
     // The caller validated the options. The log category, which a disposed logger refuses, comes before any native block,
@@ -129,6 +130,16 @@ public sealed class AudioEngine : IAudioEngine
         }
     }
 
+    /// <inheritdoc />
+    public AudioTime Time
+    {
+        get
+        {
+            ThrowIfUnusable("AudioEngine.Time");
+            return _time;
+        }
+    }
+
     /// <summary>Creates an engine on the calling thread, which becomes its owner thread.</summary>
     /// <param name="backend">The backend to play through, borrowed; <see langword="null"/> for a silent engine.</param>
     /// <param name="options">The engine's settings; checked before anything is allocated.</param>
@@ -162,6 +173,7 @@ public sealed class AudioEngine : IAudioEngine
         // voices: only a later Play takes the slot, and its command is staged behind every command of the voice before.
         _staging.PublishTo(_commands);
         _voices.CollectFinished();
+        _time = _mixer.NextFrame;
     }
 
     /// <inheritdoc />

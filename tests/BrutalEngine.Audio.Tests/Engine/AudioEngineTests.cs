@@ -24,6 +24,7 @@ public sealed class AudioEngineTests : IDisposable
     private static readonly string[] _noteMembers =
     [
         "BrutalEngine.Audio.AudioFormat OutputFormat { get; }",
+        "BrutalEngine.Audio.AudioTime Time { get; }",
         "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options)",
         "BrutalEngine.Audio.AudioVoiceState GetState(BrutalEngine.Audio.AudioVoice voice)",
         "System.Boolean IsPlaying(BrutalEngine.Audio.AudioVoice voice)",
@@ -44,7 +45,7 @@ public sealed class AudioEngineTests : IDisposable
 
     public static TheoryData<string> MembersButDispose =>
     [
-        "Backend", "OutputFormat", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
+        "Backend", "OutputFormat", "Time", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
         "SetPosition", "IsPlaying", "GetState",
     ];
 
@@ -306,6 +307,9 @@ public sealed class AudioEngineTests : IDisposable
                 break;
             case "OutputFormat":
                 _ = engine.OutputFormat;
+                break;
+            case "Time":
+                _ = engine.Time;
                 break;
             case "Update":
                 engine.Update();

@@ -35,6 +35,18 @@ public interface IAudioEngine : IDisposable
     public AudioFormat OutputFormat { get; }
 
     /// <summary>
+    /// Gets the frames mixed so far, as the last <see cref="Update"/> read them: the first frame of the mixer's timeline
+    /// that no sound has been made for yet.
+    /// </summary>
+    /// <value>
+    /// <see cref="AudioTime.Immediate"/> before the mixer has run. It only grows, in whole blocks of the mixer, and between
+    /// two updates it doesn't change. A sound played from now on can't start on a frame before it.
+    /// </value>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public AudioTime Time { get; }
+
+    /// <summary>
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced.
     /// </summary>

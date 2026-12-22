@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Threading;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Threading;
@@ -25,7 +26,7 @@ namespace BrutalEngine.Audio.Mixing;
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
-/// The owner thread creates the mixer, and disposes it once no call can come any more.
+/// The owner thread creates the mixer, reads <see cref="NextFrame"/>, and disposes it once no call can come any more.
 /// </para>
 /// <para>
 /// Memory: one 64-byte aligned block from the allocator, the last rendered block followed by a <see cref="MixVoice"/> per
@@ -64,6 +65,10 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         _memory = (float*)allocator.Allocate((nuint)((BlockSamples * sizeof(float)) + (table.Slots * sizeof(MixVoice))), BlockAlignment);
         Voices.Clear();
     }
+
+    /// <summary>Gets the first frame of the next block, which is the number of frames mixed so far. Any thread.</summary>
+    /// <value>A multiple of <see cref="BlockFrames"/>, read with acquire semantics.</value>
+    internal AudioTime NextFrame => new(Volatile.Read(ref _nextFrame));
 
     // Sound, both: _memory is live until Dispose, after which no member is used, and holds a block of samples, then
     // Slots records.
@@ -127,7 +132,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         }
 
         _unread = BlockSamples;
-        _nextFrame = blockStart + BlockFrames;
+        Volatile.Write(ref _nextFrame, blockStart + BlockFrames);
     }
 
     // Copies all the voice needs, so the entry isn't read again. The voice's reference keeps the clip's samples alive
