@@ -174,9 +174,10 @@ public struct Camera2D
     /// A viewport with no pixels along an axis (an area narrower than half a pixel, or a centred rectangle that
     /// rounds to nothing) shows nothing: only <see cref="CameraView2D.Area"/> and <see cref="CameraView2D.Viewport"/>
     /// are set, and every other field is zero, as in <c>default(CameraView2D)</c>. Extreme but valid values (a
-    /// <see cref="Position"/>, <see cref="Zoom"/> or <see cref="ReferenceSize"/> near the limits of <see cref="float"/>)
-    /// can give infinite or zero matrix entries and <see cref="CameraView2D.VisibleBounds"/> fields. With a
-    /// very small <see cref="Zoom"/> the bounds can start at minus infinity with an infinite size, and
+    /// <see cref="Position"/>, <see cref="Zoom"/>, <see cref="ReferenceSize"/>, <see cref="PixelsPerUnit"/> or
+    /// <see cref="Limits"/> field near the ends of <see cref="float"/>'s range) can give infinite or zero matrix entries
+    /// and <see cref="CameraView2D.VisibleBounds"/> fields. With a very small <see cref="Zoom"/> or
+    /// <see cref="PixelsPerUnit"/> the bounds can start at minus infinity with an infinite size, and
     /// <see cref="Rect2D.Intersects"/> is then false for every rectangle.
     /// </para>
     /// </returns>

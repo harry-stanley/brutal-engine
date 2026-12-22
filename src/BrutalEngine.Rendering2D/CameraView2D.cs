@@ -50,8 +50,9 @@ public readonly record struct CameraView2D
 
     /// <summary>
     /// Gets the axis-aligned world bounds of what the view draws: the culling bounds. In
-    /// <see cref="CameraScaling.PixelPerfect"/> they cover the whole virtual target, and so with
-    /// <see cref="Camera2D.SubpixelSmoothing"/> one virtual pixel more on each side than is seen at a time.
+    /// <see cref="CameraScaling.PixelPerfect"/> they cover the whole virtual target, so with
+    /// <see cref="Camera2D.SubpixelSmoothing"/> they are two virtual pixels larger along each axis than what is seen at a
+    /// time: 0.5 to 1.5 on a side, because <see cref="SubpixelOffset"/> shifts the seen window.
     /// </summary>
     /// <value>A rectangle in world units.</value>
     public Rect2D VisibleBounds { get; init; }
