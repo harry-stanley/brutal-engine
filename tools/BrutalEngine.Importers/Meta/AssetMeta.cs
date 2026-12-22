@@ -21,11 +21,12 @@ namespace BrutalEngine.Importers.Meta;
 /// files, written only by the importer library.
 /// </para>
 /// <para>
-/// An instance as returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> is immutable and safe to read from any
-/// thread: its <see cref="Assets"/> list is read-only and its <see cref="Settings"/> bytes are a copy no caller has.
-/// <see cref="WithAssets"/> and <see cref="WithSettings"/> check and copy what they are given and share the rest with the
-/// instance they are called on, so what they return is immutable when that instance is. An instance built with an object
-/// initialiser holds whatever values, list and memory the caller passed, unchecked until <see cref="ToJson"/>.
+/// An instance as returned by <see cref="Read(ReadOnlySpan{byte}, VfsPath)"/> or <see cref="CreateNew"/> is immutable
+/// and safe to read from any thread: its <see cref="Assets"/> list is read-only and its <see cref="Settings"/> bytes
+/// are memory no caller has. <see cref="WithAssets"/> and <see cref="WithSettings"/> check and copy what they are given
+/// and share the rest with the instance they are called on, so what they return is immutable when that instance is. An
+/// instance built with an object initialiser holds whatever values, list and memory the caller passed, unchecked until
+/// <see cref="ToJson"/>.
 /// </para>
 /// <para>
 /// Equality is the compiler-generated record equality: <see cref="Settings"/> and <see cref="Assets"/> compare by
@@ -45,8 +46,8 @@ public sealed record AssetMeta
 
     /// <summary>Gets the importer's settings: the sidecar's <c>settings</c> object as UTF-8 JSON.</summary>
     /// <value>
-    /// The settings object's JSON text as it was read, or as <see cref="WithSettings"/> was given it. From either, the
-    /// memory is a copy that never changes.
+    /// The settings object's JSON text as it was read, or as <see cref="WithSettings"/> was given it; <c>{}</c> from
+    /// <see cref="CreateNew"/>. From each, the memory is a copy that never changes.
     /// </value>
     public required ReadOnlyMemory<byte> Settings { get; init; }
 
@@ -196,6 +197,40 @@ public sealed record AssetMeta
         return new Result<AssetMeta>(FromDocument(document));
     }
 
+    /// <summary>Makes the sidecar of a source that has none yet: an importer's defaults and a new id.</summary>
+    /// <param name="importer">The declaration of the importer that will cook the source.</param>
+    /// <returns>
+    /// A sidecar with the importer's <see cref="ImporterInfo.Id"/> and <see cref="ImporterInfo.SettingsVersion"/>,
+    /// <c>{}</c> as its <see cref="Settings"/>, which leaves every setting at its default,
+    /// <see cref="AssetCompression.Auto"/>, and one entry: the main asset, named <c>""</c>, with a new random id
+    /// (<see cref="AssetId.NewId"/>) on every call and the importer's <see cref="ImporterInfo.MainKind"/>.
+    /// <see cref="ToJson"/> can always write it.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="importer"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="importer"/> breaks a rule in the descriptions of its properties. The message is the first broken
+    /// rule, in the order <see cref="ImporterInfo.Id"/>, <see cref="ImporterInfo.Version"/>,
+    /// <see cref="ImporterInfo.SettingsVersion"/>, <see cref="ImporterInfo.Extensions"/>,
+    /// <see cref="ImporterInfo.MainKind"/> and <see cref="ImporterInfo.Fingerprint"/>.
+    /// </exception>
+    /// <remarks>
+    /// <see cref="ImporterInfo.CreatesMetaAutomatically"/> isn't looked at: whether to create a sidecar is the caller's
+    /// decision. Safe to call from any thread. Allocates the result and what checking the declaration takes.
+    /// </remarks>
+    public static AssetMeta CreateNew(ImporterInfo importer)
+    {
+        ArgumentNullException.ThrowIfNull(importer);
+        return ImporterInfoRules.Check(importer) is { } brokenRule
+            ? throw new ArgumentException(brokenRule, nameof(importer))
+            : new AssetMeta
+            {
+                Importer = importer.Id,
+                SettingsVersion = importer.SettingsVersion,
+                Settings = "{}"u8.ToArray(),
+                Assets = [new AssetMetaEntry(string.Empty, AssetId.NewId(), importer.MainKind)],
+            };
+    }
+
     /// <summary>Gives this sidecar with other assets, as after an import that found new outputs.</summary>
     /// <param name="assets">
     /// The new list, copied. It follows the rules of a sidecar's <c>assets</c>: 1 to 1,024 entries; the first named
@@ -254,7 +289,8 @@ public sealed record AssetMeta
     /// sidecar's settings: malformed JSON, a value that isn't an object, a name twice in one object, a name or string that
     /// is longer than 1,024 bytes or isn't valid Unicode text, or nesting that is deeper than 32 levels in the file, where
     /// the settings are at level 2. Anything after the object is refused too. The message ends with the line and column in
-    /// <paramref name="settings"/>. The limit of 1 MiB is the whole sidecar's: <see cref="ToJson"/> checks it.
+    /// <paramref name="settings"/>. Two limits also depend on how the settings are written, so <see cref="ToJson"/> checks
+    /// them: 1 MiB for the whole sidecar, and 1,024 bytes for a name or string that is longer once it is escaped.
     /// </exception>
     /// <remarks>Safe to call from any thread while nothing changes the memory. Allocates the instance, the copy and what checking it takes.</remarks>
     public AssetMeta WithSettings(int settingsVersion, ReadOnlyMemory<byte> settings)
@@ -301,7 +337,7 @@ public sealed record AssetMeta
         {
             writer.WriteStartObject();
             writer.WriteNumber("version", FormatVersion);
-            writer.WriteString("importer", Importer);
+            writer.WriteString("importer", WithinLimit("importer", Importer));
             writer.WriteNumber("settingsVersion", SettingsVersion);
             writer.WritePropertyName("settings");
             if (!TryCopySettings(writer, Settings.Span))
@@ -326,7 +362,7 @@ public sealed record AssetMeta
             foreach (AssetMetaEntry entry in Assets ?? [])
             {
                 writer.WriteStartObject();
-                writer.WriteString("name", entry.Name);
+                writer.WriteString("name", WithinLimit("name", entry.Name));
                 writer.WriteString("id", entry.Id.ToString());
 
                 // default(AssetKind) reads "none", which is a valid code: write what the check below refuses.
@@ -352,7 +388,8 @@ public sealed record AssetMeta
     /// <summary>What <c>version</c> and <c>settingsVersion</c> must be.</summary>
     private const string VersionRule = "a whole number from 1 to 2147483647";
 
-    private const string ImporterRule =
+    /// <summary>What an importer's id must be, after "must be".</summary>
+    internal const string ImporterRule =
         "an importer id: a lower-case ASCII letter, then at most 31 lower-case ASCII letters, digits or '-'";
 
     private const string AssetNameRule =
@@ -418,11 +455,22 @@ public sealed record AssetMeta
         diagnostic.Message + (diagnostic.Line == 0 ? string.Empty : Invariant($" (line {diagnostic.Line}, column {diagnostic.Column})"));
 
     /// <summary>
+    /// Gives <paramref name="text"/> back, or throws when it has more characters than a sidecar's string has bytes. The
+    /// check of the output would refuse it too, but the writer itself throws <see cref="ArgumentException"/> for a very
+    /// long string. Every character takes at least one byte, so nothing the output could hold is refused here.
+    /// </summary>
+    private static string? WithinLimit(string property, string? text) => text?.Length > MaxStringBytes
+        ? throw new InvalidOperationException(
+            Invariant($"The sidecar can't be written: {property} holds a string of {text.Length} characters, more than the limit of {MaxStringBytes} bytes"))
+        : text;
+
+    /// <summary>
     /// Writes <paramref name="settings"/> token by token as the writer's next value, in the writer's own layout.
     /// </summary>
     /// <returns>
-    /// <see langword="false"/> when they aren't one well-formed JSON value, or hold a name or string that isn't text. The
-    /// output then stops short of the problem.
+    /// <see langword="false"/> when they aren't one well-formed JSON value, or hold a name or string that isn't text or
+    /// has more than <see cref="MaxStringBytes"/> characters (<see cref="WithinLimit"/> says why). The output then stops
+    /// short of the problem.
     /// </returns>
     private static bool TryCopySettings(Utf8JsonWriter writer, ReadOnlySpan<byte> settings)
     {
@@ -446,7 +494,7 @@ public sealed record AssetMeta
                         writer.WriteEndArray();
                         break;
                     case JsonTokenType.PropertyName or JsonTokenType.String:
-                        if (Text(ref reader) is not { } text)
+                        if (Text(ref reader) is not { Length: <= MaxStringBytes } text)
                         {
                             return false;
                         }
@@ -670,9 +718,9 @@ public sealed record AssetMeta
             : Expected(ref reader, "importer", ImporterRule, JsonTokenType.String);
 
     /// <summary>Whether <paramref name="id"/> matches <c>^[a-z][a-z0-9-]{0,31}$</c>.</summary>
-    private static bool IsImporterId(string id)
+    internal static bool IsImporterId(string? id)
     {
-        if (id.Length is 0 or > 32 || !char.IsAsciiLetterLower(id[0]))
+        if (id is not { Length: >= 1 and <= 32 } || !char.IsAsciiLetterLower(id[0]))
         {
             return false;
         }
