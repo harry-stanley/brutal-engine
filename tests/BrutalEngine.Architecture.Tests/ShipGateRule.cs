@@ -18,10 +18,11 @@ namespace BrutalEngine.Architecture.Tests;
 /// also has to match the next release's version, which src/Directory.Build.props sets as <c>MinVerMinimumMajorMinor</c>.
 /// </summary>
 /// <remarks>
-/// A milestone is 1 to 9 decimal digits, set once, unconditionally. src/BrutalEngine.ShipGate.targets and
-/// .github/scripts/check-packages.sh accept the same values, so the three agree on what packs. MSBuild property names
-/// are case-insensitive, so the rule matches names ignoring case, as MSBuild does, and reports a milestone spelled in
-/// any other case: check-packages.sh reads the exact name, and would otherwise disagree with what MSBuild evaluates.
+/// A milestone is 1 to 9 decimal digits, set once, unconditionally, in a PropertyGroup directly under Project.
+/// src/BrutalEngine.ShipGate.targets and .github/scripts/check-packages.sh accept the same values, so the three agree on
+/// what packs. MSBuild property names are case-insensitive, so the rule matches names ignoring case, as MSBuild does, and
+/// reports a milestone spelled in any other case: check-packages.sh reads the exact name, and would otherwise disagree
+/// with what MSBuild evaluates.
 /// </remarks>
 internal static partial class ShipGateRule
 {
@@ -119,7 +120,8 @@ internal static partial class ShipGateRule
 
     /// <summary>Reads <c>BrutalEngineReleaseMilestone</c> from the text of src/Directory.Build.props.</summary>
     /// <exception cref="InvalidDataException">
-    /// The text isn't XML, or doesn't set the property once, spelled exactly, to an integer, unconditionally.
+    /// The text isn't XML, or doesn't set the property once, spelled exactly, to an integer, unconditionally, in a
+    /// PropertyGroup directly under Project.
     /// </exception>
     public static int ReadReleaseMilestone(string propsPath, string propsText)
     {
@@ -152,9 +154,9 @@ internal static partial class ShipGateRule
     /// so the PR that prepares 1.0 changes it on purpose.
     /// </remarks>
     /// <exception cref="InvalidDataException">
-    /// The text isn't XML, or doesn't set each property once, spelled exactly, unconditionally: the milestone as
-    /// <see cref="ReadReleaseMilestone"/> reads it, and the version as <c>major.minor</c>, two numbers up to
-    /// <see cref="int.MaxValue"/> in ASCII digits without a sign, spaces or leading zeros.
+    /// The text isn't XML, or doesn't set each property once, spelled exactly, unconditionally, in a PropertyGroup directly
+    /// under Project: the milestone as <see cref="ReadReleaseMilestone"/> reads it, and the version as <c>major.minor</c>,
+    /// two numbers up to <see cref="int.MaxValue"/> in ASCII digits without a sign, spaces or leading zeros.
     /// </exception>
     public static string? CheckReleaseVersion(string propsPath, string propsText)
     {
@@ -216,8 +218,9 @@ internal static partial class ShipGateRule
     }
 
     /// <summary>
-    /// Returns null and the property's text, or the reason the file doesn't set it once, spelled exactly and
-    /// unconditionally. Every property the rule reads goes through this method, so they are all held to the same form.
+    /// Returns null and the property's text, or the reason the file doesn't set it once, spelled exactly, unconditionally
+    /// and in a PropertyGroup directly under Project. Every property the rule reads goes through this method, so they are
+    /// all held to the same form.
     /// </summary>
     private static string? ReadSingle(XDocument document, string property, out string value)
     {
@@ -249,6 +252,12 @@ internal static partial class ShipGateRule
             return $"sets {property} under a condition; set it unconditionally, so every build packs the same packages and versions.";
         }
 
+        // Elsewhere, as in a Target or as an item's metadata, MSBuild doesn't set the property when it evaluates the file.
+        if (element.Parent?.Name.LocalName != "PropertyGroup" || element.Parent.Parent != document.Root)
+        {
+            return $"sets {property} outside a PropertyGroup directly under Project, so MSBuild evaluates it as unset; move it into one.";
+        }
+
         value = element.Value;
         return null;
     }
@@ -262,7 +271,8 @@ internal static partial class ShipGateRule
     /// <summary>The result of <see cref="Check"/>.</summary>
     /// <param name="Milestones">The milestone of every project that declares a valid one, by project name.</param>
     /// <param name="MilestoneViolations">
-    /// One line per project whose milestone is missing, spelled in another case, repeated, conditional or not an integer.
+    /// One line per project whose milestone is missing, spelled in another case, repeated, conditional, outside a
+    /// PropertyGroup directly under Project, or not an integer.
     /// </param>
     /// <param name="IsPackableViolations">One line per project that sets IsPackable itself, in any case.</param>
     /// <param name="ReleaseMilestoneViolations">

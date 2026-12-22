@@ -29,6 +29,10 @@ public sealed class ShipGateTests
         { ShipGateFixtures.TwoMilestones, "declares BrutalEngineMilestone 2 times" },
         { ShipGateFixtures.ConditionalMilestone, "sets BrutalEngineMilestone under a condition" },
         { ShipGateFixtures.ConditionalMilestoneElement, "sets BrutalEngineMilestone under a condition" },
+        {
+            ShipGateFixtures.Library(InTarget("<BrutalEngineMilestone>1</BrutalEngineMilestone>")),
+            "sets BrutalEngineMilestone outside a PropertyGroup directly under Project"
+        },
         { ShipGateFixtures.NotXml, "isn't a readable project file" },
         { ShipGateFixtures.MixedCaseMilestones, "spells BrutalEngineMilestone as \"brutalEngineMilestone\"" },
         { ShipGateFixtures.UpperCaseMilestone, "spells BrutalEngineMilestone as \"BRUTALENGINEMILESTONE\"" },
@@ -65,6 +69,24 @@ public sealed class ShipGateTests
                     ShipGateFixtures.Library(
                         $"{milestone}</PropertyGroup><Choose><Otherwise><PropertyGroup>{version}</PropertyGroup></Otherwise></Choose><PropertyGroup>"),
                     "sets MinVerMinimumMajorMinor under a condition"
+                },
+                {
+                    ShipGateFixtures.Library(milestone + InTarget(version, " Condition=\"true\"")),
+                    "sets MinVerMinimumMajorMinor under a condition"
+                },
+                {
+                    ShipGateFixtures.Library(milestone + InTarget(version)),
+                    "sets MinVerMinimumMajorMinor outside a PropertyGroup directly under Project"
+                },
+                {
+                    ShipGateFixtures.Library(
+                        $"{milestone}</PropertyGroup><ItemGroup><Fixture Include=\"a\">{version}</Fixture></ItemGroup><PropertyGroup>"),
+                    "sets MinVerMinimumMajorMinor outside a PropertyGroup directly under Project"
+                },
+                {
+                    ShipGateFixtures.Library(
+                        $"{milestone}</PropertyGroup><ItemGroup><MinVerMinimumMajorMinor Include=\"0.3\" /></ItemGroup><PropertyGroup>"),
+                    "sets MinVerMinimumMajorMinor outside a PropertyGroup directly under Project"
                 },
                 {
                     ShipGateFixtures.Library(milestone + "<minVerMinimumMajorMinor>0.3</minVerMinimumMajorMinor>"),
@@ -182,6 +204,7 @@ public sealed class ShipGateTests
     [InlineData("twice", "declares BrutalEngineMilestone 2 times")]
     [InlineData("conditional group", "sets BrutalEngineMilestone under a condition")]
     [InlineData("conditional element", "sets BrutalEngineMilestone under a condition")]
+    [InlineData("in a target", "sets BrutalEngineMilestone outside a PropertyGroup directly under Project")]
     [InlineData("not xml", "isn't a readable project file")]
     [InlineData("mixed-case duplicate", "spells BrutalEngineMilestone as \"brutalEngineMilestone\"")]
     [InlineData("upper case", "spells BrutalEngineMilestone as \"BRUTALENGINEMILESTONE\"")]
@@ -199,6 +222,7 @@ public sealed class ShipGateTests
             "twice" => ShipGateFixtures.TwoMilestones,
             "conditional group" => ShipGateFixtures.ConditionalMilestone,
             "conditional element" => ShipGateFixtures.ConditionalMilestoneElement,
+            "in a target" => ShipGateFixtures.Library(InTarget("<BrutalEngineMilestone>1</BrutalEngineMilestone>")),
             "not xml" => ShipGateFixtures.NotXml,
             "mixed-case duplicate" => ShipGateFixtures.MixedCaseMilestones,
             "upper case" => ShipGateFixtures.UpperCaseMilestone,
@@ -629,6 +653,13 @@ public sealed class ShipGateTests
 
     private static string ReleaseVersion(string value) =>
         $"<{ShipGateRule.ReleaseVersionProperty}>{value}</{ShipGateRule.ReleaseVersionProperty}>";
+
+    /// <summary>
+    /// Closes the fixture's property group, sets <paramref name="property"/> in a target, and opens another group. MSBuild
+    /// sets such a property only when the target runs, so it's empty when the file is evaluated.
+    /// </summary>
+    private static string InTarget(string property, string attributes = "") =>
+        $"</PropertyGroup><Target Name=\"Fixture\"{attributes}><PropertyGroup>{property}</PropertyGroup></Target><PropertyGroup>";
 
     private static ShipGateRule.Report CheckTree(ShipGateTree tree) =>
         ShipGateRule.Check(Repository.ShippedProjectsIn(tree.Root), File.ReadAllText);
