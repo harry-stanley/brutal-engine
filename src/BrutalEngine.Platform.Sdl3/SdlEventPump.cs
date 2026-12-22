@@ -54,7 +54,8 @@ namespace BrutalEngine.Platform.Sdl3;
 /// <para>
 /// <b>Threads:</b> the thread that started SDL video, which owns the buffer; the platform checks it. Not thread-safe.
 /// <b>Allocation:</b> the constructor allocates the buffer and the held text's storage; nothing else allocates, except
-/// the gamepad hook and the message of a failure. <b>Ownership:</b> the pump owns its buffer; the platform owns the pump and the clock.
+/// the gamepad hook and the message of a failure. <b>Ownership:</b> the pump owns its buffer; the platform owns the
+/// pump and the clock.
 /// </para>
 /// </remarks>
 internal sealed class SdlEventPump

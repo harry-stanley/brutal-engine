@@ -39,6 +39,10 @@ internal sealed class ScriptedPlatform(IPlatform inner) : IPlatform
 
     public IReadOnlyList<DisplayInfo> Displays => inner.Displays;
 
+    public IReadOnlyList<GamepadInfo> Gamepads => inner.Gamepads;
+
+    public Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble) => inner.RumbleGamepad(gamepad, rumble);
+
     public Result<string> GetUserDataDirectory() => inner.GetUserDataDirectory();
 
     public Result<IWindow> CreateWindow(WindowOptions options) => inner.CreateWindow(options);

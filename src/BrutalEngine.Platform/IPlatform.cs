@@ -6,8 +6,8 @@ using BrutalEngine.Core;
 namespace BrutalEngine.Platform;
 
 /// <summary>
-/// The root of the platform layer: the backend in use, the clock and paths, windows, the event pump, displays, the
-/// clipboard, cursors and message boxes.
+/// The root of the platform layer: the backend in use, the clock and paths, windows, the event pump, displays,
+/// gamepads, the clipboard, cursors and message boxes.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,15 +23,16 @@ namespace BrutalEngine.Platform;
 /// immutable and safe on any thread.
 /// </para>
 /// <para>
-/// <b>Allocation:</b> in steady state <see cref="PumpEvents"/>, <see cref="Events"/>, <see cref="WaitForEvents"/> and
-/// <see cref="Displays"/> allocate nothing; a pumped display event rebuilds <see cref="Displays"/>, which allocates.
+/// <b>Allocation:</b> in steady state <see cref="PumpEvents"/>, <see cref="Events"/>, <see cref="WaitForEvents"/>,
+/// <see cref="Displays"/>, <see cref="Gamepads"/> and <see cref="RumbleGamepad"/> allocate nothing; a pumped display or
+/// gamepad event rebuilds <see cref="Displays"/> or <see cref="Gamepads"/>, which allocates.
 /// <see cref="CreateWindow"/>, the clipboard, the first use of each cursor shape, message boxes and every failure (its
 /// error message) allocate.
 /// </para>
 /// <para>
 /// <b>Failures:</b> expected failures are <see cref="Result"/>s: the OS or driver refusing is
-/// <see cref="ErrorKind.Native"/> with the backend's message, a display that no longer exists is
-/// <see cref="ErrorKind.NotFound"/>, something this mode can't do is <see cref="ErrorKind.Unsupported"/> or
+/// <see cref="ErrorKind.Native"/> with the backend's message, a display or gamepad that no longer exists is
+/// <see cref="ErrorKind.NotFound"/>, something this mode or device can't do is <see cref="ErrorKind.Unsupported"/> or
 /// <see cref="ErrorKind.Unavailable"/>, and a user data directory that can't be created is <see cref="ErrorKind.Io"/>.
 /// Misuse throws: invalid arguments, the wrong thread, or use after <see cref="IDisposable.Dispose"/>.
 /// </para>
@@ -142,8 +143,9 @@ public interface IPlatform : IDisposable
     /// boundary.
     /// </para>
     /// <para>
-    /// Pumping also updates every window's snapshot, and rebuilds <see cref="Displays"/> when a display event arrives.
-    /// Main thread only. Allocates nothing in steady state; a display event allocates the new display list.
+    /// Pumping also updates every window's snapshot, and rebuilds <see cref="Displays"/> or <see cref="Gamepads"/> when a
+    /// display or gamepad event arrives. Main thread only. Allocates nothing in steady state; such an event allocates the
+    /// new list.
     /// </para>
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
@@ -202,6 +204,38 @@ public interface IPlatform : IDisposable
     /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public Result<IReadOnlyList<DisplayMode>> GetFullscreenModes(DisplayId display);
+
+    /// <summary>The connected gamepads, in the order they were connected.</summary>
+    /// <remarks>
+    /// A snapshot list, rebuilt (allocating) when a pump takes an event for a gamepad that was connected, disconnected or
+    /// given another button mapping. Between those, reading it allocates nothing and returns the same list. It is empty
+    /// until the first <see cref="PumpEvents"/>. That pump also finds the gamepads connected before the platform was
+    /// created, but only when the platform is what started the backend's gamepad support: if other code in the process
+    /// was already running it, they can be missing. Main thread only.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public IReadOnlyList<GamepadInfo> Gamepads { get; }
+
+    /// <summary>Rumbles a gamepad, in place of any rumble it is still doing.</summary>
+    /// <param name="gamepad">The gamepad, from <see cref="Gamepads"/>.</param>
+    /// <param name="rumble">The motors' strengths and the duration; a duration of zero stops the gamepad.</param>
+    /// <returns>
+    /// Success; <see cref="ErrorKind.NotFound"/> if the gamepad isn't in <see cref="Gamepads"/>, for example because it
+    /// was unplugged; <see cref="ErrorKind.Unsupported"/> if it can't rumble (<see cref="GamepadInfo.HasRumble"/>); or
+    /// <see cref="ErrorKind.Native"/> if the backend or the device refused.
+    /// </returns>
+    /// <remarks>
+    /// Keep pumping events while a gamepad rumbles: the backend ends the rumble from <see cref="PumpEvents"/>. The
+    /// arguments are checked before the gamepad is looked up. Main thread only. Allocates nothing on success.
+    /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="gamepad"/> is <c>default(GamepadId)</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A strength of <paramref name="rumble"/> is outside 0 to 1 or NaN, or its duration is negative.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble);
 
     /// <summary>Gets the text on the OS clipboard.</summary>
     /// <returns>The text, empty if the clipboard holds none; or <see cref="ErrorKind.Native"/> if the OS refused.</returns>

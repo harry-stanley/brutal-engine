@@ -18,6 +18,9 @@ namespace BrutalEngine.Platform.Sdl3.Tests;
 public sealed unsafe class SdlPlatformTests
 {
     private const string VideoDriverVariable = "SDL_VIDEO_DRIVER";
+
+    // Set on the host, it makes SDL refuse the session's hint, which logs a line: the rows that count lines clear it.
+    private const string BackgroundEventsVariable = "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS";
     private const uint FirstType = 0;
     private const uint LastType = 0xFFFF;
     private static readonly TimeSpan _workerTimeout = TimeSpan.FromSeconds(30);
@@ -28,7 +31,7 @@ public sealed unsafe class SdlPlatformTests
     private static readonly string[] _mainThreadMemberNames =
     [
         "GetUserDataDirectory", "CreateWindow", "PumpEvents", "Events", "WaitForEvents", "Displays", "GetFullscreenModes",
-        "GetClipboardText", "SetClipboardText", "SetCursor", "SetCursorVisible", "ShowMessageBox", "Gamepads", "Dispose",
+        "GetClipboardText", "SetClipboardText", "SetCursor", "SetCursorVisible", "ShowMessageBox", "Gamepads", "RumbleGamepad", "Dispose",
     ];
 
     public static TheoryData<string> MainThreadMembers { get; } = new(_mainThreadMemberNames);
@@ -253,6 +256,7 @@ public sealed unsafe class SdlPlatformTests
         MemoryLogSink sink = new(16, 4096);
         using Logger logger = new(new LoggerOptions { Sinks = [sink] });
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
         SdlPlatform platform = SdlPlatform.Create(Options(logger)).Value;
         IWindow closed = platform.CreateWindow(NoSurface with { Title = "Closed by its owner" }).Value;
         IWindow forgotten = platform.CreateWindow(NoSurface with { Title = "Created title" }).Value;
@@ -424,6 +428,7 @@ public sealed unsafe class SdlPlatformTests
         MemoryLogSink sink = new(16, 4096);
         using Logger logger = new(new LoggerOptions { Sinks = [sink] });
         using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
         int builds = 0;
         using SdlPlatform platform = SdlPlatform.Create(Options(logger), null, () =>
             ++builds == 1 ? SdlDisplays.Build() : new EngineError(ErrorKind.Native, "SDL_GetDisplays failed: scripted")).Value;
@@ -652,6 +657,7 @@ public sealed unsafe class SdlPlatformTests
         "WaitForEvents" => platform.WaitForEvents(TimeSpan.FromMilliseconds(-2)),
         "Displays" => platform.Displays,
         "Gamepads" => platform.Gamepads,
+        "RumbleGamepad" => platform.RumbleGamepad(default, default),
         "GetFullscreenModes" => platform.GetFullscreenModes(default),
         "GetClipboardText" => platform.GetClipboardText(),
         "SetClipboardText" => platform.SetClipboardText(null!),

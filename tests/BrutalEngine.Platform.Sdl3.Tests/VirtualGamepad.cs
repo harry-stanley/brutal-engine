@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -16,10 +17,22 @@ internal sealed unsafe class VirtualGamepad : IDisposable
     // USB's vendor id for test and open-source devices, which no real controller SDL knows uses.
     public const ushort TestVendor = 0x1209;
 
-    private VirtualGamepad(uint id) => Id = id;
+    // What SDL passes to the callback to find this object; freed once the device is detached.
+    private GCHandle _self;
+
+    private VirtualGamepad() => _self = GCHandle.Alloc(this);
 
     /// <summary>SDL's joystick id, which <see cref="GamepadInfo.Id"/> carries.</summary>
-    public uint Id { get; }
+    public uint Id { get; private set; }
+
+    /// <summary>
+    /// The motor strengths SDL sent, in order. SDL doesn't send the strengths a device already has again. It has room
+    /// for the allocation row's calls, so recording one allocates nothing.
+    /// </summary>
+    public List<(ushort Low, ushort High)> Rumbles { get; } = new(4096);
+
+    /// <summary>Makes the device refuse the rumbles SDL sends, which it still records.</summary>
+    public bool RefusesRumble { get; set; }
 
     /// <summary>Attaches a device with every gamepad axis and button.</summary>
     /// <param name="name">Its name.</param>
@@ -31,8 +44,10 @@ internal sealed unsafe class VirtualGamepad : IDisposable
         string name, ushort product, ushort vendor = TestVendor, bool rumble = true, SdlJoystickType type = SdlJoystickType.Gamepad)
     {
         byte[] utf8 = Encoding.UTF8.GetBytes(name + "\0");
+        VirtualGamepad pad = new();
 
-        // Sound: SDL copies the description and its name before the call returns. The callback is a static function.
+        // Sound: SDL copies the description and its name before the call returns. The callback is a static function, and
+        // its user data is a handle that lives until the device is detached.
         fixed (byte* text = utf8)
         {
             SdlVirtualJoystickDesc description = new()
@@ -44,19 +59,32 @@ internal sealed unsafe class VirtualGamepad : IDisposable
                 naxes = 6,
                 nbuttons = 26,
                 name = text,
+                userdata = (void*)GCHandle.ToIntPtr(pad._self),
                 Rumble = rumble ? &OnRumble : null,
             };
-            uint id = Sdl.PInvoke.AttachVirtualJoystick(&description);
-            Assert.True(id != 0, Sdl.PInvoke.GetError());
-            return new VirtualGamepad(id);
+            pad.Id = Sdl.PInvoke.AttachVirtualJoystick(&description);
+            Assert.True(pad.Id != 0, Sdl.PInvoke.GetError());
+            return pad;
         }
     }
 
     /// <summary>Unplugs it: SDL queues the removed events at once. A second call does nothing.</summary>
-    public void Dispose() => _ = Sdl.PInvoke.DetachVirtualJoystick(Id);
+    public void Dispose()
+    {
+        if (_self.IsAllocated)
+        {
+            _ = Sdl.PInvoke.DetachVirtualJoystick(Id);
+            _self.Free();
+        }
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static byte OnRumble(void* userdata, ushort low, ushort high) => 1;
+    private static byte OnRumble(void* userdata, ushort low, ushort high)
+    {
+        var pad = (VirtualGamepad)GCHandle.FromIntPtr((nint)userdata).Target!;
+        pad.Rumbles.Add((low, high));
+        return pad.RefusesRumble ? (byte)0 : (byte)1;
+    }
 }
 
 /// <summary>

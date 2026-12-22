@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using Brutal.SdlApi;
+using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Logging.Sinks;
 using Xunit;
@@ -202,6 +204,22 @@ public sealed class SdlGamepadsTests
         Assert.True(IsOpen(pad));
     }
 
+    // Opening counts in SDL, so a remap that opened the gamepad again would leave it open after the one close.
+    [Fact]
+    public void Remapped_ThenRemoved_ClosesThePad()
+    {
+        using HeldSubsystem subsystem = new(SdlInitFlags.Gamepad);
+        using var pad = VirtualGamepad.Attach("Pad", 0x0001);
+        using SdlGamepads gamepads = new(default);
+        gamepads.Added(pad.Id);
+
+        gamepads.Remapped(pad.Id);
+        Assert.True(IsOpen(pad));
+        gamepads.Removed(pad.Id);
+
+        Assert.False(IsOpen(pad));
+    }
+
     [Fact]
     public void Dispose_ClosesEveryPadAndEmptiesTheList()
     {
@@ -236,6 +254,183 @@ public sealed class SdlGamepadsTests
     [InlineData((SdlGamepadType)257, GamepadType.Unknown)]
     public void ToType_NewerThanTheEngine_IsUnknown(SdlGamepadType type, GamepadType expected) =>
         Assert.Equal(expected, SdlGamepads.ToType(type));
+
+    // Each motor's strength is round(strength * 65535); the other pad gets nothing.
+    [Theory]
+    [InlineData(0f, 0.5f, 0, 32768)]
+    [InlineData(0.5f, 1f, 32768, 65535)]
+    [InlineData(1f, 0f, 65535, 0)]
+    public void Rumble_SendsScaledStrengthsToOnePad(float low, float high, ushort expectedLow, ushort expectedHigh)
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using SdlPlatform platform = Create();
+        using var other = VirtualGamepad.Attach("Other pad", 0x0001);
+        using var pad = VirtualGamepad.Attach("Pad", 0x0002);
+        _ = platform.PumpEvents();
+
+        Result result = Rumble(platform, pad.Id, new GamepadRumble(low, high, TimeSpan.FromSeconds(30)));
+
+        Assert.True(result.IsSuccess, result.ToString());
+        Assert.Equal([(expectedLow, expectedHigh)], pad.Rumbles);
+        Assert.Empty(other.Rumbles);
+    }
+
+    public static TheoryData<TimeSpan, uint> Durations => new()
+    {
+        { TimeSpan.Zero, 0 },
+        { new TimeSpan(1), 1 },
+        { TimeSpan.FromMilliseconds(1), 1 },
+        { TimeSpan.FromMilliseconds(1) + new TimeSpan(1), 2 },
+        { TimeSpan.FromMilliseconds(65534) + new TimeSpan(1), 65535 },
+        { TimeSpan.FromMilliseconds(65535), 65535 },
+        { TimeSpan.FromMilliseconds(65535) + new TimeSpan(1), 65535 },
+        { TimeSpan.MaxValue, 65535 },
+    };
+
+    [Theory]
+    [MemberData(nameof(Durations))]
+    public void Rumble_Duration_RoundedUpAndClamped(TimeSpan duration, uint expected) =>
+        Assert.Equal(expected, SdlGamepads.ToMilliseconds(duration));
+
+    // SDL never ends a rumble it is given with a duration of 0, so a zero duration has to turn the motors off.
+    [Fact]
+    public void Rumble_ZeroDuration_StopsIt()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using SdlPlatform platform = Create();
+        using var pad = VirtualGamepad.Attach("Pad", 0x0001);
+        _ = platform.PumpEvents();
+        Assert.True(Rumble(platform, pad.Id, new GamepadRumble(1f, 1f, TimeSpan.FromSeconds(30))).IsSuccess);
+
+        Result stopped = Rumble(platform, pad.Id, new GamepadRumble(1f, 1f, TimeSpan.Zero));
+
+        Assert.True(stopped.IsSuccess, stopped.ToString());
+        Assert.Equal([((ushort)65535, (ushort)65535), ((ushort)0, (ushort)0)], pad.Rumbles);
+    }
+
+    // The duration reaches SDL: the pumps end a 1 ms rumble. The bound only stops a rumble that never ends.
+    [Fact]
+    public void Rumble_AfterItsDuration_IsEndedByThePump()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using SdlPlatform platform = Create();
+        using var pad = VirtualGamepad.Attach("Pad", 0x0001);
+        _ = platform.PumpEvents();
+        Assert.True(Rumble(platform, pad.Id, new GamepadRumble(1f, 0f, TimeSpan.FromMilliseconds(1))).IsSuccess);
+
+        long start = Stopwatch.GetTimestamp();
+        while (pad.Rumbles.Count < 2 && Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(20))
+        {
+            _ = platform.PumpEvents();
+        }
+
+        Assert.Equal([((ushort)65535, (ushort)0), ((ushort)0, (ushort)0)], pad.Rumbles);
+    }
+
+    [Theory]
+    [InlineData("never connected", ErrorKind.NotFound)]
+    [InlineData("unplugged", ErrorKind.NotFound)]
+    [InlineData("no motors", ErrorKind.Unsupported)]
+    [InlineData("refuses", ErrorKind.Native)]
+    public void Rumble_Failures_ReturnTheirKind(string row, ErrorKind expected)
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using SdlPlatform platform = Create();
+        using var pad = VirtualGamepad.Attach("Pad", 0x0001, rumble: row != "no motors");
+        pad.RefusesRumble = row == "refuses";
+        _ = platform.PumpEvents();
+        if (row == "unplugged")
+        {
+            pad.Dispose();
+            _ = platform.PumpEvents();
+        }
+
+        // SDL sets an error text when it's asked to rumble a pad that can't, so an empty one shows it wasn't asked.
+        Sdl.PInvoke.ClearError();
+        uint id = row == "never connected" ? 4_000_000_000 : pad.Id;
+        Result result = Rumble(platform, id, new GamepadRumble(1f, 1f, TimeSpan.FromSeconds(1)));
+
+        Assert.True(result.TryGetError(out EngineError error));
+        Assert.Equal(expected, error.Kind);
+        Assert.Contains(expected == ErrorKind.Native ? "SDL_RumbleGamepad failed" : $"Gamepad {id} ", error.Message, StringComparison.Ordinal);
+        Assert.True(string.IsNullOrEmpty(Sdl.PInvoke.GetError()));
+        Assert.Equal(row == "refuses" ? 1 : 0, pad.Rumbles.Count);
+    }
+
+    // The first value past each end of each range, and NaN.
+    public static TheoryData<string, GamepadRumble> InvalidRumbles => new()
+    {
+        { "LowFrequency", new GamepadRumble(-float.Epsilon, 1f, TimeSpan.Zero) },
+        { "LowFrequency", new GamepadRumble(MathF.BitIncrement(1f), 1f, TimeSpan.Zero) },
+        { "LowFrequency", new GamepadRumble(float.NaN, 1f, TimeSpan.Zero) },
+        { "HighFrequency", new GamepadRumble(1f, -float.Epsilon, TimeSpan.Zero) },
+        { "HighFrequency", new GamepadRumble(1f, MathF.BitIncrement(1f), TimeSpan.Zero) },
+        { "HighFrequency", new GamepadRumble(1f, float.NaN, TimeSpan.Zero) },
+        { "Duration", new GamepadRumble(1f, 1f, new TimeSpan(-1)) },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidRumbles))]
+    public void Rumble_InvalidArguments_ThrowBeforeSdl(string field, GamepadRumble rumble)
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using SdlPlatform platform = Create();
+        using var pad = VirtualGamepad.Attach("Pad", 0x0001);
+        _ = platform.PumpEvents();
+
+        ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(() => Rumble(platform, pad.Id, rumble));
+
+        Assert.Equal("rumble", thrown.ParamName);
+        Assert.StartsWith(field + " ", thrown.Message, StringComparison.Ordinal);
+        Assert.Empty(pad.Rumbles);
+    }
+
+    [Fact]
+    public void Rumble_InvalidArgumentAndUnknownPad_Throws()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using SdlPlatform platform = Create();
+
+        ArgumentOutOfRangeException rumble = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Rumble(platform, 4_000_000_000, new GamepadRumble(2f, 0f, TimeSpan.Zero)));
+        ArgumentException gamepad = Assert.Throws<ArgumentException>(() => Rumble(platform, 0, default));
+
+        Assert.Equal(("rumble", "gamepad"), (rumble.ParamName, gamepad.ParamName));
+    }
+
+    [Fact]
+    public void Rumble_Repeated_DoesNotAllocate()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using SdlPlatform platform = Create();
+        using var pad = VirtualGamepad.Attach("Pad", 0x0001);
+        _ = platform.PumpEvents();
+        int succeeded = RumbleOnAndOff(platform, pad.Id, 1); // warm-up: first-call costs
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        succeeded += RumbleOnAndOff(platform, pad.Id, 1000);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(2002, succeeded);
+        Assert.Equal(2002, pad.Rumbles.Count);
+    }
+
+    private static Result Rumble(SdlPlatform platform, uint gamepad, GamepadRumble rumble) =>
+        platform.RumbleGamepad(new GamepadId(gamepad), rumble);
+
+    // Two rumbles per round, whose strengths differ so SDL sends each; returns how many succeeded.
+    private static int RumbleOnAndOff(SdlPlatform platform, uint gamepad, int rounds)
+    {
+        int succeeded = 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            succeeded += Rumble(platform, gamepad, new GamepadRumble(1f, 0.5f, TimeSpan.FromSeconds(30))).IsSuccess ? 1 : 0;
+            succeeded += Rumble(platform, gamepad, default).IsSuccess ? 1 : 0;
+        }
+
+        return succeeded;
+    }
 
     private static SdlPlatform Create() =>
         SdlPlatform.Create(new() { Organization = "BrutalEngine", Application = "Platform.Sdl3.Tests", Headless = HeadlessMode.NoSurface }).Value;

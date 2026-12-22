@@ -156,6 +156,10 @@ internal sealed class JournalPlatform(FakePlatform inner, GraphicsHarness harnes
 
     public IReadOnlyList<DisplayInfo> Displays => inner.Displays;
 
+    public IReadOnlyList<GamepadInfo> Gamepads => inner.Gamepads;
+
+    public Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble) => inner.RumbleGamepad(gamepad, rumble);
+
     public Result<string> GetUserDataDirectory()
     {
         harness.Journal.Add("user data");
