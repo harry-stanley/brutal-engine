@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using BrutalEngine.Core;
 using BrutalEngine.Platform;
 using Xunit;
@@ -13,6 +14,8 @@ public sealed class InputMapRulesTests
 {
     private const string Grammar = "[a-z0-9][a-z0-9._-]{0,63}";
 
+    private const string CodeRule = "expected a defined kind other than None and a code in its range";
+
     // Where ActionFixture puts the action under test.
     private const string ActionPlace = "input map 'player': context 'gameplay' action 1";
 
@@ -20,11 +23,11 @@ public sealed class InputMapRulesTests
     private static readonly InputControl _ctrl = InputControl.ForKey(Scancode.Lctrl);
 
     // Which action kinds take a simple binding, by its control's kind. A new ControlKind has no verdict until it gets a
-    // row here, and SimpleBinding_ByActionKind fails for it. An unbound control (None) isn't button-like; an Axis1D
-    // takes every simple binding, whatever its control.
+    // row here, and SimpleBinding_ByActionKind fails for it. An unbound control (None) is refused everywhere; an Axis1D
+    // takes a simple binding of any other control.
     private static readonly Dictionary<ControlKind, Verdicts> _simpleVerdicts = new()
     {
-        [ControlKind.None] = new(Button: false, Axis1D: true, Axis2D: false),
+        [ControlKind.None] = new(Button: false, Axis1D: false, Axis2D: false),
         [ControlKind.Key] = new(Button: true, Axis1D: true, Axis2D: false),
         [ControlKind.Keycode] = new(Button: true, Axis1D: true, Axis2D: false),
         [ControlKind.MouseButton] = new(Button: true, Axis1D: true, Axis2D: false),
@@ -42,6 +45,41 @@ public sealed class InputMapRulesTests
         [CompositeKind.Axis2D] = new(Button: false, Axis1D: false, Axis2D: true),
         [CompositeKind.Vector2] = new(Button: false, Axis1D: false, Axis2D: true),
     };
+
+    // How each control reads, which says the composite parts and modifiers it can be. A new ControlKind has no entry
+    // until it gets one here, and the theories over every kind fail for it. None is left out: it is refused everywhere.
+    private static readonly Dictionary<ControlKind, Reads> _reads = new()
+    {
+        [ControlKind.Key] = Reads.Button,
+        [ControlKind.Keycode] = Reads.Button,
+        [ControlKind.MouseButton] = Reads.Button,
+        [ControlKind.MouseDelta] = Reads.Delta,
+        [ControlKind.MouseWheel] = Reads.Delta,
+        [ControlKind.MouseWheelStep] = Reads.Button,
+        [ControlKind.MousePosition] = Reads.Level,
+    };
+
+    // Codes at the edges of each kind's range, in it and out of it. 65540 is 4 (A) in a scancode's 16 bits; 130 is in a
+    // gap between scancodes.
+    private static readonly Dictionary<ControlKind, (uint[] Valid, uint[] Invalid)> _codes = new()
+    {
+        [ControlKind.None] = ([], [0, 5]),
+        [ControlKind.Key] = ([4, 290], [0, 3, 130, 291, 65540]),
+        [ControlKind.Keycode] = ([1, uint.MaxValue], [0]),
+        [ControlKind.MouseButton] = ([1, 5], [0, 6, 257]),
+        [ControlKind.MouseDelta] = ([0, 1], [2, uint.MaxValue]),
+        [ControlKind.MouseWheel] = ([0, 1], [2, uint.MaxValue]),
+        [ControlKind.MouseWheelStep] = ([0, 3], [4, uint.MaxValue]),
+        [ControlKind.MousePosition] = ([0, 1], [2, uint.MaxValue]),
+    };
+
+    // The rules on a binding's structure in the order they run, by the names Broken breaks them under, with the last
+    // part, modifier or processor it can break.
+    private static readonly (string Rule, int Last)[] _bindingRules =
+    [
+        ("control", 0), ("part set", 3), ("part kind", 3), ("vector part", 1), ("control code", 3), ("modifier", 3),
+        ("processor kind", 7), ("processor arguments", 7),
+    ];
 
     private static readonly string[] _targets = ["map", "context", "action"];
 
@@ -101,7 +139,71 @@ public sealed class InputMapRulesTests
 
     public static TheoryData<CompositeKind, ActionKind> CompositesByAction => ByAction<CompositeKind>();
 
-    // A fixture per row of a rule's message, built by Fixture. Later rules add their rows here.
+    // Each composite kind with its parts as they should be and wrong in one way, at each of them, with the part the error
+    // names. A foreign part is every value that isn't one of the kind's, None and an undefined one included.
+    public static TheoryData<CompositeKind, string, int, CompositePart> PartFaults()
+    {
+        TheoryData<CompositeKind, string, int, CompositePart> data = [];
+        foreach (CompositeKind kind in Enum.GetValues<CompositeKind>().Except([CompositeKind.None]))
+        {
+            CompositePart[] parts = [.. Composite(kind).Parts.Select(part => part.Part)];
+            data.Add(kind, "exact", 0, parts[0]);
+            data.Add(kind, "reversed", 0, parts[0]);
+            data.Add(kind, "none", 0, parts[0]);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                data.Add(kind, "missing", i, parts[i]);
+                data.Add(kind, "repeated", i, parts[i]);
+                data.Add(kind, "extra", i, parts[i]);
+                foreach (CompositePart foreign in Enum.GetValues<CompositePart>().Append((CompositePart)9).Except(parts))
+                {
+                    data.Add(kind, "foreign", i, foreign);
+                }
+            }
+        }
+
+        return data;
+    }
+
+    // Every control kind, and three undefined ones, at each place a binding holds a control, with each edge code. A
+    // valid control that isn't button-like is no modifier: Modifiers_ButtonLikeOnly has those.
+    public static TheoryData<string, ControlKind, uint, bool> ControlCodes()
+    {
+        TheoryData<string, ControlKind, uint, bool> data = [];
+        foreach (string place in (string[])["simple", "part", "modifier"])
+        {
+            foreach (ControlKind kind in Enum.GetValues<ControlKind>())
+            {
+                foreach (uint code in _codes[kind].Valid)
+                {
+                    if (place != "modifier" || _reads[kind] == Reads.Button)
+                    {
+                        data.Add(place, kind, code, true);
+                    }
+                }
+
+                foreach (uint code in _codes[kind].Invalid)
+                {
+                    // An unbound simple binding breaks the rule before: ControlDefault_ExactlyForComposites has it.
+                    if (place != "simple" || kind != ControlKind.None || code != 0)
+                    {
+                        data.Add(place, kind, code, false);
+                    }
+                }
+            }
+
+            data.Add(place, (ControlKind)8, 1, false);
+            data.Add(place, (ControlKind)99, 0, false);
+            data.Add(place, (ControlKind)255, 4, false);
+        }
+
+        return data;
+    }
+
+    public static TheoryData<string, int> BindingRules => new(_bindingRules);
+
+    // A fixture per row of a rule's message, built by Fixture. Later rules add their rows here; the rules on a binding's
+    // structure have theirs in Broken.
     public static TheoryData<string, string> FailureMessages => new()
     {
         { "map name", $"input map 'Player': name 'Player' doesn't match {Grammar}" },
@@ -168,6 +270,23 @@ public sealed class InputMapRulesTests
         { "bindings 1 and 2, 5 and 6 modifiers", $"{ActionPlace} binding 1: 5 modifiers, expected at most 4" },
         { "action 1 threshold, action 2 name", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
         { "context 1 threshold, context 2 name", $"{ActionPlace}: PressThreshold 0, expected above 0 and at most 1" },
+        { "bindings 1 and 2, 9 and 10 processors", $"{ActionPlace} binding 1: 9 processors, expected at most 8" },
+        {
+            "bindings 1 and 2, Vector2 and Axis1D on Button",
+            $"{ActionPlace} binding 1: Vector2 composite, expected a simple binding for a Button action"
+        },
+        { "KeyRepeat on kind 3", $"{ActionPlace}: KeyRepeat set on kind 3, expected only on Button" },
+        { "undefined kind, binding 0 control", $"{ActionPlace}: undefined action kind 3" },
+        {
+            "binding 0 control, binding 1 kind",
+            $"{ActionPlace} binding 1: simple binding, expected an Axis2D or Vector2 composite for an Axis2D action"
+        },
+        { "binding 0 control, 9 action processors", $"{ActionPlace}: 9 processors, expected at most 8" },
+        { "part and modifier codes", $"{ActionPlace} binding 0{Broken("control code", 3).Error}" },
+        { "action and binding, processor kind", $"{ActionPlace}{Broken("processor kind", 1).Error}" },
+        { "action and binding, processor arguments", $"{ActionPlace}{Broken("processor arguments", 1).Error}" },
+        { "action processor arguments, binding processor kind", $"{ActionPlace} binding 0{Broken("processor kind", 0).Error}" },
+        { "missing and repeated part", $"{ActionPlace} binding 0 part 1: Up part, expected each of Up, Down, Left, Right once" },
     };
 
     [Theory]
@@ -461,9 +580,10 @@ public sealed class InputMapRulesTests
     }
 
     [Fact]
-    public void PressThreshold_OtherCulture_MessageIsInvariant()
+    public void Failure_OtherCulture_MessageIsInvariant()
     {
         InputMapDefinition definition = ActionFixture(Action(ActionKind.Button) with { PressThreshold = -0.1f });
+        InputProcessor deadzone = Forged.Processor(ProcessorKind.Deadzone, -0.5f, 0.5f);
         CultureInfo original = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
         try
@@ -471,6 +591,10 @@ public sealed class InputMapRulesTests
             Result<InputMap> result = InputMap.Create(definition);
 
             AssertResult(result, false, $"{ActionPlace}: PressThreshold -0.1, expected above 0 and at most 1");
+            AssertResult(
+                Create(Simple(_key) with { Processors = [deadzone] }),
+                false,
+                $"{ActionPlace} binding 1 processor 0: Deadzone arguments -0.5 and 0.5, expected 0 <= lower < upper <= 1");
         }
         finally
         {
@@ -501,9 +625,12 @@ public sealed class InputMapRulesTests
 
         Result<InputMap> result = InputMap.Create(ActionFixture(action));
 
-        string rule = kind == ActionKind.Button
-            ? $"{control} control, expected a button-like control for a Button action"
-            : "simple binding, expected an Axis2D or Vector2 composite for an Axis2D action";
+        string rule = kind switch
+        {
+            ActionKind.Button => $"{control} control, expected a button-like control for a Button action",
+            ActionKind.Axis1D => "no control, expected one in a simple binding",
+            _ => "simple binding, expected an Axis2D or Vector2 composite for an Axis2D action",
+        };
         AssertResult(result, verdicts.For(kind), $"{ActionPlace} binding 1: {rule}");
     }
 
@@ -537,16 +664,18 @@ public sealed class InputMapRulesTests
     }
 
     [Theory]
-    [InlineData(3, CompositeKind.None)]
-    [InlineData(3, CompositeKind.Vector2)]
-    [InlineData(255, CompositeKind.None)]
-    public void UndefinedActionKind_TakesNoBinding(byte value, CompositeKind composite)
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    [InlineData(255, false)]
+    public void ActionKind_Undefined_FailsWithAndWithoutBindings(byte value, bool valid)
     {
-        InputActionDefinition action = Action((ActionKind)value, Composite(composite));
+        var kind = (ActionKind)value;
 
-        Result<InputMap> result = InputMap.Create(ActionFixture(action));
-
-        AssertResult(result, false, $"{ActionPlace} binding 0: undefined action kind {value}, which takes no binding");
+        AssertResult(InputMap.Create(ActionFixture(Action(kind))), valid, $"{ActionPlace}: undefined action kind {value}");
+        AssertResult(
+            InputMap.Create(ActionFixture(Action(kind, Valid(kind)))), valid, $"{ActionPlace}: undefined action kind {value}");
     }
 
     [Theory]
@@ -578,6 +707,254 @@ public sealed class InputMapRulesTests
         AssertResult(result, false, $"{ActionPlace} binding {index}: {expected}");
     }
 
+    [Theory]
+    [InlineData(CompositeKind.None, "no control, expected one in a simple binding")]
+    [InlineData(CompositeKind.Axis1D, "Axis1D composite with a control of its own, expected controls in its parts only")]
+    [InlineData(CompositeKind.Axis2D, "Axis2D composite with a control of its own, expected controls in its parts only")]
+    [InlineData(CompositeKind.Vector2, "Vector2 composite with a control of its own, expected controls in its parts only")]
+    public void ControlDefault_ExactlyForComposites(CompositeKind composite, string rule)
+    {
+        bool simple = composite == CompositeKind.None;
+        InputBinding binding = Composite(composite);
+
+        AssertResult(Create(binding with { Control = _key }), simple, $"{ActionPlace} binding 1: {rule}");
+        AssertResult(Create(binding with { Control = default }), !simple, $"{ActionPlace} binding 1: {rule}");
+    }
+
+    [Fact]
+    public void ControlDefault_NoneWithACode_IsNotDefault()
+    {
+        InputBinding binding = Composite(CompositeKind.Axis1D) with { Control = Forged.Control(ControlKind.None, 5) };
+
+        AssertResult(
+            Create(binding),
+            false,
+            $"{ActionPlace} binding 1: Axis1D composite with a control of its own, expected controls in its parts only");
+    }
+
+    [Theory]
+    [MemberData(nameof(PartFaults))]
+    public void CompositeParts_EachOnce(CompositeKind kind, string fault, int index, CompositePart part)
+    {
+        InputBinding exact = Composite(kind);
+        List<CompositeControl> parts = [.. exact.Parts];
+        int other = (index + 1) % parts.Count;
+        string place = "";
+        switch (fault)
+        {
+            case "exact":
+                break;
+            case "reversed":
+                parts.Reverse();
+                break;
+            case "none": // the first one missing is named
+                parts.Clear();
+                place = ": no";
+                break;
+            case "missing":
+                parts.RemoveAt(index);
+                place = ": no";
+                break;
+            case "repeated": // in place of another part, so the count is right; the later of the two is named
+                parts[other] = parts[other] with { Part = part };
+                place = $" part {Math.Max(index, other)}:";
+                break;
+            case "extra":
+                parts.Add(parts[index]);
+                place = $" part {parts.Count - 1}:";
+                break;
+            default:
+                parts[index] = parts[index] with { Part = part };
+                place = $" part {index}:";
+                break;
+        }
+
+        AssertResult(
+            Create(exact with { Parts = parts }),
+            fault is "exact" or "reversed",
+            $"{ActionPlace} binding 1{place} {part} part, expected each of {string.Join(", ", exact.Parts.Select(p => p.Part))} once");
+    }
+
+    [Fact]
+    public void PartKinds_ByComposite()
+    {
+        foreach ((ControlKind kind, Reads reads) in Readable())
+        {
+            foreach (CompositeKind composite in (CompositeKind[])[CompositeKind.Axis1D, CompositeKind.Axis2D])
+            {
+                AssertResult(
+                    Create(WithParts(composite, [1], OfKind(kind))),
+                    reads == Reads.Button,
+                    $"{ActionPlace} binding 1 part 1: {kind} control, expected a button-like control for an {composite} part");
+            }
+
+            foreach ((ControlKind other, Reads otherReads) in Readable())
+            {
+                string error = (reads, otherReads) switch
+                {
+                    (Reads.Button, _) => $"part 0: {kind} control, expected a delta or level control for a Vector2 part",
+                    (_, Reads.Button) => $"part 1: {other} control, expected a delta or level control for a Vector2 part",
+                    _ => $"part 1: {other} control beside part 0's {kind} control, expected all delta or all level controls",
+                };
+
+                AssertResult(
+                    Create(Vector2(OfKind(kind), OfKind(other))),
+                    reads == otherReads && reads != Reads.Button,
+                    $"{ActionPlace} binding 1 {error}");
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ControlCodes))]
+    public void Controls_KindAndCodeRanges(string place, ControlKind kind, uint code, bool valid)
+    {
+        InputControl control = Forged.Control(kind, code);
+        bool button = _reads.TryGetValue(kind, out Reads reads) && reads == Reads.Button;
+        (InputBinding binding, string at) = place switch
+        {
+            "simple" => (Simple(control), ""),
+            "part" when button => (WithParts(CompositeKind.Axis1D, [1], control), " part 1"),
+            // Beside a control that reads alike, so only the kind or the code can fail.
+            "part" => (
+                Vector2(OfKind(reads == Reads.Delta ? ControlKind.MouseDelta : ControlKind.MousePosition), control), " part 1"),
+            _ => (Simple(_key) with { Modifiers = [_ctrl, control] }, " modifier 1"),
+        };
+
+        AssertResult(
+            Create(binding),
+            valid,
+            $"{ActionPlace} binding 1{at}: control of kind {kind} and code {code}, {CodeRule}");
+    }
+
+    [Fact]
+    public void Modifiers_ButtonLikeOnly()
+    {
+        foreach ((ControlKind kind, Reads reads) in Readable())
+        {
+            AssertResult(
+                Create(Simple(_key) with { Modifiers = [_ctrl, OfKind(kind)] }),
+                reads == Reads.Button,
+                $"{ActionPlace} binding 1 modifier 1: {kind} control, expected a button-like control for a modifier");
+        }
+    }
+
+    [Theory]
+    [InlineData(ProcessorKind.None, 0f, 0f, false)]
+    [InlineData((ProcessorKind)5, 0f, 0f, false)]
+    [InlineData((ProcessorKind)255, 1f, 1f, false)]
+    // 0 <= lower < upper <= 1.
+    [InlineData(ProcessorKind.Deadzone, 0f, 1f, true)]
+    [InlineData(ProcessorKind.Deadzone, -0f, 0.5f, true)]
+    [InlineData(ProcessorKind.Deadzone, 0f, float.Epsilon, true)]
+    [InlineData(ProcessorKind.Deadzone, 0.99999994f, 1f, true)]
+    [InlineData(ProcessorKind.Deadzone, -float.Epsilon, 0.5f, false)]
+    [InlineData(ProcessorKind.Deadzone, 0f, 0f, false)]
+    [InlineData(ProcessorKind.Deadzone, 0.5f, 0.5f, false)]
+    [InlineData(ProcessorKind.Deadzone, 0.75f, 0.25f, false)]
+    [InlineData(ProcessorKind.Deadzone, 1f, 1f, false)]
+    [InlineData(ProcessorKind.Deadzone, 0f, 1.0000001f, false)]
+    [InlineData(ProcessorKind.Deadzone, float.NaN, 0.5f, false)]
+    [InlineData(ProcessorKind.Deadzone, 0.5f, float.NaN, false)]
+    [InlineData(ProcessorKind.Deadzone, float.NegativeInfinity, 0.5f, false)]
+    [InlineData(ProcessorKind.Deadzone, 0.5f, float.PositiveInfinity, false)]
+    // Finite.
+    [InlineData(ProcessorKind.Scale, float.MaxValue, float.MinValue, true)]
+    [InlineData(ProcessorKind.Scale, 0f, 0f, true)]
+    [InlineData(ProcessorKind.Scale, float.PositiveInfinity, 1f, false)]
+    [InlineData(ProcessorKind.Scale, 1f, float.NegativeInfinity, false)]
+    [InlineData(ProcessorKind.Scale, float.NaN, 1f, false)]
+    [InlineData(ProcessorKind.Scale, 1f, float.NaN, false)]
+    // 0 or 1.
+    [InlineData(ProcessorKind.Invert, 0f, 0f, true)]
+    [InlineData(ProcessorKind.Invert, 0f, 1f, true)]
+    [InlineData(ProcessorKind.Invert, 1f, 0f, true)]
+    [InlineData(ProcessorKind.Invert, 1f, 1f, true)]
+    [InlineData(ProcessorKind.Invert, 0.5f, 0f, false)]
+    [InlineData(ProcessorKind.Invert, 0f, 0.5f, false)]
+    [InlineData(ProcessorKind.Invert, -1f, 0f, false)]
+    [InlineData(ProcessorKind.Invert, 1f, 2f, false)]
+    [InlineData(ProcessorKind.Invert, float.NaN, 0f, false)]
+    [InlineData(ProcessorKind.Invert, 0f, float.NaN, false)]
+    // Both 0.
+    [InlineData(ProcessorKind.Normalize, 0f, 0f, true)]
+    [InlineData(ProcessorKind.Normalize, 1f, 0f, false)]
+    [InlineData(ProcessorKind.Normalize, 0f, 1f, false)]
+    [InlineData(ProcessorKind.Normalize, float.NaN, 0f, false)]
+    [InlineData(ProcessorKind.Normalize, 0f, float.NaN, false)]
+    public void Processors_KindAndArguments(ProcessorKind kind, float x, float y, bool valid)
+    {
+        InputProcessor[] processors = [InputProcessor.Normalize(), Forged.Processor(kind, x, y)];
+        FormattableString rule = kind switch
+        {
+            ProcessorKind.Deadzone => $"Deadzone arguments {x} and {y}, expected 0 <= lower < upper <= 1",
+            ProcessorKind.Scale => $"Scale arguments {x} and {y}, expected finite values",
+            ProcessorKind.Invert => $"Invert arguments {x} and {y}, expected 0 or 1 for each",
+            ProcessorKind.Normalize => $"Normalize arguments {x} and {y}, expected 0 for both",
+            _ => $"processor of kind {kind}, expected a defined kind other than None",
+        };
+
+        AssertResult(
+            InputMap.Create(ActionFixture(Action(ActionKind.Button, Simple(_key)) with { Processors = processors })),
+            valid,
+            $"{ActionPlace} processor 1: {rule}");
+        AssertResult(
+            Create(Simple(_key) with { Processors = processors }), valid, $"{ActionPlace} binding 1 processor 1: {rule}");
+    }
+
+    [Fact]
+    public void SimpleBinding_Parts_OnlyTheirControlsAreChecked()
+    {
+        InputBinding binding = Simple(_key) with { Parts = [new(CompositePart.None, OfKind(ControlKind.MouseDelta))] };
+
+        AssertCreated(Create(binding));
+        AssertResult(
+            Create(binding with { Parts = [new(CompositePart.Up, default)] }),
+            false,
+            $"{ActionPlace} binding 1 part 0: control of kind None and code 0, {CodeRule}");
+    }
+
+    [Theory]
+    [MemberData(nameof(BindingRules))]
+    public void BindingRule_NamesBindingAndItem(string rule, int last)
+    {
+        // Sixteen bindings, so 0 is the first and 15 the last; every other one is valid.
+        foreach ((int index, int item) in ((int, int)[])[(0, 0), (0, last), (15, 0), (15, last)])
+        {
+            InputBinding[] bindings = Repeat(Composite(CompositeKind.Axis2D), 16);
+            (bindings[index], string error) = Broken(rule, item);
+
+            Result<InputMap> result = InputMap.Create(ActionFixture(Action(ActionKind.Axis2D, bindings)));
+
+            AssertResult(result, false, $"{ActionPlace} binding {index}{error}");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(BindingRules))]
+    public void BindingRule_BrokenTwice_FirstReported(string rule, int last)
+    {
+        // Two parts, modifiers or processors of binding 1 break the rule, and one of binding 2.
+        (InputBinding twice, string error) = Broken(rule, Math.Max(last - 1, 0), last);
+        InputActionDefinition action = Action(ActionKind.Axis2D, Composite(CompositeKind.Axis2D), twice, Broken(rule, 0).Binding);
+
+        AssertResult(InputMap.Create(ActionFixture(action)), false, $"{ActionPlace} binding 1{error}");
+    }
+
+    [Fact]
+    public void BindingRules_EachCheckedOverEveryBinding_BeforeTheNext()
+    {
+        for (int i = 1; i < _bindingRules.Length; i++)
+        {
+            // Binding 1 breaks a rule and binding 2 the rule before it.
+            (InputBinding earlier, string error) = Broken(_bindingRules[i - 1].Rule, 1);
+            InputBinding later = Broken(_bindingRules[i].Rule, 1).Binding;
+            InputActionDefinition action = Action(ActionKind.Axis2D, Composite(CompositeKind.Axis2D), later, earlier);
+
+            AssertResult(InputMap.Create(ActionFixture(action)), false, $"{ActionPlace} binding 2{error}");
+        }
+    }
+
     private static void AssertCreated(Result<InputMap> result) =>
         Assert.True(result.IsSuccess, result.IsFailure ? result.Error.Message : null);
 
@@ -606,6 +983,83 @@ public sealed class InputMapRulesTests
             _ => "an Axis2D or Vector2 composite for an Axis2D action",
         };
         return $"{found}, expected {taken}";
+    }
+
+    // Creates a map whose action's second binding is the given one, after a valid one, on a kind of action that takes it.
+    private static Result<InputMap> Create(InputBinding binding)
+    {
+        ActionKind kind = binding.Composite is CompositeKind.None or CompositeKind.Axis1D ? ActionKind.Axis1D : ActionKind.Axis2D;
+        return InputMap.Create(ActionFixture(Action(kind, Valid(kind), binding)));
+    }
+
+    // Every control kind other than None, with how it reads.
+    private static IEnumerable<(ControlKind Kind, Reads Reads)> Readable()
+    {
+        foreach (ControlKind kind in Enum.GetValues<ControlKind>())
+        {
+            if (kind != ControlKind.None)
+            {
+                Assert.True(_reads.TryGetValue(kind, out Reads reads), $"ControlKind.{kind} has no entry in _reads.");
+                yield return (kind, reads);
+            }
+        }
+    }
+
+    // A binding an Axis2D action takes that breaks one rule on a binding's structure and no other, at each given part,
+    // modifier or processor, with the end of the message for the first of them, from after the binding's index on.
+    private static (InputBinding Binding, string Error) Broken(string rule, params int[] items)
+    {
+        InputBinding valid = Composite(CompositeKind.Axis2D);
+        int item = items[0];
+        return rule switch
+        {
+            "control" => (
+                valid with { Control = _key },
+                ": Axis2D composite with a control of its own, expected controls in its parts only"),
+            "part set" => (
+                valid with { Parts = Change(valid.Parts, items, part => part with { Part = CompositePart.X }) },
+                $" part {item}: X part, expected each of Up, Down, Left, Right once"),
+            "part kind" => (
+                WithParts(CompositeKind.Axis2D, items, OfKind(ControlKind.MouseDelta)),
+                $" part {item}: MouseDelta control, expected a button-like control for an Axis2D part"),
+            "vector part" => (
+                WithParts(CompositeKind.Vector2, items, _key),
+                $" part {item}: Key control, expected a delta or level control for a Vector2 part"),
+            "control code" => (
+                WithParts(CompositeKind.Axis2D, items, Forged.Control(ControlKind.MouseButton, 6)),
+                $" part {item}: control of kind MouseButton and code 6, {CodeRule}"),
+            "modifier" => (
+                valid with { Modifiers = Change(Repeat(_ctrl, 4), items, _ => OfKind(ControlKind.MouseDelta)) },
+                $" modifier {item}: MouseDelta control, expected a button-like control for a modifier"),
+            "processor kind" => (
+                valid with { Processors = Change(Processors(8), items, _ => default) },
+                $" processor {item}: processor of kind None, expected a defined kind other than None"),
+            "processor arguments" => (
+                valid with { Processors = Change(Processors(8), items, _ => Forged.Processor(ProcessorKind.Scale, float.NaN, 1f)) },
+                $" processor {item}: Scale arguments NaN and 1, expected finite values"),
+            _ => throw new ArgumentOutOfRangeException(nameof(rule), rule, "no such rule"),
+        };
+    }
+
+    private static InputBinding Vector2(InputControl x, InputControl y) =>
+        new() { Composite = CompositeKind.Vector2, Parts = [new(CompositePart.X, x), new(CompositePart.Y, y)] };
+
+    // A complete composite with the controls of the given parts replaced.
+    private static InputBinding WithParts(CompositeKind kind, int[] items, InputControl control)
+    {
+        InputBinding binding = Composite(kind);
+        return binding with { Parts = Change(binding.Parts, items, part => part with { Control = control }) };
+    }
+
+    private static T[] Change<T>(IReadOnlyList<T> list, int[] items, Func<T, T> change)
+    {
+        T[] changed = [.. list];
+        foreach (int item in items)
+        {
+            changed[item] = change(changed[item]);
+        }
+
+        return changed;
     }
 
     // Every member of an enum with every action kind.
@@ -730,8 +1184,32 @@ public sealed class InputMapRulesTests
             Name = "player",
             Contexts = [.. ActionFixture("threshold 0").Contexts, Context("Hud")],
         },
+        "bindings 1 and 2, 9 and 10 processors" =>
+            ActionFixture(Action(ActionKind.Button, Simple(_key), WithProcessors(9), WithProcessors(10))),
+        "bindings 1 and 2, Vector2 and Axis1D on Button" => ActionFixture(
+            Action(ActionKind.Button, Simple(_key), Composite(CompositeKind.Vector2), Composite(CompositeKind.Axis1D))),
+        "KeyRepeat on kind 3" => ActionFixture(Action((ActionKind)3) with { KeyRepeat = true }),
+        "undefined kind, binding 0 control" => ActionFixture(Action((ActionKind)3, Broken("control", 0).Binding)),
+        "binding 0 control, binding 1 kind" =>
+            ActionFixture(Action(ActionKind.Axis2D, Broken("control", 0).Binding, Simple(_key))),
+        "binding 0 control, 9 action processors" =>
+            ActionFixture(Action(ActionKind.Axis2D, Broken("control", 0).Binding) with { Processors = Processors(9) }),
+        "part and modifier codes" => ActionFixture(Action(
+            ActionKind.Axis2D,
+            Broken("control code", 3).Binding with { Modifiers = [Forged.Control(ControlKind.Key, 3)] })),
+        "action and binding, processor kind" => WithBadProcessors("processor kind", "processor kind"),
+        "action and binding, processor arguments" => WithBadProcessors("processor arguments", "processor arguments"),
+        "action processor arguments, binding processor kind" => WithBadProcessors("processor arguments", "processor kind"),
+        "missing and repeated part" => ActionFixture(Action(
+            ActionKind.Axis2D,
+            new InputBinding { Composite = CompositeKind.Axis2D, Parts = [new(CompositePart.Up, _key), new(CompositePart.Up, _key)] })),
         _ => throw new ArgumentOutOfRangeException(nameof(fixture), fixture, "no such fixture"),
     };
+
+    // An action whose own list breaks one processor rule at its second and third processor, and whose one binding breaks
+    // another at its first.
+    private static InputMapDefinition WithBadProcessors(string actionRule, string bindingRule) => ActionFixture(
+        Action(ActionKind.Axis2D, Broken(bindingRule, 0).Binding) with { Processors = Broken(actionRule, 1, 2).Binding.Processors });
 
     // A valid map but for the action, the second of the second context.
     private static InputMapDefinition ActionFixture(InputActionDefinition action) =>
@@ -861,6 +1339,14 @@ public sealed class InputMapRulesTests
         }
 
         return names;
+    }
+
+    // How a control reads: as a button, as an amount since the last read, or as a place on an axis.
+    private enum Reads
+    {
+        Button,
+        Delta,
+        Level,
     }
 
     // Whether each action kind takes a binding.

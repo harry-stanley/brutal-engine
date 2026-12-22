@@ -73,7 +73,7 @@ public readonly record struct InputControl
     /// </exception>
     public static InputControl ForKey(Scancode scancode)
     {
-        if (!IsKeyScancode(scancode))
+        if (!IsInRange(ControlKind.Key, (uint)scancode))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(scancode), scancode, "The scancode must be a member of Scancode other than Unknown.");
@@ -88,7 +88,7 @@ public readonly record struct InputControl
     /// <exception cref="ArgumentOutOfRangeException">The value of <paramref name="keycode"/> is <c>0</c>.</exception>
     public static InputControl ForKeycode(Keycode keycode)
     {
-        if (keycode.Value == 0)
+        if (!IsInRange(ControlKind.Keycode, keycode.Value))
         {
             throw new ArgumentOutOfRangeException(nameof(keycode), keycode.Value, "The key code must not be 0, the unknown key.");
         }
@@ -104,7 +104,7 @@ public readonly record struct InputControl
     /// </exception>
     public static InputControl ForMouseButton(MouseButton button)
     {
-        if (button is < MouseButton.Left or > MouseButton.X2)
+        if (!IsInRange(ControlKind.MouseButton, (uint)button))
         {
             throw new ArgumentOutOfRangeException(nameof(button), button, "The button must be a MouseButton from Left to X2.");
         }
@@ -193,6 +193,12 @@ public readonly record struct InputControl
     /// </remarks>
     public override string ToString() => ControlText.Write(this);
 
+    /// <summary>
+    /// <see langword="true"/> for a control a factory makes: a kind that is a member of <see cref="ControlKind"/> other
+    /// than <c>None</c>, and a code in its range. Never throws and allocates nothing.
+    /// </summary>
+    internal bool IsValid => IsInRange(_kind, _code);
+
     /// <summary>Returns whether <paramref name="scancode"/> is a member of <see cref="Scancode"/> other than <c>Unknown</c>.</summary>
     /// <param name="scancode">The value to check.</param>
     /// <returns><see langword="true"/> when <see cref="ForKey"/> accepts the value.</returns>
@@ -212,13 +218,25 @@ public readonly record struct InputControl
         _ => false,
     };
 
+    // The one place the codes' ranges are, for the factories and for the rules of an input map. No code is in the range of
+    // None or of an undefined kind.
+    private static bool IsInRange(ControlKind kind, uint code) => kind switch
+    {
+        ControlKind.Key => code <= ushort.MaxValue && IsKeyScancode((Scancode)code),
+        ControlKind.Keycode => code != 0,
+        ControlKind.MouseButton => code is >= (uint)MouseButton.Left and <= (uint)MouseButton.X2,
+        ControlKind.MouseDelta or ControlKind.MouseWheel or ControlKind.MousePosition => code <= (uint)AxisComponent.Y,
+        ControlKind.MouseWheelStep => code <= 3, // X+, X-, Y+ and Y-
+        _ => false,
+    };
+
     /// <summary>Returns the code of <paramref name="component"/>: <c>0</c> for X, <c>1</c> for Y.</summary>
     /// <param name="component">The component an axis factory was given.</param>
     /// <returns>The component's value.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="component"/> is a value without a member.</exception>
     private static uint RequireComponent(AxisComponent component)
     {
-        if (component > AxisComponent.Y)
+        if (!IsInRange(ControlKind.MouseDelta, (uint)component)) // the range of every axis kind
         {
             throw new ArgumentOutOfRangeException(nameof(component), component, "The component must be X or Y.");
         }
