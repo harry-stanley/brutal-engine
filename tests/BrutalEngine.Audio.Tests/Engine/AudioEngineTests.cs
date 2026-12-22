@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
+using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Backend;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
@@ -15,10 +17,14 @@ public sealed class AudioEngineTests : IDisposable
     private const int EventEntryBytes = 24;
     private const int WordBytes = 8;
 
+    // The command ring, the staging buffer, the audio-event ring, the completion words and the mixer's block.
+    private const int EngineBlocks = 5;
+
     // Written by hand from docs/design/audio.md section 1, "The engine": each later row adds its members here.
     private static readonly string[] _noteMembers =
     [
         "BrutalEngine.Audio.AudioFormat OutputFormat { get; }",
+        "BrutalEngine.Audio.AudioTime Time { get; }",
         "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options)",
         "BrutalEngine.Audio.AudioVoiceState GetState(BrutalEngine.Audio.AudioVoice voice)",
         "System.Boolean IsPlaying(BrutalEngine.Audio.AudioVoice voice)",
@@ -39,8 +45,8 @@ public sealed class AudioEngineTests : IDisposable
 
     public static TheoryData<string> MembersButDispose =>
     [
-        "Backend", "OutputFormat", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan", "SetPosition",
-        "IsPlaying", "GetState",
+        "Backend", "OutputFormat", "Time", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
+        "SetPosition", "IsPlaying", "GetState",
     ];
 
     public void Dispose()
@@ -81,13 +87,13 @@ public sealed class AudioEngineTests : IDisposable
     {
         DisposableAllocator allocator = new(_tracking);
         var engine = AudioEngine.Create(null, Options() with { Allocator = allocator });
-        Assert.Equal(4, allocator.Allocations);
+        Assert.Equal(EngineBlocks, allocator.Allocations);
 
         engine.Dispose();
         engine.Dispose();
 
         Assert.Equal(0, allocator.DisposeCount);
-        Assert.Equal(4, allocator.Frees);
+        Assert.Equal(EngineBlocks, allocator.Frees);
     }
 
     [Fact]
@@ -97,7 +103,7 @@ public sealed class AudioEngineTests : IDisposable
 
         Assert.Null(engine.Backend);
         Assert.Equal(new AudioFormat(44_100, 2), engine.OutputFormat);
-        Assert.Equal(4, _tracking.LiveAllocationCount);
+        Assert.Equal(EngineBlocks, _tracking.LiveAllocationCount);
     }
 
     [Fact]
@@ -106,10 +112,10 @@ public sealed class AudioEngineTests : IDisposable
         var engine = AudioEngine.Create(null, Options() with { CommandCapacity = 512, MaxVoices = 100 });
 
         // The command ring and the staging buffer (512 slots of 64 bytes each), the audio-event ring (2 x 100 + 64 = 264,
-        // rounded up to 512 slots of 24 bytes) and 100 completion words, each 64-byte aligned.
+        // rounded up to 512 slots of 24 bytes), the mixer's block and 100 completion words, each 64-byte aligned.
         NativeAllocationInfo[] blocks = [.. _tracking.GetLiveAllocations().OrderByDescending(b => b.ByteCount)];
         Assert.Equal(
-            [(nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes), (nuint)(100 * WordBytes)],
+            [(nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes), MixerBytes(100), (nuint)(100 * WordBytes)],
             blocks.Select(b => b.ByteCount));
         Assert.All(blocks, b => Assert.Equal((nuint)64, b.Alignment));
 
@@ -118,7 +124,7 @@ public sealed class AudioEngineTests : IDisposable
 
         engine.Dispose();
         Assert.Equal(0, _tracking.LiveAllocationCount);
-        Assert.Equal(4, _tracking.TotalAllocationCount);
+        Assert.Equal(EngineBlocks, _tracking.TotalAllocationCount);
     }
 
     [Fact]
@@ -126,12 +132,12 @@ public sealed class AudioEngineTests : IDisposable
     {
         TrackingAllocator ownHeap = new(new HeapAllocator(), "Own heap");
         var engine = AudioEngine.CreateCore(null, Options() with { Allocator = null }, ownHeap);
-        Assert.Equal(4, ownHeap.LiveAllocationCount);
+        Assert.Equal(EngineBlocks, ownHeap.LiveAllocationCount);
 
         engine.Dispose();
 
         ownHeap.ThrowIfLeaks();
-        Assert.Equal(4, ownHeap.TotalAllocationCount);
+        Assert.Equal(EngineBlocks, ownHeap.TotalAllocationCount);
         Assert.Equal(0, _tracking.TotalAllocationCount);
     }
 
@@ -141,7 +147,7 @@ public sealed class AudioEngineTests : IDisposable
         TrackingAllocator ownHeap = new(new HeapAllocator(), "Own heap");
         using (AudioEngine.CreateCore(null, Options(), ownHeap))
         {
-            Assert.Equal(4, _tracking.LiveAllocationCount);
+            Assert.Equal(EngineBlocks, _tracking.LiveAllocationCount);
         }
 
         Assert.Equal(0, ownHeap.TotalAllocationCount);
@@ -162,6 +168,7 @@ public sealed class AudioEngineTests : IDisposable
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
+    [InlineData(4)]
     public void Create_FailsPartWay_FreesEarlierAllocations(int failAfter)
     {
         FailingAllocator failing = new(_tracking) { FailAfter = failAfter };
@@ -174,7 +181,7 @@ public sealed class AudioEngineTests : IDisposable
 
         // The allocator works again, and so does the next Create.
         using var engine = AudioEngine.Create(null, Options() with { Allocator = failing });
-        Assert.Equal(4, _tracking.LiveAllocationCount);
+        Assert.Equal(EngineBlocks, _tracking.LiveAllocationCount);
     }
 
     [Fact]
@@ -187,6 +194,20 @@ public sealed class AudioEngineTests : IDisposable
             () => AudioEngine.Create(null, Options() with { Logger = disposed }));
 
         Assert.Equal(typeof(Logger).FullName, e.ObjectName);
+        Assert.Equal(0, _tracking.TotalAllocationCount);
+    }
+
+    [Fact]
+    public void Create_LoggerWithNoRoomForACategory_ThrowsBeforeAllocating()
+    {
+        using Logger full = new(new LoggerOptions { Sinks = [] });
+        for (int i = 0; i < 1_024; i++)
+        {
+            _ = full.CreateCategory($"Other.{i}");
+        }
+
+        _ = Assert.Throws<InvalidOperationException>(() => AudioEngine.Create(null, Options() with { Logger = full }));
+
         Assert.Equal(0, _tracking.TotalAllocationCount);
     }
 
@@ -219,7 +240,7 @@ public sealed class AudioEngineTests : IDisposable
         nuint[] expectedBlocks =
         [
             (nuint)(commandCapacity * CommandBytes), (nuint)(commandCapacity * CommandBytes), (nuint)(eventCapacity * EventEntryBytes),
-            (nuint)(maxVoices * WordBytes),
+            (nuint)(maxVoices * WordBytes), MixerBytes(maxVoices),
         ];
         Assert.Equal(expectedBlocks.Order(), _tracking.GetLiveAllocations().Select(b => b.ByteCount).Order());
     }
@@ -252,7 +273,7 @@ public sealed class AudioEngineTests : IDisposable
             // Nothing changed, Dispose included: the engine still works on its own thread and holds its memory.
             Assert.Same(backend, engine.Backend);
             Assert.Equal(new AudioFormat(44_100, 2), engine.OutputFormat);
-            Assert.Equal(4, _tracking.LiveAllocationCount);
+            Assert.Equal(EngineBlocks, _tracking.LiveAllocationCount);
         }
 
         Assert.Equal(0, backend.DisposeCount);
@@ -300,6 +321,9 @@ public sealed class AudioEngineTests : IDisposable
                 break;
             case "OutputFormat":
                 _ = engine.OutputFormat;
+                break;
+            case "Time":
+                _ = engine.Time;
                 break;
             case "Update":
                 engine.Update();
@@ -360,6 +384,9 @@ public sealed class AudioEngineTests : IDisposable
         Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The other thread didn't finish.");
         return failure;
     }
+
+    // One block of 256 stereo float frames, then a record for each voice.
+    private static nuint MixerBytes(int maxVoices) => (nuint)((256 * 2 * sizeof(float)) + (maxVoices * Unsafe.SizeOf<MixVoice>()));
 
     private AudioEngineOptions Options() => new() { Logger = _logger, Allocator = _tracking };
 }

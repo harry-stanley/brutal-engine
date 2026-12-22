@@ -36,6 +36,7 @@ BrutalEngine.Audio.AudioEngine.SetPosition(BrutalEngine.Audio.AudioVoice voice, 
 BrutalEngine.Audio.AudioEngine.SetVolume(BrutalEngine.Audio.AudioVoice voice, float volume) -> bool
 BrutalEngine.Audio.AudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.AudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice, BrutalEngine.Audio.AudioTime at, float fadeSeconds) -> bool
+BrutalEngine.Audio.AudioEngine.Time.get -> BrutalEngine.Audio.AudioTime
 BrutalEngine.Audio.AudioEngine.Update() -> void
 BrutalEngine.Audio.AudioEngineOptions
 BrutalEngine.Audio.AudioEngineOptions.<Clone>$() -> BrutalEngine.Audio.AudioEngineOptions!
@@ -255,6 +256,7 @@ BrutalEngine.Audio.IAudioEngine.SetPosition(BrutalEngine.Audio.AudioVoice voice,
 BrutalEngine.Audio.IAudioEngine.SetVolume(BrutalEngine.Audio.AudioVoice voice, float volume) -> bool
 BrutalEngine.Audio.IAudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.IAudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice, BrutalEngine.Audio.AudioTime at, float fadeSeconds) -> bool
+BrutalEngine.Audio.IAudioEngine.Time.get -> BrutalEngine.Audio.AudioTime
 BrutalEngine.Audio.IAudioEngine.Update() -> void
 override BrutalEngine.Audio.AudioBus.GetHashCode() -> int
 override BrutalEngine.Audio.AudioEngineOptions.Equals(object? obj) -> bool

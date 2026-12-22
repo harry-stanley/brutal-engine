@@ -62,8 +62,14 @@ public sealed record AudioEngineOptions
     /// <value><see langword="null"/> by default, meaning the backend's choice; otherwise from 64 to 8,192.</value>
     public int? DeviceBufferFrames { get; init; }
 
-    /// <summary>The number of slots in the command ring, which carries the engine's calls to the audio thread.</summary>
-    /// <value>4,096 by default; a power of two from 256 to 65,536.</value>
+    /// <summary>
+    /// The number of slots in the command ring, which carries the engine's calls to the audio thread, and the first size
+    /// of the staging buffer, where the calls wait for the next <see cref="AudioEngine.Update"/>.
+    /// </summary>
+    /// <value>
+    /// 4,096 by default; a power of two from 256 to 65,536. A slot costs 64 bytes of native memory in each of the two, so
+    /// 128 bytes together. The ring keeps its size; the staging buffer doubles when it's full.
+    /// </value>
     public int CommandCapacity { get; init; } = 4096;
 
     /// <summary>

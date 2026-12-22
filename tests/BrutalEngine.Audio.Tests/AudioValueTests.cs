@@ -38,12 +38,16 @@ public sealed class AudioValueTests
             checksum += (time < other ? 1 : 0) + (time <= other ? 2 : 0) + (time > other ? 4 : 0) + (time >= other ? 8 : 0);
             checksum += time.Equals(other) ? 1 : 2;
             checksum += time == other || time != other ? time.GetHashCode() : 0;
+            time.Deconstruct(out long frame);
+            checksum += frame;
 
             AudioFormat format = new(48_000 + i, 2);
             AudioFormat copy = format with { Channels = 1 };
             checksum += format.SampleRate + format.Channels + copy.Channels;
             checksum += format.Equals(copy) ? 1 : 2;
             checksum += format == copy || format != copy ? format.GetHashCode() : 0;
+            (int sampleRate, int channels) = format;
+            checksum += sampleRate + channels;
         }
 
         return checksum;

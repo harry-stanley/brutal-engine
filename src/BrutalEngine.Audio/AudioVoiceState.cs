@@ -8,7 +8,8 @@ public enum AudioVoiceState
     None = 0,
 
     /// <summary>
-    /// The mixer hasn't taken the voice's play command yet or, for a streamed voice, hasn't buffered its first block.
+    /// The voice hasn't started: the mixer hasn't taken its play command, hasn't reached the block with its start frame
+    /// or, for a streamed voice, hasn't buffered its first block.
     /// </summary>
     Pending = 1,
 
