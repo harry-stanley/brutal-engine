@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Tests.Engine;
+using BrutalEngine.Core.Memory;
 using Xunit;
 using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 
@@ -230,6 +232,229 @@ public sealed class VoiceStopTests
             _ = rig.Render(BlockFrames);
             Assert.Equal(expected, rig.Engine.GetState(voice));
             Assert.Equal(expected != AudioVoiceState.Finished, rig.Engine.IsPlaying(voice));
+        }
+    }
+
+    [Fact]
+    public void DisposedClip_StopsItsVoices()
+    {
+        using EngineRig rig = new();
+        AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, Ones(700)));
+        AudioPlayOptions options = new() { Loops = -1 };
+        AudioVoice first = rig.Engine.Play(clip, options);
+        AudioVoice second = rig.Engine.Play(clip, options with { Volume = 0.5f });
+        AudioVoice other = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, Ones(3_000))), options);
+        rig.Engine.Update();
+        _ = rig.Render(512);
+        long memory = rig.ClipMemory.LiveAllocationCount;
+        clip.Dispose();
+        rig.Engine.Update();
+        rig.Engine.Update();
+
+        float[] samples = rig.Render(1_024);
+
+        AssertFrames(1_024, t => (Sum(t), Sum(t)), samples);
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(first));
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(second));
+        Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(other));
+
+        // The samples stay until the engine sees that the voices have finished.
+        Assert.Equal(memory, rig.ClipMemory.LiveAllocationCount);
+        rig.Engine.Update();
+        Assert.Equal(memory - 1, rig.ClipMemory.LiveAllocationCount);
+        Assert.Equal(AudioFinishReason.ClipDisposed, rig.Engine.GetEntry(first.Value).FinishReason);
+        Assert.Equal(AudioFinishReason.ClipDisposed, rig.Engine.GetEntry(second.Value).FinishReason);
+
+        // The mixer adds the voices up one by one.
+        static float Sum(int t)
+        {
+            float fade = t < 240 ? 1f - ((t + 1) / 240f) : 0f;
+            return fade + (0.5f * fade) + 1f;
+        }
+    }
+
+    [Fact]
+    public void DisposedClip_GetsOneStopPerVoice()
+    {
+        // Nothing renders here. A voice that is reported finished needs no stop, and neither does one on another clip.
+        using EngineRig rig = new();
+        AudioClip clip = rig.Clip();
+        AudioVoice[] voices = rig.PlayMany(clip, 3);
+        _ = rig.PlayMany(rig.Clip(), 1);
+        rig.Engine.Update();
+        Assert.Equal(4, rig.TakeCommands().Count);
+        rig.Finish(voices[1]);
+        clip.Dispose();
+        for (int i = 0; i < 3; i++)
+        {
+            rig.Engine.Update();
+        }
+
+        List<AudioCommand> commands = rig.TakeCommands();
+
+        Assert.Equal([voices[0].Value, voices[2].Value], commands.Select(command => command.Voice));
+        Assert.All(commands, command =>
+        {
+            Assert.Equal((AudioCommandKind.Stop, 0L), (command.Kind, command.Frame));
+            Assert.Equal([0u, 0u, 0u, 0u, 0u, 6u, 0u, 0u], ((ReadOnlySpan<uint>)command.Parameters).ToArray());
+        });
+
+        // The next voice of a slot gets its own.
+        rig.Finish(voices[0]);
+        rig.Engine.Update();
+        AudioClip next = rig.Clip();
+        _ = rig.PlayMany(next, 2);
+        next.Dispose();
+        rig.Engine.Update();
+        Assert.Equal(2, rig.TakeCommands().Count(command => command.Kind == AudioCommandKind.Stop));
+    }
+
+    // The game's own stop is made in the update before the clip is disposed or in the one after it, all in one block.
+    [Theory]
+    [InlineData(false, 100_000L, 0f)]       // the disposal ends it sooner
+    [InlineData(false, 0L, 2f)]
+    [InlineData(true, 100_000L, 0f)]        // a later stop can't keep the clip's memory
+    [InlineData(true, long.MaxValue, 60f)]
+    [InlineData(true, 0L, 0f)]
+    public void DisposedClip_IsLeftAtOnce_WhateverTheGameAsks(bool stopAfter, long at, float seconds)
+    {
+        using EngineRig rig = new();
+        AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, Ones(700)));
+        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 });
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        for (int i = 0; i < 2; i++)
+        {
+            if (stopAfter == (i == 1))
+            {
+                Assert.True(rig.Engine.Stop(voice, new AudioTime(at), seconds));
+            }
+            else
+            {
+                clip.Dispose();
+            }
+
+            rig.Engine.Update();
+        }
+
+        float[] gains = Gains(BlockFrames, 0, 240);
+        AssertFrames(BlockFrames, t => (gains[t], gains[t]), rig.Render(BlockFrames));
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(voice));
+        rig.Engine.Update();
+        Assert.Equal(AudioFinishReason.ClipDisposed, rig.Engine.GetEntry(voice.Value).FinishReason);
+    }
+
+    [Fact]
+    public void DisposedClip_AfterAShorterFadeOut_KeepsItsReason()
+    {
+        // At 96 kHz the first fade-out is still running when the clip is disposed, and ends before the clip's own would.
+        using EngineRig rig = new(sampleRate: 96_000);
+        AudioClip clip = rig.Clip(frames: 3_000);
+        AudioVoice voice = rig.Engine.Play(clip, new AudioPlayOptions());
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        Assert.True(rig.Engine.Stop(voice));
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        clip.Dispose();
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+
+        rig.Engine.Update();
+        Assert.Equal(0, rig.Engine.LiveVoices);
+        Assert.Equal(AudioFinishReason.Stopped, rig.Engine.GetEntry(voice.Value).FinishReason);
+    }
+
+    [Fact]
+    public void DisposedClip_QueueCantGrow_StopsWithTheNextUpdate()
+    {
+        // The queue is full, so the first stop needs a growth, which fails. The calls made before still reach the mixer.
+        using EngineRig rig = new(maxVoices: 256, commandCapacity: 256);
+        AudioClip clip = rig.Clip();
+        AudioVoice[] voices = rig.PlayMany(clip, 256);
+        clip.Dispose();
+        rig.Allocator.FailAfter = 0;
+
+        _ = Assert.Throws<InsufficientMemoryException>(rig.Engine.Update);
+
+        Assert.All(rig.TakeCommands(), command => Assert.Equal(AudioCommandKind.Play, command.Kind));
+        rig.Engine.Update();
+        List<AudioCommand> stops = rig.TakeCommands();
+        Assert.Equal(voices.Select(voice => voice.Value), stops.Select(command => command.Voice));
+        Assert.All(stops, command => Assert.Equal(AudioCommandKind.Stop, command.Kind));
+    }
+
+    [Fact]
+    public void DisposedClip_FreedOnTheOwnerThread()
+    {
+        // The other thread renders. Each clip repeats until this thread has seen it play and disposes it; the engine frees
+        // its samples as soon as it sees the voice finished. They are 1 until then and NaN after it.
+        const int Plays = 2_000;
+        using KeepingAllocator memory = new(reuse: false);
+        using EngineRig rig = new(maxVoices: 1);
+        int stopped = 0;
+
+        (_, long nans, _) = RenderDuring(rig, goesOn =>
+        {
+            for (int i = 0; i < Plays && goesOn(); i++)
+            {
+                AudioVoice voice;
+                using (var clip = AudioClip.Create(Ones(1 + (i % 600)), new AudioFormat(48_000, 2), memory))
+                {
+                    voice = rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 });
+                    rig.Engine.Update();
+                    while (rig.Engine.GetState(voice) != AudioVoiceState.Playing && goesOn())
+                    {
+                    }
+                }
+
+                while (rig.Engine.LiveVoices > 0 && goesOn())
+                {
+                    rig.Engine.Update();
+                }
+
+                stopped += memory.Live == 0 && rig.Engine.GetEntry(voice.Value).FinishReason == AudioFinishReason.ClipDisposed ? 1 : 0;
+            }
+        });
+
+        Assert.Equal((Plays, 0L), (stopped, nans));
+        Assert.Equal([Environment.CurrentManagedThreadId], memory.FreeingThreads);
+    }
+
+    [Fact]
+    public void DisposedClips_DoNotAllocate()
+    {
+        // One clip is disposed in each frame, and the engine stops its voice, collects it and frees the samples.
+        const int Frames = 200;
+        using EngineRig rig = new(maxVoices: 256);
+        HeapAllocator memory = new();
+        AudioClip[] clips =
+            [.. Enumerable.Range(0, Frames + 10).Select(_ => AudioClip.Create(Ones(700), new AudioFormat(48_000, 2), memory))];
+        foreach (AudioClip clip in clips)
+        {
+            _ = rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 });
+        }
+
+        float[] block = new float[BlockFrames * 2];
+
+        // Warm up the exact calls first, so first-use runtime work isn't counted.
+        Run(clips.AsSpan(0, 10));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Run(clips.AsSpan(10));
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(0, rig.Engine.LiveVoices);
+
+        void Run(ReadOnlySpan<AudioClip> clips)
+        {
+            foreach (AudioClip clip in clips)
+            {
+                clip.Dispose();
+                rig.Engine.Update();
+                rig.Engine.Mixer.Render(block);
+                rig.Engine.Update();
+            }
         }
     }
 

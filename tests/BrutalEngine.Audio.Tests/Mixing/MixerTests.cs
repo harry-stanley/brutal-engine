@@ -562,13 +562,14 @@ public sealed class MixerTests
     }
 
     [Fact]
-    public void TwoThreads_ClipsDisposedWhilePlaying_KeepTheirSamples()
+    public void TwoThreads_ClipsDisposedAtTheirEnd_KeepTheirSamples()
     {
-        // The game lets go of each clip right after its play, so the clip's samples are freed as soon as the engine sees that
-        // the voice has finished. They are 1 until then and NaN after it.
+        // The game lets go of each clip as soon as its voice reads finished, and the engine frees the samples right behind
+        // that. They are 1 until then and NaN after it.
         const int Plays = 10_000;
         using KeepingAllocator memory = new(reuse: false);
         using EngineRig rig = new(maxVoices: 4);
+        List<(AudioVoice Voice, AudioClip Clip)> playing = [];
         double expected = 0;
 
         (double sum, long nans, _) = RenderDuring(rig, goesOn =>
@@ -578,23 +579,42 @@ public sealed class MixerTests
                 int frames = 1 + (i * 37 % 600);
                 int loopStart = frames / 2;
                 AudioPlayOptions options = new() { Loops = i % 3, LoopStartFrame = loopStart };
-                using (var clip = AudioClip.Create(Ones(frames), new AudioFormat(48_000, 2), memory))
+                var clip = AudioClip.Create(Ones(frames), new AudioFormat(48_000, 2), memory);
+                AudioVoice voice;
+                while ((voice = rig.Engine.Play(clip, options)).IsNone && goesOn())
                 {
-                    while (rig.Engine.Play(clip, options).IsNone && goesOn())
-                    {
-                        rig.Engine.Update();
-                    }
+                    LetGo();
                 }
 
+                playing.Add((voice, clip));
                 rig.Engine.Update();
                 int repeated = options.Loops * (frames - loopStart);
                 expected += frames + repeated;
+            }
+
+            while (playing.Count > 0 && goesOn())
+            {
+                LetGo();
             }
         });
 
         Assert.Equal(0, nans);
         Assert.Equal(expected, sum);
         Assert.Equal(0, memory.Live);
+
+        void LetGo()
+        {
+            foreach ((AudioVoice voice, AudioClip clip) in playing)
+            {
+                if (rig.Engine.GetState(voice) == AudioVoiceState.Finished)
+                {
+                    clip.Dispose();
+                }
+            }
+
+            _ = playing.RemoveAll(played => played.Clip.IsDisposed);
+            rig.Engine.Update();
+        }
     }
 
     [Fact]
@@ -626,7 +646,7 @@ public sealed class MixerTests
     /// voice has finished, then the rest of the last block. What <paramref name="play"/> is given turns false when it has to
     /// give up. Returns the sum of the left side, the NaN samples on both and the frames rendered.
     /// </summary>
-    private static (double Sum, long NaNs, long Frames) RenderDuring(EngineRig rig, Action<Func<bool>> play)
+    internal static (double Sum, long NaNs, long Frames) RenderDuring(EngineRig rig, Action<Func<bool>> play)
     {
         int[] splits = [100, 256, 7, 513];
         double sum = 0;

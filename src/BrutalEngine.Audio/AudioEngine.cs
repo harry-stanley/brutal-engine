@@ -170,8 +170,17 @@ public sealed class AudioEngine : IAudioEngine
         ThrowIfUnusable("AudioEngine.Update");
 
         // Publishing first gets this frame's commands to the audio thread sooner. A slot freed after it can't mix up two
-        // voices: only a later Play takes the slot, and its command is staged behind every command of the voice before.
-        _staging.PublishTo(_commands);
+        // voices: only a later Play takes the slot, and its command is staged behind every command of the voice before. What
+        // is staged is published even when a stop finds no room, which makes room for it in the next Update.
+        try
+        {
+            _voices.StopDisposed(_staging);
+        }
+        finally
+        {
+            _staging.PublishTo(_commands);
+        }
+
         _voices.CollectFinished();
         _time = _mixer.NextFrame;
     }
