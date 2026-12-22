@@ -7,8 +7,8 @@ using BrutalEngine.Platform;
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// Works out the state of one map's actions: its buttons at every key and mouse button that goes down or up, and its axes
-/// once at the end of a frame.
+/// Works out the state of one map's actions: its buttons at every key and mouse button that goes down or up, every key
+/// repeat and every notch of the wheel, and its axes once at the end of a frame.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,12 +22,20 @@ namespace BrutalEngine.Input;
 /// to be carried over from one evaluator to the next for that, so a mask can't outlive its key.
 /// </para>
 /// <para>
+/// A notch of the wheel holds its control only while the buttons that use it are evaluated. So the control is up again
+/// before anything else is, the axes included.
+/// </para>
+/// <para>
 /// Not thread-safe: its service uses it on one thread. Only the constructor allocates. The arrays hold no references and
 /// never grow.
 /// </para>
 /// </remarks>
 internal sealed class ActionEvaluator
 {
+    // How far below a whole notch a sum still counts as it: parts such as 1/120 aren't exact in binary, so all of a notch's
+    // parts can add up to slightly less than 1.
+    private const float NotchTolerance = 1f / 1024f;
+
     // The map's distinct controls in ascending order, each packed by Pack. The index in here identifies a control below.
     private readonly ulong[] _controls;
 
@@ -50,11 +58,15 @@ internal sealed class ActionEvaluator
     private readonly ButtonState[] _states;
     private readonly Vector2[] _values;
 
-    // The slots of the map's axis actions.
+    // The slots of the map's axis actions, and of its buttons with KeyRepeat.
     private readonly int[] _axes;
+    private readonly int[] _repeating;
 
     // The scancodes, then the mouse buttons: whether the key or button is down through a press that counted.
     private readonly bool[] _isCounted = new bool[InputDevices.ScancodeCount + (int)MouseButton.X2 + 1];
+
+    // By AxisComponent: the part of a notch that the wheel has turned so far, negative the other way.
+    private readonly float[] _partialNotches = new float[2];
 
     /// <summary>Creates an evaluator with every action idle and every key and button that is down masked.</summary>
     /// <param name="map">The map.</param>
@@ -70,6 +82,7 @@ internal sealed class ActionEvaluator
         _amounts = new float[_controls.Length];
 
         List<int> axes = [];
+        List<int> repeating = [];
         List<(int Control, int Action)> buttons = [];
         List<(int Action, int Binding)> bindings = [];
         List<(int Action, InputProcessor Processor)> actionProcessors = [];
@@ -91,6 +104,11 @@ internal sealed class ActionEvaluator
                 axes.Add(slot);
             }
 
+            if (action.KeyRepeat)
+            {
+                repeating.Add(slot);
+            }
+
             foreach (InputBinding binding in action.Bindings)
             {
                 int index = bindings.Count;
@@ -102,6 +120,7 @@ internal sealed class ActionEvaluator
         }
 
         _axes = [.. axes];
+        _repeating = [.. repeating];
         _buttonsOf = new(_controls.Length, buttons);
         _bindingsOf = new(table.Count, bindings);
         _actionProcessorsOf = new(table.Count, actionProcessors);
@@ -147,6 +166,47 @@ internal sealed class ActionEvaluator
         Change(InputDevices.ScancodeCount + (int)button, IndexOf(Pack(ControlKind.MouseButton, (uint)button)), -1, isDown);
 
     /// <summary>
+    /// Adds a press to each button action with <see cref="InputActionDefinition.KeyRepeat"/> that the key alone presses: the
+    /// key is a binding's control, not one of its modifiers, and that binding reaches the threshold. A masked key adds none.
+    /// </summary>
+    /// <param name="scancode">A key that is down.</param>
+    /// <param name="keycode">The keycode of its press.</param>
+    public void RepeatKey(Scancode scancode, Keycode keycode)
+    {
+        if (!_isCounted[(int)scancode])
+        {
+            return;
+        }
+
+        int key = IndexOf(Pack(ControlKind.Key, (uint)scancode));
+        int secondKey = IndexOf(Pack(ControlKind.Keycode, keycode.Value));
+        foreach (int action in _repeating)
+        {
+            ReadOnlySpan<int> bindings = _bindingsOf[action];
+            for (int i = 0; i < bindings.Length; i++)
+            {
+                int control = _partsOf[bindings[i]][0].Control;
+                if ((control == key || control == secondKey) && MagnitudeOf(action, bindings.Slice(i, 1)) >= _thresholds[action])
+                {
+                    _states[action].AddPresses(1);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gathers the wheel's amounts, and presses and releases the matching wheel step for every whole notch. An amount one way
+    /// forgets the part of a notch gathered the other way.
+    /// </summary>
+    /// <param name="amounts">The amounts of one event, both finite.</param>
+    public void TurnWheel(Vector2 amounts)
+    {
+        TurnWheel(AxisComponent.X, amounts.X);
+        TurnWheel(AxisComponent.Y, amounts.Y);
+    }
+
+    /// <summary>
     /// Evaluates the map's axis actions from the keys and mouse buttons as they are now and from the mouse: the end of a
     /// frame, after its last event.
     /// </summary>
@@ -160,7 +220,7 @@ internal sealed class ActionEvaluator
         SetAmounts(ControlKind.MousePosition, position);
         foreach (int action in _axes)
         {
-            _values[action] = Evaluate(action);
+            _values[action] = Evaluate(action, _bindingsOf[action]);
         }
     }
 
@@ -229,17 +289,39 @@ internal sealed class ActionEvaluator
 
         foreach (int action in _buttonsOf[control])
         {
-            _states[action].Update(MathF.Abs(Evaluate(action).X), _thresholds[action]);
+            _states[action].Update(MagnitudeOf(action, _bindingsOf[action]), _thresholds[action]);
         }
     }
 
+    private void TurnWheel(AxisComponent component, float amount)
+    {
+        ref float partial = ref _partialNotches[(int)component];
+        float turned = MathF.Sign(partial) == -MathF.Sign(amount) ? amount : partial + amount;
+        float notches = MathF.Truncate(turned + MathF.CopySign(NotchTolerance, turned));
+        partial = MathF.Abs(turned) > MathF.Abs(notches) ? turned - notches : 0f;
+        int control = IndexOf(Pack(InputControl.ForMouseWheelStep(component, notches < 0f)));
+        if (notches != 0f && control >= 0)
+        {
+            Hold(control, isDown: true);
+            foreach (int action in _buttonsOf[control])
+            {
+                float magnitude = MagnitudeOf(action, _bindingsOf[action]);
+                _states[action].Pulse(magnitude, _thresholds[action], int.CreateSaturating(MathF.Abs(notches)));
+            }
+
+            Hold(control, isDown: false);
+        }
+    }
+
+    private float MagnitudeOf(int button, ReadOnlySpan<int> bindings) => MathF.Abs(Evaluate(button, bindings).X);
+
     // The value of the binding with the largest magnitude after its own processors, through the action's processors.
-    private Vector2 Evaluate(int action)
+    private Vector2 Evaluate(int action, ReadOnlySpan<int> bindings)
     {
         bool is2D = _is2D[action];
         Vector2 largest = Vector2.Zero;
         float largestMagnitude = 0f;
-        foreach (int binding in _bindingsOf[action])
+        foreach (int binding in bindings)
         {
             Vector2 value = Process(_bindingProcessorsOf[binding], Read(binding), is2D);
             float magnitude = is2D ? ProcessorMath.Length(value) : MathF.Abs(value.X);

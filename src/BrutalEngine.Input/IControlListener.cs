@@ -1,14 +1,18 @@
+using System.Numerics;
 using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input;
 
-/// <summary>Told about each key and mouse button that goes down or up while a batch is applied.</summary>
+/// <summary>
+/// Told about each key and mouse button that goes down or up while a batch is applied, about the repeats of held keys, and
+/// about the wheel.
+/// </summary>
 /// <remarks>
 /// <para>
-/// What an implementation may rely on: there is one call per change, made at the change, in the order of the events. A
-/// control that changes several times in a batch gets a call each time, so its calls alternate between down and up. An
-/// event that changes nothing makes no call. At each call <see cref="InputDevices"/> already has that change and none of
-/// the later ones, so reading it gives the state right after the change.
+/// What an implementation may rely on: there is one call per change, repeat or turn, made at its place in the order of the
+/// events. A control that changes several times in a batch gets a call each time, so its calls for a change alternate
+/// between down and up. Any other event makes no call. At each call <see cref="InputDevices"/> already has what the call is
+/// about and nothing later, so reading it gives the state right after the event.
 /// </para>
 /// <para>
 /// Nothing is stored on the way, so a batch can make any number of changes without allocating. Implementations are
@@ -30,4 +34,13 @@ internal interface IControlListener
     /// <param name="button">The button, one with a member other than <see cref="MouseButton.None"/>.</param>
     /// <param name="isDown"><see langword="true"/> when the button went down.</param>
     public void ButtonChanged(MouseButton button, bool isDown);
+
+    /// <summary>The OS repeated a key that is held, which changes nothing in <see cref="InputDevices"/>.</summary>
+    /// <param name="scancode">The key.</param>
+    /// <param name="keycode">The keycode of the press, not the one of the repeat.</param>
+    public void KeyRepeated(Scancode scancode, Keycode keycode);
+
+    /// <summary>The wheel turned. <see cref="InputDevices.Wheel"/> already has the amounts.</summary>
+    /// <param name="amounts">The amounts of this event alone, both finite. Either can be 0.</param>
+    public void WheelTurned(Vector2 amounts);
 }

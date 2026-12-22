@@ -1,3 +1,5 @@
+using System;
+
 namespace BrutalEngine.Input;
 
 /// <summary>
@@ -15,7 +17,10 @@ internal struct ButtonState
     /// <summary>Whether there was a change from pressed to not pressed.</summary>
     public bool WasReleased { get; private set; }
 
-    /// <summary>The number of changes from not pressed to pressed. Stops at <see cref="int.MaxValue"/>.</summary>
+    /// <summary>
+    /// The number of changes from not pressed to pressed, and of the presses added to them. Stops at
+    /// <see cref="int.MaxValue"/>.
+    /// </summary>
     public int PressCount { get; set; }
 
     /// <summary>Takes the action's new value, and notes the edge when that presses or releases it.</summary>
@@ -24,15 +29,35 @@ internal struct ButtonState
     public void Update(float magnitude, float threshold)
     {
         bool isPressed = magnitude >= threshold;
-        if (isPressed && !IsPressed && PressCount < int.MaxValue)
+        if (isPressed && !IsPressed)
         {
-            PressCount++;
+            AddPresses(1);
         }
 
         WasReleased |= IsPressed && !isPressed;
         IsPressed = isPressed;
         Magnitude = magnitude;
     }
+
+    /// <summary>
+    /// Notes the edges of a value that comes and goes at once, any number of times. The level stays as it is, and there is no
+    /// edge when the action is pressed already or the value doesn't press it.
+    /// </summary>
+    /// <param name="magnitude">The action's value while it is there.</param>
+    /// <param name="threshold">The smallest value that counts as pressed.</param>
+    /// <param name="count">How often it comes and goes.</param>
+    public void Pulse(float magnitude, float threshold, int count)
+    {
+        if (!IsPressed && magnitude >= threshold)
+        {
+            AddPresses(count);
+            WasReleased = true;
+        }
+    }
+
+    /// <summary>Adds presses without a change of the level.</summary>
+    /// <param name="count">The number of presses.</param>
+    public void AddPresses(int count) => PressCount = (int)Math.Min((long)PressCount + count, int.MaxValue);
 
     /// <summary>Forgets the edges and keeps the level: the start of a frame.</summary>
     public void ClearEdges()

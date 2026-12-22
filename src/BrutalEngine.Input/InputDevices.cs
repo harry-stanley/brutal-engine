@@ -82,7 +82,9 @@ internal sealed class InputDevices
     /// </summary>
     /// <typeparam name="TListener">The listener's type.</typeparam>
     /// <param name="events">The batch. Read here and not kept.</param>
-    /// <param name="listener">Told about each key and button that changes. See <see cref="IControlListener"/>.</param>
+    /// <param name="listener">
+    /// Told about each key and button that changes, about key repeats and about the wheel. See <see cref="IControlListener"/>.
+    /// </param>
     public void Apply<TListener>(PlatformEventBatch events, ref TListener listener)
         where TListener : struct, IControlListener
     {
@@ -133,7 +135,7 @@ internal sealed class InputDevices
                 Move(platformEvent.MouseMotion);
                 break;
             case PlatformEventKind.MouseWheel when IsNewInput(in platformEvent):
-                Scroll(platformEvent.MouseWheel);
+                Scroll(platformEvent.MouseWheel, ref listener);
                 break;
             case PlatformEventKind.WindowMouseEntered when IsFromInputWindow(in platformEvent):
                 _isInWindow = true;
@@ -182,12 +184,17 @@ internal sealed class InputDevices
     private void PressKey<TListener>(KeyEventData key, ref TListener listener)
         where TListener : struct, IControlListener
     {
+        int index = (int)key.Scancode;
+        if (IsKeyDown(key.Scancode) && key.IsRepeat)
+        {
+            listener.KeyRepeated(key.Scancode, _keycodes[index]);
+        }
+
         if (key.IsRepeat || !IsTracked(key.Scancode) || IsKeyDown(key.Scancode))
         {
             return;
         }
 
-        int index = (int)key.Scancode;
         _keysDown[index / BitsPerWord] |= BitOf(index);
         _keycodes[index] = key.Keycode;
         listener.KeyChanged(key.Scancode, key.Keycode, isDown: true);
@@ -241,12 +248,14 @@ internal sealed class InputDevices
         }
     }
 
-    private void Scroll(MouseWheelData wheel)
+    private void Scroll<TListener>(MouseWheelData wheel, ref TListener listener)
+        where TListener : struct, IControlListener
     {
         Vector2 amounts = new(wheel.X, wheel.Y);
         if (IsFinite(amounts) && IsFinite(new(wheel.MouseX, wheel.MouseY)))
         {
             Wheel += amounts;
+            listener.WheelTurned(amounts);
         }
     }
 }

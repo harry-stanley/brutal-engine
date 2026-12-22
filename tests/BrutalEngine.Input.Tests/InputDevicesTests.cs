@@ -153,6 +153,21 @@ public sealed partial class InputDevicesTests
         Assert.Equal(["+W:122"], rig.Changes);
     }
 
+    // At their place among the changes, each repeat under the keycode of the press.
+    [Fact]
+    public void RepeatsAndTurns_AreReported()
+    {
+        DeviceRig rig = new();
+
+        rig.Frame(new InputBatch().Down(Scancode.W, 'w', isRepeat: true).Wheel(0.25f, -1).Down(Scancode.W, 'w')
+            .Down(Scancode.W, 'z', isRepeat: true).Down(Scancode.W, 'w', isRepeat: true).Down(MouseButton.Left).Wheel(0, 0)
+            .Down(Scancode.W, 'w').Up(Scancode.W).Down(Scancode.W, 'w', isRepeat: true));
+
+        Assert.Equal(["wheel 0.25 -1", "1: ~W:119", "1: ~W:119", "2: wheel 0 0"], rig.Others);
+        rig.Frame(new());
+        Assert.Empty(rig.Others);
+    }
+
     [Fact]
     public void Changes_KeepBatchOrder_SameControlIncluded()
     {

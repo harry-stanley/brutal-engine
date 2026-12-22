@@ -16,11 +16,18 @@ internal sealed class DeviceRig(WindowId window = default)
 {
     private readonly SortedDictionary<Scancode, Keycode> _keys = [];
     private MouseButtons _buttons;
+    private Vector2 _wheel;
 
     public InputDevices Devices { get; } = new(window);
 
     /// <summary>The changes of the last frame.</summary>
     public List<string> Changes { get; } = [];
+
+    /// <summary>
+    /// The repeats and the turns of the wheel in the last frame: <c>~W:119</c>, <c>wheel 0.25 -1</c>. Each with the number of
+    /// changes before it, when there are any: <c>2: ~W:119</c>.
+    /// </summary>
+    public List<string> Others { get; } = [];
 
     /// <summary>The mouse and the sums as they were at each of <see cref="Changes"/>.</summary>
     public List<(MouseSnapshot Mouse, Vector2 Motion, Vector2 Wheel)> MouseAtChanges { get; } = [];
@@ -34,7 +41,9 @@ internal sealed class DeviceRig(WindowId window = default)
     public void Frame(InputBatch batch)
     {
         Changes.Clear();
+        Others.Clear();
         MouseAtChanges.Clear();
+        _wheel = Vector2.Zero;
         Listener listener = new(this);
         Devices.Apply(batch.Events, ref listener);
         AssertStateIsWhatWasReported();
@@ -44,6 +53,12 @@ internal sealed class DeviceRig(WindowId window = default)
     {
         Changes.Add(change);
         MouseAtChanges.Add((Devices.Mouse, Devices.Motion, Devices.Wheel));
+    }
+
+    private void NoteOther(string text)
+    {
+        Others.Add(Changes.Count > 0 ? $"{Changes.Count}: {text}" : text);
+        AssertStateIsWhatWasReported();
     }
 
     private void AssertStateIsWhatWasReported()
@@ -76,6 +91,19 @@ internal sealed class DeviceRig(WindowId window = default)
             Assert.NotEqual(isDown, rig._buttons.HasFlag(flag));
             rig._buttons ^= flag;
             rig.AssertStateIsWhatWasReported();
+        }
+
+        public void KeyRepeated(Scancode scancode, Keycode keycode)
+        {
+            Assert.Equal(keycode, rig._keys[scancode]);
+            rig.NoteOther($"~{scancode}:{keycode.Value}");
+        }
+
+        public void WheelTurned(Vector2 amounts)
+        {
+            rig._wheel += amounts;
+            Assert.Equal(rig._wheel, rig.Devices.Wheel);
+            rig.NoteOther($"wheel {ButtonRig.Text(amounts)}");
         }
     }
 }
