@@ -192,7 +192,7 @@ public sealed class InputMap
     /// their order in <see cref="Definition"/>. A property at its default is left out, but a processor always has all its
     /// arguments. A number is the shortest that reads back as the same <see cref="float"/>, and <c>-0</c>, which equals 0,
     /// is written as <c>0</c>. A character of a control's text that isn't ASCII, or is one of
-    /// <c>" ' &amp; + &lt; &gt; `</c>, is written as <c>\uXXXX</c>.
+    /// <c>" ' &amp; + &lt; &gt; `</c>, is written as <c>\uXXXX</c>, and a <c>\</c> as <c>\\</c>.
     /// </para>
     /// <para>
     /// <see cref="FromJson"/> reads the result back as a map with the same content and the same bytes, unless it is over
