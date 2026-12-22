@@ -258,6 +258,18 @@ public sealed class ImportContextReadTests
         Assert.EndsWith($"its length is 20, over {over}", Read("res://deep/a", asSource: true, limits).Error.Message, StringComparison.Ordinal);
     }
 
+    // The source's limit isn't one of another file, even when it is the same number.
+    [Fact]
+    public void File_OverTheNumberOfBothLimits_NamesMaxReadBytes()
+    {
+        Write("res://deep/a", Random(11));
+        Claim("known");
+
+        EngineError error = Read("res://deep/a", asSource: false, new ImportLimits { MaxReadBytes = 10, MaxSourceBytes = 10 }).Error;
+
+        Assert.Equal("'res://deep/a' is too long: its length is 11, over the 10 left of the MaxReadBytes of 10", error.Message);
+    }
+
     // The last row is past what an array can hold, which the largest MaxReadBytes would allow.
     [Theory]
     [InlineData(1L << 30, 1L << 30, true, "the MaxSourceBytes of 268435456")]
