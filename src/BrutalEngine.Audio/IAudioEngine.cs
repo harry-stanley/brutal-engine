@@ -58,7 +58,8 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     /// <exception cref="OutOfMemoryException">
     /// The stops of disposed clips were more than the queue holds, and it couldn't grow. The calls made before are handed to
-    /// the mixer all the same, and the next update stops the voices that are left.
+    /// the mixer all the same. The next update stops the voices that are left, and until then the finished voices keep
+    /// their slots and clips, and <see cref="Time"/> stays as it was.
     /// </exception>
     public void Update();
 

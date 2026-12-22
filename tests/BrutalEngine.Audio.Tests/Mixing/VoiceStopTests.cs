@@ -368,19 +368,26 @@ public sealed class VoiceStopTests
     [Fact]
     public void DisposedClip_QueueCantGrow_StopsWithTheNextUpdate()
     {
-        // The queue is full, so the first stop needs a growth, which fails. The calls made before still reach the mixer.
+        // The queue is full, so the first stop needs a growth, which fails. The calls made before still reach the mixer. The
+        // rest of the update waits for the next one: a finished voice, and the 256 frames mixed by now.
         using EngineRig rig = new(maxVoices: 256, commandCapacity: 256);
         AudioClip clip = rig.Clip();
         AudioVoice[] voices = rig.PlayMany(clip, 256);
+        rig.Finish(voices[0]);
+        rig.SkipTo(BlockFrames);
         clip.Dispose();
         rig.Allocator.FailAfter = 0;
 
         _ = Assert.Throws<InsufficientMemoryException>(rig.Engine.Update);
 
-        Assert.All(rig.TakeCommands(), command => Assert.Equal(AudioCommandKind.Play, command.Kind));
+        Assert.Equal((256, AudioTime.Immediate), (rig.Engine.LiveVoices, rig.Engine.Time));
+        List<AudioCommand> plays = rig.TakeCommands();
+        Assert.Equal(256, plays.Count);
+        Assert.All(plays, command => Assert.Equal(AudioCommandKind.Play, command.Kind));
         rig.Engine.Update();
+        Assert.Equal((255, new AudioTime(BlockFrames)), (rig.Engine.LiveVoices, rig.Engine.Time));
         List<AudioCommand> stops = rig.TakeCommands();
-        Assert.Equal(voices.Select(voice => voice.Value), stops.Select(command => command.Voice));
+        Assert.Equal(voices.Skip(1).Select(voice => voice.Value), stops.Select(command => command.Voice));
         Assert.All(stops, command => Assert.Equal(AudioCommandKind.Stop, command.Kind));
     }
 
