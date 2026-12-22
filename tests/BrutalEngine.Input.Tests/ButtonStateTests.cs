@@ -15,6 +15,8 @@ public sealed class ButtonStateTests
         Assert.Equal(MathF.BitDecrement(0.75f), state.Magnitude);
 
         state.Update(0.75f, 0.75f);
+        Assert.Equal((true, 1, false, 0.75f), (state.IsPressed, state.PressCount, state.WasReleased, state.Magnitude));
+
         state.Update(1f, 0.75f);
         Assert.Equal((true, 1, false, 1f), (state.IsPressed, state.PressCount, state.WasReleased, state.Magnitude));
 
