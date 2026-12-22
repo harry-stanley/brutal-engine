@@ -56,10 +56,11 @@ public sealed partial class AssetDatabase
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a loader, from the <c>Load</c> this database is calling.</exception>
     public Result<AssetHandle<T>> LoadNow<T>(AssetId id)
         where T : class
     {
-        ThrowIfUnusable("AssetDatabase.LoadNow");
+        ThrowIfUnchangeable("AssetDatabase.LoadNow");
         if (!_catalogue.TryGetValue(id, out CatalogueEntry source))
         {
             return new EngineError(ErrorKind.NotFound, $"asset {id}: no mounted pack has it");
@@ -188,8 +189,18 @@ public sealed partial class AssetDatabase
         _loaded.EnsureCapacity(_records.Capacity);
         _handles.EnsureCapacity(_records.Capacity);
 
-        Result<object> made = PayloadLoader.Load(
-            source.Pack, source.Index, loader, _log, CancellationToken.None, out AssetContentSource? content);
+        Result<object> made;
+        AssetContentSource? content;
+        _loaderRuns = true;
+        try
+        {
+            made = PayloadLoader.Load(source.Pack, source.Index, loader, _log, CancellationToken.None, out content);
+        }
+        finally
+        {
+            _loaderRuns = false;
+        }
+
         if (made.TryGetError(out EngineError error))
         {
             return error;

@@ -375,6 +375,65 @@ public sealed class LoadNowTests : IDisposable
         Assert.Equal(ErrorKind.Unavailable, Assert.Single(_streaming.Sources).OpenRead().Error.Kind);
     }
 
+    // From inside Load, the arguments are wrong as well: the loader's mistake is reported before them.
+    [Theory]
+    [InlineData("LoadNow")]
+    [InlineData("RegisterLoader")]
+    [InlineData("MountPack")]
+    [InlineData("UnmountPack")]
+    [InlineData("Dispose")]
+    public void LoaderCallingTheDatabase_Throws(string member)
+    {
+        Mount(Entry(1, "hero", [1]), Entry(2, "BLOB", [2]));
+        AssetPack idle = Mount(Entry(3, "BLOB", [3]));
+        AssetPack spare = Open(Entry(4, "BLOB", [4]));
+        AssetHandle<BytesAsset> bytes = _database.LoadNow<BytesAsset>(Id(2)).Value;
+        Exception? thrown = null;
+        _heroes.OnCall = () =>
+        {
+            thrown = Record.Exception(() => Call(valid: false));
+            Assert.True(_database.Contains(Id(1)));
+            Assert.True(_database.TryGetKind(Id(3), out _));
+            Assert.True(_database.TryGet(bytes, out BytesAsset? asset));
+            Assert.Same(asset, _database.Get(bytes));
+            Assert.Equal(Id(2), _database.GetId(bytes));
+        };
+
+        AssetHandle<Hero> hero = _database.LoadNow<Hero>(Id(1)).Value;
+
+        Assert.Equal(
+            $"AssetDatabase.{member} was called by a loader, but a loader can't change the asset database that is calling its Load.",
+            Assert.IsType<InvalidOperationException>(thrown).Message);
+        Assert.Same(Assert.Single(_heroes.Loaded), _database.Get(hero));
+        Assert.Equal((1, 1), (References(1), References(2)));
+
+        // Once the load is over, the member works.
+        _heroes.OnCall = null;
+        Call(valid: true);
+
+        void Call(bool valid)
+        {
+            switch (member)
+            {
+                case "LoadNow":
+                    _database.LoadNow<BytesAsset>(valid ? Id(2) : default).ToResult().ThrowIfFailed();
+                    break;
+                case "RegisterLoader":
+                    _database.RegisterLoader(valid ? new TestLoader("boss") : null!);
+                    break;
+                case "MountPack":
+                    _database.MountPack(valid ? spare : null!).ThrowIfFailed();
+                    break;
+                case "UnmountPack":
+                    _database.UnmountPack(valid ? idle : null!);
+                    break;
+                default:
+                    _database.Dispose();
+                    break;
+            }
+        }
+    }
+
     private static string ReadAll(AssetContentSource source)
     {
         using Stream stream = source.OpenRead().Value;
