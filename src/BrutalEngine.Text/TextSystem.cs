@@ -90,8 +90,8 @@ public sealed unsafe class TextSystem : IDisposable
     /// The system; or an error, with nothing left allocated:
     /// <see cref="ErrorKind.Unavailable"/> when the FreeType library, one it needs or a function in it is missing (the
     /// message names it); <see cref="ErrorKind.OutOfMemory"/> when the options' allocator fails an allocation, whatever
-    /// exception it throws; <see cref="ErrorKind.Native"/> when FreeType doesn't answer as the version the engine ships
-    /// does.
+    /// exception it throws, or the process runs out of managed memory; <see cref="ErrorKind.Native"/> when FreeType
+    /// doesn't answer as the version the engine ships does.
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or its <see cref="TextSystemOptions.Allocator"/> is <see langword="null"/>.

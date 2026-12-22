@@ -53,7 +53,8 @@ public sealed partial class TextSystemTests
 
     /// <summary>
     /// Each allocation a successful Create makes, counted from 1, with each exception it fails with: the one
-    /// <see cref="INativeAllocator"/> documents, and another.
+    /// <see cref="INativeAllocator"/> documents, and another. The first, whose exception reaches Create itself, also
+    /// fails with the two that mean a missing library when FreeType's imports throw them.
     /// </summary>
     public static TheoryData<int, Type> AllocationsOfCreate()
     {
@@ -66,6 +67,8 @@ public sealed partial class TextSystemTests
             rows.Add(call, typeof(InvalidOperationException));
         }
 
+        rows.Add(1, typeof(DllNotFoundException));
+        rows.Add(1, typeof(EntryPointNotFoundException));
         return rows;
     }
 
@@ -214,6 +217,21 @@ public sealed partial class TextSystemTests
 
         Assert.Equal(expected, result.Error);
         Assert.True(allocator.TotalAllocationCount > 1);
+        allocator.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void Create_ManagedMemoryRunsOut_OutOfMemoryAndLeaksNothing()
+    {
+        TrackingAllocator allocator = NewAllocator();
+
+        Result<TextSystem> result = TextSystem.CreateCore(
+            new TextSystemOptions { Allocator = allocator },
+            ImportBinding.BindDoneLibrary,
+            _ => throw new InsufficientMemoryException("Injected managed failure."));
+
+        Assert.Equal(ErrorKind.OutOfMemory, result.Error.Kind);
+        Assert.Contains("Injected managed failure.", result.Error.Message, StringComparison.Ordinal);
         allocator.ThrowIfLeaks();
     }
 
