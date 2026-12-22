@@ -74,9 +74,10 @@ public sealed record AssetMeta
     /// <returns>
     /// <para>The sidecar, or a failure whose message is <c>&lt;path&gt;: &lt;problem&gt; (line L, column C)</c>: the path, the
     /// problem in the importer's words naming the property, and the 1-based line and column (columns count bytes) of the
-    /// offending token. That is the property's value (the second one for a repeated property), the name itself when it
-    /// is unknown, too long or isn't text, the object's <c>{</c> when a property is missing, the <c>[</c> of an empty
-    /// <c>assets</c>, and the 1,025th entry of one with too many. The size limit has no position.
+    /// offending token. That is the property's value (the second one for a repeated property), the string itself inside
+    /// <c>settings</c>, the name itself when it is unknown, too long or isn't text, the object's <c>{</c> when a property
+    /// is missing, the <c>[</c> of an empty <c>assets</c>, and the 1,025th entry of one with too many. The size limit has
+    /// no position.
     /// The name of an unknown or repeated property, or of the one that holds a string that is too long (for a string in
     /// an array, the property that holds the array), is quoted as the file writes it, escapes included, and cut to 64
     /// bytes. In it, a character that could break the message's line or reorder its text (U+007F to U+009F, U+2028,
@@ -103,9 +104,10 @@ public sealed record AssetMeta
     /// <item><description>
     /// The other properties, in document order: an unknown top-level property; <c>importer</c> not a string matching
     /// <c>^[a-z][a-z0-9-]{0,31}$</c>; <c>settingsVersion</c> not a JSON integer from 1 to <see cref="int.MaxValue"/>
-    /// (<c>1.0</c> and <c>"1"</c> included); <c>settings</c> not an object; <c>compression</c>, when present, not exactly
-    /// <c>auto</c>, <c>none</c>, <c>deflate</c> or <c>brotli</c>; or <c>assets</c> not an array or breaking an entry rule
-    /// (below). A JSON <c>null</c> is never a value of these properties.
+    /// (<c>1.0</c> and <c>"1"</c> included); <c>settings</c> not an object, or holding a string, at any depth, that isn't
+    /// valid Unicode text; <c>compression</c>, when present, not exactly <c>auto</c>, <c>none</c>, <c>deflate</c> or
+    /// <c>brotli</c>; or <c>assets</c> not an array or breaking an entry rule (below). A JSON <c>null</c> is never a value
+    /// of these properties.
     /// </description></item>
     /// <item><description>
     /// The first missing of <c>importer</c>, <c>settingsVersion</c>, <c>settings</c> and <c>assets</c>.
@@ -133,8 +135,8 @@ public sealed record AssetMeta
     /// <remarks>
     /// <para>
     /// Not checked here: whether the importer is in the registry, the settings version against the importer's, the
-    /// settings against the importer's schema, unknown properties inside <c>settings</c>, whether the strings in it are
-    /// valid Unicode text, and each entry's kind against the asset the importer produces.
+    /// settings against the importer's schema, unknown properties inside <c>settings</c>, and each entry's kind against
+    /// the asset the importer produces.
     /// </para>
     /// <para>
     /// Deserialisation goes through source-generated metadata, never reflection, so it works under NativeAOT. Safe to
@@ -417,6 +419,11 @@ public sealed record AssetMeta
             ? null
             : Expected(ref reader, "settingsVersion", VersionRule, JsonTokenType.Number);
 
+    /// <summary>
+    /// Checks that <c>settings</c> is an object and that every string in it is text, which is what a writer needs to
+    /// write it back. <see cref="CheckVersion"/> has checked the names in it.
+    /// </summary>
+    /// <param name="reader">The reader, at the value's first token. On success, left at its last.</param>
     private static Problem? CheckSettings(ref Utf8JsonReader reader)
     {
         if (reader.TokenType != JsonTokenType.StartObject)
@@ -424,7 +431,15 @@ public sealed record AssetMeta
             return Expected(ref reader, "settings", "an object", JsonTokenType.StartObject);
         }
 
-        reader.Skip();
+        int depth = reader.CurrentDepth;
+        while (reader.Read() && reader.CurrentDepth > depth)
+        {
+            if (reader.TokenType == JsonTokenType.String && Text(ref reader) is null)
+            {
+                return new Problem("settings holds a string that isn't valid Unicode text", reader.TokenStartIndex);
+            }
+        }
+
         return null;
     }
 

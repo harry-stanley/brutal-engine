@@ -33,6 +33,8 @@ public sealed class AssetMetaPropertyTests
 
     private const string FoundNotText = ", found text that isn't valid Unicode";
 
+    private const string SettingsNotText = "settings holds a string that isn't valid Unicode text";
+
     private const string NameRule = "assets[0].name must be a string";
 
     private const string IdRule =
@@ -105,7 +107,6 @@ public sealed class AssetMetaPropertyTests
     [InlineData("""{"a": {"b": [1, {"c": null}]}, "d": "e"}""")]
     [InlineData("""{"version": 2, "importer": 5, "assets": null}""")]
     [InlineData("""{"a": 1, "A": 2}""")]
-    [InlineData("""{"a": "\ud800"}""")]
     public void Settings_MustBeObject(string settings)
     {
         AssetMeta meta = ReadSuccess(Sidecar(settings: settings));
@@ -300,6 +301,10 @@ public sealed class AssetMetaPropertyTests
     [InlineData("""{"version": 1, "settings": {"\ud800": 1}}""", NameNotText, 29)]
     [InlineData("""{"version": 1, "settings": {"ÿ": 1}}""", NameNotText, 29)]
     [InlineData("""{"version": 1, "assets": [{"\udc00": 1}]}""", NameNotText, 28)]
+    [InlineData("""{"version": 1, "settings": {"a": "\ud800"}}""", SettingsNotText, 34)]
+    [InlineData("""{"version": 1, "settings": {"a": "ÿ"}}""", SettingsNotText, 34)]
+    [InlineData("""{"version": 1, "settings": {"a": [{"b": "\udc00"}]}}""", SettingsNotText, 41)]
+    [InlineData("""{"version": 1, "settings": {"a": {}, "b": "\ud800"}}""", SettingsNotText, 43)]
     [InlineData("""{"version": 1, "importer": "\ud800"}""", ImporterRule + FoundNotText, 28)]
     [InlineData("""{"version": 1, "importer": "ÿ"}""", ImporterRule + FoundNotText, 28)]
     [InlineData("""{"version": 1, "compression": "\ud800"}""", CompressionRule + FoundNotText, 31)]
@@ -367,6 +372,14 @@ public sealed class AssetMetaPropertyTests
         Assert.Equal("version 2 is newer than this reader", diagnostic.Message);
         Assert.Equal((1, 13), (diagnostic.Line, diagnostic.Column));
         Assert.Equal($"{PathText}: version 2 is newer than this reader (line 1, column 13)", result.Error.Message);
+    }
+
+    [Fact]
+    public void Failure_NewerVersion_ComesBeforeSettingsTextThatIsNotUnicode()
+    {
+        Result<AssetMeta> result = AssetMeta.Read("""{"settings": {"a": "\ud800"}, "version": 2}"""u8, _path);
+
+        Assert.Equal(ErrorKind.Unsupported, result.Error.Kind);
     }
 
     [Fact]
