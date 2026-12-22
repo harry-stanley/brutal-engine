@@ -655,15 +655,22 @@ public sealed class VoiceStealingTests
     [Fact]
     public void OwnerAndRenderThread_NoLeak()
     {
-        // The other thread renders 20,000 blocks and never waits. This one plays and steals until it's done, and lets go of
-        // each clip as soon as its voice reads finished, which a stolen one does while the mixer still fades it out. The
-        // samples are 1, and NaN once they are freed. Four voices and eight fading ones sound at once at most.
+        // The other thread renders 20,000 blocks and never waits. It goes on until this one has its steals and new clips
+        // too, because on a busy machine this one can get little time during those blocks. This one plays and steals until
+        // the other is done, and lets go of each clip as soon as its voice reads finished, which a stolen one does while
+        // the mixer still fades it out. The samples are 1, and NaN once they are freed. Four voices and eight fading ones
+        // sound at once at most.
         const int Blocks = 20_000;
+        const int Steals = 1_000;
+        const int Clips = 100;
+        const int LimitSeconds = 30;
         using KeepingAllocator memory = new(reuse: false);
         using EngineRig rig = new(maxVoices: 4);
         List<(AudioVoice Voice, AudioClip Clip)> playing = [];
         long outside = 0;
         double sum = 0;
+        int blocks = 0;
+        bool enough = false;
         Exception? failure = null;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         var watch = Stopwatch.StartNew();
@@ -672,8 +679,10 @@ public sealed class VoiceStealingTests
             try
             {
                 float[] block = new float[BlockFrames * 2];
-                for (int i = 0; i < Blocks && !stop.IsCancellationRequested && watch.Elapsed < TimeSpan.FromSeconds(30); i++)
+                while ((blocks < Blocks || !Volatile.Read(ref enough))
+                    && !stop.IsCancellationRequested && watch.Elapsed < TimeSpan.FromSeconds(LimitSeconds))
                 {
+                    blocks++;
                     rig.RenderInto(block);
                     foreach (float sample in block)
                     {
@@ -695,8 +704,9 @@ public sealed class VoiceStealingTests
         {
             for (int i = 0; audio.IsAlive; i++)
             {
-                // One new clip for five blocks, because the memory of all of them is kept. A rejected one is played again.
-                if (next is null && created * 5L * BlockFrames <= rig.Engine.Time.Frame)
+                // One new clip for five blocks, and none after 20,000, because the memory of all of them is kept. A
+                // rejected one is played again.
+                if (next is null && created * 5L * BlockFrames <= Math.Min(rig.Engine.Time.Frame, Blocks * BlockFrames))
                 {
                     next = AudioClip.Create(Ones(1 + (created * 37 % 600)), new AudioFormat(48_000, 2), memory);
                     created++;
@@ -716,6 +726,10 @@ public sealed class VoiceStealingTests
                 }
 
                 LetGo();
+                if (rig.Engine.VoicesStolen > Steals && created > Clips)
+                {
+                    Volatile.Write(ref enough, true);
+                }
             }
         }
         finally
@@ -726,11 +740,14 @@ public sealed class VoiceStealingTests
         }
 
         Assert.Null(failure);
-        Assert.Equal(new AudioTime(Blocks * BlockFrames), rig.Engine.Mixer.NextFrame);
+        Assert.True(
+            blocks >= Blocks && enough,
+            $"Stopped by the limit of {LimitSeconds} s or from outside: {blocks} blocks, {rig.Engine.VoicesStolen} steals, {created} new clips.");
+        Assert.Equal(new AudioTime((long)blocks * BlockFrames), rig.Engine.Mixer.NextFrame);
         Assert.Equal((0, 0), (outside, rig.Engine.Mixer.NonFiniteSamples));
         Assert.True(sum > 0);
-        Assert.True(rig.Engine.VoicesStolen > 1_000, $"Only {rig.Engine.VoicesStolen} steals.");
-        Assert.True(created > 100, $"Only {created} new clips.");
+        Assert.True(rig.Engine.VoicesStolen > Steals, $"Only {rig.Engine.VoicesStolen} steals.");
+        Assert.True(created > Clips, $"Only {created} new clips.");
 
         // Whatever still plays or fades, the engine lets go of every clip.
         rig.Engine.Dispose();
