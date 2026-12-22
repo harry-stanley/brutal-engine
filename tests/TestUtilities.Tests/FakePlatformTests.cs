@@ -410,6 +410,63 @@ public sealed class FakePlatformTests : IDisposable
     }
 
     [Fact]
+    public void SetGamepads_ListedInOrder()
+    {
+        using FakePlatform platform = Create();
+        Assert.Empty(platform.Gamepads);
+        List<GamepadInfo> gamepads = [Pad(7, rumble: false), Pad(3, rumble: true)];
+
+        platform.SetGamepads(gamepads);
+        gamepads.Clear();
+
+        IReadOnlyList<GamepadInfo> listed = platform.Gamepads;
+        Assert.Equal([Pad(7, rumble: false), Pad(3, rumble: true)], listed);
+        Assert.Same(listed, platform.Gamepads);
+        Assert.Throws<NotSupportedException>(() => ((IList<GamepadInfo>)listed)[0] = Pad(1, rumble: true));
+        Assert.Equal("gamepads", Assert.Throws<ArgumentNullException>(() => platform.SetGamepads(null!)).ParamName);
+        platform.SetGamepads([]);
+        Assert.Empty(platform.Gamepads);
+        Assert.Equal(2, listed.Count);
+    }
+
+    [Fact]
+    public void Rumble_Recorded()
+    {
+        using FakePlatform platform = Create();
+        platform.SetGamepads([Pad(7, rumble: false), Pad(3, rumble: true)]);
+        GamepadRumble strong = new(1f, 0f, TimeSpan.MaxValue);
+
+        Assert.True(platform.RumbleGamepad(new GamepadId(3), strong).IsSuccess);
+        Assert.Equal(ErrorKind.Unsupported, platform.RumbleGamepad(new GamepadId(7), strong).Error.Kind);
+        Assert.Equal(ErrorKind.NotFound, platform.RumbleGamepad(new GamepadId(4), strong).Error.Kind);
+        Assert.True(platform.RumbleGamepad(new GamepadId(3), default).IsSuccess);
+
+        Assert.Equal([(new GamepadId(3), strong), (new GamepadId(3), default)], platform.Rumbles);
+    }
+
+    // The gamepad isn't listed, so the arguments are checked before the lookup, as in the real platform.
+    [Theory]
+    [InlineData(0u, 0f, 0f, 0L, "gamepad")]
+    [InlineData(9u, -0.01f, 0f, 0L, "rumble")]
+    [InlineData(9u, 1.01f, 0f, 0L, "rumble")]
+    [InlineData(9u, float.NaN, 0f, 0L, "rumble")]
+    [InlineData(9u, 0f, -0.01f, 0L, "rumble")]
+    [InlineData(9u, 0f, 1.01f, 0L, "rumble")]
+    [InlineData(9u, 0f, float.NaN, 0L, "rumble")]
+    [InlineData(9u, 0f, 0f, -1L, "rumble")]
+    public void Rumble_InvalidArguments_Throw(uint gamepad, float low, float high, long ticks, string parameter)
+    {
+        using FakePlatform platform = Create();
+
+        ArgumentException thrown = Assert.ThrowsAny<ArgumentException>(() =>
+            platform.RumbleGamepad(new GamepadId(gamepad), new GamepadRumble(low, high, new TimeSpan(ticks))));
+
+        Assert.Equal(parameter, thrown.ParamName);
+        Assert.Equal(parameter == "rumble" ? typeof(ArgumentOutOfRangeException) : typeof(ArgumentException), thrown.GetType());
+        Assert.Empty(platform.Rumbles);
+    }
+
+    [Fact]
     public void ShowMessageBox_Recorded()
     {
         using FakePlatform platform = Create(new FakePlatformOptions { Headless = HeadlessMode.None });
@@ -533,6 +590,7 @@ public sealed class FakePlatformTests : IDisposable
         "SetClipboardText", "SetCursor", "SetCursorVisible", "ShowMessageBox", "Enqueue", "EnqueueText", "PumpAdvance",
         "PumpAdvance.set", "ClipboardWrites", "CursorCalls", "CursorVisibleCalls", "MessageBoxes",
         "FailNextGetUserDataDirectory", "FailNextShowMessageBox", "Windows", "FailNextCreateWindow",
+        "Gamepads", "RumbleGamepad", "SetGamepads", "Rumbles",
     ];
 
     public static TheoryData<string> MainThreadMembers() =>
@@ -657,6 +715,10 @@ public sealed class FakePlatformTests : IDisposable
             "FailNextShowMessageBox" => () => platform.FailNextShowMessageBox(new EngineError(ErrorKind.Native, "x")),
             "Windows" => () => _ = platform.Windows,
             "FailNextCreateWindow" => () => platform.FailNextCreateWindow(new EngineError(ErrorKind.Native, "x")),
+            "Gamepads" => () => _ = platform.Gamepads,
+            "RumbleGamepad" => () => _ = platform.RumbleGamepad(default, default),
+            "SetGamepads" => () => platform.SetGamepads(null!),
+            "Rumbles" => () => _ = platform.Rumbles,
             "Dispose" => platform.Dispose,
             _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Unknown member."),
         };
@@ -698,6 +760,9 @@ public sealed class FakePlatformTests : IDisposable
 
         return summary;
     }
+
+    private static GamepadInfo Pad(uint id, bool rumble) =>
+        new() { Id = new GamepadId(id), Name = $"Pad {id}", HasRumble = rumble };
 
     private static DisplayInfo Second() => new()
     {

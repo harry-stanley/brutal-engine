@@ -235,6 +235,10 @@ public sealed class HeadlessHost : IDisposable
 
         public IReadOnlyList<DisplayInfo> Displays => inner.Displays;
 
+        public IReadOnlyList<GamepadInfo> Gamepads => inner.Gamepads;
+
+        public Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble) => inner.RumbleGamepad(gamepad, rumble);
+
         // The fatal-error box with no live platform: recorded like any message box, never shown. Unreachable through
         // HeadlessHost today (with a live platform the box goes through ShowMessageBox, and the only step before the
         // platform that can fail runs without a box), so no test reaches it; kept as the seam section 8 describes.

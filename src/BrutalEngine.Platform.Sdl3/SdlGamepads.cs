@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Brutal.SdlApi;
+using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 
 namespace BrutalEngine.Platform.Sdl3;
@@ -16,12 +18,17 @@ namespace BrutalEngine.Platform.Sdl3;
 /// </para>
 /// <para>
 /// <b>Threads:</b> the platform's main thread; not thread-safe. <b>Allocation:</b> each change makes a new list, so a
-/// list read earlier stays as it was; reading <see cref="Gamepads"/> allocates nothing. <b>Ownership:</b> the platform
-/// disposes it before its video session, because SDL frees every open gamepad when the subsystem stops.
+/// list read earlier stays as it was; reading <see cref="Gamepads"/> and a successful <see cref="Rumble"/> allocate
+/// nothing. <b>Ownership:</b> the platform disposes it before its video session, because SDL frees every open gamepad
+/// when the subsystem stops.
 /// </para>
 /// </remarks>
 internal sealed class SdlGamepads : SdlEventPump.IGamepadEvents, IDisposable
 {
+    // The longest SDL runs a rumble (SDL_MAX_RUMBLE_DURATION_MS), whatever duration it is given (observed: 200,000 ms
+    // ended after 65.6 s). Clamping to it also keeps a longer duration from wrapping in SDL's 32 bits.
+    private const uint MaxRumbleMilliseconds = 65535;
+
     // Few gamepads are connected at once, so a list searched in order serves every lookup.
     private readonly List<(SdlGamepad Handle, GamepadInfo Info)> _open = [];
     private readonly LogCategory _log;
@@ -91,6 +98,43 @@ internal sealed class SdlGamepads : SdlEventPump.IGamepadEvents, IDisposable
         RebuildList();
     }
 
+    /// <summary>Rumbles an open gamepad, in place of any rumble it is still doing.</summary>
+    /// <param name="gamepad">The gamepad.</param>
+    /// <param name="rumble">The strengths and the duration.</param>
+    /// <returns>As <see cref="IPlatform.RumbleGamepad"/>. SDL isn't called for the first two failures.</returns>
+    /// <exception cref="ArgumentException"><paramref name="gamepad"/> is <c>default(GamepadId)</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A strength is outside 0 to 1 or NaN, or the duration is negative; the message names the field.
+    /// </exception>
+    public Result Rumble(GamepadId gamepad, GamepadRumble rumble)
+    {
+        CheckArguments(gamepad, rumble);
+        int index = IndexOf(gamepad.Value);
+        if (index < 0)
+        {
+            return new EngineError(ErrorKind.NotFound, string.Create(CultureInfo.InvariantCulture, $"Gamepad {gamepad.Value} isn't connected."));
+        }
+
+        if (!_open[index].Info.HasRumble)
+        {
+            return new EngineError(ErrorKind.Unsupported, string.Create(CultureInfo.InvariantCulture, $"Gamepad {gamepad.Value} can't rumble."));
+        }
+
+        // SDL never ends a rumble given with a duration of 0, so zero turns the motors off instead.
+        uint milliseconds = ToMilliseconds(rumble.Duration);
+        ushort low = milliseconds == 0 ? (ushort)0 : ToMotor(rumble.LowFrequency);
+        ushort high = milliseconds == 0 ? (ushort)0 : ToMotor(rumble.HighFrequency);
+        return SdlCheck.Check(Sdl.PInvoke.RumbleGamepad(_open[index].Handle, low, high, milliseconds), "SDL_RumbleGamepad");
+    }
+
+    /// <summary>Converts a rumble's duration to the whole milliseconds SDL takes, rounded up.</summary>
+    /// <param name="duration">The duration; not negative.</param>
+    /// <returns>0 only for <see cref="TimeSpan.Zero"/>; at most 65,535, the longest SDL runs a rumble for.</returns>
+    internal static uint ToMilliseconds(TimeSpan duration) =>
+        duration.Ticks >= MaxRumbleMilliseconds * TimeSpan.TicksPerMillisecond
+            ? MaxRumbleMilliseconds
+            : (uint)((duration.Ticks + TimeSpan.TicksPerMillisecond - 1) / TimeSpan.TicksPerMillisecond);
+
     /// <summary>Closes every open gamepad and empties the list. Later calls do nothing.</summary>
     public void Dispose()
     {
@@ -127,6 +171,33 @@ internal sealed class SdlGamepads : SdlEventPump.IGamepadEvents, IDisposable
     /// <returns>The same type, or <see cref="GamepadType.Unknown"/> for one a newer SDL added.</returns>
     internal static GamepadType ToType(SdlGamepadType type) =>
         type <= SdlGamepadType.Gamecube ? (GamepadType)type : GamepadType.Unknown;
+
+    // SDL's motor strengths are 0 to 65535.
+    private static ushort ToMotor(float strength) => (ushort)MathF.Round(strength * ushort.MaxValue);
+
+    private static void CheckArguments(GamepadId gamepad, GamepadRumble rumble)
+    {
+        if (gamepad == default)
+        {
+            throw new ArgumentException("default(GamepadId) names no gamepad: pass an id from Gamepads.", nameof(gamepad));
+        }
+
+        // The patterns are false for NaN too.
+        if (rumble.LowFrequency is not (>= 0f and <= 1f))
+        {
+            throw new ArgumentOutOfRangeException(nameof(rumble), rumble.LowFrequency, "LowFrequency must be from 0 to 1.");
+        }
+
+        if (rumble.HighFrequency is not (>= 0f and <= 1f))
+        {
+            throw new ArgumentOutOfRangeException(nameof(rumble), rumble.HighFrequency, "HighFrequency must be from 0 to 1.");
+        }
+
+        if (rumble.Duration < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rumble), rumble.Duration, "Duration must not be negative.");
+        }
+    }
 
     private int IndexOf(uint id)
     {

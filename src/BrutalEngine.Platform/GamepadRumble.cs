@@ -12,7 +12,7 @@ namespace BrutalEngine.Platform;
 /// </param>
 /// <remarks>
 /// <para>
-/// A plain value: the constructor stores every field as given, and <c>IPlatform.RumbleGamepad</c> checks them.
+/// A plain value: the constructor stores every field as given, and <see cref="IPlatform.RumbleGamepad"/> checks them.
 /// <c>default(GamepadRumble)</c> stops a rumble.
 /// </para>
 /// <para>

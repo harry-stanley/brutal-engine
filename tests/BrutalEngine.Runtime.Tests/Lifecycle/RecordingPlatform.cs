@@ -31,6 +31,10 @@ internal sealed class RecordingPlatform(FakePlatform inner, HostHarness harness)
 
     public IReadOnlyList<DisplayInfo> Displays => Inner.Displays;
 
+    public IReadOnlyList<GamepadInfo> Gamepads => Inner.Gamepads;
+
+    public Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble) => Inner.RumbleGamepad(gamepad, rumble);
+
     public Result<string> GetUserDataDirectory()
     {
         harness.Journal.Add("user data");

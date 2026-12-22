@@ -159,6 +159,10 @@ internal sealed class CrashRig : IDisposable
 
         public IReadOnlyList<DisplayInfo> Displays => inner.Displays;
 
+        public IReadOnlyList<GamepadInfo> Gamepads => inner.Gamepads;
+
+        public Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble) => inner.RumbleGamepad(gamepad, rumble);
+
         public Result ShowMessageBox(MessageBoxRequest request)
         {
             rig.OnBox?.Invoke();

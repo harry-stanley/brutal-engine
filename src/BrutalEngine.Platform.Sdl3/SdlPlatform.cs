@@ -132,6 +132,9 @@ public sealed class SdlPlatform : IPlatform
         }
     }
 
+    /// <inheritdoc/>
+    IReadOnlyList<GamepadInfo> IPlatform.Gamepads => Gamepads;
+
     /// <summary>Starts SDL video and creates the platform on the calling thread, which becomes its main thread.</summary>
     /// <param name="options">The backend-neutral options, validated first (see <see cref="PlatformOptions"/>).</param>
     /// <param name="sdlOptions">The SDL-specific options, or <see langword="null"/> for the defaults.</param>
@@ -235,6 +238,13 @@ public sealed class SdlPlatform : IPlatform
 
         Result<IReadOnlyList<DisplayMode>> modes = _modeSource(display);
         return modes.TryGetValue(out IReadOnlyList<DisplayMode>? list) ? WithoutDuplicates(list) : modes;
+    }
+
+    /// <inheritdoc/>
+    Result IPlatform.RumbleGamepad(GamepadId gamepad, GamepadRumble rumble)
+    {
+        ThrowIfUnusable("IPlatform.RumbleGamepad");
+        return _gamepads.Rumble(gamepad, rumble);
     }
 
     /// <inheritdoc/>

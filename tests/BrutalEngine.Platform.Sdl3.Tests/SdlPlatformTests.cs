@@ -28,7 +28,7 @@ public sealed unsafe class SdlPlatformTests
     private static readonly string[] _mainThreadMemberNames =
     [
         "GetUserDataDirectory", "CreateWindow", "PumpEvents", "Events", "WaitForEvents", "Displays", "GetFullscreenModes",
-        "GetClipboardText", "SetClipboardText", "SetCursor", "SetCursorVisible", "ShowMessageBox", "Gamepads", "Dispose",
+        "GetClipboardText", "SetClipboardText", "SetCursor", "SetCursorVisible", "ShowMessageBox", "Gamepads", "RumbleGamepad", "Dispose",
     ];
 
     public static TheoryData<string> MainThreadMembers { get; } = new(_mainThreadMemberNames);
@@ -651,7 +651,8 @@ public sealed unsafe class SdlPlatformTests
         "Events" => platform.Events.Events.Length,
         "WaitForEvents" => platform.WaitForEvents(TimeSpan.FromMilliseconds(-2)),
         "Displays" => platform.Displays,
-        "Gamepads" => platform.Gamepads,
+        "Gamepads" => ((IPlatform)platform).Gamepads,
+        "RumbleGamepad" => ((IPlatform)platform).RumbleGamepad(default, default),
         "GetFullscreenModes" => platform.GetFullscreenModes(default),
         "GetClipboardText" => platform.GetClipboardText(),
         "SetClipboardText" => platform.SetClipboardText(null!),

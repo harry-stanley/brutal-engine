@@ -11,8 +11,8 @@ namespace BrutalEngine.TestUtilities;
 
 /// <summary>
 /// An <see cref="IPlatform"/> without SDL for tests: events the test enqueues, <see cref="FakePlatformWindow"/>s whose changes the
-/// test scripts, a <see cref="ManualTimeProvider"/> clock, fresh temporary directories, scripted displays, and clipboard,
-/// cursor and message-box calls recorded instead of reaching the OS.
+/// test scripts, a <see cref="ManualTimeProvider"/> clock, fresh temporary directories, scripted displays and gamepads,
+/// and clipboard, cursor, rumble and message-box calls recorded instead of reaching the OS.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -62,6 +62,8 @@ public sealed class FakePlatform : IPlatform
     private readonly List<SystemCursor> _cursorCalls = [];
     private readonly List<bool> _cursorVisibleCalls = [];
     private readonly List<FakePlatformWindow> _windows = [];
+    private readonly List<(GamepadId Gamepad, GamepadRumble Rumble)> _rumbles = [];
+    private IReadOnlyList<GamepadInfo> _gamepads = [];
     private PlatformEventBuffer _pending = new(PendingEventCapacity, PendingTextCapacityBytes);
     private PlatformEventBuffer _current = new(PendingEventCapacity, PendingTextCapacityBytes);
     private TimeSpan _pumpAdvance;
@@ -173,6 +175,16 @@ public sealed class FakePlatform : IPlatform
     /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
     public IReadOnlyList<DisplayInfo> Displays => Checked(_displays, nameof(Displays));
 
+    /// <summary>The gamepads of the last <see cref="SetGamepads"/>, the same list until the next one; empty at first.</summary>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public IReadOnlyList<GamepadInfo> Gamepads => Checked(_gamepads, nameof(Gamepads));
+
+    /// <summary>Every rumble <see cref="RumbleGamepad"/> accepted, in call order.</summary>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public IReadOnlyList<(GamepadId Gamepad, GamepadRumble Rumble)> Rumbles => Checked(_rumbles.AsReadOnly(), nameof(Rumbles));
+
     /// <summary>How far each <see cref="PumpEvents"/> advances <see cref="Clock"/>, standing in for frame pacing; zero at first.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
     /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
@@ -237,6 +249,21 @@ public sealed class FakePlatform : IPlatform
     {
         Check(nameof(EnqueueText));
         _pending.AddText(window, timestamp, utf8);
+    }
+
+    /// <summary>
+    /// Replaces <see cref="Gamepads"/> at once. The fake adds no event for it, unlike the real platform, whose list
+    /// changes in the pump that takes the gamepad's event: enqueue one when the code under test reads it.
+    /// </summary>
+    /// <param name="gamepads">The gamepads, in the order they were connected; copied.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="gamepads"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public void SetGamepads(IReadOnlyList<GamepadInfo> gamepads)
+    {
+        Check(nameof(SetGamepads));
+        ArgumentNullException.ThrowIfNull(gamepads);
+        _gamepads = [.. gamepads];
     }
 
     /// <summary>Makes the next <see cref="GetUserDataDirectory"/> return an error, once; the call after it succeeds again.</summary>
@@ -411,6 +438,49 @@ public sealed class FakePlatform : IPlatform
         }
 
         return new EngineError(ErrorKind.NotFound, string.Create(CultureInfo.InvariantCulture, $"Display {display.Value} isn't listed."));
+    }
+
+    /// <summary>Checks the arguments as the platform contract requires and records the rumble in <see cref="Rumbles"/>.</summary>
+    /// <param name="gamepad">The gamepad.</param>
+    /// <param name="rumble">The rumble, recorded as given.</param>
+    /// <returns>
+    /// Success; or, recording nothing, <see cref="ErrorKind.NotFound"/> if <see cref="Gamepads"/> doesn't list the gamepad
+    /// and <see cref="ErrorKind.Unsupported"/> if it has no rumble.
+    /// </returns>
+    /// <exception cref="ArgumentException"><paramref name="gamepad"/> is <c>default(GamepadId)</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A strength of <paramref name="rumble"/> is outside 0 to 1 or NaN, or its duration is negative.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
+    /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>
+    public Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble)
+    {
+        Check(nameof(RumbleGamepad));
+        if (gamepad == default)
+        {
+            throw new ArgumentException("default(GamepadId) is no gamepad.", nameof(gamepad));
+        }
+
+        if (rumble.LowFrequency is not (>= 0f and <= 1f) || rumble.HighFrequency is not (>= 0f and <= 1f) || rumble.Duration < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rumble), rumble, "The strengths must be from 0 to 1 and the duration not negative.");
+        }
+
+        foreach (GamepadInfo info in _gamepads)
+        {
+            if (info.Id == gamepad)
+            {
+                if (!info.HasRumble)
+                {
+                    return new EngineError(ErrorKind.Unsupported, string.Create(CultureInfo.InvariantCulture, $"Gamepad {gamepad.Value} has no rumble."));
+                }
+
+                _rumbles.Add((gamepad, rumble));
+                return Result.Success;
+            }
+        }
+
+        return new EngineError(ErrorKind.NotFound, string.Create(CultureInfo.InvariantCulture, $"Gamepad {gamepad.Value} isn't listed."));
     }
 
     /// <summary>Gets the text of the last <see cref="SetClipboardText"/>.</summary>

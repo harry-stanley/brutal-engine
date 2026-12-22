@@ -36,6 +36,8 @@ public sealed class PlatformInterfaceTests
             "System.Boolean WaitForEvents(System.TimeSpan timeout)",
             "System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.DisplayInfo!>! Displays { get; }",
             "BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.DisplayMode>!> GetFullscreenModes(BrutalEngine.Platform.DisplayId display)",
+            "System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.GamepadInfo!>! Gamepads { get; }",
+            "BrutalEngine.Core.Result RumbleGamepad(BrutalEngine.Platform.GamepadId gamepad, BrutalEngine.Platform.GamepadRumble rumble)",
             "BrutalEngine.Core.Result<System.String!> GetClipboardText()",
             "BrutalEngine.Core.Result SetClipboardText(System.String! text)",
             "BrutalEngine.Core.Result SetCursor(BrutalEngine.Platform.SystemCursor cursor)",
@@ -97,6 +99,10 @@ public sealed class PlatformInterfaceTests
         DisplayInfo display = Assert.Single(platform.Displays);
         Assert.Equal(display.CurrentMode, Assert.Single(platform.GetFullscreenModes(display.Id).Value));
 
+        GamepadInfo gamepad = Assert.Single(platform.Gamepads);
+        Assert.True(platform.RumbleGamepad(gamepad.Id, new GamepadRumble(1f, 0f, TimeSpan.FromSeconds(1))).IsSuccess);
+        Assert.Equal(ErrorKind.NotFound, platform.RumbleGamepad(new GamepadId(2), default).Error.Kind);
+
         Assert.True(platform.SetClipboardText("copied").IsSuccess);
         Assert.Equal("copied", platform.GetClipboardText().Value);
         Assert.True(platform.SetCursor(SystemCursor.Text).IsSuccess);
@@ -123,6 +129,8 @@ public sealed class PlatformInterfaceTests
             new() { Id = new DisplayId(1), Name = "Test", Bounds = new(0, 0, 1920, 1080), UsableBounds = new(0, 0, 1920, 1040), ContentScale = 1f, CurrentMode = _mode, IsPrimary = true },
         ];
 
+        private readonly GamepadInfo[] _gamepads = [new() { Id = new GamepadId(1), Name = "Test", HasRumble = true }];
+
         private string _clipboard = string.Empty;
         private bool _disposed;
 
@@ -139,6 +147,8 @@ public sealed class PlatformInterfaceTests
         public PlatformEventBatch Events => _buffer.AsBatch();
 
         public IReadOnlyList<DisplayInfo> Displays => _displays;
+
+        public IReadOnlyList<GamepadInfo> Gamepads => _gamepads;
 
         public Result<string> GetUserDataDirectory() => UserData;
 
@@ -157,6 +167,9 @@ public sealed class PlatformInterfaceTests
 
         public Result<IReadOnlyList<DisplayMode>> GetFullscreenModes(DisplayId display) =>
             display == _mode.Display ? new DisplayMode[] { _mode } : new EngineError(ErrorKind.NotFound, "No such display.");
+
+        public Result RumbleGamepad(GamepadId gamepad, GamepadRumble rumble) =>
+            gamepad == _gamepads[0].Id ? Result.Success : new EngineError(ErrorKind.NotFound, "No such gamepad.");
 
         public Result<string> GetClipboardText() => _clipboard;
 
