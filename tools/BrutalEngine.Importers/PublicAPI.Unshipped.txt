@@ -13,6 +13,7 @@ BrutalEngine.Importers.ImportContext.Id.get -> BrutalEngine.Assets.AssetId
 BrutalEngine.Importers.ImportContext.Limits.get -> BrutalEngine.Importers.ImportLimits!
 BrutalEngine.Importers.ImportContext.ReadFile(BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<System.ReadOnlyMemory<byte>>
 BrutalEngine.Importers.ImportContext.ReadSource() -> BrutalEngine.Core.Result<System.ReadOnlyMemory<byte>>
+BrutalEngine.Importers.ImportContext.ResolveAsset(BrutalEngine.Platform.Vfs.VfsPath source, string! name = "") -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetId>
 BrutalEngine.Importers.ImportContext.Settings.get -> System.Text.Json.JsonElement
 BrutalEngine.Importers.ImportContext.SourcePath.get -> BrutalEngine.Platform.Vfs.VfsPath
 BrutalEngine.Importers.ImportDiagnostic

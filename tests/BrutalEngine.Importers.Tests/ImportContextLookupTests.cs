@@ -1,0 +1,377 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using BrutalEngine.Assets;
+using BrutalEngine.Core;
+using BrutalEngine.Importers.Meta;
+using BrutalEngine.Platform.Vfs;
+using Xunit;
+
+namespace BrutalEngine.Importers.Tests;
+
+/// <summary>
+/// How an import finds other assets through its context, by their sidecars, and what is recorded of it
+/// (docs/design/asset-pipeline.md, section 2).
+/// </summary>
+public sealed class ImportContextLookupTests
+{
+    private const string MainId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    private const string IdleId = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    private const string RunId = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+
+    private const string Sidecar = $$"""
+        {
+          "version": 1,
+          "importer": "aseprite",
+          "settingsVersion": 1,
+          "settings": {},
+          "assets": [
+            { "name": "", "id": "{{MainId}}", "kind": "ATLS" },
+            { "name": "idle", "id": "{{IdleId}}", "kind": "TXTR" },
+            { "name": "run.2", "id": "{{RunId}}", "kind": "TXTR" }
+          ]
+        }
+        """;
+
+    private const string SidecarPath = "res://deep/hero.png.meta";
+
+    // The longest a sidecar may be: 1 MiB.
+    private const int MaxSidecarBytes = 1_048_576;
+
+    private static readonly VfsPath _hero = VfsPath.Parse("res://deep/hero.png");
+
+    private readonly TestFileSystem _files = new();
+    private readonly VirtualFileSystem _mounts = new();
+    private readonly ReadRecorder _reads = new();
+
+    public ImportContextLookupTests() => _mounts.Mount("res", _files);
+
+    /// <summary>The members that count towards <see cref="ImportLimits.MaxReadFiles"/>.</summary>
+    private static string[] Members =>
+        [nameof(ImportContext.ReadFile), nameof(ImportContext.ResolveAsset)];
+
+    // The source itself doesn't exist: only its sidecar is read. Null: the parameter is left out.
+    [Theory]
+    [InlineData(null, MainId)]
+    [InlineData("", MainId)]
+    [InlineData("idle", IdleId)]
+    [InlineData("run.2", RunId)]
+    public void ResolveAsset_ReturnsTheId(string? name, string id)
+    {
+        Write(SidecarPath, Sidecar);
+        ImportContext context = Context();
+
+        Result<AssetId> resolved = name is null ? context.ResolveAsset(_hero) : context.ResolveAsset(_hero, name);
+
+        Assert.Equal(id, resolved.Value.ToString());
+        AssertRecord(SidecarPath, ImportReadKind.File, Sidecar.Length, SHA256.HashData(Encoding.UTF8.GetBytes(Sidecar)));
+        Assert.Equal((1, 0), (_files.Streams, _files.OpenStreams));
+    }
+
+    /// <summary>What is at the sidecar's path, the failure, and the length and the hash that are recorded.</summary>
+    [Theory]
+    [InlineData("nothing", "", ErrorKind.NotFound, null)]
+    [InlineData("directory", "", ErrorKind.NotFound, null)]
+    [InlineData("sidecar", "walk", ErrorKind.NotFound, "'res://deep/hero.png.meta' lists no asset named 'walk'")]
+    [InlineData("sidecar", "Idle", ErrorKind.NotFound, "'res://deep/hero.png.meta' lists no asset named 'Idle'")]
+    [InlineData("sidecar", "a\nb", ErrorKind.NotFound, "'res://deep/hero.png.meta' lists no asset with the name that was asked for")]
+    [InlineData("sidecar", "\u00E9", ErrorKind.NotFound, "'res://deep/hero.png.meta' lists no asset with the name that was asked for")]
+    [InlineData("{\"version\": 1,", "", ErrorKind.InvalidData, null)]
+    [InlineData("{\"version\": 1}", "", ErrorKind.InvalidData, null)]
+    [InlineData("{\"version\": 2}", "", ErrorKind.Unsupported, null)]
+    [InlineData("too long", "", ErrorKind.InvalidData, "'res://deep/hero.png.meta' is too long: its length is 1048577, over the 1048576 that a sidecar may have")]
+    [InlineData("too long, unknown length", "", ErrorKind.InvalidData, "'res://deep/hero.png.meta' is too long: its length is at least 1048577, over the 1048576 that a sidecar may have")]
+    public void ResolveAsset_Failures(string sidecar, string name, ErrorKind kind, string? message)
+    {
+        bool isTooLong = sidecar.StartsWith("too long", StringComparison.Ordinal);
+        string contents = isTooLong ? Sidecar.PadRight(MaxSidecarBytes + 1) : sidecar == "sidecar" ? Sidecar : sidecar;
+        if (sidecar == "directory")
+        {
+            Assert.True(_files.CreateDirectory("deep/hero.png.meta").IsSuccess);
+        }
+        else if (sidecar != "nothing")
+        {
+            Write(SidecarPath, contents);
+        }
+
+        _files.ClaimedLength = sidecar == "too long" ? length => length : null;
+
+        EngineError error = Context().ResolveAsset(_hero, name).Error;
+
+        // Without a message here, the failure is the file system's or the sidecar reader's own.
+        var path = VfsPath.Parse(SidecarPath);
+        bool isAbsent = sidecar is "nothing" or "directory";
+        Assert.Equal(
+            message is not null ? new EngineError(kind, message)
+                : isAbsent ? _mounts.OpenRead(path).Error
+                : AssetMeta.Read(Encoding.UTF8.GetBytes(contents), path).Error,
+            error);
+        Assert.Equal(kind, error.Kind);
+        AssertRecord(
+            SidecarPath,
+            isAbsent ? ImportReadKind.Absent : ImportReadKind.File,
+            isAbsent ? 0 : contents.Length,
+            isAbsent || isTooLong ? [] : SHA256.HashData(Encoding.UTF8.GetBytes(contents)));
+        Assert.Equal(0, _files.OpenStreams);
+    }
+
+    // 64 characters are the most that a sidecar's asset names have.
+    [Theory]
+    [InlineData(64, true)]
+    [InlineData(65, false)]
+    public void ResolveAsset_LongName_IsNotQuoted(int length, bool isQuoted)
+    {
+        Write(SidecarPath, Sidecar);
+        string name = new('a', length);
+
+        Assert.Equal(isQuoted, Context().ResolveAsset(_hero, name).Error.Message.Contains(name, StringComparison.Ordinal));
+    }
+
+    // The sidecar that res://.meta would be belongs to no source. A name may have 255 bytes, the sidecar's included.
+    [Theory]
+    [InlineData("root", "it is the root of a mount")]
+    [InlineData("251", "the sidecar's path would be too long")]
+    [InlineData("250", null)]
+    public void ResolveAsset_SourceThatCantHaveASidecar_IsRefused(string source, string? why)
+    {
+        Write("res://.meta", Sidecar);
+        Write("res://a", "x");
+        var path = VfsPath.Parse(source == "root" ? "res://" : "res://" + new string('n', source == "251" ? 251 : 250));
+        ImportContext context = Context(new ImportLimits { MaxReadFiles = 1 });
+
+        EngineError error = context.ResolveAsset(path).Error;
+
+        if (why is null)
+        {
+            Assert.Equal(ErrorKind.NotFound, error.Kind);
+            AssertRecord(path + ".meta", ImportReadKind.Absent, 0, []);
+            return;
+        }
+
+        // Refused before anything was opened, so it doesn't use up the one read either.
+        Assert.Equal(new EngineError(ErrorKind.InvalidData, $"'{path}' can't have a .meta sidecar: {why}"), error);
+        Assert.Equal(0, _files.Opens);
+        Assert.Empty(_reads.ToList());
+        Assert.True(context.ReadFile(VfsPath.Parse("res://a")).IsSuccess);
+    }
+
+    // A sidecar has its own limit, and only that one: the other two are smaller here, and none of them is used.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ResolveAsset_SidecarHasItsOwnLimit(bool isLengthKnown)
+    {
+        Write(SidecarPath, Sidecar.PadRight(MaxSidecarBytes));
+        Write("res://a", "x");
+        _files.ClaimedLength = isLengthKnown ? length => length : null;
+        ImportContext context = Context(new ImportLimits { MaxSourceBytes = 1, MaxReadBytes = 1 });
+
+        Assert.Equal(IdleId, context.ResolveAsset(_hero, "idle").Value.ToString());
+        Assert.Equal(1, context.ReadFile(VfsPath.Parse("res://a")).Value.Length);
+        Assert.Equal(MainId, context.ResolveAsset(_hero).Value.ToString());
+    }
+
+    /// <summary>Each member with each rule that refuses a call before the file system is asked.</summary>
+    public static MatrixTheoryData<string, string> SharedRules => new(Members, ["cancelled", "scheme", "count"]);
+
+    // The reads are used up in every row, and the path of the cancelled one has the wrong scheme too: the rules are looked
+    // at in the order cancelled, scheme, count.
+    [Theory]
+    [MemberData(nameof(SharedRules))]
+    public void SharedRules_Apply(string member, string rule)
+    {
+        Write("res://a", "x");
+        Write("res://a.meta", Sidecar);
+        _mounts.Mount("user", _files);
+        using CancellationTokenSource source = new();
+        ImportContext context = Context(new ImportLimits { MaxReadFiles = 2 }, source.Token);
+        Assert.True(Call(context, nameof(ImportContext.ReadFile), "res://a").IsSuccess);
+        Assert.True(Call(context, nameof(ImportContext.ResolveAsset), "res://a").IsSuccess);
+        if (rule == "cancelled")
+        {
+            source.Cancel();
+        }
+
+        string path = rule == "count" ? "res://b" : "user://b";
+        EngineError error = Call(context, member, path).Error;
+
+        string read = member == nameof(ImportContext.ResolveAsset) ? path + ".meta" : path;
+        Assert.Equal(
+            rule switch
+            {
+                "cancelled" => new EngineError(ErrorKind.Cancelled, $"'{read}' wasn't read: the import was cancelled"),
+                "scheme" => new EngineError(ErrorKind.InvalidData, $"'{read}' can't be read in an import: only res:// files can"),
+                _ => new EngineError(ErrorKind.InvalidData, $"'{read}' can't be read: the import has made the 2 reads that MaxReadFiles allows"),
+            },
+            error);
+        Assert.Equal(2, _files.Opens);
+        Assert.Equal(["res://a", "res://a.meta"], _reads.ToList().Select(r => r.Path.ToString()));
+    }
+
+    // The root has no sidecar, but that isn't what is wrong with these calls.
+    [Fact]
+    public void ResolveAsset_OfARoot_IsHeldToTheSharedRulesFirst()
+    {
+        using CancellationTokenSource source = new();
+        ImportContext context = Context(token: source.Token);
+
+        Assert.Contains("only res:// files", context.ResolveAsset(VfsPath.Parse("user://")).Error.Message, StringComparison.Ordinal);
+        source.Cancel();
+        Assert.Equal(ErrorKind.Cancelled, context.ResolveAsset(VfsPath.Parse("res://")).Error.Kind);
+    }
+
+    /// <summary>What a failed call costs of <see cref="ImportLimits.MaxReadFiles"/>.</summary>
+    [Theory]
+    [InlineData(nameof(ImportContext.ResolveAsset), "res://no", 1)]
+    [InlineData(nameof(ImportContext.ResolveAsset), "res://broken", 1)]
+    [InlineData(nameof(ImportContext.ResolveAsset), "user://a", 0)]
+    public void FailedCall_CostsOneReadOnceItAsks(string member, string path, int cost)
+    {
+        Write("res://a", "x");
+        Write("res://broken.meta", "{");
+        _mounts.Mount("user", _files);
+        ImportContext context = Context(new ImportLimits { MaxReadFiles = 2 });
+
+        Assert.True(Call(context, member, path).IsFailure);
+
+        int left = 0;
+        while (left < 5 && context.ReadFile(VfsPath.Parse("res://a")).IsSuccess)
+        {
+            left++;
+        }
+
+        Assert.Equal(2 - cost, left);
+    }
+
+    [Theory]
+    [InlineData(ErrorKind.Io)]
+    [InlineData(ErrorKind.Unavailable)]
+    public void OtherFailures_AreReturnedAndNotRecorded(ErrorKind kind)
+    {
+        Write(SidecarPath, Sidecar);
+        EngineError error = new(kind, "the file system's own message", 5);
+        _files.OpenError = error;
+
+        Assert.Equal(error, Context().ResolveAsset(_hero).Error);
+
+        Assert.Empty(_reads.ToList());
+    }
+
+    // A failure would be a result, so even an IOException is a bug of the file system here.
+    [Fact]
+    public void FileSystemThrows_ReachesTheCaller()
+    {
+        Write(SidecarPath, Sidecar);
+        IOException thrown = new("a bug");
+        _files.OpenException = thrown;
+
+        Assert.Same(thrown, Assert.Throws<IOException>(() => Context().ResolveAsset(_hero)));
+
+        Assert.Empty(_reads.ToList());
+    }
+
+    /// <summary>
+    /// What the directory of a sidecar has for the first and the second call.
+    /// </summary>
+    [Theory]
+    [InlineData(nameof(ImportContext.ResolveAsset), "a.meta=sidecar", "a.meta=sidecar b", null)]
+    [InlineData(nameof(ImportContext.ResolveAsset), "b", "-", ErrorKind.NotFound)]
+    [InlineData(nameof(ImportContext.ResolveAsset), "a.meta=sidecar", "a.meta=other", ErrorKind.Unavailable)]
+    [InlineData(nameof(ImportContext.ResolveAsset), "a.meta=sidecar", "-", ErrorKind.Unavailable)]
+    [InlineData(nameof(ImportContext.ResolveAsset), "-", "a.meta=sidecar", ErrorKind.Unavailable)]
+    public void SecondCall_MustMatch(string member, string first, string second, ErrorKind? expected)
+    {
+        const string path = "res://deep/a";
+        ImportContext context = Context();
+        Put("res://deep", first);
+        bool found = Call(context, member, path).IsSuccess;
+        ImportRead record = Assert.Single(_reads.ToList());
+
+        Put("res://deep", second);
+        Result after = Call(context, member, path);
+
+        Assert.Equal(expected, after.TryGetError(out EngineError error) ? error.Kind : null);
+        if (expected == ErrorKind.Unavailable)
+        {
+            Assert.Equal($"'{record.Path}' changed during the import", error.Message);
+        }
+
+        // The record is of what the import was given first. Once that is back, the call works as it did.
+        AssertRecord(record.Path.ToString(), record.Kind, record.Length, record.Sha256.ToArray());
+        Put("res://deep", first);
+        Assert.Equal(found, Call(context, member, path).IsSuccess);
+    }
+
+    // Misuse, so it throws even when the call would be refused.
+    [Fact]
+    public void InvalidArguments_Throw()
+    {
+        ImportContext context = Context(token: new CancellationToken(canceled: true));
+
+        Assert.Contains("default(VfsPath)", Assert.Throws<ArgumentException>("source", () => context.ResolveAsset(default)).Message, StringComparison.Ordinal);
+        Assert.Throws<ArgumentNullException>("name", () => context.ResolveAsset(_hero, null!));
+    }
+
+    private static Result Call(ImportContext context, string member, string path) => member switch
+    {
+        nameof(ImportContext.ReadFile) => context.ReadFile(VfsPath.Parse(path)).ToResult(),
+        nameof(ImportContext.ResolveAsset) => context.ResolveAsset(VfsPath.Parse(path)).ToResult(),
+        _ => throw new ArgumentException(member, nameof(member)),
+    };
+
+    /// <summary>Asserts that one read is recorded, and what it is.</summary>
+    private void AssertRecord(string path, ImportReadKind kind, long length, byte[] sha256)
+    {
+        ImportRead record = Assert.Single(_reads.ToList());
+        Assert.Equal((path, kind, length), (record.Path.ToString(), record.Kind, record.Length));
+        Assert.Equal(sha256, record.Sha256.ToArray());
+    }
+
+    /// <summary>
+    /// Makes a directory hold exactly some entries, separated by spaces: <c>a/</c> is a folder and <c>a</c> a file that
+    /// holds its name, or the text after <c>=</c>. <c>-</c>: there is no directory.
+    /// </summary>
+    private void Put(string directory, string entries)
+    {
+        string prefix = VfsPath.Parse(directory).RelativePath is { Length: > 0 } relative ? relative + "/" : string.Empty;
+        if (prefix.Length > 0)
+        {
+            foreach (VfsEntry old in _files.List(prefix[..^1]).GetValueOrDefault([]))
+            {
+                Assert.True(_files.Delete(prefix + old.Name).IsSuccess);
+            }
+
+            _ = _files.Delete(prefix[..^1]);
+            if (entries == "-")
+            {
+                return;
+            }
+
+            Assert.True(_files.CreateDirectory(prefix[..^1]).IsSuccess);
+        }
+
+        foreach (string entry in entries.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] parts = entry.Split('=');
+            string text = parts.Length == 1 ? entry : parts[1] == "sidecar" ? Sidecar : parts[1];
+            Assert.True((entry[^1] == '/'
+                ? _files.CreateDirectory(prefix + entry[..^1])
+                : _files.WriteAllBytes(prefix + parts[0], Encoding.UTF8.GetBytes(text))).IsSuccess);
+        }
+    }
+
+    private void Write(string path, string contents) =>
+        Assert.True(_files.WriteAllBytes(VfsPath.Parse(path).RelativePath, Encoding.UTF8.GetBytes(contents)).IsSuccess);
+
+    private ImportContext Context(ImportLimits? limits = null, CancellationToken? token = null) => new(
+        _mounts,
+        _reads,
+        VfsPath.Parse("res://not/read"),
+        default,
+        default,
+        limits ?? new ImportLimits(),
+        token ?? TestContext.Current.CancellationToken);
+}
