@@ -621,7 +621,7 @@ public sealed class InputMapJsonReadTests
     }
 
     // Record equality with the lists taken out, and then the lists item by item.
-    private static void AssertSame(InputMapDefinition expected, InputMapDefinition actual)
+    internal static void AssertSame(InputMapDefinition expected, InputMapDefinition actual)
     {
         Assert.Equal(expected with { Contexts = [] }, actual with { Contexts = [] });
         AssertItems(expected.Contexts, actual.Contexts, (context, read) =>

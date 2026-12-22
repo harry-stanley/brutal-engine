@@ -19,7 +19,8 @@ internal static class InputMapJson
     /// <summary>The deepest nesting <see cref="Read"/> takes, in objects and arrays, the root object included.</summary>
     public const int MaxDepth = 32;
 
-    private const int FormatVersion = 1;
+    /// <summary>The version of the format that <see cref="Read"/> reads and <see cref="InputMapJsonWriter"/> writes.</summary>
+    public const int FormatVersion = 1;
 
     /// <summary>Reads a definition, checking everything about it but the rules of <see cref="InputMap.Create"/>.</summary>
     /// <param name="utf8Json">The input map's bytes.</param>

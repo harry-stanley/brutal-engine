@@ -70,7 +70,7 @@ public sealed class InputMapTests
 
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
-        Assert.Equal(1000L * ("player".Length + 4 + 2), checksum);
+        Assert.Equal(1000L * ("player".Length + 4 + 2 + 32), checksum);
     }
 
     [Theory]
@@ -220,14 +220,14 @@ public sealed class InputMapTests
         Assert.Equal(first, list[0]);
     }
 
-    // Reads every member of the map, folding each result into the checksum.
+    // Reads every member of the map that doesn't allocate, folding each result into the checksum.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static long Exercise(InputMap map, int rounds)
     {
         long checksum = 0;
         for (int i = 0; i < rounds; i++)
         {
-            checksum += map.Name.Length + map.ActionCount + map.Definition.Contexts.Count;
+            checksum += map.Name.Length + map.ActionCount + map.Definition.Contexts.Count + map.ContentHash.Length;
         }
 
         return checksum;

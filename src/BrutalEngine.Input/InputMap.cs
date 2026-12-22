@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Input;
@@ -11,16 +12,20 @@ namespace BrutalEngine.Input;
 /// the same. A map holds only what passed the checks, and nothing changes it afterwards.
 /// </para>
 /// <para>
-/// Immutable and safe to use from any thread. <see cref="Create"/> allocates (the copied definition and the tables
-/// its checks use) and so does <see cref="FromJson"/>, so neither runs in a frame; no other member allocates.
+/// Immutable and safe to use from any thread. <see cref="Create"/> allocates (the copied definition, the tables its
+/// checks use and the JSON it hashes) and so do <see cref="FromJson"/> and <see cref="ToJson"/>, so none of them runs in
+/// a frame; no other member allocates.
 /// </para>
 /// </remarks>
 public sealed class InputMap
 {
+    private readonly byte[] _contentHash;
+
     private InputMap(InputMapDefinition definition, int actionCount)
     {
         Definition = definition;
         ActionCount = actionCount;
+        _contentHash = SHA256.HashData(InputMapJsonWriter.Write(definition));
     }
 
     /// <summary>
@@ -35,6 +40,16 @@ public sealed class InputMap
 
     /// <summary>The number of actions in the map, across all its contexts: 0 to 4,096.</summary>
     public int ActionCount { get; }
+
+    /// <summary>
+    /// The SHA-256 hash of the bytes <see cref="ToJson"/> returns, 32 bytes: it identifies the map's content. Computed
+    /// once, by <see cref="Create"/>.
+    /// </summary>
+    /// <remarks>
+    /// Maps with the same content have the same hash on every machine, whether they were created in code or read from a
+    /// file, and whatever the file's layout.
+    /// </remarks>
+    public ReadOnlySpan<byte> ContentHash => _contentHash;
 
     /// <summary>
     /// Copies a definition and checks the rules of the map, its actions and their bindings, creating a map from the copy.
@@ -165,4 +180,26 @@ public sealed class InputMap
         Result<InputMapDefinition> definition = InputMapJson.Read(utf8Json);
         return definition.IsSuccess ? Create(definition.Value) : definition.Error;
     }
+
+    /// <summary>
+    /// Writes the map as JSON in its canonical form: maps with the same content give the same bytes, on every machine.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The format is the one <see cref="FromJson"/> reads, indented by 2 spaces, with <c>\n</c> line breaks, none after
+    /// the last bracket, and no byte-order mark. <c>version</c> comes first, then each object's properties in the order
+    /// its definition record declares them, with a composite's parts in the order of <see cref="CompositePart"/>, whatever
+    /// their order in <see cref="Definition"/>. A property at its default is left out, but a processor always has all its
+    /// arguments. A number is the shortest that reads back as the same <see cref="float"/>, and <c>-0</c>, which equals 0,
+    /// is written as <c>0</c>. A character of a control's text that isn't ASCII, or is one of
+    /// <c>" ' &amp; + &lt; &gt; `</c>, is written as <c>\uXXXX</c>, and a <c>\</c> as <c>\\</c>.
+    /// </para>
+    /// <para>
+    /// <see cref="FromJson"/> reads the result back as a map with the same content and the same bytes, unless it is over
+    /// the 1 MiB <see cref="FromJson"/> takes, as only a map with thousands of actions, bindings or processors is.
+    /// </para>
+    /// <para>Safe to call from any thread. Allocates.</para>
+    /// </remarks>
+    /// <returns>The JSON as UTF-8, in a new array on each call.</returns>
+    public byte[] ToJson() => InputMapJsonWriter.Write(Definition);
 }

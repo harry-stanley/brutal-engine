@@ -109,8 +109,10 @@ BrutalEngine.Input.InputControl.IsDelta.get -> bool
 BrutalEngine.Input.InputControl.Kind.get -> BrutalEngine.Input.ControlKind
 BrutalEngine.Input.InputMap
 BrutalEngine.Input.InputMap.ActionCount.get -> int
+BrutalEngine.Input.InputMap.ContentHash.get -> System.ReadOnlySpan<byte>
 BrutalEngine.Input.InputMap.Definition.get -> BrutalEngine.Input.InputMapDefinition!
 BrutalEngine.Input.InputMap.Name.get -> string!
+BrutalEngine.Input.InputMap.ToJson() -> byte[]!
 BrutalEngine.Input.InputMapDefinition
 BrutalEngine.Input.InputMapDefinition.<Clone>$() -> BrutalEngine.Input.InputMapDefinition!
 BrutalEngine.Input.InputMapDefinition.Contexts.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputContextDefinition!>!
