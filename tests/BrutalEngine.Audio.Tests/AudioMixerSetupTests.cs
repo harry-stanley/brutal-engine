@@ -148,6 +148,7 @@ public sealed class AudioMixerSetupTests
     [InlineData("empty parent", "bus 1 'wind': its parent '' isn't a bus of the setup")]
     [InlineData("master under a bus", "bus 1 'master': it must have no parent")]
     [InlineData("master under itself", "bus 1 'master': it must have no parent")]
+    [InlineData("master under no bus", "bus 1 'master': it must have no parent")]
     public void EachRule_NamesTheBus(string rule, string problem)
     {
         AudioBusSetup master = new() { Name = "master" };
@@ -175,6 +176,7 @@ public sealed class AudioMixerSetupTests
             "empty parent" => Between(_wind with { Parent = "" }),
             "master under a bus" => Between(master with { Parent = "sfx" }),
             "master under itself" => Between(master with { Parent = "master" }),
+            "master under no bus" => Between(master with { Parent = "rain" }),
             _ => throw new ArgumentOutOfRangeException(nameof(rule), rule, "No such rule."),
         };
         var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
@@ -319,6 +321,31 @@ public sealed class AudioMixerSetupTests
         string longest = new('W', 64);
         AssertInvalid(Between(_wind with { Name = longest }), $"bus 1 '{longest}': {NameRule}");
         AssertInvalid(Between(_wind with { Name = longest + "W" }), $"bus 1 '{longest}...': {NameRule}");
+    }
+
+    // Each as the 64th character of a name, the last one shown. The upper-case ones before it make every name invalid.
+    [Fact]
+    public void BadName_EveryCharacter_IsShownOrEscaped()
+    {
+        string start = new('W', 63);
+        for (int code = 0; code <= char.MaxValue; code++)
+        {
+            char c = (char)code;
+            string shown = char.IsAscii(c) && !char.IsControl(c) ? c.ToString() : $"\\u{code:X4}";
+
+            AssertInvalid(new() { Buses = [new() { Name = start + c }] }, $"bus 0 '{start}{shown}': {NameRule}");
+        }
+    }
+
+    [Fact]
+    public void Resolve_KeepsTheEffectsItChecked()
+    {
+        ChangingList<AudioEffectSettings> effects = new([_limiter], [_badFilter]);
+
+        ResolvedBus[] resolved = new AudioMixerSetup { Buses = [_wind with { Effects = effects }] }.Resolve().Value;
+
+        Assert.Equal([_limiter], resolved[0].Bus.Effects);
+        Assert.Equal([_badFilter], effects);
     }
 
     [Fact]

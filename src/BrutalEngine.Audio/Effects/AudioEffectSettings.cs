@@ -17,8 +17,8 @@ namespace BrutalEngine.Audio.Effects;
 /// </para>
 /// <para>
 /// A plain value: the factories check nothing except a null name. The ranges of the settings, and the grammar
-/// <c>[a-z0-9._-]{1,64}</c> of a custom effect's name, are the ones a mixer setup will be checked against; the engine has
-/// no mixer setup and plays no effects yet.
+/// <c>[a-z0-9._-]{1,64}</c> of a custom effect's name, are the ones <see cref="AudioMixerSetup.FromJson"/> checks; the
+/// engine takes no mixer setup and plays no effects yet.
 /// </para>
 /// <para>
 /// Equality compares the kind and that kind's payload; names compare ordinally, so their case counts. Immutable and safe
