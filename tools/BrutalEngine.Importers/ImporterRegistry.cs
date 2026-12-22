@@ -66,19 +66,19 @@ public sealed class ImporterRegistry
     /// the first such extension, and the types of both importers.
     /// </exception>
     /// <remarks>
-    /// The checks are made in this order: <see langword="null"/>, frozen, the rules, the id, the extensions. An exception
-    /// from <see cref="IImporter.Info"/> or its list of extensions isn't caught. Whatever is thrown, the registry stays as
-    /// it was.
+    /// The checks are made in this order: <see langword="null"/>, frozen, the rules, the id, the extensions. Frozen is
+    /// checked again after the rules, so an importer whose <see cref="IImporter.Info"/> freezes this registry is refused
+    /// too. An exception from <see cref="IImporter.Info"/> or its list of extensions isn't caught. Whatever is thrown,
+    /// nothing is added.
     /// </remarks>
     public void Add(IImporter importer)
     {
         ArgumentNullException.ThrowIfNull(importer);
-        if (IsFrozen)
-        {
-            throw new InvalidOperationException($"{importer.GetType()} can't be registered: the registry is frozen");
-        }
-
+        ThrowIfFrozen(importer);
         ImporterInfo info = ReadInfo(importer);
+
+        // Reading the declaration ran the importer's own code, which may have frozen this registry.
+        ThrowIfFrozen(importer);
         if (_byId.TryGetValue(info.Id, out RegisteredImporter? owner))
         {
             throw new InvalidOperationException(
@@ -184,6 +184,17 @@ public sealed class ImporterRegistry
         }
 
         return longest;
+    }
+
+    /// <summary>Refuses an importer when the registry is frozen.</summary>
+    /// <param name="importer">The importer.</param>
+    /// <exception cref="InvalidOperationException">The registry is frozen.</exception>
+    private void ThrowIfFrozen(IImporter importer)
+    {
+        if (IsFrozen)
+        {
+            throw new InvalidOperationException($"{importer.GetType()} can't be registered: the registry is frozen");
+        }
     }
 
     /// <summary>Reads an importer's declaration, once, and checks it.</summary>

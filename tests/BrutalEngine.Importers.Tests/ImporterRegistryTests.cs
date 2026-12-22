@@ -206,6 +206,26 @@ public sealed class ImporterRegistryTests
     }
 
     [Fact]
+    public void Add_ImporterFreezesTheRegistry_Refused()
+    {
+        TestImporter image = new("image", ".png");
+        ImporterRegistry registry = new();
+        registry.Add(image);
+
+        // The list is read after Info itself, the last of the importer's own code that Add runs.
+        TestImporter freezing = new(TestImporter.Declare("new", new LiveList(() =>
+        {
+            registry.Freeze();
+            return ".new";
+        })));
+
+        Assert.EndsWith("the registry is frozen", Assert.Throws<InvalidOperationException>(() => registry.Add(freezing)).Message, StringComparison.Ordinal);
+        Assert.Equal([image], registry.Importers);
+        Assert.Null(registry.FindById("new"));
+        Assert.Null(registry.FindForPath(VfsPath.Parse("res://a.new")));
+    }
+
+    [Fact]
     public void Info_IsReadOnceAndCopied()
     {
         List<string> extensions = [".one"];
