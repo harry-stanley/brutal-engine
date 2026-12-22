@@ -81,15 +81,22 @@ public readonly record struct AudioPlayOptions
     /// <value>
     /// <see cref="AudioTime.Immediate"/> by default, meaning as soon as the mixer takes the voice, and so does any frame
     /// below 0. When a later frame has passed by then, the voice skips what it would have played since, repeats included,
-    /// so it stays in time with the others; one that would have ended makes no sound.
+    /// so it stays in time with the others; one that would have ended makes no sound. A frame that passes while the voice is
+    /// paused isn't late: the voice starts when it's resumed, and skips nothing.
     /// </value>
     public AudioTime StartAt { get; init; }
 
-    /// <summary>The length of the fade-in from silence, in seconds.</summary>
-    /// <value>0 by default, meaning no fade-in; from 0 to 60.</value>
+    /// <summary>
+    /// The length of the fade-in from silence, in seconds. It rises evenly from the voice's first frame on; a voice that
+    /// starts late skips the part of it that has passed.
+    /// </summary>
+    /// <value>0 by default, meaning no fade-in; from 0 to 60. A fade-in shorter than 5 ms takes 5 ms.</value>
     public float FadeInSeconds { get; init; }
 
-    /// <summary>Whether the voice starts paused, ready to be resumed later.</summary>
+    /// <summary>
+    /// Whether the voice starts paused: it makes no sound and stays at <see cref="StartFrame"/> until it's resumed with
+    /// <see cref="IAudioEngine.SetPaused"/>.
+    /// </summary>
     /// <value><see langword="false"/> by default.</value>
     public bool StartPaused { get; init; }
 
