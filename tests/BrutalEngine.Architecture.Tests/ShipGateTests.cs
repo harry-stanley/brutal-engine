@@ -39,8 +39,8 @@ public sealed class ShipGateTests
     };
 
     /// <summary>
-    /// Every form of src/Directory.Build.props the release-version rule can't read, with a part of the reason. A row that
-    /// needs a group of its own closes the fixture's group and opens another.
+    /// At least one form of src/Directory.Build.props for each reason the release-version rule gives for not reading it,
+    /// with a part of that reason. A row that needs a group of its own closes the fixture's group and opens another.
     /// </summary>
     public static TheoryData<string, string> UnreadableReleaseVersions
     {
