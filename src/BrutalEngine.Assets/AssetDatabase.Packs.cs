@@ -84,7 +84,7 @@ public sealed partial class AssetDatabase
             throw new InvalidOperationException($"Pack {pack.Name} isn't mounted in this asset database.");
         }
 
-        if (_records.Find(record => record.Pack == pack) is AssetRecord loaded)
+        if (_records.Find(record => record?.Pack == pack) is AssetRecord loaded)
         {
             throw new InvalidOperationException($"Pack {pack.Name} can't be unmounted, because its asset {loaded.Id} is loaded.");
         }

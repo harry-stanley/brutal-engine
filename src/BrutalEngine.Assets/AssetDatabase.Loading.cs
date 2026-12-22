@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
@@ -12,10 +13,11 @@ namespace BrutalEngine.Assets;
 /// <content>Loading assets, and reading them through their handles.</content>
 public sealed partial class AssetDatabase
 {
-    // Every loaded asset, by its handle's slot. No slot is given back yet, so this is also the order they were loaded in.
-    private readonly List<AssetRecord> _records = [];
+    // Every loaded asset, by its handle's slot; null for a slot that was given back and isn't used again yet.
+    private readonly List<AssetRecord?> _records = [];
     private readonly Dictionary<AssetId, AssetRecord> _loaded = [];
     private readonly HandleAllocator _handles = new();
+    private long _loadNumber;
 
     /// <summary>
     /// Loads an asset on the calling thread, and returns when it's loaded: reads its content from its pack, checks it,
@@ -184,7 +186,7 @@ public sealed partial class AssetDatabase
 
         // What can run out of memory comes before the loader runs: keeping the object it makes can't fail then, so the
         // object can't be lost. The list's doubling sets the capacity of all three.
-        AssetRecord record = new(id, source.Pack, loader);
+        AssetRecord record = new(id, source.Pack, loader, _loadNumber++);
         _records.EnsureCapacity(_records.Count + 1);
         _loaded.EnsureCapacity(_records.Capacity);
         _handles.EnsureCapacity(_records.Capacity);
@@ -209,7 +211,17 @@ public sealed partial class AssetDatabase
         record.Asset = made.Value;
         record.Content = content;
         record.Handle = _handles.Allocate();
-        _records.Add(record);
+        int slot = (int)record.Handle.Index;
+        if (slot == _records.Count)
+        {
+            _records.Add(record);
+        }
+        else
+        {
+            // A slot that an unloaded asset gave back.
+            _records[slot] = record;
+        }
+
         _loaded.Add(id, record);
         return record;
     }
@@ -229,7 +241,8 @@ public sealed partial class AssetDatabase
             throw new StaleHandleException(handle.Value);
         }
 
-        AssetRecord record = _records[(int)handle.Value.Index];
+        // A valid handle's slot has a record.
+        AssetRecord record = _records[(int)handle.Value.Index]!;
         asset = record.Asset as T ?? throw new ArgumentException(
             $"{handle} is a handle from another asset database: here, it is the handle of asset {record.Id}, whose object isn't a {typeof(T)}.",
             nameof(handle));
@@ -239,9 +252,8 @@ public sealed partial class AssetDatabase
     // Releases every loaded asset, the last loaded first.
     private void ReleaseAll()
     {
-        for (int i = _records.Count - 1; i >= 0; i--)
+        foreach (AssetRecord record in _loaded.Values.OrderByDescending(record => record.LoadNumber))
         {
-            AssetRecord record = _records[i];
             try
             {
                 record.Loader.Release(record.Asset!, AssetReleaseReason.DatabaseDisposed);

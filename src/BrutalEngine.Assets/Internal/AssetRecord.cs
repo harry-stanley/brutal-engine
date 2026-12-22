@@ -11,13 +11,17 @@ namespace BrutalEngine.Assets.Internal;
 /// <param name="id">The asset's id.</param>
 /// <param name="pack">The mounted pack the asset was read from.</param>
 /// <param name="loader">The slot of the loader that makes the object, and later releases it.</param>
-internal sealed class AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader)
+/// <param name="loadNumber">A number above that of every record made before.</param>
+internal sealed class AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader, long loadNumber)
 {
     internal AssetId Id { get; } = id;
 
     internal AssetPack Pack { get; } = pack;
 
     internal LoaderSlot Loader { get; } = loader;
+
+    /// <summary>Its place in the order of loading: the higher of two was loaded later.</summary>
+    internal long LoadNumber { get; } = loadNumber;
 
     /// <summary>The object the loader made; <see langword="null"/> only until it has.</summary>
     internal object? Asset { get; set; }
