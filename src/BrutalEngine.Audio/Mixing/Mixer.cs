@@ -88,7 +88,10 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// <value>A multiple of <see cref="BlockFrames"/>, read with acquire semantics.</value>
     internal AudioTime NextFrame => new(Volatile.Read(ref _nextFrame));
 
-    /// <summary>Gets the number of plays whose start frame had passed when the mixer took them. Audio thread only.</summary>
+    /// <summary>
+    /// Gets the number of plays whose start frame had passed when the mixer took them, those paused by then left out. Audio
+    /// thread only.
+    /// </summary>
     internal long LateStarts { get; private set; }
 
     // Sound, both: _memory is live until Dispose, after which no member is used, and holds a block of samples, then
@@ -145,7 +148,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             }
             else if (voice.Voice == command.Voice)
             {
-                Change(ref voice, in command);
+                Change(ref voice, in command, blockStart);
             }
         }
 
@@ -181,30 +184,22 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             LoopStartFrame = entry.LoopStartFrame,
             LoopsLeft = entry.Loops,
             Position = entry.StartFrame,
-            StartAt = Math.Max(command.Frame, blockStart),
+            StartAt = command.Frame > 0 ? command.Frame : blockStart,
             Reported = AudioVoiceState.Pending,
             Volume = command.GetParameter(AudioCommand.VolumeWord),
             Pan = command.GetParameter(AudioCommand.PanWord),
             Fade = fadeIn > 0f ? new GainRamp(0f).To(1f, FadeFrames(fadeIn)) : new GainRamp(1f),
         };
         ChangeSides(ref voice);
-        ChangePause(ref voice, in command);
-        if (!voice.IsPaused && command.Frame > 0 && command.Frame < blockStart)
-        {
-            LateStarts++;
-            if (!voice.Advance(blockStart - command.Frame))
-            {
-                Finish(ref voice);
-            }
-        }
+        ChangePause(ref voice, in command, blockStart);
     }
 
-    private void Change(ref MixVoice voice, in AudioCommand command)
+    private void Change(ref MixVoice voice, in AudioCommand command, long blockStart)
     {
         switch (command.Kind)
         {
             case AudioCommandKind.SetPaused:
-                ChangePause(ref voice, in command);
+                ChangePause(ref voice, in command, blockStart);
                 break;
             case AudioCommandKind.SetVolume:
                 voice.Volume = command.GetParameter(AudioCommand.VolumeWord);
@@ -228,9 +223,15 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
 
     // Only a change starts a ramp: asked again and again to pause, a voice still falls silent. A pause that finds the voice
     // silent, right behind a resume in the same block, has nothing to ramp down, so the clip doesn't move.
-    private void ChangePause(ref MixVoice voice, in AudioCommand command)
+    private void ChangePause(ref MixVoice voice, in AudioCommand command, long blockStart)
     {
         bool paused = command.Parameters[AudioCommand.PausedWord] != 0;
+        if (voice.IsPaused && !paused)
+        {
+            // A start that has passed by now passed during the pause, so it isn't late.
+            voice.StartAt = Math.Max(voice.StartAt, blockStart);
+        }
+
         if (paused != voice.IsPaused || !voice.HasStarted)
         {
             voice.IsPaused = paused;
@@ -241,6 +242,17 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     // Adds a voice's part of the block, and reports its state when that has changed.
     private void Mix(ref MixVoice voice, long blockStart)
     {
+        // A late start is known only here, with all of the block's commands taken: one behind the play can have paused it.
+        if (!voice.HasStarted && !voice.IsPaused && voice.StartAt < blockStart)
+        {
+            LateStarts++;
+            if (!voice.Advance(blockStart - voice.StartAt))
+            {
+                Finish(ref voice);
+                return;
+            }
+        }
+
         // Each turn plays up to the clip's end, the silence of a pause or the block's end; a repeat goes on right behind the
         // clip's end.
         int done = (int)Math.Clamp(voice.StartAt - blockStart, 0, BlockFrames);

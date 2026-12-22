@@ -190,6 +190,38 @@ public sealed class VoicePauseTests
         Assert.Equal(0, rig.Engine.Mixer.LateStarts);
     }
 
+    // The game plays for frame 1,100 when 1,024 are mixed, and makes its calls behind that. The mixer has 1,280 when it
+    // takes them all in one block. Only a voice that was never paused is late, by 180 frames.
+    [Theory]
+    [InlineData(new[] { true }, 3_000, 0)]
+    [InlineData(new[] { true }, 100, 0)]
+    [InlineData(new[] { true, false }, 3_000, 0)]
+    [InlineData(new[] { true, false }, 100, 0)]
+    [InlineData(new[] { true, false, true }, 100, 0)]
+    [InlineData(new[] { false }, 3_000, 180)]
+    [InlineData(new bool[0], 3_000, 180)]
+    public void Pause_BehindALatePlay_KeepsItFromBeingLate(bool[] calls, int clipFrames, int late)
+    {
+        using EngineRig rig = new();
+        _ = rig.Render(1_024);
+        rig.Engine.Update();
+        Assert.Equal(new AudioTime(1_024), rig.Engine.Time);
+        AudioVoice voice = rig.Engine.Play(Ramp(rig, clipFrames), new AudioPlayOptions { StartAt = new AudioTime(1_100) });
+        Assert.All(calls, paused => Assert.True(rig.Engine.SetPaused(voice, paused)));
+        _ = rig.Render(BlockFrames);
+        rig.Engine.Update();
+        if (calls is [.., true])
+        {
+            Assert.All(rig.Render(2 * BlockFrames), sample => Assert.Equal(0f, sample));
+            Assert.Equal(AudioVoiceState.Paused, rig.Engine.GetState(voice));
+            Assert.True(rig.Engine.SetPaused(voice, false));
+            rig.Engine.Update();
+        }
+
+        AssertFrames(2 * BlockFrames, t => late + t < clipFrames ? RampFrame(late + t) : default, rig.Render(2 * BlockFrames));
+        Assert.Equal(late > 0 ? 1 : 0, rig.Engine.Mixer.LateStarts);
+    }
+
     [Fact]
     public void Change_WhilePaused_IsInPlaceAtTheResume()
     {
