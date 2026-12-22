@@ -52,6 +52,11 @@ BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Failed = 3 -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Loaded = 2 -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Loading = 1 -> BrutalEngine.Assets.AssetState
+BrutalEngine.Assets.IAssetLoader<T>
+BrutalEngine.Assets.IAssetLoader<T>.Kind.get -> BrutalEngine.Assets.AssetKind
+BrutalEngine.Assets.IAssetLoader<T>.Load(in BrutalEngine.Assets.AssetLoadContext context) -> BrutalEngine.Core.Result<T!>
+BrutalEngine.Assets.IAssetLoader<T>.Release(T! asset, BrutalEngine.Assets.AssetReleaseReason reason) -> void
+BrutalEngine.Assets.IAssetLoader<T>.Traits.get -> BrutalEngine.Assets.AssetLoaderTraits
 BrutalEngine.Assets.Packs.AssetPack
 BrutalEngine.Assets.Packs.AssetPack.Dispose() -> void
 BrutalEngine.Assets.Packs.AssetPack.EntryCount.get -> int

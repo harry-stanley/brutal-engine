@@ -34,6 +34,28 @@ public sealed class LoaderContractTests
     ];
 
     [Fact]
+    public void Interface_MatchesNote()
+    {
+        Type type = typeof(IAssetLoader<>);
+        Type parameter = Assert.Single(type.GetGenericArguments());
+
+        Assert.True(type.IsPublic && type.IsInterface);
+        Assert.Empty(type.GetInterfaces());
+
+        // where T : class, invariant and with no other constraint.
+        Assert.Equal(GenericParameterAttributes.ReferenceTypeConstraint, parameter.GenericParameterAttributes);
+        Assert.Empty(parameter.GetGenericParameterConstraints());
+        Assert.Equal(
+            [
+                "BrutalEngine.Assets.AssetKind Kind { get; }",
+                "BrutalEngine.Assets.AssetLoaderTraits Traits { get; }",
+                "BrutalEngine.Core.Result`1[T] Load(in BrutalEngine.Assets.AssetLoadContext& context)",
+                "System.Void Release(T asset, BrutalEngine.Assets.AssetReleaseReason reason)",
+            ],
+            Members(type, PublicDeclared | BindingFlags.NonPublic));
+    }
+
+    [Fact]
     public void Traits_MatchesNote()
     {
         Type type = typeof(AssetLoaderTraits);
@@ -287,6 +309,44 @@ public sealed class LoaderContractTests
     }
 
     [Fact]
+    public void FakeLoader_LoadsThroughContext()
+    {
+        AssetId paletteId = SortedIds()[2];
+        Palette palette = new("warm");
+        FakeDatabase database = new();
+        database.Add(SortedIds()[0], new Palette("cold"));
+        Handle paletteHandle = database.Add(paletteId, palette);
+        SpriteLoader loader = new();
+
+        AssetId[] dependencies = [SortedIds()[0], paletteId];
+        CancellationToken token = TestContext.Current.CancellationToken;
+
+        Result<Sprite> loaded = Load(loader, "sprites/hero.png", [7, 8, 9], dependencies, database, token);
+
+        Assert.True(loaded.IsSuccess);
+        Sprite sprite = loaded.Value;
+        Assert.Equal("sprites/hero.png", sprite.Name);
+        Assert.Equal([7, 8, 9], sprite.Pixels);
+        Assert.Same(palette, sprite.Palette);
+        Assert.Equal(new AssetHandle<Palette>(paletteHandle), sprite.PaletteHandle);
+
+        // Bad content and a cancelled load are the loader's own failed results.
+        Result<Sprite> failed = Load(loader, "sprites/empty.png", [], [], database, token);
+        Assert.Equal(new EngineError(ErrorKind.InvalidData, "sprites/empty.png has no pixels"), failed.Error);
+        Result<Sprite> cancelled = Load(loader, "sprites/hero.png", [7], dependencies, database, new CancellationToken(canceled: true));
+        Assert.Equal(new EngineError(ErrorKind.Cancelled, "sprites/hero.png is no longer wanted"), cancelled.Error);
+
+        // Release is given the object and the reason, whichever it is.
+        AssetReleaseReason[] reasons = Enum.GetValues<AssetReleaseReason>();
+        foreach (AssetReleaseReason reason in reasons)
+        {
+            Release(loader, sprite, reason);
+        }
+
+        Assert.Equal(reasons.Select(reason => (sprite, reason)), loader.Released);
+    }
+
+    [Fact]
     public void Lookups_DoNotAllocate()
     {
         AssetId[] ids = SortedIds();
@@ -413,6 +473,18 @@ public sealed class LoaderContractTests
     private static AssetLoadContext Context(FakeDatabase database, AssetId[] dependencies) => new(
         Id(SubjectText), AssetKind.Bytes, "data/subject.bin", [1, 2, 3], dependencies, database, TestContext.Current.CancellationToken);
 
+    // Through the interface, as the database calls a loader.
+    private static Result<T> Load<T>(
+        IAssetLoader<T> loader, string name, byte[] data, AssetId[] dependencies, FakeDatabase database, CancellationToken token)
+        where T : class
+    {
+        AssetLoadContext context = new(Id(SubjectText), loader.Kind, name, data, dependencies, database, token);
+        return loader.Load(in context);
+    }
+
+    private static void Release<T>(IAssetLoader<T> loader, T asset, AssetReleaseReason reason)
+        where T : class => loader.Release(asset, reason);
+
     // Five ids in ascending order. Neighbours differ in the low half only, in the high half only or in both, and some
     // halves have their top bit set, so an order that isn't AssetId's puts them elsewhere.
     private static AssetId[] SortedIds() =>
@@ -482,4 +554,36 @@ public sealed class LoaderContractTests
 
     private sealed record AnimatedSprite(string Name, byte[] Pixels, Palette Palette, AssetHandle<Palette> PaletteHandle)
         : Sprite(Name, Pixels, Palette, PaletteHandle);
+
+    /// <summary>A loader that uses all of the contract: its last dependency is the sprite's palette.</summary>
+    private sealed class SpriteLoader : IAssetLoader<Sprite>
+    {
+        public List<(Sprite Asset, AssetReleaseReason Reason)> Released { get; } = [];
+
+        public AssetKind Kind => AssetKind.FromCode("sprt");
+
+        public AssetLoaderTraits Traits => new() { Thread = AssetLoadThread.OwnerThread, RecreateOnDeviceLoss = true };
+
+        public Result<Sprite> Load(in AssetLoadContext context)
+        {
+            if (context.CancellationToken.IsCancellationRequested)
+            {
+                return new EngineError(ErrorKind.Cancelled, $"{context.Name} is no longer wanted");
+            }
+
+            if (context.Data.IsEmpty)
+            {
+                return new EngineError(ErrorKind.InvalidData, $"{context.Name} has no pixels");
+            }
+
+            AssetId palette = context.Dependencies[^1];
+            return new Sprite(
+                context.Name,
+                context.Data.ToArray(),
+                context.GetDependency<Palette>(palette),
+                context.GetDependencyHandle<Palette>(palette));
+        }
+
+        public void Release(Sprite asset, AssetReleaseReason reason) => Released.Add((asset, reason));
+    }
 }
