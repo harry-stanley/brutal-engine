@@ -8,8 +8,8 @@ namespace BrutalEngine.Assets;
 
 /// <summary>
 /// An asset's content for a loader that reads it piece by piece while the asset is in use, such as long audio. A loader
-/// in <see cref="AssetContentMode.Stream"/> mode gets one for each load, keeps it, and opens streams from it
-/// (docs/design/assets.md section 4).
+/// in <see cref="AssetContentMode.Stream"/> mode gets one for each load (<see cref="AssetLoadContext.Content"/>), keeps
+/// it, and opens streams from it (docs/design/assets.md section 4).
 /// </summary>
 /// <remarks>
 /// <para>

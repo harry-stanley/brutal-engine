@@ -22,8 +22,8 @@ public readonly record struct AssetLoaderTraits
 
     /// <summary>
     /// How the loader gets the asset's content; <see cref="AssetContentMode.Bytes"/> by default
-    /// (<see cref="AssetLoadContext.Data"/>). <see cref="AssetContentMode.Stream"/> is reserved for now:
-    /// <see cref="AssetLoadContext"/> has no content source yet, so a loader that asks for it gets no content.
+    /// (<see cref="AssetLoadContext.Data"/>). With <see cref="AssetContentMode.Stream"/> it gets a source to open streams
+    /// from instead (<see cref="AssetLoadContext.Content"/>).
     /// </summary>
     public AssetContentMode Content { get; init; }
 

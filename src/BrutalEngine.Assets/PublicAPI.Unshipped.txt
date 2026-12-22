@@ -27,6 +27,7 @@ BrutalEngine.Assets.AssetKind.Value.get -> uint
 BrutalEngine.Assets.AssetLoadContext
 BrutalEngine.Assets.AssetLoadContext.AssetLoadContext() -> void
 BrutalEngine.Assets.AssetLoadContext.CancellationToken.get -> System.Threading.CancellationToken
+BrutalEngine.Assets.AssetLoadContext.Content.get -> BrutalEngine.Assets.AssetContentSource?
 BrutalEngine.Assets.AssetLoadContext.Data.get -> System.ReadOnlySpan<byte>
 BrutalEngine.Assets.AssetLoadContext.Dependencies.get -> System.ReadOnlySpan<BrutalEngine.Assets.AssetId>
 BrutalEngine.Assets.AssetLoadContext.GetDependency<TDep>(BrutalEngine.Assets.AssetId id) -> TDep!
