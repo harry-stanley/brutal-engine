@@ -136,7 +136,10 @@ BrutalEngine.Input.InputProcessor.Kind.get -> BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.InputProcessor.X.get -> float
 BrutalEngine.Input.InputProcessor.Y.get -> float
 BrutalEngine.Input.InputService
+BrutalEngine.Input.InputService.BeginFixedStep() -> void
 BrutalEngine.Input.InputService.BeginFrame(BrutalEngine.Platform.PlatformEventBatch events, System.TimeSpan frameDelta) -> void
+BrutalEngine.Input.InputService.Fixed.get -> BrutalEngine.Input.InputView!
+BrutalEngine.Input.InputService.FixedStepCount.get -> long
 BrutalEngine.Input.InputService.Frame.get -> BrutalEngine.Input.InputView!
 BrutalEngine.Input.InputService.FrameCount.get -> long
 BrutalEngine.Input.InputService.GetAxis1D(string! name) -> BrutalEngine.Input.Axis1DAction
@@ -156,8 +159,12 @@ BrutalEngine.Input.InputView.GetPressCount(BrutalEngine.Input.ButtonAction actio
 BrutalEngine.Input.InputView.GetValue(BrutalEngine.Input.Axis1DAction action) -> float
 BrutalEngine.Input.InputView.GetValue(BrutalEngine.Input.Axis2DAction action) -> System.Numerics.Vector2
 BrutalEngine.Input.InputView.IsPressed(BrutalEngine.Input.ButtonAction action) -> bool
+BrutalEngine.Input.InputView.Kind.get -> BrutalEngine.Input.InputViewKind
 BrutalEngine.Input.InputView.WasPressed(BrutalEngine.Input.ButtonAction action) -> bool
 BrutalEngine.Input.InputView.WasReleased(BrutalEngine.Input.ButtonAction action) -> bool
+BrutalEngine.Input.InputViewKind
+BrutalEngine.Input.InputViewKind.FixedStep = 1 -> BrutalEngine.Input.InputViewKind
+BrutalEngine.Input.InputViewKind.Frame = 0 -> BrutalEngine.Input.InputViewKind
 BrutalEngine.Input.MouseSnapshot
 BrutalEngine.Input.MouseSnapshot.Buttons.get -> BrutalEngine.Platform.MouseButtons
 BrutalEngine.Input.MouseSnapshot.Buttons.init -> void

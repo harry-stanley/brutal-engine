@@ -104,6 +104,12 @@ public sealed partial class InputServiceTests
         return null;
     }
 
+    private static object? BeginFixedStep(InputService service)
+    {
+        service.BeginFixedStep();
+        return null;
+    }
+
     private static object? BeginFrame(InputService service, TimeSpan frameDelta)
     {
         service.BeginFrame(default, frameDelta);

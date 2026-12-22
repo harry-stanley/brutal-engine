@@ -98,7 +98,7 @@ internal static class ControlText
     // the character form folds.
     private static string WriteKeycode(uint code) =>
         Rune.TryCreate(code, out Rune rune) && IsWrittenAsCharacter(rune, out uint folded) && folded == code
-            ? "keycode:" + rune.ToString()
+            ? "keycode:" + rune
             : "keycode:0x" + code.ToString("X8", CultureInfo.InvariantCulture);
 
     // Whether the one-character form carries `rune`: not white space, a control (NUL, not a character, is one) or a
