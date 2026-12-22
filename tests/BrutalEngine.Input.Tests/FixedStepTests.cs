@@ -204,19 +204,20 @@ public sealed partial class FixedStepTests
         rig.AssertBothViews("jump", "", "idle | held +1", "step", "idle | idle -", "step", "idle | idle");
     }
 
-    // Every read on both views, over every kind of edge, delta and level, with 0 to 3 steps in a frame.
+    // Every read on both views, over every kind of edge, delta and level, with 0 to 3 steps in a frame and a rebase after every
+    // tenth, while a key is held. Every other one comes after a frame without a step, whose edges are still pending.
     [Fact]
     public void FramesAndSteps_DoNotAllocate()
     {
         ButtonRig rig = new(Map(
             Button("jump", "key:Space"), Button("menu", "key:Down") with { KeyRepeat = true }, Button("next", "mouse-wheel:Y+"),
-            Axis("steer", "axis1d=key:A,key:Space"), Axis("zoom", "mouse-wheel:Y scale=2,2"), Axis("look", $"{Look} normalize"),
+            Button("aim", "key:W"), Axis("steer", "axis1d=key:A,key:W"), Axis("zoom", "mouse-wheel:Y scale=2,2"), Axis("look", $"{Look} normalize"),
             Axis("point", "vector2=mouse-position:X,mouse-position:Y")));
         InputService service = rig.Service;
-        ButtonAction[] buttons = [.. ((string[])["jump", "menu", "next"]).Select(service.GetButton)];
+        ButtonAction[] buttons = [.. ((string[])["jump", "menu", "next", "aim"]).Select(service.GetButton)];
         Axis1DAction[] axes = [.. ((string[])["steer", "zoom"]).Select(service.GetAxis1D)];
         Axis2DAction[] axes2D = [.. ((string[])["look", "point"]).Select(service.GetAxis2D)];
-        InputBatch batch = Keys("+Space -Space +Down ~Down -Down wheel=0,1.5 move=3,4");
+        InputBatch batch = Keys("-W +Space -Space +Down ~Down -Down wheel=0,1.5 move=3,4 +W");
         _ = Exercise(4);
 
         // A collection between warm-up and the window rebuilds any cache that only a weak handle keeps.
@@ -228,8 +229,9 @@ public sealed partial class FixedStepTests
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
 
-        // Every four frames: 4 jumps, 8 presses of the menu and 6 notches. The fixed steps get as many.
-        Assert.Equal((250 * 18, 250 * 18), (presses, fixedPresses));
+        // A frame has 4 presses by keys. It has 1 or 2 notches in turn, starting over with 1 after a rebase: 1,499 in all. The
+        // fixed steps get as many, but for the 50 frames before a rebase that had no step: 1 notch in the first, 2 in the others.
+        Assert.Equal((4000 + 1499, 4000 + 1499 - (50 * 4) - 99), (presses, fixedPresses));
         Assert.True(checksum > 0);
 
         (long Presses, long FixedPresses, double Checksum) Exercise(int frames)
@@ -242,6 +244,13 @@ public sealed partial class FixedStepTests
                 for (int step = i % 4; step < 3; step++)
                 {
                     service.BeginFixedStep();
+                    fixedPresses += Read(service.Fixed, ref checksum);
+                }
+
+                if (i % 10 == 7)
+                {
+                    service.Rebase();
+                    presses += Read(service.Frame, ref checksum);
                     fixedPresses += Read(service.Fixed, ref checksum);
                 }
             }
