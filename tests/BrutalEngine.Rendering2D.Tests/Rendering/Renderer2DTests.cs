@@ -6,6 +6,7 @@ using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
+using BrutalEngine.Rendering2D.Internal.Planning;
 using BrutalEngine.Rendering2D.Tests.Planning;
 using Xunit;
 
@@ -147,8 +148,11 @@ public sealed class Renderer2DTests
     {
         using RendererRig rig = new();
 
-        // The documented 24 bytes per sprite, without the fixed part.
-        Assert.Equal(999 * 24, LiveBytes(1_000) - LiveBytes(1));
+        // The documented 28 bytes per sprite, without the fixed part.
+        Assert.Equal(999 * 28, LiveBytes(1_000) - LiveBytes(1));
+
+        // And the documented 300 or so managed bytes per view, with its place in the drawing order.
+        Assert.InRange(Unsafe.SizeOf<PlannedView>() + sizeof(int), 280, 320);
 
         long LiveBytes(int sprites)
         {

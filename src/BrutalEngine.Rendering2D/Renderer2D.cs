@@ -12,8 +12,8 @@ namespace BrutalEngine.Rendering2D;
 /// <summary>The 2D renderer of one graphics device (docs/design/rendering2d.md, section 1).</summary>
 /// <remarks>
 /// <para>
-/// The renderer doesn't draw yet: it holds how each layer sorts, the working memory that sorting and batching a frame's
-/// sprites needs, and the GPU objects every sprite draw shares (the sprite shader, its pipelines for
+/// The renderer doesn't draw yet: it holds how each layer sorts, the working memory that planning a frame's views
+/// needs (their sprites sorted and batched), and the GPU objects every sprite draw shares (the sprite shader, its pipelines for
 /// <see cref="TextureFormat.Rgba8UnormSrgb"/> and <see cref="TextureFormat.Bgra8UnormSrgb"/> targets, two samplers and a
 /// white texture).
 /// </para>
@@ -32,8 +32,9 @@ namespace BrutalEngine.Rendering2D;
 /// checks come last.
 /// </para>
 /// <para>
-/// Allocation: <see cref="Create"/> allocates the renderer, its GPU objects and its unmanaged memory, 24 bytes per sprite
-/// of <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part. <see cref="Device"/>,
+/// Allocation: <see cref="Create"/> allocates the renderer, with managed room for
+/// <see cref="Renderer2DOptions.MaxViews"/> views, its GPU objects and its unmanaged memory, 28 bytes per sprite of
+/// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> and a fixed part. <see cref="Device"/>,
 /// <see cref="WhiteTexture"/>, <see cref="GetLayerSort"/> and <see cref="SetLayerSort"/> allocate nothing, except the
 /// exception when one throws.
 /// </para>
@@ -43,13 +44,13 @@ public sealed class Renderer2D : IDisposable
     private readonly ThreadAffinity _owner;
     private readonly GraphicsDevice _device;
     private readonly SpriteGpuObjects _gpu;
-    private readonly SpritePlanScratch _scratch;
+    private readonly FramePlan _plan;
 
     // One mode per layer, by the layer's value. Batched is 0, so a new array holds the default.
     private readonly LayerSortMode[] _layerSort = new LayerSortMode[RenderLayer.Count];
     private bool _disposed;
 
-    // The caller checked the options and the device, on the device's thread. The scratch frees itself when it fails
+    // The caller checked the options and the device, on the device's thread. The plan frees itself when it fails
     // part-way, so a constructor that throws leaves nothing allocated; the objects then stay the caller's.
     private Renderer2D(Renderer2DOptions options, LogCategory log, SpriteGpuObjects gpu)
     {
@@ -57,7 +58,7 @@ public sealed class Renderer2D : IDisposable
         _device = options.Device;
         Log = log;
         _gpu = gpu;
-        _scratch = new SpritePlanScratch(options.Allocator ?? new HeapAllocator(), options.MaxInstancesPerFrame);
+        _plan = new FramePlan(options.Allocator ?? new HeapAllocator(), options.MaxViews, options.MaxInstancesPerFrame);
     }
 
     /// <summary>The device the renderer was created with.</summary>
@@ -222,7 +223,7 @@ public sealed class Renderer2D : IDisposable
         }
 
         _disposed = true;
-        _scratch.Dispose();
+        _plan.Dispose();
         _gpu.Dispose();
     }
 
