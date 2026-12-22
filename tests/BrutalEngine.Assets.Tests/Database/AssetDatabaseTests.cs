@@ -21,15 +21,20 @@ public sealed class AssetDatabaseTests : IDisposable
 {
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(30);
 
-    private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
+    private readonly RecordingSink _sink = new();
+    private readonly Logger _logger;
 
-    // The databases of the member rows have the first pack mounted and not the second.
+    // The databases of the member rows have the first pack mounted and not the second. The third one's asset is loaded.
     private readonly AssetPack _mounted = Open("mounted.bepack", TestPacks.FirstId);
     private readonly AssetPack _unmounted = Open("unmounted.bepack", TestPacks.SecondId);
+    private readonly AssetPack _inUse = Open("in-use.bepack", TestPacks.ThirdId);
+    private AssetHandle<BytesAsset> _loaded;
+
+    public AssetDatabaseTests() => _logger = new(new LoggerOptions { Sinks = [_sink] });
 
     // Every public instance member, read by reflection and named with its parameter types, so a new member or a new
     // overload without a case in Call fails its rows. The flag is whether the call's arguments are valid. Only a member
-    // that takes an object has the invalid row, with a null: the queries take any id.
+    // that takes an object or a handle has the invalid row, with a null: the members that take an id take any.
     public static TheoryData<string, bool> Members()
     {
         TheoryData<string, bool> rows = [];
@@ -37,19 +42,23 @@ public sealed class AssetDatabaseTests : IDisposable
         foreach (MethodInfo method in typeof(AssetDatabase).GetMethods(Declared))
         {
             rows.Add(method.ToString()!, true);
-            if (method.GetParameters().Any(p => !p.ParameterType.IsValueType && !p.ParameterType.IsByRef))
+            if (method.GetParameters().Any(p => TakesNull(p.ParameterType)))
             {
                 rows.Add(method.ToString()!, false);
             }
         }
 
         return rows;
+
+        static bool TakesNull(Type type) =>
+            (!type.IsValueType && !type.IsByRef) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(AssetHandle<>));
     }
 
     public void Dispose()
     {
         _mounted.Dispose();
         _unmounted.Dispose();
+        _inUse.Dispose();
         _logger.Dispose();
     }
 
@@ -69,6 +78,25 @@ public sealed class AssetDatabaseTests : IDisposable
         Assert.Equal(typeof(BytesLoader), LoaderType(database, "BLOB"));
         InvalidOperationException taken = Assert.Throws<InvalidOperationException>(() => database.RegisterLoader(new TestLoader("BLOB")));
         Assert.Contains($"{typeof(BytesLoader)} is registered already", taken.Message, StringComparison.Ordinal);
+
+        // The smallest and the largest limit.
+        AssetDatabase.Create(new() { Logger = _logger, MaxAssetBytes = 1 }).Value.Dispose();
+        AssetDatabase.Create(new() { Logger = _logger, MaxAssetBytes = 2_147_483_591 }).Value.Dispose();
+        Assert.Equal(1_610_612_736, new AssetDatabaseOptions { Logger = _logger }.MaxAssetBytes);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(2_147_483_592)]
+    [InlineData(long.MaxValue)]
+    public void Create_MaxAssetBytesOutOfRange_Throws(long bytes)
+    {
+        ArgumentOutOfRangeException refused = Assert.Throws<ArgumentOutOfRangeException>(
+            () => AssetDatabase.Create(new() { Logger = _logger, MaxAssetBytes = bytes }));
+
+        Assert.Equal(("options", bytes), (refused.ParamName, refused.ActualValue));
+        Assert.Contains("AssetDatabaseOptions.MaxAssetBytes must be from 1 to Array.MaxLength (2,147,483,591)", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -391,6 +419,18 @@ public sealed class AssetDatabaseTests : IDisposable
             case "Boolean TryGetKind(BrutalEngine.Assets.AssetId, BrutalEngine.Assets.AssetKind ByRef)":
                 Assert.True(database.TryGetKind(AssetId.Parse(TestPacks.FirstId), out _));
                 break;
+            case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] LoadNow[T](BrutalEngine.Assets.AssetId)":
+                Assert.Equal(_loaded, database.LoadNow<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)).Value);
+                break;
+            case "Boolean TryGet[T](BrutalEngine.Assets.AssetHandle`1[T], T ByRef)":
+                Assert.True(database.TryGet(valid ? _loaded : default, out _));
+                break;
+            case "T Get[T](BrutalEngine.Assets.AssetHandle`1[T])":
+                Assert.NotNull(database.Get(valid ? _loaded : default));
+                break;
+            case "BrutalEngine.Assets.AssetId GetId[T](BrutalEngine.Assets.AssetHandle`1[T])":
+                Assert.Equal(AssetId.Parse(TestPacks.ThirdId), database.GetId(valid ? _loaded : default));
+                break;
             case "Void Dispose()":
                 database.Dispose();
                 break;
@@ -399,8 +439,8 @@ public sealed class AssetDatabaseTests : IDisposable
         }
     }
 
-    // "Dispose" of "Void Dispose()", and "RegisterLoader" of "Void RegisterLoader[T](...)".
-    private static string NameOf(string member) => member.Split(' ', '[', '(')[1];
+    // "Dispose" of "Void Dispose()", and "LoadNow" of "BrutalEngine.Core.Result`1[...] LoadNow[T](...)".
+    private static string NameOf(string member) => member.Split('(')[0].Split(' ')[^1].Split('[')[0];
 
     private static LoaderSlot Slot(AssetDatabase database, string kind)
     {
@@ -419,8 +459,10 @@ public sealed class AssetDatabaseTests : IDisposable
     }
 
     // A pack with one BLOB asset, whose content is the bytes 3, 1, 2.
-    private static AssetPack Open(string name, string id) =>
-        AssetPack.Open(new MemoryStream(PackWriter.Write([new(id, "BLOB", [3, 1, 2])])), name).Value;
+    private static AssetPack Open(string name, string id) => Open(name, new PackEntry(id, "BLOB", [3, 1, 2]));
+
+    private static AssetPack Open(string name, params PackEntry[] entries) =>
+        AssetPack.Open(new MemoryStream(PackWriter.Write(entries)), name).Value;
 
     private AssetDatabase Create() => AssetDatabase.Create(new() { Logger = _logger }).Value;
 
@@ -428,6 +470,10 @@ public sealed class AssetDatabaseTests : IDisposable
     {
         AssetDatabase database = Create();
         database.MountPack(_mounted).ThrowIfFailed();
+        database.MountPack(_inUse).ThrowIfFailed();
+
+        // The first load of every database gives the same handle.
+        _loaded = database.LoadNow<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)).Value;
         return database;
     }
 

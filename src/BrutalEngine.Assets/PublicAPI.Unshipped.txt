@@ -8,8 +8,12 @@ BrutalEngine.Assets.AssetContentSource.OpenRead() -> BrutalEngine.Core.Result<Sy
 BrutalEngine.Assets.AssetDatabase
 BrutalEngine.Assets.AssetDatabase.Contains(BrutalEngine.Assets.AssetId id) -> bool
 BrutalEngine.Assets.AssetDatabase.Dispose() -> void
+BrutalEngine.Assets.AssetDatabase.Get<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> T!
+BrutalEngine.Assets.AssetDatabase.GetId<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Assets.AssetId
+BrutalEngine.Assets.AssetDatabase.LoadNow<T>(BrutalEngine.Assets.AssetId id) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.MountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> BrutalEngine.Core.Result
 BrutalEngine.Assets.AssetDatabase.RegisterLoader<T>(BrutalEngine.Assets.IAssetLoader<T!>! loader) -> void
+BrutalEngine.Assets.AssetDatabase.TryGet<T>(BrutalEngine.Assets.AssetHandle<T!> handle, out T? asset) -> bool
 BrutalEngine.Assets.AssetDatabase.TryGetKind(BrutalEngine.Assets.AssetId id, out BrutalEngine.Assets.AssetKind kind) -> bool
 BrutalEngine.Assets.AssetDatabase.UnmountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> void
 BrutalEngine.Assets.AssetDatabaseOptions
@@ -18,6 +22,8 @@ BrutalEngine.Assets.AssetDatabaseOptions.AssetDatabaseOptions() -> void
 BrutalEngine.Assets.AssetDatabaseOptions.Equals(BrutalEngine.Assets.AssetDatabaseOptions? other) -> bool
 BrutalEngine.Assets.AssetDatabaseOptions.Logger.get -> BrutalEngine.Core.Logging.Logger!
 BrutalEngine.Assets.AssetDatabaseOptions.Logger.init -> void
+BrutalEngine.Assets.AssetDatabaseOptions.MaxAssetBytes.get -> long
+BrutalEngine.Assets.AssetDatabaseOptions.MaxAssetBytes.init -> void
 BrutalEngine.Assets.AssetHandle<T>
 BrutalEngine.Assets.AssetHandle<T>.AssetHandle() -> void
 BrutalEngine.Assets.AssetHandle<T>.Equals(BrutalEngine.Assets.AssetHandle<T!> other) -> bool

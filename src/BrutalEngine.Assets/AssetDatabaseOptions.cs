@@ -1,4 +1,5 @@
 using System;
+using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 
 namespace BrutalEngine.Assets;
@@ -11,20 +12,36 @@ namespace BrutalEngine.Assets;
 public sealed record AssetDatabaseOptions
 {
     /// <summary>
-    /// The logger for the database's messages, which will be in the category <c>Assets</c>. The database logs nothing
-    /// yet, and never disposes the logger.
+    /// The logger for the database's messages, in the category <c>Assets</c>: an error for each exception a loader throws.
+    /// The database never disposes the logger. A message is lost when the logger is disposed before the database.
     /// </summary>
     /// <value>Required; must not be <see langword="null"/>.</value>
     public required Logger Logger { get; init; }
 
-    /// <summary>Throws if an option is missing; returns normally otherwise. Safe to call from any thread.</summary>
+    /// <summary>
+    /// The most bytes an asset's uncompressed content may have. Loading an asset with more fails with
+    /// <see cref="ErrorKind.Unsupported"/>, before anything of it is read or a buffer allocated.
+    /// </summary>
+    /// <value>From 1 to <see cref="Array.MaxLength"/>; 1,610,612,736 (1.5 GiB) by default.</value>
+    public long MaxAssetBytes { get; init; } = 3L << 29;
+
+    /// <summary>
+    /// Throws if an option is missing or out of range; returns normally otherwise. Safe to call from any thread.
+    /// </summary>
     /// <exception cref="ArgumentNullException"><see cref="Logger"/> is <see langword="null"/>. The message names it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="MaxAssetBytes"/> is out of range. The message names it.</exception>
     internal void Validate()
     {
         const string Parameter = "options";
         if (Logger is null)
         {
             throw new ArgumentNullException(Parameter, "AssetDatabaseOptions.Logger must not be null.");
+        }
+
+        if (MaxAssetBytes < 1 || MaxAssetBytes > Array.MaxLength)
+        {
+            throw new ArgumentOutOfRangeException(
+                Parameter, MaxAssetBytes, "AssetDatabaseOptions.MaxAssetBytes must be from 1 to Array.MaxLength (2,147,483,591).");
         }
     }
 }

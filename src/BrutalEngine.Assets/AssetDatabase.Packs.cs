@@ -56,7 +56,7 @@ public sealed partial class AssetDatabase
         for (int i = 0; i < pack.EntryCount; i++)
         {
             AssetPackEntry entry = pack.GetEntry(i);
-            _catalogue.Add(entry.Id, new CatalogueEntry(pack, entry.Kind));
+            _catalogue.Add(entry.Id, new CatalogueEntry(pack, i, entry.Kind));
         }
 
         return Result.Success;
@@ -72,11 +72,12 @@ public sealed partial class AssetDatabase
     {
         ThrowIfUnusable("AssetDatabase.UnmountPack");
         ArgumentNullException.ThrowIfNull(pack);
-        if (!_packs.Remove(pack))
+        if (!_packs.Contains(pack))
         {
             throw new InvalidOperationException($"Pack {pack.Name} isn't mounted in this asset database.");
         }
 
+        _packs.Remove(pack);
         for (int i = 0; i < pack.EntryCount; i++)
         {
             _catalogue.Remove(pack.GetEntry(i).Id);
@@ -115,6 +116,6 @@ public sealed partial class AssetDatabase
         return found;
     }
 
-    // One asset of the catalogue: the mounted pack that has it, and its kind.
-    private readonly record struct CatalogueEntry(AssetPack Pack, AssetKind Kind);
+    // One asset of the catalogue: the mounted pack that has it, its entry there, and its kind.
+    private readonly record struct CatalogueEntry(AssetPack Pack, int Index, AssetKind Kind);
 }
