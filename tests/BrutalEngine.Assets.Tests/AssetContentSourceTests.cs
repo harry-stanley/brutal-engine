@@ -36,6 +36,7 @@ public sealed class AssetContentSourceTests
         AssetContentSource source = new(pack, SourceIndex);
 
         Stream first = source.OpenRead().Value;
+        Assert.Equal(0, pack.ReadLockHolds); // Opening reads nothing.
         byte[] start = new byte[10];
         first.ReadExactly(start);
         using Stream second = source.OpenRead().Value;
@@ -54,6 +55,18 @@ public sealed class AssetContentSourceTests
         Assert.Equal(1_000, source.Length);
         Assert.Equal(1_000, second.Length);
         Assert.False(second.CanWrite);
+    }
+
+    [Fact]
+    public void OpenRead_EmptyEntry_GivesAnEmptyStream()
+    {
+        using AssetPack pack = Open([]);
+        AssetContentSource source = new(pack, SourceIndex);
+
+        using Stream stream = source.OpenRead().Value;
+
+        Assert.Equal(0, source.Length);
+        Assert.Equal(-1, stream.ReadByte());
     }
 
     [Fact]
