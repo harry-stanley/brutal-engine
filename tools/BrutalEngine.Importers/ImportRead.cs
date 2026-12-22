@@ -9,9 +9,14 @@ namespace BrutalEngine.Importers;
 /// </summary>
 /// <param name="Path">The path, always a <c>res://</c> one.</param>
 /// <param name="Kind">What was found there.</param>
-/// <param name="Length">The length of the file in bytes; 0 for <see cref="ImportReadKind.Absent"/>.</param>
+/// <param name="Length">
+/// The length of the file in bytes; 0 for <see cref="ImportReadKind.Absent"/>. A file that was too long to read (its
+/// <paramref name="Sha256"/> is empty) has the length its stream claimed. If the stream claimed none, or too small a one,
+/// it is how many bytes had been read when it was refused: one more than the import may read.
+/// </param>
 /// <param name="Sha256">
-/// The SHA-256 of the file's bytes, 32 bytes long; empty for <see cref="ImportReadKind.Absent"/>.
+/// The SHA-256 of the file's bytes, 32 bytes long; empty for <see cref="ImportReadKind.Absent"/> and for a file that was
+/// too long to read.
 /// </param>
 /// <remarks>
 /// <para>

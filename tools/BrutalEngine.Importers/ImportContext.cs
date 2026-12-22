@@ -19,16 +19,33 @@ namespace BrutalEngine.Importers;
 /// </para>
 /// <para>
 /// <b>Reads.</b> <see cref="ReadSource"/> and <see cref="ReadFile"/> read a whole file into new memory, which belongs to
-/// the caller: the context keeps no file contents. Each file they read, and each path where they found no file, is
-/// recorded as an <see cref="ImportRead"/>, once however often it is read. What is recorded is what the outputs depend
-/// on. Reads aren't held to <see cref="Limits"/> yet, and don't look at <see cref="CancellationToken"/>.
+/// the caller: the context keeps no file contents. Each file they read or refuse for its length, and each path where
+/// they found no file, is recorded as an <see cref="ImportRead"/>, once however often it is read. What is recorded is
+/// what the outputs depend on.
+/// </para>
+/// <para>
+/// <b>Limits.</b> A successful read costs its bytes of <see cref="ImportLimits.MaxReadBytes"/>, every time the file is
+/// read; a failed one costs none, so a file that is too long for what is left doesn't stop a shorter one after it. Each
+/// <see cref="ReadFile"/> costs one of <see cref="ImportLimits.MaxReadFiles"/> as soon as it tries to open the file,
+/// whatever comes of it. One that is refused before that costs none, and neither does <see cref="ReadSource"/>.
+/// </para>
+/// <para>
+/// <b>Changes.</b> A file that is read again must still be what it was. If it has other bytes, is gone or has appeared
+/// since, the read fails, because the outputs would mix two versions; the record stays as it was.
 /// </para>
 /// <para><b>Allocation.</b> The two reads allocate; the properties don't.</para>
 /// </remarks>
 public sealed class ImportContext
 {
+    // A read's first buffer. What a stream claims about its length is believed no further than this until its bytes come.
+    private const int FirstBufferBytes = 64 * 1024;
+
     private readonly VirtualFileSystem _files;
     private readonly ReadRecorder _reads;
+
+    // What the reads so far have cost of MaxReadBytes and MaxReadFiles.
+    private long _readBytes;
+    private int _readFiles;
 
     /// <summary>Creates the context of one import.</summary>
     /// <param name="files">Where files are read from.</param>
@@ -84,8 +101,14 @@ public sealed class ImportContext
     public CancellationToken CancellationToken { get; }
 
     /// <summary>Reads the source: the file at <see cref="SourcePath"/>.</summary>
-    /// <returns>Its bytes, read again on every call; or a failure, as <see cref="ReadFile"/> returns it.</returns>
-    public Result<ReadOnlyMemory<byte>> ReadSource() => Read(SourcePath);
+    /// <returns>
+    /// Its bytes, read again on every call; or a failure, as <see cref="ReadFile"/> returns it. The source is also held to
+    /// <see cref="ImportLimits.MaxSourceBytes"/>.
+    /// </returns>
+    /// <remarks>
+    /// What <see cref="ReadFile"/> says about the length a stream claims, and about exceptions, holds here too.
+    /// </remarks>
+    public Result<ReadOnlyMemory<byte>> ReadSource() => Read(SourcePath, isSource: true);
 
     /// <summary>Reads another file the source needs, such as an image that a tileset names.</summary>
     /// <param name="path">The file's path. Only <c>res://</c> files can be read in an import.</param>
@@ -98,70 +121,194 @@ public sealed class ImportContext
     /// something else once the file is there.
     /// </description></item>
     /// <item><description>
-    /// <see cref="ErrorKind.InvalidData"/>: the path isn't a <c>res://</c> one. A failure and not an exception, because
-    /// the path can come from a source. The file isn't opened, and nothing is recorded.
+    /// <see cref="ErrorKind.InvalidData"/>: the path isn't a <c>res://</c> one, or the import has made the
+    /// <see cref="ImportLimits.MaxReadFiles"/> reads it may. A failure and not an exception, because both can come from a
+    /// source. The file isn't opened, and nothing is recorded.
     /// </description></item>
     /// <item><description>
-    /// <see cref="ErrorKind.Io"/> when reading fails part way, and any other failure to open the file as the file system
-    /// gives it, such as <see cref="ErrorKind.Unavailable"/>. Nothing is recorded: it says nothing about the file.
+    /// <see cref="ErrorKind.InvalidData"/>: the file is longer than what is left of
+    /// <see cref="ImportLimits.MaxReadBytes"/>, or than <see cref="Array.MaxLength"/>. The message names the file's length
+    /// and the tightest limit. A file whose stream knows its length is refused before it is read, any other one as soon
+    /// as one byte too many has come. Recorded with that length and without a hash.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="ErrorKind.Unavailable"/>, "... changed during the import": the path was read before, and what is there
+    /// now isn't what was there then.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="ErrorKind.Cancelled"/>: the <see cref="CancellationToken"/> was cancelled before the read. The file isn't
+    /// opened, and nothing is recorded. A read that has begun isn't stopped.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="ErrorKind.Io"/> when reading or closing the file fails, and any other failure to open it as the file
+    /// system gives it, such as <see cref="ErrorKind.Unavailable"/>. Nothing is recorded: it says nothing about the file.
     /// </description></item>
     /// </list>
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
+    /// <remarks>
+    /// <para>
+    /// The length a stream claims can only refuse a file. What is returned, counted and recorded are the bytes that come
+    /// until its end, which is the first read that gives none.
+    /// </para>
+    /// <para>
+    /// An exception of the file's stream other than an <see cref="IOException"/> or an
+    /// <see cref="UnauthorizedAccessException"/> isn't turned into a failure, and neither is any exception that the file
+    /// system throws instead of opening the file: it reaches the caller. A stream that was opened is closed, and nothing is
+    /// recorded. Only a <see cref="NotSupportedException"/> from the stream's length has a meaning: it isn't known.
+    /// </para>
+    /// </remarks>
     public Result<ReadOnlyMemory<byte>> ReadFile(VfsPath path) => path.IsDefault
         ? throw new ArgumentException("The path is default(VfsPath), which is not a path.", nameof(path))
-        : Read(path);
+        : Read(path, isSource: false);
 
     /// <summary>Reads a file and records what was found.</summary>
     /// <param name="path">The file's path.</param>
+    /// <param name="isSource">Whether it is read as the source, which decides the limits it is held to.</param>
     /// <returns>As <see cref="ReadFile"/> documents.</returns>
-    private Result<ReadOnlyMemory<byte>> Read(VfsPath path)
+    private Result<ReadOnlyMemory<byte>> Read(VfsPath path, bool isSource)
     {
+        if (CancellationToken.IsCancellationRequested)
+        {
+            return new EngineError(ErrorKind.Cancelled, $"'{path}' wasn't read: the import was cancelled");
+        }
+
         if (!string.Equals(path.Scheme, "res", StringComparison.Ordinal))
         {
             return new EngineError(ErrorKind.InvalidData, $"'{path}' can't be read in an import: only res:// files can");
         }
 
-        // TODO(#853): hold reads to Limits and the cancellation token, and refuse a file that changed since it was read.
+        if (!isSource)
+        {
+            if (_readFiles == Limits.MaxReadFiles)
+            {
+                return new EngineError(
+                    ErrorKind.InvalidData,
+                    $"'{path}' can't be read: the import has made the {Limits.MaxReadFiles} reads that MaxReadFiles allows");
+            }
+
+            _readFiles++;
+        }
+
         Result<Stream> opened = _files.OpenRead(path);
         if (!opened.TryGetValue(out Stream? stream))
         {
-            if (opened.Error.Kind == ErrorKind.NotFound)
-            {
-                _reads.AddAbsent(path);
-            }
-
-            return opened.Error;
+            return opened.Error.Kind == ErrorKind.NotFound && _reads.AddAbsent(path).TryGetError(out EngineError appeared)
+                ? appeared
+                : opened.Error;
         }
 
-        Result<byte[]> read = ReadToEnd(stream, path);
+        long left = Limits.MaxReadBytes - _readBytes;
+        long max = Math.Min(isSource ? Math.Min(Limits.MaxSourceBytes, left) : left, Array.MaxLength);
+        Result<byte[]?> read = ReadToEnd(stream, path, max, out long length, out bool isExact);
         if (!read.TryGetValue(out byte[]? contents))
         {
             return read.Error;
         }
 
-        _reads.AddFile(path, contents);
+        // Recorded only now that the stream is closed: a file that couldn't be closed is an I/O failure like any other.
+        Result recorded = contents is null ? _reads.AddTooLong(path, length, isExact) : _reads.AddFile(path, contents);
+        if (recorded.TryGetError(out EngineError changed))
+        {
+            return changed;
+        }
+
+        if (contents is null)
+        {
+            string over = isSource && max == Limits.MaxSourceBytes ? $"the MaxSourceBytes of {max}"
+                : max == left ? $"the {left} left of the MaxReadBytes of {Limits.MaxReadBytes}"
+                : $"the {max} that an array can hold";
+            return new EngineError(
+                ErrorKind.InvalidData,
+                $"'{path}' is too long: its length is {(isExact ? string.Empty : "at least ")}{length}, over {over}");
+        }
+
+        _readBytes += contents.Length;
         return new ReadOnlyMemory<byte>(contents);
     }
 
-    /// <summary>Reads a stream to its end and disposes it, whatever happens.</summary>
+    /// <summary>Reads a stream to its end, or until it is too long, and disposes it, whatever happens.</summary>
     /// <param name="stream">The stream.</param>
     /// <param name="path">The file's path, for the message.</param>
-    /// <returns>Its bytes in an array of their own, or <see cref="ErrorKind.Io"/>.</returns>
-    private static Result<byte[]> ReadToEnd(Stream stream, VfsPath path)
+    /// <param name="max">The most bytes it may have: at most <see cref="Array.MaxLength"/>.</param>
+    /// <param name="length">How many bytes it has. When it is too long, what it claims or how many were read.</param>
+    /// <param name="isExact">Whether <paramref name="length"/> is all of it, rather than what was read of it.</param>
+    /// <returns>
+    /// Its bytes in an array of their own; <see langword="null"/> when it is too long; or <see cref="ErrorKind.Io"/>.
+    /// </returns>
+    private static Result<byte[]?> ReadToEnd(Stream stream, VfsPath path, long max, out long length, out bool isExact)
     {
+        length = 0;
+        isExact = true;
         try
         {
             using (stream)
             {
-                using MemoryStream contents = new();
-                stream.CopyTo(contents);
-                return contents.ToArray();
+                long claimed = ClaimedLength(stream);
+                if (claimed > max)
+                {
+                    length = claimed;
+                    return (byte[]?)null;
+                }
+
+                byte[] buffer = new byte[Math.Min(claimed < 0 ? max : claimed, FirstBufferBytes)];
+                int count = 0;
+                while (true)
+                {
+                    if (count < buffer.Length)
+                    {
+                        int read = stream.Read(buffer, count, buffer.Length - count);
+                        if (read == 0)
+                        {
+                            break;
+                        }
+
+                        count += read;
+                        continue;
+                    }
+
+                    // The buffer is full, which it is at the end of a stream that told the truth: one more byte decides.
+                    int next = stream.ReadByte();
+                    if (next < 0)
+                    {
+                        break;
+                    }
+
+                    if (count == max)
+                    {
+                        length = max + 1;
+                        isExact = false;
+                        return (byte[]?)null;
+                    }
+
+                    // Doubled, but not past the claim, and past the claim not past the limit: both are above count.
+                    Array.Resize(ref buffer, (int)Math.Min(claimed > count ? claimed : max, Math.Max(count * 2L, FirstBufferBytes)));
+                    buffer[count++] = (byte)next;
+                }
+
+                length = count;
+                Array.Resize(ref buffer, count);
+                return buffer;
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return new EngineError(ErrorKind.Io, $"'{path}' can't be read: {exception.Message}", exception.HResult);
+        }
+    }
+
+    /// <summary>Gives the length a stream claims, which may be wrong.</summary>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The length, or a negative number when the stream doesn't know it.</returns>
+    private static long ClaimedLength(Stream stream)
+    {
+        try
+        {
+            return stream.CanSeek ? stream.Length : -1;
+        }
+        catch (NotSupportedException)
+        {
+            return -1;
         }
     }
 }
