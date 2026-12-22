@@ -23,6 +23,11 @@ namespace BrutalEngine.Audio;
 /// same slot and generation, that voice.
 /// </para>
 /// <para>
+/// Buses: a bus doesn't end by itself, so a call with a handle that names no bus of this engine is an error and throws
+/// <see cref="Core.StaleHandleException"/>. One that another engine issued names the bus of this engine with the same slot
+/// and generation, if there is one.
+/// </para>
+/// <para>
 /// Nothing a call asks for reaches the mixer before the next <see cref="Update"/>.
 /// </para>
 /// </remarks>
@@ -45,6 +50,12 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     public AudioTime Time { get; }
+
+    /// <summary>Gets the <c>master</c> bus, which every other bus leads to and which feeds the output.</summary>
+    /// <value>The bus that <see cref="GetBus"/> returns for <c>master</c>.</value>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public AudioBus Master { get; }
 
     /// <summary>
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
@@ -74,8 +85,8 @@ public interface IAudioEngine : IDisposable
     /// samples are freed with the last reference.
     /// </param>
     /// <param name="options">
-    /// How to play it; start from <c>new AudioPlayOptions()</c>. <see cref="AudioPlayOptions.Bus"/>
-    /// and <see cref="AudioPlayOptions.Scope"/> are neither checked nor used yet.
+    /// How to play it; start from <c>new AudioPlayOptions()</c>. <see cref="AudioPlayOptions.Scope"/> is neither checked nor
+    /// used yet.
     /// </param>
     /// <returns>
     /// The voice, never <c>default(AudioVoice)</c>. A rejected one is <see cref="AudioVoiceState.Finished"/> from the start:
@@ -105,6 +116,9 @@ public interface IAudioEngine : IDisposable
     /// An option is outside the range its docs give, or is NaN; or <see cref="AudioPlayOptions.LoopStartFrame"/>, then
     /// <see cref="AudioPlayOptions.StartFrame"/>, isn't less than <see cref="AudioClip.FrameCount"/>. The message names the
     /// option.
+    /// </exception>
+    /// <exception cref="Core.StaleHandleException">
+    /// <see cref="AudioPlayOptions.Bus"/> names no bus of this engine. None at all isn't an error, but <c>sfx</c>.
     /// </exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public AudioVoice Play(AudioClip clip, in AudioPlayOptions options);
@@ -221,4 +235,28 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     public AudioVoiceState GetState(AudioVoice voice);
+
+    /// <summary>Finds a bus of the mixer's setup by its name.</summary>
+    /// <param name="name">
+    /// The exact name, in lower case as every bus's: one of the setup's or of the built-in buses <c>master</c>, <c>music</c>,
+    /// <c>sfx</c>, <c>ui</c> and <c>voice</c>, which every setup has.
+    /// </param>
+    /// <returns>The bus. The handle is the same on every call, so look it up once and keep it.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// There is no such bus. The message quotes the first 64 characters of the name, with everything but printable ASCII
+    /// written as <c>\uXXXX</c>.
+    /// </exception>
+    public AudioBus GetBus(string name);
+
+    /// <summary>Finds a bus of the mixer's setup by its name, if there is one.</summary>
+    /// <param name="name">The exact name, as for <see cref="GetBus"/>.</param>
+    /// <param name="bus">The bus; <c>default(AudioBus)</c> when there is none.</param>
+    /// <returns>Whether there is one.</returns>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
+    public bool TryGetBus(string name, out AudioBus bus);
 }

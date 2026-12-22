@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using BrutalEngine.Audio.Effects;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using Xunit;
@@ -24,6 +26,8 @@ public sealed class AudioEngineOptionsTests : IDisposable
         Assert.Same(_logger, options.Logger);
         Assert.Null(options.Allocator);
         Assert.Same(TimeProvider.System, options.TimeProvider);
+        Assert.Equal(["master", "music", "sfx", "ui", "voice"], options.Setup.Buses.Select(bus => bus.Name));
+        Assert.Equal([AudioEffectSettings.Limiter(new(CeilingDb: -1f, ReleaseMs: 100f))], options.Setup.Buses[0].Effects);
         Assert.Equal(64, options.MaxVoices);
         Assert.Equal(8, options.MaxStreams);
         Assert.Equal(32, options.MaxScopes);
@@ -122,9 +126,15 @@ public sealed class AudioEngineOptionsTests : IDisposable
     [Theory]
     [InlineData("Logger")]
     [InlineData("TimeProvider")]
+    [InlineData("Setup")]
     public void Create_NullOption_Throws(string option)
     {
-        AudioEngineOptions options = option == "Logger" ? Options() with { Logger = null! } : Options() with { TimeProvider = null! };
+        AudioEngineOptions options = option switch
+        {
+            "Logger" => Options() with { Logger = null! },
+            "TimeProvider" => Options() with { TimeProvider = null! },
+            _ => Options() with { Setup = null! },
+        };
 
         ArgumentNullException e = Assert.Throws<ArgumentNullException>(() => AudioEngine.Create(null, options));
 
@@ -141,22 +151,54 @@ public sealed class AudioEngineOptionsTests : IDisposable
         Assert.Equal("options", e.ParamName);
     }
 
+    [Theory]
+    [InlineData("null list", "mixer setup: Buses is null")]
+    [InlineData("volume", "mixer setup: bus 1 'cave': Volume is 5, expected 0 to 4")]
+    [InlineData("effect", "mixer setup: bus 1 'cave': effect 0 (Limiter): CeilingDb isn't valid")]
+    [InlineData("parent", "mixer setup: bus 1 'cave': its parent 'nowhere' isn't a bus of the setup")]
+    [InlineData("cycle", "mixer setup: bus 0 'hall': its parents form a cycle: hall -> cave -> hall")]
+    [InlineData("count", "mixer setup: 65 buses with the built-in ones, expected at most 64")]
+    public void Setup_Invalid_Throws(string broken, string expectedMessage)
+    {
+        AudioBusSetup hall = new() { Name = "hall" };
+        AudioBusSetup cave = new() { Name = "cave", Parent = "hall" };
+        AudioBusSetup[]? buses = broken switch
+        {
+            "null list" => null,
+            "volume" => [hall, cave with { Volume = 5f }],
+            "effect" => [hall, cave with { Effects = [AudioEffectSettings.Limiter(new(CeilingDb: 1f, ReleaseMs: 100f))] }],
+            "parent" => [hall, cave with { Parent = "nowhere" }],
+            "cycle" => [hall with { Parent = "cave" }, cave],
+            _ => [.. Enumerable.Range(0, 60).Select(i => new AudioBusSetup { Name = $"b{i}" })],
+        };
+
+        ArgumentException e = Assert.Throws<ArgumentException>(
+            () => AudioEngine.Create(null, Options() with { Setup = new AudioMixerSetup { Buses = buses! } }));
+
+        Assert.Equal("options", e.ParamName);
+        Assert.StartsWith(expectedMessage, e.Message, StringComparison.Ordinal);
+        Assert.Equal(0, _tracking.TotalAllocationCount);
+    }
+
     // Each row breaks two options that are checked one after the other; the message names the first.
     [Theory]
     [InlineData("Logger", "AudioEngineOptions.Logger must not be null.")]
     [InlineData("TimeProvider", "AudioEngineOptions.TimeProvider must not be null.")]
+    [InlineData("Setup", "AudioEngineOptions.Setup must not be null.")]
     [InlineData("MaxVoices", "AudioEngineOptions.MaxVoices must be from ")]
     [InlineData("MaxStreams", "AudioEngineOptions.MaxStreams must be from ")]
     [InlineData("MaxStreamsAboveMaxVoices", "AudioEngineOptions.MaxStreams must be at most MaxVoices (63).")]
     [InlineData("MaxScopes", "AudioEngineOptions.MaxScopes must be from ")]
     [InlineData("SampleRate", "AudioEngineOptions.SampleRate must be from ")]
     [InlineData("DeviceBufferFrames", "AudioEngineOptions.DeviceBufferFrames must be from ")]
+    [InlineData("CommandCapacity", "AudioEngineOptions.CommandCapacity must be from ")]
     public void Create_TwoBrokenOptions_NamesTheFirstChecked(string first, string expectedMessage)
     {
         AudioEngineOptions options = first switch
         {
             "Logger" => Options() with { Logger = null!, TimeProvider = null! },
-            "TimeProvider" => Options() with { TimeProvider = null!, MaxVoices = 0 },
+            "TimeProvider" => Options() with { TimeProvider = null!, Setup = null! },
+            "Setup" => Options() with { Setup = null!, MaxVoices = 0 },
             "MaxVoices" => Options() with { MaxVoices = 0, MaxStreams = 0 },
 
             // Out of its own range and above MaxVoices: the range check comes first.
@@ -165,6 +207,7 @@ public sealed class AudioEngineOptionsTests : IDisposable
             "MaxScopes" => Options() with { MaxScopes = 0, SampleRate = 1 },
             "SampleRate" => Options() with { SampleRate = 1, DeviceBufferFrames = 1 },
             "DeviceBufferFrames" => Options() with { DeviceBufferFrames = 1, CommandCapacity = 3 },
+            "CommandCapacity" => Options() with { CommandCapacity = 3, Setup = new AudioMixerSetup { Buses = null! } },
             _ => throw new ArgumentOutOfRangeException(nameof(first), first, "No such case."),
         };
 

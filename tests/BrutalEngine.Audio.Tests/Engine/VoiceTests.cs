@@ -27,7 +27,7 @@ public sealed class VoiceTests
         _ = rig.Engine.Play(rig.Clip(), new AudioPlayOptions());
         AudioPlayOptions options = new()
         {
-            Bus = new AudioBus(new Handle(5, 6)),
+            Bus = rig.Engine.GetBus("ui"),
             Scope = new AudioScope(new Handle(7, 8)),
             Priority = 9,
             Volume = 0.5f,
@@ -64,10 +64,11 @@ public sealed class VoiceTests
         Assert.Equal(-0.25f, EngineRig.Parameter(command, 2));
         Assert.Equal(1.5f, EngineRig.Parameter(command, 3));
 
-        // The paused word, a stop's reason, the place of the source, and a word nothing uses yet: the bus, the scope and the
-        // priority aren't sent.
+        // The paused word, a stop's reason, the place of the source, and a word nothing uses yet: the scope and the priority
+        // aren't sent, and the bus is with the source. sfx is the bus of slot 2, and ui that of slot 3.
         Assert.Equal([1u, 0u, 1u, 0u], [command.Parameters[4], command.Parameters[5], command.Parameters[6], command.Parameters[7]]);
         VoiceSource source = rig.Engine.Sources[1];
+        Assert.Equal((2, 3), (rig.Engine.Sources[0].Bus, source.Bus));
         Assert.Equal(voice.Value, source.Voice);
         Assert.Same(clip, source.Clip);
         Assert.Equal(11, source.StartFrame);

@@ -22,7 +22,8 @@ internal sealed class EngineRig : IDisposable
     private readonly Logger _logger;
     private readonly List<AudioClip> _clips = [];
 
-    public EngineRig(int maxVoices = 64, int commandCapacity = 256, int sampleRate = 48_000)
+    /// <summary>Creates the engine, without <paramref name="setup"/> with the five built-in buses and no effects.</summary>
+    public EngineRig(int maxVoices = 64, int commandCapacity = 256, int sampleRate = 48_000, AudioMixerSetup? setup = null)
     {
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Trace });
         EngineMemory = new TrackingAllocator(new HeapAllocator(), "engine");
@@ -36,6 +37,7 @@ internal sealed class EngineRig : IDisposable
             MaxStreams = 1,
             CommandCapacity = commandCapacity,
             SampleRate = sampleRate,
+            Setup = setup ?? new AudioMixerSetup(),
         });
     }
 
