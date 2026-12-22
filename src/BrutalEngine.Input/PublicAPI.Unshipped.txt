@@ -178,6 +178,7 @@ static BrutalEngine.Input.InputControl.TryParse(System.ReadOnlySpan<char> text, 
 static BrutalEngine.Input.InputControl.operator !=(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
 static BrutalEngine.Input.InputControl.operator ==(BrutalEngine.Input.InputControl left, BrutalEngine.Input.InputControl right) -> bool
 static BrutalEngine.Input.InputMap.Create(BrutalEngine.Input.InputMapDefinition! definition) -> BrutalEngine.Core.Result<BrutalEngine.Input.InputMap!>
+static BrutalEngine.Input.InputMap.FromJson(System.ReadOnlySpan<byte> utf8Json) -> BrutalEngine.Core.Result<BrutalEngine.Input.InputMap!>
 static BrutalEngine.Input.InputMapDefinition.operator !=(BrutalEngine.Input.InputMapDefinition? left, BrutalEngine.Input.InputMapDefinition? right) -> bool
 static BrutalEngine.Input.InputMapDefinition.operator ==(BrutalEngine.Input.InputMapDefinition? left, BrutalEngine.Input.InputMapDefinition? right) -> bool
 static BrutalEngine.Input.InputProcessor.Deadzone(float lower, float upper) -> BrutalEngine.Input.InputProcessor

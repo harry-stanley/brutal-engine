@@ -135,6 +135,15 @@ public sealed class InputMapRulesTests
 
     public static TheoryData<string, string> Rejected => Cross(_rejectedNames);
 
+    // Refused names whose text a message doesn't quote as it is, with how it does.
+    public static TheoryData<string, string> QuotedNames => new()
+    {
+        { new string('a', 257), new string('a', 256) + "..." },
+        { "a\nb", "a\\u000Ab" },
+        { "a\uD800b", "a\\uD800b" },
+        { new string('a', 255) + "\U0001F600", new string('a', 255) + "\\uD83D..." },
+    };
+
     public static TheoryData<ControlKind, ActionKind> ControlsByAction => ByAction<ControlKind>();
 
     public static TheoryData<CompositeKind, ActionKind> CompositesByAction => ByAction<CompositeKind>();
@@ -302,17 +311,15 @@ public sealed class InputMapRulesTests
     [MemberData(nameof(Rejected))]
     public void Name_Rejected(string target, string name)
     {
-        Result<InputMap> result = InputMap.Create(NameFixture(target, name));
+        // The two control characters in the names, as a message quotes them.
+        AssertNameRefused(target, name, name.Replace("\t", "\\u0009").Replace("\0", "\\u0000"));
+    }
 
-        Assert.True(result.IsFailure);
-        Assert.Equal(ErrorKind.InvalidData, result.Error.Kind);
-        string location = target switch
-        {
-            "map" => $"input map '{name}': ",
-            "context" => $"input map 'game': context '{name}': ",
-            _ => "input map 'game': context 'second' action 1: ",
-        };
-        Assert.Equal($"{location}name '{name}' doesn't match {Grammar}", result.Error.Message);
+    [Theory]
+    [MemberData(nameof(QuotedNames))]
+    public void Name_Rejected_MessageBoundedAndEscaped(string name, string quoted)
+    {
+        Assert.All(_targets, target => AssertNameRefused(target, name, quoted));
     }
 
     [Theory]
@@ -903,15 +910,63 @@ public sealed class InputMapRulesTests
     }
 
     [Fact]
-    public void SimpleBinding_Parts_OnlyTheirControlsAreChecked()
+    public void SimpleBinding_Parts_Refused()
     {
-        InputBinding binding = Simple(_key) with { Parts = [new(CompositePart.None, OfKind(ControlKind.MouseDelta))] };
+        // Valid parts, and one whose control breaks a later rule: the parts are refused as such, whatever they hold.
+        foreach (IReadOnlyList<CompositeControl> parts in (IReadOnlyList<CompositeControl>[])
+            [Composite(CompositeKind.Axis2D).Parts, [new(CompositePart.Up, _key)], [new(CompositePart.Up, default)]])
+        {
+            AssertResult(
+                Create(Simple(_key) with { Parts = parts }),
+                false,
+                $"{ActionPlace} binding 1: {parts.Count} parts, expected none in a simple binding");
+        }
+    }
 
-        AssertCreated(Create(binding));
+    [Theory]
+    [InlineData(ControlKind.None, 0, ControlKind.MouseDelta)]
+    [InlineData(ControlKind.None, 0, ControlKind.MousePosition)]
+    [InlineData((ControlKind)8, 1, ControlKind.MouseDelta)]
+    [InlineData((ControlKind)8, 1, ControlKind.MousePosition)]
+    public void Vector2Parts_InvalidKind_NamesTheInvalidPart(ControlKind kind, uint code, ControlKind beside)
+    {
+        InputControl invalid = Forged.Control(kind, code);
+
         AssertResult(
-            Create(binding with { Parts = [new(CompositePart.Up, default)] }),
+            Create(Vector2(invalid, OfKind(beside))),
             false,
-            $"{ActionPlace} binding 1 part 0: control of kind None and code 0, {CodeRule}");
+            $"{ActionPlace} binding 1 part 0: control of kind {kind} and code {code}, {CodeRule}");
+        AssertResult(
+            Create(Vector2(OfKind(beside), invalid)),
+            false,
+            $"{ActionPlace} binding 1 part 1: control of kind {kind} and code {code}, {CodeRule}");
+    }
+
+    [Fact]
+    public void Vector2Parts_DeltaAndLevel_ReportedBeforeAnInvalidCode()
+    {
+        InputControl delta = OfKind(ControlKind.MouseDelta);
+        InputControl level = Forged.Control(ControlKind.MousePosition, 9);
+
+        AssertResult(
+            Create(Vector2(delta, level)),
+            false,
+            $"{ActionPlace} binding 1 part 1: MousePosition control beside part 0's MouseDelta control, expected all delta or all level controls");
+        AssertResult(
+            Create(Vector2(level, delta)),
+            false,
+            $"{ActionPlace} binding 1 part 1: MouseDelta control beside part 0's MousePosition control, expected all delta or all level controls");
+    }
+
+    [Fact]
+    public void SimpleBinding_ControlAndModifierInvalid_ControlReported()
+    {
+        InputBinding binding = Simple(Forged.Control(ControlKind.Key, 0)) with
+        {
+            Modifiers = [Forged.Control(ControlKind.MouseButton, 6)],
+        };
+
+        AssertResult(Create(binding), false, $"{ActionPlace} binding 1: control of kind Key and code 0, {CodeRule}");
     }
 
     [Theory]
@@ -953,6 +1008,17 @@ public sealed class InputMapRulesTests
 
             AssertResult(InputMap.Create(ActionFixture(action)), false, $"{ActionPlace} binding 2{error}");
         }
+    }
+
+    private static void AssertNameRefused(string target, string name, string quoted)
+    {
+        string location = target switch
+        {
+            "map" => $"input map '{quoted}': ",
+            "context" => $"input map 'game': context '{quoted}': ",
+            _ => "input map 'game': context 'second' action 1: ",
+        };
+        AssertResult(InputMap.Create(NameFixture(target, name)), false, $"{location}name '{quoted}' doesn't match {Grammar}");
     }
 
     private static void AssertCreated(Result<InputMap> result) =>

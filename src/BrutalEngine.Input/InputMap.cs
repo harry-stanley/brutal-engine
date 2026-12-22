@@ -7,12 +7,12 @@ namespace BrutalEngine.Input;
 /// <summary>An input map: a checked, immutable copy of an <see cref="InputMapDefinition"/>.</summary>
 /// <remarks>
 /// <para>
-/// <see cref="Create"/> copies the definition and checks it. A map holds only what passed the checks, and nothing
-/// changes it afterwards.
+/// <see cref="Create"/> copies the definition and checks it, and <see cref="FromJson"/> reads one from a file and does
+/// the same. A map holds only what passed the checks, and nothing changes it afterwards.
 /// </para>
 /// <para>
 /// Immutable and safe to use from any thread. <see cref="Create"/> allocates (the copied definition and the tables
-/// its checks use), so it never runs in a frame; no other member allocates.
+/// its checks use) and so does <see cref="FromJson"/>, so neither runs in a frame; no other member allocates.
 /// </para>
 /// </remarks>
 public sealed class InputMap
@@ -65,13 +65,14 @@ public sealed class InputMap
     /// <para>
     /// Then the structure of its bindings, each rule again checked over every binding before the next.
     /// <see cref="InputBinding.Control"/> is <c>default</c> exactly when <see cref="InputBinding.Composite"/> isn't
-    /// <see cref="CompositeKind.None"/>. A composite has each part of its kind exactly once, in any order, and no other.
-    /// The parts of an <see cref="CompositeKind.Axis1D"/> or <see cref="CompositeKind.Axis2D"/> are button-like. Those of
-    /// a <see cref="CompositeKind.Vector2"/> aren't, and are all delta controls (<see cref="InputControl.IsDelta"/>) or
-    /// all level controls (<see cref="ControlKind.MousePosition"/>). Every control (a simple binding's own, then the
-    /// parts', then the modifiers) has a defined kind other than <see cref="ControlKind.None"/> and a code in the kind's
-    /// range, as the <see cref="InputControl"/> factories make it. Modifiers are button-like. A simple binding doesn't use
-    /// <see cref="InputBinding.Parts"/>, so only their controls are checked.
+    /// <see cref="CompositeKind.None"/>. A composite has each part of its kind exactly once, in any order, and no
+    /// other; a simple binding has no parts. The parts of an <see cref="CompositeKind.Axis1D"/> or
+    /// <see cref="CompositeKind.Axis2D"/> are button-like. Those of a <see cref="CompositeKind.Vector2"/> aren't, and
+    /// are all delta controls (<see cref="InputControl.IsDelta"/>) or all level controls
+    /// (<see cref="ControlKind.MousePosition"/>); a part of kind <see cref="ControlKind.None"/> or an undefined one is
+    /// left to the next rule. Every control (a simple binding's own, then the parts', then the modifiers) has a defined
+    /// kind other than <see cref="ControlKind.None"/> and a code in the kind's range, as the <see cref="InputControl"/>
+    /// factories make it. Modifiers are button-like.
     /// </para>
     /// <para>
     /// Last, the processors, the action's and then each binding's: first that every kind is defined and not
@@ -83,7 +84,9 @@ public sealed class InputMap
     /// modifier or processor), then names the rule, for example
     /// <c>input map 'player': context 'gameplay' action 3: name 'Jump' doesn't match [a-z0-9][a-z0-9._-]{0,63}</c>,
     /// <c>input map 'player': context 'gameplay' action 3 binding 0: 5 modifiers, expected at most 4</c> or
-    /// <c>input map 'player': context 'gameplay' action 3 binding 2 part 1: Up part, expected each of X, Y once</c>.
+    /// <c>input map 'player': context 'gameplay' action 3 binding 2 part 1: Up part, expected each of X, Y once</c>. A
+    /// refused name is quoted up to its 256th character, then <c>...</c>, with control characters and lone surrogates
+    /// written as <c>\uXXXX</c>.
     /// </para>
     /// </remarks>
     /// <param name="definition">The definition. Not changed, and not kept.</param>
@@ -102,5 +105,62 @@ public sealed class InputMap
         }
 
         return new InputMap(copy, actionCount);
+    }
+
+    /// <summary>Reads an input map from its JSON form, the input-map asset, and checks it as <see cref="Create"/> does.</summary>
+    /// <remarks>
+    /// <para>
+    /// The root is an object with <c>version</c> (1), <c>name</c> and <c>contexts</c>. Each object in it holds the
+    /// properties of its definition record under their camelCase names, in any order, and a property left out has the
+    /// record's default. Only <c>version</c>, the names, an action's <c>kind</c> (<c>button</c>, <c>axis1d</c> or
+    /// <c>axis2d</c>) and a binding's <c>control</c>, in its text form (<see cref="InputControl.TryParse"/>), must be
+    /// there. A number is read as the nearest <see cref="float"/>, an infinity when it's too large for one.
+    /// </para>
+    /// <para>
+    /// Composites, modifiers and processors aren't read yet: their properties are unknown ones, so a map that has any is
+    /// refused.
+    /// </para>
+    /// <para>The failures, in the order they are checked, <see cref="ErrorKind.InvalidData"/> unless stated:</para>
+    /// <list type="number">
+    /// <item><description>More than 1 MiB, before anything is parsed.</description></item>
+    /// <item><description>
+    /// Malformed JSON anywhere (a byte-order mark, a comment and a trailing comma included), nesting deeper than 32 objects
+    /// and arrays, a root that isn't an object or has a property name with an escaped lone surrogate, or a second
+    /// <c>version</c>.
+    /// </description></item>
+    /// <item><description>
+    /// <c>version</c> missing, below 1 or not an <see cref="int"/> written as a whole number; a higher one is
+    /// <see cref="ErrorKind.Unsupported"/>, whatever else the map holds.
+    /// </description></item>
+    /// <item><description>
+    /// An unknown property (names are case-sensitive), a repeated one, a value of the wrong JSON type,
+    /// <see langword="null"/> included, or a name or string that isn't valid text.
+    /// </description></item>
+    /// <item><description>
+    /// A missing name, kind or control, an unknown kind, a <see langword="null"/> in a list, or a text that isn't a
+    /// control's.
+    /// </description></item>
+    /// <item><description>A rule of <see cref="Create"/>, with the error it returns.</description></item>
+    /// </list>
+    /// <para>
+    /// The message of a failure before the last starts with <c>input map JSON: </c>, then names the JSON path where it has
+    /// one, then the problem, for example
+    /// <c>input map JSON: contexts[0].actions[1].bindings[0].control: 'key:Up arrow', expected a control such as key:Space</c>.
+    /// A failure of the second or fourth item, but for a root of <see langword="null"/>, also has the position where the
+    /// parser stopped, as in <c>(line 3, column 14)</c>: at the bad character, just past the refused name or value or, for
+    /// an object or array where another type is expected, just past its opening bracket. Both count from 1, columns in
+    /// bytes. A path and any other text from the file is quoted as <see cref="Create"/> quotes a name.
+    /// </para>
+    /// <para>
+    /// Pure and safe to call from any thread. Never throws because of the input. Reads through source-generated metadata,
+    /// not reflection, so it works under NativeAOT. Allocates.
+    /// </para>
+    /// </remarks>
+    /// <param name="utf8Json">The input map as UTF-8 JSON, without a byte-order mark. Not kept.</param>
+    /// <returns>The map, or an error naming the first failure.</returns>
+    public static Result<InputMap> FromJson(ReadOnlySpan<byte> utf8Json)
+    {
+        Result<InputMapDefinition> definition = InputMapJson.Read(utf8Json);
+        return definition.IsSuccess ? Create(definition.Value) : definition.Error;
     }
 }

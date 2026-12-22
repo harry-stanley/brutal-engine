@@ -31,7 +31,8 @@ internal static class InputMapRules
         string mapName = map.Name;
         if (!IsName(mapName))
         {
-            return Fail(mapName, $"name '{mapName}' doesn't match {NameGrammar}");
+            string quoted = InputMessageText.Quote(mapName);
+            return Fail(quoted, $"name '{quoted}' doesn't match {NameGrammar}");
         }
 
         IReadOnlyList<InputContextDefinition> contexts = map.Contexts;
@@ -52,7 +53,8 @@ internal static class InputMapRules
             string contextName = contexts[c].Name;
             if (!IsName(contextName))
             {
-                return Fail(mapName, $"context '{contextName}': name '{contextName}' doesn't match {NameGrammar}");
+                string quoted = InputMessageText.Quote(contextName);
+                return Fail(mapName, $"context '{quoted}': name '{quoted}' doesn't match {NameGrammar}");
             }
 
             if (!contextNames.TryAdd(contextName, c))
@@ -69,7 +71,8 @@ internal static class InputMapRules
                 if (!IsName(actionName))
                 {
                     return Fail(
-                        mapName, $"context '{contextName}' action {a}: name '{actionName}' doesn't match {NameGrammar}");
+                        mapName,
+                        $"context '{contextName}' action {a}: name '{InputMessageText.Quote(actionName)}' doesn't match {NameGrammar}");
                 }
 
                 if (!actionNames.TryAdd(actionName, (c, a)))

@@ -7,10 +7,11 @@ namespace BrutalEngine.Input;
 /// <summary>
 /// The rules <see cref="InputMap.Create"/> checks on the structure of an action's bindings, after the rules of
 /// <see cref="InputActionRules"/>. In order: a control of its own exactly on a simple binding, a composite's set of
-/// parts, button-like <see cref="CompositeKind.Axis1D"/> and <see cref="CompositeKind.Axis2D"/> parts, delta or level
-/// <see cref="CompositeKind.Vector2"/> parts, valid controls, button-like modifiers, processor kinds and processor
-/// arguments. Every binding passes a rule before the next rule runs; the two processor rules check the action's list
-/// before the bindings'. Allocates; not used in a frame. Stateless and thread-safe.
+/// parts and none on a simple binding, button-like <see cref="CompositeKind.Axis1D"/> and
+/// <see cref="CompositeKind.Axis2D"/> parts, delta or level <see cref="CompositeKind.Vector2"/> parts, valid controls,
+/// button-like modifiers, processor kinds and processor arguments. Every binding passes a rule before the next rule
+/// runs; the two processor rules check the action's list before the bindings'. Allocates; not used in a frame.
+/// Stateless and thread-safe.
 /// </summary>
 internal static class InputBindingRules
 {
@@ -74,7 +75,7 @@ internal static class InputBindingRules
     {
         if (binding.Composite == CompositeKind.None)
         {
-            return null;
+            return binding.Parts.Count == 0 ? null : (null, $"{binding.Parts.Count} parts, expected none in a simple binding");
         }
 
         CompositePart[] expected = PartsOf(binding.Composite);
@@ -126,7 +127,8 @@ internal static class InputBindingRules
                 return ($" part {p}", $"{control.Kind} control, expected a delta or level control for a Vector2 part");
             }
 
-            if (control.IsDelta != first.IsDelta)
+            // A part of no kind or an undefined one is left to ControlsError, which names it and not the valid one beside it.
+            if (control.IsDelta != first.IsDelta && IsDeltaOrLevel(control) && IsDeltaOrLevel(first))
             {
                 return (
                     $" part {p}",
@@ -136,6 +138,8 @@ internal static class InputBindingRules
 
         return null;
     }
+
+    private static bool IsDeltaOrLevel(InputControl control) => control.IsDelta || control.Kind == ControlKind.MousePosition;
 
     // The binding's own control, then its parts', then its modifiers. A composite has no control of its own.
     private static RuleError? ControlsError(InputBinding binding)

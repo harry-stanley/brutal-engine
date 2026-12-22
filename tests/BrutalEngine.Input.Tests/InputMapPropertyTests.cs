@@ -37,14 +37,17 @@ public sealed class InputMapPropertyTests
         Gen.OneOf(Gen.Const(0u), Gen.UInt[6, uint.MaxValue]).Select(code => Forged.Control(ControlKind.MouseButton, code)),
         Gen.UInt[4, uint.MaxValue].Select(code => Forged.Control(ControlKind.MouseWheelStep, code)));
 
+    private static readonly Gen<InputControl> _invalidKind = Gen.OneOf(
+        Gen.UInt[1, uint.MaxValue].Select(code => Forged.Control(ControlKind.None, code)),
+        Gen.Select(Gen.Int[8, 255], Gen.UInt, (kind, code) => Forged.Control((ControlKind)kind, code)));
+
     private static readonly Gen<InputControl> _invalid = Gen.OneOf(
         _invalidButtonLike,
         Gen.Select(
             Pick(ControlKind.MouseDelta, ControlKind.MouseWheel, ControlKind.MousePosition),
             Gen.UInt[2, uint.MaxValue],
             Forged.Control),
-        Gen.UInt[1, uint.MaxValue].Select(code => Forged.Control(ControlKind.None, code)),
-        Gen.Select(Gen.Int[8, 255], Gen.UInt, (kind, code) => Forged.Control((ControlKind)kind, code)));
+        _invalidKind);
 
     private static readonly Gen<InputProcessor> _processor = Gen.OneOf(
         Gen.Int[0, 99].SelectMany(lower => Gen.Int[lower + 1, 100].Select(upper => InputProcessor.Deadzone(lower / 100f, upper / 100f))),
@@ -76,8 +79,10 @@ public sealed class InputMapPropertyTests
         })],
     });
 
-    // One generator per rule, in the order the rules run: a valid binding with only that rule broken, and the end of its
-    // message from after the binding's index on. None can leave the binding valid, so none is filtered.
+    // One generator per rule, in the order the rules run: a valid binding with that rule broken, and the end of its
+    // message from after the binding's index on. No earlier rule is broken, and a later one only by two of them: a simple
+    // binding without a control also breaks the control code rule, and an invalid modifier that isn't button-like the
+    // modifier rule. None can leave the binding valid, so none is filtered.
     private static readonly (string Rule, Gen<Corruption> Corruption)[] _corruptions =
     [
         ("control", Gen.OneOf(
@@ -86,7 +91,10 @@ public sealed class InputMapPropertyTests
                 $": {binding.Composite} composite with a control of its own, expected controls in its parts only")),
             _simple.Select(binding => new Corruption(
                 binding with { Control = default }, $": no control, expected one in a simple binding")))),
-        ("part set", Gen.Select(_composite, Gen.Int[0, 3], Gen.Int[0, 2], Gen.Byte, BreakPartSet)),
+        ("part set", Gen.OneOf(
+            Gen.Select(_composite, Gen.Int[0, 3], Gen.Int[0, 2], Gen.Byte, BreakPartSet),
+            Gen.Select(_simple, _composite, (binding, composite) => new Corruption(
+                binding with { Parts = composite.Parts }, $": {composite.Parts.Count} parts, expected none in a simple binding")))),
         ("part kind", Gen.Select(_axisComposite, Gen.Int[0, 3], _axis, (binding, item, control) => BreakPart(
             binding, item, control, $"{control.Kind} control, expected a button-like control for an {binding.Composite} part"))),
         ("vector part", Gen.OneOf(
@@ -103,6 +111,8 @@ public sealed class InputMapPropertyTests
             Gen.Select(_simple, _invalid, (binding, control) => new Corruption(
                 binding with { Control = control }, $": control of kind {control.Kind} and code {control.Code}, {CodeRule}")),
             Gen.Select(_axisComposite, Gen.Int[0, 3], _invalidButtonLike, (binding, item, control) => BreakPart(
+                binding, item, control, $"control of kind {control.Kind} and code {control.Code}, {CodeRule}")),
+            Gen.Select(_vector2, Gen.Int[0, 1], _invalidKind, (binding, item, control) => BreakPart(
                 binding, item, control, $"control of kind {control.Kind} and code {control.Code}, {CodeRule}")),
             BreakModifier(_invalid, control => $"control of kind {control.Kind} and code {control.Code}, {CodeRule}"))),
         ("modifier", BreakModifier(_axis, control => $"{control.Kind} control, expected a button-like control for a modifier")),
