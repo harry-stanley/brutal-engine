@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Core.Memory;
 
@@ -11,19 +13,23 @@ namespace BrutalEngine.Audio.Mixing;
 /// <remarks>
 /// <para>
 /// In every block the voices are added to their buses first (<see cref="Open"/>), then the buses to each other
-/// (<see cref="MixInto"/>). A bus that nothing was added to is left out of that block.
+/// (<see cref="MixInto"/>). A bus without effects that nothing was added to is left out of that block.
+/// </para>
+/// <para>
+/// The effects of a bus run in the order of its slots, on all that was added to it and before its volume, balance, mute and
+/// solo. They run in every block, on silence too, and on a bus that isn't heard, so that a tail goes on.
 /// </para>
 /// <para>
 /// While any bus is soloed, a bus is audible only if it is soloed itself, or is on the way from a soloed one to
 /// <c>master</c>, or has a soloed one on its own way there. A muted bus is silent whatever is soloed.
 /// </para>
 /// <para>
-/// Threading: the owner thread makes the graph and disposes it once the mixer can't use it any more. Everything else runs
-/// on the audio thread.
+/// Threading: the owner thread makes the graph with its effects and disposes both once the mixer can't use them any more.
+/// Everything else runs on the audio thread.
 /// </para>
 /// <para>
 /// Memory: one 64-byte aligned block from the allocator: a block of samples and a <see cref="MixBus"/> per bus, and the
-/// order. Only the constructor allocates.
+/// order; and what the effects hold. Only the constructor allocates.
 /// </para>
 /// </remarks>
 internal sealed unsafe class BusGraph : IDisposable
@@ -32,16 +38,25 @@ internal sealed unsafe class BusGraph : IDisposable
 
     private readonly INativeAllocator _allocator;
     private readonly int _count;
+
+    // MaxEffects places for each bus, one bus after the other; null for a slot in which nothing runs.
+    private readonly BusEffect?[] _effects;
     private float* _memory;
 
     /// <summary>Makes the graph of a checked setup.</summary>
     /// <param name="buses">The buses, at most 64. A bus's index is its slot.</param>
     /// <param name="allocator">Where the memory comes from; it must outlive the graph.</param>
+    /// <param name="effects">
+    /// Makes the effect for the settings of a slot, which the graph then configures and owns, or returns
+    /// <see langword="null"/> for a kind that doesn't run; <see langword="null"/> itself when no kind does. Whatever it throws,
+    /// the graph frees all it has made so far.
+    /// </param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
-    internal BusGraph(ReadOnlySpan<ResolvedBus> buses, INativeAllocator allocator)
+    internal BusGraph(ReadOnlySpan<ResolvedBus> buses, INativeAllocator allocator, Func<AudioEffectSettings, BusEffect?>? effects = null)
     {
         _allocator = allocator;
         _count = buses.Length;
+        _effects = new BusEffect?[_count * AudioMixerSetup.MaxEffects];
 
         // Sound: the size is one block of samples, one record and one place in the order per bus, and Allocate never returns
         // null. Every record and place is written below, and a block of samples is cleared before it's read.
@@ -75,6 +90,19 @@ internal sealed unsafe class BusGraph : IDisposable
             {
                 waitsFor[parent]--;
             }
+        }
+
+        try
+        {
+            if (effects is not null)
+            {
+                AddEffects(buses, effects);
+            }
+        }
+        catch
+        {
+            Dispose();
+            throw;
         }
     }
 
@@ -113,6 +141,15 @@ internal sealed unsafe class BusGraph : IDisposable
         foreach (int slot in Order)
         {
             ref MixBus bus = ref Buses[slot];
+            if (bus.HasEffects)
+            {
+                Span<float> block = Open(slot);
+                foreach (BusEffect? effect in EffectsOf(slot))
+                {
+                    effect?.Process(block);
+                }
+            }
+
             if (!bus.HasSound)
             {
                 continue;
@@ -135,17 +172,42 @@ internal sealed unsafe class BusGraph : IDisposable
         }
     }
 
-    /// <summary>Frees the graph's memory. The mixer must not use it any more.</summary>
+    /// <summary>Disposes the effects and frees the graph's memory. The mixer must not use it any more.</summary>
     public void Dispose()
     {
+        foreach (ref BusEffect? effect in _effects.AsSpan())
+        {
+            effect?.Dispose();
+            effect = null;
+        }
+
         // Sound: the memory came from this allocator; Free ignores the null left by an earlier Dispose.
         _allocator.Free(_memory);
         _memory = null;
     }
 
+    private void AddEffects(ReadOnlySpan<ResolvedBus> buses, Func<AudioEffectSettings, BusEffect?> effects)
+    {
+        for (int slot = 0; slot < _count; slot++)
+        {
+            IReadOnlyList<AudioEffectSettings> settings = buses[slot].Bus.Effects;
+            for (int i = 0; i < settings.Count; i++)
+            {
+                if (effects(settings[i]) is { } effect)
+                {
+                    // Kept first, so that Dispose finds it when its configuration fails.
+                    EffectsOf(slot)[i] = effect;
+                    effect.Configure(settings[i]);
+                    Buses[slot].HasEffects = true;
+                }
+            }
+        }
+    }
+
     private void Solo(ReadOnlySpan<ResolvedBus> buses)
     {
         Span<bool> audible = stackalloc bool[_count];
+        audible.Clear();
         bool any = false;
         for (int i = 0; i < _count; i++)
         {
@@ -164,6 +226,8 @@ internal sealed unsafe class BusGraph : IDisposable
             Buses[i].IsSilent |= !audible[i];
         }
     }
+
+    private Span<BusEffect?> EffectsOf(int slot) => _effects.AsSpan(slot * AudioMixerSetup.MaxEffects, AudioMixerSetup.MaxEffects);
 
     private Span<float> SamplesOf(int slot) => Samples.Slice(slot * Mixer.BlockSamples, Mixer.BlockSamples);
 }

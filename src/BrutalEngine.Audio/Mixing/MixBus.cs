@@ -19,6 +19,9 @@ internal struct MixBus
     /// </summary>
     internal bool IsSilent;
 
+    /// <summary>Whether an effect runs in any of its slots. Such a bus is processed in every block, silent or not.</summary>
+    internal bool HasEffects;
+
     /// <summary>Whether anything was added to it in the block at hand. If not, its samples are those of an earlier block.</summary>
     internal bool HasSound;
 }

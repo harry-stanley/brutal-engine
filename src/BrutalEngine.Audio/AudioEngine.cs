@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Audio.Backend;
+using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Threading;
@@ -84,8 +85,13 @@ public sealed class AudioEngine : IAudioEngine
     private bool _disposed;
 
     // The caller validated the options, which gave the buses. The log category, which a disposed logger refuses, comes before
-    // any native block, and a failure part-way frees the blocks allocated before it.
-    private AudioEngine(IAudioBackend? backend, AudioEngineOptions options, ResolvedBus[] buses, INativeAllocator allocator)
+    // any native block, and a failure part-way frees the blocks allocated before it and disposes the effects.
+    private AudioEngine(
+        IAudioBackend? backend,
+        AudioEngineOptions options,
+        ResolvedBus[] buses,
+        INativeAllocator allocator,
+        Func<AudioEffectSettings, BusEffect?>? effects)
     {
         _owner = ThreadAffinity.CurrentThread();
         _options = options;
@@ -104,7 +110,7 @@ public sealed class AudioEngine : IAudioEngine
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, log);
-            _graph = new BusGraph(buses, allocator);
+            _graph = new BusGraph(buses, allocator, effects);
             _mixer = new Mixer(_commands, _voices, _sources, _graph, _outputFormat.SampleRate, allocator);
         }
         catch
@@ -365,9 +371,9 @@ public sealed class AudioEngine : IAudioEngine
         // the effects; the engine's native memory is freed last. The backend and a given allocator are borrowed and stay
         // as they are, and the engine's own HeapAllocator is stateless, so it holds nothing more to release.
         _sources.Dispose();
+        _graph.Dispose();
         _voices.Dispose();
         _mixer.Dispose();
-        _graph.Dispose();
         _staging.Dispose();
         _events.Dispose();
         _commands.Dispose();
@@ -409,12 +415,17 @@ public sealed class AudioEngine : IAudioEngine
     /// <summary>Gets the most scope handles the scope table issues at once.</summary>
     internal int ScopeSlots => _scopes.MaxSlots;
 
-    // The tests' seam: defaultAllocator stands in for the engine's own HeapAllocator when the options name none.
-    internal static AudioEngine CreateCore(IAudioBackend? backend, AudioEngineOptions options, INativeAllocator? defaultAllocator)
+    // The tests' seam: defaultAllocator stands in for the engine's own HeapAllocator when the options name none, and effects
+    // makes the effects that run in the buses' slots (BusGraph).
+    internal static AudioEngine CreateCore(
+        IAudioBackend? backend,
+        AudioEngineOptions options,
+        INativeAllocator? defaultAllocator,
+        Func<AudioEffectSettings, BusEffect?>? effects = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ResolvedBus[] buses = options.Validate();
-        return new AudioEngine(backend, options, buses, options.Allocator ?? defaultAllocator ?? new HeapAllocator());
+        return new AudioEngine(backend, options, buses, options.Allocator ?? defaultAllocator ?? new HeapAllocator(), effects);
     }
 
     /// <summary>

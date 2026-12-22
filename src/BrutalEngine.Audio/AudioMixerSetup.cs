@@ -36,9 +36,11 @@ namespace BrutalEngine.Audio;
 /// </remarks>
 public sealed record AudioMixerSetup
 {
+    /// <summary>The most effects of one bus, and so the number of its slots in the mixer.</summary>
+    internal const int MaxEffects = 4;
+
     private const string Master = "master";
     private const int MaxBuses = 64;
-    private const int MaxEffects = 4;
 
     // The most characters of a name that a message shows, which is all of a valid one.
     private const int MaxShownChars = 64;
