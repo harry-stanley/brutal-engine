@@ -18,7 +18,7 @@ internal static class MixerSetupJson
     /// <summary>The deepest nesting <see cref="Read"/> takes, in objects and arrays, the root object included.</summary>
     internal const int MaxDepth = 32;
 
-    /// <summary>The version of the format that <see cref="Read"/> reads.</summary>
+    /// <summary>The version of the format that <see cref="Read"/> reads and <see cref="MixerSetupJsonWriter"/> writes.</summary>
     internal const int FormatVersion = 1;
 
     // The most characters of a path or a value from the file that a message shows.

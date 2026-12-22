@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Core;
 using CsCheck;
@@ -10,8 +11,8 @@ using Xunit;
 
 namespace BrutalEngine.Audio.Tests;
 
-// AudioMixerSetup.FromJson: the format of its documentation. Expected messages, lines and columns are written by hand from
-// it. Columns count bytes from 1.
+// AudioMixerSetup.FromJson and ToJson: the format of their documentation. Expected messages, lines, columns and texts are
+// written by hand from it. Columns count bytes from 1.
 public sealed class AudioMixerSetupJsonTests
 {
     private const int MaxBytes = 1024 * 1024;
@@ -26,6 +27,8 @@ public sealed class AudioMixerSetupJsonTests
     private const string BusPath = "buses[1]";
     private const string EffectPath = BusPath + ".effects[1]";
 
+    private static readonly AudioBusSetup _wind = new() { Name = "wind" };
+
     // Every setting of every kind of effect, a custom effect's name included.
     private static readonly string[] _settings =
     [
@@ -34,7 +37,7 @@ public sealed class AudioMixerSetupJsonTests
     ];
 
     [Fact]
-    public void Example_Reads()
+    public void Example_ReadsAndWritesByteForByte()
     {
         AudioMixerSetup setup = AssertRead(Example());
 
@@ -51,6 +54,13 @@ public sealed class AudioMixerSetupJsonTests
                 },
             ],
             setup.Buses);
+
+        // As text first, for a readable difference.
+        byte[] written = setup.ToJson();
+        Assert.Equal(Example(), Encoding.UTF8.GetString(written));
+        Assert.Equal(ExampleBytes(), written);
+        Assert.Equal((byte)'}', written[^1]);
+        Assert.DoesNotContain((byte)'\r', written);
     }
 
     // Each property on a bus of its own, so a reader that swaps two of them fails, and none in declaration order.
@@ -106,7 +116,11 @@ public sealed class AudioMixerSetupJsonTests
         string[] own = settings.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         string[] names = [.. own.Select(setting => setting.Split('=')[0])];
 
-        // In any order, the kind last included.
+        // Written in the order of the settings.
+        var written = JsonElement.Parse(new AudioMixerSetup { Buses = [_wind with { Effects = [expected] }] }.ToJson());
+        Assert.Equal($"kind=\"{kind}\" {settings}".TrimEnd(), Text(written.GetProperty("buses")[0].GetProperty("effects")[0]));
+
+        // Read in any order, the kind last included.
         Assert.Equal(expected, AssertRead(InEffect(Effect([$"kind=\"{kind}\"", .. own]))).Buses[1].Effects[1]);
         Assert.Equal(expected, AssertRead(InEffect(Effect([.. own.Reverse(), $"kind=\"{kind}\""]))).Buses[1].Effects[1]);
 
@@ -141,6 +155,112 @@ public sealed class AudioMixerSetupJsonTests
                 AssertRefused(InEffect(Effect([$"kind=\"{kind}\"", .. others, $"{wrong}={value}"])), $"{EffectPath}.{wrong}: {problem}");
             }
         }
+    }
+
+    // -0 equals 0, so equal effects must give the same text.
+    [Fact]
+    public void NegativeZero_IsWrittenAsZero()
+    {
+        AudioBusSetup bus = _wind with
+        {
+            Volume = -0f,
+            Pan = -0f,
+            Effects =
+            [
+                AudioEffectSettings.Reverb(new(-0f, -0f, -0f, -0f, -0f)),
+                AudioEffectSettings.Compressor(new(ThresholdDb: -0f, Ratio: 1f, AttackMs: 100f, ReleaseMs: 10f, MakeupDb: -0f)),
+                AudioEffectSettings.Limiter(new(CeilingDb: -0f, ReleaseMs: 10f)),
+            ],
+        };
+
+        JsonElement written = JsonElement.Parse(new AudioMixerSetup { Buses = [bus] }.ToJson()).GetProperty("buses")[0];
+
+        Assert.Equal("0", written.GetProperty("volume").GetRawText());
+        Assert.False(written.TryGetProperty("pan", out _));
+        Assert.Equal(
+            [
+                "kind=\"reverb\" roomSize=0 damping=0 wet=0 dry=0 width=0",
+                "kind=\"compressor\" thresholdDb=0 ratio=1 attackMs=100 releaseMs=10 makeupDb=0",
+                "kind=\"limiter\" ceilingDb=0 releaseMs=10",
+            ],
+            written.GetProperty("effects").EnumerateArray().Select(Text));
+    }
+
+    // A bus with every property set but the one given, which has its default.
+    [Theory]
+    [InlineData("none", """name="wind" parent="sfx" volume=0.1 pan=-0.25 mute=true solo=true effects=1""")]
+    [InlineData("parent", """name="wind" volume=0.1 pan=-0.25 mute=true solo=true effects=1""")]
+    [InlineData("volume", """name="wind" parent="sfx" pan=-0.25 mute=true solo=true effects=1""")]
+    [InlineData("pan", """name="wind" parent="sfx" volume=0.1 mute=true solo=true effects=1""")]
+    [InlineData("mute", """name="wind" parent="sfx" volume=0.1 pan=-0.25 solo=true effects=1""")]
+    [InlineData("solo", """name="wind" parent="sfx" volume=0.1 pan=-0.25 mute=true effects=1""")]
+    [InlineData("effects", """name="wind" parent="sfx" volume=0.1 pan=-0.25 mute=true solo=true""")]
+    public void Defaults_AreLeftOut(string property, string expected)
+    {
+        AudioBusSetup bus = new()
+        {
+            Name = "wind",
+            Parent = property == "parent" ? null : "sfx",
+            Volume = property == "volume" ? 1f : 0.1f,
+            Pan = property == "pan" ? 0f : -0.25f,
+            Mute = property != "mute",
+            Solo = property != "solo",
+            Effects = property == "effects" ? [] : new AudioEffectSettings[1],
+        };
+
+        JsonElement written = JsonElement.Parse(new AudioMixerSetup { Buses = [bus] }.ToJson()).GetProperty("buses")[0];
+
+        string text = string.Join(' ', written.EnumerateObject().Select(p =>
+            $"{p.Name}={(p.Name == "effects" ? p.Value.GetArrayLength() : p.Value.GetRawText())}"));
+        Assert.Equal(expected, text);
+        Assert.Equal("{\n  \"version\": 1\n}", Encoding.UTF8.GetString(new AudioMixerSetup().ToJson()));
+    }
+
+    [Theory]
+    [InlineData("volume NaN", "bus 1 'wind': Volume is NaN, expected 0 to 4")]
+    [InlineData("used name", "bus 1 'sfx': the name is already used by bus 0")]
+    [InlineData("null name", "bus 1 (no name): the name must be 1 to 64 characters from a-z, 0-9, '.', '_' and '-'")]
+    [InlineData("custom effect's name", "bus 1 'wind': effect 0 (Custom): CustomName isn't valid")]
+    [InlineData("unknown parent", "bus 1 'wind': its parent 'rain' isn't a bus of the setup")]
+    [InlineData("null bus", "bus 1 is null")]
+    [InlineData("null list", "Buses is null")]
+    public void ToJson_InvalidSetup_Throws(string rule, string problem)
+    {
+        AudioBusSetup bus = rule switch
+        {
+            "volume NaN" => _wind with { Volume = float.NaN },
+            "used name" => _wind with { Name = "sfx" },
+            "null name" => _wind with { Name = null! },
+            "custom effect's name" => _wind with { Effects = [AudioEffectSettings.Custom(new string('a', 65))] },
+            "unknown parent" => _wind with { Parent = "rain" },
+            _ => null!,
+        };
+        AudioMixerSetup setup = new() { Buses = rule == "null list" ? null! : [new() { Name = "sfx" }, bus] };
+
+        Assert.Equal("mixer setup: " + problem, Assert.Throws<InvalidOperationException>(setup.ToJson).Message);
+    }
+
+    [Fact]
+    public void ToJson_WritesTheBusesItChecked()
+    {
+        ChangingList<AudioEffectSettings> effects = new([default], [AudioEffectSettings.Custom("Bad")]);
+        ChangingList<AudioBusSetup> buses = new([_wind with { Effects = effects }], [_wind, _wind, _wind]);
+
+        byte[] written = new AudioMixerSetup { Buses = buses }.ToJson();
+
+        Assert.Equal(new AudioMixerSetup { Buses = [_wind with { Effects = [default] }] }.ToJson(), written);
+    }
+
+    [Fact]
+    public void ToJson_NewArrayEachCall()
+    {
+        AudioMixerSetup setup = AudioMixerSetup.Default;
+        byte[] first = setup.ToJson();
+        byte[] copy = [.. first];
+
+        Array.Clear(first);
+
+        Assert.Equal(copy, setup.ToJson());
     }
 
     // What the mapping refuses, after the serializer has read the whole file: without a position.
@@ -418,11 +538,18 @@ public sealed class AudioMixerSetupJsonTests
     // A newer setup with arrays in arrays.
     private static string Nested(int arrays) => $$"""{"version": 2, "a": {{new string('[', arrays)}}{{new string(']', arrays)}}}""";
 
-    private static string Example()
+    // An object's properties in order, each value as the JSON has it: name=value name=value.
+    private static string Text(JsonElement json) =>
+        string.Join(' ', json.EnumerateObject().Select(property => $"{property.Name}={property.Value.GetRawText()}"));
+
+    private static string Example() => Encoding.UTF8.GetString(ExampleBytes());
+
+    private static byte[] ExampleBytes()
     {
         using Stream stream = typeof(AudioMixerSetupJsonTests).Assembly.GetManifestResourceStream("Fixtures/example.audiomixer.json")!;
-        using StreamReader reader = new(stream);
-        return reader.ReadToEnd();
+        using MemoryStream bytes = new();
+        stream.CopyTo(bytes);
+        return bytes.ToArray();
     }
 
     private static Result<AudioMixerSetup> Read(string json) => AudioMixerSetup.FromJson(Encoding.UTF8.GetBytes(json));
