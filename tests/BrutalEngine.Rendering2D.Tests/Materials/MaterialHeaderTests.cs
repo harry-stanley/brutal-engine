@@ -7,7 +7,9 @@ using BrutalEngine.Core;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Materials;
 using BrutalEngine.Rendering2D.Materials.Internal;
+using CsCheck;
 using Xunit;
+using Xunit.Sdk;
 
 namespace BrutalEngine.Rendering2D.Tests.Materials;
 
@@ -17,6 +19,7 @@ public sealed class MaterialHeaderTests
     // Every allowed character, and '_' twice: 64 characters.
     private const string LongestEntryPoint = "_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
     private const string LastBitShader = "00000000-0000-0000-0000-000000000001";
+    private const ulong Seed = 0x5EED_1016;
 
     // The worked example's 107 bytes, copied from the note.
     private const string NoteExample =
@@ -25,6 +28,29 @@ public sealed class MaterialHeaderTests
         "0e00000005000000a1b2c3d4e5f64a7b8c9d0e1f2a3b4c5d646973736f6c7665616d6f756e746e6f697365";
 
     private static readonly float[] _half = [0.5f, 0f, 0f, 0f];
+
+    private static readonly string[] _payloads = ["example", "smallest custom", "largest custom", "bitmap text", "SDF text"];
+
+    // The checks in the note's order, from 1 on: the error's kind and the field its message starts with.
+    private static readonly (ErrorKind Kind, string Field)[] _checks =
+    [
+        default,
+        (ErrorKind.InvalidData, "length"),
+        (ErrorKind.InvalidData, "Version"),
+        (ErrorKind.Unsupported, "Version"),
+        (ErrorKind.InvalidData, "Kind"),
+        (ErrorKind.InvalidData, "Blend"),
+        (ErrorKind.InvalidData, "Filter"),
+        (ErrorKind.InvalidData, "ParameterCount"),
+        (ErrorKind.InvalidData, "TextureCount"),
+        (ErrorKind.InvalidData, "Reserved at 7"),
+        (ErrorKind.InvalidData, "Reserved at 26"),
+        (ErrorKind.InvalidData, "Shader"),
+        (ErrorKind.InvalidData, "EntryPointLength"),
+        (ErrorKind.InvalidData, "length"),
+        (ErrorKind.InvalidData, "EntryPointLength"),
+        (ErrorKind.InvalidData, "EntryPoint byte"),
+    ];
 
     /// <summary>A payload, its length, a number of string bytes or null to keep it, and the message.</summary>
     public static TheoryData<string, int, uint?, string> WrongLengths
@@ -176,6 +202,67 @@ public sealed class MaterialHeaderTests
     public void Read_WrongLength_Fails(string name, int length, uint? stringBytes, string message) =>
         AssertFails(ErrorKind.InvalidData, message, Broken(name, stringBytes is { } value ? [28, 4, value] : [], length));
 
+    [Fact]
+    public void AnyBytes_NeverThrow()
+    {
+        byte[][] valid = [.. _payloads.Select(name => Payload(name).Build())];
+        int[] reached = new int[_checks.Length];
+        for (uint stream = 0; stream < 20_000; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            byte[] payload = stream % 5 == 0 ? Random(pcg) : Damaged(valid[Next(pcg, valid.Length)], pcg);
+            int check = FirstFailure(payload);
+            reached[check]++;
+
+            Result<MaterialHeader> read = MaterialHeader.Read(payload);
+
+            bool same = check == 0
+                ? read.TryGetValue(out MaterialHeader header) && header.ParameterCount == payload[5] && header.StringOffset + header.StringBytes == payload.Length
+                : read.TryGetError(out EngineError error) && error.Kind == _checks[check].Kind
+                    && error.Message.StartsWith($"material payload: {_checks[check].Field} ", StringComparison.Ordinal);
+            if (!same)
+            {
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}): expected check {check}, got {read} for {Convert.ToHexStringLower(payload)}");
+            }
+        }
+
+        // Valid payloads and every check, each a number of times.
+        string reach = string.Join(", ", reached);
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached.Min() >= 20, reach);
+    }
+
+    [Fact]
+    public void Read_DoesNotAllocate()
+    {
+        byte[][] payloads = [.. _payloads.Select(name => Payload(name).Build())];
+
+        // Warm up, so first-use runtime work stays out of the window.
+        int bytes = ReadAll(payloads);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (int i = 0; i < 1_000; i++)
+        {
+            bytes += ReadAll(payloads);
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Equal(1_001 * (8 + 1 + 64), bytes);
+
+        static int ReadAll(byte[][] payloads)
+        {
+            int bytes = 0;
+            foreach (byte[] payload in payloads)
+            {
+                MaterialHeader header = MaterialHeader.Read(payload).Value;
+                bytes += MaterialHeader.EntryPoint(payload, header).Length;
+            }
+
+            return bytes;
+        }
+    }
+
     private static MaterialPayloadBuilder Payload(string name) => name switch
     {
         "example" => new(),
@@ -219,5 +306,75 @@ public sealed class MaterialHeaderTests
 
         Assert.True(read.IsFailure, read.ToString());
         Assert.Equal((kind, "material payload: " + message), (read.Error.Kind, read.Error.Message));
+    }
+
+    private static byte[] Random(PCG pcg)
+    {
+        byte[] payload = new byte[Next(pcg, 200)];
+        for (int i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)Next(pcg, 256);
+        }
+
+        return payload;
+    }
+
+    // One to three bytes changed, mostly in the fixed part, half of them to a small number; one time in four the length too.
+    private static byte[] Damaged(byte[] valid, PCG pcg)
+    {
+        byte[] payload = [.. valid];
+        for (int i = Next(pcg, 3); i >= 0; i--)
+        {
+            int offset = Next(pcg, Next(pcg, 3) == 0 ? payload.Length : 32);
+            payload[offset] = (byte)Next(pcg, Next(pcg, 2) == 0 ? 4 : 256);
+        }
+
+        if (Next(pcg, 4) == 0)
+        {
+            Array.Resize(ref payload, Next(pcg, payload.Length + 4));
+        }
+
+        return payload;
+    }
+
+    private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
+
+    // A second reader, from the note's table and order: the place in _checks of the first one that fails, or 0.
+    private static int FirstFailure(byte[] p)
+    {
+        if (p.Length < 32)
+        {
+            return 1;
+        }
+
+        int version = p[0] + (256 * p[1]);
+        bool custom = p[2] == 0;
+        bool noShader = p[8..24].All(b => b == 0);
+        int entryPoint = p[24] + (256 * p[25]);
+        long strings = p[28] + (256L * p[29]) + (65_536L * p[30]) + (16_777_216L * p[31]);
+        bool[] failed =
+        [
+            version == 0,
+            version > 1,
+            p[2] is not (0 or 1 or 2),
+            p[3] is not (0 or 1 or 2),
+            !(p[4] == 1 || (p[4] == 0 && custom)),
+            p[5] > 16,
+            p[6] > (custom ? 4 : 0),
+            p[7] != 0,
+            p[26] != 0 || p[27] != 0,
+            custom == noShader,
+            custom ? entryPoint is < 1 or > 64 : entryPoint != 0,
+            p.Length != 32 + (32 * p[5]) + (24 * p[6]) + strings,
+            entryPoint > strings,
+        ];
+        int first = Array.IndexOf(failed, true);
+        if (first >= 0)
+        {
+            return first + 2;
+        }
+
+        string name = Encoding.Latin1.GetString(p, 32 + (32 * p[5]) + (24 * p[6]), entryPoint);
+        return name.All(c => LongestEntryPoint.Contains(c, StringComparison.Ordinal)) && !(custom && name[0] is >= '0' and <= '9') ? 0 : 15;
     }
 }
