@@ -49,9 +49,6 @@ public sealed class SdlAudioBackendTests : IDisposable
         Assert.Equal("sdl3", backend.Name);
         Assert.Equal(AudioCodecs.None, backend.Codecs);
         Assert.Equal([DummyRunning], _sink.Entries);
-        Assert.Equal(
-            new EngineError(ErrorKind.Unavailable, "This backend doesn't open playback devices yet."),
-            backend.OpenDevice(default, new SilentRenderer()).Error);
     }
 
     [Fact]
@@ -189,7 +186,7 @@ public sealed class SdlAudioBackendTests : IDisposable
         events.Start();
         using IAudioBackend backend = Create(MissingDriver);
 
-        EngineError error = backend.OpenDevice(default, new SilentRenderer()).Error;
+        EngineError error = backend.OpenDevice(default, new TestRenderer()).Error;
         Assert.Equal(ErrorKind.Unavailable, error.Kind);
         Assert.StartsWith("SDL_InitSubSystem failed: ", error.Message, StringComparison.Ordinal);
         Assert.Contains($"'{MissingDriver}' not available", error.Message, StringComparison.Ordinal);
@@ -438,11 +435,6 @@ public sealed class SdlAudioBackendTests : IDisposable
         private int _calls;
 
         public override DateTimeOffset GetUtcNow() => ++_calls >= throwFromCall ? throw exception : DateTimeOffset.UnixEpoch;
-    }
-
-    private sealed class SilentRenderer : IAudioRenderer
-    {
-        public void Render(Span<float> destination) => destination.Clear();
     }
 
     private sealed class RecordingSink : ILogSink
