@@ -190,87 +190,85 @@ public sealed partial class AssetDatabase
         _assets.TryGetValue(id, out record);
 
     // Loads an asset that is neither loaded nor failed, after everything it depends on that isn't loaded. An asset that
-    // fails gets its error into its record, if it has one before this. With keepsFailures, a dependency without one gets
-    // one, so that the next asset that needs it doesn't run its loader again. Otherwise nothing is kept of it.
+    // fails, or throws, gets its failure into its record, if it has one before this. With keepsFailures, a dependency
+    // without one gets one, so that the next asset that needs it doesn't run its loader again. Otherwise nothing is kept
+    // of it.
     private AssetFailure? Run(AssetId id, bool keepsFailures)
     {
+        AssetId current = id;
+        DependencyWalk.Plan? plan = null;
         try
         {
-            AssetFailure? failure = LoadWithDependencies(id, keepsFailures);
-            if (failure is not null)
+            // Nothing is loaded for an asset whose own content is certain to be refused.
+            CatalogueEntry source = _catalogue[id];
+            if (CheckContent(id, source, _loaders[source.Kind]).TryGetError(out EngineError refused))
             {
-                Fail(id, failure);
+                return Fail(id, new AssetFailure(refused));
             }
 
-            return failure;
+            plan = DependencyWalk.Find(id, new Catalogue(this));
+            if (plan.Problem is not null)
+            {
+                return Fail(id, plan.Problem);
+            }
+
+            foreach (AssetId next in plan.Assets)
+            {
+                current = next;
+                if (LoadOne(next, keepsFailures).TryGetError(out EngineError error))
+                {
+                    return Fail(id, plan.Fail(next, new AssetFailure(error)));
+                }
+            }
+
+            return null;
         }
         catch (Exception exception)
         {
             // An asset that stayed queued would throw again in every frame, and the ones after it would never load.
-            Fail(id, Thrown(id, exception));
+            AssetFailure thrown = new(new EngineError(
+                ErrorKind.Unspecified, $"asset {current}: loading it threw: {ExceptionText.Message(exception)}"));
+            _ = Fail(current, thrown);
+            _ = Fail(id, plan?.Fail(current, thrown) ?? thrown);
             throw;
         }
     }
 
-    private AssetFailure? LoadWithDependencies(AssetId id, bool keepsFailures)
+    // Loads an asset whose dependencies are loaded.
+    private Result LoadOne(AssetId id, bool keepsFailures)
     {
-        // Nothing is loaded for an asset whose own content is certain to be refused.
-        CatalogueEntry source = _catalogue[id];
-        if (CheckContent(id, source, _loaders[source.Kind]).TryGetError(out EngineError refused))
+        bool isNew = !TryGetRecord(id, out AssetRecord? record);
+        record ??= Add(id);
+        try
         {
-            return new AssetFailure(refused);
-        }
-
-        DependencyWalk.Plan plan = DependencyWalk.Find(id, new Catalogue(this));
-        if (plan.Problem is not null)
-        {
-            return plan.Problem;
-        }
-
-        foreach (AssetId next in plan.Assets)
-        {
-            bool isNew = !TryGetRecord(next, out AssetRecord? record);
-            record ??= Add(next);
-            try
+            Result loaded = LoadContent(record, _catalogue[id]);
+            if (loaded.TryGetError(out EngineError error))
             {
-                if (LoadContent(record, _catalogue[next]).TryGetError(out EngineError error))
-                {
-                    AssetFailure failure = new(error);
-                    Fail(next, failure);
-                    return plan.Fail(next, failure);
-                }
+                _ = Fail(id, new AssetFailure(error));
             }
-            catch (Exception exception)
+
+            return loaded;
+        }
+        finally
+        {
+            if (isNew && !keepsFailures && record.State != AssetState.Loaded)
             {
-                AssetFailure failure = Thrown(next, exception);
-                Fail(next, failure);
-                Fail(id, plan.Fail(next, failure));
-                throw;
-            }
-            finally
-            {
-                if (isNew && !keepsFailures && record.State != AssetState.Loaded)
-                {
-                    Forget(record);
-                }
+                Forget(record);
             }
         }
-
-        return null;
     }
 
     // Makes an asset that is still loading a failed one, for good. Does nothing for one without a record.
-    private void Fail(AssetId id, AssetFailure failure)
+    private AssetFailure Fail(AssetId id, AssetFailure failure)
     {
         if (TryGetRecord(id, out AssetRecord? record) && record.State == AssetState.Loading)
         {
             record.Failure = failure;
             LoadQueue.Remove(record);
         }
-    }
 
-    private static AssetFailure Thrown(AssetId id, Exception exception) =>
-        new(new EngineError(ErrorKind.Unspecified, $"asset {id}: loading it threw: {ExceptionText.Message(exception)}"));
+        return failure;
+    }
 
     // What can be told of an asset's content without reading it.
     private Result CheckContent(AssetId id, in CatalogueEntry source, LoaderSlot loader)
@@ -332,7 +330,7 @@ public sealed partial class AssetDatabase
         _handles.Free(record.Handle);
     }
 
-    // Loads an asset that isn't loaded, but whose dependencies are.
+    // Calls the loader of an asset, and keeps the object. The asset holds its dependencies from here on.
     private Result LoadContent(AssetRecord record, in CatalogueEntry source)
     {
         if (CheckContent(record.Id, source, record.Loader).TryGetError(out EngineError refused))

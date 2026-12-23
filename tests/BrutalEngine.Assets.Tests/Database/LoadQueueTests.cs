@@ -538,6 +538,7 @@ public sealed class LoadQueueTests : IDisposable
         _heroes.OnLoad = (in AssetLoadContext context) => Number(context.Id) == 3 ? throw new TimeoutException("not ready") : null;
 
         Exception? thrown = Record.Exception(database.ProcessCompletions);
+        Assert.Equal([AssetState.Failed, AssetState.Loading], heroes.Select(database.GetState));
         database.ProcessCompletions();
 
         // The other asset that depends on it fails without another call to its loader. Nobody holds 2 and 3.
