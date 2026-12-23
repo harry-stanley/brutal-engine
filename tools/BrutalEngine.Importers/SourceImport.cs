@@ -223,6 +223,7 @@ public static class SourceImport
                 thrown = exception;
             }
 
+            context.Close();
             _diagnostics.AddRange(context.Outputs.Diagnostics);
             if (thrown is not null)
             {

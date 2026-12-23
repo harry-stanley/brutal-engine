@@ -45,6 +45,12 @@ namespace BrutalEngine.Importers;
 /// <see cref="Report"/> takes what people should know about the source. What is the importer's mistake, such as a name that
 /// no output can have, throws; what comes from the source, such as too many outputs, is a failure.
 /// </para>
+/// <para>
+/// <b>The end.</b> The context is closed once <see cref="IImporter.Import"/> has returned or thrown. Every method then
+/// throws, so an importer that kept its context, or a thread that it left behind, can't change what the import made. A call
+/// that such a thread is making at that moment is finished first and counts, and the run waits for it. Only the data of an
+/// output can still change, because it isn't copied.
+/// </para>
 /// <para><b>Allocation.</b> Every method may allocate; the properties don't.</para>
 /// </remarks>
 public sealed class ImportContext
@@ -58,6 +64,10 @@ public sealed class ImportContext
     // What the reads so far have cost of MaxReadBytes and MaxReadFiles.
     private long _readBytes;
     private int _readFiles;
+
+    // Held during each call, so that closing waits for one that a thread of the importer is still making.
+    private readonly Lock _calls = new();
+    private bool _isClosed;
 
     // What the importer asked for, in that order: null once it has its answer, until then the first failure it was told. Each
     // of these calls cost one of MaxReadFiles, except for the source's, so there is no more here than that and one.
@@ -144,7 +154,12 @@ public sealed class ImportContext
     /// first failure it was told, also when the importer returns success. One that tries again and gets them doesn't.
     /// </para>
     /// </remarks>
-    public Result<ReadOnlyMemory<byte>> ReadSource() => Read(SourcePath, FileRole.Source);
+    /// <exception cref="InvalidOperationException">The import has ended.</exception>
+    public Result<ReadOnlyMemory<byte>> ReadSource()
+    {
+        using Lock.Scope call = Enter();
+        return Read(SourcePath, FileRole.Source);
+    }
 
     /// <summary>Reads another file the source needs, such as an image that a tileset names.</summary>
     /// <param name="path">The file's path. Only <c>res://</c> files can be read in an import.</param>
@@ -182,6 +197,7 @@ public sealed class ImportContext
     /// </list>
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="path"/> is <c>default(VfsPath)</c>.</exception>
+    /// <exception cref="InvalidOperationException">The import has ended.</exception>
     /// <remarks>
     /// <para>
     /// The length a stream claims can only refuse a file. What is returned, counted and recorded are the bytes that come
@@ -205,6 +221,7 @@ public sealed class ImportContext
     /// </remarks>
     public Result<ReadOnlyMemory<byte>> ReadFile(VfsPath path)
     {
+        using Lock.Scope call = Enter();
         ThrowIfDefault(path, nameof(path));
         return Read(path, FileRole.File);
     }
@@ -250,12 +267,14 @@ public sealed class ImportContext
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="source"/> is <c>default(VfsPath)</c>.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">The import has ended.</exception>
     /// <remarks>
     /// What <see cref="ReadFile"/> says about exceptions, and about going on after a failure, holds here too, for the
     /// sidecar's path. Going on without the id of a source that can't have a sidecar is fine.
     /// </remarks>
     public Result<AssetId> ResolveAsset(VfsPath source, string name = "")
     {
+        using Lock.Scope call = Enter();
         ThrowIfDefault(source, nameof(source));
         ArgumentNullException.ThrowIfNull(name);
 
@@ -318,6 +337,7 @@ public sealed class ImportContext
     /// </list>
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="directory"/> is <c>default(VfsPath)</c>.</exception>
+    /// <exception cref="InvalidOperationException">The import has ended.</exception>
     /// <remarks>
     /// <para>
     /// Recorded as an <see cref="ImportReadKind.Listing"/> of the entries' names and kinds. What the files hold and how
@@ -342,6 +362,7 @@ public sealed class ImportContext
     /// </remarks>
     public Result<IReadOnlyList<VfsEntry>> ListDirectory(VfsPath directory)
     {
+        using Lock.Scope call = Enter();
         ThrowIfDefault(directory, nameof(directory));
         if (RefuseCall(directory, isCounted: true) is { } refused)
         {
@@ -394,12 +415,17 @@ public sealed class ImportContext
     /// </list>
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/> or not such a name.</exception>
+    /// <exception cref="InvalidOperationException">The import has ended.</exception>
     /// <remarks>
     /// Asking for an id doesn't promise the output, and a new name is only added to the sidecar when its output is. A name
     /// that has no id fails the import, as every reported error does. One that is refused for a limit does so only if the
     /// importer returns the failure.
     /// </remarks>
-    public Result<AssetId> GetOutputId(string name) => Outputs.GetId(name);
+    public Result<AssetId> GetOutputId(string name)
+    {
+        using Lock.Scope call = Enter();
+        return Outputs.GetId(name);
+    }
 
     /// <summary>Hands over one cooked asset that the import made.</summary>
     /// <param name="output">
@@ -413,6 +439,7 @@ public sealed class ImportContext
     /// <see cref="ImporterInfo.MainKind"/>; the dependencies are <see langword="null"/>; or the name has no id and the import
     /// may not have new outputs. Nothing has changed then, and the outputs added before are kept.
     /// </exception>
+    /// <exception cref="InvalidOperationException">The import has ended.</exception>
     /// <remarks>
     /// <para>
     /// An output can also be more than the import may have, because of what is in the source: one more than
@@ -426,7 +453,11 @@ public sealed class ImportContext
     /// another one with the refused one's name, but the import has failed. An id that the refused one's name had stays.
     /// </para>
     /// </remarks>
-    public void AddOutput(ImportOutput output) => Outputs.Add(output);
+    public void AddOutput(ImportOutput output)
+    {
+        using Lock.Scope call = Enter();
+        Outputs.Add(output);
+    }
 
     /// <summary>Reports a problem that people should see: a warning, an info, or the error that a failure goes with.</summary>
     /// <param name="diagnostic">
@@ -439,6 +470,7 @@ public sealed class ImportContext
     /// The severity isn't a <see cref="DiagnosticSeverity"/>, the code isn't such a code, or the message is
     /// <see langword="null"/> or empty. The exception names the first of these. Nothing is kept or counted then.
     /// </exception>
+    /// <exception cref="InvalidOperationException">The import has ended.</exception>
     /// <remarks>
     /// The first 1,000 diagnostics of an import are kept, in the order they are reported in, those of
     /// <see cref="GetOutputId"/> included. The ones after them are only counted, because a crafted source could cause one for
@@ -446,7 +478,24 @@ public sealed class ImportContext
     /// <see cref="ErrorKind.InvalidData"/> and its message, unless the importer returns a failure of its own. An importer
     /// that can't go on returns one.
     /// </remarks>
-    public void Report(ImportDiagnostic diagnostic) => Outputs.Report(diagnostic);
+    public void Report(ImportDiagnostic diagnostic)
+    {
+        using Lock.Scope call = Enter();
+        Outputs.Report(diagnostic);
+    }
+
+    /// <summary>Ends the importer's use of this context: every call on it that starts after this one throws.</summary>
+    /// <remarks>
+    /// A call that another thread is making at this moment is finished first, and what it did counts. So nothing changes
+    /// what the import made and read once this has returned.
+    /// </remarks>
+    internal void Close()
+    {
+        lock (_calls)
+        {
+            _isClosed = true;
+        }
+    }
 
     /// <summary>Makes sure that the source was read whole, as every import that succeeds needs: its record has a hash then.</summary>
     /// <returns>
@@ -515,6 +564,21 @@ public sealed class ImportContext
 
     /// <summary>Whether an import can read a path at all, whatever is there.</summary>
     private static bool IsReadable(VfsPath path) => string.Equals(path.Scheme, "res", StringComparison.Ordinal);
+
+    /// <summary>Lets a call of the importer in, unless the context is closed.</summary>
+    /// <returns>What the caller disposes when it is done.</returns>
+    /// <exception cref="InvalidOperationException">The import has ended.</exception>
+    private Lock.Scope Enter()
+    {
+        Lock.Scope call = _calls.EnterScope();
+        if (_isClosed)
+        {
+            call.Dispose();
+            throw new InvalidOperationException($"The import of '{SourcePath}' has ended: an importer uses its context only during its Import call.");
+        }
+
+        return call;
+    }
 
     /// <summary>What a path is read as, which decides the limits it is held to.</summary>
     private enum FileRole

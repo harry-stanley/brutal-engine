@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -331,6 +333,78 @@ public sealed class SourceImportFailureTests
         }
     }
 
+    /// <summary>An importer that keeps its context can't use it after the run, whether it returned or threw.</summary>
+    [Theory]
+    [InlineData("ReadSource")]
+    [InlineData("ReadFile")]
+    [InlineData("ResolveAsset")]
+    [InlineData("ListDirectory")]
+    [InlineData("GetOutputId")]
+    [InlineData("AddOutput")]
+    [InlineData("Report")]
+    public void ContextAfterTheRun_Throws(string member)
+    {
+        foreach (bool throws in (bool[])[false, true])
+        {
+            ImportContext kept = null!;
+            SourceImportResult result = Run(context =>
+            {
+                kept = context;
+                return throws ? throw new TimeoutException() : AddMain(context);
+            });
+            Assert.Equal(throws, result.Error is not null);
+            int opens = _files.Opens;
+
+            Action call = member switch
+            {
+                "ReadSource" => () => _ = kept.ReadSource(),
+                "ReadFile" => () => _ = kept.ReadFile(kept.SourcePath),
+                "ResolveAsset" => () => _ = kept.ResolveAsset(kept.SourcePath),
+                "ListDirectory" => () => _ = kept.ListDirectory(VfsPath.Parse("res://")),
+                "GetOutputId" => () => _ = kept.GetOutputId("idle"),
+                "AddOutput" => () => kept.AddOutput(Output(_idle, [])),
+                _ => () => kept.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Info, Code = "BEC2001", Message = "too late" }),
+            };
+            InvalidOperationException exception = Assert.Throws<InvalidOperationException>(call);
+
+            Assert.Equal($"The import of '{SourcePath}' has ended: an importer uses its context only during its Import call.", exception.Message);
+            Assert.Equal((opens, 0), (_files.Opens, _files.Lists));
+        }
+    }
+
+    /// <summary>A thread that the importer left behind is in the middle of a call when the importer returns.</summary>
+    [Fact]
+    public void CallInProgress_IsFinishedFirst()
+    {
+        using ManualResetEventSlim entered = new();
+        using ManualResetEventSlim released = new();
+        SourceImportResult result = null!;
+        Exception? refused = null;
+        bool hasReturned = false;
+        Thread? leftBehind = null;
+        Thread run = new(() => result = Run(context =>
+        {
+            // The context copies the dependencies during the call.
+            ImportOutput output = Output(_main, []) with { Dependencies = new BlockingList(entered, released) };
+            leftBehind = new Thread(() => refused = Record.Exception(() => context.AddOutput(output)));
+            leftBehind.Start();
+            entered.Wait(TestContext.Current.CancellationToken);
+            Volatile.Write(ref hasReturned, true);
+            return Result.Success;
+        }));
+        run.Start();
+
+        // Let the call go on only when the run waits for it, or didn't and has ended.
+        SpinWait.SpinUntil(() => Volatile.Read(ref hasReturned) && (run.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0);
+        released.Set();
+        run.Join();
+        leftBehind!.Join();
+
+        Assert.Null(result.Error);
+        Assert.Null(refused);
+        Assert.Equal([string.Empty], result.Outputs.Select(o => o.Name));
+    }
+
     /// <summary>
     /// The importer is told a failure when it asks for something other than its source, and returns success. That fails the
     /// run unless the path is recorded at the end, or can't be read by any import.
@@ -615,5 +689,23 @@ public sealed class SourceImportFailureTests
     private sealed class OddException(Func<string> message) : Exception
     {
         public override string Message => message();
+    }
+
+    /// <summary>Dependencies, none in fact, that keep whoever copies them waiting.</summary>
+    [SuppressMessage("Naming", "CA1710:Identifiers should have correct suffix", Justification = "A list, not a collection of its own kind.")]
+    private sealed class BlockingList(ManualResetEventSlim entered, ManualResetEventSlim released) : IReadOnlyList<AssetId>
+    {
+        public int Count => 0;
+
+        public AssetId this[int index] => throw new ArgumentOutOfRangeException(nameof(index));
+
+        public IEnumerator<AssetId> GetEnumerator()
+        {
+            entered.Set();
+            released.Wait();
+            yield break;
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }
