@@ -872,6 +872,44 @@ public sealed class SourceImportFailureTests
         }
     }
 
+    /// <summary>What isn't a file is recorded as missing, so listing it then fails, and the importer never had the entries.</summary>
+    [Fact]
+    public void DirectoryAskedForAsAFileFirst_FailsTheRun()
+    {
+        Write("res://deep/a.bin", new byte[8]);
+
+        SourceImportResult result = Run(context =>
+        {
+            Assert.False(Call(context, "ReadFile", "res://deep"));
+            Assert.False(Call(context, "ListDirectory", "res://deep"));
+            return AddMain(context);
+        });
+
+        AssertFailed(result, ErrorKind.Unavailable, $"{SourcePath}: 'res://deep' changed during the import");
+    }
+
+    /// <summary>The source comes first, also when it was asked for later and something else has recorded it.</summary>
+    [Fact]
+    public void UnreadSource_ComesBeforeAnEarlierFailure()
+    {
+        Write("res://a.meta", _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+        Write("res://a.meta.meta", _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                _files.OpenError = new EngineError(ErrorKind.Io, "a cable is loose");
+                Assert.False(Call(context, "ReadFile", "res://other.bin"));
+                Assert.True(context.ReadSource().IsFailure);
+                _files.OpenError = null;
+                Assert.True(Call(context, "ResolveAsset", "res://a"));
+                return AddMain(context);
+            },
+            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta") });
+
+        Assert.Equal(new EngineError(ErrorKind.Io, "res://a.meta: a cable is loose"), result.Error);
+    }
+
     /// <summary>Whether one of the three calls for something other than the source succeeds.</summary>
     private static bool Call(ImportContext context, string call, string path) => call switch
     {
