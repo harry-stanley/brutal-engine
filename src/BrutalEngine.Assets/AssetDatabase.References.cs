@@ -7,19 +7,21 @@ using BrutalEngine.Core;
 
 namespace BrutalEngine.Assets;
 
-/// <content>Counting the references to loaded assets, and unloading the assets that have none left.</content>
+/// <content>
+/// Counting the references to assets, the call a game makes once a frame, and unloading the assets that have none left.
+/// </content>
 public sealed partial class AssetDatabase
 {
     // The assets without references, in the order in which they lost their last one. A record brings its own node, so
     // giving the last reference back, and taking a revived asset out again, neither allocates nor searches.
     private readonly LinkedList<AssetRecord> _pending = new();
 
-    /// <summary>Adds a reference to a loaded asset, for one more user of its handle. Allocates nothing.</summary>
+    /// <summary>Adds a reference to an asset, for one more user of its handle. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <remarks>
-    /// Each reference, from here or from <see cref="LoadNow"/>, is given back with one call of <see cref="Release"/>. This
-    /// can't bring back an asset that has no references left; <see cref="LoadNow"/> does.
+    /// Each reference, from here, <see cref="Load"/> or <see cref="LoadNow"/>, is given back with one call of
+    /// <see cref="Release"/>. This can't bring back an asset that has no references left; a load does.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -34,7 +36,7 @@ public sealed partial class AssetDatabase
         where T : class
     {
         ThrowIfUnchangeable("AssetDatabase.AddReference");
-        AssetRecord record = Find(handle, out _);
+        AssetRecord record = Find(handle);
         if (record.References == 0)
         {
             throw new InvalidOperationException(
@@ -51,8 +53,8 @@ public sealed partial class AssetDatabase
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <remarks>
-    /// Until that call the asset's handle still works, and <see cref="LoadNow"/> brings the asset back: it returns the same
-    /// handle, and the asset isn't unloaded.
+    /// Until that call the asset's handle still works, and a load of the asset brings it back: it returns the same handle,
+    /// and the asset isn't unloaded.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -66,7 +68,7 @@ public sealed partial class AssetDatabase
         where T : class
     {
         ThrowIfUnchangeable("AssetDatabase.Release");
-        AssetRecord record = Find(handle, out _);
+        AssetRecord record = Find(handle);
         if (record.References == record.HeldReferences)
         {
             // Without this check, a dependency could be unloaded while a loaded asset uses it.
@@ -93,19 +95,27 @@ public sealed partial class AssetDatabase
         where T : class
     {
         ThrowIfUnusable("AssetDatabase.GetReferenceCount");
-        return Find(handle, out _).References;
+        return Find(handle).References;
     }
 
     /// <summary>
-    /// Unloads the assets that have no references left, in the order in which they lost their last one. Call it once a
-    /// frame, at a point where nothing uses the object of an asset it has released.
+    /// Loads every asset that is queued (<see cref="Load"/>), and then unloads the assets that have no references left, in the
+    /// order in which they lost their last one. Call it once a frame, at a point where nothing uses the object of an asset
+    /// it has released.
     /// </summary>
     /// <remarks>
     /// <para>
+    /// The loads run inside this call, on the calling thread, whatever the loaders' <see cref="AssetLoaderTraits.Thread"/>:
+    /// the assets of a higher priority first, each after what it depends on. One call completes them all, so every asset is
+    /// <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> afterwards. One that lost its last reference while
+    /// it was queued is still loaded, and then unloaded. An exception that gets out of a load, from the pack's own stream or
+    /// from a log call, reaches the caller: that asset and the ones after it stay queued, and nothing is unloaded.
+    /// </para>
+    /// <para>
     /// Unloading an asset releases its object through its loader, with <see cref="AssetReleaseReason.Unloaded"/>, then ends
     /// its content source (<see cref="AssetLoadContext.Content"/>), and then frees its handle. Until then the handle works,
-    /// also inside that <see cref="IAssetLoader{T}.Release"/>. Afterwards every copy of it is stale, and
-    /// <see cref="LoadNow"/> reads the asset again and gives it another handle.
+    /// also inside that <see cref="IAssetLoader{T}.Release"/>. Afterwards every copy of it is stale, and a load reads the
+    /// asset again and gives it another handle. An asset that has failed has no object, so no loader is called for it.
     /// </para>
     /// <para>
     /// Then the asset gives back its references to the assets it depends on. One that has no other is unloaded in the same
@@ -116,7 +126,7 @@ public sealed partial class AssetDatabase
     /// ones after it. When the log call throws too, as it does when a log sink runs out of memory, that exception reaches
     /// the caller: the asset is still unloaded, and the next call unloads the ones after it.
     /// </para>
-    /// <para>With nothing to unload, this allocates nothing.</para>
+    /// <para>With nothing queued and nothing to unload, this allocates nothing.</para>
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -127,11 +137,12 @@ public sealed partial class AssetDatabase
         _loaderRuns = true;
         try
         {
+            RunQueue();
+
             // No loader can change the list while it is walked.
             while (_pending.First is LinkedListNode<AssetRecord> first)
             {
                 AssetRecord record = first.Value;
-                _pending.RemoveFirst();
                 try
                 {
                     ReleaseObject(record, AssetReleaseReason.Unloaded);
@@ -139,9 +150,7 @@ public sealed partial class AssetDatabase
                 finally
                 {
                     // Also when an exception gets out: a load would otherwise give out the released object.
-                    _loaded.Remove(record.Id);
-                    _records[(int)record.Handle.Index] = null;
-                    _handles.Free(record.Handle);
+                    Forget(record);
                     foreach (AssetRecord dependency in record.Dependencies)
                     {
                         // One that has no reference left goes to the end of this list.
@@ -204,12 +213,17 @@ public sealed partial class AssetDatabase
         record.References++;
     }
 
-    // Gives an asset's object back to its loader, and then ends its content source.
+    // Gives an asset's object back to its loader, and then ends its content source. An asset that isn't loaded has neither.
     private void ReleaseObject(AssetRecord record, AssetReleaseReason reason)
     {
+        if (record.Asset is null)
+        {
+            return;
+        }
+
         try
         {
-            record.Loader.Release(record.Asset!, reason);
+            record.Loader.Release(record.Asset, reason);
         }
 #pragma warning disable CA1031 // One loader's bug must not keep the other assets from being released (docs/design/assets.md section 3): any exception is logged instead.
         catch (Exception exception)
@@ -228,14 +242,15 @@ public sealed partial class AssetDatabase
     // depends on.
     private void ReleaseAll()
     {
-        foreach (AssetRecord record in _loaded.Values.OrderByDescending(record => record.LoadNumber))
+        foreach (AssetRecord record in _assets.Values.OrderByDescending(record => record.LoadNumber))
         {
             ReleaseObject(record, AssetReleaseReason.DatabaseDisposed);
         }
 
         // A disposed database that is still referenced keeps no object alive.
         _records.Clear();
-        _loaded.Clear();
+        _assets.Clear();
         _pending.Clear();
+        _queue.Clear();
     }
 }

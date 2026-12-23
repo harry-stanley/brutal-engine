@@ -4,25 +4,24 @@ using BrutalEngine.Core;
 
 namespace BrutalEngine.Assets.Internal;
 
-/// <summary>What the asset database keeps of one loaded asset, on its owner thread.</summary>
+/// <summary>What the asset database keeps of one asset that has a handle, on its owner thread.</summary>
 /// <remarks>
-/// A record is created before its loader runs, and only one whose object was made is kept
-/// (<see cref="AssetDatabase.LoadNow"/>), so every record of the database has its object and its handle.
+/// A record exists before its asset is loaded, so it has either an <see cref="Asset"/>, or an <see cref="Error"/>, or
+/// neither yet. Once it has one of the two, that never changes.
 /// </remarks>
 internal sealed class AssetRecord
 {
-    /// <summary>Creates the record of an asset whose loader hasn't run.</summary>
+    /// <summary>Creates the record of an asset that isn't loaded yet.</summary>
     /// <param name="id">The asset's id.</param>
     /// <param name="pack">The mounted pack the asset is read from.</param>
     /// <param name="loader">The slot of the loader that makes the object, and later releases it.</param>
-    /// <param name="dependencies">The records of the assets it depends on, in ascending id order.</param>
-    internal AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader, AssetRecord[] dependencies)
+    internal AssetRecord(AssetId id, AssetPack pack, LoaderSlot loader)
     {
         Id = id;
         Pack = pack;
         Loader = loader;
-        Dependencies = dependencies;
         Pending = new LinkedListNode<AssetRecord>(this);
+        Request = new LinkedListNode<AssetRecord>(this);
     }
 
     internal AssetId Id { get; }
@@ -32,16 +31,27 @@ internal sealed class AssetRecord
     internal LoaderSlot Loader { get; }
 
     /// <summary>
-    /// The records of the assets it depends on, in ascending id order. It holds one reference to each, from before its
-    /// loader runs until it's unloaded.
+    /// The records of the assets it depends on, in ascending id order. It holds one reference to each while it's loaded.
+    /// Empty before that, and for an asset that failed: a load gives back the references it took when it fails.
     /// </summary>
-    internal AssetRecord[] Dependencies { get; }
+    internal AssetRecord[] Dependencies { get; set; } = [];
 
     /// <summary>Its node for the list of assets that wait for their unload. It's in that list while the count is 0.</summary>
     internal LinkedListNode<AssetRecord> Pending { get; }
 
-    /// <summary>The object the loader made; <see langword="null"/> only until it has.</summary>
+    /// <summary>
+    /// Its node for the queue of assets to load. It's in that queue only while its state is <see cref="AssetState.Loading"/>.
+    /// </summary>
+    internal LinkedListNode<AssetRecord> Request { get; }
+
+    /// <summary>The object the loader made, or <see langword="null"/>.</summary>
     internal object? Asset { get; set; }
+
+    /// <summary>Why the asset couldn't be loaded, or <see langword="null"/>.</summary>
+    internal EngineError? Error { get; set; }
+
+    internal AssetState State =>
+        Asset is not null ? AssetState.Loaded : Error is not null ? AssetState.Failed : AssetState.Loading;
 
     /// <summary>
     /// The source the loader was given, which ends once the object is released; <see langword="null"/> for a loader that
@@ -49,18 +59,19 @@ internal sealed class AssetRecord
     /// </summary>
     internal AssetContentSource? Content { get; set; }
 
-    /// <summary>The handle every load of the asset returns; null only until the object is made.</summary>
+    /// <summary>The handle every load of the asset returns.</summary>
     internal Handle Handle { get; set; }
 
     /// <summary>
-    /// Its place in the order of loading, given with the handle: the higher of two was loaded later. So the number of a
+    /// Its place in the order of loading, given with the object: the higher of two was loaded later. So the number of a
     /// dependency is always lower: it's loaded before what depends on it, and can't be unloaded while that is loaded.
     /// </summary>
     internal long LoadNumber { get; set; }
 
     /// <summary>
     /// How many references the asset has: its loads and the ones added, less the ones given back, and
-    /// <see cref="HeldReferences"/>. While it's 0, the asset is on the list of those that wait for their unload.
+    /// <see cref="HeldReferences"/>. While it's 0, the asset is on the list of those that wait for their unload, whatever
+    /// its state.
     /// </summary>
     internal int References { get; set; }
 

@@ -2,8 +2,8 @@ namespace BrutalEngine.Assets;
 
 /// <summary>Whether an asset is still loading, loaded, or failed.</summary>
 /// <remarks>
-/// No member has the value 0, so <c>default(AssetState)</c> is undefined: the asset database will never return it
-/// (docs/design/assets.md section 2).
+/// No member has the value 0, so <c>default(AssetState)</c> is undefined: the asset database never returns it
+/// (<see cref="AssetDatabase.GetState"/>, docs/design/assets.md section 2).
 /// </remarks>
 public enum AssetState
 {

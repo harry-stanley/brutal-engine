@@ -90,6 +90,19 @@ public sealed class DependencyWalkTests : IDisposable
         Assert.Equal(new EngineError(kind, Text(message)), DependencyWalk.Find(Id(1), Read(assets)).Error);
     }
 
+    // The walk doesn't go into a failed asset, whose error it gives, and a problem before that one still comes first.
+    [Theory]
+    [InlineData("1:2,3 2: 3:4 4:1,9", ErrorKind.Io, "dependency {3} failed: dependency {4} failed: no disk", 7)]
+    [InlineData("1:2,4 2:9 4:", ErrorKind.NotFound, "dependency {2} failed: dependency {9} failed: asset {9}: no mounted pack has it", 0)]
+    public void Find_FailedDependency_GivesItsError(string assets, ErrorKind kind, string message, int nativeCode)
+    {
+        Catalogue catalogue = Read(assets);
+        catalogue.Failed.Add(Id(4), new EngineError(ErrorKind.Io, "no disk", 7));
+
+        Assert.Equal(new EngineError(kind, Text(message), nativeCode), DependencyWalk.Find(Id(1), catalogue).Error);
+        Assert.DoesNotContain(Id(4), catalogue.Entered);
+    }
+
     // Asset 4 was found through asset 2, although asset 3 depends on it as well.
     [Theory]
     [InlineData(1, "")]
@@ -198,10 +211,14 @@ public sealed class DependencyWalkTests : IDisposable
     {
         public HashSet<AssetId> Loaded { get; } = [];
 
+        public Dictionary<AssetId, EngineError> Failed { get; } = [];
+
         /// <summary>The assets whose dependencies the walk has asked for.</summary>
         public HashSet<AssetId> Entered { get; } = [];
 
         public bool IsLoaded(AssetId id) => Loaded.Contains(id);
+
+        public bool TryGetError(AssetId id, out EngineError error) => Failed.TryGetValue(id, out error);
 
         public bool TryGetKind(AssetId id, out AssetKind kind)
         {

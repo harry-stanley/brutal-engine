@@ -27,22 +27,24 @@ namespace BrutalEngine.Assets;
 /// content can't be read any more.
 /// </para>
 /// <para>
-/// <b>Loading.</b> <see cref="LoadNow"/> loads an asset, after everything it depends on, and returns its handle, through
-/// which <see cref="Get"/> and <see cref="TryGet"/> give the object.
+/// <b>Loading.</b> <see cref="Load"/> queues an asset and returns its handle at once; the next
+/// <see cref="ProcessCompletions"/>, which a game calls once a frame, loads it, after everything it depends on.
+/// <see cref="LoadNow"/> loads it before it returns. Through the handle, <see cref="GetState"/> tells whether the asset is
+/// loading, loaded or failed, <see cref="Get"/> and <see cref="TryGet"/> give the object of a loaded one, and
+/// <see cref="GetError"/> the error of a failed one.
 /// </para>
 /// <para>
-/// <b>References.</b> The database counts the references to each asset: <see cref="LoadNow"/> and
+/// <b>References.</b> The database counts the references to each asset: <see cref="Load"/>, <see cref="LoadNow"/> and
 /// <see cref="AddReference"/> add one, and <see cref="Release"/> gives one back. An asset without references is unloaded by
-/// the next <see cref="ProcessCompletions"/>, which a game calls once a frame, and never in between. A loaded asset holds
-/// one reference to each asset it depends on, so these stay loaded with it. Handles are plain values: copying one, or
-/// dropping it, changes no count.
+/// the next <see cref="ProcessCompletions"/>, and never in between. A loaded asset holds one reference to each asset it
+/// depends on, so these stay loaded with it. Handles are plain values: copying one, or dropping it, changes no count.
 /// </para>
 /// <para>
 /// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/> or
 /// <see cref="IAssetLoader{T}.Release"/>, the members that change it throw <see cref="InvalidOperationException"/>:
-/// <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>, <see cref="ProcessCompletions"/>,
-/// <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/> and <see cref="Dispose"/>. The others
-/// work. In a <c>Release</c> that <see cref="Dispose"/> calls, no member works.
+/// <see cref="Load"/>, <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>,
+/// <see cref="ProcessCompletions"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/> and
+/// <see cref="Dispose"/>. The others work. In a <c>Release</c> that <see cref="Dispose"/> calls, no member works.
 /// </para>
 /// <para>
 /// An exception from a loader's <c>Load</c> or <c>Release</c> is a bug in the loader. It never reaches the game: the
@@ -71,7 +73,7 @@ public sealed partial class AssetDatabase : IDisposable
     private readonly long _maxAssetBytes;
     private bool _disposed;
 
-    // While a loader's Load or the reading of its content runs, or its Release in ProcessCompletions.
+    // While LoadNow or ProcessCompletions can be calling a loader.
     private bool _loaderRuns;
 
     private AssetDatabase(AssetDatabaseOptions options)
@@ -150,9 +152,9 @@ public sealed partial class AssetDatabase : IDisposable
 
     /// <summary>
     /// Ends the database: releases every loaded object through its loader, with
-    /// <see cref="AssetReleaseReason.DatabaseDisposed"/>, the last loaded first, so each before what it depends on. Every other
-    /// member then throws
-    /// <see cref="ObjectDisposedException"/>. It disposes no loader and no pack. Calling it again does nothing.
+    /// <see cref="AssetReleaseReason.DatabaseDisposed"/>, the last loaded first, so each before what it depends on. What is
+    /// queued isn't loaded any more. Every other member then throws <see cref="ObjectDisposedException"/>. It disposes no
+    /// loader and no pack. Calling it again does nothing.
     /// </summary>
     /// <remarks>
     /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/> is logged as an error, and the other objects are
