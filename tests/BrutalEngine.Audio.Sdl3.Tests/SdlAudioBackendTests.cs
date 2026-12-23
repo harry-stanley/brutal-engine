@@ -7,6 +7,7 @@ using Brutal.SdlApi.Mixer;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Memory;
 using Xunit;
 
 namespace BrutalEngine.Audio.Sdl3.Tests;
@@ -49,9 +50,6 @@ public sealed class SdlAudioBackendTests : IDisposable
         Assert.Equal("sdl3", backend.Name);
         Assert.Equal(AudioCodecs.None, backend.Codecs);
         Assert.Equal([DummyRunning], _sink.Entries);
-        Assert.Equal(
-            new EngineError(ErrorKind.Unavailable, "This backend doesn't open playback devices yet."),
-            backend.OpenDevice(default, new SilentRenderer()).Error);
     }
 
     [Fact]
@@ -189,7 +187,7 @@ public sealed class SdlAudioBackendTests : IDisposable
         events.Start();
         using IAudioBackend backend = Create(MissingDriver);
 
-        EngineError error = backend.OpenDevice(default, new SilentRenderer()).Error;
+        EngineError error = backend.OpenDevice(default, new TestRenderer()).Error;
         Assert.Equal(ErrorKind.Unavailable, error.Kind);
         Assert.StartsWith("SDL_InitSubSystem failed: ", error.Message, StringComparison.Ordinal);
         Assert.Contains($"'{MissingDriver}' not available", error.Message, StringComparison.Ordinal);
@@ -250,7 +248,7 @@ public sealed class SdlAudioBackendTests : IDisposable
                 byte failed = Sdl.PInvoke.SetEnvironmentVariable(0, "BRUTALENGINE_TEST", "1", 1);
                 text = Sdl.PInvoke.GetError();
                 return failed;
-            });
+            }, new HeapAllocator());
 
             using IAudioBackend? leaked = result.GetValueOrDefault(null!);
             Assert.False(string.IsNullOrEmpty(text));
@@ -317,7 +315,7 @@ public sealed class SdlAudioBackendTests : IDisposable
             // MIX_Init is the first native call; failing it also keeps a regression from leaving a backend behind.
             calls++;
             return 0;
-        }));
+        }, new HeapAllocator()));
 
         Assert.IsType(expected, thrown);
         Assert.Equal(0, calls);
@@ -438,11 +436,6 @@ public sealed class SdlAudioBackendTests : IDisposable
         private int _calls;
 
         public override DateTimeOffset GetUtcNow() => ++_calls >= throwFromCall ? throw exception : DateTimeOffset.UnixEpoch;
-    }
-
-    private sealed class SilentRenderer : IAudioRenderer
-    {
-        public void Render(Span<float> destination) => destination.Clear();
     }
 
     private sealed class RecordingSink : ILogSink

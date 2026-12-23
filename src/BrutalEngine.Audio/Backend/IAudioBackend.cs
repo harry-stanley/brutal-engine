@@ -56,6 +56,11 @@ public interface IAudioBackend : IDisposable
     /// </para>
     /// <para>Owner thread. Allocates (the device, and the error's message on failure).</para>
     /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="renderer"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="request"/> asks for a rate outside 8,000 to 192,000 Hz or a period below 1 frame. Every backend checks
+    /// that before it looks for a device, so it throws even where there is none.
+    /// </exception>
     public Result<IAudioDevice> OpenDevice(in AudioDeviceRequest request, IAudioRenderer renderer);
 
     /// <summary>Lists the playback devices, one entry per physical device.</summary>

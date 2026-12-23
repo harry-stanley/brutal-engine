@@ -5,6 +5,7 @@ using Brutal.SdlApi.Mixer;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Memory;
 
 namespace BrutalEngine.Audio.Sdl3;
 
@@ -18,16 +19,23 @@ internal sealed class SdlAudioSession : IAudioBackend
 
     private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly StartSteps _steps;
+    private readonly LogCategory _log;
+    private readonly INativeAllocator _allocator;
 
     // SDL's message when its audio subsystem didn't start; otherwise null.
     private readonly string? _startError;
 
+    // The open device, until it is disposed.
+    private SdlAudioDevice? _device;
+
     // Volatile, because CreateDecoder reads it on any thread.
     private volatile bool _disposed;
 
-    private SdlAudioSession(StartSteps steps, string? startError)
+    private SdlAudioSession(StartSteps steps, LogCategory log, string? startError, INativeAllocator allocator)
     {
         _steps = steps;
+        _log = log;
+        _allocator = allocator;
         _startError = startError;
     }
 
@@ -64,9 +72,10 @@ internal sealed class SdlAudioSession : IAudioBackend
     /// <summary>Starts SDL_mixer and SDL's audio subsystem for validated options.</summary>
     /// <param name="options">The options, already validated.</param>
     /// <param name="initMixer"><c>MIX_Init</c>, or a test's stand-in for it.</param>
+    /// <param name="allocator">Where a device's memory comes from.</param>
     /// <returns>The session, or the <see cref="ErrorKind.Native"/> error of a failed <c>MIX_Init</c>.</returns>
     /// <remarks>Every SDL call comes before the log lines. One that throws undoes the steps done.</remarks>
-    public static Result<IAudioBackend> Start(SdlAudioBackendOptions options, Func<byte> initMixer)
+    public static Result<IAudioBackend> Start(SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator)
     {
         // First, so that a disposed logger throws before any native call.
         LogCategory log = options.Logger.CreateCategory("Audio");
@@ -117,7 +126,7 @@ internal sealed class SdlAudioSession : IAudioBackend
                 log.Warning($"SDL's audio subsystem didn't start, so no playback device can be opened: {startError}");
             }
 
-            return new Result<IAudioBackend>(new SdlAudioSession(steps, startError));
+            return new Result<IAudioBackend>(new SdlAudioSession(steps, log, startError, allocator));
         }
         catch
         {
@@ -126,19 +135,56 @@ internal sealed class SdlAudioSession : IAudioBackend
         }
     }
 
-    /// <summary>Opens no device: returns the reason as <see cref="ErrorKind.Unavailable"/>.</summary>
-    /// <param name="request">The device asked for; not read.</param>
-    /// <param name="renderer">The renderer; not kept.</param>
+    /// <summary>Opens the system's default playback device, paused.</summary>
+    /// <param name="request">The rate, and the period, which is checked and otherwise left to SDL. No device name.</param>
+    /// <param name="renderer">What the device plays once it has started.</param>
     /// <returns>
-    /// SDL's message when its audio subsystem didn't start; otherwise that this backend doesn't open playback devices.
+    /// The device; or <see cref="ErrorKind.Unavailable"/> with SDL's message when its audio subsystem didn't start or the
+    /// device can't be opened, or while the backend's device is open; or <see cref="ErrorKind.NotFound"/> for a name.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="renderer"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The rate or the period is out of range, whether audio runs or not.</exception>
     public Result<IAudioDevice> OpenDevice(in AudioDeviceRequest request, IAudioRenderer renderer)
     {
         ThrowIfUnusable("IAudioBackend.OpenDevice");
         ArgumentNullException.ThrowIfNull(renderer);
-        return new EngineError(ErrorKind.Unavailable, _startError ?? "This backend doesn't open playback devices yet.");
+        if (request.SampleRate is < 8_000 or > 192_000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), request.SampleRate, "AudioDeviceRequest.SampleRate must be from 8,000 to 192,000 Hz, or null.");
+        }
+
+        if (request.BufferFrames < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), request.BufferFrames, "AudioDeviceRequest.BufferFrames must be 1 or more, or null.");
+        }
+
+        if (_startError is not null)
+        {
+            return new EngineError(ErrorKind.Unavailable, _startError);
+        }
+
+        if (request.DeviceName is not null)
+        {
+            return new EngineError(ErrorKind.NotFound, "The sdl3 backend opens the system's default device only, which has no name in a request.");
+        }
+
+        if (_device is not null)
+        {
+            return new EngineError(ErrorKind.Unavailable, "The sdl3 backend's device is already open.");
+        }
+
+        Result<SdlAudioDevice> opened = SdlAudioDevice.Open(this, _log, request.SampleRate, renderer, _allocator);
+        if (opened.TryGetError(out EngineError error))
+        {
+            return error;
+        }
+
+        _device = opened.Value;
+        return new Result<IAudioDevice>(_device);
     }
+
+    /// <summary>Lets the next open go ahead. Called by the open device when it has closed.</summary>
+    internal void OnDeviceClosed() => _device = null;
 
     /// <summary>Clears the list and adds nothing: this backend lists no devices.</summary>
     /// <param name="destination">The list to clear.</param>
@@ -162,8 +208,8 @@ internal sealed class SdlAudioSession : IAudioBackend
     }
 
     /// <summary>
-    /// Undoes the start's steps on the owner thread, in reverse; later calls there do nothing. Writes no
-    /// log line, so the logger's clock can't make it throw.
+    /// Closes the open device and undoes the start's steps on the owner thread, in reverse; later calls there do nothing.
+    /// Writes no log line, so the logger's clock can't make it throw.
     /// </summary>
     public void Dispose()
     {
@@ -174,6 +220,7 @@ internal sealed class SdlAudioSession : IAudioBackend
         }
 
         _disposed = true;
+        _device?.Dispose();
         Stop(_steps);
     }
 
