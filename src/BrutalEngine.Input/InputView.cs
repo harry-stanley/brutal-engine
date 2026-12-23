@@ -47,7 +47,8 @@ namespace BrutalEngine.Input;
 /// interval without events. A key or mouse button that is down at the call doesn't count as held here until it has been
 /// released and pressed again, although <see cref="InputService.IsKeyDown"/> and <see cref="InputService.Mouse"/> show it.
 /// The same goes for one that is down when a context gets to see it, at <see cref="InputService.PushContext"/> or
-/// <see cref="InputService.PopContext"/>, in the actions of that context alone. The mouse's position counts all the time.
+/// <see cref="InputService.PopContext"/>, in the actions of that context alone. The mouse's position is never held: it
+/// counts as soon as a context sees it.
 /// </para>
 /// <para>
 /// What the service releases itself (on a change of the focus, when the window is restored and after a skipped batch, see

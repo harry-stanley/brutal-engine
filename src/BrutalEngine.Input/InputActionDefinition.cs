@@ -54,7 +54,8 @@ public sealed record InputActionDefinition
     /// A control is what a binding names. A key by its <see cref="ControlKind.Key"/> and the same key by its
     /// <see cref="ControlKind.Keycode"/> are two controls, and so are a <see cref="ControlKind.MouseWheelStep"/> and the
     /// <see cref="ControlKind.MouseWheel"/>. Consuming one leaves the other to the contexts below: which key a keycode is
-    /// depends on the keyboard layout, and what a context consumes doesn't.
+    /// depends on the keyboard layout, and what a context consumes doesn't. The mouse's position is a control as well. When a
+    /// menu consumes it for its cursor, it reads (0, 0) below, as under <see cref="InputContextDefinition.BlocksLowerContexts"/>.
     /// </remarks>
     public bool PassThrough { get; init; }
 
