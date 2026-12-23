@@ -10,6 +10,7 @@ using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Importers.Meta;
 using BrutalEngine.Platform.Vfs;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Importers.Tests;
@@ -434,6 +435,151 @@ public sealed class SourceImportFailureTests
         Assert.Null(result.Error);
         Assert.Null(refused);
         Assert.Equal([string.Empty], result.Outputs.Select(o => o.Name));
+    }
+
+    /// <summary>
+    /// Whatever an importer does, the run gives a result. It is a success exactly when <see cref="Succeeds"/> says so, which
+    /// lists the rules without looking at how the library checks them.
+    /// </summary>
+    [Fact]
+    public void RandomImporters_NeverThrow()
+    {
+        string[] actions = ["throw", "fail", "error", "warning", "refused read", "whole read", "refused file", "whole file", "new id"];
+        var step = Gen.Select(Gen.Int[0, 29], Gen.Int[0, 19], Gen.Int[0, 19], Gen.Int[0, 19], Gen.Int[0, 19], Gen.Int[0, 19], (action, name, kind, size, first, second) =>
+            new Step(action < actions.Length ? actions[action] : "add", name, kind, size, first, second));
+        int successes = 0;
+        int failures = 0;
+
+        Gen.Select(Gen.Int[0, 29], Gen.Bool, step.Array[0, 4]).Sample(
+            (normalize, allowNewOutputs, steps) =>
+            {
+                SourceImportResult result = new SourceImportFailureTests().RunSteps(normalize, allowNewOutputs, steps);
+
+                bool succeeds = Succeeds(normalize, allowNewOutputs, steps);
+                Assert.True(succeeds == result.Error is null, $"{result.Error}");
+                _ = Interlocked.Increment(ref succeeds ? ref successes : ref failures);
+                Assert.Equal(succeeds ? steps.Count(s => s.Action == "add") : 0, result.Outputs.Count);
+                Assert.Equal(!succeeds, result.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error));
+                Assert.True(succeeds || !result.MetaChanged);
+            },
+            iter: 2_000,
+            print: plan => $"normalize {plan.Item1}, new outputs {plan.Item2}: {string.Join(", ", plan.Item3)}");
+
+        Assert.True(successes > 0 && failures > 0, $"{successes} successes, {failures} failures");
+    }
+
+    private static bool Succeeds(int normalize, bool allowNewOutputs, Step[] steps)
+    {
+        List<string> added = [];
+        for (int i = 0; i < steps.Length; i++)
+        {
+            Step step = steps[i];
+            string name = step.NameAt(i);
+            bool isNew = name == "page";
+            if (step.Action is "throw" or "fail" or "error" || (step.Action == "new id" && !allowNewOutputs))
+            {
+                return false;
+            }
+
+            if (step.Action != "add")
+            {
+                continue;
+            }
+
+            // No kind at all, or another one than the sidecar's. Then the length, and dependencies: none, twice, itself.
+            if (name == "Not a name" || added.Contains(name) || (isNew && !allowNewOutputs)
+                || step.Kind == 0 || (step.Kind == 1 && !isNew) || step.Size == 0
+                || step.First == 0 || step.Second == 0 || (step.First == step.Second && step.First < Step.NoDependency)
+                || (name.Length == 0 && (step.First == 1 || step.Second == 1))
+                || (name == "idle" && (step.First == 2 || step.Second == 2))
+                || (name == "run" && (step.First == 3 || step.Second == 3)))
+            {
+                return false;
+            }
+
+            added.Add(name);
+        }
+
+        return normalize > 2 && added.Contains(string.Empty) && !IsUnread("read") && !IsUnread("file");
+
+        bool IsUnread(string what) => steps.Any(s => s.Action == "refused " + what) && !steps.Any(s => s.Action == "whole " + what);
+    }
+
+    private SourceImportResult RunSteps(int normalize, bool allowNewOutputs, Step[] steps) => Run(
+        context =>
+        {
+            for (int i = 0; i < steps.Length; i++)
+            {
+                Step step = steps[i];
+                switch (step.Action)
+                {
+                    case "throw":
+                        throw new TimeoutException();
+                    case "fail":
+                        return new EngineError(ErrorKind.Unsupported, string.Empty);
+                    case "error" or "warning":
+                        DiagnosticSeverity severity = step.Action == "error" ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning;
+                        context.Report(new ImportDiagnostic { Severity = severity, Code = "BEC2001", Message = "layer 2 is broken" });
+                        break;
+                    case "refused read" or "whole read" or "refused file" or "whole file":
+                        _files.OpenError = step.Action.StartsWith("refused", StringComparison.Ordinal) ? new EngineError(ErrorKind.Io, "a cable is loose") : null;
+                        _ = step.Action.EndsWith("read", StringComparison.Ordinal) ? context.ReadSource() : context.ReadFile(VfsPath.Parse("res://other.bin"));
+                        _files.OpenError = null;
+                        break;
+                    case "new id":
+                        _ = context.GetOutputId("page");
+                        break;
+                    default:
+                        context.AddOutput(step.OutputAt(i));
+                        break;
+                }
+            }
+
+            return Result.Success;
+        },
+        request => request with { AllowNewOutputs = allowNewOutputs, Limits = new ImportLimits { MaxOutputBytes = 8 } },
+        normalize: _ => normalize switch
+        {
+            0 => throw new TimeoutException(),
+            1 => new EngineError(ErrorKind.InvalidData, "size is wrong"),
+            2 => (ReadOnlyMemory<byte>)"[]"u8.ToArray(),
+            _ => (ReadOnlyMemory<byte>)"{}"u8.ToArray(),
+        });
+
+    /// <summary>One thing that a random importer does. A number that is high enough means nothing special.</summary>
+    private readonly record struct Step(string Action, int Name, int Kind, int Size, int First, int Second)
+    {
+        /// <summary>The first number that is no dependency: 0 is the default id, 1 to 3 are the sidecar's, others are elsewhere.</summary>
+        public const int NoDependency = 8;
+
+        /// <summary>The name of the output that this adds as the importer's step <paramref name="index"/>.</summary>
+        public string NameAt(int index) => Name switch
+        {
+            0 => "Not a name",
+            1 => string.Empty,
+            _ => ((string[])[string.Empty, "idle", "run", "page"])[index],
+        };
+
+        public ImportOutput OutputAt(int index)
+        {
+            string name = NameAt(index);
+            AssetKind kind = Kind switch
+            {
+                0 => default,
+                1 => AssetKind.FromCode("FONT"),
+                _ => name.Length == 0 ? _mainKind : AssetKind.Texture,
+            };
+            return new ImportOutput(name, kind, new byte[Size == 0 ? 9 : 8], [.. ((int[])[First, Second]).Where(d => d < NoDependency).Select(IdOf)]);
+        }
+
+        private static AssetId IdOf(int dependency) => dependency switch
+        {
+            0 => default,
+            1 => SourceImportFailureTests._main.Id,
+            2 => _idle.Id,
+            3 => _run.Id,
+            _ => AssetId.FromGuid(new Guid(dependency, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)),
+        };
     }
 
     /// <summary>
