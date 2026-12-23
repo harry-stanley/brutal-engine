@@ -58,6 +58,8 @@ public sealed class ApplySetupTests
     [InlineData("volume", 0.5f, 0.5f, 2f, 2f)]
     [InlineData("pan", 1f, 1f, 0.25f, 1f)]
     [InlineData("mute", 1f, 1f, 0f, 0f)]
+    [InlineData("mute on the left", 1f, 0f, 0f, 0f)]
+    [InlineData("mute on the right", 0f, 1f, 0f, 0f)]
     [InlineData("unmute", 0f, 0f, 1f, 1f)]
     [InlineData("solo", 1f, 1f, 0f, 0f)]
     [InlineData("left out", 0.5f, 0.5f, 1f, 1f)]
@@ -69,6 +71,8 @@ public sealed class ApplySetupTests
             "volume" => ([plain with { Volume = 0.5f }], [plain with { Volume = 2f }]),
             "pan" => ([plain], [plain with { Pan = 0.75f }]),
             "mute" => ([plain], [plain with { Mute = true }]),
+            "mute on the left" => ([plain with { Pan = -1f }], [plain with { Pan = -1f, Mute = true }]),
+            "mute on the right" => ([plain with { Pan = 1f }], [plain with { Pan = 1f, Mute = true }]),
             "unmute" => ([plain with { Mute = true }], [plain]),
             "solo" => ([plain], [plain, new() { Name = "ui", Solo = true }]),
             _ => ((AudioBusSetup[], AudioBusSetup[]))([plain with { Volume = 0.5f }], []),
@@ -89,6 +93,38 @@ public sealed class ApplySetupTests
                 return (oldLeft + ((newLeft - oldLeft) * done), oldRight + ((newRight - oldRight) * done));
             },
             rig.Render(3 * Frames));
+    }
+
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public void MutedBus_IsLeftOutInTheSwapsBlock(float bad)
+    {
+        // An effect writes every sample of the cave, and music sounds beside it. The cave is muted, stays muted in the next setup
+        // while the effect writes what a gain of 0 doesn't silence, and is heard again after that.
+        float written = 1f;
+        using EngineRig rig = new(
+            setup: Cave(mute: false),
+            effects: settings => settings.Kind == AudioEffectKind.LowPass ? new TestEffect(block => block.Fill(written)) : null);
+        _ = PlayOnMusic(rig, Ones(6_000));
+        foreach ((bool mute, float sample, float from, float to) in
+            ((bool, float, float, float)[])[(false, 1f, 1f, 1f), (true, 1f, 1f, 0f), (true, bad, 0f, 0f), (false, 1f, 0f, 1f)])
+        {
+            written = sample;
+            Assert.True(rig.Apply(Cave(mute)).IsSuccess);
+            rig.Engine.Update();
+            AssertFrames(
+                2 * Frames,
+                t =>
+                {
+                    float both = 1f + from + ((to - from) * (Math.Min(t + 1, Frames) / (float)Frames));
+                    return (both, both);
+                },
+                rig.Render(2 * Frames));
+        }
+
+        static AudioMixerSetup Cave(bool mute) =>
+            Setup(new() { Name = "music" }, new() { Name = "cave", Mute = mute, Effects = [At(AudioEffectKind.LowPass, 1)] });
     }
 
     [Fact]

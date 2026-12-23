@@ -250,7 +250,10 @@ internal sealed unsafe class BusGraph : IDisposable
             }
 
             bus.HasSound = false;
-            if (bus.IsSilent && left.FramesLeft == 0)
+
+            // Left out rather than added at a gain of 0, which NaN and infinity get through. What it had in the block before
+            // decides: a bus that ramps down to silence is still heard.
+            if (bus.IsSilent && left.Current == 0f && right.Current == 0f)
             {
                 continue;
             }
