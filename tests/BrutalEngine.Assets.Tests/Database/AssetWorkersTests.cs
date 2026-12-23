@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using BrutalEngine.Assets.Internal;
+using BrutalEngine.Assets.Packs;
+using BrutalEngine.Assets.Tests.Packs;
+using BrutalEngine.Core.Logging;
+using Xunit;
+using static BrutalEngine.Assets.Tests.Database.DependencyWalkTests;
+
+namespace BrutalEngine.Assets.Tests.Database;
+
+/// <summary>The worker threads without a database. What a database does with them is in WorkerTests.</summary>
+public sealed class AssetWorkersTests : IDisposable
+{
+    private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
+    private readonly TestLoader _heroes = new("hero");
+    private readonly AssetPack _pack = AssetPack.Open(new MemoryStream(PackWriter.Write(ReadPack("1: 2: 3: 4: 5:"))), "game.bepack").Value;
+
+    public void Dispose()
+    {
+        _pack.Dispose();
+        _logger.Dispose();
+    }
+
+    [Fact]
+    public void ThreadThatCantStart_EndsTheOthers()
+    {
+        List<Thread> started = [];
+        InsufficientMemoryException full = new();
+
+        Exception? thrown = Record.Exception(() => new AssetWorkers(3, thread =>
+        {
+            if (started.Count == 2)
+            {
+                throw full;
+            }
+
+            thread.Start();
+            started.Add(thread);
+        }));
+
+        Assert.Same(full, thrown);
+        Assert.Equal(["BrutalEngine.Assets.Worker 0", "BrutalEngine.Assets.Worker 1"], started.Select(thread => thread.Name));
+        Assert.All(started, thread => Assert.False(thread.IsAlive));
+    }
+
+    // The worker holds asset 1. Of the others, 2 is dropped, 3 is taken back, and 4 comes after 5.
+    [Fact]
+    public void Loads_ComeBackOnce()
+    {
+        using LoadGate gate = new();
+        _heroes.OnLoad = (in AssetLoadContext context) =>
+        {
+            if (context.Id == Id(1))
+            {
+                gate.Hold();
+            }
+
+            return null;
+        };
+        AssetWorkers workers = new(1, thread => thread.Start());
+        AssetLoad[] loads = [.. Enumerable.Range(0, 5).Select(Create)];
+        workers.Post(loads[0], (0, 0));
+        gate.WaitUntilHeld();
+        workers.Post(loads[1], (0, 1));
+        workers.Post(loads[2], (0, 2));
+        workers.Post(loads[3], (1, 3));
+        workers.Post(loads[4], (0, 4));
+
+        Assert.True(workers.TryDrop(loads[1]));
+        Assert.True(workers.TakeBack(loads[2]));
+        Assert.False(workers.TryDrop(loads[0]));
+        Assert.Equal(0, workers.ArrivedCount);
+        Assert.False(workers.TryTakeArrived(out _));
+
+        // The worker has asset 1, so this waits for it.
+        Thread opener = gate.OpenOnceThisThreadWaits();
+        Assert.False(workers.TakeBack(loads[0]));
+        opener.Join();
+        Assert.Same(_heroes.Loaded[0], loads[0].Asset);
+
+        // The one that arrived last can be taken out of the middle too.
+        LoadGate.WaitUntil(() => workers.ArrivedCount == 2);
+        Assert.False(workers.TakeBack(loads[3]));
+        Assert.True(workers.TryTakeArrived(out AssetLoad? left));
+        Assert.Same(loads[4], left);
+        Assert.False(workers.TryTakeArrived(out _));
+
+        workers.Stop();
+        Assert.Equal([Id(1), Id(5), Id(4)], _heroes.Calls.Select(call => call.Id));
+        Assert.All(loads, load => Assert.Equal(AssetLoadStage.Owned, load.Stage));
+    }
+
+    // The worker holds asset 1, and asset 2 is queued.
+    [Fact]
+    public void Stop_WaitsForTheLoadThatHasStarted()
+    {
+        using LoadGate gate = new();
+        _heroes.OnCall = gate.Hold;
+        Thread? worker = null;
+        AssetWorkers workers = new(1, thread =>
+        {
+            worker = thread;
+            thread.Start();
+        });
+        AssetLoad[] loads = [Create(0), Create(1)];
+        workers.Post(loads[0], (0, 0));
+        gate.WaitUntilHeld();
+        workers.Post(loads[1], (0, 1));
+        Thread opener = gate.OpenOnceThisThreadWaits();
+
+        workers.Stop();
+
+        opener.Join();
+        Assert.True(workers.TryTakeArrived(out AssetLoad? arrived));
+        Assert.Same(loads[0], arrived);
+        Assert.Same(Assert.Single(_heroes.Loaded), arrived.Asset);
+        Assert.False(workers.TryTakeArrived(out _));
+        Assert.False(worker!.IsAlive);
+    }
+
+    private AssetLoad Create(int index) =>
+        new(_pack, index, new LoaderSlot<Hero>(_heroes, _heroes.Traits), new LoadedDependencies([]), _logger.CreateCategory("Assets"));
+}
