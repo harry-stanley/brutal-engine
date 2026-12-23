@@ -549,6 +549,41 @@ public sealed class MaterialPayloadTests
     }
 
     [Fact]
+    public void RandomContent_RoundTrips()
+    {
+        SortedDictionary<string, int> reached = [];
+        for (uint stream = 0; stream < 5_000; stream++)
+        {
+            MaterialPayloadBuilder material = RandomMaterial(new PCG(stream, Seed + 1), reached);
+            MaterialPayloadContent content = Content(material);
+
+            byte[] written = MaterialPayload.Write(content);
+            Result<MaterialPayloadContent> read = Read(written);
+
+            // The builder writes what it is given, so it gets 0 where a type doesn't use a component.
+            byte[] expected = (material with { Parameters = [.. material.Parameters.Select(WithoutUnused)] }).Build();
+            bool same = written.AsSpan().SequenceEqual(expected)
+                && read.TryGetValue(out MaterialPayloadContent? back)
+                && back.Parameters.SequenceEqual(content.Parameters)
+                && back.Textures.SequenceEqual(content.Textures)
+                && back == content with { Parameters = back.Parameters, Textures = back.Textures }
+                && MaterialPayload.Write(back).AsSpan().SequenceEqual(written);
+            if (!same)
+            {
+                throw new XunitException(
+                    $"PCG stream {stream} (seed 0x{Seed + 1:X}): expected {Convert.ToHexStringLower(expected)}, wrote {Convert.ToHexStringLower(written)}, read {read}");
+            }
+        }
+
+        string reach = string.Join("; ", reached.Select(r => $"{r.Key}: {r.Value}"));
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached.Count == 16 && reached.Values.Min() >= 50, reach);
+
+        static (string, byte, float[], float, float) WithoutUnused((string Name, byte Type, float[] Value, float Min, float Max) p) =>
+            (p.Name, p.Type, [.. p.Value.Select((v, i) => i < Used(p.Type) ? v : 0f)], p.Min, p.Max);
+    }
+
+    [Fact]
     public void AnyBytes_NeverThrow()
     {
         byte[][] valid =
@@ -571,6 +606,7 @@ public sealed class MaterialPayloadTests
 
             bool same = read.TryGetValue(out MaterialPayloadContent? content)
                 ? failure is null && content.Parameters.SequenceEqual(parameters) && content.Textures.SequenceEqual(textures) && SameHeader(content, payload)
+                    && CanBeWritten(content, dependencies)
                 : failure is not null && read.Error.Kind == ErrorKind.InvalidData
                     && read.Error.Message.StartsWith("material payload: " + failure, StringComparison.Ordinal);
             if (!same)
@@ -699,6 +735,87 @@ public sealed class MaterialPayloadTests
             valid with { Parameters = [("first", 0, _zero, 0f, 1f), (name, type, [x, 0f, 0f, 0f], min, 2f)] };
     }
 
+    // A valid material. It counts what is worth reaching.
+    private static MaterialPayloadBuilder RandomMaterial(PCG pcg, SortedDictionary<string, int> reached)
+    {
+        const string Characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
+        byte kind = (byte)Next(pcg, 3);
+        Reach($"kind {kind}");
+        List<(string, byte, float[], float, float)> parameters = [];
+        if (kind != 0)
+        {
+            List<(string Name, byte Type, float Min, float Max)> left = [.. kind == 1 ? _bitmapText : _sdfText];
+            for (int count = Next(pcg, left.Count + 1); count > 0; count--)
+            {
+                int place = Next(pcg, left.Count);
+                parameters.Add((left[place].Name, left[place].Type, Value(left[place].Type, left[place].Min, left[place].Max), left[place].Min, left[place].Max));
+                left.RemoveAt(place);
+            }
+
+            return MaterialPayloadBuilder.BuiltIn(kind) with { Blend = (byte)Next(pcg, 3), Parameters = parameters };
+        }
+
+        for (int count = Next(pcg, 4) == 0 ? 16 : Next(pcg, 17); count > 0; count--)
+        {
+            byte type = (byte)Next(pcg, 5);
+            float min = type == 3 ? 0f : type == 4 ? Next(pcg, 33_554_433) - 16_777_216 : (Next(pcg, 200) - 100) / 8f;
+            float max = type == 3 ? 1f : type == 4 ? min + Next(pcg, 16_777_217 - (int)min) : min + (Next(pcg, 200) / 8f);
+            Reach($"type {type}");
+            parameters.Add((Name(parameters.Count), type, Value(type, min, max), min, max));
+        }
+
+        List<string> ids = [.. _all.Select(id => id.ToString())];
+        List<(string, string)> textures = [];
+        for (int count = Next(pcg, 5); count > 0; count--)
+        {
+            int place = Next(pcg, ids.Count);
+            textures.Add((Name(textures.Count), ids[place]));
+            ids.RemoveAt(place);
+        }
+
+        Reach(textures.Count == 4 ? "4 textures" : "fewer textures");
+        Reach(parameters.Count == 16 ? "16 parameters" : "fewer parameters");
+        return new()
+        {
+            Blend = (byte)Next(pcg, 3),
+            Filter = (byte)Next(pcg, 2),
+            EntryPoint = Name(Next(pcg, 53)),
+            Parameters = parameters,
+            Textures = textures,
+        };
+
+        // 1 to 64 characters, the greatest length often. Names with different first characters differ.
+        string Name(int first)
+        {
+            int length = Next(pcg, 4) == 0 ? 64 : 1 + Next(pcg, 64);
+            Reach(length == 64 ? "name of 64" : "shorter name");
+            return Characters[first] + string.Concat(Enumerable.Range(1, length - 1).Select(_ => Characters[Next(pcg, Characters.Length)]));
+        }
+
+        // Min, Max, a number halfway or a zero, with -0 for some zeros, and 0 or -0 in what the type doesn't use.
+        float[] Value(byte type, float min, float max)
+        {
+            float half = type == 4 ? MathF.Floor((min / 2f) + (max / 2f)) : (min + max) / 2f;
+            float[] value = new float[4];
+            for (int i = 0; i < 4; i++)
+            {
+                bool negative = Next(pcg, 2) == 0;
+                float zero = negative ? -0f : 0f;
+                value[i] = i >= Used(type) ? zero : Next(pcg, 4) switch { 0 => min, 1 => max, 2 when min <= 0f && max >= 0f => zero, _ => half };
+                if (value[i] == 0f && float.IsNegative(value[i]))
+                {
+                    Reach(i >= Used(type) ? "-0 unused" : "-0 used");
+                }
+            }
+
+            return value;
+        }
+
+        void Reach(string what) => reached[what] = reached.GetValueOrDefault(what) + 1;
+    }
+
+    private static int Used(byte type) => type switch { 0 or 4 => 1, 1 => 2, _ => 4 };
+
     // One to three changes behind the header: a byte, a float, or a name or an id taken from another record.
     private static byte[] Damaged(byte[] valid, PCG pcg)
     {
@@ -732,6 +849,12 @@ public sealed class MaterialPayloadTests
 
         return p;
     }
+
+    // What the reader accepts can be written, though without the payload's gaps, and is the same when read again.
+    private static bool CanBeWritten(MaterialPayloadContent content, AssetId[] dependencies) =>
+        MaterialPayload.Read(MaterialPayload.Write(content), dependencies).TryGetValue(out MaterialPayloadContent? again)
+        && again.Parameters.SequenceEqual(content.Parameters) && again.Textures.SequenceEqual(content.Textures)
+        && again == content with { Parameters = again.Parameters, Textures = again.Textures };
 
     private static bool SameHeader(MaterialPayloadContent content, byte[] p) =>
         ((byte)content.Kind, (byte)content.Blend, (byte)content.Filter) == (p[2], p[3], p[4])
