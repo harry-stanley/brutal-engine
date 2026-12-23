@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using BrutalEngine.Audio.Effects;
+using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core;
@@ -338,6 +339,30 @@ public sealed class SetBusEffectTests
     }
 
     [Fact]
+    public void FailedChange_IsNotDone()
+    {
+        // The command names a slot that no bus has, so the exchange throws. The new effect is still in its place then, where an
+        // update would dispose it if the change counted as done.
+        List<TestEffect> made = [];
+        using (EngineRig rig = new(effects: Maker(made)))
+        {
+            Assert.True(rig.Engine.SetBusEffect(rig.Engine.Master, 0, At(AudioEffectKind.LowPass, 1)).IsSuccess);
+            rig.Engine.Update();
+            AudioCommand command = Assert.Single(rig.TakeCommands());
+            command.Parameters[AudioCommand.EffectSlotWord] = 4;
+            rig.Queue(in command);
+            rig.Engine.Update();
+
+            _ = Assert.Throws<IndexOutOfRangeException>(() => rig.Render(Mixer.BlockFrames));
+
+            rig.Engine.Update();
+            Assert.Equal(0, Assert.Single(made).Disposals);
+        }
+
+        Assert.Equal(1, made[0].Disposals);
+    }
+
+    [Fact]
     public void FullTable_IsUnavailable()
     {
         // The mixer's queue takes 256 commands at once, so half of the changes stay with the engine for a second update.
@@ -346,8 +371,10 @@ public sealed class SetBusEffectTests
         Change(512);
         AssertFull();
 
-        // Settings of the kind that is held need no place. Neither an update nor a block alone makes room.
+        // Settings of the kind that is held need no place, nor does clearing an empty slot. Neither an update nor a block alone
+        // makes room.
         Assert.True(rig.Engine.SetBusEffect(rig.Engine.Master, 0, made[^1].Settings).IsSuccess);
+        Assert.True(rig.Engine.SetBusEffect(rig.Engine.Master, 1, default).IsSuccess);
         rig.Engine.Update();
         AssertFull();
         _ = rig.Render(Mixer.BlockFrames);

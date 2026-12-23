@@ -9,8 +9,8 @@ namespace BrutalEngine.Audio.Mixing;
 /// set").
 /// </summary>
 /// <remarks>
-/// Threading: the owner thread makes an effect, configures it before its first block, and disposes it once the mixer can't run
-/// any more. In between it belongs to the audio thread, where no member may allocate, wait or throw.
+/// Threading: the owner thread makes an effect, configures it before its first block, and disposes it once the mixer has let
+/// go of it. In between it belongs to the audio thread, where no member may allocate, wait or throw.
 /// </remarks>
 internal abstract class BusEffect : IDisposable
 {
