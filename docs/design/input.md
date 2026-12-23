@@ -401,8 +401,8 @@ input.PopContext(menu);                // InvalidOperationException unless menu 
 **Consume or pass through, per action.** Visibility is computed whenever the stack or the bindings change (into arrays allocated at `SetMap`, so a push allocates nothing), walking from the top down with a set of blocked controls, empty at the top:
 
 1. A context sees every control that isn't blocked.
-2. Its actions that aren't `PassThrough` then block every control their bindings use: simple controls and composite parts. Modifiers don't block, so a menu's `Ctrl+S` leaves `Ctrl` to gameplay.
-3. A `TextEntry` context blocks every `Key` and `Keycode` control except those its own actions bind (Enter to send, Escape to close), so typing never moves the character.
+2. Its actions that aren't `PassThrough` then block every control their bindings use: simple controls and composite parts. Modifiers don't block, so a menu's `Ctrl+S` leaves `Ctrl` to gameplay. Rule 1 holds for them as well: a binding whose modifier is blocked by a context above reads 0.
+3. A `TextEntry` context blocks every `Key` and `Keycode` control except those its own actions bind (Enter to send, Escape to close), so typing never moves the character. An action of its own that is `PassThrough` sees its key too, but the key stays blocked for the contexts below: `PassThrough` is about rule 2 only.
 4. A context with `BlocksLowerContexts` blocks everything: contexts below it see nothing (a pause menu).
 
 Consumption is **by binding, not by press**: while a menu that binds `Space` is above gameplay, gameplay never sees `Space`, even when the menu's action is idle. That keeps the rule static and testable.
