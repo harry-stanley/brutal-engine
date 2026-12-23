@@ -60,6 +60,19 @@ public interface IAudioEngine : IDisposable
     public AudioBus Master { get; }
 
     /// <summary>
+    /// Gets the mixer setup with every change of <see cref="SetBusEffect"/>, as soon as that returns: the mixer gets to it later.
+    /// </summary>
+    /// <value>
+    /// The object the engine was created with until an effect changes, then a new one: a valid setup, in which only the effects
+    /// of the changed buses differ, each at its slot, with <see cref="AudioEffectKind.None"/> in an empty slot before another
+    /// effect. A built-in bus the first setup left out is added at the end when it is changed. Between two changes every read
+    /// returns the same object; the first read after a change allocates it.
+    /// </value>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public AudioMixerSetup Setup { get; }
+
+    /// <summary>
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
     /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update

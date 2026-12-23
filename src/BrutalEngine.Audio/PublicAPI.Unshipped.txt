@@ -55,6 +55,7 @@ BrutalEngine.Audio.AudioEngine.SetPaused(BrutalEngine.Audio.AudioVoice voice, bo
 BrutalEngine.Audio.AudioEngine.SetPitch(BrutalEngine.Audio.AudioVoice voice, float pitch) -> bool
 BrutalEngine.Audio.AudioEngine.SetPosition(BrutalEngine.Audio.AudioVoice voice, System.Numerics.Vector2 position) -> bool
 BrutalEngine.Audio.AudioEngine.SetVolume(BrutalEngine.Audio.AudioVoice voice, float volume) -> bool
+BrutalEngine.Audio.AudioEngine.Setup.get -> BrutalEngine.Audio.AudioMixerSetup!
 BrutalEngine.Audio.AudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.AudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice, BrutalEngine.Audio.AudioTime at, float fadeSeconds) -> bool
 BrutalEngine.Audio.AudioEngine.Time.get -> BrutalEngine.Audio.AudioTime
@@ -288,6 +289,7 @@ BrutalEngine.Audio.IAudioEngine.SetPaused(BrutalEngine.Audio.AudioVoice voice, b
 BrutalEngine.Audio.IAudioEngine.SetPitch(BrutalEngine.Audio.AudioVoice voice, float pitch) -> bool
 BrutalEngine.Audio.IAudioEngine.SetPosition(BrutalEngine.Audio.AudioVoice voice, System.Numerics.Vector2 position) -> bool
 BrutalEngine.Audio.IAudioEngine.SetVolume(BrutalEngine.Audio.AudioVoice voice, float volume) -> bool
+BrutalEngine.Audio.IAudioEngine.Setup.get -> BrutalEngine.Audio.AudioMixerSetup!
 BrutalEngine.Audio.IAudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice) -> bool
 BrutalEngine.Audio.IAudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice, BrutalEngine.Audio.AudioTime at, float fadeSeconds) -> bool
 BrutalEngine.Audio.IAudioEngine.Time.get -> BrutalEngine.Audio.AudioTime

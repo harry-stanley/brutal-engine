@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using Xunit;
 using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
@@ -177,6 +179,7 @@ public sealed class SetBusEffectTests
         float[] noise = ResamplerTests.Noise(8 * Mixer.BlockSamples);
         using BusEffect alone = Make(At(AudioEffectKind.LowPass, 1));
         using EngineRig rig = new(setup: Music(At(AudioEffectKind.LowPass, 1)));
+        AudioMixerSetup given = rig.Engine.Setup;
         AudioBus music = PlayOnMusic(rig, noise);
         rig.Engine.Update();
         Assert.Equal(BiquadEffectTests.Play(alone, BlocksOf(noise, 0, 2)), rig.Render(2 * Mixer.BlockFrames));
@@ -201,6 +204,7 @@ public sealed class SetBusEffectTests
 
         Assert.StartsWith(refusal, thrown is null ? $"{result.Error.Kind}: {result.Error.Message}" : $"{thrown.GetType().Name}: {thrown.Message}", StringComparison.Ordinal);
         Assert.Equal(0, rig.Engine.StagedCommands);
+        Assert.Same(given, rig.Engine.Setup);
         AssertOldEffectGoesOn(rig, alone, noise);
     }
 
@@ -224,12 +228,14 @@ public sealed class SetBusEffectTests
             Assert.True(rig.Engine.SetBusEffect(music, 0, held).IsSuccess);
         }
 
+        AudioMixerSetup given = rig.Engine.Setup;
         int blocks = rig.EngineMemory.LiveAllocationCount;
         rig.Allocator.FailAfter = failAfter;
         _ = Assert.Throws<InsufficientMemoryException>(() => rig.Engine.SetBusEffect(music, 0, At(kind, 5)));
 
         Assert.Equal(blocks, rig.EngineMemory.LiveAllocationCount);
         Assert.Equal(queued, rig.Engine.StagedCommands);
+        Assert.Same(given, rig.Engine.Setup);
         AssertOldEffectGoesOn(rig, alone, noise);
     }
 
@@ -244,6 +250,91 @@ public sealed class SetBusEffectTests
         _ = Assert.Single(memory.FreeingThreads);
         Assert.Equal(0, memory.Live);
         Assert.Equal(0, rig.Engine.StagedCommands);
+    }
+
+    [Theory]
+    [InlineData("", "given")]
+    [InlineData("music 0 LowPass 1", "given")]
+    [InlineData("cave 3 None 0", "given")]
+    [InlineData("music 0 LowPass 2", "music[LowPass,HighPass] cave[] master[]")]
+    [InlineData("music 3 Limiter 1", "music[LowPass,HighPass,None,Limiter] cave[] master[]")]
+    [InlineData("music 0 None 0", "music[None,HighPass] cave[] master[]")]
+    [InlineData("music 1 None 0", "music[LowPass] cave[] master[]")]
+    [InlineData("music 0 None 0, music 1 None 0", "music[] cave[] master[]")]
+    [InlineData("cave 1 Compressor 1", "music[LowPass,HighPass] cave[None,Compressor] master[]")]
+    [InlineData("ui 0 LowPass 1", "music[LowPass,HighPass] cave[] master[] ui[LowPass]")]
+    [InlineData("voice 0 LowPass 1, ui 1 Limiter 1", "music[LowPass,HighPass] cave[] master[] ui[None,Limiter] voice[LowPass]")]
+    [InlineData("ui 0 LowPass 1, ui 0 None 0", "music[LowPass,HighPass] cave[] master[] ui[]")]
+    public void Setup_ReflectsChanges(string changes, string expected)
+    {
+        // The rig lists master behind these two, so the setup leaves three built-in buses out. The last read doesn't depend on whether others came between the changes.
+        AudioBusSetup[] buses =
+        [
+            new() { Name = "music", Volume = 0.5f, Effects = [At(AudioEffectKind.LowPass, 1), At(AudioEffectKind.HighPass, 1)] },
+            new() { Name = "cave", Parent = "music", Pan = 0.25f },
+        ];
+        foreach (bool reads in (bool[])[false, true])
+        {
+            using EngineRig rig = new(setup: new() { Buses = buses }, headroom: 1f);
+            AudioMixerSetup given = rig.Engine.Setup;
+            Assert.Same(rig.Engine.Options.Setup, given);
+            Dictionary<(string Bus, int Slot), AudioEffectSettings> last = [];
+            foreach (string change in changes.Split(", ", StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] parts = change.Split(' ');
+                int slot = int.Parse(parts[1], CultureInfo.InvariantCulture);
+                AudioEffectKind kind = Enum.Parse<AudioEffectKind>(parts[2]);
+                AudioEffectSettings settings = kind == AudioEffectKind.None ? default : At(kind, int.Parse(parts[3], CultureInfo.InvariantCulture));
+                last[(parts[0], slot)] = settings;
+                Assert.True(rig.Engine.SetBusEffect(rig.Engine.GetBus(parts[0]), slot, settings).IsSuccess);
+                Assert.True(!reads || rig.Engine.Setup.Resolve().IsSuccess);
+            }
+
+            AudioMixerSetup setup = rig.Engine.Setup;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            AudioMixerSetup again = rig.Engine.Setup;
+            Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            Assert.Same(setup, again);
+            Assert.Equal(expected == "given", ReferenceEquals(given, setup));
+            if (expected == "given")
+            {
+                continue;
+            }
+
+            Assert.True(setup.Resolve().IsSuccess);
+            Assert.Equal(expected, string.Join(' ', setup.Buses.Select(bus => $"{bus.Name}[{string.Join(',', bus.Effects.Select(effect => effect.Kind))}]")));
+            Assert.All(last, change => Assert.Equal(change.Value, setup.Buses.Single(bus => bus.Name == change.Key.Bus).Effects.ElementAtOrDefault(change.Key.Slot)));
+
+            // Nothing but the effects of a changed bus is new.
+            for (int i = 0; i < given.Buses.Count; i++)
+            {
+                AudioBusSetup bus = setup.Buses[i];
+                Assert.Equal(!last.Keys.Any(key => key.Bus == bus.Name), ReferenceEquals(given.Buses[i], bus));
+                Assert.Equal(given.Buses[i], bus with { Effects = given.Buses[i].Effects });
+            }
+
+            _ = Assert.Throws<NotSupportedException>(() => ((IList<AudioBusSetup>)setup.Buses)[0] = buses[1]);
+        }
+    }
+
+    [Fact]
+    public void Setup_64Buses_ChangesOnlyTheRightOnes()
+    {
+        // 59 buses and the five built-in ones. What the caller does to its list afterwards doesn't matter.
+        List<AudioBusSetup> buses = [.. Enumerable.Range(0, 59).Select(i => new AudioBusSetup { Name = $"b{i}" })];
+        AudioBusSetup[] given = [.. buses];
+        using Logger logger = new(new LoggerOptions { Sinks = [] });
+        using var engine = AudioEngine.Create(null, new() { Logger = logger, Setup = new() { Buses = buses } });
+        buses.Clear();
+        foreach (string name in (string[])["b40", "voice"])
+        {
+            Assert.True(engine.SetBusEffect(engine.GetBus(name), 0, At(AudioEffectKind.LowPass, 1)).IsSuccess);
+        }
+
+        IReadOnlyList<AudioBusSetup> now = engine.Setup.Buses;
+
+        Assert.Equal([40, 59], Enumerable.Range(0, now.Count).Where(i => i >= given.Length || !ReferenceEquals(given[i], now[i])));
+        Assert.Equal(["b40", "voice"], now.Where(bus => bus.Effects.Count > 0).Select(bus => bus.Name));
     }
 
     [Fact]
