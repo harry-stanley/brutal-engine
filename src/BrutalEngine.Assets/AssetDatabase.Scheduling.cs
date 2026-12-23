@@ -142,12 +142,9 @@ public sealed partial class AssetDatabase
         while (_queue.First is AssetRecord next)
         {
             LoadQueue.Remove(next);
-            if (next.IsLookedUp)
-            {
-                // For another request; or it was released and loaded again, and what it waited for may have come meanwhile.
-                HandOver(next);
-            }
-            else if (next.References > 0)
+
+            // One that was looked up already waits, is on its way, or is in _ready and has its turn there.
+            if (!next.IsLookedUp && next.References > 0)
             {
                 LookUp(next);
             }
