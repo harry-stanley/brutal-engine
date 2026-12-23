@@ -24,8 +24,9 @@ namespace BrutalEngine.Audio.Mixing;
 /// <c>master</c>, or has a soloed one on its own way there. A muted bus is silent whatever is soloed.
 /// </para>
 /// <para>
-/// Threading: the owner thread makes the graph with its effects and disposes both once the mixer can't use them any more.
-/// Everything else runs on the audio thread.
+/// Threading: the owner thread makes the graph with the effects of its setup, and disposes it with the effects that are in the
+/// slots by then, once the mixer can't use them any more. Everything else runs on the audio thread, which puts other effects
+/// into the slots and never disposes one: the owner thread does that with those it takes out (<see cref="EffectTable"/>).
 /// </para>
 /// <para>
 /// Memory: one 64-byte aligned block from the allocator: a block of samples and a <see cref="MixBus"/> per bus, and the
@@ -134,6 +135,31 @@ internal sealed unsafe class BusGraph : IDisposable
         return samples;
     }
 
+    /// <summary>Gives the effect in a slot other settings of its kind, between two blocks.</summary>
+    /// <param name="bus">The bus's slot.</param>
+    /// <param name="slot">The effect's slot, from 0 to 3.</param>
+    /// <param name="settings">Checked settings of the effect's kind.</param>
+    internal void Configure(int bus, int slot, in AudioEffectSettings settings) => EffectsOf(bus)[slot]?.Configure(in settings);
+
+    /// <summary>Exchanges what is in a slot, between two blocks. The bus's other effects keep what they remember.</summary>
+    /// <param name="bus">The bus's slot.</param>
+    /// <param name="slot">The effect's slot, from 0 to 3.</param>
+    /// <param name="effect">
+    /// The configured effect to put in, or <see langword="null"/> for none; afterwards what was in the slot.
+    /// </param>
+    internal void Replace(int bus, int slot, ref BusEffect? effect)
+    {
+        Span<BusEffect?> effects = EffectsOf(bus);
+        (effects[slot], effect) = (effect, effects[slot]);
+        bool any = false;
+        foreach (BusEffect? each in effects)
+        {
+            any |= each is not null;
+        }
+
+        Buses[bus].HasEffects = any;
+    }
+
     /// <summary>Ends the block: adds every bus to the one it feeds, and <c>master</c> to the output, at its volume and balance.</summary>
     /// <param name="output"><see cref="Mixer.BlockFrames"/> stereo frames.</param>
     internal void MixInto(Span<float> output)
@@ -172,7 +198,7 @@ internal sealed unsafe class BusGraph : IDisposable
         }
     }
 
-    /// <summary>Disposes the effects and frees the graph's memory. The mixer must not use it any more.</summary>
+    /// <summary>Disposes the effects in the slots and frees the graph's memory. The mixer must not use it any more.</summary>
     public void Dispose()
     {
         foreach (ref BusEffect? effect in _effects.AsSpan())

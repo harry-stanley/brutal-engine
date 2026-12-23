@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using BrutalEngine.Audio.Effects;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Audio.Internal;
@@ -11,9 +12,10 @@ namespace BrutalEngine.Audio.Internal;
 /// </summary>
 /// <remarks>
 /// The fields follow the note: what the command does, the voice it targets, the frame it takes effect at and eight
-/// parameter words. Each parameter has its own word whatever the kind, and a word the kind doesn't use is 0. What
-/// a voice plays doesn't fit here: it's in the <see cref="SourceTable"/>, at the place the source word names. A value copied
-/// by the rings; holds no managed reference.
+/// parameter words. Each parameter of a voice has its own word whatever the kind; the kinds that change an effect target no
+/// voice, and their parameters take the same words again. A word the kind doesn't use is 0. What a voice plays and a new
+/// effect don't fit here: they're in the <see cref="SourceTable"/> and the <see cref="EffectTable"/>, at the place the source
+/// or the effect word names. A value copied by the rings; holds no managed reference.
 /// </remarks>
 [StructLayout(LayoutKind.Sequential, Size = SizeInBytes)]
 internal struct AudioCommand
@@ -45,6 +47,21 @@ internal struct AudioCommand
     /// <summary>The word that holds the place of a play's source in the <see cref="SourceTable"/>.</summary>
     internal const int SourceWord = 6;
 
+    /// <summary>The first of the words that hold an effect's settings, in the order of the kind's record: five at most.</summary>
+    internal const int SettingsWord = 0;
+
+    /// <summary>The word that holds the kind of the settings, an <see cref="AudioEffectKind"/>.</summary>
+    internal const int EffectKindWord = 5;
+
+    /// <summary>The word that holds the place of a new effect in the <see cref="EffectTable"/>.</summary>
+    internal const int EffectWord = 0;
+
+    /// <summary>The word that holds the bus of an effect, by its slot in the setup.</summary>
+    internal const int BusWord = 6;
+
+    /// <summary>The word that holds an effect's slot in its bus, from 0 to 3.</summary>
+    internal const int EffectSlotWord = 7;
+
     /// <summary>What the command does.</summary>
     internal AudioCommandKind Kind;
 
@@ -71,6 +88,39 @@ internal struct AudioCommand
     /// <summary>Reads a parameter that was stored as a <see cref="float"/>'s bits.</summary>
     /// <param name="word">The parameter's word, one of the constants above.</param>
     internal readonly float GetParameter(int word) => BitConverter.UInt32BitsToSingle(Parameters[word]);
+
+    /// <summary>Stores an effect's settings in the settings and effect kind words.</summary>
+    /// <param name="settings">Settings of a kind the engine runs.</param>
+    internal void SetEffectSettings(in AudioEffectSettings settings)
+    {
+        Span<byte> words = MemoryMarshal.AsBytes(((Span<uint>)Parameters)[SettingsWord..EffectKindWord]);
+        Parameters[EffectKindWord] = (uint)settings.Kind;
+        switch (settings.Kind)
+        {
+            case AudioEffectKind.LowPass or AudioEffectKind.HighPass:
+                MemoryMarshal.Write(words, settings.Filter);
+                break;
+            case AudioEffectKind.Compressor:
+                MemoryMarshal.Write(words, settings.CompressorParameters);
+                break;
+            default:
+                MemoryMarshal.Write(words, settings.LimiterParameters);
+                break;
+        }
+    }
+
+    /// <summary>Reads the settings <see cref="SetEffectSettings"/> stored.</summary>
+    internal readonly AudioEffectSettings GetEffectSettings()
+    {
+        ReadOnlySpan<byte> words = MemoryMarshal.AsBytes(((ReadOnlySpan<uint>)Parameters)[SettingsWord..EffectKindWord]);
+        return (AudioEffectKind)Parameters[EffectKindWord] switch
+        {
+            AudioEffectKind.LowPass => AudioEffectSettings.LowPass(MemoryMarshal.Read<FilterSettings>(words)),
+            AudioEffectKind.HighPass => AudioEffectSettings.HighPass(MemoryMarshal.Read<FilterSettings>(words)),
+            AudioEffectKind.Compressor => AudioEffectSettings.Compressor(MemoryMarshal.Read<CompressorSettings>(words)),
+            _ => AudioEffectSettings.Limiter(MemoryMarshal.Read<LimiterSettings>(words)),
+        };
+    }
 
     /// <summary>Eight 32-bit parameter words.</summary>
     [InlineArray(8)]

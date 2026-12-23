@@ -38,14 +38,14 @@ namespace BrutalEngine.Audio;
 /// <see cref="AudioEngineOptions.MaxVoices"/>, at least 8), and a block of 256 stereo frames, 2 KiB, with a small record for
 /// each bus of <see cref="AudioEngineOptions.Setup"/> in native memory, the effects of the buses, of which each limiter
 /// has 1 ms of sound in native memory, and the worker-to-owner ring (4 x
-/// <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice, scope and bus tables and the
-/// table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places and one per fade slot) in managed
-/// memory. Only the staging buffer, which holds the calls made since the last
-/// <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles when a call, or the
-/// stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take them), keeps its
-/// new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a growth and a
-/// call that throws, <see cref="Update"/>, <see cref="Play"/>, the calls that take a voice and those that find a bus
-/// allocate nothing.
+/// <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice, scope and bus tables, the
+/// table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places and one per fade slot) and the one of
+/// effects that change (512 places) in managed memory. Only the staging buffer, which holds the
+/// calls made since the last <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles
+/// when a call, or the stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take
+/// them), keeps its new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a
+/// growth and a call that throws, <see cref="Update"/>, <see cref="Play"/>, the calls that take a voice and those that find
+/// a bus allocate nothing.
 /// <see cref="Dispose"/> frees the native memory.
 /// </para>
 /// <para>
@@ -79,6 +79,8 @@ public sealed class AudioEngine : IAudioEngine
     private readonly VoiceTable _voices;
     private readonly SourceTable _sources;
     private readonly BusTable _buses;
+    private readonly EffectTable _effects;
+    private readonly Func<AudioEffectSettings, BusEffect?> _makeEffect;
     private readonly BusGraph _graph;
     private readonly Mixer _mixer;
     private readonly HandleAllocator _scopes;
@@ -104,6 +106,8 @@ public sealed class AudioEngine : IAudioEngine
         _scopes = new HandleAllocator(options.MaxScopes, options.MaxScopes);
         _sources = new SourceTable((SourcesPerVoice * options.MaxVoices) + Mixer.FadeSlotsFor(options.MaxVoices));
         _buses = new BusTable(buses);
+        _effects = new EffectTable();
+        _makeEffect = effects ?? (settings => BusEffect.Create(settings, _outputFormat.SampleRate, allocator));
         _voices = new VoiceTable(options.MaxVoices, allocator);
         try
         {
@@ -111,9 +115,8 @@ public sealed class AudioEngine : IAudioEngine
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, log);
-            effects ??= settings => BusEffect.Create(settings, _outputFormat.SampleRate, allocator);
-            _graph = new BusGraph(buses, allocator, effects);
-            _mixer = new Mixer(_commands, _voices, _sources, _graph, _outputFormat.SampleRate, allocator);
+            _graph = new BusGraph(buses, allocator, _makeEffect);
+            _mixer = new Mixer(_commands, _voices, _sources, _effects, _graph, _outputFormat.SampleRate, allocator);
         }
         catch
         {
@@ -220,6 +223,7 @@ public sealed class AudioEngine : IAudioEngine
         }
 
         Collect();
+        _effects.CollectDone();
         _time = _mixer.NextFrame;
     }
 
@@ -370,10 +374,12 @@ public sealed class AudioEngine : IAudioEngine
         _disposed = true;
 
         // Section 9's order: the device, the stream worker and sources first once they exist, then the voices' clips, then
-        // the effects; the engine's native memory is freed last. The backend and a given allocator are borrowed and stay
-        // as they are, and the engine's own HeapAllocator is stateless, so it holds nothing more to release.
+        // the effects: those in the buses' slots, then the replaced ones and those the mixer never took. The engine's native
+        // memory is freed last. The backend and a given allocator are borrowed and stay as they are, and the engine's own
+        // HeapAllocator is stateless, so it holds nothing more to release.
         _sources.Dispose();
         _graph.Dispose();
+        _effects.Dispose();
         _voices.Dispose();
         _mixer.Dispose();
         _staging.Dispose();
@@ -418,7 +424,7 @@ public sealed class AudioEngine : IAudioEngine
     internal int ScopeSlots => _scopes.MaxSlots;
 
     // The tests' seam: defaultAllocator stands in for the engine's own HeapAllocator when the options name none, and effects
-    // makes the effects that run in the buses' slots (BusGraph) instead of BusEffect.Create.
+    // makes the effects that run in the buses' slots, instead of BusEffect.Create.
     internal static AudioEngine CreateCore(
         IAudioBackend? backend,
         AudioEngineOptions options,
