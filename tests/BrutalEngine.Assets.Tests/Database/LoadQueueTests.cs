@@ -261,6 +261,44 @@ public sealed class LoadQueueTests : IDisposable
         Assert.Empty(_heroes.Released);
     }
 
+    // Each asset of a chain depends on the next one, and the last one fails. The last one is queued first, then every
+    // so-manyth one, and asset 1. So each meets the stored error of the one queued before it.
+    [Theory]
+    [InlineData(17, 1)]
+    [InlineData(18, 1)]
+    [InlineData(60, 1)]
+    [InlineData(60, 7)]
+    [InlineData(60, 25)]
+    public void StoredErrors_NestAsInOneLoad(int count, int step)
+    {
+        Mount(Chain(count));
+        _failing.Add(count);
+        EngineError inOneLoad = _database.LoadNow<Hero>(Id(1)).Error;
+
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, count).Reverse().Where(number => (count - number) % step == 0 || number == 1).Select(number => Load(number))];
+        _database.ProcessCompletions();
+
+        Assert.Equal(inOneLoad, _database.GetError(heroes[^1]));
+        Assert.Equal([count, count], Calls());
+    }
+
+    // As above, with every asset queued. An error that nested the whole one before it would take 55 MB.
+    [Fact]
+    public void StoredErrors_OfALongChain_StayShort()
+    {
+        const int Count = 1_000;
+        Mount(Chain(Count));
+        _failing.Add(Count);
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, Count).Reverse().Select(number => Load(number))];
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        _database.ProcessCompletions();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.All(heroes, hero => Assert.InRange(_database.GetError(hero).Message.Length, 1, 4_095));
+        Assert.InRange(allocated, 1, 15_000_000);
+    }
+
     [Theory]
     [InlineData("Get", AssetState.Loading, "Asset {1} can't be read, because it is Loading, not Loaded.")]
     [InlineData("Get", AssetState.Failed, "Asset {1} can't be read, because it is Failed, not Loaded: no disk")]

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -40,7 +41,7 @@ public sealed class DependencyWalkTests : IDisposable
     {
         _ = graph;
 
-        DependencyWalk.Plan plan = DependencyWalk.Find(Id(root), Read(assets)).Value;
+        DependencyWalk.Plan plan = DependencyWalk.Find(Id(root), Read(assets));
 
         Assert.Equal(Ids(expected), plan.Assets);
     }
@@ -52,7 +53,7 @@ public sealed class DependencyWalkTests : IDisposable
         Catalogue catalogue = Read("1:2,3 2:1,9 3:2");
         catalogue.Loaded.Add(Id(2));
 
-        DependencyWalk.Plan plan = DependencyWalk.Find(Id(1), catalogue).Value;
+        DependencyWalk.Plan plan = DependencyWalk.Find(Id(1), catalogue);
 
         Assert.Equal(Ids("3 1"), plan.Assets);
         Assert.DoesNotContain(Id(2), catalogue.Entered);
@@ -67,7 +68,7 @@ public sealed class DependencyWalkTests : IDisposable
         Catalogue catalogue = Read("1:2,3,4 2: 3: 4:");
         catalogue.Loaded.Add(Id(loaded));
 
-        Assert.Equal(Ids(expected), DependencyWalk.Find(Id(1), catalogue).Value.Assets);
+        Assert.Equal(Ids(expected), DependencyWalk.Find(Id(1), catalogue).Assets);
     }
 
     // Asset n depends on the next 100. A closure for each of the 95,000 steps would take over 3 MB.
@@ -77,10 +78,10 @@ public sealed class DependencyWalkTests : IDisposable
         const int Count = 1_000;
         Catalogue catalogue = Read([.. Enumerable.Range(1, Count).Select(number =>
             Entry(number, "hero", [.. Enumerable.Range(number + 1, Math.Min(100, Count - number))]))]);
-        _ = DependencyWalk.Find(Id(1), catalogue).Value;
+        _ = DependencyWalk.Find(Id(1), catalogue);
 
         long before = GC.GetAllocatedBytesForCurrentThread();
-        DependencyWalk.Plan plan = DependencyWalk.Find(Id(1), catalogue).Value;
+        DependencyWalk.Plan plan = DependencyWalk.Find(Id(1), catalogue);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(Count, plan.Assets.Count);
@@ -101,7 +102,7 @@ public sealed class DependencyWalkTests : IDisposable
     {
         _ = cycle;
 
-        Assert.Equal(new EngineError(ErrorKind.InvalidData, Text(message)), DependencyWalk.Find(Id(root), Read(assets)).Error);
+        Assert.Equal(new EngineError(ErrorKind.InvalidData, Text(message)), DependencyWalk.Find(Id(root), Read(assets)).Problem!.Error);
     }
 
     // The walk ends at the first problem in id order, depth first, and a missing loader comes before what the asset
@@ -116,7 +117,7 @@ public sealed class DependencyWalkTests : IDisposable
     {
         _ = problem;
 
-        Assert.Equal(new EngineError(kind, Text(message)), DependencyWalk.Find(Id(1), Read(assets)).Error);
+        Assert.Equal(new EngineError(kind, Text(message)), DependencyWalk.Find(Id(1), Read(assets)).Problem!.Error);
     }
 
     // The walk doesn't go into a failed asset, whose error it gives, and a problem before that one still comes first.
@@ -126,9 +127,9 @@ public sealed class DependencyWalkTests : IDisposable
     public void Find_FailedDependency_GivesItsError(string assets, ErrorKind kind, string message, int nativeCode)
     {
         Catalogue catalogue = Read(assets);
-        catalogue.Failed.Add(Id(4), new EngineError(ErrorKind.Io, "no disk", 7));
+        catalogue.Failed.Add(Id(4), new AssetFailure(new EngineError(ErrorKind.Io, "no disk", 7)));
 
-        Assert.Equal(new EngineError(kind, Text(message), nativeCode), DependencyWalk.Find(Id(1), catalogue).Error);
+        Assert.Equal(new EngineError(kind, Text(message), nativeCode), DependencyWalk.Find(Id(1), catalogue).Problem!.Error);
         Assert.DoesNotContain(Id(4), catalogue.Entered);
     }
 
@@ -140,9 +141,9 @@ public sealed class DependencyWalkTests : IDisposable
     [InlineData(4, "dependency {2} failed: dependency {4} failed: ")]
     public void Fail_NestsTheError(int failed, string prefix)
     {
-        DependencyWalk.Plan plan = DependencyWalk.Find(Id(1), Read("1:2,3 2:4 3:4 4:")).Value;
+        DependencyWalk.Plan plan = DependencyWalk.Find(Id(1), Read("1:2,3 2:4 3:4 4:"));
 
-        EngineError error = plan.Fail(Id(failed), new EngineError(ErrorKind.Io, "asset x: no disk", 7));
+        EngineError error = plan.Fail(Id(failed), new AssetFailure(new EngineError(ErrorKind.Io, "asset x: no disk", 7))).Error;
 
         Assert.Equal(new EngineError(ErrorKind.Io, Text(prefix) + "asset x: no disk", 7), error);
     }
@@ -150,10 +151,10 @@ public sealed class DependencyWalkTests : IDisposable
     [Fact]
     public void LongChain_DoesNotRecurse()
     {
-        DependencyWalk.Plan plan = DependencyWalk.Find(Id(1), Read(Chain(Many))).Value;
+        DependencyWalk.Plan plan = DependencyWalk.Find(Id(1), Read(Chain(Many)));
 
         Assert.Equal(Enumerable.Range(1, Many).Reverse().Select(Id), plan.Assets);
-        Assert.InRange(plan.Fail(Id(Many), new EngineError(ErrorKind.Io, "no disk")).Message.Length, 1, 4_095);
+        Assert.InRange(plan.Fail(Id(Many), new AssetFailure(new EngineError(ErrorKind.Io, "no disk"))).Error.Message.Length, 1, 4_095);
     }
 
     // Each asset depends on the next one, and the last on one that is missing: of 1 to n, with n + 1 missing, the message
@@ -164,7 +165,7 @@ public sealed class DependencyWalkTests : IDisposable
     [InlineData(Many, "dependency {9} failed: ... (99984 more) ... dependency {99994} failed: ")]
     public void LongPath_KeepsTheMessageShort(int count, string middle)
     {
-        string message = DependencyWalk.Find(Id(1), Read(Chain(count, last: count + 1))).Error.Message;
+        string message = DependencyWalk.Find(Id(1), Read(Chain(count, last: count + 1))).Problem!.Error.Message;
 
         Assert.Equal(16, Regex.Count(message, "dependency "));
         Assert.Equal(middle.Length > 0, message.Contains("more", StringComparison.Ordinal));
@@ -186,7 +187,7 @@ public sealed class DependencyWalkTests : IDisposable
     [InlineData(Many, 50_001, "{50008} -> ... (49985 more) ... -> {99994} -> ")]
     public void LongCycle_KeepsTheMessageShort(int count, int back, string middle)
     {
-        string message = DependencyWalk.Find(Id(1), Read(Chain(count, last: back))).Error.Message;
+        string message = DependencyWalk.Find(Id(1), Read(Chain(count, last: back))).Problem!.Error.Message;
 
         string cycle = message[(message.IndexOf("itself: ", StringComparison.Ordinal) + 8)..];
         Assert.Equal(15, Regex.Count(cycle, " -> ") - (middle.Length > 0 ? 1 : 0));
@@ -240,14 +241,14 @@ public sealed class DependencyWalkTests : IDisposable
     {
         public HashSet<AssetId> Loaded { get; } = [];
 
-        public Dictionary<AssetId, EngineError> Failed { get; } = [];
+        public Dictionary<AssetId, AssetFailure> Failed { get; } = [];
 
         /// <summary>The assets whose dependencies the walk has asked for.</summary>
         public HashSet<AssetId> Entered { get; } = [];
 
         public bool IsLoaded(AssetId id) => Loaded.Contains(id);
 
-        public bool TryGetError(AssetId id, out EngineError error) => Failed.TryGetValue(id, out error);
+        public bool TryGetFailure(AssetId id, [NotNullWhen(true)] out AssetFailure? failure) => Failed.TryGetValue(id, out failure);
 
         public bool TryGetKind(AssetId id, out AssetKind kind)
         {

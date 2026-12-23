@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using BrutalEngine.Core;
 
@@ -17,17 +17,12 @@ namespace BrutalEngine.Assets.Internal;
 /// stack: a pack can hold a chain as long as its number of assets.
 /// </para>
 /// <para>
-/// <b>Problems.</b> A failed dependency fails everything that depends on it, with its kind and the message
-/// <c>dependency &lt;id&gt; failed: &lt;its message&gt;</c>, once for each asset in between. A message nests at most 16
-/// dependencies and names at most 16 ids of a cycle. Of a longer path it names the first 8 and the last 8, with
-/// <c>... (&lt;n&gt; more) ...</c> between them.
+/// <b>Problems.</b> The walk ends at the first one, which fails the asset that was asked for, as <see cref="AssetFailure"/>
+/// describes. The message of a cycle names at most 16 ids, by the same rule.
 /// </para>
 /// </remarks>
 internal static class DependencyWalk
 {
-    // The most ids of one path in a message.
-    private const int MaxNamedIds = 16;
-
     /// <summary>What the walk asks about assets. Every answer has to stay the same for a whole walk.</summary>
     internal interface ICatalogue
     {
@@ -36,11 +31,11 @@ internal static class DependencyWalk
         /// <returns><see langword="true"/> when the asset is loaded.</returns>
         public bool IsLoaded(AssetId id);
 
-        /// <summary>Gets the error of an asset that has failed to load. The walk ends at the first one it comes to.</summary>
+        /// <summary>Gets why an asset has failed to load. The walk ends at the first one it comes to.</summary>
         /// <param name="id">The asset's id.</param>
-        /// <param name="error">The error, when this returns <see langword="true"/>.</param>
+        /// <param name="failure">The failure, when this returns <see langword="true"/>.</param>
         /// <returns><see langword="true"/> when the asset has failed and isn't unloaded yet.</returns>
-        public bool TryGetError(AssetId id, out EngineError error);
+        public bool TryGetFailure(AssetId id, [NotNullWhen(true)] out AssetFailure? failure);
 
         /// <summary>Finds an asset in the mounted packs.</summary>
         /// <param name="id">The asset's id.</param>
@@ -65,7 +60,7 @@ internal static class DependencyWalk
     /// </param>
     /// <param name="catalogue">What is known of the assets.</param>
     /// <returns>
-    /// The assets to load; or the first problem:
+    /// The assets to load; or the first problem, in <see cref="Plan.Problem"/>:
     /// <list type="bullet">
     /// <item><see cref="ErrorKind.InvalidData"/>: an asset depends on itself. The message names the cycle, starting and
     /// ending with its lowest id.</item>
@@ -74,7 +69,7 @@ internal static class DependencyWalk
     /// <item>The error of a dependency that has failed already.</item>
     /// </list>
     /// </returns>
-    internal static Result<Plan> Find(AssetId id, ICatalogue catalogue)
+    internal static Plan Find(AssetId id, ICatalogue catalogue)
     {
         List<AssetId> order = [];
 
@@ -104,7 +99,7 @@ internal static class DependencyWalk
                 // A copy: a lambda that captured the loop's variable would cost an allocation in every step.
                 AssetId start = dependency;
                 IEnumerable<AssetId> cycle = path.Select(step => step.Id).SkipWhile(step => step != start);
-                return Nest(id, dependency, dependants, Cycle(dependency, [.. cycle]));
+                return Fail(dependency, new AssetFailure(Cycle(dependency, [.. cycle])));
             }
 
             if (catalogue.IsLoaded(dependency) || !dependants.TryAdd(dependency, current))
@@ -112,19 +107,19 @@ internal static class DependencyWalk
                 continue;
             }
 
-            if (catalogue.TryGetError(dependency, out EngineError failure))
+            if (catalogue.TryGetFailure(dependency, out AssetFailure? failure))
             {
-                return Nest(id, dependency, dependants, failure);
+                return Fail(dependency, failure);
             }
 
             if (!catalogue.TryGetKind(dependency, out AssetKind kind))
             {
-                return Nest(id, dependency, dependants, NotFound(dependency));
+                return Fail(dependency, new AssetFailure(NotFound(dependency)));
             }
 
             if (!catalogue.HasLoader(kind))
             {
-                return Nest(id, dependency, dependants, NoLoader(dependency, kind));
+                return Fail(dependency, new AssetFailure(NoLoader(dependency, kind)));
             }
 
             path.Add((dependency, 0));
@@ -132,6 +127,8 @@ internal static class DependencyWalk
         }
 
         return new Plan(order, dependants);
+
+        Plan Fail(AssetId failed, AssetFailure failure) => new([], dependants) { Problem = Nest(id, failed, dependants, failure) };
     }
 
     /// <summary>The error of an asset that no mounted pack has.</summary>
@@ -150,14 +147,14 @@ internal static class DependencyWalk
     private static EngineError Cycle(AssetId id, List<AssetId> cycle)
     {
         int lowest = cycle.IndexOf(cycle.Min());
-        List<AssetId> closed = [.. cycle[lowest..], .. cycle[..(lowest + 1)]];
+        AssetId[] closed = [.. cycle[lowest..], .. cycle[..(lowest + 1)]];
         return new EngineError(
             ErrorKind.InvalidData,
-            $"asset {id}: it depends on itself: {string.Join(" -> ", Name(closed, step => step.ToString()))}");
+            $"asset {id}: it depends on itself: {string.Join(" -> ", AssetFailure.Name(closed, closed.Length, step => step.ToString()))}");
     }
 
-    // The error of the asset that was asked for, when an asset that the walk came to has an error.
-    private static EngineError Nest(AssetId root, AssetId failed, Dictionary<AssetId, AssetId> dependants, EngineError error)
+    // The failure of the asset that was asked for, when an asset that the walk came to has failed.
+    private static AssetFailure Nest(AssetId root, AssetId failed, Dictionary<AssetId, AssetId> dependants, AssetFailure failure)
     {
         List<AssetId> path = [];
         for (AssetId id = failed; id != root; id = dependants[id])
@@ -166,18 +163,7 @@ internal static class DependencyWalk
         }
 
         path.Reverse();
-        string message = string.Join(' ', [.. Name(path, id => $"dependency {id} failed:"), error.Message]);
-        return new EngineError(error.Kind, message, error.NativeCode);
-    }
-
-    // The text for each id of a path, with the middle of a long one left out.
-    private static IEnumerable<string> Name(List<AssetId> path, Func<AssetId, string> name)
-    {
-        const int Half = MaxNamedIds / 2;
-        int left = path.Count - MaxNamedIds;
-        return left <= 0
-            ? path.Select(name)
-            : [.. path[..Half].Select(name), string.Create(CultureInfo.InvariantCulture, $"... ({left} more) ..."), .. path[^Half..].Select(name)];
+        return failure.Nest(path);
     }
 
     /// <summary>The assets to load for one asset.</summary>
@@ -187,17 +173,17 @@ internal static class DependencyWalk
     {
         /// <summary>
         /// The ids of the assets to load, each once, and each after everything it depends on. The last one is the asset
-        /// that was asked for.
+        /// that was asked for. Empty when there is a <see cref="Problem"/>.
         /// </summary>
         internal IReadOnlyList<AssetId> Assets { get; } = assets;
 
-        /// <summary>Makes the error of the asset that was asked for, when one of <see cref="Assets"/> failed to load.</summary>
+        /// <summary>Why the asset that was asked for can't be loaded; <see langword="null"/> when the walk found nothing.</summary>
+        internal AssetFailure? Problem { get; init; }
+
+        /// <summary>Makes the failure of the asset that was asked for, when one of <see cref="Assets"/> failed to load.</summary>
         /// <param name="failed">The first of <see cref="Assets"/> that failed.</param>
-        /// <param name="error">Its error.</param>
-        /// <returns>
-        /// The error, with its kind and its native code, and its message nested in one for each dependency in between;
-        /// <paramref name="error"/> as it is when the asset that was asked for failed itself.
-        /// </returns>
-        internal EngineError Fail(AssetId failed, EngineError error) => Nest(assets[^1], failed, dependants, error);
+        /// <param name="failure">Its failure.</param>
+        /// <returns>The failure, with the dependencies in between.</returns>
+        internal AssetFailure Fail(AssetId failed, AssetFailure failure) => Nest(assets[^1], failed, dependants, failure);
     }
 }
