@@ -302,6 +302,44 @@ public sealed class SourceImportTests
         Assert.Equal(error is null ? 1 : 0, result.Outputs.Count);
     }
 
+    [Fact]
+    public void SourceListedAsADirectory_IsNotRead()
+    {
+        Assert.True(_mounts.Delete(VfsPath.Parse(SourcePath)).IsSuccess);
+        Write(SourcePath + "/layer", [1]);
+
+        SourceImportResult result = Run(context =>
+        {
+            Assert.True(context.ListDirectory(context.SourcePath).IsSuccess);
+            return AddMain(context);
+        });
+
+        Assert.Equal(new EngineError(ErrorKind.Unavailable, $"'{SourcePath}' changed during the import"), result.Error);
+        Assert.Empty(result.Outputs);
+    }
+
+    [Theory]
+    [InlineData(9, "over the MaxOutputBytes of 8")]
+    [InlineData(8, "No file exists at 'sprites/hero.png'")]
+    public void SeveralFailures_TheFirstStepCounts(int outputBytes, string message)
+    {
+        // The source is gone, and the settings fit a sidecar only as they are written here.
+        Write(MetaPath, Sidecar($$"""{ "a": [{{string.Join(',', Enumerable.Repeat("1", 200_000))}}] }"""));
+        Assert.True(_mounts.Delete(VfsPath.Parse(SourcePath)).IsSuccess);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                context.AddOutput(new ImportOutput(string.Empty, _mainKind, new byte[outputBytes], []));
+                return Result.Success;
+            },
+            request => request with { Limits = new ImportLimits { MaxOutputBytes = 8 } },
+            normalize: (settings, _) => new(Encoding.UTF8.GetBytes(settings.GetRawText())));
+
+        Assert.Contains(message, result.Error?.Message, StringComparison.Ordinal);
+        Assert.Empty(result.Diagnostics);
+    }
+
     /// <summary>
     /// Every step that can fail. The importer reads its source, reports a warning, and then fails or not. The sidecar's
     /// layout and assets aren't what a run would write.
