@@ -95,6 +95,29 @@ public sealed class ApplySetupTests
             rig.Render(3 * Frames));
     }
 
+    [Fact]
+    public void TwoSetupsBeforeABlock_RampFromWhatWasHeard()
+    {
+        // The volume of 4 in between is never heard.
+        using EngineRig rig = new(setup: Setup(new AudioBusSetup { Name = "music", Volume = 0.5f }));
+        _ = PlayOnMusic(rig, Ones(4_000));
+        rig.Engine.Update();
+        _ = rig.Render(Frames);
+
+        Assert.True(rig.Apply(Setup(new AudioBusSetup { Name = "music", Volume = 4f })).IsSuccess);
+        Assert.True(rig.Apply(Setup(new AudioBusSetup { Name = "music", Volume = 2f })).IsSuccess);
+        rig.Engine.Update();
+
+        AssertFrames(
+            Frames,
+            t =>
+            {
+                float gain = 0.5f + (1.5f * ((t + 1) / (float)Frames));
+                return (gain, gain);
+            },
+            rig.Render(Frames));
+    }
+
     [Theory]
     [InlineData(float.NaN)]
     [InlineData(float.PositiveInfinity)]
@@ -153,6 +176,36 @@ public sealed class ApplySetupTests
         rig.Engine.Update();
 
         AssertFrames(2 * Frames, _ => (4f, 4f), rig.Render(2 * Frames));
+    }
+
+    [Fact]
+    public void AppliedSetup_IsTheCurrentOne()
+    {
+        using EngineRig rig = new();
+        AudioMixerSetup setup = Setup(new AudioBusSetup { Name = "cave" });
+
+        Assert.True(rig.Engine.ApplySetup(setup, null).IsSuccess);
+
+        Assert.Same(setup, rig.Engine.Setup);
+    }
+
+    [Fact]
+    public void AllOtherBuses_AreExchanged()
+    {
+        // With the five built-in buses every setup has 64, as many as there are handles.
+        using EngineRig rig = new(setup: Others("a"));
+        HashSet<AudioBus> handles = [];
+        foreach ((string now, string next) in ((string, string)[])[("a", "b"), ("b", "a"), ("a", "b")])
+        {
+            AudioBus[] buses = [.. Enumerable.Range(0, 59).Select(i => rig.Engine.GetBus($"{now}{i}"))];
+            Assert.All(buses, bus => Assert.True(handles.Add(bus)));
+
+            Assert.True(rig.Apply(Others(next)).IsSuccess);
+
+            Assert.All(buses, bus => Assert.Throws<StaleHandleException>(() => rig.Engine.SetBusEffect(bus, 0, default)));
+        }
+
+        static AudioMixerSetup Others(string letter) => Setup([.. Enumerable.Range(0, 59).Select(i => new AudioBusSetup { Name = $"{letter}{i}" })]);
     }
 
     [Fact]
