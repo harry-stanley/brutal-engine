@@ -333,11 +333,13 @@ public sealed class WorkerTests : IDisposable
     }
 
     // Asset 1 waits for 2, which is held, and holds 3, which nothing else uses. Then 1 is released, and the call that takes
-    // the result of 2 drops it.
+    // the result of 2 drops it. That call unloads 5 before 1, so the release of 5 sees whether 1 was handed over.
     [Fact]
     public void WaitingAsset_HoldsItsDependencies()
     {
-        Create("1:2,3 2: 3: 4:");
+        bool? handedOver = null;
+        Create("1:2,3 2: 3: 4: 5:", loader: new TestLoader("hero") { OnRelease = (_, _) => handedOver ??= Record(1).Load is not null });
+        AssetHandle<Hero> before = Database.LoadNow<Hero>(Id(5)).Value;
         Database.Release(Database.LoadNow<Hero>(Id(3)).Value);
         _held.Add(2);
         _heldLater.Add(4);
@@ -353,15 +355,17 @@ public sealed class WorkerTests : IDisposable
 
         _gate.Open();
         _second.WaitUntilHeld();
+        Database.Release(before);
         Database.Release(waiting);
         Database.ProcessCompletions();
 
-        Assert.Equal([3, 2, 4], Calls());
-        Assert.Equal([2, 3], _heroes.Released.Select(released => Number(released.Asset.Name)));
+        Assert.False(handedOver);
+        Assert.Equal([5, 3, 2, 4], Calls());
+        Assert.Equal([5, 2, 3], _heroes.Released.Select(released => Number(released.Asset.Name)));
         Assert.All([1, 2, 3], number => Assert.False(Database.TryGetRecord(Id(number), out _)));
         _second.Open();
         ProcessUntil(() => Database.GetState(last) == AssetState.Loaded);
-        Assert.Equal(3, _heroes.Calls.Count);
+        Assert.Equal(4, _heroes.Calls.Count);
     }
 
     // It is released while it waits, and loaded again: first while it still has to wait, and then when LoadNow has loaded what
@@ -561,6 +565,12 @@ public sealed class WorkerTests : IDisposable
         _heroes = loader ?? _heroes;
         _heroes.OnLoad = (in AssetLoadContext context) =>
         {
+            // Throws when a dependency isn't loaded, so an asset that is handed over too early fails.
+            foreach (AssetId dependency in context.Dependencies)
+            {
+                _ = context.GetDependency<Hero>(dependency);
+            }
+
             int number = Number(context.Id.ToString());
             (_held.Contains(number) ? _gate : _heldLater.Contains(number) ? _second : null)?.Hold();
             return _throwing.Contains(number) ? throw new TimeoutException("not ready") : _failing.Contains(number) ? new EngineError(ErrorKind.Io, "no disk") : null;
