@@ -165,6 +165,12 @@ internal static class MaterialRules
         return Invariant($"{Parameter}{index} Name isn't one of a {kind} material's parameters, expected {names}");
     }
 
+    /// <summary>Checks that a texture has nothing that a payload can't hold: no path and no view.</summary>
+    internal static string? UnwritableTextureProblem(int index, in MaterialTextureEntry texture) =>
+        texture.Path.Length == 0 && texture.View.IsNull
+            ? null
+            : Invariant($"{Texture}{index} {(texture.Path.Length != 0 ? "Path" : "View")} is set, expected only a name and an id");
+
     /// <summary>Checks that a texture's id is set and no earlier texture has it.</summary>
     internal static string? TextureIdProblem(int index, ReadOnlySpan<MaterialTextureEntry> textures)
     {
