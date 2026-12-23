@@ -209,8 +209,8 @@ public sealed class DependencyModelTests
         public override string ToString() => $"{string.Join(',', Dependencies)}{(HasLoader ? string.Empty : "!")}";
     }
 
-    // An asset with a handle: the game's references, those of loaded assets that depend on it, and which of the loader's
-    // objects it is, or what it failed with.
+    // An asset with a handle: the game's references, those of assets that depend on it, and which of the loader's objects it
+    // is, or what it failed with.
     private sealed class Entry
     {
         public AssetState State { get; set; } = AssetState.Loading;
@@ -266,7 +266,7 @@ public sealed class DependencyModelTests
             }
 
             AssetState state = Entries.TryGetValue(number, out Entry? entry) ? entry.State : AssetState.Loading;
-            ErrorKind? error = state == AssetState.Loading ? Run(number, keepsFailures: false) : entry!.Error;
+            ErrorKind? error = state == AssetState.Loading ? RunNow(number) : entry!.Error;
             if (error is null)
             {
                 _ = Take(number);
@@ -282,7 +282,7 @@ public sealed class DependencyModelTests
                 int number = _queue.OrderByDescending(request => request.Priority).First().Number;
                 if (Entries[number].Count > 0)
                 {
-                    _ = Run(number, keepsFailures: true);
+                    RunQueued(number);
                 }
                 else
                 {
@@ -343,12 +343,42 @@ public sealed class DependencyModelTests
             return entry;
         }
 
-        private ErrorKind? Run(int number, bool keepsFailures)
+        // A queued load holds from its lookup: before the first loader runs, every asset it needs holds its dependencies.
+        // When one fails, those that need it fail with it, and then the others let go too, each time in the order of the
+        // walk. An asset that isn't needed any more has its own turn if it's queued.
+        private void RunQueued(int number)
+        {
+            ErrorKind? problem = Problem(number, []);
+            if (problem is not null)
+            {
+                Finish(number, Entries[number], AssetState.Failed, problem);
+                return;
+            }
+
+            int[] order = [.. Order(number).Distinct()];
+            Array.ForEach(order, next => Find(next));
+            Array.ForEach(order, HoldDependencies);
+            int failed = Array.FindIndex(order, next => CallLoader(next) is not null);
+            int[] rest = failed < 0 ? [] : order[(failed + 1)..];
+            foreach (int next in rest.OrderBy(next => Needs(next, order[failed]) ? 0 : 1).ToArray())
+            {
+                LetGoOfDependencies(next);
+                if (Needs(next, order[failed]))
+                {
+                    Finish(next, Entries[next], AssetState.Failed, ErrorKind.Io);
+                }
+            }
+        }
+
+        private bool Needs(int number, int other) =>
+            graph[number - 1].Dependencies.Any(dependency => dependency == other || Needs(dependency, other));
+
+        private ErrorKind? RunNow(int number)
         {
             ErrorKind? error = Problem(number, []);
             foreach (int next in error is null ? Order(number).Distinct().ToArray() : [])
             {
-                error ??= LoadOne(next, keepsFailures);
+                error ??= LoadOneNow(next);
             }
 
             if (error is not null && Entries.TryGetValue(number, out Entry? entry))
@@ -384,18 +414,24 @@ public sealed class DependencyModelTests
         private IEnumerable<int> Order(int number) => graph[number - 1].Dependencies
             .Where(dependency => Entries.GetValueOrDefault(dependency)?.State != AssetState.Loaded).SelectMany(Order).Append(number);
 
-        private ErrorKind? LoadOne(int number, bool keepsFailures)
+        private ErrorKind? LoadOneNow(int number)
         {
             bool isNew = !Entries.ContainsKey(number);
-            Entry entry = Find(number);
-
-            // The asset holds its dependencies while its loader runs.
-            foreach (int dependency in graph[number - 1].Dependencies)
+            _ = Find(number);
+            HoldDependencies(number);
+            ErrorKind? error = CallLoader(number);
+            if (isNew && error is not null)
             {
-                Entries[dependency].Held++;
-                _waiting.Remove(dependency);
+                Entries.Remove(number);
+                _waiting.Remove(number);
             }
 
+            return error;
+        }
+
+        private ErrorKind? CallLoader(int number)
+        {
+            Entry entry = Entries[number];
             Calls.Add(number);
             if (!failing.Contains(number))
             {
@@ -407,12 +443,6 @@ public sealed class DependencyModelTests
 
             LetGoOfDependencies(number);
             Finish(number, entry, AssetState.Failed, ErrorKind.Io);
-            if (isNew && !keepsFailures)
-            {
-                Entries.Remove(number);
-                _waiting.Remove(number);
-            }
-
             return ErrorKind.Io;
         }
 
@@ -421,6 +451,15 @@ public sealed class DependencyModelTests
             entry.State = state;
             entry.Error = error;
             _queue.RemoveAll(request => request.Number == number);
+        }
+
+        private void HoldDependencies(int number)
+        {
+            foreach (int dependency in graph[number - 1].Dependencies)
+            {
+                Entries[dependency].Held++;
+                _waiting.Remove(dependency);
+            }
         }
 
         private void LetGoOfDependencies(int number)

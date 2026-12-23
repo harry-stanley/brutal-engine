@@ -94,7 +94,8 @@ public sealed partial class AssetDatabase
     /// <param name="handle">A handle from this database.</param>
     /// <returns>
     /// One of the errors that <see cref="LoadNow"/> lists, from the fourth on; or <see cref="ErrorKind.Unspecified"/> with
-    /// the text of an exception that got out of the load (<see cref="ProcessCompletions"/>).
+    /// the text of an exception that got out of the load (<see cref="ProcessCompletions"/>), or a fixed text when not even
+    /// that could be made.
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -128,21 +129,5 @@ public sealed partial class AssetDatabase
             : new EngineError(
                 ErrorKind.InvalidData,
                 $"asset {id}: it can't be loaded as a {typeof(T)}, because the loader of its kind {source.Kind} makes a {loader.AssetType}");
-    }
-
-    // Loads everything that is queued. Each request is taken off first, so this ends whatever becomes of it.
-    private void RunQueue()
-    {
-        while (_queue.First is AssetRecord next)
-        {
-            LoadQueue.Remove(next);
-
-            // One that the game has released is on the pending list, unless a later request depends on it and loads it.
-            if (next.References > 0)
-            {
-                // An error is in the record then.
-                _ = Run(next.Id, keepsFailures: true);
-            }
-        }
     }
 }

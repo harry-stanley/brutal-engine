@@ -83,7 +83,8 @@ public sealed partial class AssetDatabase
 
     /// <summary>
     /// Gets how many references an asset has: its loads and the references added to it, less the ones given back, and one
-    /// for each loaded asset that depends on it. Allocates nothing.
+    /// for each asset that depends on it, from the moment that one's load needs it until it's unloaded or has failed.
+    /// Allocates nothing.
     /// </summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
@@ -205,14 +206,18 @@ public sealed partial class AssetDatabase
     // Counts one more reference to an asset, which may have none yet.
     private static void CountReference(AssetRecord record)
     {
+        ThrowIfFull(record);
+        record.References++;
+    }
+
+    private static void ThrowIfFull(AssetRecord record)
+    {
         if (record.References == int.MaxValue)
         {
             throw new InvalidOperationException(string.Create(
                 CultureInfo.InvariantCulture,
                 $"Asset {record.Id} has {int.MaxValue} references, the most an asset can have, so none can be added."));
         }
-
-        record.References++;
     }
 
     // Gives an asset's object back to its loader, and then ends its content source. An asset that isn't loaded has neither.
