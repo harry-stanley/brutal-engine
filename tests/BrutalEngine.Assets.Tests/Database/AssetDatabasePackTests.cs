@@ -302,7 +302,7 @@ public sealed class AssetDatabasePackTests : IDisposable
 
     private void Mount(AssetPack pack) => _database.MountPack(pack).ThrowIfFailed();
 
-    private AssetDatabase Create() => AssetDatabase.Create(new() { Logger = _logger }).Value;
+    private AssetDatabase Create() => InlineDatabase.Create(new() { Logger = _logger });
 
     // Opens a pack with one uncompressed asset per id, which the test disposes.
     private AssetPack Open(string name, params (int Id, string Kind)[] assets)

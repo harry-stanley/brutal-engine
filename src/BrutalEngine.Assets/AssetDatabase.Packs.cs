@@ -74,8 +74,8 @@ public sealed partial class AssetDatabase
     /// <exception cref="InvalidOperationException">
     /// <paramref name="pack"/> isn't mounted in this database; or an asset of it has a handle, whatever its state, also when
     /// only an asset of another pack depends on it, and the message names one; or a loader called this, while the database
-    /// is calling it. Nothing changes then. An asset without references has its handle until the next
-    /// <see cref="ProcessCompletions"/>, and the message says to call it when only such assets are left.
+    /// is calling it. Nothing changes then. An asset without references has its handle until
+    /// <see cref="ProcessCompletions"/> has unloaded it, and the message says to call it when only such assets are left.
     /// </exception>
     public void UnmountPack(AssetPack pack)
     {
@@ -93,6 +93,7 @@ public sealed partial class AssetDatabase
         {
             string state = held.State switch
             {
+                _ when held.References == 0 && held.Load is not null => "has no references left, but a worker may still have it: call ProcessCompletions until it is unloaded.",
                 _ when held.References == 0 => "has no references left but isn't unloaded: call ProcessCompletions first.",
                 AssetState.Loading => "is still loading.",
                 AssetState.Failed => "has failed to load, but still has references.",

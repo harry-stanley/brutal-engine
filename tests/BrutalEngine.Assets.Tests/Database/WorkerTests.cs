@@ -1,0 +1,633 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using BrutalEngine.Assets.Internal;
+using BrutalEngine.Assets.Packs;
+using BrutalEngine.Assets.Tests.Packs;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using Xunit;
+using static BrutalEngine.Assets.Tests.Database.DependencyWalkTests;
+
+namespace BrutalEngine.Assets.Tests.Database;
+
+/// <summary>
+/// Loading on worker threads (docs/design/assets.md section 5). A loader that is held on a gate shows what happens
+/// meanwhile. A single worker takes one load after the other, so once it holds the second, the first has arrived. Graphs are
+/// written as in <see cref="DependencyWalkTests"/>.
+/// </summary>
+public sealed class WorkerTests : IDisposable
+{
+    private const string WorkerName = "BrutalEngine.Assets.Worker ";
+
+    private readonly LoadGate _gate = new();
+    private readonly LoadGate _second = new();
+    private readonly HashSet<int> _held = [];
+    private readonly HashSet<int> _heldLater = [];
+    private readonly HashSet<int> _failing = [];
+    private readonly HashSet<int> _throwing = [];
+    private readonly FullSink _sink = new();
+    private TestLoader _heroes = new("hero");
+    private Logger _logger = new(new LoggerOptions { Sinks = [] });
+    private TrackingStream? _stream;
+    private AssetPack? _pack;
+    private AssetDatabase? _created;
+
+    private AssetDatabase Database => _created!;
+
+    // The gates first: a loader that is still held would keep Dispose waiting.
+    public void Dispose()
+    {
+        _gate.Open();
+        _second.Open();
+        _created?.Dispose();
+        _pack?.Dispose();
+        _logger.Dispose();
+        _gate.Dispose();
+        _second.Dispose();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    public void Workers_RunLoaders(int count)
+    {
+        Create("1: 2: 3: 4: 5: 6: 7: 8: 9: 10:", count);
+        _held.UnionWith(Enumerable.Range(1, 10));
+        AssetHandle<Hero>[] heroes = [.. Enumerable.Range(1, 10).Select(number => Load(number))];
+
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld(count);
+
+        // Each thread holds one, and there is no other that could take the rest.
+        Assert.Equal(count, _heroes.Calls.Count);
+        Assert.Equal(Enumerable.Range(0, count).Select(i => WorkerName + i), _heroes.Threads.Select(thread => thread.Name).Order());
+        Assert.All(_heroes.Threads, thread => Assert.True(thread.IsBackground));
+
+        _gate.Open();
+        ProcessUntil(() => heroes.All(hero => Database.GetState(hero) == AssetState.Loaded));
+        Assert.Equal(10, _heroes.Calls.Count);
+        Assert.All(_heroes.Threads, thread => Assert.StartsWith(WorkerName, thread.Name));
+        Assert.All(heroes, hero => Assert.Equal(Database.GetId(hero).ToString(), Database.Get(hero).Name));
+    }
+
+    [Fact]
+    public void HeldLoader_DoesNotBlockTheOwner()
+    {
+        Create("1: 2:", workers: 2);
+        _held.Add(1);
+        (AssetHandle<Hero> held, AssetHandle<Hero> other) = (Load(1), Load(2));
+
+        ProcessUntil(() => Database.GetState(other) == AssetState.Loaded);
+        _gate.WaitUntilHeld();
+
+        Assert.Equal(AssetState.Loading, Database.GetState(held));
+        _gate.Open();
+        ProcessUntil(() => Database.GetState(held) == AssetState.Loaded);
+    }
+
+    [Fact]
+    public void OwnerThreadLoader_RunsOnTheOwner()
+    {
+        Create("1: 2:", loader: new TestLoader("hero") { TraitsToGive = new() { Thread = AssetLoadThread.OwnerThread } }, content: true);
+        List<string?> readers = [];
+        _stream!.BeforeRead = (_, _) => readers.Add(Thread.CurrentThread.Name);
+        AssetHandle<Hero> hero = Load(1);
+        bool processes = false;
+        _heroes.OnCall = () => Assert.True(processes);
+
+        LoadGate.WaitUntil(() => Database.GetState(hero) == AssetState.Loaded, () =>
+        {
+            processes = true;
+            Database.ProcessCompletions();
+            processes = false;
+        });
+
+        Assert.Same(Thread.CurrentThread, Assert.Single(_heroes.Threads));
+        Assert.Equal("01", Assert.Single(_heroes.Calls).Data);
+        Assert.NotEmpty(readers);
+        Assert.All(readers, name => Assert.Equal(WorkerName + "0", name));
+    }
+
+    [Fact]
+    public void QueuedRequests_RunByPriority()
+    {
+        Create("1: 2: 3: 4: 5: 6: 7:");
+        _held.Add(1);
+        _ = Load(1);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        _ = Load(2, AssetPriority.Low);
+        _ = Load(3);
+        _ = Load(4, AssetPriority.High);
+        _ = Load(5);
+        Database.ProcessCompletions();
+        _ = Load(6, AssetPriority.High);
+        AssetHandle<Hero> last = Load(7, AssetPriority.Low);
+
+        // A second load of asset 2 doesn't raise it.
+        _ = Load(2, AssetPriority.High);
+        Database.ProcessCompletions();
+
+        _gate.Open();
+        ProcessUntil(() => Database.GetState(last) == AssetState.Loaded);
+
+        Assert.Equal([1, 4, 6, 3, 5, 2, 7], Calls());
+    }
+
+    // Asset 3 is loaded for 2, at High, so it overtakes 6, which was handed over before. When it has arrived, the worker
+    // holds 5, and 2 can run. Its second load doesn't change its priority.
+    [Fact]
+    public void Dependencies_HaveThePriorityOfTheRequest()
+    {
+        Create("1: 2:3 3: 4: 5: 6:");
+        _held.Add(1);
+        _heldLater.Add(5);
+        _ = Load(1);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        _ = Load(6);
+        Database.ProcessCompletions();
+        AssetHandle<Hero> hero = Load(2, AssetPriority.High);
+        _ = Load(5, AssetPriority.Low);
+        Database.ProcessCompletions();
+        Assert.Equal(hero, Load(2, AssetPriority.Low));
+
+        _gate.Open();
+        _second.WaitUntilHeld();
+        AssetHandle<Hero> last = Load(4);
+        Database.ProcessCompletions();
+        _second.Open();
+        ProcessUntil(() => Database.GetState(last) == AssetState.Loaded);
+
+        Assert.Equal([1, 3, 6, 5, 2, 4], Calls());
+    }
+
+    // The worker holds asset 1, which is asked for itself or for asset 2.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void LoadNow_WaitsForStartedRequests(int number)
+    {
+        Create("1: 2:1");
+        _held.Add(1);
+        AssetHandle<Hero> started = Load(1);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        Thread opener = _gate.OpenOnceThisThreadWaits();
+
+        AssetHandle<Hero> hero = Database.LoadNow<Hero>(Id(number)).Value;
+
+        opener.Join();
+        Assert.Equal((AssetState.Loaded, AssetState.Loaded), (Database.GetState(started), Database.GetState(hero)));
+        Assert.Equal(Enumerable.Range(1, number), Calls());
+        Assert.Equal(WorkerName + "0", _heroes.Threads[0].Name);
+        Assert.Equal(2, Database.GetReferenceCount(started));
+        Database.ProcessCompletions();
+        Assert.Equal(number, _heroes.Calls.Count);
+    }
+
+    [Fact]
+    public void LoadNow_TakesQueuedOnes()
+    {
+        Create("1:2,3 2: 3:4 4: 9:");
+        _held.Add(9);
+        AssetHandle<Hero> held = Load(9, AssetPriority.High);
+        AssetHandle<Hero> queued = Load(1);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+
+        // The worker has 2 and 4 in its queue, and 3 and 1 wait for them.
+        Assert.Equal(queued, Database.LoadNow<Hero>(Id(1)).Value);
+
+        Assert.Equal([9, 2, 4, 3, 1], Calls());
+        Assert.All(_heroes.Threads.Skip(1), thread => Assert.Same(Thread.CurrentThread, thread));
+        Assert.Equal((AssetState.Loading, 2), (Database.GetState(held), Database.GetReferenceCount(queued)));
+        _gate.Open();
+        ProcessUntil(() => Database.GetState(held) == AssetState.Loaded);
+        Assert.Equal(5, _heroes.Calls.Count);
+        Assert.Equal([2, 1, 1, 1], Enumerable.Range(1, 4).Select(number => Record(number).References));
+    }
+
+    // When the worker holds 3, assets 5 and 2 have arrived, and 4 is still queued. Asset 6 waits for 2.
+    [Fact]
+    public void LoadNow_LeavesOtherResults()
+    {
+        Create("1:2,3,4 2: 3: 4: 5: 6:2");
+        _held.Add(3);
+        AssetHandle<Hero> other = Load(5);
+        foreach (int number in (int[])[2, 3, 4])
+        {
+            _ = Load(number);
+        }
+
+        AssetHandle<Hero> waiting = Load(6, AssetPriority.Low);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        Thread opener = _gate.OpenOnceThisThreadWaits();
+
+        AssetHandle<Hero> hero = Database.LoadNow<Hero>(Id(1)).Value;
+
+        opener.Join();
+        Assert.Equal(AssetState.Loaded, Database.GetState(hero));
+        Assert.Equal(AssetState.Loading, Database.GetState(other));
+
+        // What waited for an asset that this loaded is handed over at once.
+        LoadGate.WaitUntil(() => _heroes.CallCount == 6);
+        Assert.Equal(AssetState.Loading, Database.GetState(waiting));
+        ProcessUntil(() => Database.GetState(waiting) == AssetState.Loaded);
+        Assert.Equal(AssetState.Loaded, Database.GetState(other));
+        Assert.Equal([1, 2, 3, 4, 5, 6], Calls().Order());
+        Assert.Equal([5, 2, 3], Calls().Take(3));
+        Assert.Same(Thread.CurrentThread, _heroes.Threads[Calls().ToList().IndexOf(1)]);
+    }
+
+    [Fact]
+    public void ReleasedInFlight_ObjectIsReleasedOnce()
+    {
+        List<Thread> releasing = [];
+        Create("1: 2:", loader: new TestLoader("hero") { OnRelease = (_, _) => releasing.Add(Thread.CurrentThread) });
+        _held.Add(1);
+        AssetHandle<Hero> hero = Load(1);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+
+        Database.Release(hero);
+        Database.ProcessCompletions();
+        Database.ProcessCompletions();
+
+        // The worker still has it.
+        Assert.Equal((AssetState.Loading, 0), (Database.GetState(hero), Database.GetReferenceCount(hero)));
+        Assert.Equal(
+            $"Pack game.bepack can't be unmounted, because its asset {Id(1)} has no references left, but a worker may still have it: call ProcessCompletions until it is unloaded.",
+            Assert.Throws<InvalidOperationException>(() => Database.UnmountPack(_pack!)).Message);
+
+        _gate.Open();
+        ProcessUntil(() => !Database.TryGetRecord(Id(1), out _));
+
+        Assert.Equal((Assert.Single(_heroes.Loaded), AssetReleaseReason.Unloaded), Assert.Single(_heroes.Released));
+        Assert.Same(Thread.CurrentThread, Assert.Single(releasing));
+        Assert.Throws<StaleHandleException>(() => Database.GetState(hero));
+        Database.UnmountPack(_pack!);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RevivedInFlight_LoadsOnce(bool processes)
+    {
+        Create("1:");
+        _held.Add(1);
+        AssetHandle<Hero> hero = Load(1);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        Database.Release(hero);
+        if (processes)
+        {
+            Database.ProcessCompletions();
+        }
+
+        Assert.Equal(hero, Load(1));
+        Database.ProcessCompletions();
+        _gate.Open();
+        ProcessUntil(() => Database.GetState(hero) == AssetState.Loaded);
+        Database.ProcessCompletions();
+
+        Assert.Single(_heroes.Calls);
+        Assert.Empty(_heroes.Released);
+        Assert.Equal(1, Database.GetReferenceCount(hero));
+    }
+
+    // Asset 1 is behind the one that the worker holds, or its loader runs on the owner thread and its bytes have arrived.
+    [Theory]
+    [InlineData(AssetLoadThread.Worker)]
+    [InlineData(AssetLoadThread.OwnerThread)]
+    public void ReleasedBeforeItsLoader_IsNotLoaded(AssetLoadThread thread)
+    {
+        Create("1: 2:", loader: new TestLoader("hero") { TraitsToGive = new() { Thread = thread } }, content: true);
+        List<long> reads = [];
+        bool owner = thread == AssetLoadThread.OwnerThread;
+        _stream!.BeforeRead = (_, _) =>
+        {
+            reads.Add(reads.Count);
+            if (owner ? reads.Count == 2 : reads.Count == 1)
+            {
+                _gate.Hold();
+            }
+        };
+        AssetHandle<Hero>[] heroes = owner ? [Load(1), Load(2)] : [Load(2), Load(1)];
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        AssetHandle<Hero> released = heroes[owner ? 0 : 1];
+
+        Database.Release(released);
+        Database.ProcessCompletions();
+
+        Assert.False(Database.TryGetRecord(Id(1), out _));
+        _gate.Open();
+        ProcessUntil(() => Database.GetState(heroes[owner ? 1 : 0]) == AssetState.Loaded);
+        Assert.Equal([2], Calls());
+        Assert.Equal(owner ? 2 : 1, reads.Count);
+        Assert.Empty(_heroes.Released);
+    }
+
+    // Asset 1 waits for 2, which is held, and holds 3, which nothing else uses. Then 1 is released, and the call that takes
+    // the result of 2 drops it. That call unloads 5 before 1, so the release of 5 sees whether 1 was handed over.
+    [Fact]
+    public void WaitingAsset_HoldsItsDependencies()
+    {
+        bool? handedOver = null;
+        Create("1:2,3 2: 3: 4: 5:", loader: new TestLoader("hero") { OnRelease = (_, _) => handedOver ??= Record(1).Load is not null });
+        AssetHandle<Hero> before = Database.LoadNow<Hero>(Id(5)).Value;
+        Database.Release(Database.LoadNow<Hero>(Id(3)).Value);
+        _held.Add(2);
+        _heldLater.Add(4);
+        AssetHandle<Hero> waiting = Load(1);
+        AssetHandle<Hero> last = Load(4);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        Database.ProcessCompletions();
+
+        Assert.Equal([1, 1, 1], Enumerable.Range(1, 3).Select(number => Record(number).References));
+        Assert.Empty(_heroes.Released);
+        Assert.Throws<InvalidOperationException>(() => Database.UnmountPack(_pack!));
+
+        _gate.Open();
+        _second.WaitUntilHeld();
+        Database.Release(before);
+        Database.Release(waiting);
+        Database.ProcessCompletions();
+
+        Assert.False(handedOver);
+        Assert.Equal([5, 3, 2, 4], Calls());
+        Assert.Equal([5, 2, 3], _heroes.Released.Select(released => Number(released.Asset.Name)));
+        Assert.All([1, 2, 3], number => Assert.False(Database.TryGetRecord(Id(number), out _)));
+        _second.Open();
+        ProcessUntil(() => Database.GetState(last) == AssetState.Loaded);
+        Assert.Equal(4, _heroes.Calls.Count);
+    }
+
+    // It is released while it waits, and loaded again: first while it still has to wait, and then when LoadNow has loaded what
+    // it waited for.
+    [Fact]
+    public void WaitingAsset_RevivedWhenItCouldRun_Loads()
+    {
+        Create("1:2 2: 9:");
+        _held.Add(9);
+        _ = Load(9, AssetPriority.High);
+        AssetHandle<Hero> hero = Load(1);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        Database.Release(hero);
+        Assert.Equal(hero, Load(1));
+        Database.ProcessCompletions();
+        Database.Release(hero);
+        _ = Database.LoadNow<Hero>(Id(2)).Value;
+
+        Assert.Equal(hero, Load(1));
+        Database.ProcessCompletions();
+        _gate.Open();
+        ProcessUntil(() => Database.GetState(hero) == AssetState.Loaded);
+
+        Assert.Equal([9, 2, 1], Calls());
+        Assert.Equal((1, 2), (Record(1).References, Record(2).References));
+    }
+
+    // Asset 2 is released when it could run: LoadNow has loaded the asset it waited for, or its bytes have arrived for a loader
+    // on the owner thread. Nothing hands it over then, and asset 1 needs it before it is dropped.
+    [Theory]
+    [InlineData(AssetLoadThread.Worker)]
+    [InlineData(AssetLoadThread.OwnerThread)]
+    public void ReleasedWhenItCouldRun_LoadsForAnother(AssetLoadThread thread)
+    {
+        Create("1:2 2:3 3: 9:", loader: new TestLoader("hero") { TraitsToGive = new() { Thread = thread } });
+        bool owner = thread == AssetLoadThread.OwnerThread;
+        if (owner)
+        {
+            _ = Database.LoadNow<Hero>(Id(3)).Value;
+        }
+        else
+        {
+            _held.Add(9);
+            _ = Load(9, AssetPriority.High);
+        }
+
+        AssetHandle<Hero> released = Load(2);
+        Database.ProcessCompletions();
+        LoadGate.WaitUntil(() => owner ? Database.Workers!.ArrivedCount == 1 : _heroes.CallCount == 1);
+        Database.Release(released);
+        _ = Database.LoadNow<Hero>(Id(3)).Value;
+
+        AssetHandle<Hero> hero = Load(1);
+        Database.ProcessCompletions();
+        _gate.Open();
+        ProcessUntil(() => Database.GetState(hero) == AssetState.Loaded);
+
+        Assert.Equal(owner ? [3, 2, 1] : [9, 3, 2, 1], Calls());
+        Assert.Equal((1, 1), (Record(1).References, Record(2).References));
+    }
+
+    // Asset 4 can't get another reference, so the lookup of asset 1 throws after 3 and 2 were looked up.
+    [Fact]
+    public void LookupThrows_HandsNothingOver()
+    {
+        Create("1:2,4 2:3 3: 4: 5:");
+        _ = Database.LoadNow<Hero>(Id(4)).Value;
+        AssetHandle<Hero>[] heroes = [Load(1), Load(5)];
+        Record(4).References = int.MaxValue;
+
+        Assert.Throws<InvalidOperationException>(Database.ProcessCompletions);
+        Assert.Equal((0, 0), (Record(2).References, Record(3).References));
+        ProcessUntil(() => Database.GetState(heroes[1]) == AssetState.Loaded);
+
+        Assert.Equal(AssetState.Failed, Database.GetState(heroes[0]));
+        Assert.Equal([4, 5], Calls());
+        Assert.All([2, 3], number => Assert.False(Database.TryGetRecord(Id(number), out _)));
+        Record(4).References = 1;
+    }
+
+    // Asset 3 fails first and then 2. When the worker holds 4, both results have arrived.
+    [Fact]
+    public void FailedDependencies_TheLowestIdIsNamed()
+    {
+        Create("1:2,3 2: 3: 4: 5:1");
+        _held.Add(4);
+        _failing.UnionWith([2, 3]);
+        _ = Load(3, AssetPriority.High);
+        AssetHandle<Hero>[] waiting = [Load(1), Load(5)];
+        _ = Load(4, AssetPriority.Low);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        Assert.Equal([AssetState.Loading, AssetState.Loading], waiting.Select(Database.GetState));
+
+        Database.ProcessCompletions();
+
+        Assert.Equal([3, 2, 4], Calls());
+        Assert.Equal(
+            [Text("dependency {2} failed: no disk"), Text("dependency {1} failed: dependency {2} failed: no disk")],
+            waiting.Select(hero => Database.GetError(hero).Message));
+    }
+
+    [Fact]
+    public void ThrowingLoader_WorkerLivesOn()
+    {
+        Create("1: 2:");
+        _throwing.Add(1);
+        AssetHandle<Hero>[] heroes = [Load(1), Load(2)];
+
+        ProcessUntil(() => Database.GetState(heroes[1]) == AssetState.Loaded);
+
+        Assert.Equal(ErrorKind.Unspecified, Database.GetError(heroes[0]).Kind);
+        Assert.Contains("threw: not ready", Database.GetError(heroes[0]).Message, StringComparison.Ordinal);
+        Assert.Equal([WorkerName + "0", WorkerName + "0"], _heroes.Threads.Select(thread => thread.Name));
+    }
+
+    // Asset 1 throws on the worker, and asset 3 waits for it. The owner takes the result in a call of its own.
+    [Theory]
+    [InlineData("the stream of the pack", "ProcessCompletions")]
+    [InlineData("the stream of the pack", "LoadNow")]
+    [InlineData("the log", "ProcessCompletions")]
+    [InlineData("the log", "LoadNow")]
+    [InlineData("the log", "ProcessCompletions, released")]
+    [InlineData("the log, and no failure can be made", "ProcessCompletions")]
+    [InlineData("the log, and no failure can be made", "LoadNow")]
+    public void ExceptionOnAWorker_ReachesTheOwner(string cause, string call)
+    {
+        LogTo(_sink);
+        Create("1: 2: 3:1", content: true);
+        NotSupportedException unread = new("no reads today");
+        bool reads = cause != "the stream of the pack";
+        bool unmade = cause == "the log, and no failure can be made";
+        bool released = call == "ProcessCompletions, released";
+        _stream!.BeforeRead = reads ? null : (_, _) => throw unread;
+        _throwing.Add(1);
+        AssetHandle<Hero>[] heroes = released ? [Load(1)] : [Load(1), Load(3)];
+        Database.ProcessCompletions();
+        LoadGate.WaitUntil(() => Database.Workers!.ArrivedCount == 1);
+        _stream.BeforeRead = null;
+        AssetHandle<Hero> next = Load(2);
+        if (released)
+        {
+            Database.Release(heroes[0]);
+        }
+
+        Database.BeforeFailure = unmade ? () => throw new TimeoutException("memory is still out") : null;
+        Exception? thrown = Xunit.Record.Exception(
+            call == "LoadNow" ? () => Database.LoadNow<Hero>(Id(1)).ToResult().ThrowIfFailed() : Database.ProcessCompletions);
+        Database.BeforeFailure = null;
+
+        Assert.Same(reads ? Assert.Single(_sink.Thrown) : unread, thrown);
+        Assert.All(heroes, hero => Assert.Equal(AssetState.Failed, Database.GetState(hero)));
+        Assert.Contains(
+            unmade ? "couldn't be made" : $"loading it threw: {thrown!.Message}", Database.GetError(heroes[0]).Message, StringComparison.Ordinal);
+
+        // The same worker goes on, and the next call with what the first one left.
+        ProcessUntil(() => Database.GetState(next) == AssetState.Loaded);
+        Assert.Equal(WorkerName + "0", _heroes.Threads[^1].Name);
+        Assert.Equal(!released, Database.TryGetRecord(Id(1), out _));
+    }
+
+    // Asset 1 depends on 2, which is loaded. The worker holds 1, assets 5 and 4 have arrived, 5 with an exception of the log,
+    // and 3 is queued.
+    [Fact]
+    public void Dispose_WaitsForTheHeldLoader()
+    {
+        LogTo(_sink);
+        Create("1:2 2: 3: 4: 5:");
+        _ = Database.LoadNow<Hero>(Id(2)).Value;
+        _held.Add(1);
+        _throwing.Add(5);
+        _ = Load(5, AssetPriority.High);
+        _ = Load(4, AssetPriority.High);
+        _ = Load(1);
+        _ = Load(3);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        Thread worker = _heroes.Threads[^1];
+        Thread opener = _gate.OpenOnceThisThreadWaits();
+
+        Database.Dispose();
+
+        opener.Join();
+        Assert.False(worker.IsAlive);
+        Assert.Single(_sink.Thrown);
+        Assert.Equal([2, 5, 4, 1], Calls());
+        Assert.Equal([1, 4, 2], _heroes.Released.Select(released => Number(released.Asset.Name)));
+        Assert.All(_heroes.Released, released => Assert.Equal(AssetReleaseReason.DatabaseDisposed, released.Reason));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1_000)]
+    public void IdleFrames_DoNotAllocate(int waiting)
+    {
+        const int Rounds = 1_000;
+        Create(string.Join(' ', Enumerable.Range(2, 1_000).Select(number => number + ":1").Prepend("1:")));
+        _held.Add(1);
+        AssetHandle<Hero>[] heroes = [Load(1), .. Enumerable.Range(2, waiting).Select(number => Load(number))];
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        Process(Rounds);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Process(Rounds);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.All(heroes, hero => Assert.Equal(AssetState.Loading, Database.GetState(hero)));
+        Assert.Single(_heroes.Calls);
+
+        void Process(int rounds)
+        {
+            for (int i = 0; i < rounds; i++)
+            {
+                Database.ProcessCompletions();
+            }
+        }
+    }
+
+    private static int Number(string id) => int.Parse(id[^12..], CultureInfo.InvariantCulture);
+
+    private void LogTo(ILogSink sink)
+    {
+        _logger.Dispose();
+        _logger = new Logger(new LoggerOptions { Sinks = [sink] });
+    }
+
+    private void Create(string assets, int workers = 1, TestLoader? loader = null, bool content = false)
+    {
+        _heroes = loader ?? _heroes;
+        _heroes.OnLoad = (in AssetLoadContext context) =>
+        {
+            // Throws when a dependency isn't loaded, so an asset that is handed over too early fails.
+            foreach (AssetId dependency in context.Dependencies)
+            {
+                _ = context.GetDependency<Hero>(dependency);
+            }
+
+            int number = Number(context.Id.ToString());
+            (_held.Contains(number) ? _gate : _heldLater.Contains(number) ? _second : null)?.Hold();
+            return _throwing.Contains(number) ? throw new TimeoutException("not ready") : _failing.Contains(number) ? new EngineError(ErrorKind.Io, "no disk") : null;
+        };
+        PackEntry[] entries = ReadPack(assets);
+        _stream = new TrackingStream(PackWriter.Write([.. entries.Select(entry => entry with { Content = content ? [1] : [] })]));
+        _pack = AssetPack.Open(_stream, "game.bepack").Value;
+        _created = AssetDatabase.Create(new() { Logger = _logger, WorkerCount = workers }).Value;
+        _created.RegisterLoader(_heroes);
+        _created.MountPack(_pack).ThrowIfFailed();
+    }
+
+    private AssetHandle<Hero> Load(int number, AssetPriority priority = AssetPriority.Normal) => Database.Load<Hero>(Id(number), priority).Value;
+
+    private void ProcessUntil(Func<bool> condition) => LoadGate.WaitUntil(condition, Database.ProcessCompletions);
+
+    private IEnumerable<int> Calls() => _heroes.Calls.Select(call => Number(call.Id.ToString()));
+
+    private AssetRecord Record(int number)
+    {
+        Assert.True(Database.TryGetRecord(Id(number), out AssetRecord? record));
+        return record;
+    }
+}

@@ -149,6 +149,7 @@ internal sealed class AssetWorkers
         }
 
         _threads.ForEach(thread => thread.Join());
+        _queue.Clear();
     }
 
     private void TakeArrived(AssetLoad load)

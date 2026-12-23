@@ -27,8 +27,9 @@ namespace BrutalEngine.Assets;
 /// content can't be read any more.
 /// </para>
 /// <para>
-/// <b>Loading.</b> <see cref="Load"/> queues an asset and returns its handle at once; the next
-/// <see cref="ProcessCompletions"/>, which a game calls once a frame, loads it, after everything it depends on.
+/// <b>Loading.</b> <see cref="Load"/> queues an asset and returns its handle at once. The database's worker threads
+/// (<see cref="AssetDatabaseOptions.WorkerCount"/>) load it, after everything it depends on, while the game goes on;
+/// <see cref="ProcessCompletions"/>, which a game calls once a frame, hands it to them and later takes the result.
 /// <see cref="LoadNow"/> loads it before it returns. Through the handle, <see cref="GetState"/> tells whether the asset is
 /// loading, loaded or failed, <see cref="Get"/> and <see cref="TryGet"/> give the object of a loaded one, and
 /// <see cref="GetError"/> the error of a failed one.
@@ -36,12 +37,12 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// <b>References.</b> The database counts the references to each asset: <see cref="Load"/>, <see cref="LoadNow"/> and
 /// <see cref="AddReference"/> add one, and <see cref="Release"/> gives one back. An asset without references is unloaded by
-/// the next <see cref="ProcessCompletions"/>, and never in between. A loaded asset holds one reference to each asset it
-/// depends on, so these stay loaded with it. Handles are plain values: copying one, or dropping it, changes no count.
+/// the next <see cref="ProcessCompletions"/>, or by a later one while a worker has it, and never in between. An asset holds
+/// one reference to each asset it depends on while it waits for them and while it is loaded, so these stay loaded with it. Handles are plain values: copying one, or dropping it, changes no count.
 /// </para>
 /// <para>
 /// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/> or
-/// <see cref="IAssetLoader{T}.Release"/>, the members that change it throw <see cref="InvalidOperationException"/>:
+/// <see cref="IAssetLoader{T}.Release"/> on its owner thread, the members that change it throw <see cref="InvalidOperationException"/>:
 /// <see cref="Load"/>, <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>,
 /// <see cref="ProcessCompletions"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/> and
 /// <see cref="Dispose"/>. The others work. In a <c>Release</c> that <see cref="Dispose"/> calls, no member works.
@@ -53,7 +54,8 @@ namespace BrutalEngine.Assets;
 /// <para>
 /// <b>Threads.</b> The thread that calls <see cref="Create"/> owns the database. Every other member,
 /// <see cref="Dispose"/> included, throws <see cref="WrongThreadException"/> naming it when called from another thread,
-/// in every build.
+/// in every build; so a loader that runs on a worker can't call the database. The worker threads are background threads
+/// named "BrutalEngine.Assets.Worker 0" and so on, which <see cref="Create"/> starts and <see cref="Dispose"/> ends.
 /// </para>
 /// <para>
 /// <b>Order of checks.</b> A member checks the thread first, then whether the database is disposed, then, when it changes
@@ -81,6 +83,9 @@ public sealed partial class AssetDatabase : IDisposable
         _log = options.Logger.CreateCategory("Assets");
         _maxAssetBytes = options.MaxAssetBytes;
         RegisterLoader(new BytesLoader());
+
+        // Last, so that nothing after it can fail and leave threads behind.
+        Workers = options.WorkerCount == 0 ? null : new AssetWorkers(options.WorkerCount, static thread => thread.Start());
     }
 
     /// <summary>Creates a database. The calling thread owns it.</summary>
@@ -90,9 +95,10 @@ public sealed partial class AssetDatabase : IDisposable
     /// <paramref name="options"/> or its <see cref="AssetDatabaseOptions.Logger"/> is <see langword="null"/>.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <see cref="AssetDatabaseOptions.MaxAssetBytes"/> is out of its range.
+    /// <see cref="AssetDatabaseOptions.MaxAssetBytes"/> or <see cref="AssetDatabaseOptions.WorkerCount"/> is out of its range.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The logger is disposed.</exception>
+    /// <exception cref="OutOfMemoryException">A worker thread can't be started. The ones before it have ended.</exception>
     public static Result<AssetDatabase> Create(AssetDatabaseOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -152,11 +158,14 @@ public sealed partial class AssetDatabase : IDisposable
 
     /// <summary>
     /// Ends the database: releases every loaded object through its loader, with
-    /// <see cref="AssetReleaseReason.DatabaseDisposed"/>, the last loaded first, so each before what it depends on. What is
-    /// queued isn't loaded any more. Every other member then throws <see cref="ObjectDisposedException"/>. It disposes no
+    /// <see cref="AssetReleaseReason.DatabaseDisposed"/>, the last loaded first, so each before what it depends on. What no
+    /// worker has started isn't loaded any more. Every other member then throws <see cref="ObjectDisposedException"/>. It disposes no
     /// loader and no pack. Calling it again does nothing.
     /// </summary>
     /// <remarks>
+    /// This waits for the loads that workers have started, and then for the threads to end. The objects of these loads are
+    /// released too, before the ones they depend on; an error or an exception that came of one is dropped.
+    /// <para/>
     /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/> is logged as an error, and the other objects are
     /// still released. They are too when the log call throws, as it does when a log sink runs out of memory; the first such
     /// exception reaches the caller once every object is released. The database counts as disposed from the start of this

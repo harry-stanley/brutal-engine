@@ -426,7 +426,7 @@ public sealed class DependencyTests : IDisposable
 
     private AssetDatabase Create(Logger logger, long maxAssetBytes = 1_000, TestLoader? loader = null)
     {
-        AssetDatabase database = AssetDatabase.Create(new() { Logger = logger, MaxAssetBytes = maxAssetBytes }).Value;
+        AssetDatabase database = InlineDatabase.Create(new() { Logger = logger, MaxAssetBytes = maxAssetBytes });
         database.RegisterLoader(loader ?? _heroes);
         return database;
     }

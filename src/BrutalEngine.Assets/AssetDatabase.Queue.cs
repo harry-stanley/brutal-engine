@@ -10,14 +10,15 @@ public sealed partial class AssetDatabase
     private readonly LoadQueue _queue = new();
 
     /// <summary>
-    /// Queues an asset to be loaded, and returns its handle at once. The next <see cref="ProcessCompletions"/> loads it, after
-    /// everything it depends on; until then its state (<see cref="GetState"/>) is <see cref="AssetState.Loading"/>.
+    /// Queues an asset to be loaded, and returns its handle at once. The next <see cref="ProcessCompletions"/> hands it to the
+    /// worker threads, after everything it depends on, and a later one takes the result; until then its state
+    /// (<see cref="GetState"/>) is <see cref="AssetState.Loading"/>.
     /// </summary>
     /// <typeparam name="T">The type of the asset's object, as for <see cref="LoadNow"/>.</typeparam>
     /// <param name="id">The asset's id.</param>
     /// <param name="priority">
     /// Assets of a higher priority are loaded first, and those of one priority in the order in which they were queued. An
-    /// asset that is queued already keeps its place and the priority it was queued with.
+    /// asset that is queued or on its way already keeps its place and its priority.
     /// </param>
     /// <returns>
     /// The asset's handle, the same one from every load of it, with one reference more; or one of the first three errors of
@@ -31,9 +32,10 @@ public sealed partial class AssetDatabase
     /// next load after that tries again.
     /// </para>
     /// <para>
-    /// What the asset depends on is looked up when it is loaded, not here, so packs that are mounted or unmounted in between
-    /// count. A dependency that isn't loaded by then is loaded right before the first asset that needs it, whatever its own
-    /// priority; one that is queued at a higher priority has had its own turn already.
+    /// What the asset depends on is looked up in that next call, not here, so packs that are mounted or unmounted in between
+    /// count. A dependency that isn't loaded or on its way by then is loaded for the first asset that needs it, with the
+    /// priority of that one, whatever its own; one that is queued at a higher priority has had its own turn already. An asset
+    /// is handed over once its dependencies are loaded, so with workers each level of dependencies takes one more call.
     /// </para>
     /// <para>This reads nothing from a pack. Allocates for an asset that has no handle yet.</para>
     /// </remarks>
@@ -65,6 +67,11 @@ public sealed partial class AssetDatabase
         TakeReference(record);
         if (record.State == AssetState.Loading && record.Request.List is null)
         {
+            if (!record.IsLookedUp)
+            {
+                record.Priority = priority;
+            }
+
             _queue.Add(record, priority);
         }
 

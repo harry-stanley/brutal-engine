@@ -26,10 +26,21 @@ public sealed record AssetDatabaseOptions
     public long MaxAssetBytes { get; init; } = 3L << 29;
 
     /// <summary>
+    /// How many threads of its own the database reads and loads assets on. Several can load at once, so a loader that runs on
+    /// them is called by several threads at once (<see cref="AssetLoadThread.Worker"/>). With 0 there are none:
+    /// <see cref="AssetDatabase.ProcessCompletions"/> then loads what is queued itself, in a fixed order, which suits tests
+    /// and tools.
+    /// </summary>
+    /// <value>From 0 to 8; 1 by default.</value>
+    public int WorkerCount { get; init; } = 1;
+
+    /// <summary>
     /// Throws if an option is missing or out of range; returns normally otherwise. Safe to call from any thread.
     /// </summary>
     /// <exception cref="ArgumentNullException"><see cref="Logger"/> is <see langword="null"/>. The message names it.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><see cref="MaxAssetBytes"/> is out of range. The message names it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="MaxAssetBytes"/> or <see cref="WorkerCount"/> is out of range. The message names it.
+    /// </exception>
     internal void Validate()
     {
         const string Parameter = "options";
@@ -42,6 +53,11 @@ public sealed record AssetDatabaseOptions
         {
             throw new ArgumentOutOfRangeException(
                 Parameter, MaxAssetBytes, "AssetDatabaseOptions.MaxAssetBytes must be from 1 to Array.MaxLength (2,147,483,591).");
+        }
+
+        if (WorkerCount is < 0 or > 8)
+        {
+            throw new ArgumentOutOfRangeException(Parameter, WorkerCount, "AssetDatabaseOptions.WorkerCount must be from 0 to 8.");
         }
     }
 }

@@ -49,13 +49,16 @@ public sealed partial class AssetDatabase
 
     /// <summary>
     /// Gives one reference to an asset back. An asset without references is unloaded by the next
-    /// <see cref="ProcessCompletions"/>. Allocates nothing.
+    /// <see cref="ProcessCompletions"/>, unless a worker has it. Allocates nothing.
     /// </summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <remarks>
     /// Until that call the asset's handle still works, and a load of the asset brings it back: it returns the same handle,
-    /// and the asset isn't unloaded. An asset that is still queued isn't read any more, unless another one depends on it.
+    /// and the asset isn't unloaded. An asset whose load hasn't started by that call isn't read any more, unless another one
+    /// depends on it; until then, a free worker can still start it. One that waits for its dependencies is never read. One
+    /// that a worker has keeps its handle until the call that takes the result, which unloads it, and can be brought back
+    /// until then too.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -88,7 +91,7 @@ public sealed partial class AssetDatabase
     /// </summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
-    /// <returns>The count; 0 for an asset that the next <see cref="ProcessCompletions"/> unloads.</returns>
+    /// <returns>The count; 0 for an asset that is about to be unloaded (<see cref="Release"/>).</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
@@ -101,18 +104,31 @@ public sealed partial class AssetDatabase
     }
 
     /// <summary>
-    /// Loads every asset that is queued (<see cref="Load"/>), and then unloads the assets that have no references left, in the
-    /// order in which they lost their last one. Call it once a frame, at a point where nothing uses the object of an asset
-    /// it has released.
+    /// Takes the results that have arrived from the worker threads, hands them what is queued (<see cref="Load"/>), and then
+    /// unloads the assets that have no references left, in the order in which they lost their last one. Call it once a
+    /// frame, at a point where nothing uses the object of an asset it has released.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The loads run inside this call, on the calling thread, whatever the loaders' <see cref="AssetLoaderTraits.Thread"/>:
-    /// the assets of a higher priority first, each after what it depends on. One call completes them all, so every asset is
-    /// <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> afterwards. One that lost its last reference while
-    /// it was queued isn't read, unless another queued one depends on it: its handle is freed with the unloads. An exception
-    /// that gets out of a load, from the pack's own stream or from a log call, reaches the caller: that asset has failed
-    /// then, and so has the queued one that needed it. The next call goes on with the ones after that and with the unloads.
+    /// This never waits for a worker: a result that arrives during the call is taken by the next one. A loader that runs on
+    /// the owner thread (<see cref="AssetLoadThread.OwnerThread"/>) is called here, with the bytes that a worker has read. An
+    /// asset is <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> once its result is taken. When it has
+    /// failed, so has everything that waits for it. Then the assets whose dependencies are loaded now, and those queued since
+    /// the last call, are handed over: the ones of a higher priority first, each after what it depends on.
+    /// </para>
+    /// <para>
+    /// With an <see cref="AssetDatabaseOptions.WorkerCount"/> of 0, the loads run inside this call, on the calling thread,
+    /// whatever the loaders' <see cref="AssetLoaderTraits.Thread"/>. One call completes them all.
+    /// </para>
+    /// <para>
+    /// An asset without references isn't read when no worker has started it by this call, unless another one depends on it:
+    /// its handle is freed with the unloads. One that a worker has is unloaded by the call that takes its result, and a
+    /// loader that runs on the owner thread isn't called for it.
+    /// </para>
+    /// <para>
+    /// An exception that gets out of a load, from the pack's own stream or from a log call, reaches the caller of the call
+    /// that takes the result, whether the asset still has references or not: that asset has failed then, and so has
+    /// everything that waits for it. The next call goes on with the ones after that and with the unloads.
     /// </para>
     /// <para>
     /// Unloading an asset releases its object through its loader, with <see cref="AssetReleaseReason.Unloaded"/>, then ends
@@ -129,7 +145,7 @@ public sealed partial class AssetDatabase
     /// ones after it. When the log call throws too, as it does when a log sink runs out of memory, that exception reaches
     /// the caller: the asset is still unloaded, and the next call unloads the ones after it.
     /// </para>
-    /// <para>With nothing queued and nothing to unload, this allocates nothing.</para>
+    /// <para>With no result, nothing queued and nothing to unload, this allocates nothing, however much is on its way.</para>
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -140,12 +156,28 @@ public sealed partial class AssetDatabase
         _loaderRuns = true;
         try
         {
-            RunQueue();
+            if (Workers is null)
+            {
+                RunQueue();
+            }
+            else
+            {
+                TakeResults(Workers);
+                LookUpQueue();
+                HandOver();
+            }
 
             // No loader can change the list while it is walked.
             while (_pending.First is LinkedListNode<AssetRecord> first)
             {
                 AssetRecord record = first.Value;
+                if (record.Load is AssetLoad load && !Workers!.TryDrop(load))
+                {
+                    // A worker has it. It comes back on this list with its result.
+                    _pending.Remove(first);
+                    continue;
+                }
+
                 try
                 {
                     ReleaseObject(record, AssetReleaseReason.Unloaded);
@@ -154,16 +186,16 @@ public sealed partial class AssetDatabase
                 {
                     // Also when an exception gets out: a load would otherwise give out the released object.
                     Forget(record);
-                    foreach (AssetRecord dependency in record.Dependencies)
-                    {
-                        // One that has no reference left goes to the end of this list.
-                        LetGo(dependency);
-                    }
+
+                    // One that has no reference left goes to the end of this list.
+                    LetGoOfDependencies(record);
                 }
             }
         }
         finally
         {
+            // It would keep the last request's objects alive after their unload.
+            _needed.Clear();
             _loaderRuns = false;
         }
     }
@@ -249,6 +281,17 @@ public sealed partial class AssetDatabase
     // depends on.
     private void ReleaseAll()
     {
+        if (Workers is not null)
+        {
+            // What was never published depends on what was, so it counts as loaded last. An exception that came with a load
+            // goes with it.
+            Workers.Stop();
+            while (Workers.TryTakeArrived(out AssetLoad? load))
+            {
+                Keep(_assets[load.Id], load);
+            }
+        }
+
         ExceptionDispatchInfo? first = null;
         foreach (AssetRecord record in _assets.Values.OrderByDescending(record => record.LoadNumber))
         {
@@ -269,6 +312,7 @@ public sealed partial class AssetDatabase
         _assets.Clear();
         _pending.Clear();
         _queue.Clear();
+        _ready.Clear();
         first?.Throw();
     }
 }
