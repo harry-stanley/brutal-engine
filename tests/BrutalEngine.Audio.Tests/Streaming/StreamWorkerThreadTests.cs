@@ -18,7 +18,8 @@ public sealed class StreamWorkerThreadTests
     [Fact]
     public void Dispose_WaitsForARead()
     {
-        // The first source's read is held until the disposing thread waits. The second one comes too late for its start.
+        // The read of "a" is held until the disposing thread waits. The pass has gone by "first" then, so that one needs another
+        // pass for its disposal, and "late" comes too late for its start.
         CancellationToken token = TestContext.Current.CancellationToken;
         using ManualResetEventSlim entered = new();
         using ManualResetEventSlim gate = new();
@@ -33,7 +34,8 @@ public sealed class StreamWorkerThreadTests
             },
         };
         using StreamRig rig = new(runs: true, passMilliseconds: Timeout.Infinite);
-        _ = rig.Add(0, held);
+        _ = rig.Add(0, new ScriptedSource("first", calls, 10));
+        _ = rig.Add(1, held);
         bool hasReturned = false;
         Thread disposer = new(() =>
         {
@@ -43,7 +45,7 @@ public sealed class StreamWorkerThreadTests
         try
         {
             Assert.True(entered.Wait(_limit, token), "The read didn't come.");
-            _ = rig.Add(1, new ScriptedSource("b", calls, 100_000));
+            _ = rig.Add(2, new ScriptedSource("late", calls, 100_000));
             disposer.Start();
             Assert.True(SpinWait.SpinUntil(() => (disposer.ThreadState & (System.Threading.ThreadState.WaitSleepJoin | System.Threading.ThreadState.Stopped)) != 0, _limit));
             Assert.False(Volatile.Read(ref hasReturned));
@@ -55,7 +57,12 @@ public sealed class StreamWorkerThreadTests
         }
 
         Assert.True(disposer.Join(_limit), "Dispose didn't return.");
-        Assert.Equal(["a Start 0 0 0", "a Format", "a Read 4096", "a Dispose", "b Dispose"], calls);
+        Assert.Equal(
+            [
+                "first Start 0 0 0", "first Format", "first Read 4096",
+                "a Start 0 0 0", "a Format", "a Read 4096", "a Dispose", "late Dispose", "first Dispose",
+            ],
+            calls);
     }
 
     [Fact]
