@@ -185,6 +185,10 @@ public sealed class TileLayerOptionsTests
 
         // What could break a log line or isn't valid text is escaped: a line feed, and half of a surrogate pair.
         AssertShown("a\\u000Ab\\uD83D", "a\nb" + (char)0xD83D);
+
+        // Every other way to start a new line, and marks that turn the direction of what follows.
+        AssertShown("a\\u0085b\\u2028c\\u2029", "a\u0085b\u2028c\u2029");
+        AssertShown("a\\u202Eb\\u2069", "a\u202Eb\u2069");
     }
 
     // In a message of the options, and in one of the style, which quotes the name by itself.

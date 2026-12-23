@@ -81,9 +81,10 @@ public sealed record TileLayerOptions
     }
 
     /// <summary>
-    /// A layer's name as a message shows it: its first 64 characters, then <c>...</c> if there are more, with control
-    /// characters and lone surrogates written as <c>\uXXXX</c>. So a long or crafted name can't flood a message or forge a
-    /// log line. A surrogate pair that the cut would split is left out whole.
+    /// A layer's name as a message shows it: its first 64 characters, then <c>...</c> if there are more. Written as
+    /// <c>\uXXXX</c> are control characters, line and paragraph separators, lone surrogates, and the characters that
+    /// embed, override or isolate a text direction. So a long or crafted name can't flood a message or forge a log line.
+    /// A surrogate pair that the cut would split is left out whole.
     /// </summary>
     /// <param name="name">The name.</param>
     /// <returns>The text to show, without quotes around it. Allocates.</returns>
@@ -99,8 +100,9 @@ public sealed record TileLayerOptions
         ReadOnlySpan<char> rest = name.AsSpan(0, length);
         while (!rest.IsEmpty)
         {
-            // Every control character is one UTF-16 unit, and so is what fails to decode: a lone surrogate.
-            bool escaped = Rune.DecodeFromUtf16(rest, out Rune rune, out int used) != OperationStatus.Done || Rune.IsControl(rune);
+            // Each of these is one UTF-16 unit, and so is what fails to decode: a lone surrogate.
+            bool escaped = Rune.DecodeFromUtf16(rest, out Rune rune, out int used) != OperationStatus.Done
+                || Rune.IsControl(rune) || rune.Value is (>= 0x2028 and <= 0x202E) or (>= 0x2066 and <= 0x2069);
             _ = escaped
                 ? shown.Append(CultureInfo.InvariantCulture, $"\\u{(int)rest[0]:X4}")
                 : shown.Append(rest[..used]);
