@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -363,6 +364,39 @@ public sealed class AudioEngineTests : IDisposable
 
         WrongThreadException e = Assert.IsType<WrongThreadException>(failure);
         Assert.Equal($"AudioEngine.{ApiName(member)}", e.ApiName);
+    }
+
+    [Theory]
+    [MemberData(nameof(Members))]
+    public void Members_WhileAnEffectIsMade_Throw(string member)
+    {
+        // Called by the factory, then by Prepare; each time from another thread as well, where the thread check comes first.
+        List<Exception?> thrown = [];
+        using var engine = AudioEngine.Create(null, Options());
+        Dictionary<string, Func<IAudioEffect>> factories = new()
+        {
+            ["echo"] = () =>
+            {
+                CallTwice();
+                return new GameEffect("echo", []) { InPrepare = CallTwice };
+            },
+        };
+
+        Assert.True(engine.ApplySetup(SetBusEffectTests.Music(AudioEffectSettings.Custom("echo")), factories).IsSuccess);
+
+        string expected = $"AudioEngine.{ApiName(member)} was called by a factory or an effect's Prepare, but a custom effect can't call the engine that is making it.";
+        Assert.Equal(4, thrown.Count);
+        Assert.Equal(expected, Assert.IsType<InvalidOperationException>(thrown[0]).Message);
+        _ = Assert.IsType<WrongThreadException>(thrown[1]);
+        Assert.Equal(expected, Assert.IsType<InvalidOperationException>(thrown[2]).Message);
+        _ = Assert.IsType<WrongThreadException>(thrown[3]);
+        engine.Update();
+
+        void CallTwice()
+        {
+            thrown.Add(Record.Exception(() => Call(engine, member)));
+            thrown.Add(RunOnOtherThread(() => Call(engine, member)));
+        }
     }
 
     [Fact]

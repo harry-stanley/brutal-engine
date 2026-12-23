@@ -14,14 +14,23 @@ internal sealed class GameEffect(string name, List<(string Call, int Thread)> ca
     /// <summary>What it throws; without one, a <see cref="NotSupportedException"/> that names it and the method.</summary>
     public Exception? Failure { get; init; }
 
+    /// <summary>What it does besides in <see cref="Prepare"/>, before that throws.</summary>
+    public Action? InPrepare { get; init; }
+
+    /// <summary>What it does besides in <see cref="Dispose"/>, before that throws.</summary>
+    public Action? InDispose { get; init; }
+
     /// <summary>How often it was disposed.</summary>
     public int Disposals { get; private set; }
 
     /// <summary>The blocks it was given.</summary>
     public int Blocks { get; private set; }
 
-    public void Prepare(AudioFormat format, int maxBlockFrames) =>
+    public void Prepare(AudioFormat format, int maxBlockFrames)
+    {
+        InPrepare?.Invoke();
         Note(string.Create(CultureInfo.InvariantCulture, $"Prepare {format.SampleRate} {format.Channels} {maxBlockFrames}"), throwsIn == nameof(Prepare));
+    }
 
     public void Process(Span<float> block)
     {
@@ -39,6 +48,7 @@ internal sealed class GameEffect(string name, List<(string Call, int Thread)> ca
     public void Dispose()
     {
         Disposals++;
+        InDispose?.Invoke();
         Note("Dispose", throwsIn == nameof(Dispose));
     }
 

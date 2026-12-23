@@ -151,6 +151,98 @@ public sealed class CustomEffectTests
         _ = Assert.Single(rig.Log);
     }
 
+    [Theory]
+    [InlineData("factory")]
+    [InlineData("Prepare")]
+    public void CallsThatAreCaught_ChangeNothing(string from)
+    {
+        // The setup that is being made has decided that "a" goes on with its filter, and where. The calls would take both away.
+        Assert.Equal(Play(calls: false), Play(calls: true));
+
+        float[] Play(bool calls)
+        {
+            string[] names = ["a", "b", "c", "music", "master"];
+            using EngineRig rig = new(setup: Buses("a", "b", "c"));
+            AudioBus[] handles = [.. names.Select(rig.Engine.GetBus)];
+            AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, ResamplerTests.Noise(3_000)));
+            _ = rig.Engine.Play(clip, new AudioPlayOptions { Bus = handles[0] });
+            _ = rig.Engine.Play(clip, new AudioPlayOptions { Bus = handles[2], Volume = 0.5f });
+            rig.Engine.Update();
+            _ = rig.Render(256);
+            int caught = 0;
+            Dictionary<string, Func<IAudioEffect>> factories = Factory("echo", () =>
+            {
+                if (calls && from == "factory")
+                {
+                    Call();
+                }
+
+                return new GameEffect("echo", []) { InPrepare = calls && from == "Prepare" ? Call : null };
+            });
+
+            Assert.True(rig.Apply(Buses("echo", "c", "b", "a"), factories).IsSuccess);
+
+            Assert.Equal(calls ? 4 : 0, caught);
+            Assert.Equal(handles, names.Select(rig.Engine.GetBus));
+            rig.Engine.Update();
+            float[] samples = rig.Render(1_024);
+            Assert.True(rig.Apply(Buses("c", "a")).IsSuccess);
+            rig.Engine.Update();
+            samples = [.. samples, .. rig.Render(512)];
+            Assert.Empty(rig.Log);
+            return samples;
+
+            void Call()
+            {
+                foreach (Action call in (Action[])[() => rig.Apply(Buses("c")), () => rig.Engine.SetBusEffect(handles[0], 0, default), rig.Engine.Update, rig.Engine.Dispose])
+                {
+                    _ = Assert.Throws<InvalidOperationException>(call);
+                    caught++;
+                }
+            }
+        }
+
+        static AudioMixerSetup Buses(params string[] names) => new()
+        {
+            Buses = [.. names.Select(name => new AudioBusSetup { Name = name, Effects = name == "a" ? [At(AudioEffectKind.LowPass, 1)] : name == "echo" ? [_echo] : [] })],
+        };
+    }
+
+    [Theory]
+    [InlineData("factory")]
+    [InlineData("Prepare")]
+    [InlineData("Update")]
+    public void Dispose_CanCallTheEngine(string when)
+    {
+        // The effect is disposed because the factory behind it throws, because its own Prepare does, or because it is replaced.
+        int called = 0;
+        using EngineRig rig = new();
+        Dictionary<string, Func<IAudioEffect>> factories = Factory("echo", () => new GameEffect("echo", [], when) { InDispose = Call });
+        factories.Add("bad", () => throw new NotSupportedException("The factory can't."));
+        if (when == "Update")
+        {
+            Assert.True(rig.Apply(Music(_echo), factories).IsSuccess);
+            Assert.True(rig.Apply(Music()).IsSuccess);
+            rig.Engine.Update();
+            _ = rig.Render(256);
+            rig.Engine.Update();
+        }
+        else
+        {
+            _ = Assert.Throws<NotSupportedException>(() => rig.Apply(Music(_echo, AudioEffectSettings.Custom("bad")), factories));
+        }
+
+        Assert.Equal(1, called);
+        Assert.Empty(rig.Log);
+
+        void Call()
+        {
+            rig.Engine.Update();
+            Assert.True(rig.Engine.SetBusEffect(rig.Engine.GetBus("ui"), 0, At(AudioEffectKind.Limiter, 1)).IsSuccess);
+            called++;
+        }
+    }
+
     [Fact]
     public void FailureBeforeDispose_IsLogged()
     {

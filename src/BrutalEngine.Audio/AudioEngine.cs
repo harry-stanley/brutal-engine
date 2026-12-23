@@ -95,6 +95,9 @@ public sealed class AudioEngine : IAudioEngine
     private AudioTime _time;
     private bool _disposed;
 
+    // Whether a factory or an effect's Prepare runs, in the middle of ApplySetup.
+    private bool _makesEffect;
+
     // The caller validated the options, which gave the buses. The log category, which a disposed logger refuses, comes before
     // any native block, and a failure part-way frees the blocks allocated before it and disposes the effects.
     private AudioEngine(
@@ -147,6 +150,7 @@ public sealed class AudioEngine : IAudioEngine
     /// <value>The backend, borrowed; <see langword="null"/> for a silent engine.</value>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public IAudioBackend? Backend
     {
         get
@@ -162,6 +166,7 @@ public sealed class AudioEngine : IAudioEngine
     /// </value>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public AudioFormat OutputFormat
     {
         get
@@ -460,6 +465,9 @@ public sealed class AudioEngine : IAudioEngine
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the owner thread, disposed or not; nothing is freed then.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>; nothing is freed then.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("AudioEngine.Dispose");
@@ -468,6 +476,7 @@ public sealed class AudioEngine : IAudioEngine
             return;
         }
 
+        ThrowIfMakesEffect("AudioEngine.Dispose");
         _disposed = true;
 
         // Section 9's order: the device, the stream worker and sources first once they exist, then the voices' clips, then
@@ -600,12 +609,36 @@ public sealed class AudioEngine : IAudioEngine
             return null;
         }
 
-        IAudioEffect effect = factory() ?? throw new InvalidOperationException($"The factory of the custom effect '{settings.CustomName}' returned null.");
+        IAudioEffect? effect;
+        _makesEffect = true;
+        try
+        {
+            effect = factory();
+        }
+        finally
+        {
+            _makesEffect = false;
+        }
+
+        if (effect is null)
+        {
+            throw new InvalidOperationException($"The factory of the custom effect '{settings.CustomName}' returned null.");
+        }
+
         CustomBusEffect custom = new(effect, settings.CustomName, bus.Name, slot, _log);
         try
         {
             _customEffects.Add(custom);
-            effect.Prepare(_outputFormat, Mixer.BlockFrames);
+            _makesEffect = true;
+            try
+            {
+                effect.Prepare(_outputFormat, Mixer.BlockFrames);
+            }
+            finally
+            {
+                _makesEffect = false;
+            }
+
             return custom;
         }
         catch
@@ -683,5 +716,16 @@ public sealed class AudioEngine : IAudioEngine
     {
         _owner.ThrowIfNotCurrentThread(apiName);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfMakesEffect(apiName);
+    }
+
+    // The setup that is being made has decided by then what goes on from the one before, and from which slots.
+    private void ThrowIfMakesEffect(string apiName)
+    {
+        if (_makesEffect)
+        {
+            throw new InvalidOperationException(
+                $"{apiName} was called by a factory or an effect's Prepare, but a custom effect can't call the engine that is making it.");
+        }
     }
 }

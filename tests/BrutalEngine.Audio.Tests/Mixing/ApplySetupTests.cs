@@ -343,6 +343,8 @@ public sealed class ApplySetupTests
     [InlineData("factory throws", 0)]
     [InlineData("factory returns null", 0)]
     [InlineData("Prepare throws", 0)]
+    [InlineData("factory calls", 0)]
+    [InlineData("Prepare calls", 0)]
     public void Failure_KeepsTheOldSetup(string failure, int failAfter)
     {
         // The new setup has a block for its buses and one for each of two limiters. A full queue has to grow before them. The
@@ -375,7 +377,8 @@ public sealed class ApplySetupTests
             {
                 "factory throws" => throw new NotSupportedException("The factory can't."),
                 "factory returns null" => null!,
-                _ => Keep(new GameEffect("last", [], failure == "Prepare throws" ? "Prepare" : null)),
+                "factory calls" => Keep(new GameEffect(rig.Engine.Master.ToString(), [])),
+                _ => Keep(new GameEffect("last", [], failure == "Prepare throws" ? "Prepare" : null) { InPrepare = failure == "Prepare calls" ? rig.Engine.Update : null }),
             },
         };
         rig.Allocator.FailAfter = failure is "memory" or "full queue" ? failAfter : -1;
@@ -392,6 +395,8 @@ public sealed class ApplySetupTests
                 "factory throws" => "NotSupportedException: The factory can't.",
                 "factory returns null" => "InvalidOperationException: The factory of the custom effect 'last' returned null.",
                 "Prepare throws" => "NotSupportedException: last can't Prepare 48000 2 256.",
+                "factory calls" => "InvalidOperationException: AudioEngine.Master was called by a factory",
+                "Prepare calls" => "InvalidOperationException: AudioEngine.Update was called by a factory or an effect's Prepare",
                 _ => "InsufficientMemoryException",
             },
             thrown is null ? $"{result.Error.Kind}: {result.Error.Message}" : $"{thrown.GetType().Name}: {thrown.Message}",
@@ -401,7 +406,7 @@ public sealed class ApplySetupTests
         Assert.Equal((music, cave), (rig.Engine.GetBus("music"), rig.Engine.GetBus("cave")));
         Assert.True(rig.Engine.SetBusEffect(cave, 0, default).IsSuccess);
         Assert.False(rig.Engine.TryGetBus("new", out _));
-        Assert.Equal(failure == "Prepare throws" ? 2 : failure.StartsWith("factory", StringComparison.Ordinal) ? 1 : made.Count, made.Count);
+        Assert.Equal(failure.StartsWith("Prepare", StringComparison.Ordinal) ? 2 : failure.StartsWith("factory", StringComparison.Ordinal) ? 1 : made.Count, made.Count);
         Assert.All(made, effect => Assert.Equal((1, 0), (effect.Disposals, effect.Blocks)));
         AssertOldEffectGoesOn(rig, alone, noise);
 

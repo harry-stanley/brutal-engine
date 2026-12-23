@@ -18,6 +18,10 @@ namespace BrutalEngine.Audio;
 /// the member, before any other check.
 /// </para>
 /// <para>
+/// Custom effects: while <see cref="ApplySetup"/> runs a factory or an effect's <see cref="IAudioEffect.Prepare"/>, every
+/// member, <see cref="IDisposable.Dispose"/> included, throws <see cref="InvalidOperationException"/> naming the member.
+/// </para>
+/// <para>
 /// Voices: a voice ends on the mixer's side whenever its sound does, which a game can't predict, so a call on a voice that
 /// has finished isn't an error. The calls that change a voice return <see langword="false"/> and do nothing when
 /// <see cref="IsPlaying"/> is false for it: it has finished, or is <c>default(AudioVoice)</c>. A value out of range is an
@@ -40,6 +44,7 @@ public interface IAudioEngine : IDisposable
     /// <value>The output format; its <see cref="AudioFormat.SampleRate"/> is in frames per second.</value>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public AudioFormat OutputFormat { get; }
 
     /// <summary>
@@ -52,12 +57,14 @@ public interface IAudioEngine : IDisposable
     /// </value>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public AudioTime Time { get; }
 
     /// <summary>Gets the <c>master</c> bus, which every other bus leads to and which feeds the output.</summary>
     /// <value>The bus that <see cref="GetBus"/> returns for <c>master</c>.</value>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public AudioBus Master { get; }
 
     /// <summary>
@@ -75,6 +82,7 @@ public interface IAudioEngine : IDisposable
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public AudioMixerSetup Setup { get; }
 
     /// <summary>
@@ -90,6 +98,7 @@ public interface IAudioEngine : IDisposable
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="OutOfMemoryException">
     /// The stops of disposed clips were more than the queue holds, and it couldn't grow. The calls made before are handed to
     /// the mixer all the same. The next update stops the voices that are left, and until then the finished voices keep
@@ -131,6 +140,7 @@ public interface IAudioEngine : IDisposable
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="clip"/> is <see langword="null"/>.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="clip"/> is disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -150,6 +160,7 @@ public interface IAudioEngine : IDisposable
     /// <remarks>The same as <see cref="Stop(AudioVoice, AudioTime, float)"/> at <see cref="AudioTime.Immediate"/> over 0 s.</remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     [SuppressMessage(
         "Naming",
@@ -172,6 +183,7 @@ public interface IAudioEngine : IDisposable
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fadeSeconds"/> is NaN or outside 0 to 60.</exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     [SuppressMessage(
@@ -191,6 +203,7 @@ public interface IAudioEngine : IDisposable
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public bool SetPaused(AudioVoice voice, bool paused);
 
@@ -200,6 +213,7 @@ public interface IAudioEngine : IDisposable
     /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="volume"/> is NaN or outside 0 to 4.</exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public bool SetVolume(AudioVoice voice, float volume);
@@ -213,6 +227,7 @@ public interface IAudioEngine : IDisposable
     /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="pitch"/> is NaN or outside 0.25 to 4.</exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public bool SetPitch(AudioVoice voice, float pitch);
@@ -226,6 +241,7 @@ public interface IAudioEngine : IDisposable
     /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>; nothing happens then.</returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="pan"/> is NaN or outside -1 to 1.</exception>
     /// <exception cref="OutOfMemoryException">The call was one more than the queue holds, and it couldn't grow.</exception>
     public bool SetPan(AudioVoice voice, float pan);
@@ -236,6 +252,7 @@ public interface IAudioEngine : IDisposable
     /// <returns><see langword="false"/>, for every voice.</returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public bool SetPosition(AudioVoice voice, Vector2 position);
 
     /// <summary>Gets whether a voice is still in play: pending, playing, paused or fading out.</summary>
@@ -243,6 +260,7 @@ public interface IAudioEngine : IDisposable
     /// <returns><see langword="false"/> when the voice has finished or is <c>default</c>.</returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public bool IsPlaying(AudioVoice voice);
 
     /// <summary>Gets where a voice is in its life, as the mixer last reported it.</summary>
@@ -255,6 +273,7 @@ public interface IAudioEngine : IDisposable
     /// </returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public AudioVoiceState GetState(AudioVoice voice);
 
     /// <summary>Finds a bus of the mixer's setup by its name.</summary>
@@ -268,6 +287,7 @@ public interface IAudioEngine : IDisposable
     /// </returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
     /// There is no such bus. The message quotes the first 64 characters of the name, with everything but printable ASCII
@@ -281,6 +301,7 @@ public interface IAudioEngine : IDisposable
     /// <returns>Whether there is one.</returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
     public bool TryGetBus(string name, out AudioBus bus);
 
@@ -321,6 +342,7 @@ public interface IAudioEngine : IDisposable
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     /// <exception cref="Core.StaleHandleException"><paramref name="bus"/> names no bus of this engine.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="slot"/> is outside 0 to 3; or a setting is NaN or outside the range its docs give, or a custom effect's
@@ -337,9 +359,9 @@ public interface IAudioEngine : IDisposable
     /// </summary>
     /// <param name="setup">The new setup. <see cref="Setup"/> returns it from now on, until an effect changes.</param>
     /// <param name="customEffects">
-    /// Makes the custom effects that the setup names: for each name a factory, which returns a new effect at every call and
-    /// doesn't call the engine. They are called before anything changes, in the order of the setup's buses and their slots, and
-    /// neither they nor the dictionary are kept. For a name without a factory, and with <see langword="null"/> for any name,
+    /// Makes the custom effects that the setup names: for each name a factory, which returns a new effect at every call.
+    /// They are called before anything changes, in the order of the setup's buses and their slots, and neither they nor the
+    /// dictionary are kept. Every member of the engine throws <see cref="InvalidOperationException"/> to a factory. For a name without a factory, and with <see langword="null"/> for any name,
     /// each slot that has it logs a <c>Warning</c> and passes the sound through.
     /// </param>
     /// <returns>
@@ -378,8 +400,9 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="setup"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
-    /// A factory returned <see langword="null"/>; the message names the effect. This, and whatever a factory or
-    /// <see cref="IAudioEffect.Prepare"/> throws, reaches the caller. Nothing changes, and the effects made so far are disposed.
+    /// A factory returned <see langword="null"/>; the message names the effect. Or a factory or
+    /// <see cref="IAudioEffect.Prepare"/> called this or another member of the engine; the message names that. This, and whatever
+    /// else they throw, reaches the caller. Nothing changes, and the effects made so far are disposed.
     /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// There was no memory for the buses or an effect, or the call was one more than the queue holds and it couldn't grow.
