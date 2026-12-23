@@ -104,67 +104,169 @@ public sealed class StreamRingTests : IDisposable
     [Fact]
     public void State_FollowsTheFrames()
     {
-        // In each round the other thread publishes one frame together with the state that wasn't there before. This one looks
-        // until it sees that state, and the frame has to be there too. A busy machine can be slow at this, so two seconds are
-        // enough. On x64 it shows a wrong order in the code, and not a missing barrier.
-        const int Rounds = 1_000_000;
-        const int Stop = -1;
+        // Each cycle takes the state back to Running, says its number and gives one more frame with Ended. Whoever has read the
+        // number n can only see the Ended of cycle n or of a later one, and so at least n frames. No frame is written or read,
+        // so the writer needs no room.
         using StreamRing ring = new(_memory);
         ring.Start(new AudioFormat(48_000, 1));
-        int next = 0;
-        Thread writer = new(() =>
+        int number = 0;
+        Race(
+            cycle =>
+            {
+                ring.Publish(0, StreamState.Running);
+                Volatile.Write(ref number, cycle);
+                ring.Publish(1, StreamState.Ended);
+                return true;
+            },
+            () =>
+            {
+                int cycle = Volatile.Read(ref number);
+                return ring.Look(out int frames) == StreamState.Ended ? frames >= cycle : null;
+            });
+    }
+
+    [Fact]
+    public void Format_IsThereBeforeTheState()
+    {
+        // As above, with the number as the format's sample rate. A stream starts only once, but a ring for each start would
+        // give far fewer of them.
+        using StreamRing ring = new(_memory);
+        int number = 0;
+        Race(
+            cycle =>
+            {
+                ring.Publish(0, StreamState.Waiting);
+                Volatile.Write(ref number, cycle);
+                ring.Start(new AudioFormat(cycle, 1));
+                return true;
+            },
+            () =>
+            {
+                int cycle = Volatile.Read(ref number);
+                return ring.Look(out _) == StreamState.Running ? ring.Format.SampleRate >= cycle : null;
+            });
+    }
+
+    [Fact]
+    public void Frames_AreGivenBackAfterTheCopy()
+    {
+        // The ring is full whenever it is read, and the writer changes its last sample as soon as the frames are free. The copy
+        // comes to that sample last, so it would get the next number if the frames were free before.
+        using StreamRing ring = new(_memory);
+        ring.Start(new AudioFormat(48_000, 2));
+        float[] destination = new float[StreamRing.Frames * 2];
+        int reads = 0;
+        Race(
+            cycle =>
+            {
+                if (ring.FreeFrames < StreamRing.Frames)
+                {
+                    return false;
+                }
+
+                ring.Room(StreamRing.Frames)[^1] = cycle;
+                ring.Publish(StreamRing.Frames, StreamState.Running);
+                return true;
+            },
+            () =>
+            {
+                _ = ring.Look(out int frames);
+                if (frames < StreamRing.Frames)
+                {
+                    return null;
+                }
+
+                _ = ring.Read(destination);
+                return destination[^1].Equals(++reads);
+            });
+    }
+
+    [Fact]
+    public void Places_AreRightPast32Bits()
+    {
+        // 2^31 frames are 12 hours at 48,000 Hz, which music without end reaches. Whole rings get there quickly.
+        using StreamRing ring = new(_memory);
+        ring.Start(new AudioFormat(48_000, 1));
+        float[] destination = new float[StreamRing.Frames];
+        for (long frames = 0; frames < 1L << 31; frames += StreamRing.Frames)
         {
-            int done = 0;
-            for (uint i = 1; done != Stop; i++)
-            {
-                int round = Volatile.Read(ref next);
-                if (round != done && round != Stop)
-                {
-                    ring.Room(1)[0] = round;
-                    ring.Publish(1, StateOf(round));
-                }
-                else if (i % 64 == 0)
-                {
-                    _ = Thread.Yield();
-                }
-
-                done = round;
-            }
-        });
-        writer.Start();
-        int seen = 0;
-        int wrong = 0;
-        float[] sample = new float[1];
-        var watch = Stopwatch.StartNew();
-        while (seen < Rounds && watch.Elapsed < TimeSpan.FromSeconds(2))
-        {
-            Volatile.Write(ref next, ++seen);
-            int frames;
-            for (uint i = 1; ring.Look(out frames) != StateOf(seen) && (i % 64 != 0 || watch.Elapsed < TimeSpan.FromSeconds(30)); i++)
-            {
-                if (i % 64 == 0)
-                {
-                    _ = Thread.Yield();
-                }
-            }
-
-            wrong += frames == 1 ? 0 : 1;
-            for (uint i = 1; ring.Read(sample) == 0 && (i % 64 != 0 || watch.Elapsed < TimeSpan.FromSeconds(30)); i++)
-            {
-                if (i % 64 == 0)
-                {
-                    _ = Thread.Yield();
-                }
-            }
-
-            wrong += sample[0] == seen ? 0 : 1;
+            ring.Publish(StreamRing.Frames, StreamState.Running);
+            _ = ring.Read(destination);
         }
 
-        Volatile.Write(ref next, Stop);
-        Assert.True(writer.Join(TimeSpan.FromSeconds(30)), "The other thread didn't finish.");
-        Assert.Equal(0, wrong);
-        Assert.True(seen > 0, "No round was over.");
+        // One hundred frames behind the start of the memory, so the room ends 100 frames before a whole ring.
+        ring.Publish(100, StreamState.Running);
+        Assert.Equal(100, ring.Read(destination.AsSpan(0, 100)));
+        Span<float> room = ring.Room(StreamRing.Frames);
+        Assert.Equal(StreamRing.Frames - 100, room.Length);
+        room.Fill(5f);
+        ring.Publish(room.Length, StreamState.Ended);
+        Assert.Equal(room.Length, ring.Read(destination));
+        Assert.False(destination.AsSpan(0, room.Length).ContainsAnyExcept(5f));
+    }
 
-        static StreamState StateOf(int round) => round % 2 == 0 ? StreamState.Ended : StreamState.Failed;
+    // Another thread writes cycle 1, 2, 3 and so on (false: not yet), while this one looks (null: nothing to judge, false:
+    // wrong). Neither waits as long as it gets on, so every run has a great many chances to show a wrong order. On x64 that
+    // is a wrong order in the code, and not a missing barrier.
+    private static void Race(Func<int, bool> write, Func<bool?> look)
+    {
+        const int Enough = 200;
+        const int MaxCycles = 16_000_000;
+        int cycles = 0;
+        bool stop = false;
+        Thread writer = new(() =>
+        {
+            uint idle = 0;
+            while (!Volatile.Read(ref stop) && cycles < MaxCycles)
+            {
+                if (write(cycles + 1))
+                {
+                    Volatile.Write(ref cycles, cycles + 1);
+                    idle = 0;
+                }
+                else if (++idle % 64 == 0)
+                {
+                    _ = Thread.Yield();
+                }
+            }
+        })
+        { IsBackground = true };
+        writer.Start();
+        long judged = 0;
+        long wrong = 0;
+        bool joined;
+        try
+        {
+            // Half a second, and longer when one of the threads hasn't had its turn by then.
+            uint idle = 0;
+            var watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < 500
+                || ((judged < Enough || Volatile.Read(ref cycles) < Enough) && watch.ElapsedMilliseconds < 30_000))
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    if (look() is { } isRight)
+                    {
+                        judged++;
+                        wrong += isRight ? 0 : 1;
+                        idle = 0;
+                    }
+                    else if (++idle % 64 == 0)
+                    {
+                        _ = Thread.Yield();
+                    }
+                }
+            }
+        }
+        finally
+        {
+            // Whatever failed above, the ring must not be disposed while the other thread still uses it.
+            Volatile.Write(ref stop, true);
+            joined = writer.Join(TimeSpan.FromSeconds(30));
+        }
+
+        Assert.True(joined, "The other thread didn't finish.");
+        Assert.Equal(0, wrong);
+        Assert.True(judged >= Enough && cycles >= Enough, $"Only {judged} looks in {cycles} cycles.");
     }
 }
