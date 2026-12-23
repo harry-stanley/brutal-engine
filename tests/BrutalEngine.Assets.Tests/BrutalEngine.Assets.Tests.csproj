@@ -14,5 +14,15 @@
     <ProjectReference Include="../../src/BrutalEngine.Assets/BrutalEngine.Assets.csproj" />
     <!-- The fake graphics backend: only a device makes a texture handle that isn't null. -->
     <ProjectReference Include="../TestUtilities/TestUtilities.csproj" />
+    <!--
+      The real device of the GPU test (Gpu/), which only the vulkan-smoke job runs: build-and-test excludes the Gpu trait.
+    -->
+    <ProjectReference Include="../../src/BrutalEngine.Graphics.Vulkan/BrutalEngine.Graphics.Vulkan.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The shaders the GPU test samples a texture with. They are the graphics conformance suite's, which cooks them. -->
+    <EmbeddedResource Include="../BrutalEngine.Graphics.Conformance/Shaders/pass.vertMain.spv" LogicalName="pass.vertMain.spv" />
+    <EmbeddedResource Include="../BrutalEngine.Graphics.Conformance/Shaders/sample.fragSample.spv" LogicalName="sample.fragSample.spv" />
   </ItemGroup>
 </Project>
