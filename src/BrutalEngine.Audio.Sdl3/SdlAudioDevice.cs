@@ -37,6 +37,11 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     private const int Channels = 2;
     private const int FallbackRate = 48_000;
     private const int MaxExceptionText = 2048;
+
+    // The longest period asked of SDL, and the longest AudioEngineOptions allows. SDL counts the buffer's bytes in an int, which
+    // wraps for a huge one, and closing a device can wait for the period to end.
+    private const int MaxPeriod = 8192;
+
     private const string PeriodHint = Sdl.Constants.HintAudioDeviceSampleFrames;
 
     // SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK (SDL_audio.h). BRUTAL has no name for it.
@@ -104,7 +109,8 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     /// <param name="log">Where the device logs.</param>
     /// <param name="request">
     /// The rate, or <see langword="null"/> for the device's preferred one, and the period, or <see langword="null"/> for SDL's. A
-    /// value that SDL's hint for the period has already, from the environment or another user of SDL, wins and stays.
+    /// period above 8,192 frames is lowered to that. A value that SDL's hint for the period has already, from the environment or
+    /// another user of SDL, wins and stays.
     /// </param>
     /// <param name="renderer">What the callback calls once the device has started. Borrowed.</param>
     /// <param name="allocator">Where the memory the renderer writes into comes from. Borrowed.</param>
@@ -123,7 +129,9 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
         bool opened = false;
         try
         {
-            if (device.OpenStream(ChooseRate(request.SampleRate, PreferredRate()), request.BufferFrames).TryGetError(out EngineError error))
+            // Lowered before anything reads it, so that the hint and the number to report agree.
+            int? period = request.BufferFrames > MaxPeriod ? MaxPeriod : request.BufferFrames;
+            if (device.OpenStream(ChooseRate(request.SampleRate, PreferredRate()), period).TryGetError(out EngineError error))
             {
                 return new EngineError(ErrorKind.Unavailable, error.Message);
             }
@@ -154,7 +162,7 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     /// <param name="reported">What SDL says about the open device; 0 when it doesn't know.</param>
     /// <param name="reportedRate">The hardware's rate, at which <paramref name="reported"/> counts.</param>
     /// <param name="sampleRate">The stream's rate.</param>
-    /// <param name="requested">The period asked for, or <see langword="null"/>.</param>
+    /// <param name="requested">The period asked for, lowered to the limit, or <see langword="null"/>.</param>
     /// <returns>SDL's, converted and rounded up; else the one asked for, as it is; else 0.</returns>
     internal static int ChooseBufferFrames(int reported, int reportedRate, int sampleRate, int? requested) =>
         reported > 0 && reportedRate > 0

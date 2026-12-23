@@ -89,6 +89,23 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         }
     }
 
+    // SDL's buffer size is an int in bytes: int.MaxValue frames don't open, and other large numbers wrap to a short buffer.
+    [Theory]
+    [InlineData(8_192)]
+    [InlineData(8_193)]
+    [InlineData(int.MaxValue)]
+    public void LongPeriod_PlaysAs8192Frames(int asked)
+    {
+        TestRenderer renderer = new();
+        using IAudioDevice device = Create("dummy", period: null).OpenDevice(new(null, 48_000, asked), renderer).Value;
+        Assert.Equal(8_192, device.BufferFrames);
+
+        device.Start();
+        renderer.WaitForCalls(20);
+
+        Assert.Equal("8192", renderer.FirstFrames(1));
+    }
+
     // Whoever set it and with whatever priority: SDL uses that value, and it is still there afterwards.
     [Theory]
     [InlineData("environment")]

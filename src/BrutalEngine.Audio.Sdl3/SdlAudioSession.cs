@@ -143,7 +143,7 @@ internal sealed class SdlAudioSession : IAudioBackend
     }
 
     /// <summary>Opens the system's default playback device, paused.</summary>
-    /// <param name="request">The rate and the period. No device name.</param>
+    /// <param name="request">The rate and the period, which is lowered to 8,192 frames if it is longer. No device name.</param>
     /// <param name="renderer">What the device plays once it has started.</param>
     /// <returns>
     /// The device; or <see cref="ErrorKind.Unavailable"/> with SDL's message when its audio subsystem didn't start or the
