@@ -47,6 +47,7 @@ namespace BrutalEngine.Audio;
 /// them), keeps its new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a
 /// growth and a call that throws, <see cref="Update"/>, <see cref="Play"/>, the calls that take a voice and those that find
 /// a bus allocate nothing. An update that disposes replaced effects frees their memory.
+/// <see cref="Setup"/> allocates when it is first read after a change.
 /// <see cref="Dispose"/> frees the native memory.
 /// </para>
 /// <para>
@@ -106,7 +107,7 @@ public sealed class AudioEngine : IAudioEngine
         _streamEvents = new ManagedRing<StreamEventEntry>(streamSlots);
         _scopes = new HandleAllocator(options.MaxScopes, options.MaxScopes);
         _sources = new SourceTable((SourcesPerVoice * options.MaxVoices) + Mixer.FadeSlotsFor(options.MaxVoices));
-        _buses = new BusTable(buses);
+        _buses = new BusTable(options.Setup, buses);
         _effects = new EffectTable();
         _makeEffect = effects ?? (settings => BusEffect.Create(settings, _outputFormat.SampleRate, allocator));
         _voices = new VoiceTable(options.MaxVoices, allocator);
@@ -175,6 +176,16 @@ public sealed class AudioEngine : IAudioEngine
         {
             ThrowIfUnusable("AudioEngine.Master");
             return _buses.Master;
+        }
+    }
+
+    /// <inheritdoc />
+    public AudioMixerSetup Setup
+    {
+        get
+        {
+            ThrowIfUnusable("AudioEngine.Setup");
+            return _buses.Setup;
         }
     }
 
@@ -373,11 +384,10 @@ public sealed class AudioEngine : IAudioEngine
             return new EngineError(ErrorKind.Unsupported, $"SetBusEffect can't make a {settings.Kind} effect");
         }
 
-        ref AudioEffectSettings held = ref _buses.EffectOf(index, slot);
         AudioCommand command = new() { Kind = AudioCommandKind.ConfigureEffect };
         command.Parameters[AudioCommand.BusWord] = (uint)index;
         command.Parameters[AudioCommand.EffectSlotWord] = (uint)slot;
-        if (settings.Kind != held.Kind)
+        if (settings.Kind != _buses.KindOf(index, slot))
         {
             if (!_effects.HasFreePlace)
             {
@@ -396,7 +406,7 @@ public sealed class AudioEngine : IAudioEngine
             _staging.Stage(in command);
         }
 
-        held = settings;
+        _buses.SetEffect(index, slot, in settings);
         return Result.Success;
     }
 
