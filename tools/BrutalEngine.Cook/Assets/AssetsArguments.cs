@@ -68,7 +68,10 @@ internal static class AssetsArguments
 
     /// <summary>Puts an argument in quotes for a message of one line.</summary>
     /// <param name="argument">The argument.</param>
-    /// <returns>Its first 200 characters, with control characters as <c>\uXXXX</c> and <c>...</c> behind a longer one.</returns>
+    /// <returns>
+    /// Its first 200 characters, with <c>...</c> behind a longer one. A character that could break the line or reorder its text
+    /// (a control character, U+2028, U+2029, U+202A to U+202E, U+2066 to U+2069) is shown as <c>\uXXXX</c>.
+    /// </returns>
     public static string Quote(string argument)
     {
         // Not cut between the two halves of a character.
@@ -77,7 +80,8 @@ internal static class AssetsArguments
         StringBuilder quoted = new("'");
         foreach (char c in argument.AsSpan(0, length))
         {
-            _ = char.IsControl(c) ? quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}") : quoted.Append(c);
+            bool isUnsafe = char.IsControl(c) || c is '\u2028' or '\u2029' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
+            _ = isUnsafe ? quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}") : quoted.Append(c);
         }
 
         return quoted.Append(length < argument.Length ? "...'" : "'").ToString();

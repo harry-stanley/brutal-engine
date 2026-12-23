@@ -82,6 +82,7 @@ public sealed class AssetsCommandLineTests
             rows.Add([longest + "y"], $"unknown option '{longest}...'.");
             rows.Add([longest[..199] + "\U0001F600"], $"unknown option '{longest[..199]}...'.");
             rows.Add(["--jobs", "1\n2\u001b"], $"--jobs '1\\u000A2\\u001B' {WrongJobs}");
+            rows.Add(["--jobs", "1\u00852\u20283\u20294\u202e"], $"--jobs '1\\u00852\\u20283\\u20294\\u202E' {WrongJobs}");
             return rows;
         }
     }
