@@ -386,17 +386,7 @@ public sealed class RecordTests
         Collect();
         Assert.True(packet.IsAlive);
 
-        if (throws)
-        {
-            DisposePacket();
-            Assert.Throws<ObjectDisposedException>(() => rig.Record());
-        }
-        else
-        {
-            Assert.True(rig.Record().Result.IsSuccess);
-            DisposePacket();
-        }
-
+        RecordAndDispose();
         Collect();
         Assert.False(packet.IsAlive);
 
@@ -408,8 +398,23 @@ public sealed class RecordTests
             return new WeakReference(made);
         }
 
+        // Holds the packet until it is disposed. The renderer does so only until Record, and a collection after that, which any
+        // other test can cause, would take the packet and leak its memory.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        void DisposePacket() => ((FramePacket2D)packet.Target!).Dispose();
+        void RecordAndDispose()
+        {
+            var held = (FramePacket2D)packet.Target!;
+            if (throws)
+            {
+                held.Dispose();
+                Assert.Throws<ObjectDisposedException>(() => rig.Record());
+            }
+            else
+            {
+                Assert.True(rig.Record().Result.IsSuccess);
+                held.Dispose();
+            }
+        }
 
         static void Collect()
         {
