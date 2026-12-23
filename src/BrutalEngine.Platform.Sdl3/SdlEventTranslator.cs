@@ -12,9 +12,10 @@ namespace BrutalEngine.Platform.Sdl3;
 /// <remarks>
 /// <para>
 /// Each SDL type the engine uses maps to exactly one <see cref="PlatformEventKind"/>. Every other SDL type is ignored
-/// and adds nothing: gamepad devices, touchpads and sensors, joysticks, touch, pen, drops, IME editing, audio and camera
-/// devices, keyboard and mouse hot-plug, the window and display types without a kind, user events and types SDL may add
-/// later. Nothing here throws
+/// and adds nothing: gamepad touchpads and sensors, joysticks, touch, pen, drops, IME editing, audio and camera devices,
+/// keyboard and mouse hot-plug, the window and display types without a kind, user events and types SDL may add later.
+/// The gamepad added, removed and remapped events add nothing here either: <see cref="SdlEventPump"/> adds those,
+/// because only the platform's gamepads know which ones it holds. Nothing here throws
 /// for any SDL event: a window event SDL reports without a window (id 0), which no <c>Window*</c> kind can carry, is
 /// ignored, and so is a scale event whose scale can't be read.
 /// </para>

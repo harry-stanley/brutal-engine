@@ -147,7 +147,7 @@ public sealed unsafe class SdlEventTranslatorTests
     [InlineData(SdlEventType.MouseRemoved, WindowIdValue)]
     [InlineData(SdlEventType.JoystickAxisMotion, WindowIdValue)]
     [InlineData(SdlEventType.JoystickAdded, WindowIdValue)]
-    [InlineData(SdlEventType.GamepadAdded, WindowIdValue)]
+    [InlineData(SdlEventType.GamepadAdded, WindowIdValue)] // the pump adds the gamepad device events
     [InlineData(SdlEventType.GamepadRemoved, WindowIdValue)]
     [InlineData(SdlEventType.GamepadRemapped, WindowIdValue)]
     [InlineData(SdlEventType.GamepadTouchpadDown, WindowIdValue)]

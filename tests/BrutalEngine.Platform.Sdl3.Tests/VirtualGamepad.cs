@@ -68,6 +68,20 @@ internal sealed unsafe class VirtualGamepad : IDisposable
         }
     }
 
+    /// <summary>
+    /// Presses or releases a button. SDL queues the event when it next pumps, once the gamepad is open. The guide button's
+    /// release comes later: SDL holds that one back for a moment.
+    /// </summary>
+    public void SetButton(GamepadButton button, bool down) =>
+        Check(Sdl.PInvoke.SetJoystickVirtualButton(Sdl.PInvoke.GetJoystickFromID(Id), (int)button, down ? (byte)1 : (byte)0));
+
+    /// <summary>
+    /// Moves an axis to one of SDL's joystick values; for a trigger, the lowest one is released. SDL queues the event when it
+    /// next pumps, once the gamepad is open; the first change of an axis makes it queue every axis.
+    /// </summary>
+    public void SetAxis(GamepadAxis axis, short value) =>
+        Check(Sdl.PInvoke.SetJoystickVirtualAxis(Sdl.PInvoke.GetJoystickFromID(Id), (int)axis, value));
+
     /// <summary>Unplugs it: SDL queues the removed events at once. A second call does nothing.</summary>
     public void Dispose()
     {
@@ -75,6 +89,15 @@ internal sealed unsafe class VirtualGamepad : IDisposable
         {
             _ = Sdl.PInvoke.DetachVirtualJoystick(Id);
             _self.Free();
+        }
+    }
+
+    // Reads SDL's message only for a failure, because reading it allocates.
+    private static void Check(byte status)
+    {
+        if (status == 0)
+        {
+            Assert.Fail(Sdl.PInvoke.GetError());
         }
     }
 
