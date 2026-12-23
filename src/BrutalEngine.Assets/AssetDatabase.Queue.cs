@@ -126,11 +126,18 @@ public sealed partial class AssetDatabase
                 $"asset {id}: it can't be loaded as a {typeof(T)}, because the loader of its kind {source.Kind} makes a {loader.AssetType}");
     }
 
-    // Loads everything that is queued. A request leaves the queue when its asset is loaded or has failed.
+    // Loads everything that is queued. A request leaves the queue when its asset is loaded or has failed, or here, when
+    // the game has released it. It's then on the pending list, unless a later request depends on it and loads it.
     private void RunQueue()
     {
         while (_queue.First is AssetRecord next)
         {
+            if (next.References == 0)
+            {
+                LoadQueue.Remove(next);
+                continue;
+            }
+
             // An error is in the record then.
             _ = Run(next.Id, keepsFailures: true);
         }

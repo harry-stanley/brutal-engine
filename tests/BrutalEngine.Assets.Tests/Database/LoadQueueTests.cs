@@ -337,6 +337,99 @@ public sealed class LoadQueueTests : IDisposable
     }
 
     [Fact]
+    public void ReleasedRequest_NeverReads()
+    {
+        AssetPack pack = Mount(Entry(1, "hero") with { Content = [1] });
+        AssetHandle<Hero> hero = Load(1);
+
+        _database.Release(hero);
+        Assert.Equal((AssetState.Loading, 0), (_database.GetState(hero), _database.GetReferenceCount(hero)));
+        _database.ProcessCompletions();
+
+        Assert.Empty(_heroes.Calls);
+        Assert.Empty(_heroes.Released);
+        Assert.Equal(0, pack.ReadLockHolds);
+        Assert.Throws<StaleHandleException>(() => _database.GetState(hero));
+        Assert.False(_database.TryGetRecord(Id(1), out _));
+    }
+
+    [Fact]
+    public void ReleasedAndLoadedAgain_LoadsOnce()
+    {
+        Mount("1: 2:");
+        AssetHandle<Hero>[] heroes = LoadAll("1N 2N");
+
+        // It keeps its place in the queue too.
+        _database.Release(heroes[0]);
+        Assert.Equal(heroes[0], Load(1));
+        _database.ProcessCompletions();
+
+        Assert.Equal([1, 2], Calls());
+        Assert.Equal((AssetState.Loaded, 1), (_database.GetState(heroes[0]), _database.GetReferenceCount(heroes[0])));
+    }
+
+    // Asset 2 has lost its last reference, but asset 1, whose turn comes later, depends on it.
+    [Fact]
+    public void ReleasedRequest_NeededByAnother_Loads()
+    {
+        Mount("1:2 2:");
+        AssetHandle<Hero>[] heroes = LoadAll("2H 1N");
+
+        _database.Release(heroes[0]);
+        _database.ProcessCompletions();
+
+        Assert.Equal([2, 1], Calls());
+        Assert.Equal([1, 1], heroes.Select(_database.GetReferenceCount));
+        Assert.Empty(_heroes.Released);
+    }
+
+    [Fact]
+    public void LoadNow_TakesQueuedRequests()
+    {
+        Mount("1:2,3 2: 3: 4:");
+        AssetHandle<Hero>[] queued = LoadAll("4H 1L 2N");
+
+        AssetHandle<Hero> hero = _database.LoadNow<Hero>(Id(1)).Value;
+
+        Assert.Equal(queued[1], hero);
+        Assert.Equal([2, 3, 1], Calls());
+        Assert.Equal([AssetState.Loading, AssetState.Loaded, AssetState.Loaded], queued.Select(_database.GetState));
+        Assert.Equal([1, 2, 2], queued.Select(_database.GetReferenceCount));
+
+        // They have left the queue.
+        _database.ProcessCompletions();
+        Assert.Equal([2, 3, 1, 4], Calls());
+    }
+
+    // Asset 1 depends on 2. The game has queued asset 1, or 2, or both.
+    [Theory]
+    [InlineData("1N")]
+    [InlineData("2N")]
+    [InlineData("1N 2N")]
+    public void LoadNow_OfAFailedAsset(string requests)
+    {
+        Mount("1:2 2:");
+        _failing.Add(2);
+        AssetHandle<Hero>[] queued = LoadAll(requests);
+        EngineError nested = new(ErrorKind.Io, Text("dependency {2} failed: no disk"), 7);
+
+        Assert.Equal(nested, _database.LoadNow<Hero>(Id(1)).Error);
+
+        // Whoever has a handle sees the failure. Nothing is kept of the other asset.
+        Assert.All(queued, hero => Assert.Equal((AssetState.Failed, 1), (_database.GetState(hero), _database.GetReferenceCount(hero))));
+        Assert.All(queued, hero => Assert.Equal(_database.GetId(hero) == Id(1) ? nested : _broken, _database.GetError(hero)));
+        Assert.Equal(requests.Contains('1', StringComparison.Ordinal), _database.TryGetRecord(Id(1), out _));
+        Assert.Equal(requests.Contains('2', StringComparison.Ordinal), _database.TryGetRecord(Id(2), out _));
+
+        // A failed asset gives its error, and no reference, without a call to its loader.
+        _failing.Clear();
+        Assert.Equal(nested, _database.LoadNow<Hero>(Id(1)).Error);
+        _database.ProcessCompletions();
+        Assert.Equal([2], Calls());
+        Assert.All(queued, hero => Assert.Equal(1, _database.GetReferenceCount(hero)));
+    }
+
+    [Fact]
     public void LoaderInProcessCompletions_CantChangeTheDatabase()
     {
         Mount("1: 2:");

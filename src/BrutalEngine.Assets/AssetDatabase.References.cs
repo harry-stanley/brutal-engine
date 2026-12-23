@@ -55,7 +55,7 @@ public sealed partial class AssetDatabase
     /// <param name="handle">A handle from this database.</param>
     /// <remarks>
     /// Until that call the asset's handle still works, and a load of the asset brings it back: it returns the same handle,
-    /// and the asset isn't unloaded.
+    /// and the asset isn't unloaded. An asset that is still queued isn't read any more, unless another one depends on it.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -109,8 +109,9 @@ public sealed partial class AssetDatabase
     /// The loads run inside this call, on the calling thread, whatever the loaders' <see cref="AssetLoaderTraits.Thread"/>:
     /// the assets of a higher priority first, each after what it depends on. One call completes them all, so every asset is
     /// <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> afterwards. One that lost its last reference while
-    /// it was queued is still loaded, and then unloaded. An exception that gets out of a load, from the pack's own stream or
-    /// from a log call, reaches the caller: that asset and the ones after it stay queued, and nothing is unloaded.
+    /// it was queued isn't read: its handle is freed with the unloads. An exception that gets out of a load, from the pack's
+    /// own stream or from a log call, reaches the caller: that asset and the ones after it stay queued, and nothing is
+    /// unloaded.
     /// </para>
     /// <para>
     /// Unloading an asset releases its object through its loader, with <see cref="AssetReleaseReason.Unloaded"/>, then ends
