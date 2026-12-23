@@ -7,7 +7,8 @@ namespace BrutalEngine.Assets.Internal;
 /// <summary>What the asset database keeps of one asset that has a handle, on its owner thread.</summary>
 /// <remarks>
 /// A record exists before its asset is loaded, so it has either an <see cref="Asset"/>, or a <see cref="Failure"/>, or
-/// neither yet. Once it has one of the two, that never changes.
+/// neither yet. Once it has one of the two, that changes only when the graphics device is lost: the object is then
+/// released, and the asset has a failure.
 /// </remarks>
 internal sealed class AssetRecord
 {
@@ -32,9 +33,9 @@ internal sealed class AssetRecord
 
     /// <summary>
     /// The records of the assets it depends on, in ascending id order. It holds one reference to each, from the moment its
-    /// load is looked up until it's unloaded or has failed. Empty before that and after a failure, and again when it still
-    /// waits but nothing needs it any more: what it was looked up for has failed (without workers), its lookup threw,
-    /// or it could run but had no references left.
+    /// load is looked up until it's unloaded or its load has failed. Empty before that and after a failed load, and again
+    /// when it still waits but nothing needs it any more: what it was looked up for has failed (without workers), its lookup
+    /// threw, or it could run but had no references left.
     /// </summary>
     internal AssetRecord[] Dependencies { get; set; } = [];
 
@@ -52,7 +53,7 @@ internal sealed class AssetRecord
 
     /// <summary>
     /// Its place among the assets that were looked up: higher than that of everything it depends on. From 1; 0 while it holds
-    /// no dependencies.
+    /// no dependencies, and once it is lost with the graphics device.
     /// </summary>
     internal long Place { get; set; }
 
@@ -82,7 +83,13 @@ internal sealed class AssetRecord
     /// <summary>The object the loader made, or <see langword="null"/>.</summary>
     internal object? Asset { get; set; }
 
-    /// <summary>Why the asset couldn't be loaded, or <see langword="null"/>.</summary>
+    /// <summary>
+    /// Whether <see cref="Asset"/> was given back to its loader, or is being given back right now, so it's never given back
+    /// twice. The record can still have it then.
+    /// </summary>
+    internal bool IsReleased { get; set; }
+
+    /// <summary>Why the asset couldn't be loaded, or was lost, or <see langword="null"/>.</summary>
     internal AssetFailure? Failure { get; set; }
 
     /// <summary>The error of <see cref="Failure"/>.</summary>

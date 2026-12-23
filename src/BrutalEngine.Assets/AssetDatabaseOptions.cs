@@ -41,8 +41,31 @@ public sealed record AssetDatabaseOptions
     /// only with a database that has one. The device belongs to the caller, who disposes it after the database.
     /// </summary>
     /// <remarks>
-    /// The database isn't told when the device is lost. An asset that was loaded before stays loaded, with handles that are
-    /// stale once the device is recovered.
+    /// <para>
+    /// <see cref="AssetDatabase.Create"/> has to be called on the device's owner thread. When the device is recovered after a
+    /// loss, <see cref="GraphicsDevice.Recover"/> tells the database. Every loaded asset whose loader sets the trait then
+    /// gives its object back to the loader, with <see cref="AssetReleaseReason.DeviceLost"/>, the last loaded first, and has
+    /// failed with <see cref="ErrorKind.Unavailable"/> (<see cref="AssetState.Failed"/>). Its handle, its references and a
+    /// pending unload stay as they are. This is so too when the device can't be created again then. Nothing is loaded again
+    /// by itself: a game releases the asset and every loaded one that depends on it, calls
+    /// <see cref="AssetDatabase.ProcessCompletions"/> and loads them again.
+    /// </para>
+    /// <para>
+    /// A loaded asset whose loader doesn't set the trait stays loaded, also when it depends on one that is lost. Its object
+    /// then still refers to what is gone, and an asset that is loaded from it later gets that object. As long as it is
+    /// loaded, the lost one isn't unloaded either, and loading that one gives the same error.
+    /// </para>
+    /// <para>
+    /// An asset that is still loading goes on, and its loader finds the recovered device. But when something it depends on
+    /// was lost, it fails with that one's error, also when it has one of its own. Its loader isn't called any more; when it
+    /// was called already, the object it makes is released with <see cref="AssetReleaseReason.Replaced"/>.
+    /// </para>
+    /// <para>
+    /// Until <see cref="GraphicsDevice.Recover"/> tells the database, loaded assets stay loaded, and a texture whose load
+    /// comes to the device fails with <see cref="ErrorKind.Unavailable"/>. An exception from a loader's
+    /// <see cref="IAssetLoader{T}.Release"/> is logged as an error, and the other assets still fail. One from the log call
+    /// reaches the caller of <see cref="GraphicsDevice.Recover"/> once they have.
+    /// </para>
     /// </remarks>
     /// <value><see langword="null"/> by default: a database without a device.</value>
     public GraphicsDevice? Graphics { get; init; }

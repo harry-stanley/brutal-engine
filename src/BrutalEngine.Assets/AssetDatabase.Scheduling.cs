@@ -114,12 +114,14 @@ public sealed partial class AssetDatabase
 
         try
         {
-            if (isWanted || record.References > 0)
+            // The loader would be given what is lost.
+            bool isLost = HasLostDependency(record);
+            if (!isLost && (isWanted || record.References > 0))
             {
                 load.CallLoader();
             }
 
-            if (load.IsOpen)
+            if (load.IsOpen && !isLost)
             {
                 // The next unloads drop it. What needs it before that has to look it up again.
                 LetGoOfDependencies(record);
@@ -285,6 +287,13 @@ public sealed partial class AssetDatabase
     {
         try
         {
+            // First, because its own content is looked at only once nothing it needs is missing.
+            if (HasLostDependency(record))
+            {
+                Fail(record, FailureOfDependant(record));
+                return;
+            }
+
             CatalogueEntry source = _catalogue[record.Id];
             if (CheckContent(record.Id, source, record.Loader).TryGetError(out EngineError refused))
             {
@@ -317,6 +326,14 @@ public sealed partial class AssetDatabase
         if (load.Exception is not null)
         {
             ExceptionDispatchInfo.Throw(load.Exception);
+        }
+
+        // The loader's own call can have found the device lost, or a worker was given an object that was lost after that.
+        // Before the asset's own error, which can come of just that.
+        if (HasLostDependency(record))
+        {
+            FailLost(record, load);
+            return;
         }
 
         if (load.Error is EngineError error)

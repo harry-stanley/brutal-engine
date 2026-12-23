@@ -86,7 +86,8 @@ public sealed partial class AssetDatabase
 
     /// <summary>
     /// Gets how many references an asset has: its loads and the references added to it, less the ones given back, and one
-    /// for each asset that depends on it, from the moment that one's load is looked up until it's unloaded or has failed.
+    /// for each asset that depends on it, from the moment that one's load is looked up until it's unloaded or its load
+    /// has failed.
     /// With an <see cref="AssetDatabaseOptions.WorkerCount"/> of 0, an asset that waits gives its references back when what it
     /// was looked up for fails, and takes them again in its own turn if it's queued itself. With workers, one that nothing
     /// refers to any more gives them back once it no longer has to wait. Allocates nothing.
@@ -262,11 +263,12 @@ public sealed partial class AssetDatabase
     // Gives an asset's object back to its loader, and then ends its content source. An asset that isn't loaded has neither.
     private void ReleaseObject(AssetRecord record, AssetReleaseReason reason)
     {
-        if (record.Asset is null)
+        if (record.Asset is null || record.IsReleased)
         {
             return;
         }
 
+        record.IsReleased = true;
         try
         {
             record.Loader.Release(record.Asset, reason);
