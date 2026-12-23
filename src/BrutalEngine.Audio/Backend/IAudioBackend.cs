@@ -5,16 +5,17 @@ using BrutalEngine.Core;
 namespace BrutalEngine.Audio.Backend;
 
 /// <summary>
-/// A platform audio backend: it lists playback devices and opens the device an <see cref="IAudioRenderer"/> plays
-/// through. Public so that other assemblies, and games, can implement it; nothing in this contract is a native type.
+/// A platform audio backend: it lists playback devices, opens the device an <see cref="IAudioRenderer"/> plays through, and
+/// makes decoders for compressed sound. Public so that other assemblies, and games, can implement it; nothing in this contract is a native type.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Ownership:</b> its creator owns it; an engine given the backend borrows it and doesn't dispose it. The creator
-/// disposes it on the owner thread after the engine, once every device it opened is disposed.
+/// disposes it on the owner thread after the engine, once every device it opened and every decoder it made is disposed.
 /// </para>
 /// <para>
-/// <b>Threads:</b> every member belongs to the owner thread, the thread that created the backend.
+/// <b>Threads:</b> every member but <see cref="CreateDecoder"/> belongs to the owner thread, the thread that created the
+/// backend.
 /// </para>
 /// <para>
 /// <b>Failures:</b> a device that can't be opened (no driver, no device, a named device that is gone) is a failed
@@ -28,7 +29,10 @@ public interface IAudioBackend : IDisposable
     public string Name { get; }
 
     /// <summary>The codecs this backend can decode.</summary>
-    /// <value>A fixed set; <see cref="AudioCodecs.None"/> for a backend that decodes nothing. Owner thread; allocates nothing.</value>
+    /// <value>
+    /// A fixed set, the codecs <see cref="CreateDecoder"/> accepts; <see cref="AudioCodecs.None"/> for a backend that decodes
+    /// nothing. Owner thread; allocates nothing.
+    /// </value>
     public AudioCodecs Codecs { get; }
 
     /// <summary>Opens a playback device that will pull its audio from <paramref name="renderer"/>.</summary>
@@ -37,7 +41,7 @@ public interface IAudioBackend : IDisposable
     /// <see cref="AudioDeviceRequest.DeviceName"/> selects the system default device.
     /// </param>
     /// <param name="renderer">
-    /// The renderer the device calls after <see cref="IAudioDevice.Start"/>. Borrowed: the device keeps it until its
+    /// The renderer the device calls after <see cref="IAudioDevice.Start"/>. Borrowed: the device uses it until its
     /// <see cref="IDisposable.Dispose"/> returns and never disposes it.
     /// </param>
     /// <returns>
@@ -61,4 +65,24 @@ public interface IAudioBackend : IDisposable
     /// </param>
     /// <remarks>Owner thread. Allocates (the names, and the list's growth).</remarks>
     public void GetPlaybackDevices(List<AudioDeviceInfo> destination);
+
+    /// <summary>Makes a decoder for one encoded sound.</summary>
+    /// <param name="request">
+    /// What to decode, and from where to where. The caller checks that it is valid, as <see cref="AudioDecoderRequest"/>
+    /// describes. The bytes are borrowed until the decoder is disposed.
+    /// </param>
+    /// <returns>
+    /// The decoder, owned by the caller; or <see cref="ErrorKind.Unsupported"/>, naming the codec, when it isn't one of
+    /// <see cref="Codecs"/>; or <see cref="ErrorKind.InvalidData"/> when the bytes aren't a sound in that codec or end before
+    /// the start frame; or another kind, such as <see cref="ErrorKind.Native"/>, when the decoder itself fails.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Any thread, several at once included, and also while the owner thread opens, starts or disposes a device: the engine
+    /// decodes on a thread of its own. Only the backend's <see cref="IDisposable.Dispose"/> must not overlap a call.
+    /// </para>
+    /// <para>May block. Allocates (the decoder, and the error's message on failure).</para>
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">The backend has been disposed.</exception>
+    public Result<IAudioDecoder> CreateDecoder(in AudioDecoderRequest request);
 }

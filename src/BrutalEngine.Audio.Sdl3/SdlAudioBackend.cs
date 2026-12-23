@@ -45,9 +45,9 @@ public static class SdlAudioBackend
     /// SDL.
     /// </para>
     /// <para>
-    /// Every member of the backend, <see cref="IDisposable.Dispose"/> included, throws <see cref="WrongThreadException"/>
-    /// on a thread other than the owner, and the others <see cref="ObjectDisposedException"/> once it is disposed.
-    /// Allocates.
+    /// Every member of the backend but <see cref="IAudioBackend.CreateDecoder"/>, <see cref="IDisposable.Dispose"/> included,
+    /// throws <see cref="WrongThreadException"/> on a thread other than the owner, and all but
+    /// <see cref="IDisposable.Dispose"/> throw <see cref="ObjectDisposedException"/> once it is disposed. Allocates.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException">

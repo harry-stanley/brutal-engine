@@ -14,6 +14,7 @@ public sealed class BackendContractTests
     [InlineData(nameof(IAudioBackend))]
     [InlineData(nameof(IAudioDevice))]
     [InlineData(nameof(IAudioRenderer))]
+    [InlineData(nameof(IAudioDecoder))]
     public void Interfaces_MatchNoteMembers(string name)
     {
         (Type type, Type[] bases, string[] members) = Expected(name);
@@ -23,6 +24,9 @@ public sealed class BackendContractTests
         Assert.Equal("BrutalEngine.Audio.Backend", type.Namespace);
         Assert.Equal(bases, type.GetInterfaces());
         Assert.Equal([.. members.Order(StringComparer.Ordinal)], Signatures.DeclaredMembers(type));
+
+        // A member with a default body could be forgotten by an implementation without an error.
+        Assert.All(type.GetMethods(), method => Assert.True(method.IsAbstract, method.Name));
     }
 
     [Fact]
@@ -196,6 +200,26 @@ public sealed class BackendContractTests
         Assert.Equal(AudioCodecs.None, backend.Codecs);
     }
 
+    [Fact]
+    public void CreateDecoder_Unsupported()
+    {
+        using OfflineAudioBackend backend = new(new AudioFormat(48_000, 2));
+        AudioDecoderRequest request = new(AudioCodec.Vorbis, 0, 0, new AudioFormat(48_000, 2), default, 0);
+        EngineError expected = new(ErrorKind.Unsupported, "The offline backend can't decode Vorbis.");
+        Exception? elsewhere = null;
+        Thread other = new(() => elsewhere = Record.Exception(() => Assert.Equal(expected, backend.CreateDecoder(request).Error))) { IsBackground = true };
+        other.Start();
+        Assert.True(other.Join(TimeSpan.FromSeconds(30)), "The other thread didn't finish within 30 s.");
+
+        Assert.Null(elsewhere);
+        Assert.Equal(expected, backend.CreateDecoder(request).Error);
+        Assert.Equal(AudioCodecs.None, backend.Codecs);
+
+        backend.Dispose();
+
+        _ = Assert.Throws<ObjectDisposedException>(() => backend.CreateDecoder(request));
+    }
+
     // Through generic constraints, so every call goes through the interface, not the fake's own members.
     private static Result<IAudioDevice> Open<TBackend>(TBackend backend, AudioDeviceRequest request, IAudioRenderer renderer)
         where TBackend : IAudioBackend => backend.OpenDevice(request, renderer);
@@ -209,8 +233,7 @@ public sealed class BackendContractTests
     private static void List<TBackend>(TBackend backend, List<AudioDeviceInfo> destination)
         where TBackend : IAudioBackend => backend.GetPlaybackDevices(destination);
 
-    // Written by hand from docs/design/audio.md section 2, "The backend interface" (CreateDecoder arrives with the
-    // decoder contract and adds its row here).
+    // Written by hand from docs/design/audio.md section 2, "The backend interface".
     private static (Type Type, Type[] Bases, string[] Members) Expected(string name) => name switch
     {
         nameof(IAudioBackend) => (typeof(IAudioBackend), [typeof(IDisposable)],
@@ -219,6 +242,7 @@ public sealed class BackendContractTests
             "BrutalEngine.Audio.AudioCodecs Codecs { get; }",
             "BrutalEngine.Core.Result<BrutalEngine.Audio.Backend.IAudioDevice!> OpenDevice(in BrutalEngine.Audio.Backend.AudioDeviceRequest request, BrutalEngine.Audio.Backend.IAudioRenderer! renderer)",
             "System.Void GetPlaybackDevices(System.Collections.Generic.List<BrutalEngine.Audio.Backend.AudioDeviceInfo>! destination)",
+            "BrutalEngine.Core.Result<BrutalEngine.Audio.Backend.IAudioDecoder!> CreateDecoder(in BrutalEngine.Audio.Backend.AudioDecoderRequest request)",
         ]),
         nameof(IAudioDevice) => (typeof(IAudioDevice), [typeof(IDisposable)],
         [
@@ -231,6 +255,10 @@ public sealed class BackendContractTests
         nameof(IAudioRenderer) => (typeof(IAudioRenderer), [],
         [
             "System.Void Render(System.Span<System.Single> destination)",
+        ]),
+        nameof(IAudioDecoder) => (typeof(IAudioDecoder), [typeof(IDisposable)],
+        [
+            "BrutalEngine.Core.Result<System.Int32> Decode(System.Span<System.Single> destination)",
         ]),
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No member table for that interface."),
     };

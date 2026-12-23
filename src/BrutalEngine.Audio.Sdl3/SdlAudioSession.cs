@@ -21,7 +21,9 @@ internal sealed class SdlAudioSession : IAudioBackend
 
     // SDL's message when its audio subsystem didn't start; otherwise null.
     private readonly string? _startError;
-    private bool _disposed;
+
+    // Volatile, because CreateDecoder reads it on any thread.
+    private volatile bool _disposed;
 
     private SdlAudioSession(StartSteps steps, string? startError)
     {
@@ -146,6 +148,17 @@ internal sealed class SdlAudioSession : IAudioBackend
         ThrowIfUnusable("IAudioBackend.GetPlaybackDevices");
         ArgumentNullException.ThrowIfNull(destination);
         destination.Clear();
+    }
+
+    /// <summary>Makes no decoder: every codec is <see cref="ErrorKind.Unsupported"/>, as <see cref="Codecs"/> says. Any thread.</summary>
+    /// <param name="request">What to decode; only its codec is read, for the message.</param>
+    /// <returns>The error, which names the codec.</returns>
+    /// <exception cref="ObjectDisposedException">The backend has been disposed.</exception>
+    public Result<IAudioDecoder> CreateDecoder(in AudioDecoderRequest request)
+    {
+        // Any thread, so there is no thread check.
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new EngineError(ErrorKind.Unsupported, $"The sdl3 backend can't decode {request.Codec}.");
     }
 
     /// <summary>

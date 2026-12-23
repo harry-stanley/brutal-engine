@@ -41,6 +41,9 @@ internal sealed class FakeAudioBackend(AudioDeviceInfo[] devices) : IAudioBacken
         destination.AddRange(devices);
     }
 
+    public Result<IAudioDecoder> CreateDecoder(in AudioDecoderRequest request) =>
+        new EngineError(ErrorKind.Unsupported, $"The fake backend can't decode {request.Codec}.");
+
     public void Dispose()
     {
     }

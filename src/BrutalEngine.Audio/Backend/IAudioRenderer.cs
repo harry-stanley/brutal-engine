@@ -14,7 +14,7 @@ namespace BrutalEngine.Audio.Backend;
 /// </para>
 /// <para>
 /// <b>Ownership:</b> borrowed. <see cref="IAudioBackend.OpenDevice"/> hands the renderer to the device it opens, and the
-/// device keeps the reference until its <see cref="IDisposable.Dispose"/> returns; neither disposes the renderer. See
+/// device uses it until its <see cref="IDisposable.Dispose"/> returns; neither disposes the renderer. See
 /// docs/design/audio.md section 2, "The backend interface", and section 4, "Threads and queues".
 /// </para>
 /// </remarks>
@@ -28,7 +28,8 @@ public interface IAudioRenderer
     /// </param>
     /// <remarks>
     /// Called on the audio thread. An implementation never allocates, locks, blocks or throws there: a call that waits
-    /// is an audible gap, and a backend has nothing to do with an exception but drop the call.
+    /// is an audible gap, and a device has nothing to do with an exception but drop the call.
+    /// <see cref="OfflineAudioBackend.Render"/> passes it on to its caller.
     /// </remarks>
     public void Render(Span<float> destination);
 }

@@ -378,6 +378,22 @@ public sealed class SdlAudioBackendTests : IDisposable
         Assert.Empty(devices);
     }
 
+    [Fact]
+    public void CreateDecoder_Unsupported()
+    {
+        using IAudioBackend backend = Create("dummy");
+        AudioDecoderRequest request = new(AudioCodec.Vorbis, 0, 0, new AudioFormat(48_000, 2), default, 0);
+        EngineError expected = new(ErrorKind.Unsupported, "The sdl3 backend can't decode Vorbis.");
+
+        Assert.Equal(expected, backend.CreateDecoder(request).Error);
+        Assert.Null(ThrownOnAnotherThread(() => Assert.Equal(expected, backend.CreateDecoder(request).Error)));
+
+        backend.Dispose();
+
+        _ = Assert.Throws<ObjectDisposedException>(() => backend.CreateDecoder(request));
+        _ = Assert.IsType<ObjectDisposedException>(ThrownOnAnotherThread(() => backend.CreateDecoder(request)));
+    }
+
     private static SdlAudioBackendOptions Options(string? driver, Logger logger) => new() { Logger = logger, Driver = driver };
 
     private static Exception? ThrownOnAnotherThread(Action call)

@@ -40,6 +40,12 @@ internal sealed class CountingBackend : IAudioBackend
 
     public void GetPlaybackDevices(List<AudioDeviceInfo> destination) => OtherCalls++;
 
+    public Result<IAudioDecoder> CreateDecoder(in AudioDecoderRequest request)
+    {
+        OtherCalls++;
+        throw new InvalidOperationException("The engine must not decode yet.");
+    }
+
     public void Dispose() => DisposeCount++;
 }
 
