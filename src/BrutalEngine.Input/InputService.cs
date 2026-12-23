@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using System.Threading;
 using BrutalEngine.Core;
@@ -7,14 +8,20 @@ using BrutalEngine.Platform;
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// The input service: it holds the game's input map, gives out the typed ids of the map's actions, keeps the state of the
-/// keyboard and the mouse, and works out from it which button actions are pressed and what the axis actions read.
+/// The input service: it holds the game's input map and the stack of its contexts, gives out the typed ids of the map's
+/// actions, keeps the state of the keyboard and the mouse, and works out from it which button actions are pressed and what
+/// the axis actions read.
 /// </summary>
 /// <remarks>
 /// <para>
 /// A game looks its actions up by name once, at setup, and keeps the ids. Names are compared exactly, case included. An
 /// id belongs to the service that gave it out: another service refuses it, even one with the same map (until 2^32 - 1
 /// services have been created in the process, when the numbers that tell them apart start over).
+/// </para>
+/// <para>
+/// The map's contexts (gameplay, a menu, a chat box) form a stack, and only the actions of the contexts in it count: every
+/// other action reads idle. The stack starts as <see cref="InputOptions.InitialContexts"/> says, and
+/// <see cref="PushContext"/> and <see cref="PopContext"/> change it.
 /// </para>
 /// <para>
 /// Give every batch of events the platform pumps to <see cref="BeginFrame"/>, one per frame. Then read the actions through
@@ -35,9 +42,9 @@ namespace BrutalEngine.Input;
 /// <see cref="MarkBatchesSkipped"/>.
 /// </para>
 /// <para>
-/// Ids never go stale. <see cref="SetMap"/> replaces the map, and every action name of this map or an earlier one keeps
-/// its id for the service's life. So an id stays valid while the current map lacks its action, and a lookup still finds
-/// that action's name.
+/// Ids never go stale. <see cref="SetMap"/> replaces the map, and every action name and context name of this map or an
+/// earlier one keeps its id for the service's life. So an id stays valid while the current map lacks its action or context,
+/// and a lookup still finds the name.
 /// </para>
 /// <para>
 /// Threading: the thread that creates the service owns it. Every member throws <see cref="WrongThreadException"/>
@@ -48,7 +55,7 @@ namespace BrutalEngine.Input;
 /// when it throws. The service holds no native resource, so there is nothing to dispose.
 /// </para>
 /// </remarks>
-public sealed class InputService
+public sealed partial class InputService
 {
     // The last token's counter. A token is unique in the process until 2^32 of them have been given out.
     private static int _lastToken;
@@ -69,14 +76,20 @@ public sealed class InputService
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or its <see cref="InputOptions.Map"/> is <see langword="null"/>.
     /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <see cref="InputOptions.InitialContexts"/> has more than 16 names, or one that is <see langword="null"/>, isn't a
+    /// context of the map or is there twice. The message names the first of them.
+    /// </exception>
     public InputService(InputOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        options.Validate();
+        int[] initialContexts = options.Validate();
         _map = options.Map;
         _actions.Add(_map);
-        _evaluator = new ActionEvaluator(_map, _actions);
+        _mapContexts = _contexts.Add(_map);
+        _stack.AddRange(initialContexts.Select(place => _mapContexts[place]));
         _devices = new InputDevices(options.Window);
+        _evaluator = CreateEvaluator();
         _frame = new InputView(this, InputViewKind.Frame);
         _fixed = new InputView(this, InputViewKind.FixedStep);
     }
@@ -288,9 +301,13 @@ public sealed class InputService
     /// <summary>Replaces the map, for example after its file was edited while the game runs. Every id stays valid.</summary>
     /// <remarks>
     /// <para>
-    /// An action name the service has had keeps its id, and a new one gets the next id. The whole map is checked before
-    /// anything changes, so after an exception the service has the map, the names and the ids it had, and its actions read
-    /// as before. Allocates.
+    /// An action name the service has had keeps its id, and a new one gets the next id. Context names do the same. The whole
+    /// map is checked before anything changes, so after an exception the service has the map, the names, the ids and the
+    /// context stack it had, and its actions read as before. Allocates.
+    /// </para>
+    /// <para>
+    /// The context stack keeps its order and loses the contexts that the new map lacks. A stack that loses all it had becomes
+    /// the new map's first context, and an empty one stays empty.
     /// </para>
     /// <para>
     /// The actions then start over as with <see cref="Rebase"/>, even when the map is the current one. So a new map never
@@ -303,17 +320,19 @@ public sealed class InputService
     /// <exception cref="ArgumentNullException"><paramref name="map"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// The map has an action name with another kind than an earlier map of the service gave it, which the typed ids
-    /// already given out can't take, or it would take the service past 65,536 different action names over its life. The
-    /// message names the action.
+    /// already given out can't take, or it would take the service past 65,536 different action names, or context names, over
+    /// its life. The message names the action, or says that it is the contexts.
     /// </exception>
     public void SetMap(InputMap map)
     {
         _owner.ThrowIfNotCurrentThread("InputService.SetMap");
         ArgumentNullException.ThrowIfNull(map);
+        _contexts.ThrowIfRefused(map);
         _actions.Add(map);
-        _evaluator = new ActionEvaluator(map, _actions);
-        _evaluator.Rebase(_devices.Mouse.Position);
+        _mapContexts = _contexts.Add(map);
         _map = map;
+        KeepContextsOfMap();
+        _evaluator = CreateEvaluator();
     }
 
     /// <summary>Looks up a button action by name.</summary>
@@ -426,7 +445,7 @@ public sealed class InputService
     /// <param name="kind">The view's kind.</param>
     /// <param name="action">The id.</param>
     /// <param name="apiName">The member that reads it, reported when the calling thread isn't the owner.</param>
-    /// <returns>The state, idle when the current map lacks the action.</returns>
+    /// <returns>The state, idle when the action's context isn't in the stack or the current map lacks the action.</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
     internal ButtonState StateOf(InputViewKind kind, ButtonAction action, string apiName)
@@ -439,7 +458,9 @@ public sealed class InputService
     /// <param name="kind">The view's kind.</param>
     /// <param name="action">The id of an axis action.</param>
     /// <param name="apiName">The member that reads it, reported when the calling thread isn't the owner.</param>
-    /// <returns>The value, a 1D axis's in X. Zero when the current map lacks the action.</returns>
+    /// <returns>
+    /// The value, a 1D axis's in X. Zero when the action's context isn't in the stack or the current map lacks the action.
+    /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentException"><paramref name="action"/> is default, or another service gave it out.</exception>
     internal Vector2 ValueOf(InputViewKind kind, ActionId action, string apiName)
