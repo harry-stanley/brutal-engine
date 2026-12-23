@@ -122,7 +122,7 @@ public sealed class SchedulerTests : IDisposable
     [Fact]
     public void RestOfAFailedRequest_KeepsItsOwnTurn()
     {
-        Mount("1:2,3,4 2: 3:6 4: 5: 6:");
+        Mount("1:2,3,4 2: 3:6,7 4: 5: 6: 7:");
         _failing.Add(2);
         AssetHandle<Hero> last = Load(3, AssetPriority.Low);
         _ = Load(5);
@@ -130,36 +130,57 @@ public sealed class SchedulerTests : IDisposable
 
         _database.ProcessCompletions();
 
-        Assert.Equal([2, 5, 6, 3], _heroes.Calls.Select(call => Number(call.Id)));
+        Assert.Equal([2, 5, 6, 7, 3], _heroes.Calls.Select(call => Number(call.Id)));
         Assert.Equal((AssetState.Loaded, 1), (_database.GetState(last), _database.GetReferenceCount(last)));
-        Assert.Equal((1, 1), (Record(6).References, Record(6).HeldReferences));
+        Assert.All([6, 7], number => Assert.Equal((1, 1), (Record(number).References, Record(number).HeldReferences)));
         Assert.All([2, 4], number => Assert.False(_database.TryGetRecord(Id(number), out _)));
     }
 
-    // Asset 2 can't get another reference, so the lookup of asset 1 throws after 3 and 4 were looked up. The second time, the
+    // Asset 4 can't get another reference, so the lookup of asset 1 throws after 3 and 2 were looked up. The second time, the
     // text of the failure can't be made either.
     [Theory]
     [InlineData("asset {1}: loading it threw: ")]
     [InlineData(null)]
     public void LookupThrows_FailsTheRequest(string? text)
     {
-        Mount("1:2,4 2: 3: 4:3 5:");
-        AssetHandle<Hero> most = _database.LoadNow<Hero>(Id(2)).Value;
-        AssetHandle<Hero>[] heroes = [Load(1), Load(4), Load(5)];
-        Record(2).References = int.MaxValue;
+        Mount("1:2,4 2:3 3: 4: 5:");
+        AssetHandle<Hero> most = _database.LoadNow<Hero>(Id(4)).Value;
+        AssetHandle<Hero>[] heroes = [Load(1), Load(2), Load(5)];
+        Record(4).References = int.MaxValue;
         _database.BeforeFailure = text is null ? () => throw new InsufficientMemoryException() : null;
 
         InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(_database.ProcessCompletions);
 
         Assert.Equal([AssetState.Failed, AssetState.Loading, AssetState.Loading], heroes.Select(_database.GetState));
         Assert.Equal(new EngineError(ErrorKind.Unspecified, text is null ? Unmade : Text(text) + thrown.Message), _database.GetError(heroes[0]));
-        Assert.Equal((int.MaxValue, 0), (_database.GetReferenceCount(most), Record(2).HeldReferences));
-        Assert.Equal((0, 0), (Record(3).References, Record(4).HeldReferences));
+        Assert.Equal((int.MaxValue, 0), (_database.GetReferenceCount(most), Record(4).HeldReferences));
+
+        // Nothing is held any more, neither for asset 1 nor for asset 2, which has its own turn.
+        Assert.Equal((1, 0, 0), (Record(2).References, Record(2).HeldReferences, Record(3).References));
 
         _database.ProcessCompletions();
         Assert.Equal([AssetState.Failed, AssetState.Loaded, AssetState.Loaded], heroes.Select(_database.GetState));
-        Assert.Equal([2, 3, 4, 5], _heroes.Calls.Select(call => Number(call.Id)));
-        Record(2).References = 1;
+        Assert.Equal([4, 3, 2, 5], _heroes.Calls.Select(call => Number(call.Id)));
+        Record(4).References = 1;
+    }
+
+    // As above, but LoadNow takes the references when the turn of each asset comes. Both that have a handle fail.
+    [Fact]
+    public void LoadNow_DependencyCantHold_FailsBoth()
+    {
+        Mount("1:2 2:3 3:");
+        _ = _database.LoadNow<Hero>(Id(3)).Value;
+        AssetHandle<Hero>[] heroes = [Load(1), Load(2)];
+        Record(3).References = int.MaxValue;
+
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => _database.LoadNow<Hero>(Id(1)));
+
+        Assert.Equal(
+            [Text("dependency {2} failed: asset {2}: loading it threw: ") + thrown.Message, Text("asset {2}: loading it threw: ") + thrown.Message],
+            heroes.Select(hero => _database.GetError(hero).Message));
+        Assert.Equal([1, 1], heroes.Select(_database.GetReferenceCount));
+        Assert.Equal((int.MaxValue, 0), (Record(3).References, Record(3).HeldReferences));
+        Record(3).References = 1;
     }
 
     // Asset 2 fails, and memory runs out when a failure is made: at the first one, which is that of asset 2, or at the
