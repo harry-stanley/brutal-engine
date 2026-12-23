@@ -53,7 +53,7 @@ internal sealed class AssetRecord
 
     /// <summary>
     /// Its place among the assets that were looked up: higher than that of everything it depends on. From 1; 0 while it holds
-    /// no dependencies.
+    /// no dependencies, and once it is lost with the graphics device.
     /// </summary>
     internal long Place { get; set; }
 

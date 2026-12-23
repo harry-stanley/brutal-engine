@@ -102,7 +102,7 @@ public sealed class DatabaseDeviceTests
         using DeviceRig rig = new();
         AssetDatabase database = rig.Database;
         TestLoader meshes = Register(rig, "mesh", isOnDevice: true);
-        rig.Mount(Entry(1, "TXTR"), Entry(2, "mesh"), Entry(3, "mesh"), Entry(4, "BLOB"));
+        rig.Mount(Entry(1, "TXTR"), Entry(2, "mesh"), Entry(3, "mesh", 4), Entry(4, "BLOB"));
         AssetHandle<Hero> second = database.LoadNow<Hero>(DeviceRig.Id(2)).Value;
         AssetHandle<TextureAsset> texture = database.LoadNow<TextureAsset>(DeviceRig.Id(1)).Value;
         AssetHandle<Hero> third = database.LoadNow<Hero>(DeviceRig.Id(3)).Value;
@@ -122,13 +122,18 @@ public sealed class DatabaseDeviceTests
         Assert.Equal((DeviceRig.Id(1), 2), (database.GetId(texture), database.GetReferenceCount(texture)));
         Assert.Same(bytes, database.Get(blob));
 
+        // Asset 3 still holds what it depends on.
+        Assert.Equal(2, database.GetReferenceCount(blob));
+
         // It stays failed until it's unloaded, without another call of a loader.
         Assert.Equal(Lost, database.LoadNow<TextureAsset>(DeviceRig.Id(1)).Error.Message);
         database.Release(texture);
         database.Release(texture);
         database.Release(second);
+        database.Release(third);
         database.ProcessCompletions();
         Assert.Throws<StaleHandleException>(() => database.GetState(texture));
+        Assert.Equal(1, database.GetReferenceCount(blob));
         Assert.Equal(2, meshes.Released.Count);
         Assert.Empty(rig.AssetErrors);
 
@@ -289,7 +294,7 @@ public sealed class DatabaseDeviceTests
         using DeviceRig rig = new();
         AssetDatabase database = rig.Database;
         TestLoader heroes = Register(rig, "hero", isOnDevice: false);
-        rig.Mount(Entry(1, "TXTR"), Entry(2, "hero", 1), Entry(3, "hero", 1));
+        rig.Mount(Entry(1, "TXTR"), Entry(2, "hero", 1), Entry(3, "hero", 1, 4), Entry(4, "hero"));
         AssetHandle<TextureAsset> texture = database.LoadNow<TextureAsset>(DeviceRig.Id(1)).Value;
         AssetHandle<Hero> dependant = database.LoadNow<Hero>(DeviceRig.Id(2)).Value;
         Hero hero = database.Get(dependant);
@@ -302,12 +307,13 @@ public sealed class DatabaseDeviceTests
         Assert.Equal(2, database.GetReferenceCount(texture));
         Assert.Empty(heroes.Released);
 
-        // Neither way to load gives a new one what is lost.
+        // Neither way to load gives a new one what is lost, or loads what else it needs.
         string expected = $"dependency {DeviceRig.Id(1)} failed: {Lost}";
         Assert.Equal(expected, database.LoadNow<Hero>(DeviceRig.Id(3)).Error.Message);
         AssetHandle<Hero> queued = database.Load<Hero>(DeviceRig.Id(3)).Value;
         database.ProcessCompletions();
         AssertFailed(database, queued, expected);
+        Assert.Single(heroes.Calls);
 
         // Unloading the dependant gives its reference back, and then everything can be loaded again.
         database.Release(dependant);
@@ -390,6 +396,7 @@ public sealed class DatabaseDeviceTests
         {
             heroes.OnCall = null;
             rig.LoseDevice();
+            Assert.Throws<InvalidOperationException>(rig.Database.ProcessCompletions);
         };
 
         EngineError error = rig.Database.LoadNow<Hero>(DeviceRig.Id(2)).Error;
@@ -408,15 +415,23 @@ public sealed class DatabaseDeviceTests
     public void RecoveredInsideARelease(AssetReleaseReason reason)
     {
         using DeviceRig rig = new();
+        AssetHandle<Hero>[] handles = [];
         TestLoader meshes = Register(rig, "mesh", isOnDevice: true, (mesh, _) =>
         {
-            if (Number(mesh.Name) == 2)
+            if (Number(mesh.Name) != 2)
             {
-                rig.LoseDevice();
+                return;
+            }
+
+            rig.LoseDevice();
+            if (reason == AssetReleaseReason.Unloaded)
+            {
+                // Its handle works until its release is over, as always.
+                Assert.Same(mesh, rig.Database.Get(handles[1]));
             }
         });
         rig.Mount(Entry(1, "mesh"), Entry(2, "mesh"), Entry(3, "mesh"));
-        AssetHandle<Hero>[] handles = [.. Enumerable.Range(1, 3).Select(number => rig.Database.LoadNow<Hero>(DeviceRig.Id(number)).Value)];
+        handles = [.. Enumerable.Range(1, 3).Select(number => rig.Database.LoadNow<Hero>(DeviceRig.Id(number)).Value)];
         rig.Device.DeviceLost += (_, _) => rig.Recover();
 
         if (reason == AssetReleaseReason.Unloaded)
