@@ -1,5 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using BrutalEngine.Audio.Effects;
+using BrutalEngine.Audio.Internal;
+using BrutalEngine.Audio.Tests.Mixing;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
 using Xunit;
 using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 
@@ -7,7 +15,7 @@ namespace BrutalEngine.Audio.Tests.Engine;
 
 /// <summary>
 /// The events of the engine: one for each voice that ended, with its reason and the first frame without it, in the update
-/// that finds it.
+/// that finds it. <see cref="VoiceTests.AudioSideOnAnotherThread_EveryVoiceFinishes"/> reads them from a whole engine.
 /// </summary>
 public sealed class AudioEventTests
 {
@@ -122,6 +130,69 @@ public sealed class AudioEventTests
     }
 
     [Fact]
+    public void Time_IsReadWithItsOwnEnd()
+    {
+        // The other thread ends one voice after the other, and this one does nothing but look for the end, so it reads the frame
+        // right when the word arrives. With 16 slots the frames are two cache lines behind the words, so a frame that is written
+        // too late arrives too late as well. A busy machine can be slow at this, so two seconds are enough.
+        const int Voices = 1_000_000;
+        const ulong Stop = ulong.MaxValue;
+        TrackingAllocator memory = new(new HeapAllocator(), nameof(AudioEventTests));
+        var clip = AudioClip.Create([0f], new AudioFormat(48_000, 1), memory);
+        VoiceTable table = new(slots: 16, memory);
+        EventList events = new(room: 1);
+        ulong next = 0;
+        Thread audio = new(() =>
+        {
+            ulong last = 0;
+            for (uint i = 1; last != Stop; i++)
+            {
+                ulong voice = Volatile.Read(ref next);
+                if (voice != last && voice != Stop)
+                {
+                    table.Report(new Handle((uint)voice, (uint)(voice >> 32)), AudioVoiceState.Finished, AudioFinishReason.Ended, (long)voice);
+                }
+                else if (i % 64 == 0)
+                {
+                    _ = Thread.Yield();
+                }
+
+                last = voice;
+            }
+        });
+        audio.Start();
+        int seen = 0;
+        int wrong = 0;
+        var watch = Stopwatch.StartNew();
+        while (seen < Voices && watch.Elapsed < TimeSpan.FromSeconds(2))
+        {
+            Handle voice = table.Add(new VoiceEntry { Clip = clip });
+            ulong bits = ((ulong)voice.Generation << 32) | voice.Index;
+            Volatile.Write(ref next, bits);
+            for (uint i = 1; table.LiveCount > 0 && (i % 64 != 0 || watch.Elapsed < TimeSpan.FromSeconds(30)); i++)
+            {
+                table.CollectFinished(events);
+                if (i % 64 == 0)
+                {
+                    _ = Thread.Yield();
+                }
+            }
+
+            events.Swap();
+            seen += events.Current.Length;
+            wrong += events.Current is [var e] && e == Ended(new AudioVoice(voice), (long)bits) ? 0 : 1;
+        }
+
+        Volatile.Write(ref next, Stop);
+        Assert.True(audio.Join(TimeSpan.FromSeconds(30)), "The other thread didn't finish.");
+        table.Dispose();
+        clip.Dispose();
+        memory.ThrowIfLeaks();
+        Assert.Equal(0, wrong);
+        Assert.True(seen > 0, "No voice ended.");
+    }
+
+    [Fact]
     public void Events_LastOneUpdate()
     {
         using EngineRig rig = new(maxVoices: 2);
@@ -173,6 +244,120 @@ public sealed class AudioEventTests
         Assert.Equal([Ended(first, 200), Ended(second, 100), Ended(third, 7)], rig.Engine.Events);
         rig.Engine.Update();
         Assert.True(rig.Engine.Events.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData("no room for a stop")]
+    [InlineData("no room in the log")]
+    public void UpdateThatThrows_KeepsTheEvents(string why)
+    {
+        // The first voice ends in block 0 and the second in block 1, in which a custom effect throws as well.
+        using EngineRig rig = new(maxVoices: 2);
+        Dictionary<string, Func<IAudioEffect>> factories = new() { ["echo"] = () => new GameEffect("echo", [], "Process") };
+        Assert.True(rig.Apply(SetBusEffectTests.Music(AudioEffectSettings.Custom("echo")), factories).IsSuccess);
+        AudioVoice first = Play(rig, 100);
+        AudioVoice second = Play(rig, 300);
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        rig.Engine.Update();
+        Assert.Equal([Ended(first, 100)], rig.Engine.Events);
+        _ = rig.Render(BlockFrames);
+        if (why == "no room in the log")
+        {
+            rig.LogIsFull = true;
+        }
+        else
+        {
+            // The second play finds the voice that is over. The stop of its disposed clip is one call more than the queue has
+            // room for, and the update throws before it looks for voices that are over.
+            _ = Play(rig, 3_000);
+            AudioClip clip = rig.Clip();
+            AudioVoice last = rig.Engine.Play(clip, new AudioPlayOptions());
+            while (rig.Engine.StagedCommands < rig.Engine.StagingCapacity)
+            {
+                Assert.True(rig.Engine.SetVolume(last, 1f));
+            }
+
+            clip.Dispose();
+            rig.Allocator.FailAfter = 0;
+        }
+
+        _ = Assert.Throws<InsufficientMemoryException>(rig.Engine.Update);
+
+        // Whoever reads the events after every update, whether it threw or not, gets each one once.
+        Assert.True(rig.Engine.Events.IsEmpty);
+        rig.LogIsFull = false;
+        rig.Engine.Update();
+        Assert.Equal([Ended(second, 300)], rig.Engine.Events);
+        rig.Engine.Update();
+        Assert.True(rig.Engine.Events.IsEmpty);
+    }
+
+    [Fact]
+    public void FullList_CountsDrops()
+    {
+        // 4 x 1 + 64 events fit. Each play finds the voice before it over, so 70 end with no update between them.
+        using EngineRig rig = new(maxVoices: 1);
+        var voices = new AudioVoice[70];
+        for (int i = 0; i < voices.Length; i++)
+        {
+            voices[i] = Play(rig, 100);
+            Assert.True(rig.Engine.IsPlaying(voices[i]));
+            Finish(rig, voices[i], i);
+        }
+
+        Assert.Equal(1, rig.Engine.DroppedEvents);
+        rig.Engine.Update();
+
+        Assert.Equal([.. voices.Take(68).Select((voice, i) => Ended(voice, i))], rig.Engine.Events);
+        Assert.Equal(2, rig.Engine.DroppedEvents);
+        Assert.All(voices, voice => Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(voice)));
+        Assert.Equal(0, rig.Engine.LiveVoices);
+
+        // The next update has all the room again.
+        AudioVoice next = Play(rig, 100);
+        Finish(rig, next, 70);
+        rig.Engine.Update();
+        Assert.Equal([Ended(next, 70)], rig.Engine.Events);
+        Assert.Equal(2, rig.Engine.DroppedEvents);
+    }
+
+    [Fact]
+    public void Updates_DoNotAllocate()
+    {
+        const int Passes = 1_000;
+        using EngineRig rig = new(maxVoices: 4);
+        AudioClip clip = rig.Clip(frames: 100);
+        float[] block = new float[BlockFrames * 2];
+
+        // Warm up the exact calls first, so first-use runtime work isn't counted.
+        int events = Run(20);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        events += Run(Passes);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(2 * (Passes + 20), events);
+
+        // Two voices end in each pass, one found by the last play and one by the update.
+        int Run(int passes)
+        {
+            int events = 0;
+            for (int i = 0; i < passes; i++)
+            {
+                _ = rig.Engine.Play(clip, new AudioPlayOptions());
+                _ = rig.Engine.Play(clip, new AudioPlayOptions());
+                rig.Engine.Update();
+                rig.RenderInto(block);
+                rig.Engine.Update();
+                foreach (AudioEvent e in rig.Engine.Events)
+                {
+                    events += e.Reason == AudioFinishReason.Ended ? 1 : 0;
+                }
+            }
+
+            return events;
+        }
     }
 
     private static AudioVoice Play(EngineRig rig, int frames) => rig.Engine.Play(rig.Clip(frames), new AudioPlayOptions());

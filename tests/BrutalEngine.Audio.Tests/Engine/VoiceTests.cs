@@ -639,13 +639,16 @@ public sealed class VoiceTests
     public void AudioSideOnAnotherThread_EveryVoiceFinishes()
     {
         // The other thread is the audio side: it reads each played voice's clip through the source the play command
-        // published, marks it done and reports the voice finished, while this thread keeps reusing the slots and places.
+        // published, marks it done and reports the voice finished, while this thread keeps reusing the slots and places. Each
+        // voice gives one event, with the frame of its own report and not the one its slot had before.
         const int Plays = 5_000;
         using EngineRig rig = new(maxVoices: 32, commandCapacity: 256);
         AudioClip[] clips = [rig.Clip(frames: 10), rig.Clip(frames: 20)];
         int taken = 0;
         int wrong = 0;
         Exception? failure = null;
+        Dictionary<AudioVoice, long> playing = [];
+        int wrongEvents = 0;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         Thread audio = new(() =>
         {
@@ -664,7 +667,7 @@ public sealed class VoiceTests
                     VoiceSource source = rig.Engine.Sources[place];
                     wrong += ReferenceEquals(source.Clip, clips[command.Frame % 2]) && source.Voice == command.Voice ? 0 : 1;
                     rig.Engine.Sources.Finish(place);
-                    rig.Engine.ReportVoice(command.Voice, AudioVoiceState.Finished, AudioFinishReason.Ended);
+                    rig.Engine.ReportVoice(command.Voice, AudioVoiceState.Finished, AudioFinishReason.Ended, command.Frame + 7);
                     taken++;
                 }
             }
@@ -680,16 +683,16 @@ public sealed class VoiceTests
             // Only while a slot is free, so every voice gets a report of its own.
             if (rig.Engine.LiveVoices < 32)
             {
-                _ = rig.Engine.Play(clips[i % 2], new AudioPlayOptions { StartAt = new AudioTime(i) });
+                playing.Add(rig.Engine.Play(clips[i % 2], new AudioPlayOptions { StartAt = new AudioTime(i) }), i);
                 i++;
             }
 
-            rig.Engine.Update();
+            Update();
         }
 
         while (rig.Engine.LiveVoices > 0 && watch.Elapsed < TimeSpan.FromSeconds(30))
         {
-            rig.Engine.Update();
+            Update();
         }
 
         stop.Cancel();
@@ -697,7 +700,17 @@ public sealed class VoiceTests
         Assert.Null(failure);
         Assert.Equal((Plays, 0), (taken, wrong));
         Assert.Equal(0, rig.Engine.LiveVoices);
+        Assert.Equal((0, 0), (playing.Count, wrongEvents));
         Assert.All(clips, clip => Assert.Equal(0, EngineRig.VoiceReferences(clip)));
+
+        void Update()
+        {
+            rig.Engine.Update();
+            foreach (AudioEvent e in rig.Engine.Events)
+            {
+                wrongEvents += playing.Remove(e.Voice, out long frame) && e.Time.Frame == frame + 7 ? 0 : 1;
+            }
+        }
     }
 
     [Fact]
