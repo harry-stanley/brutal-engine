@@ -83,7 +83,8 @@ public sealed partial class AssetDatabase
     /// <param name="handle">A handle from this database.</param>
     /// <returns>
     /// The state. Only <see cref="LoadNow"/> and <see cref="ProcessCompletions"/> change it, from
-    /// <see cref="AssetState.Loading"/> to one of the others, which is final.
+    /// <see cref="AssetState.Loading"/> to one of the others. That is final, except that a loaded asset has failed once its
+    /// graphics device is lost (<see cref="AssetDatabaseOptions.Graphics"/>).
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -104,7 +105,8 @@ public sealed partial class AssetDatabase
     /// fails has that one's error, also when its own content would be refused, because that is looked at only once nothing it
     /// needs is missing. When an exception got out of the load (<see cref="ProcessCompletions"/>), the error is
     /// <see cref="ErrorKind.Unspecified"/> with the text of that exception. An error whose text can't be made is
-    /// <see cref="ErrorKind.Unspecified"/> with a fixed text.
+    /// <see cref="ErrorKind.Unspecified"/> with a fixed text. An asset that was lost with the graphics device has
+    /// <see cref="ErrorKind.Unavailable"/> with the text "lost with the graphics device".
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>

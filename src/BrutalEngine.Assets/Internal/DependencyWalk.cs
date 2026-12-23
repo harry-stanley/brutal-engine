@@ -26,7 +26,10 @@ internal static class DependencyWalk
     /// <summary>What the walk asks about assets. Every answer has to stay the same for a whole walk.</summary>
     internal interface ICatalogue
     {
-        /// <summary>Whether an asset is loaded. The walk doesn't go into it then: its dependencies are loaded too.</summary>
+        /// <summary>
+        /// Whether an asset is loaded. The walk doesn't go into it then: its dependencies are loaded too, or were lost with the
+        /// graphics device since.
+        /// </summary>
         /// <param name="id">The asset's id.</param>
         /// <returns><see langword="true"/> when the asset is loaded.</returns>
         public bool IsLoaded(AssetId id);

@@ -13,6 +13,9 @@ public enum AssetState
     /// <summary>The asset has loaded and its object can be read.</summary>
     Loaded = 2,
 
-    /// <summary>The load failed, so the asset has no object to read, only the error that says why.</summary>
+    /// <summary>
+    /// The load failed, or the object was lost with the graphics device, so the asset has no object to read, only the error
+    /// that says why.
+    /// </summary>
     Failed = 3,
 }

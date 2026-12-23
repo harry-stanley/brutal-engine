@@ -137,7 +137,7 @@ public sealed partial class AssetDatabase
     /// </param>
     /// <returns>
     /// Whether the asset is loaded (<see cref="AssetState.Loaded"/>). A loaded asset keeps its object until its handle is
-    /// stale.
+    /// stale, or until its graphics device is lost (<see cref="AssetDatabaseOptions.Graphics"/>).
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>

@@ -53,6 +53,10 @@ namespace BrutalEngine.Assets;
 /// database logs it as an error, by its type alone when its own text throws or is empty, and carries on.
 /// </para>
 /// <para>
+/// <b>Graphics device.</b> A database that has one (<see cref="AssetDatabaseOptions.Graphics"/>) is told when it is
+/// recovered after a loss, and fails the loaded assets that were on it. That option says what becomes of which asset.
+/// </para>
+/// <para>
 /// <b>Threads.</b> The thread that calls <see cref="Create"/> owns the database. Every other member,
 /// <see cref="Dispose"/> included, throws <see cref="WrongThreadException"/> naming it when called from another thread,
 /// in every build; so a loader that runs on a worker can't call the database. The worker threads are background threads
@@ -74,7 +78,6 @@ public sealed partial class AssetDatabase : IDisposable
     private readonly Dictionary<AssetKind, LoaderSlot> _loaders = [];
     private readonly LogCategory _log;
     private readonly long _maxAssetBytes;
-    private readonly GraphicsDevice? _graphics;
     private bool _disposed;
 
     // While LoadNow or ProcessCompletions can be calling a loader.
@@ -87,7 +90,7 @@ public sealed partial class AssetDatabase : IDisposable
         _graphics = options.Graphics;
         RegisterLoader(new BytesLoader());
 
-        // Last, so that nothing after it can fail and leave threads behind.
+        // Last, so that nothing after it can fail and leave threads behind. Only the registration comes later, which ends them.
         Workers = options.WorkerCount == 0 ? null : new AssetWorkers(options.WorkerCount, static thread => thread.Start());
     }
 
@@ -100,13 +103,23 @@ public sealed partial class AssetDatabase : IDisposable
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="AssetDatabaseOptions.MaxAssetBytes"/> or <see cref="AssetDatabaseOptions.WorkerCount"/> is out of its range.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The logger is disposed.</exception>
+    /// <exception cref="WrongThreadException">
+    /// The calling thread isn't the owner thread of <see cref="AssetDatabaseOptions.Graphics"/>.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The logger or the graphics device is disposed.</exception>
     /// <exception cref="OutOfMemoryException">A worker thread can't be started. The ones before it have ended.</exception>
+    /// <remarks>When this throws, no thread and no registration with the graphics device is left.</remarks>
     public static Result<AssetDatabase> Create(AssetDatabaseOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
-        return new AssetDatabase(options);
+        AssetDatabase database = new(options);
+        if (options.Graphics is GraphicsDevice device)
+        {
+            database.RegisterWith(device);
+        }
+
+        return database;
     }
 
     /// <summary>Registers the loader of one kind of asset, the only one for that kind.</summary>
@@ -182,6 +195,9 @@ public sealed partial class AssetDatabase : IDisposable
     /// call, so a <c>Release</c> that uses it gets the <see cref="ObjectDisposedException"/>, or nothing from a call to
     /// <see cref="Dispose"/>. The content source of an object (<see cref="AssetLoadContext.Content"/>) ends right after its
     /// release, so a <c>Release</c> can still read it.
+    /// <para/>
+    /// An object that was released because the graphics device was lost isn't released again. The registration with the
+    /// device ends last, also when this throws.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="InvalidOperationException">Called by a loader, while the database is calling it.</exception>
@@ -197,7 +213,15 @@ public sealed partial class AssetDatabase : IDisposable
 
         // Before the releases: no loader's Release can then reach an object that is released already.
         _disposed = true;
-        ReleaseAll();
+        try
+        {
+            ReleaseAll();
+        }
+        finally
+        {
+            // Until here, a loader's Release can be what finds the device lost.
+            _registration?.Dispose();
+        }
     }
 
     /// <summary>Finds the loader of a kind. It checks neither the thread nor whether the database is disposed.</summary>

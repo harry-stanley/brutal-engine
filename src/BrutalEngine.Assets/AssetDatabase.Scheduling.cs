@@ -114,12 +114,14 @@ public sealed partial class AssetDatabase
 
         try
         {
-            if (isWanted || record.References > 0)
+            // The loader would be given what is lost.
+            bool isLost = HasLostDependency(record);
+            if (!isLost && (isWanted || record.References > 0))
             {
                 load.CallLoader();
             }
 
-            if (load.IsOpen)
+            if (load.IsOpen && !isLost)
             {
                 // The next unloads drop it. What needs it before that has to look it up again.
                 LetGoOfDependencies(record);
@@ -292,6 +294,12 @@ public sealed partial class AssetDatabase
                 return;
             }
 
+            if (HasLostDependency(record))
+            {
+                Fail(record, FailureOfDependant(record));
+                return;
+            }
+
             AssetLoad load = new(source.Pack, source.Index, record.Loader, new LoadedDependencies(record.Dependencies), _log);
             if (workers is not null)
             {
@@ -323,6 +331,13 @@ public sealed partial class AssetDatabase
         {
             BeforeFailure?.Invoke();
             Fail(record, new AssetFailure(error));
+            return;
+        }
+
+        // The loader's own call can have found the device lost, or a worker was given an object that was lost after that.
+        if (HasLostDependency(record))
+        {
+            FailLost(record, load);
             return;
         }
 
