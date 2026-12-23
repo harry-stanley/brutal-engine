@@ -8,5 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../BrutalEngine.Assets/BrutalEngine.Assets.csproj" />
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+    <!-- A tile layer's style names the render layer it is drawn in (docs/design/tilemaps.md section 3). -->
+    <ProjectReference Include="../BrutalEngine.Rendering2D/BrutalEngine.Rendering2D.csproj" />
   </ItemGroup>
 </Project>
