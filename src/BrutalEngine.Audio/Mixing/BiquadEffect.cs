@@ -32,8 +32,8 @@ internal sealed class BiquadEffect(int sampleRate) : BusEffect
     private const double SmallestState = 1e-30;
 
     private bool _isLowPass;
-    private double _g;
-    private double _k;
+    private SettingRamp _g;
+    private SettingRamp _k;
 
     // The left channel's value, then the right one's.
     private Vector128<double> _state1;
@@ -52,22 +52,33 @@ internal sealed class BiquadEffect(int sampleRate) : BusEffect
     internal static (double G, double K) Coefficients(double cutoffHz, double q, int sampleRate) =>
         (Math.Tan(Math.PI * Math.Min(cutoffHz, 0.45 * sampleRate) / sampleRate), 1 / q);
 
-    /// <summary>Takes the settings of a filter. What it remembers of past sound stays.</summary>
+    /// <summary>
+    /// Takes the settings of a filter. What it remembers of past sound stays, and the next block moves to them in an even ramp of
+    /// the coefficients.
+    /// </summary>
     /// <param name="settings">Checked settings of a low-pass or high-pass filter.</param>
     internal override void Configure(in AudioEffectSettings settings)
     {
         FilterSettings filter = settings.Filter;
         _isLowPass = settings.Kind == AudioEffectKind.LowPass;
-        (_g, _k) = Coefficients(filter.CutoffHz, filter.Q, sampleRate);
+        (double g, double k) = Coefficients(filter.CutoffHz, filter.Q, sampleRate);
+        _g.Set(g);
+        _k.Set(k);
     }
 
     internal override void Process(Span<float> block)
     {
-        (double g, double k) = (_g, _k);
-        double a = 1 / (1 + (g * (g + k)));
+        bool isMoving = _g.IsMoving || _k.IsMoving;
+        (double g, double k, double a) = (0, 0, 0);
         (Vector128<double> state1, Vector128<double> state2) = (_state1, _state2);
         for (int i = 0; i < block.Length; i += 2)
         {
+            if (i == 0 || isMoving)
+            {
+                (g, k) = (_g.At(i / 2), _k.At(i / 2));
+                a = 1 / (1 + (g * (g + k)));
+            }
+
             var x = Vector128.Create((double)block[i], block[i + 1]);
             Vector128<double> band = (state1 + ((x - state2) * g)) * a;
             Vector128<double> low = state2 + (band * g);
@@ -80,9 +91,16 @@ internal sealed class BiquadEffect(int sampleRate) : BusEffect
 
         _state1 = Settle(state1);
         _state2 = Settle(state2);
+        _g.EndBlock();
+        _k.EndBlock();
     }
 
-    internal override void Reset() => (_state1, _state2) = (Vector128<double>.Zero, Vector128<double>.Zero);
+    internal override void Reset()
+    {
+        (_state1, _state2) = (Vector128<double>.Zero, Vector128<double>.Zero);
+        _g.Reset();
+        _k.Reset();
+    }
 
     // Keeps a value whose magnitude is in range and makes any other one 0. NaN is in no range.
     private static Vector128<double> Settle(Vector128<double> state)
