@@ -16,8 +16,8 @@ namespace BrutalEngine.Tilemaps;
 /// can't have other defaults.
 /// </para>
 /// <para>
-/// The style holds any value. Its ranges are checked when a map takes it, and a value outside them throws
-/// <see cref="ArgumentOutOfRangeException"/> there. An immutable value, safe to use from any thread. No member allocates,
+/// The style holds any value: setting a member checks nothing, and no map takes a style yet. The limits given with the
+/// members are the ones a map will hold it to. An immutable value, safe to use from any thread. No member allocates,
 /// except the generated <c>ToString</c>.
 /// </para>
 /// </remarks>

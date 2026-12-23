@@ -11,9 +11,9 @@ namespace BrutalEngine.Tilemaps;
 /// (docs/design/tilemaps.md section 3).
 /// </summary>
 /// <remarks>
-/// The options hold any value. Their limits are checked when a map takes them, and a value outside them throws
-/// <see cref="ArgumentException"/> or <see cref="ArgumentOutOfRangeException"/> there, with a message that names the
-/// member and the layer. An immutable record, safe to use from any thread; equality compares every member.
+/// The options hold any value: setting a member checks nothing, and no map takes the options yet. The limits given
+/// with the members are the ones a map will hold them to. An immutable record, safe to use from any thread; equality
+/// compares every member.
 /// </remarks>
 public sealed record TileLayerOptions
 {

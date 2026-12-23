@@ -205,7 +205,19 @@ public sealed class TileLayerOptionsTests
     private static void AssertThrows<T>(TileLayerOptions options, string message)
         where T : ArgumentException
     {
-        T thrown = Assert.Throws<T>(options.Validate);
+        CultureInfo current = CultureInfo.CurrentCulture;
+        var changed = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        changed.NumberFormat.NegativeSign = "~";
+        T thrown;
+        try
+        {
+            CultureInfo.CurrentCulture = changed;
+            thrown = Assert.Throws<T>(options.Validate);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = current;
+        }
 
         Assert.Equal("options", thrown.ParamName);
         Assert.Equal(message + " (Parameter 'options')", thrown.Message);
