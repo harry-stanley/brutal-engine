@@ -10,8 +10,8 @@ namespace BrutalEngine.Importers;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Nothing in this library imports with them yet; this is the contract they will be called under. An
-/// <see cref="ImporterRegistry"/> reads only their <see cref="Info"/>.
+/// Register one in an <see cref="ImporterRegistry"/>. <see cref="SourceImport.Run"/> then calls it for every source whose
+/// sidecar names it.
 /// </para>
 /// <para>
 /// <b>Threads.</b> An importer is thread-safe: several threads call it at once, for different sources.
@@ -36,7 +36,10 @@ namespace BrutalEngine.Importers;
 /// </remarks>
 public interface IImporter
 {
-    /// <summary>Gets what the importer declares about itself. Read once, when the importer is registered.</summary>
+    /// <summary>
+    /// Gets what the importer declares about itself. Read when the importer is registered, and what it says then counts. The
+    /// message about a sidecar with an unknown importer reads the id again, to name the ones there are.
+    /// </summary>
     public ImporterInfo Info { get; }
 
     /// <summary>

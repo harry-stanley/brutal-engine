@@ -1,0 +1,227 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using BrutalEngine.Core;
+using BrutalEngine.Importers.Meta;
+using BrutalEngine.Platform.Vfs;
+
+namespace BrutalEngine.Importers;
+
+/// <summary>
+/// Imports one source: takes its <c>.meta</c> sidecar and gives the cooked outputs, the sidecar as it should be, and
+/// everything that was read (docs/design/asset-pipeline.md, section 2). The cook tool and a game's development build both
+/// call it, so they always agree.
+/// </summary>
+/// <remarks>
+/// Stateless, and safe to call from any thread: several threads can import at once, also the same source. It allocates,
+/// because sources aren't imported in a frame.
+/// </remarks>
+public static class SourceImport
+{
+    /// <summary>What a sidecar's path ends with, after the source's own.</summary>
+    private const string SidecarExtension = ".meta";
+
+    /// <summary>Runs one import, on the calling thread.</summary>
+    /// <param name="request">What to import, with what and within which limits.</param>
+    /// <returns>
+    /// What the import made and read. When <see cref="SourceImportResult.Error"/> isn't <see langword="null"/>, it failed
+    /// at the first of these steps that couldn't be done:
+    /// <list type="number">
+    /// <item><description>
+    /// Read the sidecar. The file system's own failure, such as <see cref="ErrorKind.NotFound"/>; or what
+    /// <see cref="AssetMeta.Read(ReadOnlySpan{byte}, VfsPath)"/> refuses, a sidecar over 1 MiB included, with a
+    /// <c>BEC1002</c> or <c>BEC1006</c> diagnostic at its line and column.
+    /// </description></item>
+    /// <item><description>
+    /// Find its importer in the registry, by its id: <see cref="ErrorKind.Unsupported"/> with <c>BEC1004</c>, naming the
+    /// importers there are.
+    /// </description></item>
+    /// <item><description>
+    /// Compare its <c>settingsVersion</c> with the importer's: <see cref="ErrorKind.Unsupported"/> with <c>BEC1006</c> when
+    /// it is higher.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="IImporter.NormalizeSettings"/>: the importer's own failure. <see cref="ErrorKind.Unspecified"/> when it
+    /// succeeds with settings that <see cref="AssetMeta.WithSettings"/> refuses, which is a mistake of the importer.
+    /// </description></item>
+    /// <item><description>
+    /// <see cref="IImporter.Import"/>: the importer's own failure; or else the first output that was refused for a limit,
+    /// as <see cref="ImportContext.AddOutput"/> describes.
+    /// </description></item>
+    /// <item><description>
+    /// Write the new sidecar to memory: <see cref="ErrorKind.InvalidData"/> with <c>BEC1002</c> when it is more than a
+    /// sidecar can hold, as settings close to the limits can be once they are written in the canonical form.
+    /// </description></item>
+    /// </list>
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Nothing is written to a file. When <see cref="SourceImportResult.MetaChanged"/> is <see langword="true"/>, writing
+    /// <see cref="SourceImportResult.Meta"/> is up to the caller.
+    /// </para>
+    /// <para>
+    /// An error's message has the <c>res://</c> path of the source or of its sidecar. The importer's own message stays as it
+    /// is when it quotes the source's path, and otherwise gets it in front.
+    /// </para>
+    /// <para>
+    /// An exception that the importer or the file system throws isn't caught: it reaches the caller, and there is no result.
+    /// </para>
+    /// </remarks>
+    public static SourceImportResult Run(SourceImportRequest request) => new Import(request, VfsPath.Parse(request.MetaPath.ToString()[..^SidecarExtension.Length])).Run();
+
+    /// <summary>One run: the steps, and what they have read and reported so far.</summary>
+    private sealed class Import(SourceImportRequest request, VfsPath source)
+    {
+        private readonly ReadRecorder _reads = new();
+        private readonly List<ImportDiagnostic> _diagnostics = [];
+
+        // The sidecar as it was read, and the file's bytes.
+        private AssetMeta? _sidecar;
+        private ReadOnlyMemory<byte> _sidecarBytes;
+
+        /// <summary>Does every step, or stops at the first that fails.</summary>
+        /// <returns>The result of the run, with what was read and reported either way.</returns>
+        public SourceImportResult Run()
+        {
+            Result<SourceImportResult> run = RunSteps();
+            SourceImportResult result = run.TryGetValue(out SourceImportResult? made)
+                ? made
+                : new SourceImportResult { Error = run.Error, Meta = _sidecar, Outputs = [], Reads = [], Diagnostics = [] };
+            return result with { Reads = _reads.ToList(), Diagnostics = [.. _diagnostics] };
+        }
+
+        private Result<SourceImportResult> RunSteps()
+        {
+            if (ReadSidecar().TryGetError(out EngineError unreadable))
+            {
+                return unreadable;
+            }
+
+            AssetMeta sidecar = _sidecar!;
+            if (request.Registry.FindById(sidecar.Importer) is not { } registered)
+            {
+                string known = string.Join(", ", request.Registry.Importers.Select(i => $"'{i.Info.Id}'"));
+                return Refuse(
+                    ErrorKind.Unsupported,
+                    "BEC1004",
+                    $"the importer '{sidecar.Importer}' isn't registered; {(known.Length == 0 ? "no importer is" : $"registered are {known}")}");
+            }
+
+            if (sidecar.SettingsVersion > registered.Info.SettingsVersion)
+            {
+                return Refuse(
+                    ErrorKind.Unsupported,
+                    "BEC1006",
+                    $"settingsVersion {sidecar.SettingsVersion} is newer than the {registered.Info.SettingsVersion} of the importer '{sidecar.Importer}'");
+            }
+
+            Result<AssetMeta> normalized = NormalizeSettings(sidecar, registered);
+            if (!normalized.TryGetValue(out AssetMeta? current))
+            {
+                return normalized.Error;
+            }
+
+            // Disposed after the call, so an importer that keeps the settings can't read them later.
+            using var settings = JsonDocument.Parse(current.Settings);
+            ImportContext context = new(
+                request.Files,
+                _reads,
+                source,
+                sidecar.Assets[0].Id,
+                settings.RootElement,
+                request.Limits,
+                sidecar.Assets,
+                registered.Info.MainKind,
+                request.AllowNewOutputs,
+                request.CancellationToken);
+            Result imported = registered.Importer.Import(context);
+            _diagnostics.AddRange(context.Outputs.Diagnostics);
+            EngineError? failure = imported.TryGetError(out EngineError failed) ? failed : context.Outputs.Failure;
+            return failure is { } error ? Named(source, error) : Finish(current.WithAssets(context.Outputs.GetEntries()), context.Outputs);
+        }
+
+        /// <summary>Reads, records and parses the sidecar.</summary>
+        /// <returns>Success, with the sidecar in <see cref="_sidecar"/>; or why there is none.</returns>
+        private Result ReadSidecar()
+        {
+            VfsPath path = request.MetaPath;
+            Result<ReadOnlyMemory<byte>> read = ImportContext.ReadWhole(request.Files, _reads, path, AssetMeta.MaxBytes, ImportContext.SidecarLimit);
+            if (!read.TryGetValue(out _sidecarBytes))
+            {
+                // Its length is the only thing about the file itself that a read refuses.
+                return read.Error.Kind == ErrorKind.InvalidData
+                    ? Refuse(ErrorKind.InvalidData, "BEC1002", $"the sidecar is longer than the limit of {AssetMeta.MaxBytes} bytes")
+                    : Named(path, read.Error);
+            }
+
+            Result<AssetMeta> parsed = AssetMeta.Read(_sidecarBytes.Span, path, out ImportDiagnostic problem);
+            if (!parsed.TryGetValue(out _sidecar))
+            {
+                _diagnostics.Add(problem);
+                return parsed.Error;
+            }
+
+            return Result.Success;
+        }
+
+        /// <summary>Has the importer check the sidecar's settings and bring them to its current version.</summary>
+        /// <returns>The sidecar with the canonical settings, or why there are none.</returns>
+        private Result<AssetMeta> NormalizeSettings(AssetMeta sidecar, RegisteredImporter registered)
+        {
+            using var settings = JsonDocument.Parse(sidecar.Settings);
+            Result<ReadOnlyMemory<byte>> normalized = registered.Importer.NormalizeSettings(settings.RootElement, sidecar.SettingsVersion);
+            if (!normalized.TryGetValue(out ReadOnlyMemory<byte> canonical))
+            {
+                return Named(source, normalized.Error);
+            }
+
+            try
+            {
+                return sidecar.WithSettings(registered.Info.SettingsVersion, canonical);
+            }
+            catch (ArgumentException exception)
+            {
+                return new EngineError(
+                    ErrorKind.Unspecified,
+                    $"{request.MetaPath}: the importer '{sidecar.Importer}' gave settings that a sidecar can't have: {exception.Message}");
+            }
+        }
+
+        /// <summary>Writes the new sidecar to memory and compares it with the file.</summary>
+        /// <returns>The successful result, still without what was read and reported; or why the sidecar can't be written.</returns>
+        private Result<SourceImportResult> Finish(AssetMeta meta, OutputCollector outputs)
+        {
+            byte[] canonical;
+            try
+            {
+                canonical = meta.ToJson();
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Refuse(ErrorKind.InvalidData, "BEC1002", exception.Message);
+            }
+
+            return new SourceImportResult
+            {
+                Meta = meta,
+                MetaChanged = !_sidecarBytes.Span.SequenceEqual(canonical),
+                Outputs = outputs.GetOutputs(),
+                Reads = [],
+                Diagnostics = [],
+            };
+        }
+
+        /// <summary>Reports a problem of the sidecar as an error, and gives it as the failure of the run.</summary>
+        private EngineError Refuse(ErrorKind kind, string code, string message)
+        {
+            _diagnostics.Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = code, Message = message, File = request.MetaPath });
+            return new EngineError(kind, $"{request.MetaPath}: {message}");
+        }
+
+        /// <summary>Puts a path in front of an error's message, unless the message quotes it already.</summary>
+        private static EngineError Named(VfsPath path, EngineError error) => error.Message.Contains($"'{path}'", StringComparison.Ordinal)
+            ? error
+            : new EngineError(error.Kind, $"{path}: {error.Message}", error.NativeCode);
+    }
+}

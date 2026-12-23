@@ -1,0 +1,51 @@
+using System.Collections.Generic;
+using BrutalEngine.Core;
+using BrutalEngine.Importers.Meta;
+
+namespace BrutalEngine.Importers;
+
+/// <summary>What <see cref="SourceImport.Run"/> made of a source, or why it couldn't.</summary>
+/// <remarks>
+/// As <see cref="SourceImport.Run"/> returns it, immutable and safe to use from any thread, as long as nothing changes the
+/// memory of the outputs. Equality is compiler-generated: the lists compare by reference, not by content.
+/// </remarks>
+public sealed record SourceImportResult
+{
+    /// <summary>Gets why the import failed.</summary>
+    /// <value><see langword="null"/> when it succeeded.</value>
+    public EngineError? Error { get; init; }
+
+    /// <summary>Gets the sidecar as it should be.</summary>
+    /// <value>
+    /// After a success, the sidecar with the importer's current settings version, the settings in their canonical form, and
+    /// the assets that were produced, new ones included. An asset that wasn't produced isn't in it, except the main one,
+    /// which a sidecar can't be without. After a failure, the sidecar as it was read, or <see langword="null"/> when it
+    /// couldn't be.
+    /// </value>
+    public AssetMeta? Meta { get; init; }
+
+    /// <summary>Gets whether the sidecar's file should be written again.</summary>
+    /// <value>
+    /// Whether what <see cref="AssetMeta.ToJson"/> gives for <see cref="Meta"/> differs from the bytes of the file, by its
+    /// layout alone too. Always <see langword="false"/> after a failure.
+    /// </value>
+    public bool MetaChanged { get; init; }
+
+    /// <summary>Gets the cooked assets.</summary>
+    /// <value>In ordinal order of their names, so the main one is first; empty after a failure.</value>
+    public required IReadOnlyList<ImportOutput> Outputs { get; init; }
+
+    /// <summary>Gets everything that was read, and what was looked for in vain. The outputs depend on it.</summary>
+    /// <value>
+    /// In ordinal order of the paths, each path once. The sidecar is always among them, unless the file system couldn't say
+    /// what is there. After a failure, what was read until then: the source can be imported again once one of them changes.
+    /// </value>
+    public required IReadOnlyList<ImportRead> Reads { get; init; }
+
+    /// <summary>Gets the problems to show to people.</summary>
+    /// <value>
+    /// In the order they were reported, also after a failure. Of what the importer reported, the first 1,000. A failure
+    /// doesn't always have one, so show <see cref="Error"/> too.
+    /// </value>
+    public required IReadOnlyList<ImportDiagnostic> Diagnostics { get; init; }
+}

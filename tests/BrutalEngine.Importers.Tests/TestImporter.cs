@@ -7,8 +7,8 @@ using BrutalEngine.Core;
 namespace BrutalEngine.Importers.Tests;
 
 /// <summary>
-/// An importer that declares whatever a test gives it, accepts any settings as <c>{}</c> and imports nothing. Not
-/// sealed: a test that needs two importer types derives the second.
+/// An importer that declares whatever a test gives it, and accepts any settings as <c>{}</c> and imports nothing, unless
+/// a test says otherwise. Not sealed: a test that needs two importer types derives the second.
 /// </summary>
 internal class TestImporter : IImporter
 {
@@ -32,6 +32,12 @@ internal class TestImporter : IImporter
     /// <summary>How often <see cref="Info"/> was read.</summary>
     public int InfoReads { get; private set; }
 
+    /// <summary>What <see cref="NormalizeSettings"/> does.</summary>
+    public Func<JsonElement, int, Result<ReadOnlyMemory<byte>>> Normalizing { get; init; } = (_, _) => new("{}"u8.ToArray());
+
+    /// <summary>What <see cref="Import"/> does.</summary>
+    public Func<ImportContext, Result> Importing { get; init; } = _ => Result.Success;
+
     public ImporterInfo Info
     {
         get
@@ -51,8 +57,7 @@ internal class TestImporter : IImporter
         MainKind = AssetKind.FromCode("test"),
     };
 
-    public Result<ReadOnlyMemory<byte>> NormalizeSettings(JsonElement settings, int settingsVersion) =>
-        new("{}"u8.ToArray());
+    public Result<ReadOnlyMemory<byte>> NormalizeSettings(JsonElement settings, int settingsVersion) => Normalizing(settings, settingsVersion);
 
-    public Result Import(ImportContext context) => Result.Success;
+    public Result Import(ImportContext context) => Importing(context);
 }

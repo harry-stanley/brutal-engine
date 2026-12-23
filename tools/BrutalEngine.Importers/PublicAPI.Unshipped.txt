@@ -141,6 +141,39 @@ BrutalEngine.Importers.Meta.AssetMetaEntry.Kind.get -> BrutalEngine.Assets.Asset
 BrutalEngine.Importers.Meta.AssetMetaEntry.Kind.init -> void
 BrutalEngine.Importers.Meta.AssetMetaEntry.Name.get -> string!
 BrutalEngine.Importers.Meta.AssetMetaEntry.Name.init -> void
+BrutalEngine.Importers.SourceImport
+BrutalEngine.Importers.SourceImportRequest
+BrutalEngine.Importers.SourceImportRequest.<Clone>$() -> BrutalEngine.Importers.SourceImportRequest!
+BrutalEngine.Importers.SourceImportRequest.AllowNewOutputs.get -> bool
+BrutalEngine.Importers.SourceImportRequest.AllowNewOutputs.init -> void
+BrutalEngine.Importers.SourceImportRequest.CancellationToken.get -> System.Threading.CancellationToken
+BrutalEngine.Importers.SourceImportRequest.CancellationToken.init -> void
+BrutalEngine.Importers.SourceImportRequest.Equals(BrutalEngine.Importers.SourceImportRequest? other) -> bool
+BrutalEngine.Importers.SourceImportRequest.Files.get -> BrutalEngine.Platform.Vfs.VirtualFileSystem!
+BrutalEngine.Importers.SourceImportRequest.Files.init -> void
+BrutalEngine.Importers.SourceImportRequest.Limits.get -> BrutalEngine.Importers.ImportLimits!
+BrutalEngine.Importers.SourceImportRequest.Limits.init -> void
+BrutalEngine.Importers.SourceImportRequest.MetaPath.get -> BrutalEngine.Platform.Vfs.VfsPath
+BrutalEngine.Importers.SourceImportRequest.MetaPath.init -> void
+BrutalEngine.Importers.SourceImportRequest.Registry.get -> BrutalEngine.Importers.ImporterRegistry!
+BrutalEngine.Importers.SourceImportRequest.Registry.init -> void
+BrutalEngine.Importers.SourceImportRequest.SourceImportRequest() -> void
+BrutalEngine.Importers.SourceImportResult
+BrutalEngine.Importers.SourceImportResult.<Clone>$() -> BrutalEngine.Importers.SourceImportResult!
+BrutalEngine.Importers.SourceImportResult.Diagnostics.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Importers.ImportDiagnostic>!
+BrutalEngine.Importers.SourceImportResult.Diagnostics.init -> void
+BrutalEngine.Importers.SourceImportResult.Equals(BrutalEngine.Importers.SourceImportResult? other) -> bool
+BrutalEngine.Importers.SourceImportResult.Error.get -> BrutalEngine.Core.EngineError?
+BrutalEngine.Importers.SourceImportResult.Error.init -> void
+BrutalEngine.Importers.SourceImportResult.Meta.get -> BrutalEngine.Importers.Meta.AssetMeta?
+BrutalEngine.Importers.SourceImportResult.Meta.init -> void
+BrutalEngine.Importers.SourceImportResult.MetaChanged.get -> bool
+BrutalEngine.Importers.SourceImportResult.MetaChanged.init -> void
+BrutalEngine.Importers.SourceImportResult.Outputs.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Importers.ImportOutput>!
+BrutalEngine.Importers.SourceImportResult.Outputs.init -> void
+BrutalEngine.Importers.SourceImportResult.Reads.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Importers.ImportRead>!
+BrutalEngine.Importers.SourceImportResult.Reads.init -> void
+BrutalEngine.Importers.SourceImportResult.SourceImportResult() -> void
 override BrutalEngine.Importers.ImportDiagnostic.GetHashCode() -> int
 override BrutalEngine.Importers.ImportLimits.Equals(object? obj) -> bool
 override BrutalEngine.Importers.ImportLimits.GetHashCode() -> int
@@ -154,6 +187,12 @@ override BrutalEngine.Importers.Meta.AssetMeta.Equals(object? obj) -> bool
 override BrutalEngine.Importers.Meta.AssetMeta.GetHashCode() -> int
 override BrutalEngine.Importers.Meta.AssetMeta.ToString() -> string!
 override BrutalEngine.Importers.Meta.AssetMetaEntry.GetHashCode() -> int
+override BrutalEngine.Importers.SourceImportRequest.Equals(object? obj) -> bool
+override BrutalEngine.Importers.SourceImportRequest.GetHashCode() -> int
+override BrutalEngine.Importers.SourceImportRequest.ToString() -> string!
+override BrutalEngine.Importers.SourceImportResult.Equals(object? obj) -> bool
+override BrutalEngine.Importers.SourceImportResult.GetHashCode() -> int
+override BrutalEngine.Importers.SourceImportResult.ToString() -> string!
 static BrutalEngine.Importers.ImportDiagnostic.operator !=(BrutalEngine.Importers.ImportDiagnostic left, BrutalEngine.Importers.ImportDiagnostic right) -> bool
 static BrutalEngine.Importers.ImportDiagnostic.operator ==(BrutalEngine.Importers.ImportDiagnostic left, BrutalEngine.Importers.ImportDiagnostic right) -> bool
 static BrutalEngine.Importers.ImportLimits.operator !=(BrutalEngine.Importers.ImportLimits? left, BrutalEngine.Importers.ImportLimits? right) -> bool
@@ -171,6 +210,11 @@ static BrutalEngine.Importers.Meta.AssetMeta.operator !=(BrutalEngine.Importers.
 static BrutalEngine.Importers.Meta.AssetMeta.operator ==(BrutalEngine.Importers.Meta.AssetMeta? left, BrutalEngine.Importers.Meta.AssetMeta? right) -> bool
 static BrutalEngine.Importers.Meta.AssetMetaEntry.operator !=(BrutalEngine.Importers.Meta.AssetMetaEntry left, BrutalEngine.Importers.Meta.AssetMetaEntry right) -> bool
 static BrutalEngine.Importers.Meta.AssetMetaEntry.operator ==(BrutalEngine.Importers.Meta.AssetMetaEntry left, BrutalEngine.Importers.Meta.AssetMetaEntry right) -> bool
+static BrutalEngine.Importers.SourceImport.Run(BrutalEngine.Importers.SourceImportRequest! request) -> BrutalEngine.Importers.SourceImportResult!
+static BrutalEngine.Importers.SourceImportRequest.operator !=(BrutalEngine.Importers.SourceImportRequest? left, BrutalEngine.Importers.SourceImportRequest? right) -> bool
+static BrutalEngine.Importers.SourceImportRequest.operator ==(BrutalEngine.Importers.SourceImportRequest? left, BrutalEngine.Importers.SourceImportRequest? right) -> bool
+static BrutalEngine.Importers.SourceImportResult.operator !=(BrutalEngine.Importers.SourceImportResult? left, BrutalEngine.Importers.SourceImportResult? right) -> bool
+static BrutalEngine.Importers.SourceImportResult.operator ==(BrutalEngine.Importers.SourceImportResult? left, BrutalEngine.Importers.SourceImportResult? right) -> bool
 ~override BrutalEngine.Importers.ImportDiagnostic.Equals(object obj) -> bool
 ~override BrutalEngine.Importers.ImportDiagnostic.ToString() -> string
 ~override BrutalEngine.Importers.ImportOutput.Equals(object obj) -> bool
