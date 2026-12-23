@@ -2,12 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Text;
+using System.Text.RegularExpressions;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Materials;
 using BrutalEngine.Rendering2D.Materials.Internal;
+using CsCheck;
 using Xunit;
+using Xunit.Sdk;
 
 namespace BrutalEngine.Rendering2D.Tests.Materials;
 
@@ -17,6 +21,7 @@ public sealed class MaterialPayloadTests
     private const string Shader = "5d6a0c3e-1f2b-4c8d-9e7a-0b1c2d3e4f50";
     private const string Noise = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
     private const string Ramp = "00000000-0000-0000-0000-000000000007";
+    private const ulong Seed = 0x5EED_1040;
 
     // The assets that the test payloads name, and one that none does.
     private static readonly AssetId[] _all =
@@ -321,6 +326,46 @@ public sealed class MaterialPayloadTests
         Assert.Equal(("first", "one"), (content.Parameters[0].Name, content.Textures[0].Name));
     }
 
+    [Fact]
+    public void AnyBytes_NeverThrow()
+    {
+        byte[][] valid =
+        [
+            Pairs.Build(),
+            new MaterialPayloadBuilder().Build(),
+            (MaterialPayloadBuilder.BuiltIn(1) with { Parameters = [.. _bitmapText.Select(p => (p.Name, p.Type, _zero, p.Min, p.Max))] }).Build(),
+            (MaterialPayloadBuilder.BuiltIn(2) with { Parameters = [.. _sdfText.Select(p => (p.Name, p.Type, _zero, p.Min, p.Max))] }).Build(),
+        ];
+        SortedDictionary<string, int> reached = [];
+        for (uint stream = 0; stream < 20_000; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            byte[] payload = Damaged(valid[Next(pcg, valid.Length)], pcg);
+            int missing = Next(pcg, 20);
+            AssetId[] dependencies = [.. _all.Where((_, place) => place != missing)];
+            (string? failure, MaterialParameter2D[] parameters, MaterialTextureEntry[] textures) = SecondReader(payload, dependencies);
+
+            Result<MaterialPayloadContent> read = MaterialPayload.Read(payload, dependencies);
+
+            bool same = read.TryGetValue(out MaterialPayloadContent? content)
+                ? failure is null && content.Parameters.SequenceEqual(parameters) && content.Textures.SequenceEqual(textures)
+                : failure is not null && read.Error.Kind == ErrorKind.InvalidData
+                    && read.Error.Message.StartsWith("material payload: " + failure, StringComparison.Ordinal);
+            if (!same)
+            {
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}): expected {failure ?? "success"}, got {read} for {Convert.ToHexStringLower(payload)}");
+            }
+
+            string check = Regex.Replace(failure ?? "valid", "[0-9a-f]{8}-[0-9a-f-]{27}|[0-9]+", "#");
+            reached[check] = reached.GetValueOrDefault(check) + 1;
+        }
+
+        // Valid payloads and each of the 20 failures that the second reader tells apart, each a number of times.
+        string reach = string.Join("; ", reached.Select(r => $"{r.Key}: {r.Value}"));
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached.Count == 21 && reached.Values.Min() >= 20, reach);
+    }
+
     private static Result<MaterialPayloadContent> Read(byte[] payload) => MaterialPayload.Read(payload, _all);
 
     // Pairs with changes: an offset, a size and a value each.
@@ -341,5 +386,129 @@ public sealed class MaterialPayloadTests
 
         Assert.True(read.IsFailure, read.ToString());
         Assert.Equal((ErrorKind.InvalidData, "material payload: " + message), (read.Error.Kind, read.Error.Message));
+    }
+
+    // One to three changes behind the header: a byte, a float, or a name or an id taken from another record.
+    private static byte[] Damaged(byte[] valid, PCG pcg)
+    {
+        byte[] p = [.. valid];
+        uint[] floats = [0x8000_0000, 0x7FC0_0000, 0x7F80_0000, 0x3F80_0000, 0xBF80_0000, 0x3F00_0000];
+        for (int i = Next(pcg, 3); i >= 0; i--)
+        {
+            int parameter = 32 + (32 * Next(pcg, p[5]));
+            int texture = 32 + (32 * p[5]) + (24 * Next(pcg, Math.Max(1, (int)p[6])));
+            switch (Next(pcg, 6))
+            {
+                case 0:
+                    MaterialPayloadBuilder.Replace(p, parameter + 8 + (4 * Next(pcg, 6)), 4, floats[Next(pcg, floats.Length)]);
+                    break;
+                case 1:
+                    p.AsSpan(32 + (32 * Next(pcg, p[5])), 5).CopyTo(p.AsSpan(parameter));
+                    break;
+                case 2 when p[6] > 0:
+                    int from = 32 + (32 * p[5]) + (24 * Next(pcg, p[6]));
+                    int part = Next(pcg, 2);
+                    p.AsSpan(from + (8 * part), part == 0 ? 5 : 16).CopyTo(p.AsSpan(texture + (8 * part)));
+                    break;
+                case 3 when p[6] > 0:
+                    p.AsSpan(texture + 8, 16).Clear();
+                    break;
+                default:
+                    p[32 + Next(pcg, p.Length - 32)] = (byte)Next(pcg, Next(pcg, 2) == 0 ? 6 : 256);
+                    break;
+            }
+        }
+
+        return p;
+    }
+
+    private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
+
+    // Reads what follows a valid header a second time, from the note: the start of the first failure's message, or null and
+    // the entries.
+    private static (string? Failure, MaterialParameter2D[] Parameters, MaterialTextureEntry[] Textures) SecondReader(byte[] p, AssetId[] dependencies)
+    {
+        List<MaterialParameter2D> parameters = [];
+        List<MaterialTextureEntry> textures = [];
+        string strings = Encoding.Latin1.GetString(p[(32 + (32 * p[5]) + (24 * p[6]))..]);
+        return (Failure(), [.. parameters], [.. textures]);
+
+        string? Failure()
+        {
+            string entryPoint = strings[..p[24]];
+            if (!entryPoint.All(IsNameCharacter) || (entryPoint.Length > 0 && char.IsAsciiDigit(entryPoint[0])))
+            {
+                return "EntryPoint byte";
+            }
+
+            for (int i = 0; i < p[5]; i++)
+            {
+                int at = 32 + (32 * i);
+                if (NameFailure(at, $"Parameter{i} ", parameters.Select(q => q.Name), out string name) is { } failure)
+                {
+                    return failure;
+                }
+
+                float[] n = [.. Enumerable.Range(0, 6).Select(j => BitConverter.ToSingle(p, at + 8 + (4 * j)))];
+                int used = p[at + 5] switch { 0 or 4 => 1, 1 => 2, _ => 4 };
+                bool fits = n.All(float.IsFinite) && n[4] <= n[5] && n[..used].All(v => v >= n[4] && v <= n[5]) && n[used..4].All(v => v == 0f)
+                    && (p[at + 5] != 3 || (n[4] == 0f && n[5] == 1f))
+                    && (p[at + 5] != 4 || ((float[])[n[0], n[4], n[5]]).All(v => v == MathF.Round(v) && v is >= -16_777_216f and <= 16_777_216f));
+                if (p[at + 5] > 4 || p[at + 6] + p[at + 7] != 0 || !fits)
+                {
+                    return p[at + 5] > 4 ? $"Parameter{i}: {p[at + 5]} is not" : p[at + 6] + p[at + 7] != 0 ? $"Parameter{i} Reserved" : $"Parameter{i}: ";
+                }
+
+                if (p[2] != 0)
+                {
+                    (string Name, byte Type, float Min, float Max) declared = (p[2] == 1 ? _bitmapText : _sdfText).FirstOrDefault(q => q.Name == name);
+                    if (declared != (name, p[at + 5], n[4], n[5]))
+                    {
+                        return declared.Name is null ? $"Parameter{i} Name isn't" : declared.Type != p[at + 5] ? $"Parameter{i} Type" : $"Parameter{i} Min";
+                    }
+                }
+
+                parameters.Add(new() { Name = name, Type = (MaterialParameterType)p[at + 5], Value = new Vector4(n[0], n[1], n[2], n[3]), Min = n[4], Max = n[5] });
+            }
+
+            for (int i = 0; i < p[6]; i++)
+            {
+                int at = 32 + (32 * p[5]) + (24 * i);
+                if (NameFailure(at, $"Texture{i} ", textures.Select(q => q.Name), out string name) is { } failure)
+                {
+                    return failure;
+                }
+
+                _ = AssetId.TryParse(new Guid(p.AsSpan(at + 8, 16), bigEndian: true).ToString(), out AssetId id); // all zero: none
+                string? broken = p[at + 5] + p[at + 6] + p[at + 7] != 0 ? "Reserved"
+                    : id == default ? "Id is none"
+                    : textures.Any(q => q.Id == id) ? $"Id {id} is also"
+                    : !dependencies.Contains(id) ? $"Id {id}, expected" : null;
+                if (broken is not null)
+                {
+                    return $"Texture{i} {broken}";
+                }
+
+                textures.Add(new() { Name = name, Id = id });
+            }
+
+            return p[2] == 0 && !dependencies.Contains(AssetId.Parse(Shader)) ? "Shader" : null;
+        }
+
+        string? NameFailure(int at, string entry, IEnumerable<string> earlier, out string name)
+        {
+            int length = p[at + 4];
+            long end = BitConverter.ToUInt32(p, at) + (long)length;
+            name = "";
+            if (length is 0 or > 64 || end > strings.Length)
+            {
+                return length is 0 or > 64 ? $"{entry}NameLength {length}, " : $"{entry}NameLength {length} from";
+            }
+
+            name = strings[(int)(end - length)..(int)end];
+            return !name.All(IsNameCharacter) ? entry + "Name byte" : earlier.Contains(name) ? entry + "Name is also" : null;
+        }
+
+        static bool IsNameCharacter(char c) => c == '_' || char.IsAsciiLetterOrDigit(c);
     }
 }
