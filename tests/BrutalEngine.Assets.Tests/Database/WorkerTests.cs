@@ -137,6 +137,33 @@ public sealed class WorkerTests : IDisposable
         Assert.Equal([1, 4, 6, 3, 5, 2, 7], Calls());
     }
 
+    // Asset 3 is loaded for 2, at High. When it has arrived, the worker holds 5, and 2 can run. Its second load doesn't change
+    // its priority.
+    [Fact]
+    public void Dependencies_HaveThePriorityOfTheRequest()
+    {
+        Create("1: 2:3 3: 4: 5: 6:");
+        _held.Add(1);
+        _heldLater.Add(5);
+        _ = Load(1);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        _ = Load(6);
+        AssetHandle<Hero> hero = Load(2, AssetPriority.High);
+        _ = Load(5, AssetPriority.Low);
+        Database.ProcessCompletions();
+        Assert.Equal(hero, Load(2, AssetPriority.Low));
+
+        _gate.Open();
+        _second.WaitUntilHeld();
+        AssetHandle<Hero> last = Load(4);
+        Database.ProcessCompletions();
+        _second.Open();
+        ProcessUntil(() => Database.GetState(last) == AssetState.Loaded);
+
+        Assert.Equal([1, 3, 6, 5, 2, 4], Calls());
+    }
+
     // The worker holds asset 1, which is asked for itself or for asset 2.
     [Theory]
     [InlineData(1)]
@@ -337,7 +364,8 @@ public sealed class WorkerTests : IDisposable
         Assert.Equal(3, _heroes.Calls.Count);
     }
 
-    // It is released while it waits, what it waits for is loaded by LoadNow, and then it is loaded again.
+    // It is released while it waits, and loaded again: first while it still has to wait, and then when LoadNow has loaded what
+    // it waited for.
     [Fact]
     public void WaitingAsset_RevivedWhenItCouldRun_Loads()
     {
@@ -348,6 +376,9 @@ public sealed class WorkerTests : IDisposable
         Database.ProcessCompletions();
         _gate.WaitUntilHeld();
         Database.Release(hero);
+        Assert.Equal(hero, Load(1));
+        Database.ProcessCompletions();
+        Database.Release(hero);
         _ = Database.LoadNow<Hero>(Id(2)).Value;
 
         Assert.Equal(hero, Load(1));
@@ -357,6 +388,24 @@ public sealed class WorkerTests : IDisposable
 
         Assert.Equal([9, 2, 1], Calls());
         Assert.Equal((1, 2), (Record(1).References, Record(2).References));
+    }
+
+    // Asset 4 can't get another reference, so the lookup of asset 1 throws after 3 and 2 were looked up.
+    [Fact]
+    public void LookupThrows_HandsNothingOver()
+    {
+        Create("1:2,4 2:3 3: 4: 5:");
+        _ = Database.LoadNow<Hero>(Id(4)).Value;
+        AssetHandle<Hero>[] heroes = [Load(1), Load(5)];
+        Record(4).References = int.MaxValue;
+
+        Assert.Throws<InvalidOperationException>(Database.ProcessCompletions);
+        ProcessUntil(() => Database.GetState(heroes[1]) == AssetState.Loaded);
+
+        Assert.Equal(AssetState.Failed, Database.GetState(heroes[0]));
+        Assert.Equal([4, 5], Calls());
+        Assert.All([2, 3], number => Assert.False(Database.TryGetRecord(Id(number), out _)));
+        Record(4).References = 1;
     }
 
     // Asset 3 fails first and then 2. When the worker holds 4, both results have arrived.
