@@ -418,6 +418,19 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         }
     }
 
+    // What a call leaves over serves the next ones, so SDL never holds a whole block more than it has played.
+    [Fact]
+    public void DiskDriver_LessThanOneBlockWaits()
+    {
+        long rendered = 0;
+        TestRenderer renderer = new(destination => WriteRamp(destination, ref rendered));
+
+        float[] file = PlayToFile(renderer, (_, _) => renderer.WaitForCalls(40), period: 64);
+
+        int start = Array.FindIndex(file, sample => sample != 0f);
+        Assert.InRange(rendered - (file.Length - start), 0, (256 * 2) - 1);
+    }
+
     // The renderer isn't called again, the process lives, what it had written before is still played, and the first poll
     // says why the rest is silent.
     [Fact]
@@ -579,12 +592,12 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
     private static void SetHint(string name, string value) => Assert.NotEqual(0, Sdl.PInvoke.SetHint(name, value));
 
     // Plays through the disk driver until the test has what it needs, and returns what the closed file holds.
-    private float[] PlayToFile(TestRenderer renderer, Action<IAudioDevice, string> wait)
+    private float[] PlayToFile(TestRenderer renderer, Action<IAudioDevice, string> wait, int period = 1000)
     {
         string path = Path.Combine(Path.GetTempPath(), $"brutalengine-audio-{Guid.NewGuid():N}.raw");
         try
         {
-            IAudioBackend backend = Create("disk", period: 1000);
+            IAudioBackend backend = Create("disk", period);
             SetHint(Sdl.Constants.HintAudioDiskOutputFile, path);
             using (IAudioDevice device = backend.OpenDevice(new(null, 48_000, null), renderer).Value)
             {
