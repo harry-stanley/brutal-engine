@@ -123,6 +123,7 @@ public readonly ref struct AssetLoadContext
     /// returns anyway is released unused.
     /// </summary>
     /// <exception cref="InvalidOperationException">This is <c>default(AssetLoadContext)</c>.</exception>
+    /// <remarks>The database doesn't cancel it yet: a result that nobody wants is released when it arrives.</remarks>
     public CancellationToken CancellationToken => _resolver is null ? throw NotCreated() : _cancellationToken;
 
     /// <summary>
