@@ -321,7 +321,7 @@ public sealed class ImportContext
         Result<IReadOnlyList<VfsEntry>> listed = _files.List(directory);
         if (!listed.TryGetValue(out IReadOnlyList<VfsEntry>? entries))
         {
-            return RecordIfAbsent(directory, listed.Error);
+            return RecordIfAbsent(_reads, directory, listed.Error);
         }
 
         VfsEntry[] sorted = DirectoryListing.Sort(entries);
@@ -449,11 +449,12 @@ public sealed class ImportContext
     }
 
     /// <summary>Records that nothing was found at a path, when that is what the file system's failure says.</summary>
+    /// <param name="reads">Where it is recorded.</param>
     /// <param name="path">The path.</param>
     /// <param name="error">The file system's failure.</param>
     /// <returns>That failure; or that something was there before.</returns>
-    private EngineError RecordIfAbsent(VfsPath path, EngineError error) =>
-        error.Kind == ErrorKind.NotFound && _reads.AddAbsent(path).TryGetError(out EngineError changed) ? changed : error;
+    private static EngineError RecordIfAbsent(ReadRecorder reads, VfsPath path, EngineError error) =>
+        error.Kind == ErrorKind.NotFound && reads.AddAbsent(path).TryGetError(out EngineError changed) ? changed : error;
 
     /// <summary>Reads a file and records what was found.</summary>
     /// <param name="path">The file's path.</param>
@@ -466,12 +467,6 @@ public sealed class ImportContext
             return refused;
         }
 
-        Result<Stream> opened = _files.OpenRead(path);
-        if (!opened.TryGetValue(out Stream? stream))
-        {
-            return RecordIfAbsent(path, opened.Error);
-        }
-
         long left = Limits.MaxReadBytes - _readBytes;
         long max = role switch
         {
@@ -479,6 +474,40 @@ public sealed class ImportContext
             FileRole.File => Math.Min(left, Array.MaxLength),
             _ => AssetMeta.MaxBytes,
         };
+        string limit = role == FileRole.Sidecar ? SidecarLimit
+            : role == FileRole.Source && max == Limits.MaxSourceBytes ? SourceLimit
+            : max == left ? $"the {left} left of the MaxReadBytes of {Limits.MaxReadBytes}"
+            : $"the {max} that an array can hold";
+        Result<ReadOnlyMemory<byte>> read = ReadWhole(_files, _reads, path, max, limit);
+        if (read.TryGetValue(out ReadOnlyMemory<byte> contents))
+        {
+            // A sidecar is held to its own limit alone.
+            _readBytes += role == FileRole.Sidecar ? 0 : contents.Length;
+        }
+
+        return read;
+    }
+
+    /// <summary>What the message about a sidecar that is too long says it is over.</summary>
+    internal static string SidecarLimit => $"the {AssetMeta.MaxBytes} that a sidecar may have";
+
+    private string SourceLimit => $"the MaxSourceBytes of {Limits.MaxSourceBytes}";
+
+    /// <summary>Reads a whole file and records what was found, whatever import it is for.</summary>
+    /// <param name="files">Where it is read from.</param>
+    /// <param name="reads">Where it is recorded.</param>
+    /// <param name="path">The file's path.</param>
+    /// <param name="max">The most bytes it may have: at most <see cref="Array.MaxLength"/>.</param>
+    /// <param name="limit">That limit in words, for the message.</param>
+    /// <returns>As <see cref="ReadFile"/> documents, for a file that may be opened.</returns>
+    internal static Result<ReadOnlyMemory<byte>> ReadWhole(VirtualFileSystem files, ReadRecorder reads, VfsPath path, long max, string limit)
+    {
+        Result<Stream> opened = files.OpenRead(path);
+        if (!opened.TryGetValue(out Stream? stream))
+        {
+            return RecordIfAbsent(reads, path, opened.Error);
+        }
+
         Result<byte[]?> read = ReadToEnd(stream, path, max, out long length, out bool isExact);
         if (!read.TryGetValue(out byte[]? contents))
         {
@@ -486,26 +515,17 @@ public sealed class ImportContext
         }
 
         // Recorded only now that the stream is closed: a file that couldn't be closed is an I/O failure like any other.
-        Result recorded = contents is null ? _reads.AddTooLong(path, length, isExact) : _reads.AddFile(path, contents);
+        Result recorded = contents is null ? reads.AddTooLong(path, length, isExact) : reads.AddFile(path, contents);
         if (recorded.TryGetError(out EngineError changed))
         {
             return changed;
         }
 
-        if (contents is null)
-        {
-            string over = role == FileRole.Sidecar ? $"the {max} that a sidecar may have"
-                : role == FileRole.Source && max == Limits.MaxSourceBytes ? $"the MaxSourceBytes of {max}"
-                : max == left ? $"the {left} left of the MaxReadBytes of {Limits.MaxReadBytes}"
-                : $"the {max} that an array can hold";
-            return new EngineError(
+        return contents is null
+            ? new EngineError(
                 ErrorKind.InvalidData,
-                $"'{path}' is too long: its length is {(isExact ? string.Empty : "at least ")}{length}, over {over}");
-        }
-
-        // A sidecar is held to its own limit alone.
-        _readBytes += role == FileRole.Sidecar ? 0 : contents.Length;
-        return new ReadOnlyMemory<byte>(contents);
+                $"'{path}' is too long: its length is {(isExact ? string.Empty : "at least ")}{length}, over {limit}")
+            : new ReadOnlyMemory<byte>(contents);
     }
 
     /// <summary>Reads a stream to its end, or until it is too long, and disposes it, whatever happens.</summary>
