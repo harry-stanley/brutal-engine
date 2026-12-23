@@ -14,8 +14,9 @@ namespace BrutalEngine.Rendering2D.Materials.Internal;
 /// <remarks>
 /// The payload is little-endian, whatever the machine is. A header from <see cref="Read"/> fits its payload: the tables and
 /// the string table are inside it, with room between them for the shortest code of every entry point. What they hold isn't
-/// checked here, except for the compiler tag. The source's hash isn't checked at all: there is no source to compare it
-/// with. Immutable; any thread may use it.
+/// checked here, except for the compiler tag. So a gap between the last code and the string table isn't seen either, though
+/// none is allowed: only the entry points' table tells where the code ends. The source's hash isn't checked at all: there is
+/// no source to compare it with. Immutable; any thread may use it.
 /// </remarks>
 internal readonly record struct ShaderHeader
 {

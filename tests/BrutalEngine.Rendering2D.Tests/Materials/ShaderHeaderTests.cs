@@ -15,6 +15,9 @@ public sealed class ShaderHeaderTests
 {
     private const ulong Seed = 0x5EED_0974;
 
+    private static readonly byte[] _longCode = [.. ShaderPayloadBuilder.ShortestCode, .. new byte[39_980]];
+
+    // The payloads that are damaged at random and read over and over; "long" is only read once, for its size.
     private static readonly string[] _payloads =
         ["smallest", "smallest, row-major", "example", "compute", "no strings", "largest", "largest, row-major"];
 
@@ -118,6 +121,7 @@ public sealed class ShaderHeaderTests
     [InlineData("example", 2, 1, 1, 16, ShaderStages.Vertex | ShaderStages.Fragment, true, 164, 19)]
     [InlineData("compute", 1, 0, 0, 4, ShaderStages.Compute, false, 100, 4)]
     [InlineData("no strings", 1, 0, 0, 0, ShaderStages.None, false, 92, 0)]
+    [InlineData("long", 2, 0, 0, 0, ShaderStages.None, false, 80_096, 80_008)] // both above 65,535
     [InlineData("largest", 16, 256, 32, 256, ShaderStages.Vertex | ShaderStages.Fragment | ShaderStages.Compute, false, 5232, 1176)]
     [InlineData("largest, row-major", 16, 256, 32, 256, ShaderStages.Vertex | ShaderStages.Fragment | ShaderStages.Compute, true, 5232, 1176)]
     public void Read_ValidPayload_ReturnsEveryField(
@@ -142,7 +146,9 @@ public sealed class ShaderHeaderTests
 
     // Each row changes fields of the smallest payload, whose string table is 12 bytes at 92: offset, size and new value.
     [Theory]
-    [InlineData(new uint[] { 16, 4, 96, 20, 4, 8 }, 96, 8)] // the table after more code than the shortest
+    // The code ends at 92, so this is a gap. The note allows none, but only the entry points' table tells where the code ends:
+    // whoever reads that table refuses it.
+    [InlineData(new uint[] { 16, 4, 96, 20, 4, 8 }, 96, 8)]
     [InlineData(new uint[] { 40, 4, 4 }, 92, 12)] // the tag up to the table's end
     [InlineData(new uint[] { 44, 2, 12 }, 92, 12)] // the tag is the whole table
     [InlineData(new uint[] { 44, 2, 0, 92, 1, 0xFF }, 92, 12)] // an empty tag, before a byte that isn't UTF-8
@@ -252,8 +258,7 @@ public sealed class ShaderHeaderTests
             Result<ShaderHeader> read = ShaderHeader.Read(payload);
 
             bool same = check == 0
-                ? read.TryGetValue(out ShaderHeader header) && header.BindingCount == payload[6] + (256 * payload[7])
-                    && header.StringTableOffset + header.StringTableLength == payload.Length
+                ? read.TryGetValue(out ShaderHeader header) && header == Fields(payload)
                 : read.TryGetError(out EngineError error) && error.Kind == _checks[check].Kind
                     && error.Message.StartsWith($"shader payload: {_checks[check].Field} ", StringComparison.Ordinal);
             if (!same)
@@ -321,6 +326,10 @@ public sealed class ShaderHeaderTests
             EntryPoints = [("cs", 4, 8, 4, 1, [.. ShaderPayloadBuilder.ShortestCode, 0, 0, 2, 0, 1, 0, 0, 0])],
         },
         "no strings" => new() { SourceHash = new byte[16], CompilerTag = "", EntryPoints = [("", 2, 0, 0, 0, ShaderPayloadBuilder.ShortestCode)] },
+        "long" => new()
+        {
+            EntryPoints = [(new string('v', 40_000), 1, 0, 0, 0, _longCode), (new string('f', 40_000), 2, 0, 0, 0, _longCode)],
+        },
         "largest" => Largest(0),
         "largest, row-major" => Largest(1),
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No such payload."),
@@ -401,24 +410,24 @@ public sealed class ShaderHeaderTests
             return 1;
         }
 
-        int size = U16(10);
-        int stages = U16(12);
-        long tables = 48L + (24 * U16(4)) + (16 * U16(6)) + (12 * U16(8));
+        int size = U16(p, 10);
+        int stages = U16(p, 12);
+        long tables = 48L + (24 * U16(p, 4)) + (16 * U16(p, 6)) + (12 * U16(p, 8));
         bool[] failed =
         [
-            U16(0) == 0,
-            U16(0) > 1,
-            U16(2) != 0,
-            U16(4) is < 1 or > 16,
-            U16(6) > 256,
-            U16(8) > 32,
+            U16(p, 0) == 0,
+            U16(p, 0) > 1,
+            U16(p, 2) != 0,
+            U16(p, 4) is < 1 or > 16,
+            U16(p, 6) > 256,
+            U16(p, 8) > 32,
             !Enumerable.Range(0, 65).Any(words => size == 4 * words),
             stages > 7 || (size == 0 ? stages != 0 : stages == 0),
-            U16(14) is not (0 or 1),
-            U16(46) != 0,
-            U32(16) % 4 != 0 || U32(16) < tables + (20 * U16(4)),
-            U32(16) + U32(20) != p.Length,
-            U32(40) + U16(44) > U32(20),
+            U16(p, 14) is not (0 or 1),
+            U16(p, 46) != 0,
+            U32(p, 16) % 4 != 0 || U32(p, 16) < tables + (20 * U16(p, 4)),
+            U32(p, 16) + U32(p, 20) != p.Length,
+            U32(p, 40) + U16(p, 44) > U32(p, 20),
         ];
         int first = Array.IndexOf(failed, true);
         if (first >= 0)
@@ -427,11 +436,24 @@ public sealed class ShaderHeaderTests
         }
 
         // A decoder replaces what isn't UTF-8, so the bytes don't come back.
-        byte[] tag = p[(int)(U32(16) + U32(40))..][..U16(44)];
+        byte[] tag = p[(int)(U32(p, 16) + U32(p, 40))..][..U16(p, 44)];
         return Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(tag)).SequenceEqual(tag) ? 0 : 15;
-
-        int U16(int at) => p[at] + (256 * p[at + 1]);
-
-        long U32(int at) => U16(at) + (65_536L * U16(at + 2));
     }
+
+    // The fields of a valid header, read a second time.
+    private static ShaderHeader Fields(byte[] p) => new()
+    {
+        EntryPointCount = U16(p, 4),
+        BindingCount = U16(p, 6),
+        VertexInputCount = U16(p, 8),
+        PushConstantSize = U16(p, 10),
+        PushConstantStages = (ShaderStages)U16(p, 12),
+        IsRowMajor = U16(p, 14) == 1,
+        StringTableOffset = (int)U32(p, 16),
+        StringTableLength = (int)U32(p, 20),
+    };
+
+    private static int U16(byte[] p, int at) => p[at] + (256 * p[at + 1]);
+
+    private static long U32(byte[] p, int at) => U16(p, at) + (65_536L * U16(p, at + 2));
 }
