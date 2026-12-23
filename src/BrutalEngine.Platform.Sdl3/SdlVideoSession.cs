@@ -309,9 +309,11 @@ internal sealed class SdlVideoSession : IDisposable
     {
         // A value that is there already is somebody's choice, the environment's or another user's: SDL_SetHint would replace
         // one of its own priority. Recorded only when SDL took the session's, so that no other one is reset.
-        if (Sdl.PInvoke.GetHint(Sdl.Constants.HintJoystickAllowBackgroundEvents) is { } theirs)
+        if (Sdl.PInvoke.GetHint(Sdl.Constants.HintJoystickAllowBackgroundEvents) is not null)
         {
-            log.Information($"The hint {Sdl.Constants.HintJoystickAllowBackgroundEvents} is {theirs} already, from the environment or another user of SDL, and stays so.");
+            // Not the value itself: it can be any text, line breaks included.
+            string state = Sdl.PInvoke.GetHintBoolean(Sdl.Constants.HintJoystickAllowBackgroundEvents, 0) != 0 ? "on" : "off";
+            log.Information($"Gamepad events in the background are {state}: the hint {Sdl.Constants.HintJoystickAllowBackgroundEvents} has a value already, from the environment or another user of SDL, and keeps it.");
         }
         else if (SetHint(Sdl.Constants.HintJoystickAllowBackgroundEvents, BackgroundEventsAllowed, log))
         {
