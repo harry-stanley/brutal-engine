@@ -251,6 +251,28 @@ public sealed class SchedulerTests : IDisposable
         Assert.True(_database.LoadNow<Hero>(Id(1)).IsSuccess);
     }
 
+    // The first failure is the asset's own, and making another one throws. Nothing depends on the asset, so there is none.
+    [Fact]
+    public void LoadNow_OwnFailure_NeedsNoOther()
+    {
+        Mount("1:");
+        _failing.Add(1);
+        AssetHandle<Hero> hero = Load(1);
+        int made = 0;
+        _database.BeforeFailure = () =>
+        {
+            if (++made > 1)
+            {
+                throw new InsufficientMemoryException();
+            }
+        };
+
+        EngineError error = _database.LoadNow<Hero>(Id(1)).Error;
+
+        Assert.Equal(new EngineError(ErrorKind.Io, "no disk", 7), error);
+        Assert.Equal(error, _database.GetError(hero));
+    }
+
     private static int Number(AssetId id) => int.Parse(id.ToString()[^12..], CultureInfo.InvariantCulture);
 
     private AssetHandle<Hero> Load(int number, AssetPriority priority = AssetPriority.Normal) => _database.Load<Hero>(Id(number), priority).Value;

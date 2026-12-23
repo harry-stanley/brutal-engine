@@ -216,7 +216,7 @@ public sealed partial class AssetDatabase
                 current = next;
                 if (LoadOneNow(next) is AssetFailure failure)
                 {
-                    return FailNow(id, FailureOfPlan(plan, next, failure));
+                    return FailNow(id, next == id ? failure : FailureOfPlan(plan, next, failure));
                 }
             }
 
