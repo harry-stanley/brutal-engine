@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
@@ -529,6 +530,31 @@ public sealed class WorkerTests : IDisposable
         Assert.Equal(!released, Database.TryGetRecord(Id(1), out _));
     }
 
+    // Whoever sees the exception in the game's log has to find the stream that threw it, not the database.
+    [Theory]
+    [InlineData(0, "ProcessCompletions")]
+    [InlineData(0, "LoadNow")]
+    [InlineData(1, "ProcessCompletions")]
+    [InlineData(1, "LoadNow")]
+    public void ExceptionOfTheStream_KeepsItsStack(int workers, string call)
+    {
+        Create("1:", workers, content: true);
+        NotSupportedException unread = new("no reads today");
+        _stream!.BeforeRead = (_, _) => ThrowInTheStream(unread);
+        _ = Load(1);
+        if (workers > 0)
+        {
+            Database.ProcessCompletions();
+            LoadGate.WaitUntil(() => Database.Workers!.ArrivedCount == 1);
+        }
+
+        Exception? thrown = Xunit.Record.Exception(
+            call == "LoadNow" ? () => Database.LoadNow<Hero>(Id(1)).ToResult().ThrowIfFailed() : Database.ProcessCompletions);
+
+        Assert.Same(unread, thrown);
+        Assert.Contains(nameof(ThrowInTheStream), thrown!.StackTrace, StringComparison.Ordinal);
+    }
+
     // Asset 1 depends on 2, which is loaded. The worker holds 1, assets 5 and 4 have arrived, 5 with an exception of the log,
     // and 3 is queued.
     [Fact]
@@ -589,6 +615,10 @@ public sealed class WorkerTests : IDisposable
     }
 
     private static int Number(string id) => int.Parse(id[^12..], CultureInfo.InvariantCulture);
+
+    // A row looks for this method in a stack, and an inlined one has no line there.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowInTheStream(Exception exception) => throw exception;
 
     private void LogTo(ILogSink sink)
     {
