@@ -261,7 +261,12 @@ public sealed partial class RebindTests
         rig.AssertBothViews(
             "jump", "listen jump", "idle | idle", "+J", "idle | idle", "+Space", "held +1 | idle", "cancel", "held +1 | idle", "", "held | idle",
             "cancel", "held | idle", "", "held | idle", "move=1,1", "held | idle");
-        rig.Call("listen jump");
+
+        // The actions stay idle when an operation from before is cancelled once more.
+        RebindOperation old = rig.Rebind!;
+        rig.Call("listen jump key:Space");
+        old.Cancel();
+        rig.AssertBothViews("jump", "", "idle - | idle", "-Space +Space", "idle | idle");
 
         rig.Service.SetMap(_game);
 
@@ -320,7 +325,7 @@ public sealed partial class RebindTests
         Assert.True(ends > 100 && endsWithHeldKeys > 20, $"{ends} ends, {endsWithHeldKeys} with a held key");
     }
 
-    // Listening, and the frame that completes, which only StartRebind before it has allocated for.
+    // Listening, the frame that completes, and Cancel. Only StartRebind allocates.
     [Fact]
     public void ListeningFrames_DoNotAllocate()
     {
@@ -330,12 +335,10 @@ public sealed partial class RebindTests
         InputBatch ignored = Keys("+Space ~Space -Space +K/k -K/k +mouse:Left -mouse:Left move=1,2 wheel=0,0.25 wheel=0,-0.25");
         InputBatch press = Keys("+J/j -J/j move=1,2");
         _ = Listen(4);
-        (long frames, long completing) = Listen(1000);
 
-        Assert.Equal((0, 0), (frames, completing));
-        Assert.Equal((RebindState.Completed, "key:J"), (rig.Rebind!.State, rig.Rebind.Control.ToString()));
+        Assert.Equal((0, 0, 0), Listen(1000));
 
-        (long Frames, long Completing) Listen(int rounds)
+        (long Frames, long Completing, long Cancelling) Listen(int rounds)
         {
             rig.Call("listen jump key:Space keycode:k mouse:Left");
 
@@ -354,7 +357,18 @@ public sealed partial class RebindTests
             Assert.Equal(RebindState.Listening, rig.Rebind!.State);
             long beforePress = GC.GetAllocatedBytesForCurrentThread();
             service.BeginFrame(press.Events, TimeSpan.Zero);
-            return (afterFrames - start, GC.GetAllocatedBytesForCurrentThread() - beforePress);
+            long completing = GC.GetAllocatedBytesForCurrentThread() - beforePress;
+            Assert.Equal((RebindState.Completed, "key:J"), (rig.Rebind.State, rig.Rebind.Control.ToString()));
+
+            // Cancelled while it listens, and once more after that.
+            rig.Call("listen jump");
+            RebindOperation operation = rig.Rebind;
+            long beforeCancel = GC.GetAllocatedBytesForCurrentThread();
+            operation.Cancel();
+            operation.Cancel();
+            long cancelling = GC.GetAllocatedBytesForCurrentThread() - beforeCancel;
+            Assert.Equal(RebindState.Cancelled, operation.State);
+            return (afterFrames - start, completing, cancelling);
         }
     }
 }

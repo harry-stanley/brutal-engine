@@ -152,8 +152,13 @@ public sealed class RebindOperation
 
     private void End(RebindState state, InputControl control)
     {
+        // One that is over never reaches the service, where another one can be listening by now.
+        bool wasListening = _state == RebindState.Listening;
         _state = state;
         _control = control;
-        _service.StopListening();
+        if (wasListening)
+        {
+            _service.StopListening();
+        }
     }
 }

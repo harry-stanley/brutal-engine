@@ -84,8 +84,7 @@ public sealed partial class InputService
 
     /// <summary>
     /// Gives the actions their controls back when the operation has stopped listening, also between two events of a batch. Only
-    /// what moves after this reaches an axis. Between frames it changes nothing for an operation that had ended already. Doesn't
-    /// check the thread.
+    /// what moves after this reaches an axis. Doesn't check the thread.
     /// </summary>
     internal void StopListening()
     {
