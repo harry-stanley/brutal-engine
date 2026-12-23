@@ -12,6 +12,7 @@ namespace BrutalEngine.Platform.Sdl3.Tests;
 public sealed unsafe class SdlGamepadEventTests
 {
     private const string VideoDriverVariable = "SDL_VIDEO_DRIVER";
+    private const string BackgroundEventsVariable = "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS";
 
     // Far above the ids SDL gives real devices, so opening it fails.
     private const uint NoDevice = 4_000_000_000;
@@ -82,6 +83,25 @@ public sealed unsafe class SdlGamepadEventTests
         Push(SdlEventType.GamepadAdded, pad.Id);
         Assert.Empty(Pump(platform, pad.Id));
         _ = Assert.Single(Names(platform, pad.Id));
+    }
+
+    // By default SDL drops a pad's events while the game has a window and none has the focus, as here
+    // once the only one is hidden.
+    [Fact]
+    public void WindowWithoutFocus_EventsStillArrive()
+    {
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, null);
+        using SdlPlatform platform = Create();
+        using IWindow window = platform.CreateWindow(new() { Title = "Platform.Sdl3.Tests", ContentSize = new(320, 200), Surface = WindowSurface.None }).Value;
+        using var pad = VirtualGamepad.Attach("Pad", 0x0001);
+        _ = platform.PumpEvents();
+        Assert.NotEqual(0, Sdl.PInvoke.HideWindow(Sdl.PInvoke.GetWindowFromID(window.Id.Value)));
+        Assert.True(Sdl.PInvoke.GetKeyboardFocus().IsNull());
+
+        pad.SetButton(GamepadButton.South, true);
+
+        Assert.Equal(["GamepadButtonDown South"], Pump(platform, pad.Id));
     }
 
     [Fact]

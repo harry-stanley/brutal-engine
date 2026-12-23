@@ -282,6 +282,7 @@ public sealed class SdlVideoSessionTests
         string? sdlError = null;
         using SdlPlatform platform = SdlPlatform.Create(Options(HeadlessMode.NoSurface, logger), null, SdlDisplays.Build, startGamepads: () =>
         {
+            Assert.Equal("1", Sdl.PInvoke.GetHint(BackgroundEventsVariable)); // set before the gamepads start
             Assert.True(Sdl.PInvoke.OpenGamepad(uint.MaxValue).IsNull());
             sdlError = Sdl.PInvoke.GetError();
             return 0;
@@ -296,9 +297,52 @@ public sealed class SdlVideoSessionTests
         Assert.EndsWith("SDL_InitSubSystem failed: " + sdlError, message, StringComparison.Ordinal);
     }
 
-    // SDL makes an entry for this hint only once its gamepads start, so with those failing there is none to reset.
+    // Audio keeps SDL and its hints alive past the session. SDL takes the session's value unless the environment or
+    // another user of SDL has a stronger one, which then stays as it is, afterwards too.
+    [Theory]
+    [InlineData("free", "1", null)]
+    [InlineData("platform fails", "1", null)]
+    [InlineData("environment", "0", "0")]
+    [InlineData("another user", "0", "0")]
+    public void BackgroundHint_IsSetAndReset(string row, string whileRunning, string? afterwards)
+    {
+        MemoryLogSink sink = new(16, 4096);
+        using Logger logger = new(new LoggerOptions { Sinks = [sink], MinimumLevel = LogLevel.Debug });
+        using var variable = NativeEnvironmentVariable.Set(VideoDriverVariable, null);
+        using var background = NativeEnvironmentVariable.Set(BackgroundEventsVariable, row == "environment" ? "0" : null);
+        using RunningAudio audio = new();
+        if (row == "another user")
+        {
+            Assert.NotEqual(0, Sdl.PInvoke.SetHintWithPriority(BackgroundEventsVariable, "0", SdlHintPriority.Override));
+        }
+
+        string? seen = null;
+        if (row == "platform fails")
+        {
+            Assert.True(SdlPlatform.Create(Options(HeadlessMode.NoSurface, logger), null, () =>
+            {
+                seen = Sdl.PInvoke.GetHint(BackgroundEventsVariable);
+                return new EngineError(ErrorKind.Native, "scripted");
+            }).IsFailure);
+        }
+        else
+        {
+            using SdlVideoSession session = SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), null).Value;
+            seen = Sdl.PInvoke.GetHint(BackgroundEventsVariable);
+        }
+
+        string? left = Sdl.PInvoke.GetHint(BackgroundEventsVariable);
+        _ = Sdl.PInvoke.ResetHint(BackgroundEventsVariable);
+        Assert.Equal((whileRunning, afterwards), (seen, left));
+        (LogLevel Level, string Category, string Message)[] records = Records(logger, sink);
+        Assert.Equal(afterwards is null ? [] : [LogLevel.Information], Array.ConvertAll(records, record => record.Level));
+        Assert.All(records, record => Assert.Contains(BackgroundEventsVariable, record.Message, StringComparison.Ordinal));
+    }
+
+    // Also with gamepads that can't start, when SDL never makes an entry for the hint. A refused hint isn't reset, so the
+    // session's end logs nothing about it.
     [Fact]
-    public void Dispose_BackgroundHintOverriddenByEnvironment_LogsDebug()
+    public void Start_BackgroundHintOverriddenByEnvironment_LogsInformation()
     {
         MemoryLogSink sink = new(16, 4096);
         using Logger logger = new(new LoggerOptions { Sinks = [sink], MinimumLevel = LogLevel.Debug });
@@ -311,9 +355,8 @@ public sealed class SdlVideoSessionTests
         }
 
         (LogLevel Level, string Category, string Message)[] records = Records(logger, sink);
-        Assert.Equal([LogLevel.Information, LogLevel.Warning, LogLevel.Debug], Array.ConvertAll(records, record => record.Level));
+        Assert.Equal([LogLevel.Information, LogLevel.Warning], Array.ConvertAll(records, record => record.Level));
         Assert.Contains(BackgroundEventsVariable, records[0].Message, StringComparison.Ordinal);
-        Assert.Contains(BackgroundEventsVariable, records[2].Message, StringComparison.Ordinal);
     }
 
     // A session that never started the gamepads doesn't stop someone else's.

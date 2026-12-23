@@ -20,6 +20,8 @@ namespace BrutalEngine.Platform.Sdl3;
 /// <b>Gamepads are optional.</b> When SDL can't start its gamepad subsystem, the session logs a warning with SDL's
 /// message and starts without gamepads. The session sets <c>SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS</c>, because by
 /// default SDL disables gamepad input while the game is in the background; the input system applies its own focus rule.
+/// When SDL refuses that hint, because the environment or another user of SDL has a stronger one, the session logs it at
+/// <c>Information</c> and leaves it as it is, when it stops too.
 /// </para>
 /// <para>
 /// Stopping (<see cref="Dispose"/>, or a failed start) undoes only what the session did: it releases the subsystem
@@ -192,7 +194,12 @@ internal sealed class SdlVideoSession : IDisposable
             Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Gamepad);
         }
 
-        bool backgroundEventsHintMissing = (steps & StartSteps.BackgroundEventsHint) != 0 && Sdl.PInvoke.ResetHint(Sdl.Constants.HintJoystickAllowBackgroundEvents) == 0;
+        if ((steps & StartSteps.BackgroundEventsHint) != 0)
+        {
+            // Recorded only when SDL took it, so SDL has it to reset and the status says nothing new.
+            _ = Sdl.PInvoke.ResetHint(Sdl.Constants.HintJoystickAllowBackgroundEvents);
+        }
+
         if ((steps & StartSteps.Video) != 0)
         {
             Sdl.PInvoke.QuitSubSystem(SdlInitFlags.Video);
@@ -205,11 +212,6 @@ internal sealed class SdlVideoSession : IDisposable
         if (Sdl.PInvoke.WasInit(0) == 0)
         {
             Sdl.PInvoke.Quit();
-        }
-
-        if (backgroundEventsHintMissing)
-        {
-            LogNoHintToReset(Sdl.Constants.HintJoystickAllowBackgroundEvents, log);
         }
 
         if (videoDriverHintMissing)
@@ -258,13 +260,13 @@ internal sealed class SdlVideoSession : IDisposable
             // Recorded before the call: a hint set but not recorded would never be reset, while resetting one SDL refused
             // only logs.
             steps |= StartSteps.VideoDriverHint;
-            SetHint(VideoDriverVariable, requestedDriver, log);
+            _ = SetHint(VideoDriverVariable, requestedDriver, log);
         }
 
         if (sdlOptions?.VulkanLibraryPath is { } vulkanLibrary)
         {
             steps |= StartSteps.VulkanLibraryHint;
-            SetHint(Sdl.Constants.HintVulkanLibrary, vulkanLibrary, log);
+            _ = SetHint(Sdl.Constants.HintVulkanLibrary, vulkanLibrary, log);
         }
 
         Result init = SdlCheck.Check(Sdl.PInvoke.Init(SdlInitFlags.Video), "SDL_Init");
@@ -300,8 +302,12 @@ internal sealed class SdlVideoSession : IDisposable
     // Runs last, so a start refused for its video never touches the gamepads.
     private static void StartGamepads(Func<byte>? start, ref StartSteps steps, LogCategory log)
     {
-        steps |= StartSteps.BackgroundEventsHint;
-        SetHint(Sdl.Constants.HintJoystickAllowBackgroundEvents, "1", log);
+        // Recorded only when SDL took it: a refused one is someone else's, and resetting it would delete their value.
+        if (SetHint(Sdl.Constants.HintJoystickAllowBackgroundEvents, "1", log))
+        {
+            steps |= StartSteps.BackgroundEventsHint;
+        }
+
         byte status = start is null ? Sdl.PInvoke.InitSubSystem(SdlInitFlags.Gamepad) : start();
         if (SdlCheck.Check(status, "SDL_InitSubSystem").TryGetError(out EngineError error))
         {
@@ -313,13 +319,17 @@ internal sealed class SdlVideoSession : IDisposable
         steps |= StartSteps.Gamepad;
     }
 
-    // A refused hint is not an error: the environment variable of the same name overrides it (section 3).
-    private static void SetHint(string name, string value, LogCategory log)
+    // Returns whether SDL took it. A refused hint is not an error: the environment variable of the same name overrides it
+    // (section 3), or another user of SDL set it with a higher priority. Logs only a refused one.
+    private static bool SetHint(string name, string value, LogCategory log)
     {
-        if (Sdl.PInvoke.SetHint(name, value) == 0)
+        if (Sdl.PInvoke.SetHint(name, value) != 0)
         {
-            log.Information($"SDL refused the hint {name}={value}: the {name} environment variable overrides it.");
+            return true;
         }
+
+        log.Information($"SDL refused the hint {name}={value}: the {name} environment variable, or another user of SDL, overrides it.");
+        return false;
     }
 
     private static Result<string?> ReadEnvironmentVariable(string name)
