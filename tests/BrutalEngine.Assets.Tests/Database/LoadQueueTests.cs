@@ -695,26 +695,30 @@ public sealed class LoadQueueTests : IDisposable
         Assert.False(database.TryGetRecord(Id(2), out _));
     }
 
-    // Asset 1 is released, so its turn passes without a load. Then asset 2 throws, before the unloads could free asset 1.
+    // Asset 1 is raised and released, so its turn passes without a load. Then asset 2 throws, before the unloads could free
+    // asset 1. What the queue still has of the first request of 1 doesn't count for the second one, which is at Low.
     [Fact]
     public void RequestPassedOverBeforeAnException_IsQueuedAgain()
     {
         using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
         using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
         database.RegisterLoader(_heroes);
-        database.MountPack(Open(new MemoryStream(PackWriter.Write(ReadPack("1: 2:"))))).ThrowIfFailed();
+        database.MountPack(Open(new MemoryStream(PackWriter.Write(ReadPack("1: 2: 3:"))))).ThrowIfFailed();
         AssetHandle<Hero> hero = database.Load<Hero>(Id(1)).Value;
-        _ = database.Load<Hero>(Id(2)).Value;
+        _ = database.Load<Hero>(Id(1), AssetPriority.High).Value;
+        _ = database.Load<Hero>(Id(2), AssetPriority.High).Value;
+        database.Release(hero);
         database.Release(hero);
         _heroes.OnLoad = (in AssetLoadContext context) => Number(context.Id) == 2 ? throw new TimeoutException("not ready") : null;
         Assert.IsType<InsufficientMemoryException>(Record.Exception(database.ProcessCompletions));
         Assert.Equal((AssetState.Loading, 0), (database.GetState(hero), database.GetReferenceCount(hero)));
 
-        Assert.Equal(hero, database.Load<Hero>(Id(1)).Value);
+        Assert.Equal(hero, database.Load<Hero>(Id(1), AssetPriority.Low).Value);
+        _ = database.Load<Hero>(Id(3)).Value;
         database.ProcessCompletions();
 
         Assert.Equal((AssetState.Loaded, 1), (database.GetState(hero), database.GetReferenceCount(hero)));
-        Assert.Equal([2, 1], Calls());
+        Assert.Equal([2, 3, 1], Calls());
     }
 
     [Fact]
