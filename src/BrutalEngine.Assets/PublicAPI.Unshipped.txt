@@ -27,6 +27,8 @@ BrutalEngine.Assets.AssetDatabaseOptions
 BrutalEngine.Assets.AssetDatabaseOptions.<Clone>$() -> BrutalEngine.Assets.AssetDatabaseOptions!
 BrutalEngine.Assets.AssetDatabaseOptions.AssetDatabaseOptions() -> void
 BrutalEngine.Assets.AssetDatabaseOptions.Equals(BrutalEngine.Assets.AssetDatabaseOptions? other) -> bool
+BrutalEngine.Assets.AssetDatabaseOptions.Graphics.get -> BrutalEngine.Graphics.GraphicsDevice?
+BrutalEngine.Assets.AssetDatabaseOptions.Graphics.init -> void
 BrutalEngine.Assets.AssetDatabaseOptions.Logger.get -> BrutalEngine.Core.Logging.Logger!
 BrutalEngine.Assets.AssetDatabaseOptions.Logger.init -> void
 BrutalEngine.Assets.AssetDatabaseOptions.MaxAssetBytes.get -> long

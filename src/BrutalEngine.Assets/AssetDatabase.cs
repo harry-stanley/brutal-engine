@@ -73,6 +73,7 @@ public sealed partial class AssetDatabase : IDisposable
     private readonly Dictionary<AssetKind, LoaderSlot> _loaders = [];
     private readonly LogCategory _log;
     private readonly long _maxAssetBytes;
+    private readonly bool _hasGraphics;
     private bool _disposed;
 
     // While LoadNow or ProcessCompletions can be calling a loader.
@@ -82,6 +83,7 @@ public sealed partial class AssetDatabase : IDisposable
     {
         _log = options.Logger.CreateCategory("Assets");
         _maxAssetBytes = options.MaxAssetBytes;
+        _hasGraphics = options.Graphics is not null;
         RegisterLoader(new BytesLoader());
 
         // Last, so that nothing after it can fail and leave threads behind.
@@ -126,8 +128,8 @@ public sealed partial class AssetDatabase : IDisposable
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The kind already has a loader; the message names the kind and the types of both loaders. Or the loader's traits set
-    /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/>, which needs a graphics device, and a database can't be given
-    /// one yet. Or another loader called this, while the database is calling it.
+    /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/>, which needs a graphics device, and the database was created
+    /// without <see cref="AssetDatabaseOptions.Graphics"/>. Or another loader called this, while the database is calling it.
     /// </exception>
     public void RegisterLoader<T>(IAssetLoader<T> loader)
         where T : class
@@ -147,10 +149,10 @@ public sealed partial class AssetDatabase : IDisposable
                 $"Asset loader {loader.GetType()} can't be registered for kind {kind}: a kind has one loader, and {registered.LoaderType} is registered already.");
         }
 
-        if (traits.RecreateOnDeviceLoss)
+        if (traits.RecreateOnDeviceLoss && !_hasGraphics)
         {
             throw new InvalidOperationException(
-                $"Asset loader {loader.GetType()} can't be registered for kind {kind}: its traits set RecreateOnDeviceLoss, which needs a graphics device, and this database has none.");
+                $"Asset loader {loader.GetType()} can't be registered for kind {kind}: its traits set RecreateOnDeviceLoss, which needs a graphics device, and this database has none (AssetDatabaseOptions.Graphics).");
         }
 
         _loaders.Add(kind, new LoaderSlot<T>(loader, traits));

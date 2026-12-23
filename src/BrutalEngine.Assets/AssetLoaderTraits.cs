@@ -30,9 +30,9 @@ public readonly record struct AssetLoaderTraits
     public AssetContentMode Content { get; init; }
 
     /// <summary>
-    /// Whether the loader's objects hold graphics device resources; <see langword="false"/> by default. When it's
-    /// <see langword="true"/>, a lost device's objects are released with <see cref="AssetReleaseReason.DeviceLost"/> and
-    /// their assets loaded again once the device is recreated, so the asset database needs a graphics device.
+    /// Whether the loader's objects hold graphics device resources, which are gone when the device is lost;
+    /// <see langword="false"/> by default. When it's <see langword="true"/>, the loader can be registered only with a
+    /// database that has a graphics device (<see cref="AssetDatabaseOptions.Graphics"/>).
     /// </summary>
     public bool RecreateOnDeviceLoss { get; init; }
 }
