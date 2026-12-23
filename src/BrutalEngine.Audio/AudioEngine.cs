@@ -612,33 +612,22 @@ public sealed class AudioEngine : IAudioEngine
             return null;
         }
 
-        IAudioEffect? effect;
-        _makesEffect = true;
+        // The object around the effect comes first, and its place in the list: once the effect is made, nothing can keep it from
+        // being disposed, not even that there is no memory left.
+        CustomBusEffect custom = new(settings.CustomName, bus.Name, slot, _log);
+        _customEffects.Add(custom);
         try
         {
-            effect = factory();
-        }
-        finally
-        {
-            _makesEffect = false;
-        }
-
-        if (effect is null)
-        {
-            throw new InvalidOperationException($"The factory of the custom effect '{settings.CustomName}' returned null.");
-        }
-
-        CustomBusEffect custom = new(effect, settings.CustomName, bus.Name, slot, _log);
-        try
-        {
-            _customEffects.Add(custom);
             _makesEffect = true;
             try
             {
+                IAudioEffect effect = factory() ?? throw new InvalidOperationException($"The factory of the custom effect '{settings.CustomName}' returned null.");
+                custom.Take(effect);
                 effect.Prepare(_outputFormat, Mixer.BlockFrames);
             }
             finally
             {
+                // Before the disposal below, in which an effect may call the engine.
                 _makesEffect = false;
             }
 

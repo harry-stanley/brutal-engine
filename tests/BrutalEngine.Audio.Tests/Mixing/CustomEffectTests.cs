@@ -244,6 +244,24 @@ public sealed class CustomEffectTests
     }
 
     [Fact]
+    public void NoRoomToNoteAnEffect_NoneIsMade()
+    {
+        // Nothing can take the memory away at the right moment, so the row takes the list away in which the engine notes the
+        // object around an effect. An effect that was made before that would never be disposed.
+        List<GameEffect> made = [];
+        Dictionary<string, Func<IAudioEffect>> factories = Factory("echo", () => Keep(made, new GameEffect("echo", [])));
+        using EngineRig rig = new();
+        List<CustomBusEffect> noted = Noted(rig.Engine);
+        Noted(rig.Engine) = null!;
+        _ = Assert.Throws<NullReferenceException>(() => rig.Apply(Music(_echo), factories));
+        Noted(rig.Engine) = noted;
+
+        Assert.Empty(made);
+        Assert.True(rig.Apply(Music(_echo), factories).IsSuccess);
+        _ = Assert.Single(made);
+    }
+
+    [Fact]
     public void FailureBeforeDispose_IsLogged()
     {
         // No update comes between the exception and the end of the engine.
@@ -544,6 +562,10 @@ public sealed class CustomEffectTests
     private static Dictionary<string, Func<IAudioEffect>> Factory(string name, Func<IAudioEffect> make) => new() { [name] = make };
 
     private static string Threw(int slot) => $"Error Audio: The custom effect 'echo' in slot {slot} of bus 'music' threw";
+
+    // No call of the engine shows it: this binds to its private field by name at run time.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_customEffects")]
+    private static extern ref List<CustomBusEffect> Noted(AudioEngine engine);
 
     private static string FirstLine(string entry) => entry.Split('\n')[0].TrimEnd('\r');
 

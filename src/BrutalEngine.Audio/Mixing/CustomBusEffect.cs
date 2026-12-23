@@ -23,29 +23,33 @@ namespace BrutalEngine.Audio.Mixing;
 /// </remarks>
 internal sealed class CustomBusEffect : BusEffect
 {
-    private readonly IAudioEffect _effect;
     private readonly string _place;
     private readonly LogCategory _log;
+
+    // Null only until the factory has made it.
+    private IAudioEffect? _effect;
     private bool _needsReset = true;
     private bool _isBypassed;
     private Exception? _failure;
     private Exception? _disposalFailure;
 
-    /// <summary>Takes over an effect.</summary>
-    /// <param name="effect">The game's effect, which is disposed with this one. The caller prepares it before its first block.</param>
+    /// <summary>Makes the object around an effect that isn't made yet.</summary>
     /// <param name="name">The name the setup gives it.</param>
     /// <param name="bus">The name of its bus.</param>
     /// <param name="slot">Its slot there, from 0 to 3.</param>
     /// <param name="log">Where its failures go.</param>
-    internal CustomBusEffect(IAudioEffect effect, string name, string bus, int slot, LogCategory log)
+    internal CustomBusEffect(string name, string bus, int slot, LogCategory log)
     {
-        _effect = effect;
         _place = $"The custom effect '{name}' in slot {slot} of bus '{bus}'";
         _log = log;
     }
 
     /// <summary>Gets whether it was disposed. Owner thread.</summary>
     internal bool IsDisposed { get; private set; }
+
+    /// <summary>Takes over the effect, which is disposed with this one. Owner thread, once. Can't fail.</summary>
+    /// <param name="effect">The game's effect. The caller prepares it before its first block.</param>
+    internal void Take(IAudioEffect effect) => _effect = effect;
 
     /// <summary>
     /// Logs what the effect threw on the audio thread and in its disposal, each once. Owner thread. Allocates nothing if there is
@@ -87,10 +91,10 @@ internal sealed class CustomBusEffect : BusEffect
             if (_needsReset)
             {
                 _needsReset = false;
-                _effect.Reset();
+                _effect?.Reset();
             }
 
-            _effect.Process(block);
+            _effect?.Process(block);
         }
 #pragma warning disable CA1031 // The effect is the game's code, and its bugs must not stop the mixer (docs/design/audio.md section 4): any exception ends the effect, and is logged.
         catch (Exception exception)
@@ -112,7 +116,7 @@ internal sealed class CustomBusEffect : BusEffect
         IsDisposed = true;
         try
         {
-            _effect.Dispose();
+            _effect?.Dispose();
         }
 #pragma warning disable CA1031 // One effect's bug must not keep the others and the native memory from being freed (docs/design/audio.md section 9): any exception is logged later instead.
         catch (Exception exception)
