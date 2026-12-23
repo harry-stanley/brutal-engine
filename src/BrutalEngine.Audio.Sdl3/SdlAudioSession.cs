@@ -138,7 +138,7 @@ internal sealed class SdlAudioSession : IAudioBackend
     }
 
     /// <summary>Opens the system's default playback device, paused.</summary>
-    /// <param name="request">The rate, and the period, which is checked and otherwise left to SDL. No device name.</param>
+    /// <param name="request">The rate and the period. No device name.</param>
     /// <param name="renderer">What the device plays once it has started.</param>
     /// <returns>
     /// The device; or <see cref="ErrorKind.Unavailable"/> with SDL's message when its audio subsystem didn't start or the
@@ -175,7 +175,7 @@ internal sealed class SdlAudioSession : IAudioBackend
             return new EngineError(ErrorKind.Unavailable, "The sdl3 backend's device is already open.");
         }
 
-        Result<SdlAudioDevice> opened = SdlAudioDevice.Open(this, _log, request.SampleRate, renderer, _allocator);
+        Result<SdlAudioDevice> opened = SdlAudioDevice.Open(this, _log, request, renderer, _allocator);
         if (opened.TryGetError(out EngineError error))
         {
             return error;

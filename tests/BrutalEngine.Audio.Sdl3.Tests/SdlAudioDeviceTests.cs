@@ -22,6 +22,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
 {
     private const string MissingDriver = "brutalengine-missing-driver";
     private const uint DefaultDevice = 0xFFFF_FFFF;
+    private const string PeriodHint = Sdl.Constants.HintAudioDeviceSampleFrames;
 
     private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
     private readonly TrackingAllocator _allocator = new(new HeapAllocator(), "SDL audio device");
@@ -36,15 +37,19 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
     }
 
     // SDL's own periods: 1,024 frames up to 48,000 Hz and 4,096 above 96,000, at 44,100 Hz or more. The dummy driver prefers
-    // 44,100 Hz, unless another user of SDL has opened the device with more.
+    // 44,100 Hz, unless another user of SDL has opened the device with more. A period in the request goes to SDL as a hint,
+    // which is gone again once the device is open.
     [Theory]
-    [InlineData(8_000, null, 8_000, 1024)]
-    [InlineData(22_050, null, 22_050, 1024)]
-    [InlineData(48_000, null, 48_000, 1024)]
-    [InlineData(192_000, null, 192_000, 4096)]
-    [InlineData(null, null, 44_100, 1024)]
-    [InlineData(null, 384_000, 48_000, 4096)]
-    public void Open_RateAndBuffer(int? asked, int? otherUser, int rate, int bufferFrames)
+    [InlineData(8_000, null, null, 8_000, 1024)]
+    [InlineData(22_050, null, null, 22_050, 1024)]
+    [InlineData(48_000, null, null, 48_000, 1024)]
+    [InlineData(192_000, null, null, 192_000, 4096)]
+    [InlineData(null, null, null, 44_100, 1024)]
+    [InlineData(null, null, 384_000, 48_000, 4096)]
+    [InlineData(48_000, 1, null, 48_000, 1)]
+    [InlineData(48_000, 64, null, 48_000, 64)]
+    [InlineData(48_000, 8_192, null, 48_000, 8_192)]
+    public void Open_RateAndBuffer(int? asked, int? askedFrames, int? otherUser, int rate, int bufferFrames)
     {
         IAudioBackend backend = Create("dummy", period: null);
         uint other = 0;
@@ -58,18 +63,46 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
 
         try
         {
-            using IAudioDevice device = backend.OpenDevice(new(null, asked, null), new TestRenderer()).Value;
+            using IAudioDevice device = backend.OpenDevice(new(null, asked, askedFrames), new TestRenderer()).Value;
 
             Assert.Equal(new AudioFormat(rate, 2), device.Format);
             Assert.Equal(bufferFrames, device.BufferFrames);
             Assert.Equal(Sdl.PInvoke.GetAudioDeviceName(DefaultDevice), device.Name);
             Assert.NotEmpty(device.Name);
+            Assert.Null(Sdl.PInvoke.GetHint(PeriodHint));
         }
         finally
         {
             Sdl.PInvoke.CloseAudioDevice(other);
         }
     }
+
+    // Whoever set it and with whatever priority: SDL uses that value, and it is still there afterwards.
+    [Theory]
+    [InlineData("environment")]
+    [InlineData("Default")]
+    [InlineData("Normal")]
+    [InlineData("Override")]
+    public void PeriodHint_OfAnotherUser_Stays(string setBy)
+    {
+        IAudioBackend backend = Create("dummy", period: null);
+        using var variable = NativeEnvironmentVariable.Set(PeriodHint, setBy == "environment" ? "1000" : null);
+        if (setBy != "environment")
+        {
+            Assert.NotEqual(0, Sdl.PInvoke.SetHintWithPriority(PeriodHint, "1000", Enum.Parse<SdlHintPriority>(setBy)));
+        }
+
+        using IAudioDevice device = backend.OpenDevice(new(null, null, 64), new TestRenderer()).Value;
+
+        Assert.Equal((1000, "1000"), (device.BufferFrames, Sdl.PInvoke.GetHint(PeriodHint)));
+    }
+
+    [Theory]
+    [InlineData(1024, 64, 1024)]
+    [InlineData(0, 64, 64)]
+    [InlineData(0, null, 0)]
+    public void ChooseBufferFrames_Table(int reported, int? requested, int expected) =>
+        Assert.Equal(expected, SdlAudioDevice.ChooseBufferFrames(reported, requested));
 
     [Theory]
     [InlineData(8_000, 44_100, 8_000)]
@@ -439,7 +472,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         SetHint(Sdl.Constants.HintAudioDiskTimescale, "0.1");
         if (period is { } frames)
         {
-            SetHint(Sdl.Constants.HintAudioDeviceSampleFrames, FormattableString.Invariant($"{frames}"));
+            SetHint(PeriodHint, FormattableString.Invariant($"{frames}"));
         }
 
         _backend = SdlAudioBackend.CreateCore(new SdlAudioBackendOptions { Logger = _logger, Driver = driver }, SdlMixer.PInvoke.Init, _allocator).Value;

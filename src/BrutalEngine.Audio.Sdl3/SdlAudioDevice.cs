@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Brutal.SdlApi;
@@ -33,6 +34,7 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
 {
     private const int Channels = 2;
     private const int FallbackRate = 48_000;
+    private const string PeriodHint = Sdl.Constants.HintAudioDeviceSampleFrames;
 
     // SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK (SDL_audio.h). BRUTAL has no name for it.
     private const uint DefaultDevice = 0xFFFF_FFFF;
@@ -86,19 +88,22 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     /// <summary>Opens the default device, paused, for a request that has been checked.</summary>
     /// <param name="session">The backend, which is told when the device closes.</param>
     /// <param name="log">Where the device logs.</param>
-    /// <param name="sampleRate">The rate asked for, or <see langword="null"/> for the device's preferred one.</param>
+    /// <param name="request">
+    /// The rate, or <see langword="null"/> for the device's preferred one, and the period, or <see langword="null"/> for SDL's. A
+    /// value that SDL's hint for the period has already, from the environment or another user of SDL, wins and stays.
+    /// </param>
     /// <param name="renderer">What the callback calls once the device has started. Borrowed.</param>
     /// <param name="allocator">Where the memory the renderer writes into comes from. Borrowed.</param>
     /// <returns>The device; or <see cref="ErrorKind.Unavailable"/> with the SDL call that failed and SDL's message.</returns>
     /// <remarks>All or nothing: a step that fails or throws undoes the ones before it.</remarks>
     public static Result<SdlAudioDevice> Open(
-        SdlAudioSession session, LogCategory log, int? sampleRate, IAudioRenderer renderer, INativeAllocator allocator)
+        SdlAudioSession session, LogCategory log, in AudioDeviceRequest request, IAudioRenderer renderer, INativeAllocator allocator)
     {
         SdlAudioDevice device = new(session, log, renderer, allocator);
         bool opened = false;
         try
         {
-            if (device.OpenStream(ChooseRate(sampleRate, PreferredRate())).TryGetError(out EngineError error))
+            if (device.OpenStream(ChooseRate(request.SampleRate, PreferredRate()), request.BufferFrames).TryGetError(out EngineError error))
             {
                 return new EngineError(ErrorKind.Unavailable, error.Message);
             }
@@ -124,6 +129,12 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     /// </returns>
     internal static int ChooseRate(int? requested, int? preferred) =>
         requested ?? (preferred is >= 22_050 and <= 192_000 ? preferred.Value : FallbackRate);
+
+    /// <summary>The period to report.</summary>
+    /// <param name="reported">What SDL says about the open device; 0 when it doesn't know.</param>
+    /// <param name="requested">The period asked for, or <see langword="null"/>.</param>
+    /// <returns>SDL's; else the one asked for; else 0.</returns>
+    internal static int ChooseBufferFrames(int reported, int? requested) => reported > 0 ? reported : requested ?? 0;
 
     /// <summary>Resumes the stream, which opened paused.</summary>
     /// <remarks>If SDL can't, the device stays silent and the reason is logged at <c>Error</c>.</remarks>
@@ -219,15 +230,14 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
         return Sdl.PInvoke.GetAudioDeviceFormat(DefaultDevice, &spec, null) != 0 ? spec.freq : null;
     }
 
-    private Result OpenStream(int sampleRate)
+    private Result OpenStream(int sampleRate, int? requestedFrames)
     {
         _scratch = (float*)_allocator.Allocate(MaxChunkBlocks * BlockBytes, ScratchAlignment);
         _self = GCHandle.Alloc(this);
 
         // Sound: SDL copies the spec during the call and fills it in during the second one; it is a local of this frame.
         SdlAudioSpec spec = new() { format = SdlAudioFormat.F32, channels = Channels, freq = sampleRate };
-        _stream = Sdl.PInvoke.OpenAudioDeviceStream(DefaultDevice, &spec, &OnAudio, (void*)GCHandle.ToIntPtr(_self));
-        if (Check(!_stream.IsNull(), "SDL_OpenAudioDeviceStream").TryGetError(out EngineError error))
+        if (OpenWithPeriod(&spec, requestedFrames?.ToString(CultureInfo.InvariantCulture)).TryGetError(out EngineError error))
         {
             return error;
         }
@@ -251,9 +261,28 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
         }
 
         _format = new AudioFormat(sampleRate, Channels);
-        _bufferFrames = bufferFrames;
+        _bufferFrames = ChooseBufferFrames(bufferFrames, requestedFrames);
         _name = name!;
         return Result.Success;
+    }
+
+    // SDL reads the period from a hint, and only while it opens a device. The hint is the whole process's: a value that is
+    // there already stays, and ours is gone again when this returns or throws.
+    private Result OpenWithPeriod(SdlAudioSpec* spec, string? period)
+    {
+        bool isSet = period is not null && Sdl.PInvoke.GetHint(PeriodHint) is null && Sdl.PInvoke.SetHint(PeriodHint, period) != 0;
+        try
+        {
+            _stream = Sdl.PInvoke.OpenAudioDeviceStream(DefaultDevice, spec, &OnAudio, (void*)GCHandle.ToIntPtr(_self));
+            return Check(!_stream.IsNull(), "SDL_OpenAudioDeviceStream");
+        }
+        finally
+        {
+            if (isSet)
+            {
+                SdlAudioSession.ResetHint(PeriodHint, period!);
+            }
+        }
     }
 
     // Undoes what OpenStream did, however far it got, the last step first: no callback runs once the stream is destroyed.
