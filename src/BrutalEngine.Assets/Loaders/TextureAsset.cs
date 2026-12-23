@@ -9,7 +9,8 @@ namespace BrutalEngine.Assets.Loaders;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The asset doesn't own the texture: whoever made the texture destroys it, and the asset's handles are then stale. The
+/// The asset doesn't own the texture: whoever made the texture destroys it. The handles are stale once the texture is
+/// destroyed or the device was lost. A game that wrapped its own texture then makes a new texture and a new asset. The
 /// size and format stay readable.
 /// </para>
 /// <para>
