@@ -386,6 +386,8 @@ public sealed class UserBindingsJsonTests
     // Before what is wrong with the entries or beside them, and after the version.
     [InlineData("nulls", 4097, "4097 overrides, expected at most 4096")]
     [InlineData("overrides of a newer version", 4097, "version 2, " + Newer)]
+    [InlineData("levels", 32, null)]
+    [InlineData("levels", 33, "x: " + Malformed + " (line 1, column 69)")]
     [InlineData("characters of a name", 64, null)]
     [InlineData("characters of a name", 65, "map: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' " + NameRule)]
     public void Limits(string what, int count, string? error)
@@ -397,6 +399,7 @@ public sealed class UserBindingsJsonTests
             "bytes of nothing" => new string('x', count),
             "unknown controls" => InFile([.. Enumerable.Repeat("""{"action": "a", "binding": 0, "control": "midi:7"}""", count)]),
             "nulls" => InFile([.. Enumerable.Repeat("null", count)]).Replace("\"player\"", "5"),
+            "levels" => $$"""{"version": 1, "map": "player", "x": {{new string('[', count - 1)}}{{new string(']', count - 1)}}}""",
             "characters of a name" => $$"""{"version": 1, "map": "{{new string('a', count)}}"}""",
             _ => InFile([.. Enumerable.Repeat("""{"action": "a", "binding": 0, "control": null}""", count)]),
         };

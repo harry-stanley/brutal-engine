@@ -74,6 +74,7 @@ public sealed class UserBindingsTests
                 // A new array on each call, which the caller may change.
                 byte[] written = bindings.ToJson();
                 Assert.Equal(json, written);
+                Assert.NotSame(json, written);
                 Array.Clear(written);
                 Assert.Equal("player", bindings.MapName);
                 Assert.Equal(expected, bindings.Overrides);
