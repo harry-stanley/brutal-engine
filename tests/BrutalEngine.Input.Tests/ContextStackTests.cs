@@ -125,7 +125,8 @@ public sealed class ContextStackTests
         new ButtonRig(map).AssertBothViews(
             "jump",
             "+Space", "held +1 | idle", "step", "held +1 | held +1", "pop game", "held +1 | held +1", "step", "held +1 | held",
-            "", "idle - | held", "step", "idle - | idle -", "", "idle | idle -", "step", "idle | idle", "-Space +Space", "idle | idle");
+            "", "idle - | held", "step", "idle - | idle -", "", "idle | idle -", "step", "idle | idle", "-Space +Space", "idle | idle",
+            "-Space", "idle | idle", "push game", "idle | idle", "+Space", "held +1 | idle", "", "held | idle", "step", "held | held +1");
         new ButtonRig(map).AssertBothViews(
             "steer", "+Space", "1 | 0", "step", "1 | 1", "pop game", "1 | 1", "step", "1 | 0", "", "0 | 0", "step", "0 | 0");
     }
@@ -395,13 +396,16 @@ public sealed class ContextStackTests
         AssertStack(rig, back);
     }
 
+    // The new map is refused for its action, a button in the old one. Its first context is new to the service.
     [Fact]
     public void SetMap_Refused_KeepsTheStack()
     {
         ButtonRig rig = new(_map, ["menu", "game"]);
+        InputMap refused = MapOf(Context("pause"), Context("menu", Axis("game.fire", "key:Space")));
 
-        _ = Assert.Throws<InvalidOperationException>(() => rig.Service.SetMap(MapOf(Context("menu", Axis("game.fire", "key:Space")))));
+        _ = Assert.Throws<InvalidOperationException>(() => rig.Service.SetMap(refused));
 
+        Assert.Equal("name", Assert.Throws<ArgumentException>(() => rig.Service.GetContext("pause")).ParamName);
         AssertStack(rig, "menu game");
     }
 
