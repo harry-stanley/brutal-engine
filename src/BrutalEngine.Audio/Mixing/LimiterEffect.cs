@@ -37,7 +37,7 @@ internal sealed unsafe class LimiterEffect : BusEffect
     private float* _memory;
 
     // The highest magnitude that leaves, and what is left of the distance to the wanted gain after one frame.
-    private float _ceiling;
+    private SettingRamp _ceiling;
     private double _release;
 
     // A double: a float would stop on its way back to 1, where a frame changes it by less than it can hold. With a release of
@@ -78,12 +78,15 @@ internal sealed unsafe class LimiterEffect : BusEffect
         _memory = null;
     }
 
-    /// <summary>Takes the settings of a limiter. The sound in the delay line stays, and the gain goes on from where it is.</summary>
+    /// <summary>
+    /// Takes the settings of a limiter. The sound in the delay line stays, and the gain goes on from where it is. The next block
+    /// moves to the new ceiling in an even ramp; none of its samples is above the ceiling of its own frame.
+    /// </summary>
     /// <param name="settings">Checked settings of a limiter.</param>
     internal override void Configure(in AudioEffectSettings settings)
     {
         LimiterSettings limiter = settings.LimiterParameters;
-        _ceiling = (float)Math.Pow(10, limiter.CeilingDb / 20.0);
+        _ceiling.Set((float)Math.Pow(10, limiter.CeilingDb / 20.0));
         _release = Dynamics.Smoothing(limiter.ReleaseMs, _sampleRate);
     }
 
@@ -93,20 +96,23 @@ internal sealed unsafe class LimiterEffect : BusEffect
         Span<float> peaks = Peaks;
         for (int i = 0; i < block.Length; i += 2)
         {
+            float ceiling = (float)_ceiling.At(i / 2);
             Enter(peaks, Dynamics.Peak(block[i], block[i + 1]));
 
             // In a silent window the quotient is infinite, which asks for a gain of 1.
-            double wanted = Math.Min(1, _ceiling / (double)peaks[_first]);
+            double wanted = Math.Min(1, ceiling / (double)peaks[_first]);
             _gain = wanted < _gain ? wanted : wanted + ((_gain - wanted) * _release);
 
             Span<float> place = line.Slice(_oldest * 2, 2);
             (float left, float right) = (place[0], place[1]);
             (place[0], place[1]) = (block[i], block[i + 1]);
             _oldest = _oldest + 1 == _delay ? 0 : _oldest + 1;
-            (block[i], block[i + 1]) = (Limit(left), Limit(right));
+            (block[i], block[i + 1]) = (Limit(left, ceiling), Limit(right, ceiling));
 
             Leave(peaks, Dynamics.Peak(left, right));
         }
+
+        _ceiling.EndBlock();
     }
 
     internal override void Reset()
@@ -115,6 +121,7 @@ internal sealed unsafe class LimiterEffect : BusEffect
         Line.Clear();
         Peaks.Clear();
         (_gain, _oldest, _first, _count) = (1, 0, 0, _delay);
+        _ceiling.Reset();
     }
 
     // Adds the peak of a new frame, behind those that are at least as high. A window's worth of peaks always fits.
@@ -141,5 +148,6 @@ internal sealed unsafe class LimiterEffect : BusEffect
 
     // The gain alone keeps the sample at the ceiling, because it is a double: as a float it could end one step above it. The
     // clamp is there so that the promise doesn't rest on how the numbers round.
-    private float Limit(float sample) => float.IsFinite(sample) ? Math.Clamp((float)(sample * _gain), -_ceiling, _ceiling) : sample;
+    private float Limit(float sample, float ceiling) =>
+        float.IsFinite(sample) ? Math.Clamp((float)(sample * _gain), -ceiling, ceiling) : sample;
 }

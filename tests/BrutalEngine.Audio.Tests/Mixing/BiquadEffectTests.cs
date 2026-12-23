@@ -19,17 +19,15 @@ public sealed class BiquadEffectTests
     [Fact]
     public void Coefficients_MatchLiterals()
     {
-        // Computed outside the engine for a Q of exactly 0.7071. No float is, so a filter's own are 6e-9 off these.
-        (double b0, double b1, double a1, double a2) = BiquadEffect.Coefficients(AudioEffectKind.LowPass, 1_000, 0.7071, 48_000);
-        (double highB0, double highB1, double highA1, double highA2) = BiquadEffect.Coefficients(AudioEffectKind.HighPass, 1_000, 0.7071, 48_000);
+        // The cookbook's coefficients, computed outside the engine for a Q of exactly 0.7071. No float is, so a filter's own are
+        // 6e-9 off these. The state-variable form has two of its own, from which they follow.
+        (double g, double k) = BiquadEffect.Coefficients(1_000, 0.7071, 48_000);
 
-        Assert.Equal(0.003916123487156, b0, 1e-12);
-        Assert.Equal(2 * 0.003916123487156, b1, 1e-12);
-        Assert.Equal(-1.815339611662529, a1, 1e-12);
-        Assert.Equal(0.831004105611155, a2, 1e-12);
-        Assert.Equal(0.911585929318421, highB0, 1e-12);
-        Assert.Equal(-2 * 0.911585929318421, highB1, 1e-12);
-        Assert.Equal((a1, a2), (highA1, highA2));
+        double a0 = 1 + (g * (g + k));
+        Assert.Equal(0.003916123487156, g * g / a0, 1e-12);
+        Assert.Equal(-1.815339611662529, 2 * ((g * g) - 1) / a0, 1e-12);
+        Assert.Equal(0.831004105611155, (1 - (g * k) + (g * g)) / a0, 1e-12);
+        Assert.Equal(0.911585929318421, 1 / a0, 1e-12);
     }
 
     [Theory]
@@ -116,14 +114,14 @@ public sealed class BiquadEffectTests
     [InlineData(AudioEffectKind.HighPass)]
     public void Silence_ReachesZero(AudioEffectKind kind)
     {
-        // Two seconds of silence behind a loud sound. The first frame of a silent block is what the filter kept of the block
-        // before: never less than 1e-30 unless it's 0, and not much more before it is.
+        // Two seconds of silence behind a loud sound. What the filter keeps of a block rings on in the next one, whose loudest
+        // sample is about as large as the larger state value: never less than 1e-30 unless it's 0, and not much more before it is.
         using BiquadEffect filter = Filter(kind, 1_000f, 10f);
         _ = Play(filter, [.. Noise(blocks: 16).Select(sample => sample * 1_000f)]);
 
         float[] output = Play(filter, new float[375 * Mixer.BlockSamples]);
 
-        float[] kept = [.. output.Where((_, i) => i % Mixer.BlockSamples < 2 && output[i] != 0f).Select(Math.Abs)];
+        float[] kept = [.. output.Chunk(Mixer.BlockSamples).Select(block => block.Max(Math.Abs)).Where(loudest => loudest != 0f)];
         Assert.InRange(kept.Min(), 1e-30f, 1e-28f);
         Assert.All(output[^Mixer.BlockSamples..], sample => Assert.Equal(0f, sample));
     }

@@ -28,7 +28,10 @@ internal abstract class BusEffect : IDisposable
         _ => null,
     };
 
-    /// <summary>Takes the effect's settings. Called before the first block, or between two.</summary>
+    /// <summary>
+    /// Takes the effect's settings. Before the first block they apply at once. Between two blocks, one that acts on the sound
+    /// directly moves to its new value in an even ramp over the next block, and of several calls the last one counts.
+    /// </summary>
     /// <param name="settings">Checked settings of the kind the effect was made for.</param>
     internal abstract void Configure(in AudioEffectSettings settings);
 

@@ -30,7 +30,7 @@ internal sealed class CompressorEffect(int sampleRate) : BusEffect
     private const double SmallestReduction = 1e-30;
 
     private double _thresholdDb;
-    private double _makeupDb;
+    private SettingRamp _makeupDb;
 
     // The reduction for each dB above the threshold.
     private double _slope;
@@ -47,13 +47,16 @@ internal sealed class CompressorEffect(int sampleRate) : BusEffect
         // Nothing to free: the state lives in the fields.
     }
 
-    /// <summary>Takes the settings of a compressor. The reduction goes on from where it is.</summary>
+    /// <summary>
+    /// Takes the settings of a compressor. The reduction goes on from where it is and follows the new ones with the attack and the
+    /// release; the next block moves to the new make-up gain in an even ramp of its dB.
+    /// </summary>
     /// <param name="settings">Checked settings of a compressor.</param>
     internal override void Configure(in AudioEffectSettings settings)
     {
         CompressorSettings compressor = settings.CompressorParameters;
         _thresholdDb = compressor.ThresholdDb;
-        _makeupDb = compressor.MakeupDb;
+        _makeupDb.Set(compressor.MakeupDb);
         _slope = 1 - (1 / (double)compressor.Ratio);
         _attack = Dynamics.Smoothing(compressor.AttackMs, sampleRate);
         _release = Dynamics.Smoothing(compressor.ReleaseMs, sampleRate);
@@ -68,13 +71,18 @@ internal sealed class CompressorEffect(int sampleRate) : BusEffect
             double above = (20 * Math.Log10(Dynamics.Peak(block[i], block[i + 1]))) - _thresholdDb;
             double wanted = above > 0 ? above * _slope : 0;
             reduction = wanted + ((reduction - wanted) * (wanted > reduction ? _attack : _release));
-            double gain = Math.Pow(10, (_makeupDb - reduction) / 20);
+            double gain = Math.Pow(10, (_makeupDb.At(i / 2) - reduction) / 20);
             block[i] = (float)(block[i] * gain);
             block[i + 1] = (float)(block[i + 1] * gain);
         }
 
         Reduction = reduction >= SmallestReduction ? reduction : 0;
+        _makeupDb.EndBlock();
     }
 
-    internal override void Reset() => Reduction = 0;
+    internal override void Reset()
+    {
+        Reduction = 0;
+        _makeupDb.Reset();
+    }
 }

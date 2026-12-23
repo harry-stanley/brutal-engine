@@ -24,6 +24,10 @@ namespace BrutalEngine.Audio.Effects;
 /// out of range.
 /// </para>
 /// <para>
+/// A filter that gets other settings while it plays moves to them within one block of 256 frames, without a click. On its way
+/// the cutoff passes everything in between, so with a high <see cref="Q"/> it emphasises those frequencies for a moment.
+/// </para>
+/// <para>
 /// Equality compares both fields. Immutable and safe to use from any thread. No member allocates, except
 /// <c>ToString</c>.
 /// </para>
