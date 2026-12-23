@@ -94,6 +94,34 @@ public sealed class AssetWorkersTests : IDisposable
         Assert.All(loads, load => Assert.Equal(AssetLoadStage.Owned, load.Stage));
     }
 
+    // The worker holds asset 1, and asset 2 is queued.
+    [Fact]
+    public void Stop_WaitsForTheLoadThatHasStarted()
+    {
+        using LoadGate gate = new();
+        _heroes.OnCall = gate.Hold;
+        Thread? worker = null;
+        AssetWorkers workers = new(1, thread =>
+        {
+            worker = thread;
+            thread.Start();
+        });
+        AssetLoad[] loads = [Create(0), Create(1)];
+        workers.Post(loads[0], (0, 0));
+        gate.WaitUntilHeld();
+        workers.Post(loads[1], (0, 1));
+        Thread opener = gate.OpenOnceThisThreadWaits();
+
+        workers.Stop();
+
+        opener.Join();
+        Assert.True(workers.TryTakeArrived(out AssetLoad? arrived));
+        Assert.Same(loads[0], arrived);
+        Assert.Same(Assert.Single(_heroes.Loaded), arrived.Asset);
+        Assert.False(workers.TryTakeArrived(out _));
+        Assert.False(worker!.IsAlive);
+    }
+
     private AssetLoad Create(int index) =>
         new(_pack, index, new LoaderSlot<Hero>(_heroes, _heroes.Traits), new LoadedDependencies([]), _logger.CreateCategory("Assets"));
 }
