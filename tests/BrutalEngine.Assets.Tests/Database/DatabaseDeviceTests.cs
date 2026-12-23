@@ -288,6 +288,41 @@ public sealed class DatabaseDeviceTests
         Assert.Empty(rig.AssetErrors);
     }
 
+    // Asset 3 is stored in a way its loader can't take, and depends on the texture 1 and on asset 2, which a worker has. Its own
+    // content is looked at only once nothing it needs is missing, and a lost texture is.
+    [Fact]
+    public void DeviceLost_RefusedDependant_HasTheLostError()
+    {
+        using DeviceRig rig = new(workers: 1);
+        using LoadGate gate = new();
+        AssetDatabase database = rig.Database;
+        TestLoader heroes = new("hero");
+        heroes.OnLoad = (in AssetLoadContext _) =>
+        {
+            gate.Hold();
+            return null;
+        };
+        database.RegisterLoader(rig.Loader);
+        database.RegisterLoader(heroes);
+        database.RegisterLoader(new TestLoader("clip") { TraitsToGive = new() { Content = AssetContentMode.Stream } });
+        rig.Mount(
+            Entry(1, "TXTR"),
+            Entry(2, "hero"),
+            Entry(3, "clip", 1, 2) with { Compression = PackCompression.Deflate },
+            Entry(4, "hero", 3));
+        Assert.True(database.LoadNow<TextureAsset>(DeviceRig.Id(1)).IsSuccess);
+        AssetHandle<Hero> top = database.Load<Hero>(DeviceRig.Id(4)).Value;
+        database.ProcessCompletions();
+        gate.WaitUntilHeld();
+
+        rig.LoseDevice();
+        rig.Recover();
+        gate.Open();
+        LoadGate.WaitUntil(() => database.GetState(top) != AssetState.Loading, database.ProcessCompletions);
+
+        AssertFailed(database, top, $"dependency {DeviceRig.Id(3)} failed: dependency {DeviceRig.Id(1)} failed: {Lost}");
+    }
+
     [Fact]
     public void DeviceLost_LoadedDependant_Stays()
     {

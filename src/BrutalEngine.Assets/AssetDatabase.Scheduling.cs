@@ -287,16 +287,17 @@ public sealed partial class AssetDatabase
     {
         try
         {
+            // First, because its own content is looked at only once nothing it needs is missing.
+            if (HasLostDependency(record))
+            {
+                Fail(record, FailureOfDependant(record));
+                return;
+            }
+
             CatalogueEntry source = _catalogue[record.Id];
             if (CheckContent(record.Id, source, record.Loader).TryGetError(out EngineError refused))
             {
                 Fail(record, new AssetFailure(refused));
-                return;
-            }
-
-            if (HasLostDependency(record))
-            {
-                Fail(record, FailureOfDependant(record));
                 return;
             }
 
