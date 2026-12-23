@@ -44,6 +44,7 @@ BrutalEngine.Audio.AudioEngine
 BrutalEngine.Audio.AudioEngine.ApplySetup(BrutalEngine.Audio.AudioMixerSetup! setup, System.Collections.Generic.IReadOnlyDictionary<string!, System.Func<BrutalEngine.Audio.Effects.IAudioEffect!>!>? customEffects) -> BrutalEngine.Core.Result
 BrutalEngine.Audio.AudioEngine.Backend.get -> BrutalEngine.Audio.Backend.IAudioBackend?
 BrutalEngine.Audio.AudioEngine.Dispose() -> void
+BrutalEngine.Audio.AudioEngine.Events.get -> System.ReadOnlySpan<BrutalEngine.Audio.AudioEvent>
 BrutalEngine.Audio.AudioEngine.GetBus(string! name) -> BrutalEngine.Audio.AudioBus
 BrutalEngine.Audio.AudioEngine.GetState(BrutalEngine.Audio.AudioVoice voice) -> BrutalEngine.Audio.AudioVoiceState
 BrutalEngine.Audio.AudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -> bool
@@ -342,6 +343,7 @@ BrutalEngine.Audio.Effects.ReverbSettings.Width.get -> float
 BrutalEngine.Audio.Effects.ReverbSettings.Width.init -> void
 BrutalEngine.Audio.IAudioEngine
 BrutalEngine.Audio.IAudioEngine.ApplySetup(BrutalEngine.Audio.AudioMixerSetup! setup, System.Collections.Generic.IReadOnlyDictionary<string!, System.Func<BrutalEngine.Audio.Effects.IAudioEffect!>!>? customEffects) -> BrutalEngine.Core.Result
+BrutalEngine.Audio.IAudioEngine.Events.get -> System.ReadOnlySpan<BrutalEngine.Audio.AudioEvent>
 BrutalEngine.Audio.IAudioEngine.GetBus(string! name) -> BrutalEngine.Audio.AudioBus
 BrutalEngine.Audio.IAudioEngine.GetState(BrutalEngine.Audio.AudioVoice voice) -> BrutalEngine.Audio.AudioVoiceState
 BrutalEngine.Audio.IAudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -> bool

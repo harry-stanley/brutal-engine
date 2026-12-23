@@ -441,7 +441,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             voice.Skip(blockStart - voice.StartAt);
             if (voice.Cursor.HasEnded)
             {
-                Finish(ref voice);
+                Finish(ref voice, blockStart);
                 return;
             }
         }
@@ -453,7 +453,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
             long now = blockStart + done;
             if (now == voice.StopAt && !voice.FadeOut())
             {
-                Finish(ref voice);
+                Finish(ref voice, now);
                 return;
             }
 
@@ -467,10 +467,13 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
                 voice.HasStarted = true;
                 count = Math.Min(count, voice.FramesInARow);
                 int samples = (int)count * Channels;
+                ClipCursor start = voice.Cursor;
                 voice.AddTo(_buses.Open(voice.Bus).Slice(done * Channels, samples), VoiceBlock[..samples], done);
                 if (voice.Cursor.HasEnded || voice.HasFadedOut)
                 {
-                    Finish(ref voice);
+                    // A turn isn't cut where a fade-out ends: the voice goes on without a sound, and its clip can end there too.
+                    long end = now + (voice.Cursor.HasEnded ? FramesToEnd(start, voice.Step, done) : count);
+                    Finish(ref voice, voice.IsStopping ? Math.Min(end, voice.StopAt + voice.StopFrames) : end);
                     return;
                 }
             }
@@ -488,14 +491,26 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         }
     }
 
-    // Nothing reads the clip behind the done word: the owner thread may free the samples as soon as it sees that. The report
-    // comes second, so whoever reads it finds the source done too.
-    private void Finish(ref MixVoice voice)
+    // How many frames a clip has played from a place to its end, by the steps that have just taken it there: a block's at most.
+    private static int FramesToEnd(ClipCursor cursor, StepRamp step, int blockFrame)
+    {
+        int frames = 0;
+        for (; !cursor.HasEnded; frames++)
+        {
+            cursor.Advance(step.At(blockFrame + frames));
+        }
+
+        return frames;
+    }
+
+    // The frame is the first one without the voice. Nothing reads the clip behind the done word: the owner thread may free the
+    // samples as soon as it sees that. The report comes second, so whoever reads it finds the source done too.
+    private void Finish(ref MixVoice voice, long frame)
     {
         _sources.Finish(voice.Source);
         if (!voice.IsStolen)
         {
-            _table.Report(voice.Voice, AudioVoiceState.Finished, voice.IsStopping ? voice.StopReason : AudioFinishReason.Ended);
+            _table.Report(voice.Voice, AudioVoiceState.Finished, voice.IsStopping ? voice.StopReason : AudioFinishReason.Ended, frame);
         }
 
         voice = default;

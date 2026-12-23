@@ -58,6 +58,24 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     public AudioTime Time { get; }
 
+    /// <summary>
+    /// Gets what has happened, as the last <see cref="Update"/> collected it: one event for each voice whose sound has ended
+    /// since the update before, with the reason and the frame.
+    /// </summary>
+    /// <value>
+    /// The events in the order the engine found them, which needn't be that of their times. It stays the same until the next
+    /// update, and is empty before the first one, after one that found nothing and after one that threw.
+    /// </value>
+    /// <remarks>
+    /// Read it once behind every update, and each event is seen once: an update that throws keeps what it had collected for the
+    /// next one. A play that is rejected and a voice that is stolen give no event yet. An engine has room for a limited number of
+    /// events between two updates and drops those that come later, so don't build on them alone: <see cref="IsPlaying"/> and
+    /// <see cref="GetState"/> are right in any case. Reading it allocates nothing.
+    /// </remarks>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public ReadOnlySpan<AudioEvent> Events { get; }
+
     /// <summary>Gets the <c>master</c> bus, which every other bus leads to and which feeds the output.</summary>
     /// <value>The bus that <see cref="GetBus"/> returns for <c>master</c>.</value>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -85,7 +103,7 @@ public interface IAudioEngine : IDisposable
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
     /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update
-    /// after that lets go of it, unless a play already has. It also disposes the effects that <see cref="SetBusEffect"/>
+    /// after that lets go of it, unless a play already has. <see cref="Events"/> then lists what ended. It also disposes the effects that <see cref="SetBusEffect"/>
     /// replaced, and the buses and effects that <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
     /// </summary>
     /// <remarks>
@@ -98,7 +116,8 @@ public interface IAudioEngine : IDisposable
     /// The stops of disposed clips were more than the queue holds, and it couldn't grow. The calls made before are handed to
     /// the mixer all the same. The next update stops the voices that are left, and until then the finished voices keep
     /// their slots and clips, and <see cref="Time"/> stays as it was. Or a custom effect threw, and a sink of the logger had no
-    /// memory left for that: the update is done all the same, and the next one logs it.
+    /// memory left for that: the update is done all the same, and the next one logs it. In both cases <see cref="Events"/> is
+    /// empty, and the next update brings the events.
     /// </exception>
     public void Update();
 

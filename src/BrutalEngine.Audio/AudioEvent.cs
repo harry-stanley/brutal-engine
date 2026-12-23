@@ -2,7 +2,7 @@ using BrutalEngine.Core;
 
 namespace BrutalEngine.Audio;
 
-/// <summary>One thing that happened in the audio engine.</summary>
+/// <summary>One thing that happened in the audio engine, as <see cref="IAudioEngine.Events"/> lists it.</summary>
 /// <param name="Kind">What happened, which tells which of the other values are set.</param>
 /// <param name="Voice">The voice it happened to; <c>default</c> for an event of no voice.</param>
 /// <param name="Reason">Why the voice finished; <see cref="AudioFinishReason.None"/> with any other kind.</param>

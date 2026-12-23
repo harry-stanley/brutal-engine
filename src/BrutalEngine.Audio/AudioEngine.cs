@@ -34,20 +34,21 @@ namespace BrutalEngine.Audio;
 /// <para>
 /// Memory: <see cref="Create"/> allocates everything the engine keeps: the command ring and the staging buffer
 /// (<see cref="AudioEngineOptions.CommandCapacity"/> commands of 64 bytes each), the audio-event ring (2 x
-/// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two), one 8-byte completion word per
-/// voice, the mixer's two blocks of 256 stereo frames and its record of each voice and each fade slot (a quarter of
+/// <see cref="AudioEngineOptions.MaxVoices"/> + 64 slots, rounded up to a power of two), a completion word and a frame of 8
+/// bytes each per voice, the mixer's two blocks of 256 stereo frames and its record of each voice and each fade slot (a quarter of
 /// <see cref="AudioEngineOptions.MaxVoices"/>, at least 8), and a block of 256 stereo frames, 2 KiB, with a small record for
 /// each bus of <see cref="AudioEngineOptions.Setup"/> in native memory, the effects of the buses, of which each limiter
 /// has 1 ms of sound in native memory, and the worker-to-owner ring (4 x
 /// <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice, scope and bus tables, the
 /// table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places and one per fade slot) and the one of
-/// effects and setups that change (512 places) in managed memory. <see cref="SetBusEffect"/> allocates the effect of another
+/// effects and setups that change (512 places), and two lists of 4 x <see cref="AudioEngineOptions.MaxVoices"/> + 64
+/// <see cref="Events"/>, in managed memory. <see cref="SetBusEffect"/> allocates the effect of another
 /// kind, and nothing for new settings of the same kind; <see cref="ApplySetup"/> allocates the new setup's buses and new
 /// effects. What they allocate is freed once it is replaced. Only the staging buffer, which holds the
 /// calls made since the last <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles
 /// when a call, or the stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take
 /// them), keeps its new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a
-/// growth and a call that throws, <see cref="Update"/>, <see cref="Play"/>, the calls that take a voice and those that find
+/// growth and a call that throws, <see cref="Update"/>, <see cref="Events"/>, <see cref="Play"/>, the calls that take a voice and those that find
 /// a bus allocate nothing. An update that disposes replaced buses and effects frees their memory.
 /// <see cref="Setup"/> allocates when it is first read after a change.
 /// <see cref="Dispose"/> frees the native memory.
@@ -66,6 +67,10 @@ public sealed class AudioEngine : IAudioEngine
     private const int ExtraEventSlots = 64;
     private const int StreamEventSlotsPerStream = 4;
 
+    // The list the game reads has room for 4 x MaxVoices + 64 events: the ends of all voices, and as many plays again that steal
+    // a voice or are rejected, with something to spare.
+    private const int EventRoomPerVoice = 4;
+
     // The source table of the same section has room for the live voices, for as many stolen ones that the mixer still has to
     // hear of, and for those in the fade slots.
     private const int SourcesPerVoice = 2;
@@ -79,6 +84,7 @@ public sealed class AudioEngine : IAudioEngine
     private readonly NativeRing<AudioCommand> _commands;
     private readonly NativeRing<AudioEventEntry> _events;
     private readonly ManagedRing<StreamEventEntry> _streamEvents;
+    private readonly EventList _eventList;
     private readonly CommandStaging _staging;
     private readonly VoiceTable _voices;
     private readonly SourceTable _sources;
@@ -120,6 +126,7 @@ public sealed class AudioEngine : IAudioEngine
         _buses = new BusTable(options.Setup, buses, null);
         _buses.HandOut(null);
         _effects = new EffectTable();
+        _eventList = new EventList((EventRoomPerVoice * options.MaxVoices) + ExtraEventSlots);
         _makeEffect = effects ?? (settings => BusEffect.Create(settings, _outputFormat.SampleRate, allocator));
         _voices = new VoiceTable(options.MaxVoices, allocator);
         BusGraph? graph = null;
@@ -185,6 +192,16 @@ public sealed class AudioEngine : IAudioEngine
     }
 
     /// <inheritdoc />
+    public ReadOnlySpan<AudioEvent> Events
+    {
+        get
+        {
+            ThrowIfUnusable("AudioEngine.Events");
+            return _eventList.Current;
+        }
+    }
+
+    /// <inheritdoc />
     public AudioBus Master
     {
         get
@@ -236,6 +253,7 @@ public sealed class AudioEngine : IAudioEngine
     public void Update()
     {
         ThrowIfUnusable("AudioEngine.Update");
+        _eventList.ClearCurrent();
 
         // Publishing first gets this frame's commands to the audio thread sooner. A slot that is freed after it, or stolen,
         // can't mix up two voices: only a later Play takes the slot, and its command is staged behind every command of the
@@ -253,6 +271,9 @@ public sealed class AudioEngine : IAudioEngine
         _effects.CollectDone();
         _time = _mixer.NextFrame;
         ReportCustomEffects();
+
+        // Behind all that can throw: the events of an update that did wait for the next one.
+        _eventList.Swap();
     }
 
     /// <inheritdoc />
@@ -558,6 +579,12 @@ public sealed class AudioEngine : IAudioEngine
     /// </summary>
     internal SourceTable Sources => _sources;
 
+    /// <summary>Gets the number of events that fit between two updates.</summary>
+    internal int EventRoom => _eventList.Room;
+
+    /// <summary>Gets the number of events that found no room, over the engine's life.</summary>
+    internal long DroppedEvents => _eventList.DroppedCount;
+
     /// <summary>Gets what the owner thread notes of the voice in a slot.</summary>
     /// <param name="voice">A voice this engine issued.</param>
     /// <returns>The entry of the voice's slot, which can have another voice by now.</returns>
@@ -572,7 +599,9 @@ public sealed class AudioEngine : IAudioEngine
     /// Its state. Before it reports <see cref="AudioVoiceState.Finished"/>, the audio side marks the voice's source done.
     /// </param>
     /// <param name="reason">Why it finished; <see cref="AudioFinishReason.None"/> with any other state.</param>
-    internal void ReportVoice(Handle voice, AudioVoiceState state, AudioFinishReason reason) => _voices.Report(voice, state, reason);
+    /// <param name="frame">The first frame without it, when it has finished.</param>
+    internal void ReportVoice(Handle voice, AudioVoiceState state, AudioFinishReason reason, long frame = 0) =>
+        _voices.Report(voice, state, reason, frame);
 
     // In the order of AudioPlayOptions.Validate, which has checked both frames against the options' own ranges.
     private static void ThrowIfPastEnd(AudioClip clip, in AudioPlayOptions options)
@@ -654,8 +683,8 @@ public sealed class AudioEngine : IAudioEngine
     }
 
     // Comes after what is replaced was disposed, so that the engine lets go of a game's object in the same update. What an
-    // effect threw in its last block can be read by then. It comes last of all, because it throws when a sink of the logger
-    // runs out of memory. The next update then reports what is left.
+    // effect threw in its last block can be read by then. Only the swap of the events comes later, because this throws when a
+    // sink of the logger runs out of memory. The next update then reports what is left.
     private void ReportCustomEffects()
     {
         foreach (CustomBusEffect effect in _customEffects)
@@ -669,7 +698,7 @@ public sealed class AudioEngine : IAudioEngine
     // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.
     private void Collect()
     {
-        _voices.CollectFinished();
+        _voices.CollectFinished(_eventList);
         _sources.CollectDone();
     }
 
