@@ -6,7 +6,7 @@ namespace BrutalEngine.Assets.Internal;
 
 /// <summary>What the asset database keeps of one asset that has a handle, on its owner thread.</summary>
 /// <remarks>
-/// A record exists before its asset is loaded, so it has either an <see cref="Asset"/>, or an <see cref="Error"/>, or
+/// A record exists before its asset is loaded, so it has either an <see cref="Asset"/>, or a <see cref="Failure"/>, or
 /// neither yet. Once it has one of the two, that never changes.
 /// </remarks>
 internal sealed class AssetRecord
@@ -48,10 +48,13 @@ internal sealed class AssetRecord
     internal object? Asset { get; set; }
 
     /// <summary>Why the asset couldn't be loaded, or <see langword="null"/>.</summary>
-    internal EngineError? Error { get; set; }
+    internal AssetFailure? Failure { get; set; }
+
+    /// <summary>The error of <see cref="Failure"/>.</summary>
+    internal EngineError? Error => Failure?.Error;
 
     internal AssetState State =>
-        Asset is not null ? AssetState.Loaded : Error is not null ? AssetState.Failed : AssetState.Loading;
+        Asset is not null ? AssetState.Loaded : Failure is not null ? AssetState.Failed : AssetState.Loading;
 
     /// <summary>
     /// The source the loader was given, which ends once the object is released; <see langword="null"/> for a loader that

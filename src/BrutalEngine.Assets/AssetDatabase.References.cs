@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Core;
 
@@ -54,7 +55,7 @@ public sealed partial class AssetDatabase
     /// <param name="handle">A handle from this database.</param>
     /// <remarks>
     /// Until that call the asset's handle still works, and a load of the asset brings it back: it returns the same handle,
-    /// and the asset isn't unloaded.
+    /// and the asset isn't unloaded. An asset that is still queued isn't read any more, unless another one depends on it.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -108,8 +109,9 @@ public sealed partial class AssetDatabase
     /// The loads run inside this call, on the calling thread, whatever the loaders' <see cref="AssetLoaderTraits.Thread"/>:
     /// the assets of a higher priority first, each after what it depends on. One call completes them all, so every asset is
     /// <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> afterwards. One that lost its last reference while
-    /// it was queued is still loaded, and then unloaded. An exception that gets out of a load, from the pack's own stream or
-    /// from a log call, reaches the caller: that asset and the ones after it stay queued, and nothing is unloaded.
+    /// it was queued isn't read, unless another queued one depends on it: its handle is freed with the unloads. An exception
+    /// that gets out of a load, from the pack's own stream or from a log call, reaches the caller: that asset has failed
+    /// then, and so has the queued one that needed it. The next call goes on with the ones after that and with the unloads.
     /// </para>
     /// <para>
     /// Unloading an asset releases its object through its loader, with <see cref="AssetReleaseReason.Unloaded"/>, then ends
@@ -242,9 +244,19 @@ public sealed partial class AssetDatabase
     // depends on.
     private void ReleaseAll()
     {
+        ExceptionDispatchInfo? first = null;
         foreach (AssetRecord record in _assets.Values.OrderByDescending(record => record.LoadNumber))
         {
-            ReleaseObject(record, AssetReleaseReason.DatabaseDisposed);
+            try
+            {
+                ReleaseObject(record, AssetReleaseReason.DatabaseDisposed);
+            }
+#pragma warning disable CA1031 // A disposed database can't be disposed again, so the other objects would never be released: the first exception is thrown once they are.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                first ??= ExceptionDispatchInfo.Capture(exception);
+            }
         }
 
         // A disposed database that is still referenced keeps no object alive.
@@ -252,5 +264,6 @@ public sealed partial class AssetDatabase
         _assets.Clear();
         _pending.Clear();
         _queue.Clear();
+        first?.Throw();
     }
 }

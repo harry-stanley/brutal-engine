@@ -389,6 +389,40 @@ public sealed class AssetDatabaseTests : IDisposable
             loader.Released.Select(released => $"{released.Asset.Name} {released.Reason}"));
     }
 
+    // A chain of three, whose loader and log both throw.
+    [Fact]
+    public void Dispose_LogThrows_ReleasesTheOthers()
+    {
+        FullSink full = new();
+        using Logger logger = new(new LoggerOptions { Sinks = [full] });
+        AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        TestLoader loader = new("hero")
+        {
+            TraitsToGive = new() { Content = AssetContentMode.Stream },
+            OnRelease = (_, _) => throw new TimeoutException("not ready"),
+        };
+        database.RegisterLoader(loader);
+        using AssetPack pack = Open(
+            "heroes.bepack",
+            new(TestPacks.FirstId, "hero", []) { Path = "top", Dependencies = [TestPacks.SecondId] },
+            new(TestPacks.SecondId, "hero", []) { Path = "middle", Dependencies = [TestPacks.ThirdId] },
+            new(TestPacks.ThirdId, "hero", []) { Path = "bottom" });
+        database.MountPack(pack).ThrowIfFailed();
+        _ = database.LoadNow<Hero>(AssetId.Parse(TestPacks.FirstId)).Value;
+
+        Exception? thrown = Record.Exception(database.Dispose);
+
+        // The first exception itself, with its stack.
+        Assert.Equal(3, full.Thrown.Count);
+        Assert.Same(full.Thrown[0], thrown);
+        Assert.Contains($"   at {typeof(FullSink)}.Write(", thrown!.StackTrace, StringComparison.Ordinal);
+        Assert.Equal(["top", "middle", "bottom"], loader.Released.Select(released => released.Asset.Name));
+        Assert.All(loader.Sources, source => Assert.Equal(ErrorKind.Unavailable, source.OpenRead().Error.Kind));
+        Assert.False(database.TryGetRecord(AssetId.Parse(TestPacks.SecondId), out _));
+        Assert.Null(Record.Exception(database.Dispose));
+        Assert.Equal(3, loader.Released.Count);
+    }
+
     [Fact]
     public void Dispose_DropsQueuedRequests()
     {

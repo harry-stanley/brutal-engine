@@ -32,7 +32,8 @@ public sealed partial class AssetDatabase
     /// </para>
     /// <para>
     /// What the asset depends on is looked up when it is loaded, not here, so packs that are mounted or unmounted in between
-    /// count. A dependency is loaded right before the first asset that needs it, whatever its own priority.
+    /// count. A dependency that isn't loaded by then is loaded right before the first asset that needs it, whatever its own
+    /// priority; one that is queued at a higher priority has had its own turn already.
     /// </para>
     /// <para>This reads nothing from a pack. Allocates for an asset that has no handle yet.</para>
     /// </remarks>
@@ -91,7 +92,10 @@ public sealed partial class AssetDatabase
     /// <summary>Gets why an asset failed to load. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
-    /// <returns>One of the errors that <see cref="LoadNow"/> lists, from the fourth on.</returns>
+    /// <returns>
+    /// One of the errors that <see cref="LoadNow"/> lists, from the fourth on; or <see cref="ErrorKind.Unspecified"/> with
+    /// the text of an exception that got out of the load (<see cref="ProcessCompletions"/>).
+    /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
@@ -126,13 +130,19 @@ public sealed partial class AssetDatabase
                 $"asset {id}: it can't be loaded as a {typeof(T)}, because the loader of its kind {source.Kind} makes a {loader.AssetType}");
     }
 
-    // Loads everything that is queued. A request leaves the queue when its asset is loaded or has failed.
+    // Loads everything that is queued. Each request is taken off first, so this ends whatever becomes of it.
     private void RunQueue()
     {
         while (_queue.First is AssetRecord next)
         {
-            // An error is in the record then.
-            _ = Run(next.Id, keepsFailures: true);
+            LoadQueue.Remove(next);
+
+            // One that the game has released is on the pending list, unless a later request depends on it and loads it.
+            if (next.References > 0)
+            {
+                // An error is in the record then.
+                _ = Run(next.Id, keepsFailures: true);
+            }
         }
     }
 }
