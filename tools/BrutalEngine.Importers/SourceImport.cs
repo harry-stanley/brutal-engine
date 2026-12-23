@@ -30,8 +30,8 @@ public static class SourceImport
     /// <list type="number">
     /// <item><description>
     /// Read the sidecar. The file system's own failure, such as <see cref="ErrorKind.NotFound"/>; or what
-    /// <see cref="AssetMeta.Read(ReadOnlySpan{byte}, VfsPath)"/> refuses, a sidecar over 1 MiB included, with a
-    /// <c>BEC1002</c> or <c>BEC1006</c> diagnostic at its line and column.
+    /// <see cref="AssetMeta.Read(ReadOnlySpan{byte}, VfsPath)"/> refuses, with a <c>BEC1002</c> or <c>BEC1006</c>
+    /// diagnostic at its line and column. A sidecar over 1 MiB is refused too, with a <c>BEC1002</c> that has neither.
     /// </description></item>
     /// <item><description>
     /// Find its importer in the registry, by its id: <see cref="ErrorKind.Unsupported"/> with <c>BEC1004</c>, naming the
@@ -203,8 +203,8 @@ public static class SourceImport
             Result<ReadOnlyMemory<byte>> read = ImportContext.ReadWhole(request.Files, _reads, path, AssetMeta.MaxBytes, ImportContext.SidecarLimit);
             if (!read.TryGetValue(out _sidecarBytes))
             {
-                // Its length is the only thing about the file itself that a read refuses.
-                return read.Error.Kind == ErrorKind.InvalidData
+                // Only a file that is too long is recorded without having been read.
+                return _reads.Find(path) is { Kind: ImportReadKind.File }
                     ? Refuse(ErrorKind.InvalidData, "BEC1002", $"the sidecar is longer than the limit of {AssetMeta.MaxBytes} bytes")
                     : Named(path, read.Error);
             }
@@ -241,9 +241,11 @@ public static class SourceImport
             }
             catch (ArgumentException exception)
             {
+                // The runtime adds the name of WithSettings' parameter to the message.
+                string why = exception.Message.Replace($" (Parameter '{exception.ParamName}')", string.Empty, StringComparison.Ordinal);
                 return new EngineError(
                     ErrorKind.Unspecified,
-                    $"{request.MetaPath}: the importer '{sidecar.Importer}' gave settings that a sidecar can't have: {exception.Message}");
+                    $"{request.MetaPath}: the importer '{sidecar.Importer}' gave settings that a sidecar can't have: {why}");
             }
         }
 
