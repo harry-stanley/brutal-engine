@@ -314,14 +314,33 @@ public sealed class SetBusEffectTests
                 Assert.Equal(given.Buses[i], bus with { Effects = given.Buses[i].Effects });
             }
 
+            // Neither the list of buses nor the effects of a changed one can be written.
             _ = Assert.Throws<NotSupportedException>(() => ((IList<AudioBusSetup>)setup.Buses)[0] = buses[1]);
+            foreach (AudioBusSetup bus in setup.Buses.Where(bus => bus.Effects.Count > 0 && last.Keys.Any(key => key.Bus == bus.Name)))
+            {
+                _ = Assert.Throws<NotSupportedException>(() => ((IList<AudioEffectSettings>)bus.Effects)[0] = default);
+            }
         }
+    }
+
+    [Theory]
+    [InlineData("Create")]
+    [InlineData("ApplySetup")]
+    public void Setup_KeepsWhatTheEngineDoesNotRun(string given)
+    {
+        AudioEffectSettings[] effects = [AudioEffectSettings.Reverb(new(0.5f, 0.5f, 0.3f, 0.5f, 1f)), AudioEffectSettings.Custom("echo")];
+        using EngineRig rig = new(setup: given == "Create" ? Music(effects) : null);
+        Assert.True(given == "Create" || rig.Apply(Music(effects)).IsSuccess);
+
+        Assert.True(rig.Engine.SetBusEffect(rig.Engine.GetBus("music"), 2, At(AudioEffectKind.LowPass, 1)).IsSuccess);
+
+        Assert.Equal([.. effects, At(AudioEffectKind.LowPass, 1)], rig.Engine.Setup.Buses[0].Effects);
     }
 
     [Fact]
     public void Setup_64Buses_ChangesOnlyTheRightOnes()
     {
-        // 59 buses and the five built-in ones. What the caller does to its list afterwards doesn't matter.
+        // 59 buses and the five built-in ones. What the caller does to its list afterwards doesn't show once an effect changes.
         List<AudioBusSetup> buses = [.. Enumerable.Range(0, 59).Select(i => new AudioBusSetup { Name = $"b{i}" })];
         AudioBusSetup[] given = [.. buses];
         using Logger logger = new(new LoggerOptions { Sinks = [] });

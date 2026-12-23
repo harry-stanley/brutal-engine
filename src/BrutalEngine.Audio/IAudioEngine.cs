@@ -64,11 +64,15 @@ public interface IAudioEngine : IDisposable
     /// Gets the mixer setup with every change of <see cref="SetBusEffect"/>, as soon as that returns: the mixer gets to it later.
     /// </summary>
     /// <value>
-    /// The object the engine was created with until an effect changes, then a new one: a valid setup, in which only the effects
-    /// of the changed buses differ, each at its slot, with <see cref="AudioEffectKind.None"/> in an empty slot before another
-    /// effect. A built-in bus the first setup left out is added at the end when it is changed. Between two changes every read
-    /// returns the same object; the first read after a change allocates it.
+    /// The object the engine was last given, at its creation or by <see cref="ApplySetup"/>, until an effect changes, then a
+    /// new one: a valid setup, in which only the effects of the changed buses differ, each at its slot, with
+    /// <see cref="AudioEffectKind.None"/> in an empty slot before another effect. A built-in bus the given setup left out is
+    /// added at the end when it is changed. Between two changes every read returns the same object; the first read after a
+    /// change allocates it.
     /// </value>
+    /// <remarks>
+    /// It holds the lists of the setup the engine was given: change none of them afterwards, or this shows what isn't played.
+    /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     public AudioMixerSetup Setup { get; }
