@@ -200,6 +200,26 @@ public sealed class BackendContractTests
         Assert.Equal(AudioCodecs.None, backend.Codecs);
     }
 
+    [Fact]
+    public void CreateDecoder_Unsupported()
+    {
+        using OfflineAudioBackend backend = new(new AudioFormat(48_000, 2));
+        AudioDecoderRequest request = new(AudioCodec.Vorbis, 0, 0, new AudioFormat(48_000, 2), default, 0);
+        EngineError expected = new(ErrorKind.Unsupported, "The offline backend can't decode Vorbis.");
+        Exception? elsewhere = null;
+        Thread other = new(() => elsewhere = Record.Exception(() => Assert.Equal(expected, backend.CreateDecoder(request).Error))) { IsBackground = true };
+        other.Start();
+        Assert.True(other.Join(TimeSpan.FromSeconds(30)), "The other thread didn't finish within 30 s.");
+
+        Assert.Null(elsewhere);
+        Assert.Equal(expected, backend.CreateDecoder(request).Error);
+        Assert.Equal(AudioCodecs.None, backend.Codecs);
+
+        backend.Dispose();
+
+        _ = Assert.Throws<ObjectDisposedException>(() => backend.CreateDecoder(request));
+    }
+
     // Through generic constraints, so every call goes through the interface, not the fake's own members.
     private static Result<IAudioDevice> Open<TBackend>(TBackend backend, AudioDeviceRequest request, IAudioRenderer renderer)
         where TBackend : IAudioBackend => backend.OpenDevice(request, renderer);

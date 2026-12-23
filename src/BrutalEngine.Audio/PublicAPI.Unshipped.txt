@@ -243,6 +243,16 @@ BrutalEngine.Audio.Backend.IAudioDevice.Poll() -> BrutalEngine.Audio.Backend.Aud
 BrutalEngine.Audio.Backend.IAudioDevice.Start() -> void
 BrutalEngine.Audio.Backend.IAudioRenderer
 BrutalEngine.Audio.Backend.IAudioRenderer.Render(System.Span<float> destination) -> void
+BrutalEngine.Audio.Backend.OfflineAudioBackend
+BrutalEngine.Audio.Backend.OfflineAudioBackend.Codecs.get -> BrutalEngine.Audio.AudioCodecs
+BrutalEngine.Audio.Backend.OfflineAudioBackend.CreateDecoder(in BrutalEngine.Audio.Backend.AudioDecoderRequest request) -> BrutalEngine.Core.Result<BrutalEngine.Audio.Backend.IAudioDecoder!>
+BrutalEngine.Audio.Backend.OfflineAudioBackend.Dispose() -> void
+BrutalEngine.Audio.Backend.OfflineAudioBackend.GetPlaybackDevices(System.Collections.Generic.List<BrutalEngine.Audio.Backend.AudioDeviceInfo>! destination) -> void
+BrutalEngine.Audio.Backend.OfflineAudioBackend.IsDeviceOpen.get -> bool
+BrutalEngine.Audio.Backend.OfflineAudioBackend.Name.get -> string!
+BrutalEngine.Audio.Backend.OfflineAudioBackend.OfflineAudioBackend(BrutalEngine.Audio.AudioFormat format) -> void
+BrutalEngine.Audio.Backend.OfflineAudioBackend.OpenDevice(in BrutalEngine.Audio.Backend.AudioDeviceRequest request, BrutalEngine.Audio.Backend.IAudioRenderer! renderer) -> BrutalEngine.Core.Result<BrutalEngine.Audio.Backend.IAudioDevice!>
+BrutalEngine.Audio.Backend.OfflineAudioBackend.Render(System.Span<float> destination) -> void
 BrutalEngine.Audio.Effects.AudioEffectKind
 BrutalEngine.Audio.Effects.AudioEffectKind.Compressor = 4 -> BrutalEngine.Audio.Effects.AudioEffectKind
 BrutalEngine.Audio.Effects.AudioEffectKind.Custom = 6 -> BrutalEngine.Audio.Effects.AudioEffectKind
