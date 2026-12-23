@@ -250,6 +250,9 @@ BrutalEngine.Input.RebindState
 BrutalEngine.Input.RebindState.Cancelled = 2 -> BrutalEngine.Input.RebindState
 BrutalEngine.Input.RebindState.Completed = 1 -> BrutalEngine.Input.RebindState
 BrutalEngine.Input.RebindState.Listening = 0 -> BrutalEngine.Input.RebindState
+BrutalEngine.Input.UserBindings
+BrutalEngine.Input.UserBindings.MapName.get -> string!
+BrutalEngine.Input.UserBindings.Overrides.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.BindingOverride>!
 override BrutalEngine.Input.ActionId.GetHashCode() -> int
 override BrutalEngine.Input.Axis1DAction.GetHashCode() -> int
 override BrutalEngine.Input.Axis2DAction.GetHashCode() -> int
@@ -328,6 +331,7 @@ static BrutalEngine.Input.MouseSnapshot.operator !=(BrutalEngine.Input.MouseSnap
 static BrutalEngine.Input.MouseSnapshot.operator ==(BrutalEngine.Input.MouseSnapshot left, BrutalEngine.Input.MouseSnapshot right) -> bool
 static BrutalEngine.Input.RebindRequest.operator !=(BrutalEngine.Input.RebindRequest? left, BrutalEngine.Input.RebindRequest? right) -> bool
 static BrutalEngine.Input.RebindRequest.operator ==(BrutalEngine.Input.RebindRequest? left, BrutalEngine.Input.RebindRequest? right) -> bool
+static BrutalEngine.Input.UserBindings.FromJson(System.ReadOnlySpan<byte> utf8Json) -> BrutalEngine.Core.Result<BrutalEngine.Input.UserBindings!>
 ~override BrutalEngine.Input.ActionId.Equals(object obj) -> bool
 ~override BrutalEngine.Input.ActionId.ToString() -> string
 ~override BrutalEngine.Input.Axis1DAction.Equals(object obj) -> bool

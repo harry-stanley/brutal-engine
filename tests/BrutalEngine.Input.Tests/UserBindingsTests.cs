@@ -26,4 +26,16 @@ public sealed class UserBindingsTests
         (string action, int binding, CompositePart part, InputControl control) = jump;
         Assert.Equal(("jump", 1, CompositePart.Up, space), (action, binding, part, control));
     }
+
+    [Fact]
+    public void Lists_AreReadOnly()
+    {
+        UserBindings bindings = UserBindingsJsonTests.AssertRead(
+            """
+            {"version": 1, "map": "player", "overrides": [
+              {"action": "jump", "binding": 0, "control": null}, {"action": "fire", "binding": 0, "control": null}]}
+            """);
+
+        InputMapJsonReadTests.AssertReadOnly(bindings.Overrides);
+    }
 }
