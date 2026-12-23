@@ -502,10 +502,10 @@ assets   Import every source under <assets-dir> and write one pack.
       --no-cache               Import every source; read and write no cache.
   -j, --jobs <n>               Parallel imports, 1-64. Default: the processor count, at most 16.
       --locked                 Never create, move or change a .meta file; one that would change is an error (for CI).
-      --importers <assembly>   Load user importers from an assembly (a project's Editor/ assembly or a tool). Repeatable.
+      --importers <assembly>   Load user importers from an assembly (a project's Editor/ one, or a tool). Repeatable.
       --reference-pack <file>  A pack whose ids this pack's assets may depend on. Repeatable.
       --compression <mode>     auto (default), none, deflate or brotli. A .meta's "compression" overrides it.
-      --manifest <file>        Also write the pack's manifest (JSON, below).
+      --manifest <file>        Also write the pack's manifest (JSON).
       --diagnostics <format>   text (default, on stderr) or json (one object per line, on stdout).
       --warnings-as-errors     Fail on warnings too.
       --verbose                Also print infos, timings and exception stacks (text only).
