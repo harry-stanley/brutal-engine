@@ -1,5 +1,8 @@
 using System;
+using System.Buffers;
+using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +11,7 @@ using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Importers.Meta;
 using BrutalEngine.Platform.Vfs;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Importers.Tests;
@@ -215,6 +219,438 @@ public sealed class SourceImportFailureTests
         Assert.Equal(kind, error.Kind);
         Assert.StartsWith(message, error.Message, StringComparison.Ordinal);
         Assert.Empty(result.Outputs);
+        Assert.Single(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [InlineData(1002, null)]
+    [InlineData(1001, "no layers")]
+    public void DroppedDiagnostics_AreCounted(int count, string? failure)
+    {
+        SourceImportResult result = Run(context =>
+        {
+            for (int i = 1; i <= count; i++)
+            {
+                context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = $"number {i}" });
+            }
+
+            return failure is null ? AddMain(context) : new EngineError(ErrorKind.Unsupported, failure);
+        });
+
+        // The count is the last line, also behind the error that the run adds.
+        Assert.Equal(failure is null, result.Error is null);
+        Assert.Equal(Enumerable.Range(1, 1000).Select(i => $"number {i}"), result.Diagnostics.Take(1000).Select(d => d.Message));
+        Assert.Equal(failure is null ? [] : [("BEC0004", failure, SourcePath)], result.Diagnostics.Skip(1000).SkipLast(1).Select(Describe));
+        Assert.Equal(
+            new ImportDiagnostic
+            {
+                Severity = DiagnosticSeverity.Info,
+                Code = "BEC0004",
+                Message = $"not listed: {count - 1000} more that the import reported",
+                File = VfsPath.Parse(SourcePath),
+            },
+            result.Diagnostics[^1]);
+    }
+
+    [Fact]
+    public void DroppedDiagnostics_AreCountedAfterAnException()
+    {
+        SourceImportResult result = Run(context =>
+        {
+            for (int i = 1; i <= 1002; i++)
+            {
+                context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = $"number {i}" });
+            }
+
+            throw new TimeoutException("too slow");
+        });
+
+        Assert.Equal(1002, result.Diagnostics.Count);
+        Assert.Equal("BEC0002", result.Diagnostics[1000].Code);
+        Assert.Equal("not listed: 2 more that the import reported", result.Diagnostics[1001].Message);
+    }
+
+    /// <summary>An importer that throws from one of its two methods, in the middle of what it does.</summary>
+    [Theory]
+    [InlineData("normalize", "timeout", ErrorKind.Unspecified, "System.TimeoutException: too slow")]
+    [InlineData("import", "timeout", ErrorKind.Unspecified, "System.TimeoutException: too slow")]
+    [InlineData("normalize", "memory", ErrorKind.OutOfMemory, "System.InsufficientMemoryException: too big")]
+    [InlineData("import", "memory", ErrorKind.OutOfMemory, "System.InsufficientMemoryException: too big")]
+    [InlineData("import", "no message", ErrorKind.Unspecified, "BrutalEngine.Importers.Tests.SourceImportFailureTests+OddException")]
+    [InlineData("import", "null message", ErrorKind.Unspecified, "BrutalEngine.Importers.Tests.SourceImportFailureTests+OddException")]
+    [InlineData("normalize", "throwing message", ErrorKind.Unspecified, "BrutalEngine.Importers.Tests.SourceImportFailureTests+OddException")]
+    [InlineData("import", "after an error", ErrorKind.Unspecified, "System.TimeoutException: too slow")]
+    [InlineData("import", "misuse", ErrorKind.Unspecified, "System.ArgumentException: Can't add the main output: it has been added already. (Parameter 'output')")]
+    [InlineData("import", "file system", ErrorKind.Unspecified, "System.TimeoutException: too slow")]
+    public void ThrowingImporter(string method, string thrown, ErrorKind kind, string text)
+    {
+        Exception exception = thrown switch
+        {
+            "memory" => new InsufficientMemoryException("too big"), // An OutOfMemoryException that code may throw.
+            "no message" => new OddException(() => string.Empty),
+            "null message" => new OddException(() => null!),
+            "throwing message" => new OddException(() => throw new InvalidOperationException()),
+            _ => new TimeoutException("too slow"),
+        };
+        ImportDiagnostic reported = new()
+        {
+            Severity = thrown == "after an error" ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+            Code = "BEC2001",
+            Message = "layer 2 is broken",
+        };
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(context.ReadSource().IsSuccess);
+                context.Report(reported);
+                context.AddOutput(Output(_main, []));
+                if (thrown == "misuse")
+                {
+                    context.AddOutput(Output(_main, []));
+                }
+
+                _files.OpenException = thrown == "file system" ? exception : null;
+                _ = context.ReadSource();
+                throw exception;
+            },
+            normalize: _ => method == "normalize" ? throw exception : new("{}"u8.ToArray()));
+
+        // What was read and reported until then is kept, and the outputs aren't.
+        string message = $"the importer 'broken' threw {text}";
+        AssertFailed(result, kind, $"{SourcePath}: {message}");
+        Assert.Equal(method == "import" ? [SourcePath, MetaPath] : [MetaPath], result.Reads.Select(r => r.Path.ToString()));
+        Assert.Equal(method == "import" ? [reported] : [], result.Diagnostics.SkipLast(1));
+        Assert.Equal(("BEC0002", message, SourcePath), Describe(result.Diagnostics[^1]));
+        Assert.Equal(0, _files.OpenStreams);
+    }
+
+    /// <summary>The settings are in memory of the importer, and reading it can throw as well.</summary>
+    [Fact]
+    public void SettingsThatCantBeRead_FailTheRun()
+    {
+        SourceImportResult result = Run(AddMain, normalize: _ => (ReadOnlyMemory<byte>)new LostMemory().Create());
+
+        AssertFailed(result, ErrorKind.Unspecified, $"{SourcePath}: the importer 'broken' threw System.TimeoutException: lost");
+        Assert.Equal(("BEC0002", "the importer 'broken' threw System.TimeoutException: lost", SourcePath), Describe(Assert.Single(result.Diagnostics)));
+    }
+
+    [Fact]
+    public void ExceptionMessage_IsCutAndEscaped()
+    {
+        string xs = new('x', 5000);
+
+        // Each character that is escaped counts as the one it was. A pair of surrogates is kept whole or left out.
+        Assert.Equal(@"a\u000D\u000A\u0000\u0085\u2028\u202Eb" + xs[..1016], Shown("a\r\n\0\u0085\u2028\u202Eb" + xs));
+        Assert.Equal(xs[..1024], Shown(xs[..1024]));
+        Assert.Equal(xs[..1022] + "\U0001F600", Shown(xs[..1022] + "\U0001F600"));
+        Assert.Equal(xs[..1022] + "\U0001F600", Shown(xs[..1022] + "\U0001F600x"));
+        Assert.Equal(xs[..1023], Shown(xs[..1023] + "\U0001F600x"));
+
+        string Shown(string message)
+        {
+            const string Prefix = "the importer 'broken' threw System.TimeoutException: ";
+            string shown = Assert.Single(Run(_ => throw new TimeoutException(message)).Diagnostics).Message;
+            Assert.StartsWith(Prefix, shown, StringComparison.Ordinal);
+            return shown[Prefix.Length..];
+        }
+    }
+
+    [Theory]
+    [InlineData("normalize", true, "System.OperationCanceledException", ErrorKind.Cancelled)]
+    [InlineData("import", true, "System.OperationCanceledException", ErrorKind.Cancelled)]
+    [InlineData("import", true, "System.Threading.Tasks.TaskCanceledException", ErrorKind.Cancelled)]
+    [InlineData("import", true, "System.TimeoutException", ErrorKind.Unspecified)]
+    [InlineData("normalize", false, "System.OperationCanceledException", ErrorKind.Unspecified)]
+    [InlineData("import", false, "System.OperationCanceledException", ErrorKind.Unspecified)]
+    public void Cancellation(string method, bool isCancelled, string type, ErrorKind kind)
+    {
+        using CancellationTokenSource source = new();
+        Exception exception = type switch
+        {
+            "System.OperationCanceledException" => new OperationCanceledException("stop"),
+            "System.TimeoutException" => new TimeoutException("stop"),
+            _ => new System.Threading.Tasks.TaskCanceledException("stop"),
+        };
+
+        SourceImportResult result = Run(
+            _ => throw Cancelled(),
+            request => request with { CancellationToken = source.Token },
+            normalize: _ => method == "normalize" ? throw Cancelled() : new("{}"u8.ToArray()));
+
+        bool isFailure = kind == ErrorKind.Unspecified;
+        string message = isFailure ? $"the importer 'broken' threw {type}: stop" : $"'{SourcePath}' wasn't imported: the import was cancelled";
+        AssertFailed(result, kind, isFailure ? $"{SourcePath}: {message}" : message);
+        Assert.Equal((isFailure ? "BEC0002" : "BEC0004", message, SourcePath), Describe(Assert.Single(result.Diagnostics)));
+
+        Exception Cancelled()
+        {
+            if (isCancelled)
+            {
+                source.Cancel();
+            }
+
+            return exception;
+        }
+    }
+
+    /// <summary>What <c>Task.Wait</c> throws for a cancelled task is a cancellation, unless something else went wrong too.</summary>
+    [Theory]
+    [InlineData("cancelled", true, ErrorKind.Cancelled)]
+    [InlineData("cancelled, nested", true, ErrorKind.Cancelled)]
+    [InlineData("cancelled, and a timeout", true, ErrorKind.Unspecified)]
+    [InlineData("cancelled, and a nested timeout", true, ErrorKind.Unspecified)]
+    [InlineData("nothing", true, ErrorKind.Unspecified)]
+    [InlineData("cancelled", false, ErrorKind.Unspecified)]
+    public void CancellationInAnAggregate(string inner, bool isCancelled, ErrorKind kind)
+    {
+        using CancellationTokenSource source = new();
+        System.Threading.Tasks.TaskCanceledException cancelled = new("a task was cancelled");
+        TimeoutException timeout = new("too slow");
+        AggregateException exception = inner switch
+        {
+            "cancelled" => new AggregateException("waiting failed", cancelled),
+            "cancelled, nested" => new AggregateException("waiting failed", cancelled, new AggregateException(new OperationCanceledException("stop"))),
+            "cancelled, and a timeout" => new AggregateException("waiting failed", cancelled, timeout),
+            "cancelled, and a nested timeout" => new AggregateException("waiting failed", cancelled, new AggregateException(timeout)),
+            _ => new AggregateException("waiting failed"),
+        };
+
+        SourceImportResult result = Run(
+            _ =>
+            {
+                if (isCancelled)
+                {
+                    source.Cancel();
+                }
+
+                throw exception;
+            },
+            request => request with { CancellationToken = source.Token });
+
+        Assert.Equal(kind, result.Error?.Kind);
+        (string code, string message, _) = Describe(Assert.Single(result.Diagnostics));
+        Assert.Equal(kind == ErrorKind.Cancelled ? "BEC0004" : "BEC0002", code);
+        Assert.Contains(kind == ErrorKind.Cancelled ? "the import was cancelled" : "threw System.AggregateException: waiting failed", message, StringComparison.Ordinal);
+    }
+
+    /// <summary>An importer that keeps its context can't use it after the run, whether it returned or threw.</summary>
+    [Theory]
+    [InlineData("ReadSource")]
+    [InlineData("ReadFile")]
+    [InlineData("ResolveAsset")]
+    [InlineData("ListDirectory")]
+    [InlineData("GetOutputId")]
+    [InlineData("AddOutput")]
+    [InlineData("Report")]
+    public void ContextAfterTheRun_Throws(string member)
+    {
+        foreach (bool throws in (bool[])[false, true])
+        {
+            ImportContext kept = null!;
+            SourceImportResult result = Run(context =>
+            {
+                kept = context;
+                return throws ? throw new TimeoutException() : AddMain(context);
+            });
+            Assert.Equal(throws, result.Error is not null);
+            int opens = _files.Opens;
+
+            Action call = member switch
+            {
+                "ReadSource" => () => _ = kept.ReadSource(),
+                "ReadFile" => () => _ = kept.ReadFile(kept.SourcePath),
+                "ResolveAsset" => () => _ = kept.ResolveAsset(kept.SourcePath),
+                "ListDirectory" => () => _ = kept.ListDirectory(VfsPath.Parse("res://")),
+                "GetOutputId" => () => _ = kept.GetOutputId("idle"),
+                "AddOutput" => () => kept.AddOutput(Output(_idle, [])),
+                _ => () => kept.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Info, Code = "BEC2001", Message = "too late" }),
+            };
+            InvalidOperationException exception = Assert.Throws<InvalidOperationException>(call);
+
+            Assert.Equal($"The import of '{SourcePath}' has ended: an importer uses its context only during its Import call.", exception.Message);
+            Assert.Equal((opens, 0), (_files.Opens, _files.Lists));
+        }
+    }
+
+    /// <summary>A thread that the importer left behind is in the middle of a call when the importer returns.</summary>
+    [Fact]
+    public void CallInProgress_IsFinishedFirst()
+    {
+        using ManualResetEventSlim entered = new();
+        using ManualResetEventSlim released = new();
+        SourceImportResult result = null!;
+        ImportDiagnostic late = new() { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = "the last layer is empty" };
+        Exception? refused = null;
+        bool hasReturned = false;
+        Thread? leftBehind = null;
+        Thread run = new(() => result = Run(context =>
+        {
+            // The context copies the dependencies during the call. Another call can be made inside it, on the same thread.
+            ImportOutput output = Output(_main, []) with { Dependencies = new BlockingList(entered, released, () => context.Report(late)) };
+            leftBehind = new Thread(() => refused = Record.Exception(() => context.AddOutput(output)));
+            leftBehind.Start();
+            entered.Wait(TestContext.Current.CancellationToken);
+            Volatile.Write(ref hasReturned, true);
+            return Result.Success;
+        }));
+        run.Start();
+
+        // Let the call go on only when the run waits for it, or didn't and has ended.
+        SpinWait.SpinUntil(() => Volatile.Read(ref hasReturned) && (run.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0);
+        released.Set();
+        run.Join();
+        leftBehind!.Join();
+
+        Assert.Null(result.Error);
+        Assert.Null(refused);
+        Assert.Equal([string.Empty], result.Outputs.Select(o => o.Name));
+        Assert.Equal(late, Assert.Single(result.Diagnostics));
+    }
+
+    /// <summary>
+    /// Whatever an importer does, the run gives a result. It is a success exactly when <see cref="Succeeds"/> says so, which
+    /// lists the rules without looking at how the library checks them.
+    /// </summary>
+    [Fact]
+    public void RandomImporters_NeverThrow()
+    {
+        string[] actions = ["throw", "fail", "error", "warning", "refused read", "whole read", "refused file", "whole file", "new id"];
+        var step = Gen.Select(Gen.Int[0, 29], Gen.Int[0, 19], Gen.Int[0, 19], Gen.Int[0, 19], Gen.Int[0, 19], Gen.Int[0, 19], (action, name, kind, size, first, second) =>
+            new Step(action < actions.Length ? actions[action] : "add", name, kind, size, first, second));
+        int successes = 0;
+        int failures = 0;
+
+        Gen.Select(Gen.Int[0, 29], Gen.Bool, step.Array[0, 4]).Sample(
+            (normalize, allowNewOutputs, steps) =>
+            {
+                SourceImportResult result = new SourceImportFailureTests().RunSteps(normalize, allowNewOutputs, steps);
+
+                bool succeeds = Succeeds(normalize, allowNewOutputs, steps);
+                Assert.True(succeeds == result.Error is null, $"{result.Error}");
+                _ = Interlocked.Increment(ref succeeds ? ref successes : ref failures);
+                Assert.Equal(succeeds ? steps.Count(s => s.Action == "add") : 0, result.Outputs.Count);
+                Assert.Equal(!succeeds, result.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error));
+                Assert.True(succeeds || !result.MetaChanged);
+            },
+            iter: 2_000,
+            print: plan => $"normalize {plan.Item1}, new outputs {plan.Item2}: {string.Join(", ", plan.Item3)}");
+
+        Assert.True(successes > 0 && failures > 0, $"{successes} successes, {failures} failures");
+    }
+
+    private static bool Succeeds(int normalize, bool allowNewOutputs, Step[] steps)
+    {
+        List<string> added = [];
+        for (int i = 0; i < steps.Length; i++)
+        {
+            Step step = steps[i];
+            string name = step.NameAt(i);
+            bool isNew = name == "page";
+            if (step.Action is "throw" or "fail" or "error" || (step.Action == "new id" && !allowNewOutputs))
+            {
+                return false;
+            }
+
+            if (step.Action != "add")
+            {
+                continue;
+            }
+
+            // No kind at all, or another one than the sidecar's. Then the length, and dependencies: none, twice, itself.
+            if (name == "Not a name" || added.Contains(name) || (isNew && !allowNewOutputs)
+                || step.Kind == 0 || (step.Kind == 1 && !isNew) || step.Size == 0
+                || step.First == 0 || step.Second == 0 || (step.First == step.Second && step.First < Step.NoDependency)
+                || (name.Length == 0 && (step.First == 1 || step.Second == 1))
+                || (name == "idle" && (step.First == 2 || step.Second == 2))
+                || (name == "run" && (step.First == 3 || step.Second == 3)))
+            {
+                return false;
+            }
+
+            added.Add(name);
+        }
+
+        return normalize > 2 && added.Contains(string.Empty) && !IsUnread("read") && !IsUnread("file");
+
+        bool IsUnread(string what) => steps.Any(s => s.Action == "refused " + what) && !steps.Any(s => s.Action == "whole " + what);
+    }
+
+    private SourceImportResult RunSteps(int normalize, bool allowNewOutputs, Step[] steps) => Run(
+        context =>
+        {
+            for (int i = 0; i < steps.Length; i++)
+            {
+                Step step = steps[i];
+                switch (step.Action)
+                {
+                    case "throw":
+                        throw new TimeoutException();
+                    case "fail":
+                        return new EngineError(ErrorKind.Unsupported, string.Empty);
+                    case "error" or "warning":
+                        DiagnosticSeverity severity = step.Action == "error" ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning;
+                        context.Report(new ImportDiagnostic { Severity = severity, Code = "BEC2001", Message = "layer 2 is broken" });
+                        break;
+                    case "refused read" or "whole read" or "refused file" or "whole file":
+                        _files.OpenError = step.Action.StartsWith("refused", StringComparison.Ordinal) ? new EngineError(ErrorKind.Io, "a cable is loose") : null;
+                        _ = step.Action.EndsWith("read", StringComparison.Ordinal) ? context.ReadSource() : context.ReadFile(VfsPath.Parse("res://other.bin"));
+                        _files.OpenError = null;
+                        break;
+                    case "new id":
+                        _ = context.GetOutputId("page");
+                        break;
+                    default:
+                        context.AddOutput(step.OutputAt(i));
+                        break;
+                }
+            }
+
+            return Result.Success;
+        },
+        request => request with { AllowNewOutputs = allowNewOutputs, Limits = new ImportLimits { MaxOutputBytes = 8 } },
+        normalize: _ => normalize switch
+        {
+            0 => throw new TimeoutException(),
+            1 => new EngineError(ErrorKind.InvalidData, "size is wrong"),
+            2 => (ReadOnlyMemory<byte>)"[]"u8.ToArray(),
+            _ => (ReadOnlyMemory<byte>)"{}"u8.ToArray(),
+        });
+
+    /// <summary>One thing that a random importer does. A number that is high enough means nothing special.</summary>
+    private readonly record struct Step(string Action, int Name, int Kind, int Size, int First, int Second)
+    {
+        /// <summary>The first number that is no dependency: 0 is the default id, 1 to 3 are the sidecar's, others are elsewhere.</summary>
+        public const int NoDependency = 8;
+
+        /// <summary>The name of the output that this adds as the importer's step <paramref name="index"/>.</summary>
+        public string NameAt(int index) => Name switch
+        {
+            0 => "Not a name",
+            1 => string.Empty,
+            _ => ((string[])[string.Empty, "idle", "run", "page"])[index],
+        };
+
+        public ImportOutput OutputAt(int index)
+        {
+            string name = NameAt(index);
+            AssetKind kind = Kind switch
+            {
+                0 => default,
+                1 => AssetKind.FromCode("FONT"),
+                _ => name.Length == 0 ? _mainKind : AssetKind.Texture,
+            };
+            return new ImportOutput(name, kind, new byte[Size == 0 ? 9 : 8], [.. ((int[])[First, Second]).Where(d => d < NoDependency).Select(IdOf)]);
+        }
+
+        private static AssetId IdOf(int dependency) => dependency switch
+        {
+            0 => default,
+            1 => SourceImportFailureTests._main.Id,
+            2 => _idle.Id,
+            3 => _run.Id,
+            _ => AssetId.FromGuid(new Guid(dependency, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)),
+        };
     }
 
     /// <summary>
@@ -343,6 +779,7 @@ public sealed class SourceImportFailureTests
     [InlineData("ResolveAsset", "reading")]
     [InlineData("ResolveAsset", "closing")]
     [InlineData("ListDirectory", "opening")]
+    [InlineData("ListDirectory", "reading")]
     public void CaughtFileSystemException_FailsTheRun(string call, string where)
     {
         Write("res://deep/a.bin", new byte[8]);
@@ -355,7 +792,7 @@ public sealed class SourceImportFailureTests
             SourceImportResult result = Run(context =>
             {
                 _files.OpenException = where == "opening" ? thrown : null;
-                _files.Listed = where == "opening" ? _ => throw thrown : null;
+                _files.Listed = _ => where == "opening" ? throw thrown : new(new BrokenList(thrown));
                 _files.ReadError = where == "reading" ? thrown : null;
                 _files.DisposeError = where == "closing" ? thrown : null;
                 Assert.Same(thrown, Record.Exception(() => Ask(context)));
@@ -435,6 +872,44 @@ public sealed class SourceImportFailureTests
         }
     }
 
+    /// <summary>What isn't a file is recorded as missing, so listing it then fails, and the importer never had the entries.</summary>
+    [Fact]
+    public void DirectoryAskedForAsAFileFirst_FailsTheRun()
+    {
+        Write("res://deep/a.bin", new byte[8]);
+
+        SourceImportResult result = Run(context =>
+        {
+            Assert.False(Call(context, "ReadFile", "res://deep"));
+            Assert.False(Call(context, "ListDirectory", "res://deep"));
+            return AddMain(context);
+        });
+
+        AssertFailed(result, ErrorKind.Unavailable, $"{SourcePath}: 'res://deep' changed during the import");
+    }
+
+    /// <summary>The source comes first, also when it was asked for later and something else has recorded it.</summary>
+    [Fact]
+    public void UnreadSource_ComesBeforeAnEarlierFailure()
+    {
+        Write("res://a.meta", _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+        Write("res://a.meta.meta", _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                _files.OpenError = new EngineError(ErrorKind.Io, "a cable is loose");
+                Assert.False(Call(context, "ReadFile", "res://other.bin"));
+                Assert.True(context.ReadSource().IsFailure);
+                _files.OpenError = null;
+                Assert.True(Call(context, "ResolveAsset", "res://a"));
+                return AddMain(context);
+            },
+            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta") });
+
+        Assert.Equal(new EngineError(ErrorKind.Io, "res://a.meta: a cable is loose"), result.Error);
+    }
+
     /// <summary>Whether one of the three calls for something other than the source succeeds.</summary>
     private static bool Call(ImportContext context, string call, string path) => call switch
     {
@@ -492,6 +967,64 @@ public sealed class SourceImportFailureTests
         registry.Add(importer);
         registry.Freeze();
         SourceImportRequest request = new() { Files = _mounts, MetaPath = VfsPath.Parse(MetaPath), Registry = registry };
-        return SourceImport.Run(change is null ? request : change(request));
+        SourceImportResult result = SourceImport.Run(change is null ? request : change(request));
+        importer.ThrowIfAnAssertFailed();
+        return result;
+    }
+
+    /// <summary>An exception whose message is whatever a test makes of it.</summary>
+    private sealed class OddException(Func<string> message) : Exception
+    {
+        public override string Message => message();
+    }
+
+    /// <summary>Memory that throws when it is read, as that of a disposed buffer can.</summary>
+    private sealed class LostMemory : MemoryManager<byte>
+    {
+        public Memory<byte> Create() => CreateMemory(2);
+
+        public override Span<byte> GetSpan() => throw new TimeoutException("lost");
+
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        public override void Unpin()
+        {
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+        }
+    }
+
+    /// <summary>The entries of a directory that can't be read, as those of a file system that reads them late.</summary>
+    [SuppressMessage("Naming", "CA1710:Identifiers should have correct suffix", Justification = "A list, not a collection of its own kind.")]
+    private sealed class BrokenList(Exception exception) : IReadOnlyList<VfsEntry>
+    {
+        public int Count => 1;
+
+        public VfsEntry this[int index] => throw exception;
+
+        public IEnumerator<VfsEntry> GetEnumerator() => throw exception;
+
+        IEnumerator IEnumerable.GetEnumerator() => throw exception;
+    }
+
+    /// <summary>Dependencies, none in fact, that keep whoever copies them waiting, and then do one thing more.</summary>
+    [SuppressMessage("Naming", "CA1710:Identifiers should have correct suffix", Justification = "A list, not a collection of its own kind.")]
+    private sealed class BlockingList(ManualResetEventSlim entered, ManualResetEventSlim released, Action last) : IReadOnlyList<AssetId>
+    {
+        public int Count => 0;
+
+        public AssetId this[int index] => throw new ArgumentOutOfRangeException(nameof(index));
+
+        public IEnumerator<AssetId> GetEnumerator()
+        {
+            entered.Set();
+            released.Wait();
+            last();
+            yield break;
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

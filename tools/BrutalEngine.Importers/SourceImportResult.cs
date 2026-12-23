@@ -12,7 +12,10 @@ namespace BrutalEngine.Importers;
 public sealed record SourceImportResult
 {
     /// <summary>Gets why the import failed.</summary>
-    /// <value><see langword="null"/> when it succeeded.</value>
+    /// <value>
+    /// <see langword="null"/> when it succeeded. The message can be text of the importer, which isn't checked, so treat it as
+    /// the messages of the <see cref="Diagnostics"/> before you print it.
+    /// </value>
     public EngineError? Error { get; init; }
 
     /// <summary>Gets the sidecar as it should be.</summary>
@@ -48,9 +51,11 @@ public sealed record SourceImportResult
 
     /// <summary>Gets the problems to show to people.</summary>
     /// <value>
-    /// In the order they were reported, also after a failure. Of what the importer reported, the first 1,000. A failure
-    /// doesn't always have one, so show <see cref="Error"/> too. The importer's messages aren't checked: they can have line
-    /// breaks and control characters and be of any length, so escape and cut them before you print them.
+    /// In the order they were reported, also after a failure, which always has an error among them. That can be another one
+    /// than <see cref="Error"/>, because an importer can report one problem and return another, so show both. Of what the
+    /// importer reported, the first 1,000, and behind them the first error if it came later; a last <c>BEC0004</c> says how
+    /// many more there were. The importer's messages aren't checked: they can have line breaks and control characters and be
+    /// of any length, so escape and cut them before you print them.
     /// </value>
     public required IReadOnlyList<ImportDiagnostic> Diagnostics { get; init; }
 }
