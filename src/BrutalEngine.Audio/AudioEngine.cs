@@ -41,13 +41,14 @@ namespace BrutalEngine.Audio;
 /// has 1 ms of sound in native memory, and the worker-to-owner ring (4 x
 /// <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice, scope and bus tables, the
 /// table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places and one per fade slot) and the one of
-/// effects that change (512 places) in managed memory. <see cref="SetBusEffect"/> allocates the effect of another kind, which
-/// is freed once it is replaced, and nothing for new settings of the same kind. Only the staging buffer, which holds the
+/// effects and setups that change (512 places) in managed memory. <see cref="SetBusEffect"/> allocates the effect of another
+/// kind, and nothing for new settings of the same kind; <see cref="ApplySetup"/> allocates the new setup's buses and new
+/// effects. What they allocate is freed once it is replaced. Only the staging buffer, which holds the
 /// calls made since the last <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles
 /// when a call, or the stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take
 /// them), keeps its new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a
 /// growth and a call that throws, <see cref="Update"/>, <see cref="Play"/>, the calls that take a voice and those that find
-/// a bus allocate nothing. An update that disposes replaced effects frees their memory.
+/// a bus allocate nothing. An update that disposes replaced buses and effects frees their memory.
 /// <see cref="Setup"/> allocates when it is first read after a change.
 /// <see cref="Dispose"/> frees the native memory.
 /// </para>

@@ -82,7 +82,7 @@ public interface IAudioEngine : IDisposable
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
     /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update
     /// after that lets go of it, unless a play already has. It also disposes the effects that <see cref="SetBusEffect"/>
-    /// replaced, once the mixer has let go of them.
+    /// replaced, and the buses and effects that <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
     /// </summary>
     /// <remarks>
     /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost. A
@@ -262,7 +262,10 @@ public interface IAudioEngine : IDisposable
     /// The exact name, in lower case as every bus's: one of the setup's or of the built-in buses <c>master</c>, <c>music</c>,
     /// <c>sfx</c>, <c>ui</c> and <c>voice</c>, which every setup has.
     /// </param>
-    /// <returns>The bus. The handle is the same on every call, so look it up once and keep it.</returns>
+    /// <returns>
+    /// The bus. Its handle stays the same until an <see cref="ApplySetup"/> removes the bus, so look it up once and keep it. A
+    /// bus that a later setup brings back has a new handle.
+    /// </returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
@@ -296,8 +299,8 @@ public interface IAudioEngine : IDisposable
     /// <returns>
     /// Success, or an error, with which nothing changes: <see cref="ErrorKind.Unsupported"/> for a
     /// <see cref="AudioEffectKind.Custom"/> effect, and for now for a <see cref="AudioEffectKind.Reverb"/>;
-    /// <see cref="ErrorKind.Unavailable"/> when 512 changes of an effect's kind are waiting for the mixer, until it has taken
-    /// some and an <see cref="Update"/> has seen that.
+    /// <see cref="ErrorKind.Unavailable"/> when 512 changes of effects and setups are waiting for the mixer, until it has
+    /// taken some and an <see cref="Update"/> has seen that.
     /// </returns>
     /// <remarks>
     /// <para>
