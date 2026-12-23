@@ -38,7 +38,8 @@ public sealed record SourceImportResult
     /// <summary>Gets everything that was read, and what was looked for in vain. The outputs depend on it.</summary>
     /// <value>
     /// In ordinal order of the paths, each path once. The sidecar is always among them, unless the file system couldn't say
-    /// what is there. After a failure, what was read until then: the source can be imported again once one of them changes.
+    /// what is there. So is the source after a success, with its hash, whether or not the importer read it. After a failure,
+    /// what was read until then: the source can be imported again once one of them changes.
     /// </value>
     public required IReadOnlyList<ImportRead> Reads { get; init; }
 

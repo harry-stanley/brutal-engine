@@ -219,6 +219,88 @@ public sealed class SourceImportTests
         Assert.Equal(_entries[..2], result.Meta!.Assets);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnreadSource_IsRecorded(bool exists)
+    {
+        if (!exists)
+        {
+            Assert.True(_mounts.Delete(VfsPath.Parse(SourcePath)).IsSuccess);
+        }
+
+        SourceImportResult result = Run(AddMain);
+
+        Assert.Equal([SourcePath, MetaPath], result.Reads.Select(r => r.Path.ToString()));
+        if (exists)
+        {
+            Assert.Null(result.Error);
+            Assert.Equal((SourcePath, ImportReadKind.File, 3, "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"), Describe(result.Reads[0]));
+            Assert.Single(result.Outputs);
+        }
+        else
+        {
+            Assert.Equal(new EngineError(ErrorKind.NotFound, $"{SourcePath}: No file exists at 'sprites/hero.png'."), result.Error);
+            Assert.Equal((SourcePath, ImportReadKind.Absent, 0, string.Empty), Describe(result.Reads[0]));
+            Assert.Empty(result.Outputs);
+            Assert.Equal(_entries[..1], result.Meta!.Assets);
+        }
+    }
+
+    /// <summary>
+    /// Importers that return success without the source's bytes. The source has 3 bytes, <c>other.bin</c> has 8.
+    /// </summary>
+    [Theory]
+    [InlineData("ignores it", 3, 8, null)]
+    [InlineData("ignores it", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
+    [InlineData("ignores it after other.bin", 3, 8, null)]
+    [InlineData("reads it after other.bin", 3, 8, "'res://sprites/hero.png' is too long: its length is at least 1, over the 0 left of the MaxReadBytes of 8")]
+    [InlineData("reads it", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
+    [InlineData("reads it before and after other.bin", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
+    [InlineData("reads it as a file", 2, 8, null)]
+    [InlineData("reads it, missing", 3, 8, "res://sprites/hero.png: No file exists at 'sprites/hero.png'.")]
+    [InlineData("lists it", 3, 8, "'res://sprites/hero.png' changed during the import")]
+    [InlineData("reads it, broken once", 3, 8, null)]
+    public void UnreadSource_IsHeldToItsLimit(string importer, long maxSourceBytes, long maxReadBytes, string? error)
+    {
+        var source = VfsPath.Parse(SourcePath);
+        var other = VfsPath.Parse("res://other.bin");
+        Write("res://other.bin", new byte[8]);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(!importer.Contains("before", StringComparison.Ordinal) || context.ReadSource().IsFailure);
+                if (importer.EndsWith("other.bin", StringComparison.Ordinal))
+                {
+                    Assert.True(context.ReadFile(other).IsSuccess);
+                }
+
+                _files.OpenError = importer.EndsWith("missing", StringComparison.Ordinal) ? new EngineError(ErrorKind.NotFound, "No file exists at 'sprites/hero.png'.")
+                    : importer.EndsWith("broken once", StringComparison.Ordinal) ? new EngineError(ErrorKind.Io, "a cable is loose")
+                    : null;
+                if (importer.StartsWith("reads", StringComparison.Ordinal))
+                {
+                    bool isRead = importer == "reads it as a file" ? context.ReadFile(source).IsSuccess : context.ReadSource().IsSuccess;
+                    Assert.Equal(importer == "reads it as a file", isRead);
+                }
+
+                _files.OpenError = null;
+                if (importer == "lists it")
+                {
+                    Assert.True(context.ListDirectory(source).IsFailure);
+                }
+
+                return AddMain(context);
+            },
+            request => request with { Limits = new ImportLimits { MaxSourceBytes = maxSourceBytes, MaxReadBytes = maxReadBytes } });
+
+        Assert.Equal(error, result.Error?.Message);
+        ImportRead read = Assert.Single(result.Reads, r => r.Path == source);
+        Assert.Equal(error is null, !read.Sha256.IsEmpty);
+        Assert.Equal(error is null ? 1 : 0, result.Outputs.Count);
+    }
+
     /// <summary>
     /// Every step that can fail. The importer reads its source, reports a warning, and then fails or not. The sidecar's
     /// layout and assets aren't what a run would write.
@@ -363,6 +445,13 @@ public sealed class SourceImportTests
         }
 
         context.AddOutput(new ImportOutput(string.Empty, _mainKind, (byte[])[.. bytes.Span, .. bytes.Span], []));
+        return Result.Success;
+    }
+
+    /// <summary>Adds a main output without reading anything.</summary>
+    private static Result AddMain(ImportContext context)
+    {
+        context.AddOutput(new ImportOutput(string.Empty, _mainKind, new byte[1], []));
         return Result.Success;
     }
 

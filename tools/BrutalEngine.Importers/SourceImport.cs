@@ -50,6 +50,11 @@ public static class SourceImport
     /// as <see cref="ImportContext.AddOutput"/> describes.
     /// </description></item>
     /// <item><description>
+    /// Have the source read whole. If the importer didn't read it, that is done now, held to
+    /// <see cref="ImportLimits.MaxSourceBytes"/> alone. If the importer couldn't, because the source is missing or too long,
+    /// that is the failure, even though the importer returned success.
+    /// </description></item>
+    /// <item><description>
     /// Write the new sidecar to memory: <see cref="ErrorKind.InvalidData"/> with <c>BEC1002</c> when it is more than a
     /// sidecar can hold, as settings close to the limits can be once they are written in the canonical form.
     /// </description></item>
@@ -137,7 +142,8 @@ public static class SourceImport
                 request.CancellationToken);
             Result imported = registered.Importer.Import(context);
             _diagnostics.AddRange(context.Outputs.Diagnostics);
-            EngineError? failure = imported.TryGetError(out EngineError failed) ? failed : context.Outputs.Failure;
+            EngineError? failure = imported.TryGetError(out EngineError failed) ? failed
+                : context.Outputs.Failure ?? (context.RequireSource().TryGetError(out EngineError unread) ? unread : null);
             return failure is { } error ? Named(source, error) : Finish(current.WithAssets(context.Outputs.GetEntries()), context.Outputs);
         }
 

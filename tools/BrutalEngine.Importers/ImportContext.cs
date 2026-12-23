@@ -58,6 +58,9 @@ public sealed class ImportContext
     private long _readBytes;
     private int _readFiles;
 
+    // Why the source couldn't be read whole, when that is recorded: the first such failure.
+    private EngineError? _sourceFailure;
+
     /// <summary>Creates the context of one import.</summary>
     /// <param name="files">Where files are read from.</param>
     /// <param name="reads">Where they are recorded.</param>
@@ -398,6 +401,25 @@ public sealed class ImportContext
     /// </remarks>
     public void Report(ImportDiagnostic diagnostic) => Outputs.Report(diagnostic);
 
+    /// <summary>Makes sure that the source was read whole, as every import that succeeds needs: its record has a hash then.</summary>
+    /// <returns>
+    /// Success when it was, or when nothing is recorded for it and it can be read now. That read is held to
+    /// <see cref="ImportLimits.MaxSourceBytes"/> alone and costs nothing of <see cref="ImportLimits.MaxReadBytes"/>.
+    /// Otherwise why the source can't be read: what the importer was told when it tried, or what the read now finds.
+    /// </returns>
+    /// <remarks>For whoever runs the import, once its importer has returned. A cancelled import doesn't stop it.</remarks>
+    internal Result RequireSource()
+    {
+        if (_reads.Find(SourcePath) is { Kind: ImportReadKind.File, Sha256.IsEmpty: false })
+        {
+            return Result.Success;
+        }
+
+        return _sourceFailure is { } failure ? failure
+            : ReadWhole(_files, _reads, SourcePath, Limits.MaxSourceBytes, SourceLimit).TryGetError(out EngineError unread) ? unread
+            : Result.Success;
+    }
+
     /// <summary>What a file is read as, which decides the limits it is held to.</summary>
     private enum FileRole
     {
@@ -483,6 +505,10 @@ public sealed class ImportContext
         {
             // A sidecar is held to its own limit alone.
             _readBytes += role == FileRole.Sidecar ? 0 : contents.Length;
+        }
+        else if (path == SourcePath && _reads.Find(path) is not null)
+        {
+            _sourceFailure ??= read.Error;
         }
 
         return read;
