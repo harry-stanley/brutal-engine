@@ -89,7 +89,7 @@ public sealed class DependencyModelTests
         string[] expected =
         [
             "got ", "got Loading", "got Loaded", "InvalidData", "NotFound", "Unsupported", "Io", "no Loading", "no Failed",
-            "got , queued", "got Loading, queued", "got Loaded, queued", "got Failed, queued", "Unsupported , queued",
+            "got , queued", "got Loading, queued", "got Loading, raised", "got Loaded, queued", "got Failed, queued", "Unsupported , queued",
             "added", "released Loading", "released Loaded", "released Failed", "refused", "not the game's",
             "dropped", "unloaded", "ran", "toggled",
         ];
@@ -279,8 +279,9 @@ public sealed class DependencyModelTests
                 return expected is null ? $"{loaded} {before}" : before is null ? loaded : $"no {before}";
 
             case LoadLow or LoadNormal or LoadHigh:
-                int priority = call - LoadNormal;
-                return $"{Same(model.Load(number, priority), database.Load<Hero>(Id(number), (AssetPriority)priority))} {before}, queued";
+                (int priority, int raised) = (call - LoadNormal, model.Raised);
+                string queued = Same(model.Load(number, priority), database.Load<Hero>(Id(number), (AssetPriority)priority));
+                return $"{queued} {before}, {(model.Raised > raised ? "raised" : "queued")}";
 
             case ProcessCompletions:
                 (int calls, int releases, int dropped) = (model.Calls.Count, model.Releases.Count, model.Dropped);
@@ -416,6 +417,8 @@ public sealed class DependencyModelTests
 
         public int Dropped { get; private set; }
 
+        public int Raised { get; private set; }
+
         public ErrorKind? Load(int number, int priority)
         {
             if (!graph[number - 1].HasLoader)
@@ -423,9 +426,19 @@ public sealed class DependencyModelTests
                 return ErrorKind.Unsupported;
             }
 
-            if (Take(number).State == AssetState.Loading && !_queue.Exists(request => request.Number == number))
+            if (Take(number).State == AssetState.Loading)
             {
-                _queue.Add((number, priority));
+                // The queue is in the order of the first loads.
+                int at = _queue.FindIndex(request => request.Number == number);
+                if (at < 0)
+                {
+                    _queue.Add((number, priority));
+                }
+                else if (_queue[at].Priority < priority)
+                {
+                    _queue[at] = (number, priority);
+                    Raised++;
+                }
             }
 
             return null;

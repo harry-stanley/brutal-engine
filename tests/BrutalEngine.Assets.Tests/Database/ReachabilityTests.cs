@@ -19,9 +19,10 @@ namespace BrutalEngine.Assets.Tests.Database;
 public sealed class ReachabilityTests : IDisposable
 {
     private readonly LoadGate _gate = new();
+    private readonly LoadGate _second = new();
     private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
     private readonly WeakLoader _heroes = new();
-    private readonly AssetPack _pack = AssetPack.Open(new MemoryStream(PackWriter.Write(ReadPack("1:2 2: 3:"))), "game.bepack").Value;
+    private readonly AssetPack _pack = AssetPack.Open(new MemoryStream(PackWriter.Write(ReadPack("1:2 2: 3: 4:"))), "game.bepack").Value;
     private readonly AssetDatabase _database;
 
     public ReachabilityTests()
@@ -31,14 +32,16 @@ public sealed class ReachabilityTests : IDisposable
         _database.MountPack(_pack).ThrowIfFailed();
     }
 
-    // The gate first: a loader that is still held would keep the database's Dispose waiting.
+    // The gates first: a loader that is still held would keep the database's Dispose waiting.
     public void Dispose()
     {
         _gate.Open();
+        _second.Open();
         _database.Dispose();
         _pack.Dispose();
         _logger.Dispose();
         _gate.Dispose();
+        _second.Dispose();
     }
 
     // The worker sleeps afterwards.
@@ -48,6 +51,32 @@ public sealed class ReachabilityTests : IDisposable
         AssetHandle<Hero> hero = LoadFirst();
 
         _database.Release(hero);
+        _database.ProcessCompletions();
+
+        AssertCollected(count: 2);
+    }
+
+    // Asset 2 waits behind 4 when it is raised. The worker holds 4 at the end, so it hasn't come to what is left of the first
+    // turn of 2.
+    [Fact]
+    public void UnloadedAfterARaise_IsCollected()
+    {
+        _heroes.OnLoad = id => (id == Id(3) ? _gate : id == Id(4) ? _second : null)?.Hold();
+        AssetHandle<Hero> first = _database.Load<Hero>(Id(3)).Value;
+        _database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        AssetHandle<Hero> raised = _database.Load<Hero>(Id(2), AssetPriority.Low).Value;
+        _ = _database.Load<Hero>(Id(4)).Value;
+        _database.ProcessCompletions();
+        _ = _database.Load<Hero>(Id(2), AssetPriority.High).Value;
+        _database.ProcessCompletions();
+        _gate.Open();
+        _second.WaitUntilHeld();
+        _database.ProcessCompletions();
+
+        _database.Release(first);
+        _database.Release(raised);
+        _database.Release(raised);
         _database.ProcessCompletions();
 
         AssertCollected(count: 2);

@@ -22,7 +22,6 @@ internal sealed class AssetRecord
         Pack = pack;
         Loader = loader;
         Pending = new LinkedListNode<AssetRecord>(this);
-        Request = new LinkedListNode<AssetRecord>(this);
     }
 
     internal AssetId Id { get; }
@@ -60,11 +59,15 @@ internal sealed class AssetRecord
     /// <summary>Whether its load was looked up, so that it holds its dependencies.</summary>
     internal bool IsLookedUp => Place > 0;
 
-    /// <summary>The priority it was queued with, or that of the request that needed it first.</summary>
-    internal AssetPriority Priority { get; set; }
+    /// <summary>
+    /// The best priority and the lowest number of all requests that need it, or needed it, since it was looked up. The
+    /// priorities count from 0, which is <see cref="AssetPriority.High"/>. Both are never higher than those of an asset that
+    /// waits for this one. Only used while it's looked up.
+    /// </summary>
+    internal (int Priority, long Number) Rank { get; set; }
 
     /// <summary>Its turn among the assets that can run: the lowest one runs first.</summary>
-    internal (int Priority, long Place) Turn => (AssetPriority.High - Priority, Place);
+    internal (int Priority, long Number, long Place) Turn => (Rank.Priority, Rank.Number, Place);
 
     /// <summary>Its load, from when it's handed over to the workers until it's taken back.</summary>
     internal AssetLoad? Load { get; set; }
@@ -76,9 +79,10 @@ internal sealed class AssetRecord
     internal LinkedListNode<AssetRecord> Pending { get; }
 
     /// <summary>
-    /// Its node for the queue of assets to load. It's in that queue only while its state is <see cref="AssetState.Loading"/>.
+    /// The priority, as in <see cref="Rank"/>, and the number with which it's in the queue of requests; <see langword="null"/>
+    /// when it isn't in there. It's in that queue only while its state is <see cref="AssetState.Loading"/>.
     /// </summary>
-    internal LinkedListNode<AssetRecord> Request { get; }
+    internal (int Priority, long Number)? Request { get; set; }
 
     /// <summary>The object the loader made, or <see langword="null"/>.</summary>
     internal object? Asset { get; set; }

@@ -17,8 +17,9 @@ public sealed partial class AssetDatabase
     /// <typeparam name="T">The type of the asset's object, as for <see cref="LoadNow"/>.</typeparam>
     /// <param name="id">The asset's id.</param>
     /// <param name="priority">
-    /// Assets of a higher priority are loaded first, and those of one priority in the order in which they were queued. An
-    /// asset that is queued or on its way already keeps its place and its priority.
+    /// Assets of a higher priority are loaded first, and those of one priority in the order of their first load. An asset that
+    /// isn't loaded yet is raised by a load at a higher priority than it has, and keeps its place in that order. A lower one
+    /// changes nothing.
     /// </param>
     /// <returns>
     /// The asset's handle, the same one from every load of it, with one reference more; or one of the first three errors of
@@ -33,11 +34,16 @@ public sealed partial class AssetDatabase
     /// </para>
     /// <para>
     /// What the asset depends on is looked up in that next call, not here, so packs that are mounted or unmounted in between
-    /// count. A dependency that isn't loaded or on its way by then is loaded for the first asset that needs it, with the
-    /// priority of that one, whatever its own; one that is queued at a higher priority has had its own turn already. An asset
-    /// is handed over once its dependencies are loaded, so with workers each level of dependencies takes one more call.
+    /// count. A dependency that isn't loaded by then has the highest priority of all assets that need it, and the place of the
+    /// one among them that was loaded first. An asset is handed over once its dependencies are loaded, so with workers each
+    /// level of dependencies takes one more call.
     /// </para>
-    /// <para>This reads nothing from a pack. Allocates for an asset that has no handle yet.</para>
+    /// <para>
+    /// A raise counts from that next call on too, if the asset still has a reference then. It also raises everything that the
+    /// asset waits for, and what was handed over to the worker threads and hasn't been started. That call takes time for each
+    /// asset it raises, and can allocate. Nothing lowers an asset again, not even the release of the one that raised it.
+    /// </para>
+    /// <para>This reads nothing from a pack. Allocates for an asset that has no handle yet, and when the queue has to grow.</para>
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -64,17 +70,14 @@ public sealed partial class AssetDatabase
             record = Add(id);
         }
 
-        TakeReference(record);
-        if (record.State == AssetState.Loading && record.Request.List is null)
+        // First what can throw, so that this either raises the asset and takes a reference, or does neither.
+        ThrowIfFull(record);
+        if (record.State == AssetState.Loading)
         {
-            if (!record.IsLookedUp)
-            {
-                record.Priority = priority;
-            }
-
             _queue.Add(record, priority);
         }
 
+        TakeReference(record);
         return new AssetHandle<T>(record.Handle);
     }
 

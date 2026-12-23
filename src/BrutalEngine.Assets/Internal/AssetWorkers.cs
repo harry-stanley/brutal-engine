@@ -23,9 +23,10 @@ internal sealed class AssetWorkers
     // Guards everything below, and the Stage of each load. The workers wait on it for a load, and the owner for a result.
     private readonly object _gate = new();
 
-    // Also has loads that the owner took back, until a worker comes to them.
-    private readonly PriorityQueue<AssetLoad, (int Priority, long Place)> _queue = new();
-    private readonly LinkedList<AssetLoad> _arrived = new();
+    // Also has the entries of loads that the owner took back, and older entries of the ones it raised, until a worker comes to
+    // them.
+    private readonly PriorityQueue<LinkedListNode<AssetLoad?>, (int Priority, long Number, long Place)> _queue = new();
+    private readonly LinkedList<AssetLoad?> _arrived = new();
     private readonly List<Thread> _threads = [];
 
     // The load that the owner waits for.
@@ -66,15 +67,39 @@ internal sealed class AssetWorkers
     /// <summary>Hands a load over. When this throws, it hasn't.</summary>
     /// <param name="load">A load of which no step has run.</param>
     /// <param name="turn">Its turn: the lowest one runs first.</param>
-    internal void Post(AssetLoad load, (int Priority, long Place) turn)
+    internal void Post(AssetLoad load, (int Priority, long Number, long Place) turn)
     {
         // Now, so that handing it back takes no memory.
-        load.Arrival = new LinkedListNode<AssetLoad>(load);
+        load.Arrival = new LinkedListNode<AssetLoad?>(load);
         lock (_gate)
         {
-            _queue.Enqueue(load, turn);
+            _queue.Enqueue(load.Arrival, turn);
             load.Stage = AssetLoadStage.Queued;
             Monitor.Pulse(_gate);
+        }
+    }
+
+    /// <summary>Makes room for calls of <see cref="Raise"/>, which then don't throw.</summary>
+    /// <param name="count">How many.</param>
+    internal void ReserveRaises(int count)
+    {
+        lock (_gate)
+        {
+            _queue.EnsureCapacity(_queue.Count + count);
+        }
+    }
+
+    /// <summary>Gives a load a better turn. Does nothing when a worker has started it.</summary>
+    /// <param name="load">A load that was handed over and hasn't come back.</param>
+    /// <param name="turn">Its new turn, which is lower than the one it has.</param>
+    internal void Raise(AssetLoad load, (int Priority, long Number, long Place) turn)
+    {
+        lock (_gate)
+        {
+            if (load.Stage == AssetLoadStage.Queued)
+            {
+                _queue.Enqueue(load.Arrival!, turn);
+            }
         }
     }
 
@@ -113,7 +138,7 @@ internal sealed class AssetWorkers
             _awaited = null;
             if (load.Stage == AssetLoadStage.Queued)
             {
-                load.Stage = AssetLoadStage.Owned;
+                ComeBack(load);
                 return true;
             }
 
@@ -134,7 +159,7 @@ internal sealed class AssetWorkers
                 return false;
             }
 
-            load.Stage = AssetLoadStage.Owned;
+            ComeBack(load);
             return true;
         }
     }
@@ -159,7 +184,13 @@ internal sealed class AssetWorkers
     {
         _arrived.Remove(load.Arrival!);
         _arrivedCount--;
+        ComeBack(load);
+    }
+
+    private static void ComeBack(AssetLoad load)
+    {
         load.Stage = AssetLoadStage.Owned;
+        load.Arrival!.Value = null;
     }
 
     private void Work()
@@ -205,9 +236,10 @@ internal sealed class AssetWorkers
         {
             while (!_stops)
             {
-                while (_queue.TryDequeue(out load, out _))
+                while (_queue.TryDequeue(out LinkedListNode<AssetLoad?>? entry, out _))
                 {
-                    if (load.Stage == AssetLoadStage.Queued)
+                    load = entry.Value;
+                    if (load?.Stage == AssetLoadStage.Queued)
                     {
                         load.Stage = AssetLoadStage.Started;
                         return true;

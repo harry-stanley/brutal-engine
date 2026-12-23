@@ -55,8 +55,11 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     /// <summary>Who has it.</summary>
     internal AssetLoadStage Stage { get; set; }
 
-    /// <summary>Its node for the list of results, made when it's handed over.</summary>
-    internal LinkedListNode<AssetLoad>? Arrival { get; set; }
+    /// <summary>
+    /// Its node for the queue of the workers and for the list of results, made when it's handed over. Once it has come back,
+    /// the node is empty, so that a queue which still has the node doesn't keep the load's object alive.
+    /// </summary>
+    internal LinkedListNode<AssetLoad?>? Arrival { get; set; }
 
     /// <summary>The object the loader made. Whoever takes it releases it through the loader.</summary>
     internal object? Asset { get; private set; }

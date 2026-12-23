@@ -63,12 +63,12 @@ public sealed class AssetWorkersTests : IDisposable
         };
         AssetWorkers workers = new(1, thread => thread.Start());
         AssetLoad[] loads = [.. Enumerable.Range(0, 5).Select(Create)];
-        workers.Post(loads[0], (0, 0));
+        workers.Post(loads[0], (0, 0, 0));
         gate.WaitUntilHeld();
-        workers.Post(loads[1], (0, 1));
-        workers.Post(loads[2], (0, 2));
-        workers.Post(loads[3], (1, 3));
-        workers.Post(loads[4], (0, 4));
+        workers.Post(loads[1], (0, 1, 1));
+        workers.Post(loads[2], (0, 2, 2));
+        workers.Post(loads[3], (1, 3, 3));
+        workers.Post(loads[4], (0, 4, 4));
 
         Assert.True(workers.TryDrop(loads[1]));
         Assert.True(workers.TakeBack(loads[2]));
@@ -95,6 +95,42 @@ public sealed class AssetWorkersTests : IDisposable
         Assert.All(loads, load => Assert.Equal(AssetLoadStage.Owned, load.Stage));
     }
 
+    // The worker holds asset 1 meanwhile. Asset 5 comes last, so by then the worker has come to every entry of the others.
+    [Fact]
+    public void Raised_RunsOnceInItsNewTurn()
+    {
+        using LoadGate gate = new();
+        _heroes.OnCall = () =>
+        {
+            if (_heroes.CallCount == 1)
+            {
+                gate.Hold();
+            }
+        };
+        AssetWorkers workers = new(1, thread => thread.Start());
+        AssetLoad[] loads = [.. Enumerable.Range(0, 5).Select(Create)];
+        workers.Post(loads[0], (0, 0, 0));
+        gate.WaitUntilHeld();
+        workers.Post(loads[1], (1, 1, 1));
+        workers.Post(loads[2], (2, 2, 2));
+        workers.Post(loads[3], (2, 3, 3));
+        workers.Post(loads[4], (2, 4, 4));
+
+        // Asset 3 twice. Asset 4 is taken back then, and asset 1 has been started.
+        workers.ReserveRaises(4);
+        workers.Raise(loads[2], (1, 2, 2));
+        workers.Raise(loads[2], (0, 2, 2));
+        workers.Raise(loads[3], (0, 3, 3));
+        Assert.True(workers.TakeBack(loads[3]));
+        workers.Raise(loads[0], (0, -1, 0));
+        gate.Open();
+        LoadGate.WaitUntil(() => workers.ArrivedCount == 4);
+
+        workers.Stop();
+        Assert.Equal([Id(1), Id(3), Id(2), Id(5)], _heroes.Calls.Select(call => call.Id));
+        Assert.Equal(4, workers.ArrivedCount);
+    }
+
     // One thread has the load, and the other sleeps for longer than the owner waits, so it is the first to be woken. The owner
     // is a thread of its own here, so that a wait without an end fails only this row.
     [Fact]
@@ -110,7 +146,7 @@ public sealed class AssetWorkersTests : IDisposable
         });
         LoadGate.WaitUntil(() => threads.TrueForAll(Waits));
         AssetLoad load = Create(0);
-        workers.Post(load, (0, 0));
+        workers.Post(load, (0, 0, 0));
         gate.WaitUntilHeld();
         bool? isUntouched = null;
         Thread owner = new(() => isUntouched = workers.TakeBack(load)) { IsBackground = true };
@@ -147,9 +183,9 @@ public sealed class AssetWorkersTests : IDisposable
             thread.Start();
         });
         AssetLoad[] loads = [Create(0), Create(1)];
-        workers.Post(loads[0], (0, 0));
+        workers.Post(loads[0], (0, 0, 0));
         gate.WaitUntilHeld();
-        workers.Post(loads[1], (0, 1));
+        workers.Post(loads[1], (0, 1, 1));
         Thread opener = gate.OpenOnceThisThreadWaits();
 
         workers.Stop();
