@@ -246,6 +246,21 @@ public sealed class WorkerTests : IDisposable
         Assert.Same(Thread.CurrentThread, _heroes.Threads[Calls().ToList().IndexOf(1)]);
     }
 
+    // Its bytes have arrived, and its loader, which runs on the owner thread, wouldn't be called for an asset without references.
+    [Fact]
+    public void LoadNow_OfOneReleasedOnItsWay_LoadsIt()
+    {
+        Create("1:", loader: new TestLoader("hero") { TraitsToGive = new() { Thread = AssetLoadThread.OwnerThread } });
+        AssetHandle<Hero> hero = Load(1);
+        Database.ProcessCompletions();
+        LoadGate.WaitUntil(() => Database.Workers!.ArrivedCount == 1);
+        Database.Release(hero);
+
+        Assert.Equal(hero, Database.LoadNow<Hero>(Id(1)).Value);
+
+        Assert.Equal((AssetState.Loaded, 1), (Database.GetState(hero), Database.GetReferenceCount(hero)));
+    }
+
     [Fact]
     public void ReleasedInFlight_ObjectIsReleasedOnce()
     {
