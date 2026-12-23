@@ -25,6 +25,10 @@ namespace BrutalEngine.Audio.Effects;
 /// is out of range.
 /// </para>
 /// <para>
+/// A limiter that gets other settings while it plays moves its ceiling to the new one in an even ramp over one block of 256
+/// frames, without a click; no sample is above the ceiling of its own frame. The release time applies at once.
+/// </para>
+/// <para>
 /// Equality compares both fields. Immutable and safe to use from any thread. No member allocates, except
 /// <c>ToString</c>.
 /// </para>

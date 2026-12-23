@@ -132,6 +132,27 @@ public sealed class EffectChangeTests
         Assert.Equal(expected, BiquadEffectTests.Play(behind, bursts));
     }
 
+    [Fact]
+    public void Ceiling_RampsAndHolds()
+    {
+        // A steady 1 comes out at the ceiling itself, which goes from 1 to 0.25 in 256 even steps. The first 48 frames behind the
+        // change were in the delay line before it, and the new ceiling holds for them too.
+        float[] steady = [.. Enumerable.Repeat(1f, 3 * Mixer.BlockSamples)];
+        float ceiling = (float)Math.Pow(10, -12 / 20.0);
+        double step = (1.0 - ceiling) / Mixer.BlockFrames;
+
+        float[] after = PlayChange(AudioEffectSettings.Limiter(new(0f, 100f)), AudioEffectSettings.Limiter(new(-12f, 100f)), steady, change: 1);
+
+        for (int i = 0; i < Mixer.BlockSamples; i++)
+        {
+            float highest = (float)(1 - (step * ((i / 2) + 1)));
+            Assert.InRange(after[i], highest - 1e-6f, highest);
+            Assert.InRange((i < 2 ? 1.0 : after[i - 2]) - after[i], 0, step + 1e-7);
+        }
+
+        Assert.All(after[Mixer.BlockSamples..], sample => Assert.InRange(sample, ceiling - 1e-6f, ceiling));
+    }
+
     [Theory]
     [InlineData(AudioEffectKind.LowPass, float.NaN)]
     [InlineData(AudioEffectKind.LowPass, float.NegativeInfinity)]
