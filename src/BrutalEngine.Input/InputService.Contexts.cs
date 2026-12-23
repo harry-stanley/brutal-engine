@@ -65,18 +65,20 @@ public sealed partial class InputService
     /// </para>
     /// <para>
     /// A key or mouse button that is down at the call does nothing in this context until it has been released and pressed
-    /// again, not even as a modifier. So the key that opens a menu never presses something in it. The contexts that are in the
-    /// stack already go on using it.
+    /// again, not even as a modifier. So the key that opens a menu never presses something in it.
+    /// </para>
+    /// <para>
+    /// The contexts below stay in the stack, and this one takes controls away from them: those that its actions bind, unless
+    /// they have <see cref="InputActionDefinition.PassThrough"/>, every key when it has
+    /// <see cref="InputContextDefinition.TextEntry"/>, and everything when it has
+    /// <see cref="InputContextDefinition.BlocksLowerContexts"/>. A button of theirs that only such a control held has its
+    /// release edge in the next frame. What this context leaves goes on working below it, also when it is held.
     /// </para>
     /// <para>
     /// Motion, wheel amounts and the part of a wheel notch belong to the mouse and not to a context. So in the next fixed step
     /// an axis of this context reads all the motion that no step has had yet, that from before the call too. Call
     /// <see cref="Rebase"/> after the push if the context should start without it. That starts every context over: what is
-    /// held stops counting in the contexts below too, and presses that no step has had yet are lost.
-    /// </para>
-    /// <para>
-    /// The contexts below stay in the stack, and their actions go on as before: contexts don't hide controls from each other
-    /// yet. Allocates nothing.
+    /// held stops counting in the contexts below too, and presses that no step has had yet are lost. Allocates nothing.
     /// </para>
     /// </remarks>
     /// <param name="context">A context of the current map that isn't in the stack.</param>
@@ -103,7 +105,7 @@ public sealed partial class InputService
         }
 
         _stack.Add(slot);
-        _evaluator.Enter(place);
+        GiveStackTo(_evaluator);
     }
 
     /// <summary>Takes the top context off the stack, so that its actions no longer count: when a menu closes, for example.</summary>
@@ -117,6 +119,11 @@ public sealed partial class InputService
     /// <para>
     /// A context that is pushed back before the next frame starts over all the same: its buttons have the release edge, and it
     /// ignores what is down.
+    /// </para>
+    /// <para>
+    /// The contexts below see the controls again that this one took from them. A key or mouse button among these that is down
+    /// at the call does nothing there until it has been released and pressed again. So the key that closes a menu never does
+    /// something in the game as well.
     /// </para>
     /// <para>
     /// The presses and releases of the context's actions that no fixed step has had yet still reach the next one: they
@@ -145,7 +152,7 @@ public sealed partial class InputService
         }
 
         _stack.RemoveAt(_stack.Count - 1);
-        _evaluator.Leave(PlaceOf(slot));
+        GiveStackTo(_evaluator);
     }
 
     /// <summary>Whether a context is in the stack, at any depth.</summary>
@@ -204,15 +211,22 @@ public sealed partial class InputService
         }
     }
 
-    // An evaluator of the current map in which the stack's contexts count, and nothing that is down.
+    private void GiveStackTo(ActionEvaluator evaluator)
+    {
+        Span<int> places = stackalloc int[MaxContextDepth];
+        for (int depth = 0; depth < _stack.Count; depth++)
+        {
+            places[depth] = PlaceOf(_stack[depth]);
+        }
+
+        evaluator.SetStack(places[.._stack.Count]);
+    }
+
+    // An evaluator of the current map with the current stack, in which nothing that is down counts.
     private ActionEvaluator CreateEvaluator()
     {
         ActionEvaluator evaluator = new(_map, _actions);
-        foreach (int slot in _stack)
-        {
-            evaluator.Enter(PlaceOf(slot));
-        }
-
+        GiveStackTo(evaluator);
         evaluator.Rebase(_devices.Mouse.Position);
         return evaluator;
     }

@@ -33,8 +33,9 @@ public sealed record InputContextDefinition
     public IReadOnlyList<InputActionDefinition> Actions { get; init; } = [];
 
     /// <summary>
-    /// <see langword="true"/> for a context that takes typed text: the contexts below it don't see the
-    /// <see cref="ControlKind.Key"/> and <see cref="ControlKind.Keycode"/> controls, except those its own actions bind.
+    /// <see langword="true"/> for a context that takes typed text: the contexts below it see no
+    /// <see cref="ControlKind.Key"/> and no <see cref="ControlKind.Keycode"/> control, whether its own actions bind it or not,
+    /// with <see cref="InputActionDefinition.PassThrough"/> or without. Its own actions see the keys they bind.
     /// <see langword="false"/>, the default.
     /// </summary>
     public bool TextEntry { get; init; }
