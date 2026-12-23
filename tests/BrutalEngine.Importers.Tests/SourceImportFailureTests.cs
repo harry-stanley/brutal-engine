@@ -708,6 +708,7 @@ public sealed class SourceImportFailureTests
     [InlineData("ResolveAsset", "reading")]
     [InlineData("ResolveAsset", "closing")]
     [InlineData("ListDirectory", "opening")]
+    [InlineData("ListDirectory", "reading")]
     public void CaughtFileSystemException_FailsTheRun(string call, string where)
     {
         Write("res://deep/a.bin", new byte[8]);
@@ -720,7 +721,7 @@ public sealed class SourceImportFailureTests
             SourceImportResult result = Run(context =>
             {
                 _files.OpenException = where == "opening" ? thrown : null;
-                _files.Listed = where == "opening" ? _ => throw thrown : null;
+                _files.Listed = _ => where == "opening" ? throw thrown : new(new BrokenList(thrown));
                 _files.ReadError = where == "reading" ? thrown : null;
                 _files.DisposeError = where == "closing" ? thrown : null;
                 Assert.Same(thrown, Record.Exception(() => Ask(context)));
@@ -866,6 +867,19 @@ public sealed class SourceImportFailureTests
     private sealed class OddException(Func<string> message) : Exception
     {
         public override string Message => message();
+    }
+
+    /// <summary>The entries of a directory that can't be read, as those of a file system that reads them late.</summary>
+    [SuppressMessage("Naming", "CA1710:Identifiers should have correct suffix", Justification = "A list, not a collection of its own kind.")]
+    private sealed class BrokenList(Exception exception) : IReadOnlyList<VfsEntry>
+    {
+        public int Count => 1;
+
+        public VfsEntry this[int index] => throw exception;
+
+        public IEnumerator<VfsEntry> GetEnumerator() => throw exception;
+
+        IEnumerator IEnumerable.GetEnumerator() => throw exception;
     }
 
     /// <summary>Dependencies, none in fact, that keep whoever copies them waiting.</summary>

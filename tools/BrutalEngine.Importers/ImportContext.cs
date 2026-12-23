@@ -370,28 +370,27 @@ public sealed class ImportContext
             return refused;
         }
 
-        Result<IReadOnlyList<VfsEntry>> listed;
         try
         {
-            listed = _files.List(directory);
+            Result<IReadOnlyList<VfsEntry>> listed = _files.List(directory);
+            if (!listed.TryGetValue(out IReadOnlyList<VfsEntry>? entries))
+            {
+                EngineError failure = RecordIfAbsent(_reads, directory, listed.Error);
+                Note(directory, FileRole.Directory, failure.Kind == ErrorKind.NotFound ? null : failure);
+                return failure;
+            }
+
+            // The list is the file system's own, so reading it can throw too.
+            VfsEntry[] sorted = DirectoryListing.Sort(entries);
+            bool isChanged = _reads.AddListing(directory, sorted).TryGetError(out EngineError changed);
+            Note(directory, FileRole.Directory, isChanged ? changed : null);
+            return isChanged ? changed : sorted;
         }
         catch (Exception exception)
         {
             Note(directory, FileRole.Directory, Threw(directory, exception));
             throw;
         }
-
-        if (!listed.TryGetValue(out IReadOnlyList<VfsEntry>? entries))
-        {
-            EngineError failure = RecordIfAbsent(_reads, directory, listed.Error);
-            Note(directory, FileRole.Directory, failure.Kind == ErrorKind.NotFound ? null : failure);
-            return failure;
-        }
-
-        VfsEntry[] sorted = DirectoryListing.Sort(entries);
-        bool isChanged = _reads.AddListing(directory, sorted).TryGetError(out EngineError changed);
-        Note(directory, FileRole.Directory, isChanged ? changed : null);
-        return isChanged ? changed : sorted;
     }
 
     /// <summary>Gets the id of one of this source's outputs, for example to write it into another one that refers to it.</summary>
