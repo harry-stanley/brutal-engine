@@ -1,0 +1,157 @@
+using System;
+using System.Threading;
+using BrutalEngine.Assets.Packs;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+
+namespace BrutalEngine.Assets.Internal;
+
+/// <summary>
+/// One load of an asset, in two steps: reading its content (<see cref="Read"/>), and calling its loader
+/// (<see cref="CallLoader"/>). It has everything the steps need, and carries what came of them.
+/// </summary>
+/// <remarks>
+/// <para>
+/// No step throws. After the second one, exactly one of <see cref="Asset"/>, <see cref="Error"/> and <see cref="Exception"/>
+/// is set; after the first one, only when that failed, and the second does nothing then.
+/// </para>
+/// <para>
+/// It needs nothing of the asset database, so any thread can run a step, and the two steps can run on different threads,
+/// one after the other.
+/// </para>
+/// </remarks>
+/// <param name="pack">The pack that has the asset.</param>
+/// <param name="index">
+/// The asset's entry in <paramref name="pack"/>. It is uncompressed when <paramref name="loader"/> takes its content as a stream.
+/// </param>
+/// <param name="loader">The loader of the entry's kind.</param>
+/// <param name="dependencies">What the loader is given of the entry's dependencies: all of them, and no others.</param>
+/// <param name="log">Gets one <see cref="LogLevel.Error"/> line, with the stack, when the loader throws.</param>
+internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, LoadedDependencies dependencies, LogCategory log)
+{
+    // The content for a loader that takes bytes, between the two steps.
+    private byte[] _data = [];
+
+    /// <summary>The object the loader made. Whoever takes it releases it through the loader.</summary>
+    internal object? Asset { get; private set; }
+
+    /// <summary>
+    /// The source of a loader that takes a stream, which whoever takes the object ends once that is released. When the load
+    /// fails, it has ended already. <see langword="null"/> for a loader that takes bytes.
+    /// </summary>
+    internal AssetContentSource? Content { get; private set; }
+
+    /// <summary>
+    /// The error of the pack or of the loader, as it was given; <see cref="ErrorKind.Unavailable"/> when the pack is disposed;
+    /// <see cref="ErrorKind.Unspecified"/> when the loader threw, or returned <see langword="null"/> as its object.
+    /// </summary>
+    internal EngineError? Error { get; private set; }
+
+    /// <summary>
+    /// An exception that isn't the loader's: from the pack's own stream, or from the log call for a loader's exception. It
+    /// is for whoever asked for the load.
+    /// </summary>
+    internal Exception? Exception { get; private set; }
+
+    /// <summary>
+    /// Reads and checks the content for a loader that takes bytes, into a buffer of its size, or makes the source for one that
+    /// takes a stream.
+    /// </summary>
+    internal void Read() => Run(reads: true);
+
+    /// <summary>Calls the loader, unless reading failed. The buffer is let go of either way.</summary>
+    internal void CallLoader()
+    {
+        if (Error is null && Exception is null)
+        {
+            Run(reads: false);
+        }
+
+        _data = [];
+    }
+
+    private void Run(bool reads)
+    {
+        try
+        {
+            if (reads)
+            {
+                ReadContent();
+            }
+            else
+            {
+                MakeAsset();
+            }
+        }
+#pragma warning disable CA1031 // Nothing is lost: the exception goes to whoever asked for the load, which can be on another thread (docs/design/assets.md section 5).
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            Exception = exception;
+        }
+
+        if (Error is not null || Exception is not null)
+        {
+            // The loader may have kept it.
+            Content?.Release();
+        }
+    }
+
+    private void ReadContent()
+    {
+        try
+        {
+            if (loader.Traits.Content == AssetContentMode.Stream)
+            {
+                // Reads nothing: this only checks that the pack isn't disposed.
+                Content = new AssetContentSource(pack, index);
+                pack.ReadView(0, []);
+                return;
+            }
+
+            // Opening the pack checked that Length is at most Array.MaxLength.
+            _data = GC.AllocateUninitializedArray<byte>((int)pack.GetEntry(index).Length);
+            if (pack.ReadContent(index, _data).TryGetError(out EngineError unread))
+            {
+                Error = unread;
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            Error = new EngineError(
+                ErrorKind.Unavailable,
+                $"asset {pack.GetEntry(index).Id}: its content can't be read, because its pack {pack.Name}, or the pack's stream, is disposed");
+        }
+    }
+
+    private void MakeAsset()
+    {
+        AssetPackEntry entry = pack.GetEntry(index);
+        AssetLoadContext context = new(
+            entry.Id, entry.Kind, entry.Path ?? entry.Id.ToString(), _data, Content, dependencies.Ids, dependencies, CancellationToken.None);
+        try
+        {
+            Result<object> made = loader.Load(in context);
+            if (made.TryGetError(out EngineError error))
+            {
+                Error = error;
+                return;
+            }
+
+            Asset = made.Value;
+            if (Asset is null)
+            {
+                Error = new EngineError(
+                    ErrorKind.Unspecified, $"asset {entry.Id}: its loader {loader.LoaderType} returned null as the loaded object");
+            }
+        }
+#pragma warning disable CA1031 // A loader is the game's code, and its bugs fail one asset (docs/design/assets.md section 4): any exception becomes the asset's error, and is logged.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            log.Error($"Asset {entry.Id} failed to load, because its loader {loader.LoaderType} threw: {ExceptionText.Full(exception)}");
+            Error = new EngineError(
+                ErrorKind.Unspecified, $"asset {entry.Id}: its loader {loader.LoaderType} threw: {ExceptionText.Message(exception)}");
+        }
+    }
+}

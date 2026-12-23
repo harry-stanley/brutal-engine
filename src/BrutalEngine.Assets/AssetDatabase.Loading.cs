@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Threading;
+using System.Runtime.ExceptionServices;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
@@ -347,7 +347,7 @@ public sealed partial class AssetDatabase
             dependencies[i] = _assets[ids[i]];
         }
 
-        LoadedDependencies given = new(dependencies);
+        AssetLoad load = new(source.Pack, source.Index, record.Loader, new LoadedDependencies(dependencies), _log);
         int held = 0;
         try
         {
@@ -356,17 +356,22 @@ public sealed partial class AssetDatabase
                 Hold(dependencies[held]);
             }
 
-            Result<object> made = PayloadLoader.Load(
-                source.Pack, source.Index, record.Loader, given, _log, CancellationToken.None, out AssetContentSource? content);
-            if (made.TryGetError(out EngineError error))
+            load.Read();
+            load.CallLoader();
+            if (load.Exception is not null)
+            {
+                ExceptionDispatchInfo.Throw(load.Exception);
+            }
+
+            if (load.Error is EngineError error)
             {
                 return error;
             }
 
-            record.Content = content;
+            record.Content = load.Content;
             record.Dependencies = dependencies;
             record.LoadNumber = _loadNumber++;
-            record.Asset = made.Value;
+            record.Asset = load.Asset;
             LoadQueue.Remove(record);
             return Result.Success;
         }
