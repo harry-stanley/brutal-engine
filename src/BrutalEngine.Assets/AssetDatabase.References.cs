@@ -119,6 +119,11 @@ public sealed partial class AssetDatabase
     /// the last call, are handed over: the ones of a higher priority first, each after what it depends on.
     /// </para>
     /// <para>
+    /// When a request fails, an asset that was looked up for it and still waits lets go of its own dependencies if nothing
+    /// else needs it (<see cref="GetReferenceCount"/>), and an error whose text can't be made has a fixed one
+    /// (<see cref="GetError"/>).
+    /// </para>
+    /// <para>
     /// With an <see cref="AssetDatabaseOptions.WorkerCount"/> of 0, the loads run inside this call, on the calling thread,
     /// whatever the loaders' <see cref="AssetLoaderTraits.Thread"/>. One call completes them all.
     /// </para>

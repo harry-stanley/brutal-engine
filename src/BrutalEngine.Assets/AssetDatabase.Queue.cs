@@ -102,8 +102,9 @@ public sealed partial class AssetDatabase
     /// <returns>
     /// One of the errors that <see cref="LoadNow"/> lists, from the fourth on. An asset that waits for a dependency which
     /// fails has that one's error, also when its own content would be refused, because that is looked at only once nothing it
-    /// needs is missing. Or <see cref="ErrorKind.Unspecified"/> with the text of an exception that got out of the load (<see cref="ProcessCompletions"/>), or a fixed text when not even
-    /// that could be made.
+    /// needs is missing. When an exception got out of the load (<see cref="ProcessCompletions"/>), the error is
+    /// <see cref="ErrorKind.Unspecified"/> with the text of that exception. An error whose text can't be made is
+    /// <see cref="ErrorKind.Unspecified"/> with a fixed text.
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
