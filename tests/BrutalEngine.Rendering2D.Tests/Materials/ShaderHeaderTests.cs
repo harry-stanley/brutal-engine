@@ -99,6 +99,18 @@ public sealed class ShaderHeaderTests
         Assert.Equal(Convert.ToHexStringLower(payload), Convert.ToHexStringLower(Payload("example").Build()));
     }
 
+    [Fact]
+    public void Builder_ThrowsForWhatItCantWrite()
+    {
+        // A length's field counts bytes, not characters: 65,535 of them fit, one more doesn't.
+        Assert.Equal(92 + 65_535 + 4, new ShaderPayloadBuilder { CompilerTag = "a" + new string('\u00E9', 32_767) }.Build().Length);
+        Assert.Throws<OverflowException>(() => new ShaderPayloadBuilder { CompilerTag = new string('\u00E9', 32_768) }.Build());
+
+        Assert.Throws<EncoderFallbackException>(() => new ShaderPayloadBuilder { CompilerTag = "\uD800" }.Build());
+        Assert.Throws<InvalidOperationException>(() => new ShaderPayloadBuilder { SourceHash = new byte[15] }.Build());
+        Assert.Throws<ArgumentOutOfRangeException>(() => ShaderPayloadBuilder.Replace(new byte[4], 0, 2, 0x1_0000));
+    }
+
     // The offsets by hand: 48, 24 bytes for each entry point, 16 for each binding, 12 for each vertex input, then the code.
     [Theory]
     [InlineData("smallest", 1, 0, 0, 0, ShaderStages.None, false, 92, 12)]

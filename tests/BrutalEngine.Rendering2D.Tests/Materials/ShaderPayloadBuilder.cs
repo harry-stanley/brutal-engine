@@ -8,11 +8,14 @@ namespace BrutalEngine.Rendering2D.Tests.Materials;
 
 /// <summary>
 /// Cooked shader payloads (<c>SHDR</c>) for the tests, written from the tables in docs/design/asset-pipeline.md, section 3.
-/// It shares nothing with the readers under test and checks nothing. A new one is a small valid payload: one fragment entry
-/// point, nothing else.
+/// It shares nothing with the readers under test. It writes any value that fits its field, valid or not, and throws for one
+/// that doesn't. A new one is a small valid payload: one fragment entry point, nothing else.
 /// </summary>
 internal sealed record ShaderPayloadBuilder
 {
+    // Throws for text that has no UTF-8 form.
+    private static readonly UTF8Encoding _utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     /// <summary>The shortest code: SPIR-V's header of five words. Magic, version 1.6, generator, bound and schema.</summary>
     public static IReadOnlyList<byte> ShortestCode { get; } =
         [0x03, 0x02, 0x23, 0x07, 0x00, 0x06, 0x01, 0x00, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
@@ -45,8 +48,10 @@ internal sealed record ShaderPayloadBuilder
     /// <param name="offset">Where the value starts.</param>
     /// <param name="size">How many of its bytes to write, 1 to 4, the lowest first.</param>
     /// <param name="value">The value.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The value needs more bytes.</exception>
     public static void Replace(byte[] payload, int offset, int size, uint value)
     {
+        ArgumentOutOfRangeException.ThrowIfNotEqual((ulong)value >> (8 * size), 0ul, nameof(value));
         for (int i = 0; i < size; i++)
         {
             payload[offset + i] = (byte)(value >> (8 * i));
@@ -54,8 +59,16 @@ internal sealed record ShaderPayloadBuilder
     }
 
     /// <summary>The payload: header, tables, code, strings.</summary>
+    /// <exception cref="OverflowException">A count or a length in bytes is above 65,535.</exception>
+    /// <exception cref="EncoderFallbackException">A name or the tag has no UTF-8 form.</exception>
+    /// <exception cref="InvalidOperationException">The source's hash isn't 16 bytes long.</exception>
     public byte[] Build()
     {
+        if (SourceHash.Count != 16)
+        {
+            throw new InvalidOperationException($"The source's hash has {SourceHash.Count} bytes, not 16.");
+        }
+
         List<byte> strings = [];
         List<byte> tables = [];
         (int tagOffset, int tagLength) = AddString(CompilerTag);
@@ -97,7 +110,7 @@ internal sealed record ShaderPayloadBuilder
         (int Offset, int Length) AddString(string text)
         {
             int offset = strings.Count;
-            strings.AddRange(Encoding.UTF8.GetBytes(text));
+            strings.AddRange(_utf8.GetBytes(text));
             return (offset, strings.Count - offset);
         }
 
@@ -105,7 +118,8 @@ internal sealed record ShaderPayloadBuilder
         {
             foreach (int value in values)
             {
-                bytes.AddRange([(byte)value, (byte)(value >> 8)]);
+                ushort field = checked((ushort)value);
+                bytes.AddRange([(byte)field, (byte)(field >> 8)]);
             }
         }
 
