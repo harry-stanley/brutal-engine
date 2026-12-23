@@ -1,0 +1,554 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using BrutalEngine.Assets;
+using BrutalEngine.Core;
+using BrutalEngine.Importers.Meta;
+using BrutalEngine.Platform.Vfs;
+using Xunit;
+
+namespace BrutalEngine.Importers.Tests;
+
+/// <summary>One import from its sidecar to its result (docs/design/asset-pipeline.md, section 2).</summary>
+public sealed class SourceImportTests
+{
+    private const string SourcePath = "res://sprites/hero.png";
+    private const string MetaPath = SourcePath + ".meta";
+
+    // The canonical form, written by hand.
+    private const string Canonical = """
+        {
+          "version": 1,
+          "importer": "double",
+          "settingsVersion": 1,
+          "settings": {},
+          "assets": [
+            {
+              "name": "",
+              "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+              "kind": "test"
+            }
+          ]
+        }
+
+        """;
+
+    private static readonly AssetKind _mainKind = AssetKind.FromCode("test");
+
+    private static readonly AssetMetaEntry[] _entries =
+    [
+        new(string.Empty, AssetId.Parse("0f8fad5b-d9cb-469f-a165-70867728950e"), _mainKind),
+        new("idle", AssetId.Parse("7c9e6679-7425-40de-944b-e07fc1f90ae7"), AssetKind.Texture),
+        new("run", AssetId.Parse("3f2504e0-4f89-41d3-9a0c-0305e82c3301"), AssetKind.Texture),
+    ];
+
+    private readonly TestFileSystem _files = new();
+    private readonly VirtualFileSystem _mounts = new();
+
+    // How often the importer was called.
+    private int _normalized;
+    private int _imported;
+
+    public SourceImportTests()
+    {
+        _mounts.Mount("res", _files);
+        Write(SourcePath, [1, 2, 3]);
+        Write(MetaPath, Encoding.UTF8.GetBytes(Canonical));
+    }
+
+    // The hashes are from sha256sum.
+    [Fact]
+    public void Run_ReturnsOutputsMetaAndReads()
+    {
+        using CancellationTokenSource source = new();
+        ImportLimits limits = new() { MaxReadFiles = 7 };
+        ImportContext? used = null;
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                used = context;
+                context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Info, Code = "BEC2001", Message = "doubled" });
+                return Double(context);
+            },
+            request => request with { Limits = limits, CancellationToken = source.Token });
+
+        Assert.Null(result.Error);
+        ImportOutput output = Assert.Single(result.Outputs);
+        Assert.Equal((string.Empty, _mainKind), (output.Name, output.Kind));
+        Assert.Equal([1, 2, 3, 1, 2, 3], output.Data.ToArray());
+        Assert.Equal(Canonical, Encoding.UTF8.GetString(result.Meta!.ToJson()));
+        Assert.False(result.MetaChanged);
+        Assert.Equal(
+            [
+                (SourcePath, ImportReadKind.File, 3, "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"),
+                (MetaPath, ImportReadKind.File, Canonical.Length, "6eb5e1b42d8edf6b4df8bc0a98c454409435c11a66b2bf8562e690b3c41b2745"),
+            ],
+            result.Reads.Select(Describe));
+        Assert.Equal("doubled", Assert.Single(result.Diagnostics).Message);
+
+        // What the importer was given.
+        Assert.Equal((SourcePath, _entries[0].Id), (used!.SourcePath.ToString(), used.Id));
+        Assert.Same(limits, used.Limits);
+        Assert.Equal(source.Token, used.CancellationToken);
+        Assert.Equal((1, 1), (_normalized, _imported));
+    }
+
+    [Fact]
+    public void Meta_IsCanonical()
+    {
+        // As long as a sidecar may be, but on one line.
+        string compact = string.Concat(Canonical.Where(c => !char.IsWhiteSpace(c))).PadRight(1024 * 1024);
+        Write(MetaPath, Encoding.UTF8.GetBytes(compact));
+
+        SourceImportResult result = Run(Double);
+
+        Assert.Null(result.Error);
+        Assert.True(result.MetaChanged);
+        Assert.Equal(Canonical, Encoding.UTF8.GetString(result.Meta!.ToJson()));
+
+        // The file itself is as it was: writing it is up to the caller. Once that is done, nothing changes any more.
+        Assert.Equal(compact, Encoding.UTF8.GetString(_mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value));
+        Write(MetaPath, result.Meta.ToJson());
+        Assert.False(Run(Double).MetaChanged);
+    }
+
+    [Fact]
+    public void Settings_AreMigrated()
+    {
+        Write(MetaPath, Sidecar("""{ "size": 4 }"""));
+        List<JsonElement> given = [];
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.Equal(4, context.Settings.GetProperty("width").GetInt32());
+                given.Add(context.Settings);
+                return Double(context);
+            },
+            settingsVersion: 2,
+            normalize: (settings, version) =>
+            {
+                Assert.Equal((1, 4), (version, settings.GetProperty("size").GetInt32()));
+                given.Add(settings);
+                return new(Encoding.UTF8.GetBytes("""{"width":4}"""));
+            });
+
+        Assert.Null(result.Error);
+        Assert.True(result.MetaChanged);
+        Assert.Equal((2, """{"width":4}"""), (result.Meta!.SettingsVersion, Encoding.UTF8.GetString(result.Meta.Settings.Span)));
+
+        // Both elements were valid only during their call.
+        Assert.Equal(2, given.Count);
+        Assert.All(given, settings => Assert.Throws<ObjectDisposedException>(() => settings.EnumerateObject()));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NewOutputs(bool allowed)
+    {
+        AssetId given = default;
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(Double(context).IsSuccess);
+                Result<AssetId> id = context.GetOutputId("page-1");
+                if (!id.TryGetValue(out given))
+                {
+                    return id.Error;
+                }
+
+                context.AddOutput(new ImportOutput("page-1", AssetKind.Texture, new byte[1], []));
+                return Result.Success;
+            },
+            request => request with { AllowNewOutputs = allowed });
+
+        if (allowed)
+        {
+            Assert.Null(result.Error);
+            Assert.Equal([string.Empty, "page-1"], result.Outputs.Select(o => o.Name));
+            Assert.Equal([_entries[0], new AssetMetaEntry("page-1", given, AssetKind.Texture)], result.Meta!.Assets);
+            Assert.True(result.MetaChanged);
+        }
+        else
+        {
+            Assert.Equal(new EngineError(ErrorKind.InvalidData, $"{SourcePath}: output 'page-1' has no id: run brutal-cook assets"), result.Error);
+            Assert.Empty(result.Outputs);
+            Assert.Equal(Canonical, Encoding.UTF8.GetString(result.Meta!.ToJson()));
+            Assert.False(result.MetaChanged);
+            Assert.Equal("BEC1011", Assert.Single(result.Diagnostics).Code);
+        }
+    }
+
+    [Fact]
+    public void DroppedOutput_LeavesTheSidecar()
+    {
+        Write(MetaPath, Sidecar("{}", AssetCompression.Brotli, _entries));
+
+        SourceImportResult result = Run(context =>
+        {
+            Assert.Equal(_entries[0].Id, context.Id);
+            context.AddOutput(new ImportOutput("run", AssetKind.Texture, default, []));
+            return Double(context);
+        });
+
+        Assert.Null(result.Error);
+        Assert.Equal([_entries[0], _entries[2]], result.Meta!.Assets);
+        Assert.Equal(("double", AssetCompression.Brotli), (result.Meta.Importer, result.Meta.Compression));
+        Assert.True(result.MetaChanged);
+    }
+
+    [Fact]
+    public void MissingMainOutput_KeepsItsEntry()
+    {
+        Write(MetaPath, Sidecar("{}", entries: _entries));
+
+        SourceImportResult result = Run(context =>
+        {
+            context.AddOutput(new ImportOutput("idle", AssetKind.Texture, default, []));
+            return Result.Success;
+        });
+
+        Assert.Null(result.Error);
+        Assert.Equal(["idle"], result.Outputs.Select(o => o.Name));
+        Assert.Equal(_entries[..2], result.Meta!.Assets);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnreadSource_IsRecorded(bool exists)
+    {
+        if (!exists)
+        {
+            Assert.True(_mounts.Delete(VfsPath.Parse(SourcePath)).IsSuccess);
+        }
+
+        SourceImportResult result = Run(AddMain);
+
+        Assert.Equal([SourcePath, MetaPath], result.Reads.Select(r => r.Path.ToString()));
+        if (exists)
+        {
+            Assert.Null(result.Error);
+            Assert.Equal((SourcePath, ImportReadKind.File, 3, "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"), Describe(result.Reads[0]));
+            Assert.Single(result.Outputs);
+        }
+        else
+        {
+            Assert.Equal(new EngineError(ErrorKind.NotFound, $"{SourcePath}: No file exists at 'sprites/hero.png'."), result.Error);
+            Assert.Equal((SourcePath, ImportReadKind.Absent, 0, string.Empty), Describe(result.Reads[0]));
+            Assert.Empty(result.Outputs);
+            Assert.Equal(_entries[..1], result.Meta!.Assets);
+        }
+    }
+
+    /// <summary>
+    /// Importers that return success without the source's bytes. The source has 3 bytes, <c>other.bin</c> has 8.
+    /// </summary>
+    [Theory]
+    [InlineData("ignores it", 3, 8, null)]
+    [InlineData("ignores it", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
+    [InlineData("ignores it after other.bin", 3, 8, null)]
+    [InlineData("reads it after other.bin", 3, 8, "'res://sprites/hero.png' is too long: its length is at least 1, over the 0 left of the MaxReadBytes of 8")]
+    [InlineData("reads it", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
+    [InlineData("reads it before and after other.bin", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
+    [InlineData("reads it as a file", 2, 8, null)]
+    [InlineData("reads it, missing", 3, 8, "res://sprites/hero.png: No file exists at 'sprites/hero.png'.")]
+    [InlineData("lists it", 3, 8, "'res://sprites/hero.png' changed during the import")]
+    [InlineData("reads it, broken once", 3, 8, null)]
+    public void UnreadSource_IsHeldToItsLimit(string importer, long maxSourceBytes, long maxReadBytes, string? error)
+    {
+        var source = VfsPath.Parse(SourcePath);
+        var other = VfsPath.Parse("res://other.bin");
+        Write("res://other.bin", new byte[8]);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(!importer.Contains("before", StringComparison.Ordinal) || context.ReadSource().IsFailure);
+                if (importer.EndsWith("other.bin", StringComparison.Ordinal))
+                {
+                    Assert.True(context.ReadFile(other).IsSuccess);
+                }
+
+                _files.OpenError = importer.EndsWith("missing", StringComparison.Ordinal) ? new EngineError(ErrorKind.NotFound, "No file exists at 'sprites/hero.png'.")
+                    : importer.EndsWith("broken once", StringComparison.Ordinal) ? new EngineError(ErrorKind.Io, "a cable is loose")
+                    : null;
+                if (importer.StartsWith("reads", StringComparison.Ordinal))
+                {
+                    bool isRead = importer == "reads it as a file" ? context.ReadFile(source).IsSuccess : context.ReadSource().IsSuccess;
+                    Assert.Equal(importer == "reads it as a file", isRead);
+                }
+
+                _files.OpenError = null;
+                if (importer == "lists it")
+                {
+                    Assert.True(context.ListDirectory(source).IsFailure);
+                }
+
+                return AddMain(context);
+            },
+            request => request with { Limits = new ImportLimits { MaxSourceBytes = maxSourceBytes, MaxReadBytes = maxReadBytes } });
+
+        Assert.Equal(error, result.Error?.Message);
+        ImportRead read = Assert.Single(result.Reads, r => r.Path == source);
+        Assert.Equal(error is null, !read.Sha256.IsEmpty);
+        Assert.Equal(error is null ? 1 : 0, result.Outputs.Count);
+    }
+
+    /// <summary>
+    /// Every step that can fail. The importer reads its source, reports a warning, and then fails or not. The sidecar's
+    /// layout and assets aren't what a run would write.
+    /// </summary>
+    [Theory]
+    [InlineData("missing sidecar", ErrorKind.NotFound, "res://sprites/hero.png.meta: No file exists at 'sprites/hero.png.meta'.", null, 0, 0)]
+    [InlineData("unreadable sidecar", ErrorKind.Io, "res://sprites/hero.png.meta: a cable is loose", null, 0, 0)]
+    [InlineData("long sidecar", ErrorKind.InvalidData, "res://sprites/hero.png.meta: the sidecar is longer than the limit of 1048576 bytes", "BEC1002", 0, 0)]
+    [InlineData("malformed", ErrorKind.InvalidData, "res://sprites/hero.png.meta: malformed JSON (line 2, column 3)", "BEC1002", 2, 3)]
+    [InlineData("newer version", ErrorKind.Unsupported, "res://sprites/hero.png.meta: version 2 is newer than this reader (line 1, column 12)", "BEC1006", 1, 12)]
+    [InlineData("unknown importer", ErrorKind.Unsupported, "res://sprites/hero.png.meta: the importer 'double' isn't registered; registered are 'alpha', 'zeta'", "BEC1004", 0, 0)]
+    [InlineData("no importers", ErrorKind.Unsupported, "res://sprites/hero.png.meta: the importer 'double' isn't registered; no importer is", "BEC1004", 0, 0)]
+    [InlineData("newer settings", ErrorKind.Unsupported, "res://sprites/hero.png.meta: settingsVersion 4 is newer than the 3 of the importer 'double'", "BEC1006", 0, 0)]
+    [InlineData("failed normalisation", ErrorKind.InvalidData, "res://sprites/hero.png: size is wrong", null, 0, 0)]
+    [InlineData("invalid normalisation", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: ", null, 0, 0)]
+    [InlineData("failed import", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
+    [InlineData("failed import, named", ErrorKind.Unsupported, "layer 2 of 'res://sprites/hero.png' is broken", "BEC2001", 0, 0)]
+    [InlineData("failed import, long output", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
+    [InlineData("long output", ErrorKind.InvalidData, "res://sprites/hero.png: the main output is too long: it has 9 bytes, over the MaxOutputBytes of 8", "BEC2001", 0, 0)]
+    [InlineData("long new sidecar", ErrorKind.InvalidData, "res://sprites/hero.png.meta: The sidecar can't be written: the sidecar is ", "BEC1002", 0, 0)]
+    public void Failures_KeepReadsAndDiagnostics(string cause, ErrorKind kind, string message, string? code, int line, int column)
+    {
+        string layers = $$"""{ "a": [{{string.Join(',', Enumerable.Repeat("1", 200_000))}}] }""";
+        byte[] sidecar = cause switch
+        {
+            "long sidecar" => new byte[(1024 * 1024) + 1],
+            "malformed" => "{\n  !}"u8.ToArray(),
+            "newer version" => """{"version":2}"""u8.ToArray(),
+            _ => Sidecar(cause == "long new sidecar" ? layers : """{ "size" : 4 }""", AssetCompression.Brotli, _entries, settingsVersion: cause == "newer settings" ? 4 : 3),
+        };
+        Write(MetaPath, sidecar);
+        if (cause == "missing sidecar")
+        {
+            Assert.True(_mounts.Delete(VfsPath.Parse(MetaPath)).IsSuccess);
+        }
+
+        _files.OpenError = cause == "unreadable sidecar" ? new EngineError(ErrorKind.Io, "a cable is loose", 5) : null;
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(context.ReadSource().IsSuccess);
+                context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = "an empty layer", Line = 7 });
+                context.AddOutput(new ImportOutput(string.Empty, _mainKind, new byte[cause.EndsWith("long output", StringComparison.Ordinal) ? 9 : 8], []));
+                return cause switch
+                {
+                    "failed import" or "failed import, long output" => new EngineError(ErrorKind.Unsupported, "no layers", 6),
+                    "failed import, named" => new EngineError(ErrorKind.Unsupported, $"layer 2 of '{SourcePath}' is broken"),
+                    _ => Result.Success,
+                };
+            },
+            request => request with
+            {
+                Limits = new ImportLimits { MaxOutputBytes = 8 },
+                Registry = cause switch
+                {
+                    "unknown importer" => Registry(new TestImporter("zeta", ".z"), new TestImporter("alpha", ".a")),
+                    "no importers" => Registry(),
+                    _ => request.Registry,
+                },
+            },
+            settingsVersion: 3,
+            normalize: (settings, _) => cause switch
+            {
+                "failed normalisation" => new EngineError(ErrorKind.InvalidData, "size is wrong"),
+                "invalid normalisation" => (ReadOnlyMemory<byte>)"[]"u8.ToArray(),
+                _ => new Result<ReadOnlyMemory<byte>>(Encoding.UTF8.GetBytes(settings.GetRawText())),
+            });
+
+        EngineError error = Assert.NotNull(result.Error);
+        Assert.Equal((kind, cause switch { "unreadable sidecar" => 5, "failed import" or "failed import, long output" => 6, _ => 0 }), (error.Kind, error.NativeCode));
+        Assert.StartsWith(message, error.Message, StringComparison.Ordinal);
+        Assert.Empty(result.Outputs);
+        Assert.False(result.MetaChanged);
+        bool isImported = code == "BEC2001" || cause == "long new sidecar";
+        Assert.Equal(isImported ? 1 : 0, _imported);
+
+        // The sidecar as it was read, or none; and what was read until then.
+        bool isParsed = cause is not ("missing sidecar" or "unreadable sidecar" or "long sidecar" or "malformed" or "newer version");
+        Assert.Equal(isParsed, result.Meta is { Compression: AssetCompression.Brotli, Assets.Count: 3, SettingsVersion: >= 3 });
+        Assert.Equal(isParsed, result.Meta is not null);
+        Assert.Equal(
+            cause == "unreadable sidecar" ? [] : isImported ? [SourcePath, MetaPath] : [MetaPath],
+            result.Reads.Select(r => r.Path.ToString()));
+
+        // What the importer reported comes first, and is all there is when the failure is its own.
+        ImportDiagnostic[] reported = [.. result.Diagnostics];
+        if (isImported)
+        {
+            Assert.Equal(("BEC2001", 7, (VfsPath?)null), (reported[0].Code, reported[0].Line, reported[0].File));
+        }
+
+        Assert.Equal((isImported ? 1 : 0) + (code is null or "BEC2001" ? 0 : 1), reported.Length);
+        Assert.Equal(code, reported.Length == 0 ? null : reported[^1].Code);
+        if (code is not (null or "BEC2001"))
+        {
+            ImportDiagnostic own = reported[^1];
+            Assert.Equal((DiagnosticSeverity.Error, line, column, MetaPath), (own.Severity, own.Line, own.Column, own.File.ToString()));
+            Assert.Equal(line == 0 ? error.Message : error.Message[..error.Message.LastIndexOf(" (line", StringComparison.Ordinal)], $"{MetaPath}: {own.Message}");
+        }
+    }
+
+    [Fact]
+    public void OwnDiagnostics_AreNeverDropped()
+    {
+        // Compact, the settings fit a sidecar; one number to a line, they don't.
+        Write(MetaPath, Sidecar($$"""{ "a": [{{string.Join(',', Enumerable.Repeat("1", 200_000))}}] }"""));
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                for (int i = 0; i < 1000; i++)
+                {
+                    context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Info, Code = "BEC2001", Message = $"number {i}" });
+                }
+
+                return Double(context);
+            },
+            normalize: (settings, _) => new(Encoding.UTF8.GetBytes(settings.GetRawText())));
+
+        Assert.Equal(ErrorKind.InvalidData, result.Error?.Kind);
+        Assert.Equal(1001, result.Diagnostics.Count);
+        Assert.Equal(("number 999", "BEC1002"), (result.Diagnostics[999].Message, result.Diagnostics[1000].Code));
+    }
+
+    [Fact]
+    public void ImporterException_ReachesTheCaller()
+    {
+        TimeoutException thrown = new();
+
+        Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(_ => throw thrown)));
+        Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(Double, normalize: (_, _) => throw thrown)));
+        Assert.Equal(0, _files.OpenStreams);
+    }
+
+    [Theory]
+    [InlineData("request", "request", "")]
+    [InlineData("files", "request", "Files is null")]
+    [InlineData("registry", "request", "Registry is null")]
+    [InlineData("limits", "request", "Limits is null")]
+    [InlineData("not frozen", "request", "Registry isn't frozen")]
+    [InlineData("broken limits", "MaxReadFiles", "")]
+    [InlineData("no path", "request", "MetaPath is ''")]
+    [InlineData("res://", "request", "MetaPath is 'res://'")]
+    [InlineData("res://hero.png", "request", "MetaPath is 'res://hero.png'")]
+    [InlineData("res://hero.png.META", "request", "MetaPath is 'res://hero.png.META'")]
+    [InlineData("res://.meta", "request", "MetaPath is 'res://.meta'")]
+    [InlineData("res://deep/.meta", "request", "MetaPath is 'res://deep/.meta'")]
+    [InlineData("res://hero..meta", "request", "MetaPath is 'res://hero..meta'")]
+    [InlineData("user://hero.png.meta", "request", "MetaPath is 'user://hero.png.meta'")]
+    public void Misuse_Throws(string mistake, string parameter, string message)
+    {
+        _mounts.Mount("user", _files);
+
+        ArgumentException thrown = Assert.ThrowsAny<ArgumentException>(() => Run(Double, request => mistake switch
+        {
+            "request" => null!,
+            "files" => request with { Files = null! },
+            "registry" => request with { Registry = null! },
+            "limits" => request with { Limits = null! },
+            "not frozen" => request with { Registry = new ImporterRegistry() },
+            "broken limits" => request with { Limits = new ImportLimits { MaxReadFiles = 0 } },
+            _ => request with { MetaPath = mistake == "no path" ? default : VfsPath.Parse(mistake) },
+        }));
+
+        Assert.Equal(parameter, thrown.ParamName);
+        Assert.Contains(message, thrown.Message, StringComparison.Ordinal);
+        Assert.Equal(0, _files.Opens);
+    }
+
+    [Fact]
+    public void ShortestSource_IsImported()
+    {
+        Write("res://a", [1]);
+        Write("res://a.meta", Encoding.UTF8.GetBytes(Canonical));
+
+        SourceImportResult result = Run(Double, request => request with { MetaPath = VfsPath.Parse("res://a.meta") });
+
+        Assert.Null(result.Error);
+        Assert.Equal(["res://a", "res://a.meta"], result.Reads.Select(r => r.Path.ToString()));
+    }
+
+    /// <summary>Imports a source into its bytes, twice over.</summary>
+    private static Result Double(ImportContext context)
+    {
+        Result<ReadOnlyMemory<byte>> read = context.ReadSource();
+        if (!read.TryGetValue(out ReadOnlyMemory<byte> bytes))
+        {
+            return read.Error;
+        }
+
+        context.AddOutput(new ImportOutput(string.Empty, _mainKind, (byte[])[.. bytes.Span, .. bytes.Span], []));
+        return Result.Success;
+    }
+
+    /// <summary>Adds a main output without reading anything.</summary>
+    private static Result AddMain(ImportContext context)
+    {
+        context.AddOutput(new ImportOutput(string.Empty, _mainKind, new byte[1], []));
+        return Result.Success;
+    }
+
+    private static (string Path, ImportReadKind Kind, long Length, string Sha256) Describe(ImportRead read) =>
+        (read.Path.ToString(), read.Kind, read.Length, Convert.ToHexStringLower(read.Sha256.Span));
+
+    /// <summary>A sidecar with the settings as they are given, so not in the canonical form.</summary>
+    private static byte[] Sidecar(string settings, AssetCompression compression = AssetCompression.Auto, AssetMetaEntry[]? entries = null, int settingsVersion = 1)
+    {
+        IEnumerable<string> assets = (entries ?? _entries[..1]).Select(e => $$"""{ "name": "{{e.Name}}", "id": "{{e.Id}}", "kind": "{{e.Kind}}" }""");
+        string text = $$"""
+            {
+              "version": 1, "importer": "double", "settingsVersion": {{settingsVersion}}, "settings": {{settings}},
+              "compression": "{{compression.ToString().ToLowerInvariant()}}", "assets": [{{string.Join(", ", assets)}}]
+            }
+            """;
+        return Encoding.UTF8.GetBytes(text);
+    }
+
+    private static ImporterRegistry Registry(params TestImporter[] importers)
+    {
+        ImporterRegistry registry = new();
+        Assert.All(importers, registry.Add);
+        registry.Freeze();
+        return registry;
+    }
+
+    private void Write(string path, byte[] contents) => Assert.True(_mounts.WriteAllBytes(VfsPath.Parse(path), contents).IsSuccess);
+
+    /// <summary>Runs an import of the source with an importer that does what it is given.</summary>
+    private SourceImportResult Run(
+        Func<ImportContext, Result> import,
+        Func<SourceImportRequest, SourceImportRequest>? change = null,
+        int settingsVersion = 1,
+        Func<JsonElement, int, Result<ReadOnlyMemory<byte>>>? normalize = null)
+    {
+        TestImporter importer = new(TestImporter.Declare("double", [".png"]) with { SettingsVersion = settingsVersion })
+        {
+            Normalizing = (settings, version) =>
+            {
+                _normalized++;
+                return normalize is null ? new("{}"u8.ToArray()) : normalize(settings, version);
+            },
+            Importing = context =>
+            {
+                _imported++;
+                return import(context);
+            },
+        };
+        SourceImportRequest request = new() { Files = _mounts, MetaPath = VfsPath.Parse(MetaPath), Registry = Registry(importer) };
+        return SourceImport.Run(change is null ? request : change(request));
+    }
+}

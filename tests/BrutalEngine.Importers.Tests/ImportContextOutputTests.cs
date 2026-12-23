@@ -71,7 +71,7 @@ public sealed class ImportContextOutputTests
 
         // Whether that fails the import is up to the importer, and a name isn't an output yet.
         Assert.Null(context.Outputs.Failure);
-        Assert.Equal(_sidecar, context.Outputs.GetEntries());
+        Assert.Equal(_sidecar[..1], context.Outputs.GetEntries());
     }
 
     /// <summary>What the importer does wrong, in GetOutputId or in AddOutput, and what the message says about it.</summary>
@@ -183,7 +183,7 @@ public sealed class ImportContextOutputTests
         {
             "outputs" => [string.Empty, "idle"],
             "names" => ["a", "b"],
-            "sidecar" => ["a"],
+            "sidecar" => [string.Empty, "a", .. full.Select(e => e.Name).Skip(1)],
             _ => ["run"],
         };
         string refused = limit switch { "outputs" => "run", "bytes" => "idle", "main bytes" => string.Empty, _ => "c" };
@@ -215,9 +215,9 @@ public sealed class ImportContextOutputTests
         Assert.Equal(expected, context.Outputs.Failure);
         Assert.Equal(fit, context.Outputs.GetOutputs().Select(o => o.Name));
 
-        // The sidecar can be written with them, also when it is full.
+        // The sidecar can be written with them and the main asset, also when it is full.
         IReadOnlyList<AssetMetaEntry> entries = context.Outputs.GetEntries();
-        Assert.Equal(limit == "sidecar" ? 1024 : limit == "names" ? 5 : 3, entries.Count);
+        Assert.Equal(limit switch { "sidecar" => 1024, "names" => 3, "main bytes" or "bytes" or "outputs" => 2, _ => 0 }, entries.Count);
         Assert.Equal(entries, Sidecar().WithAssets(entries).Assets);
     }
 
@@ -300,14 +300,13 @@ public sealed class ImportContextOutputTests
 
         IReadOnlyList<AssetMetaEntry> entries = context.Outputs.GetEntries();
 
-        // The sidecar's own entries are there as they were, produced or not, and with another kind or not: what is wrong
-        // with them is for whoever runs the import to say.
+        // "run" wasn't produced, and the main asset neither, but a sidecar can't be without that one. An entry of the
+        // sidecar is there as it was, also when the output has another kind: that is for whoever runs the import to say.
         Assert.Equal(
             [
                 _sidecar[0],
                 new AssetMetaEntry("b", context.GetOutputId("b").Value, AssetKind.Texture),
                 _sidecar[1],
-                _sidecar[2],
                 new AssetMetaEntry("z", context.GetOutputId("z").Value, font),
             ],
             entries);

@@ -152,14 +152,16 @@ internal sealed class OutputCollector
     /// <returns>A new list in ordinal order of the names, so the main output is first.</returns>
     public IReadOnlyList<ImportOutput> GetOutputs() => [.. _outputs.Values];
 
-    /// <summary>Gives the assets that the sidecar lists once the outputs with new names are in it.</summary>
+    /// <summary>Gives the assets that the sidecar should list: those that were produced, and the main one.</summary>
     /// <returns>
-    /// A new list that <see cref="AssetMeta.WithAssets"/> accepts: the sidecar's own entries as they are, produced or not,
-    /// and one for each output with a new name. A new name without an output isn't in it.
+    /// A new list that <see cref="AssetMeta.WithAssets"/> accepts, with one entry for each output that was kept: the
+    /// sidecar's own as it is, or a new one for a new name. The main asset's entry is there without an output too, because
+    /// a sidecar can't be without it.
     /// </returns>
     public IReadOnlyList<AssetMetaEntry> GetEntries() =>
     [
         .. _sidecar
+            .Where(e => e.Name.Length == 0 || _outputs.ContainsKey(e.Name))
             .UnionBy(_outputs.Values.Select(o => new AssetMetaEntry(o.Name, _ids[o.Name], o.Kind)), e => e.Name, StringComparer.Ordinal)
             .OrderBy(e => e.Name, StringComparer.Ordinal),
     ];

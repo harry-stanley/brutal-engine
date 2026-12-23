@@ -52,6 +52,11 @@ internal sealed class ReadRecorder
     /// <returns>Success, or <see cref="ErrorKind.Unavailable"/> when it was there before.</returns>
     public Result AddAbsent(VfsPath path) => Add(new ImportRead(path, ImportReadKind.Absent, 0, default), 0);
 
+    /// <summary>Gives what is recorded for one path so far.</summary>
+    /// <param name="path">The path.</param>
+    /// <returns>Its record, or <see langword="null"/>.</returns>
+    public ImportRead? Find(VfsPath path) => _reads.TryGetValue(path, out (ImportRead Read, long MaxLength) found) ? found.Read : null;
+
     /// <summary>Gives everything recorded so far.</summary>
     /// <returns>
     /// A new list in ordinal order of the paths' text, whatever the order of the reads. Each path is in it once.
