@@ -66,7 +66,10 @@ internal sealed class AssetRecord
     /// <summary>Its load, from when it's handed over to the workers until it's taken back.</summary>
     internal AssetLoad? Load { get; set; }
 
-    /// <summary>Its node for the list of assets that wait for their unload. It's in that list while the count is 0.</summary>
+    /// <summary>
+    /// Its node for the list of assets that wait for their unload. It's in that list while the count is 0, unless a worker
+    /// has its load.
+    /// </summary>
     internal LinkedListNode<AssetRecord> Pending { get; }
 
     /// <summary>
@@ -104,7 +107,7 @@ internal sealed class AssetRecord
     /// <summary>
     /// How many references the asset has: its loads and the ones added, less the ones given back, and
     /// <see cref="HeldReferences"/>. While it's 0, the asset is on the list of those that wait for their unload, whatever
-    /// its state.
+    /// its state, unless a worker has its load.
     /// </summary>
     internal int References { get; set; }
 
