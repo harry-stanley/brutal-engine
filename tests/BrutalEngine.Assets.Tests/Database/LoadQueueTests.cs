@@ -282,7 +282,8 @@ public sealed class LoadQueueTests : IDisposable
         Assert.Equal([count, count], Calls());
     }
 
-    // As above, with every asset queued. An error that nested the whole one before it would take 55 MB.
+    // As above, with every asset queued. That takes 7 MB. An error that nested the whole one before it would take 55 MB,
+    // and one that only kept every id of its path 15 MB.
     [Fact]
     public void StoredErrors_OfALongChain_StayShort()
     {
@@ -296,7 +297,7 @@ public sealed class LoadQueueTests : IDisposable
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.All(heroes, hero => Assert.InRange(_database.GetError(hero).Message.Length, 1, 4_095));
-        Assert.InRange(allocated, 1, 15_000_000);
+        Assert.InRange(allocated, 1, 10_000_000);
     }
 
     [Theory]
