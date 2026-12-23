@@ -30,8 +30,8 @@ readonly OVERLAY_FULL_TIER_PATHS='^(tests/BrutalEngine\.DebugOverlay\.Tests/|tes
 readonly RENDERING2D_FULL_TIER_PATHS='^(src/BrutalEngine\.Rendering2D/|tests/BrutalEngine\.Rendering2D\.Tests/)'
 
 # The texture loader is proven on a device only by the Gpu-trait test of the Assets tests, which only the vulkan-smoke job
-# runs. The rest of Assets and its tests stays fast tier.
-readonly ASSETS_FULL_TIER_PATHS='^(src/BrutalEngine\.Assets/(Loaders/Texture(Loader|Asset)|Internal/TextureHeader)\.cs$|tests/BrutalEngine\.Assets\.Tests/Gpu/)'
+# runs. The project file embeds the shaders that test draws with. The rest of Assets and its tests stays fast tier.
+readonly ASSETS_FULL_TIER_PATHS='^(src/BrutalEngine\.Assets/(Loaders/Texture(Loader|Asset)|Internal/TextureHeader)\.cs$|tests/BrutalEngine\.Assets\.Tests/(Gpu/|BrutalEngine\.Assets\.Tests\.csproj$))'
 
 paths=$(cat)
 if [ -z "$paths" ]; then
