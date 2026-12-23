@@ -13,9 +13,22 @@ namespace BrutalEngine.Audio.Sdl3;
 /// <remarks>
 /// <para>
 /// <see cref="IAudioBackend.OpenDevice"/> opens the system's default device, one at a time, at the rate asked for or, without
-/// one, at the device's own if that is from 22,050 to 192,000 Hz and at 48,000 Hz otherwise. The period is SDL's, whatever
-/// the request says. SDL moves the sound along when the system's default device changes. After an exception from the
-/// renderer the device plays silence.
+/// one, at the device's own if that is from 22,050 to 192,000 Hz and at 48,000 Hz otherwise. The period asked for goes to SDL
+/// as its <c>SDL_AUDIO_DEVICE_SAMPLE_FRAMES</c> hint, which counts at the hardware's rate; a value that hint has already, from
+/// the environment or another user of SDL, wins and stays. A period above 8,192 frames is lowered to that first, because SDL
+/// counts the buffer's bytes in an <c>int</c> and closing the device can wait for the period to end.
+/// <see cref="IAudioDevice.BufferFrames"/> says what came of it, in frames of <see cref="IAudioDevice.Format"/>'s rate. The
+/// hint is set only during the call, but for the whole process: another thread that opens an SDL audio device meanwhile can
+/// get that period too.
+/// </para>
+/// <para>
+/// SDL moves the sound along when the system's default device changes. The new device doesn't get the period asked for,
+/// because the hint is gone by then.
+/// </para>
+/// <para>
+/// After an exception from the renderer the device plays silence. <see cref="IAudioDevice.Poll"/> logs that exception, and
+/// sound that SDL refused, each once at <c>Error</c>. What the logger's clock throws comes out of that call, and the next one
+/// logs the line.
 /// </para>
 /// <para>
 /// The backend lists no devices, so <see cref="IAudioBackend.GetPlaybackDevices"/> gives none and a request with a name is
@@ -43,9 +56,9 @@ public static class SdlAudioBackend
     /// <para>
     /// SDL is process-wide and counts its users. The backend works whether the rest of SDL, a window's video for example,
     /// starts before it, after it or never, and <see cref="IDisposable.Dispose"/> undoes only what this call did: it closes
-    /// the backend's device if that is still open, releases the audio subsystem, resets the driver hint if it set one and
-    /// releases SDL_mixer, then stops SDL when no subsystem is left running. It writes no log line of its own, so a throwing
-    /// logger can't stop it part-way.
+    /// the backend's device if that is still open, releases the audio subsystem, resets the driver hint if it set one that
+    /// nobody has changed since, and releases SDL_mixer, then stops SDL when no subsystem is left running. It writes no log
+    /// line of its own, so a throwing logger can't stop it part-way.
     /// </para>
     /// <para>
     /// Neither this call nor <see cref="IDisposable.Dispose"/> may overlap another thread that uses SDL's audio or
@@ -71,11 +84,13 @@ public static class SdlAudioBackend
     /// </exception>
     public static Result<IAudioBackend> Create(SdlAudioBackendOptions options) => CreateCore(options, SdlMixer.PInvoke.Init, new HeapAllocator());
 
-    // The tests' seam: initMixer stands in for MIX_Init, the first native call, and allocator for the device's memory.
-    internal static Result<IAudioBackend> CreateCore(SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator)
+    // The tests' seam: initMixer stands in for MIX_Init, the first native call, allocator gives the device's memory, and
+    // outcome can turn the success of one of the device's SDL calls into a failure.
+    internal static Result<IAudioBackend> CreateCore(
+        SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator, Func<string, bool, bool>? outcome = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
-        return SdlAudioSession.Start(options, initMixer, allocator);
+        return SdlAudioSession.Start(options, initMixer, allocator, outcome);
     }
 }

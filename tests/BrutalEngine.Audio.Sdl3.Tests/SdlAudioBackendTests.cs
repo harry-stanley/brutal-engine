@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 using System.Threading;
 using Brutal.SdlApi;
 using Brutal.SdlApi.Mixer;
@@ -235,6 +234,21 @@ public sealed class SdlAudioBackendTests : IDisposable
         Assert.Equal([MissingRefused, DummyRunning], _sink.Entries);
     }
 
+    // SDL_ResetHint would delete it, and a hint belongs to whoever set it last.
+    [Fact]
+    public void Dispose_DriverSetElsewhereMeanwhile_KeepsTheirs()
+    {
+        // Keeps SDL running after the backend: SDL_Quit would clear the hint.
+        using OtherSdlUser events = new(SdlInitFlags.Events);
+        events.Start();
+        using IAudioBackend backend = Create("dummy");
+        Assert.NotEqual(0, Sdl.PInvoke.SetHint(DriverVariable, "disk"));
+
+        backend.Dispose();
+
+        Assert.Equal("disk", Sdl.PInvoke.GetHint(DriverVariable));
+    }
+
     [Fact]
     public void Create_MixerInitFails_IsNative()
     {
@@ -436,17 +450,5 @@ public sealed class SdlAudioBackendTests : IDisposable
         private int _calls;
 
         public override DateTimeOffset GetUtcNow() => ++_calls >= throwFromCall ? throw exception : DateTimeOffset.UnixEpoch;
-    }
-
-    private sealed class RecordingSink : ILogSink
-    {
-        public List<string> Entries { get; } = [];
-
-        public void Write(scoped in LogEntry entry) =>
-            Entries.Add($"{entry.Level} {entry.Category}: {Encoding.UTF8.GetString(entry.Message)}");
-
-        public void Flush()
-        {
-        }
     }
 }

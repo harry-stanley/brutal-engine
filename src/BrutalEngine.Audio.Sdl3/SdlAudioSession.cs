@@ -19,8 +19,10 @@ internal sealed class SdlAudioSession : IAudioBackend
 
     private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly StartSteps _steps;
+    private readonly string? _driver;
     private readonly LogCategory _log;
     private readonly INativeAllocator _allocator;
+    private readonly Func<string, bool, bool>? _outcome;
 
     // SDL's message when its audio subsystem didn't start; otherwise null.
     private readonly string? _startError;
@@ -31,11 +33,14 @@ internal sealed class SdlAudioSession : IAudioBackend
     // Volatile, because CreateDecoder reads it on any thread.
     private volatile bool _disposed;
 
-    private SdlAudioSession(StartSteps steps, LogCategory log, string? startError, INativeAllocator allocator)
+    private SdlAudioSession(
+        StartSteps steps, string? driver, LogCategory log, string? startError, INativeAllocator allocator, Func<string, bool, bool>? outcome)
     {
         _steps = steps;
+        _driver = driver;
         _log = log;
         _allocator = allocator;
+        _outcome = outcome;
         _startError = startError;
     }
 
@@ -73,9 +78,11 @@ internal sealed class SdlAudioSession : IAudioBackend
     /// <param name="options">The options, already validated.</param>
     /// <param name="initMixer"><c>MIX_Init</c>, or a test's stand-in for it.</param>
     /// <param name="allocator">Where a device's memory comes from.</param>
+    /// <param name="outcome"><see langword="null"/>, or a test's judge of a device's SDL calls.</param>
     /// <returns>The session, or the <see cref="ErrorKind.Native"/> error of a failed <c>MIX_Init</c>.</returns>
     /// <remarks>Every SDL call comes before the log lines. One that throws undoes the steps done.</remarks>
-    public static Result<IAudioBackend> Start(SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator)
+    public static Result<IAudioBackend> Start(
+        SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator, Func<string, bool, bool>? outcome)
     {
         // First, so that a disposed logger throws before any native call.
         LogCategory log = options.Logger.CreateCategory("Audio");
@@ -126,17 +133,17 @@ internal sealed class SdlAudioSession : IAudioBackend
                 log.Warning($"SDL's audio subsystem didn't start, so no playback device can be opened: {startError}");
             }
 
-            return new Result<IAudioBackend>(new SdlAudioSession(steps, log, startError, allocator));
+            return new Result<IAudioBackend>(new SdlAudioSession(steps, options.Driver, log, startError, allocator, outcome));
         }
         catch
         {
-            Stop(steps);
+            Stop(steps, options.Driver);
             throw;
         }
     }
 
     /// <summary>Opens the system's default playback device, paused.</summary>
-    /// <param name="request">The rate, and the period, which is checked and otherwise left to SDL. No device name.</param>
+    /// <param name="request">The rate and the period, which is lowered to 8,192 frames if it is longer. No device name.</param>
     /// <param name="renderer">What the device plays once it has started.</param>
     /// <returns>
     /// The device; or <see cref="ErrorKind.Unavailable"/> with SDL's message when its audio subsystem didn't start or the
@@ -173,7 +180,7 @@ internal sealed class SdlAudioSession : IAudioBackend
             return new EngineError(ErrorKind.Unavailable, "The sdl3 backend's device is already open.");
         }
 
-        Result<SdlAudioDevice> opened = SdlAudioDevice.Open(this, _log, request.SampleRate, renderer, _allocator);
+        Result<SdlAudioDevice> opened = SdlAudioDevice.Open(this, _log, request, renderer, _allocator, _outcome);
         if (opened.TryGetError(out EngineError error))
         {
             return error;
@@ -221,11 +228,26 @@ internal sealed class SdlAudioSession : IAudioBackend
 
         _disposed = true;
         _device?.Dispose();
-        Stop(_steps);
+        Stop(_steps, _driver);
+    }
+
+    /// <summary>Resets a hint this backend set, but only while its value is still the one it set.</summary>
+    /// <param name="name">The hint.</param>
+    /// <param name="value">The value the backend set and SDL took.</param>
+    /// <remarks>
+    /// SDL_ResetHint deletes any value, whoever set it. Another user who set the very same one since can't be told apart.
+    /// </remarks>
+    internal static void ResetHint(string name, string value)
+    {
+        if (Sdl.PInvoke.GetHint(name) == value)
+        {
+            // SDL has just given the value, so it has one to reset and the status says nothing new.
+            _ = Sdl.PInvoke.ResetHint(name);
+        }
     }
 
     // Teardown returns nothing to check, and writes no log line, so a throwing logger can't stop it part-way.
-    private static void Stop(StartSteps steps)
+    private static void Stop(StartSteps steps, string? driver)
     {
         if ((steps & StartSteps.Subsystem) != 0)
         {
@@ -234,8 +256,7 @@ internal sealed class SdlAudioSession : IAudioBackend
 
         if ((steps & StartSteps.DriverHint) != 0)
         {
-            // False only when SDL has no such hint any more, because another user stopped SDL: nothing is left to undo.
-            _ = Sdl.PInvoke.ResetHint(DriverHint);
+            ResetHint(DriverHint, driver!);
         }
 
         if ((steps & StartSteps.Mixer) != 0)

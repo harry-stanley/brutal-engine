@@ -39,10 +39,11 @@ public interface IAudioDevice : IDisposable
     /// </value>
     public AudioFormat Format { get; }
 
-    /// <summary>The device period in frames, for latency estimates.</summary>
+    /// <summary>The device period in frames of <see cref="Format"/>'s rate, for latency estimates.</summary>
     /// <value>
-    /// The frames the device consumes per period, as negotiated; a <see cref="IAudioRenderer.Render"/> call isn't
-    /// bound to this length. Owner thread; allocates nothing.
+    /// The frames of <see cref="Format"/>'s rate that the device consumes per period, rounded up when the hardware runs at
+    /// another rate; a <see cref="IAudioRenderer.Render"/> call isn't bound to this length. It stays as it was when the
+    /// device opened, also after the system's default device has changed. Owner thread; allocates nothing.
     /// </value>
     public int BufferFrames { get; }
 
