@@ -64,8 +64,9 @@ public interface IAudioEngine : IDisposable
     /// </summary>
     /// <value>
     /// The events in the order the engine found them: first the voices that finished in a <see cref="Play"/>, in the order of the
-    /// calls, then those the update found. That needn't be the order of their times. It stays the same until the next update,
-    /// and is empty before the first one, after one that found nothing and after one that threw.
+    /// calls, then those the update found. What an update that threw had found comes before them. That needn't be the
+    /// order of their times. It stays the same until the next update, and is empty before the first one, after one that
+    /// found nothing and after one that threw.
     /// </value>
     /// <remarks>
     /// Read it once behind every update, and each event is seen once: an update that throws keeps what it had collected for the
@@ -105,8 +106,9 @@ public interface IAudioEngine : IDisposable
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
     /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update
-    /// after that lets go of it, unless a play already has. <see cref="Events"/> then lists what ended. It also disposes the effects that <see cref="SetBusEffect"/>
-    /// replaced, and the buses and effects that <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
+    /// after that lets go of it, unless a play already has. <see cref="Events"/> then lists what ended. The update also
+    /// disposes the effects that <see cref="SetBusEffect"/> replaced, and the buses and effects that
+    /// <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
     /// </summary>
     /// <remarks>
     /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost. A

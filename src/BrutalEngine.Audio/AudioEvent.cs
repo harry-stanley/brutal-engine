@@ -9,10 +9,11 @@ namespace BrutalEngine.Audio;
 /// <param name="Time">
 /// When it happened, on the mixer's timeline. For a voice that finished it is the first frame without the voice: a clip of
 /// 300 frames that starts at frame 1,000 finishes at 1,300, and a fade-out of 240 frames from frame 2,000 on at 2,240. A
-/// voice that never got to sound finishes at the frame it was stopped at, or at the start of the mixer's block that found
-/// its clip over. The mixer works while the game does, so this can be up to one block after
-/// <see cref="IAudioEngine.Time"/>. A voice that was rejected or stolen finishes in the call of <see cref="IAudioEngine.Play"/>
-/// that did it, at the <see cref="IAudioEngine.Time"/> of that moment, although a stolen one still fades out.
+/// voice that makes no sound when it is stopped, paused or not started yet, finishes at the stop's frame, and one whose
+/// clip is over before it can start at the start of the mixer's block that found that. The mixer works while the game
+/// does, so this can be up to one block after <see cref="IAudioEngine.Time"/>. A voice that was rejected or stolen
+/// finishes in the call of <see cref="IAudioEngine.Play"/> that did it, at the <see cref="IAudioEngine.Time"/> of that
+/// moment, although a stolen one still fades out.
 /// </param>
 /// <param name="Error">What failed; <see langword="null"/> when nothing did, as for every voice that finished so far.</param>
 /// <remarks>
