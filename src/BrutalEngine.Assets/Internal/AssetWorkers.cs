@@ -37,6 +37,8 @@ internal sealed class AssetWorkers
     /// <param name="start">Starts one thread. When it throws, the threads before that one have ended.</param>
     internal AssetWorkers(int count, Action<Thread> start)
     {
+        // Now, so that no thread that has started can fail to get into the list: Stop waits only for those in it.
+        _threads.EnsureCapacity(count);
         try
         {
             for (int i = 0; i < count; i++)
