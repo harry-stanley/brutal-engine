@@ -47,7 +47,8 @@ namespace BrutalEngine.Audio.Mixing;
 /// </para>
 /// <para>
 /// Each voice adds up on its bus, and the buses on the way to <c>master</c> and the output (<see cref="BusGraph"/>). There a
-/// sample that is NaN or infinite becomes 0, and every other one is clamped to -1 to 1.
+/// sample that is NaN or infinite becomes 0, and every other one is clamped to -1 to 1. A change of a bus's effect applies to
+/// the whole of the block that takes it.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
@@ -78,6 +79,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private readonly NativeRing<AudioCommand> _commands;
     private readonly VoiceTable _table;
     private readonly SourceTable _sources;
+    private readonly EffectTable _effects;
     private readonly BusGraph _buses;
     private readonly INativeAllocator _allocator;
     private readonly int _sampleRate;
@@ -92,16 +94,24 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// <param name="commands">The ring the commands come from; borrowed.</param>
     /// <param name="table">Where the mixer reports on the voices; borrowed.</param>
     /// <param name="sources">What the voices play; borrowed.</param>
+    /// <param name="effects">Where new effects of the buses come from and replaced ones go; borrowed.</param>
     /// <param name="buses">The buses they play on; borrowed.</param>
     /// <param name="sampleRate">The output's frames per second, by which the lengths of fades are counted.</param>
     /// <param name="allocator">Where the mixer's memory comes from; it must outlive the mixer.</param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
     internal Mixer(
-        NativeRing<AudioCommand> commands, VoiceTable table, SourceTable sources, BusGraph buses, int sampleRate, INativeAllocator allocator)
+        NativeRing<AudioCommand> commands,
+        VoiceTable table,
+        SourceTable sources,
+        EffectTable effects,
+        BusGraph buses,
+        int sampleRate,
+        INativeAllocator allocator)
     {
         _commands = commands;
         _table = table;
         _sources = sources;
+        _effects = effects;
         _buses = buses;
         _allocator = allocator;
         _sampleRate = sampleRate;
@@ -185,6 +195,12 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         long blockStart = _nextFrame;
         while (_commands.TryRead(out AudioCommand command))
         {
+            if (command.Kind is AudioCommandKind.ConfigureEffect or AudioCommandKind.ReplaceEffect)
+            {
+                ChangeEffect(in command);
+                continue;
+            }
+
             // A voice can finish before a command for it arrives, and its slot can have a new voice by then.
             ref MixVoice voice = ref Voices[(int)command.Voice.Index];
             if (command.Kind == AudioCommandKind.Play)
@@ -221,6 +237,22 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         MakeSafe(Block);
         _unread = BlockSamples;
         Volatile.Write(ref _nextFrame, blockStart + BlockFrames);
+    }
+
+    private void ChangeEffect(in AudioCommand command)
+    {
+        int bus = (int)command.Parameters[AudioCommand.BusWord];
+        int slot = (int)command.Parameters[AudioCommand.EffectSlotWord];
+        if (command.Kind == AudioCommandKind.ConfigureEffect)
+        {
+            _buses.Configure(bus, slot, command.GetEffectSettings());
+            return;
+        }
+
+        // The replaced effect goes where the new one was, and only then may the owner thread look there.
+        int place = (int)command.Parameters[AudioCommand.EffectWord];
+        _buses.Replace(bus, slot, ref _effects[place]);
+        _effects.Finish(place);
     }
 
     // A device gets nothing but finite samples from -1 to 1, however loud the clips and volumes are.

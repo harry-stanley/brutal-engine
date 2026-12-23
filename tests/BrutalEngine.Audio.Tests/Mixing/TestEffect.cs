@@ -8,7 +8,8 @@ namespace BrutalEngine.Audio.Tests.Mixing;
 
 /// <summary>
 /// An effect whose processing a test gives. A setup names it as a custom effect, and <see cref="Named"/> makes the engine's
-/// slots from those names. With an allocator it holds a native block, so a leak check sees whether it was disposed.
+/// slots from those names. With an allocator it holds a native block, so a leak check sees whether it was disposed. One that
+/// runs after its disposal makes NaN.
 /// </summary>
 internal sealed unsafe class TestEffect(TestEffect.Processor? process = null, INativeAllocator? allocator = null) : BusEffect
 {
@@ -24,8 +25,14 @@ internal sealed unsafe class TestEffect(TestEffect.Processor? process = null, IN
     /// <summary>Whether it takes its settings for a filter's, which throws for any other kind.</summary>
     public bool ReadsAFilter { get; init; }
 
+    /// <summary>An effect of the engine's own that does what this one is asked to do.</summary>
+    public BusEffect? Inner { get; init; }
+
     /// <summary>The blocks it has processed.</summary>
     public int Blocks { get; private set; }
+
+    /// <summary>How often it was disposed.</summary>
+    public int Disposals { get; private set; }
 
     /// <summary>Makes the effect that stands behind each custom name, and none for any other kind.</summary>
     public static Func<AudioEffectSettings, BusEffect?> Named(IReadOnlyDictionary<string, TestEffect> effects) =>
@@ -64,6 +71,8 @@ internal sealed unsafe class TestEffect(TestEffect.Processor? process = null, IN
 
     public override void Dispose()
     {
+        Disposals++;
+        Inner?.Dispose();
         if (_memory is not null)
         {
             allocator!.Free(_memory);
@@ -75,12 +84,20 @@ internal sealed unsafe class TestEffect(TestEffect.Processor? process = null, IN
     {
         Settings = settings;
         _ = ReadsAFilter ? settings.Filter : default;
+        Inner?.Configure(in settings);
     }
 
     internal override void Process(Span<float> block)
     {
         Blocks++;
+        if (Disposals > 0)
+        {
+            block.Fill(float.NaN);
+            return;
+        }
+
         process?.Invoke(block);
+        Inner?.Process(block);
     }
 
     internal override void Reset()

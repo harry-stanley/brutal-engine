@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using BrutalEngine.Audio.Effects;
+using BrutalEngine.Core;
 
 namespace BrutalEngine.Audio;
 
@@ -61,7 +63,8 @@ public interface IAudioEngine : IDisposable
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
     /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update
-    /// after that lets go of it, unless a play already has.
+    /// after that lets go of it, unless a play already has. It also disposes the effects that <see cref="SetBusEffect"/>
+    /// replaced, once the mixer has let go of them.
     /// </summary>
     /// <remarks>
     /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost. A
@@ -259,4 +262,51 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
     public bool TryGetBus(string name, out AudioBus bus);
+
+    /// <summary>
+    /// Sets, changes or clears an effect of a bus, from the first block of 256 frames the mixer makes after the next
+    /// <see cref="Update"/>.
+    /// </summary>
+    /// <param name="bus">The bus.</param>
+    /// <param name="slot">
+    /// The effect's slot, from 0 to 3, in which order the bus's effects run. The effects of the mixer setup are in the slots
+    /// from 0 on: in slot 0 of <c>master</c>, the default setup has its limiter.
+    /// </param>
+    /// <param name="settings">
+    /// The effect with its settings. <c>default(AudioEffectSettings)</c> clears the slot, and the other effects keep theirs.
+    /// </param>
+    /// <returns>
+    /// Success, or an error, with which nothing changes: <see cref="ErrorKind.Unsupported"/> for a
+    /// <see cref="AudioEffectKind.Custom"/> effect, and for now for a <see cref="AudioEffectKind.Reverb"/>;
+    /// <see cref="ErrorKind.Unavailable"/> when 512 changes of an effect's kind are waiting for the mixer, until it has taken
+    /// some and an <see cref="Update"/> has seen that.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Settings of the kind that was last set in the slot change the effect that is there. It keeps what it remembers of past
+    /// sound, so a filter can be moved in every frame, and the call allocates nothing. Low-pass and high-pass are different
+    /// kinds.
+    /// </para>
+    /// <para>
+    /// An effect of another kind starts as if silence had come before it, and the one it replaces is gone with its tail, so
+    /// this can be heard as a jump while the bus sounds. A limiter delays its bus by 1 ms, and so the sound also jumps by that
+    /// much when one comes in or goes. The call allocates the effect. The replaced one is disposed by the first
+    /// <see cref="Update"/> after the mixer has let go of it.
+    /// </para>
+    /// <para>
+    /// A bus with an effect is mixed all the time, on silence too, which costs time and lets a tail end; one without is left
+    /// out while nothing plays on it. The checks run in the order the exceptions are listed, before anything changes.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="Core.StaleHandleException"><paramref name="bus"/> names no bus of this engine.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="slot"/> is outside 0 to 3; or a setting is NaN or outside the range its docs give, or a custom effect's
+    /// name breaks the grammar of a bus's name. The message names the setting.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// There was no memory for the effect, or the call was one more than the queue holds and it couldn't grow. Nothing changes.
+    /// </exception>
+    public Result SetBusEffect(AudioBus bus, int slot, in AudioEffectSettings settings);
 }

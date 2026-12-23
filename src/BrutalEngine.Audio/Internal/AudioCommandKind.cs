@@ -29,4 +29,13 @@ internal enum AudioCommandKind
 
     /// <summary>Sets the voice's pan: the pan word.</summary>
     SetPan = 6,
+
+    /// <summary>Gives the effect in a bus's slot other settings of its kind: the settings, effect kind, bus and slot words.</summary>
+    ConfigureEffect = 7,
+
+    /// <summary>
+    /// Exchanges what is in a bus's slot with what is in a place of the <see cref="EffectTable"/>: the effect, bus and slot
+    /// words.
+    /// </summary>
+    ReplaceEffect = 8,
 }
