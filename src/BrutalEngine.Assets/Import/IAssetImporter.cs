@@ -12,19 +12,23 @@ namespace BrutalEngine.Assets;
 /// <remarks>
 /// <para>
 /// <b>Threads.</b> An implementation is thread-safe. Several workers call it at once, and so does the owner thread of the
-/// database, while it creates the database and when there are no workers. Calls that overlap can be for the same source:
-/// for two of its assets, or for one asset whose load was cancelled and asked for again while the first import still runs.
-/// When such imports write new ids into the sidecar, all of them end with the same ids.
+/// database: while it creates the database, for <see cref="AssetDatabase.LoadNow"/>, and for everything when there are no
+/// workers. Calls that overlap can be for the same source: for two of its assets, for one asset whose load was cancelled
+/// and asked for again while the first import still runs, or from two databases. When such calls write new ids into the
+/// sidecar, in <see cref="CreateMeta"/> or <see cref="Import"/>, all of them end with the same ids. Cancelling one call
+/// doesn't affect another, even if the implementation does the work of both only once.
 /// </para>
 /// <para>
 /// <b>Failures.</b> A problem with a file is a failed result, and its message names the file. After
-/// <see cref="ErrorKind.Io"/> and <see cref="ErrorKind.Unavailable"/> the same call can succeed although no file has
-/// changed, so a caller tries again. After every other kind it waits until a file has changed.
+/// <see cref="ErrorKind.Io"/>, <see cref="ErrorKind.Unavailable"/> and <see cref="ErrorKind.OutOfMemory"/> the same call
+/// can succeed although no file has changed, so a caller tries again. After every other kind it waits until a file has
+/// changed.
 /// </para>
 /// <para>
 /// An exception is a bug: of the caller when it is one that a member documents, and otherwise of the implementation or of
-/// something it calls, such as an importer that a game adds or a file system. A caller has to expect those all the same,
-/// and takes one for a failure of that one file.
+/// something it calls, such as an importer that a game adds or a file system. A caller has to expect those all the same:
+/// it takes one for a failure of that one file, and tries again without waiting for a change. Nobody checks the results on
+/// the way, so a caller that has to go on takes a <see langword="null"/>, or a list that throws, for an exception too.
 /// </para>
 /// <para>
 /// <b>Ownership.</b> A caller may keep what a member returns for as long as it likes, and doesn't write to it. The
@@ -51,6 +55,10 @@ public interface IAssetImporter
     /// <exception cref="ArgumentException">
     /// <paramref name="files"/> is <see langword="null"/>, or <paramref name="metaPath"/> isn't the path of a sidecar.
     /// </exception>
+    /// <remarks>
+    /// The assets can depend on other files than the sidecar, such as the definition of an atlas for an image in it. A
+    /// caller that reads only changed sidecars again doesn't notice when one of those changes.
+    /// </remarks>
     public Result<IReadOnlyList<AssetSource>> ReadMeta(VirtualFileSystem files, VfsPath metaPath);
 
     /// <summary>Writes the sidecar that a source doesn't have yet, with default settings.</summary>
@@ -66,8 +74,9 @@ public interface IAssetImporter
     /// ids it has.
     /// </para>
     /// <para>
-    /// Or a failure: <see cref="ErrorKind.Unsupported"/> for a file that no importer handles, and from an implementation
-    /// that can't write sidecars; or the file system's own.
+    /// Or a failure: <see cref="ErrorKind.InvalidData"/> for a malformed sidecar that was there already,
+    /// <see cref="ErrorKind.Unsupported"/> for a file that no importer handles, and from an implementation that can't write
+    /// sidecars; or the file system's own.
     /// </para>
     /// </returns>
     /// <exception cref="ArgumentException">
@@ -88,15 +97,16 @@ public interface IAssetImporter
     /// kind; or there is something where nothing was. So an asset that failed because a file is missing can be imported
     /// again as soon as that file appears.
     /// </para>
-    /// <para>After an exception there is no list.</para>
+    /// <para>After an exception there is no list, and a caller tries again without waiting for a change.</para>
     /// </param>
     /// <returns>
     /// The asset, which is of the kind that the request names. Or a failure, whose kind says when to try again:
     /// <list type="bullet">
     /// <item><description>
-    /// <see cref="ErrorKind.Io"/> or <see cref="ErrorKind.Unavailable"/>: a file couldn't be read, is in use, or changed
-    /// during the import. Try again without waiting for a change, because <paramref name="readPaths"/> may not have the file
-    /// that failed.
+    /// <see cref="ErrorKind.Io"/>, <see cref="ErrorKind.Unavailable"/> or <see cref="ErrorKind.OutOfMemory"/>: a file couldn't
+    /// be read, is in use, or changed during the import; or memory ran out. Try again without waiting for a change, because
+    /// <paramref name="readPaths"/> may not have the file that failed. An implementation that can't name the file that a
+    /// failure depends on gives one of the first two, whatever it got itself, so the list is complete for every other kind.
     /// </description></item>
     /// <item><description>
     /// Every other kind: wait until the source, its sidecar or one of <paramref name="readPaths"/> has changed.
@@ -118,7 +128,8 @@ public interface IAssetImporter
     /// </exception>
     /// <remarks>
     /// An import may write the source's sidecar, to give an id to an asset that is new in the source. The caller finds that
-    /// as it finds any other change of the sidecar.
+    /// as it finds any other change of the sidecar, and imports again. An import whose sidecar has every id it needs doesn't
+    /// write it, so that comes to an end.
     /// </remarks>
     public Result<ImportedAsset> Import(AssetImportRequest request, out IReadOnlyList<VfsPath> readPaths);
 }
