@@ -145,6 +145,12 @@ BrutalEngine.Assets.Loaders.TextureAsset.Texture.get -> BrutalEngine.Graphics.Te
 BrutalEngine.Assets.Loaders.TextureAsset.TextureAsset(BrutalEngine.Graphics.TextureHandle texture, BrutalEngine.Graphics.TextureViewHandle view, int width, int height, BrutalEngine.Graphics.TextureFormat format) -> void
 BrutalEngine.Assets.Loaders.TextureAsset.View.get -> BrutalEngine.Graphics.TextureViewHandle
 BrutalEngine.Assets.Loaders.TextureAsset.Width.get -> int
+BrutalEngine.Assets.Loaders.TextureLoader
+BrutalEngine.Assets.Loaders.TextureLoader.Kind.get -> BrutalEngine.Assets.AssetKind
+BrutalEngine.Assets.Loaders.TextureLoader.Load(in BrutalEngine.Assets.AssetLoadContext context) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Loaders.TextureAsset!>
+BrutalEngine.Assets.Loaders.TextureLoader.Release(BrutalEngine.Assets.Loaders.TextureAsset! asset, BrutalEngine.Assets.AssetReleaseReason reason) -> void
+BrutalEngine.Assets.Loaders.TextureLoader.TextureLoader(BrutalEngine.Graphics.GraphicsDevice! device) -> void
+BrutalEngine.Assets.Loaders.TextureLoader.Traits.get -> BrutalEngine.Assets.AssetLoaderTraits
 BrutalEngine.Assets.Packs.AssetPack
 BrutalEngine.Assets.Packs.AssetPack.Dispose() -> void
 BrutalEngine.Assets.Packs.AssetPack.EntryCount.get -> int

@@ -37,8 +37,8 @@ public sealed record AssetDatabaseOptions
 
     /// <summary>
     /// The graphics device that the database's loaders make their resources on. A loader whose traits set
-    /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/> can be registered only with a database that has one. The device
-    /// belongs to the caller, who disposes it after the database.
+    /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/>, such as <see cref="Loaders.TextureLoader"/>, can be registered
+    /// only with a database that has one. The device belongs to the caller, who disposes it after the database.
     /// </summary>
     /// <remarks>
     /// The database isn't told when the device is lost. An asset that was loaded before stays loaded, with handles that are
