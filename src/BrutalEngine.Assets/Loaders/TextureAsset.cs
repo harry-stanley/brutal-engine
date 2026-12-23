@@ -9,8 +9,9 @@ namespace BrutalEngine.Assets.Loaders;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The asset doesn't own the texture: whoever made the texture destroys it, and the asset's handles are then stale. The
-/// size and format stay readable.
+/// The asset doesn't own the texture: whoever made the texture destroys it. The handles are stale once the texture is
+/// destroyed, which <see cref="GraphicsDevice.Recover"/> does too, after the device was lost. A game that wrapped its own
+/// texture then makes a new texture and a new asset. The size and format stay readable.
 /// </para>
 /// <para>
 /// This type is immutable, so any thread may read it; the device takes the handles only on its owner thread. Reading it

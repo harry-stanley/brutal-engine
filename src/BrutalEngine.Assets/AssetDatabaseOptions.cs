@@ -1,6 +1,7 @@
 using System;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Graphics;
 
 namespace BrutalEngine.Assets;
 
@@ -33,6 +34,18 @@ public sealed record AssetDatabaseOptions
     /// </summary>
     /// <value>From 0 to 8; 1 by default.</value>
     public int WorkerCount { get; init; } = 1;
+
+    /// <summary>
+    /// The graphics device that the database's loaders make their resources on. A loader whose traits set
+    /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/>, such as <see cref="Loaders.TextureLoader"/>, can be registered
+    /// only with a database that has one. The device belongs to the caller, who disposes it after the database.
+    /// </summary>
+    /// <remarks>
+    /// The database isn't told when the device is lost. An asset that was loaded before stays loaded, with handles that are
+    /// stale once the device is recovered.
+    /// </remarks>
+    /// <value><see langword="null"/> by default: a database without a device.</value>
+    public GraphicsDevice? Graphics { get; init; }
 
     /// <summary>
     /// Throws if an option is missing or out of range; returns normally otherwise. Safe to call from any thread.
