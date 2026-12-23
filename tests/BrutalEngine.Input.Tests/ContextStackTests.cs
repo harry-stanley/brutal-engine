@@ -159,20 +159,20 @@ public sealed class ContextStackTests
             Context("game", Button("jump", "key:Space"), Button("aim", "mouse:Left"), Axis("steer", "axis1d=key:A,key:Space")),
             Context(
                 "menu", Button("ok", "key:Space") with { KeyRepeat = true }, Button("cut", "keycode:c"), Button("click", "mouse:Left"),
-                Axis("tabs", "axis1d=key:A,key:Space"))));
+                Axis("tabs", "axis1d=key:A,key:Space"), Axis("grab", "mouse:Left"))));
         FrameAndStep(Keys("+Space/c").Down(MouseButton.Left));
-        AssertBothViews("held +1", "held +1", "1", "idle", "idle", "idle", "0");
+        AssertBothViews("held +1", "held +1", "1", "idle", "idle", "idle", "0", "0");
 
         rig.Call("push menu");
-        AssertBothViews("held +1", "held +1", "1", "idle", "idle", "idle", "0");
+        AssertBothViews("held +1", "held +1", "1", "idle", "idle", "idle", "0", "0");
         rig.Service.BeginFixedStep();
         Assert.Equal(("held", "1", "0"), (rig.Fixed("jump"), rig.Fixed("steer"), rig.Fixed("tabs")));
         FrameAndStep(Keys("~Space/c"));
-        AssertBothViews("held", "held", "1", "idle", "idle", "idle", "0");
+        AssertBothViews("held", "held", "1", "idle", "idle", "idle", "0", "0");
         FrameAndStep(Keys("-Space").Up(MouseButton.Left));
-        AssertBothViews("idle -", "idle -", "0", "idle", "idle", "idle", "0");
+        AssertBothViews("idle -", "idle -", "0", "idle", "idle", "idle", "0", "0");
         FrameAndStep(Keys("+Space/c ~Space/c").Down(MouseButton.Left));
-        AssertBothViews("held +1", "held +1", "1", "held +2", "held +1", "held +1", "1");
+        AssertBothViews("held +1", "held +1", "1", "held +2", "held +1", "held +1", "1", "1");
 
         void FrameAndStep(InputBatch batch)
         {
@@ -182,7 +182,7 @@ public sealed class ContextStackTests
 
         void AssertBothViews(params string[] expected)
         {
-            string[] names = ["jump", "aim", "steer", "ok", "cut", "click", "tabs"];
+            string[] names = ["jump", "aim", "steer", "ok", "cut", "click", "tabs", "grab"];
             Assert.Equal(expected, names.Select(name => rig[name]));
             Assert.Equal(expected, names.Select(rig.Fixed));
         }
