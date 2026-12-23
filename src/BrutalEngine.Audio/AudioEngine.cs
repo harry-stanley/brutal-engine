@@ -150,7 +150,6 @@ public sealed class AudioEngine : IAudioEngine
     /// <value>The backend, borrowed; <see langword="null"/> for a silent engine.</value>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
-    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public IAudioBackend? Backend
     {
         get
@@ -166,7 +165,6 @@ public sealed class AudioEngine : IAudioEngine
     /// </value>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
-    /// <exception cref="InvalidOperationException">Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>.</exception>
     public AudioFormat OutputFormat
     {
         get
@@ -656,8 +654,8 @@ public sealed class AudioEngine : IAudioEngine
     }
 
     // Comes after what is replaced was disposed, so that the engine lets go of a game's object in the same update. What an
-    // effect threw in its last block can be read by then. It is the last thing an update and the engine's disposal do, because it
-    // throws when a sink of the logger runs out of memory; the next update then reports what is left.
+    // effect threw in its last block can be read by then. It comes last of all, because it throws when a sink of the logger
+    // runs out of memory. The next update then reports what is left.
     private void ReportCustomEffects()
     {
         foreach (CustomBusEffect effect in _customEffects)
