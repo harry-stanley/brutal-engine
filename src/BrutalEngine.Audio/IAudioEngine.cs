@@ -70,8 +70,9 @@ public interface IAudioEngine : IDisposable
     /// <remarks>
     /// Read it once behind every update, and each event is seen once: an update that throws keeps what it had collected for the
     /// next one. An engine has room for a limited number of events between two updates and drops those that come later, so don't
-    /// build on them alone: <see cref="IsPlaying"/> and <see cref="GetState"/> are right in any case. Reading it allocates
-    /// nothing.
+    /// build on them alone: <see cref="IsPlaying"/> and <see cref="GetState"/> are right in any case. An update that an
+    /// effect's <c>Dispose</c> calls inside another one shows no events: the outer one brings them. Reading it
+    /// allocates nothing.
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>

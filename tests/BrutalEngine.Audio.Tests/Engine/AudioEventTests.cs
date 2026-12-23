@@ -352,6 +352,36 @@ public sealed class AudioEventTests
     }
 
     [Fact]
+    public void UpdateInAnUpdate_LosesNoEvent()
+    {
+        // The voice ends in the block that takes the effect out, and the effect calls an update when the next one disposes it.
+        using EngineRig rig = new(maxVoices: 1);
+        int inside = -1;
+        GameEffect effect = new("echo", [])
+        {
+            InDispose = () =>
+            {
+                rig.Engine.Update();
+                inside = rig.Engine.Events.Length;
+            },
+        };
+        Assert.True(rig.Apply(SetBusEffectTests.Music(AudioEffectSettings.Custom("echo")), new Dictionary<string, Func<IAudioEffect>> { ["echo"] = () => effect }).IsSuccess);
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        Assert.True(rig.Apply(new AudioMixerSetup()).IsSuccess);
+        AudioVoice voice = Play(rig, 100);
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+
+        rig.Engine.Update();
+
+        Assert.Equal((1, 0), (effect.Disposals, inside));
+        Assert.Equal([Ended(voice, BlockFrames + 100)], rig.Engine.Events);
+        rig.Engine.Update();
+        Assert.True(rig.Engine.Events.IsEmpty);
+    }
+
+    [Fact]
     public void FullList_CountsDrops()
     {
         // 4 x 1 + 64 events fit. Each play finds the voice before it over, so 70 end with no update between them.

@@ -104,6 +104,9 @@ public sealed class AudioEngine : IAudioEngine
     // Whether a factory or an effect's Prepare runs, in the middle of ApplySetup.
     private bool _makesEffect;
 
+    // Whether an update is running, which can dispose an effect that calls the next one.
+    private bool _isUpdating;
+
     // The caller validated the options, which gave the buses. The log category, which a disposed logger refuses, comes before
     // any native block, and a failure part-way frees the blocks allocated before it and disposes the effects.
     private AudioEngine(
@@ -255,25 +258,24 @@ public sealed class AudioEngine : IAudioEngine
         ThrowIfUnusable("AudioEngine.Update");
         _eventList.ClearCurrent();
 
-        // Publishing first gets this frame's commands to the audio thread sooner. A slot that is freed after it, or stolen,
-        // can't mix up two voices: only a later Play takes the slot, and its command is staged behind every command of the
-        // voice before. What is staged is published even when a stop finds no room, which makes room for it in the next Update.
+        // An effect may call this again when it is disposed in here. Only the outer update shows the events, those that the
+        // inner one found too: exchanged twice, they would be gone.
+        bool isInner = _isUpdating;
+        _isUpdating = true;
         try
         {
-            _voices.StopDisposed(_staging);
+            UpdateVoicesAndEffects();
         }
         finally
         {
-            _staging.PublishTo(_commands);
+            _isUpdating = isInner;
         }
 
-        Collect();
-        _effects.CollectDone();
-        _time = _mixer.NextFrame;
-        ReportCustomEffects();
-
         // Behind all that can throw: the events of an update that did wait for the next one.
-        _eventList.Swap();
+        if (!isInner)
+        {
+            _eventList.Swap();
+        }
     }
 
     /// <inheritdoc />
@@ -687,6 +689,28 @@ public sealed class AudioEngine : IAudioEngine
                 }
             }
         }
+    }
+
+    private void UpdateVoicesAndEffects()
+    {
+        // Publishing first gets this frame's commands to the audio thread sooner. A slot that is freed after it, or stolen,
+        // can't mix up two voices: only a later Play takes the slot, and its command is staged behind every command of the
+        // voice before. What is staged is published even when a stop finds no room, which makes room for it in the next Update.
+        try
+        {
+            _voices.StopDisposed(_staging);
+        }
+        finally
+        {
+            _staging.PublishTo(_commands);
+        }
+
+        Collect();
+        _effects.CollectDone();
+
+        // Read behind the voices' reports: an event is then one block after this time at most.
+        _time = _mixer.NextFrame;
+        ReportCustomEffects();
     }
 
     // Comes after what is replaced was disposed, so that the engine lets go of a game's object in the same update. What an
