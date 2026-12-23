@@ -88,6 +88,24 @@ BrutalEngine.Audio.AudioEngineOptions.Setup.get -> BrutalEngine.Audio.AudioMixer
 BrutalEngine.Audio.AudioEngineOptions.Setup.init -> void
 BrutalEngine.Audio.AudioEngineOptions.TimeProvider.get -> System.TimeProvider!
 BrutalEngine.Audio.AudioEngineOptions.TimeProvider.init -> void
+BrutalEngine.Audio.AudioEvent
+BrutalEngine.Audio.AudioEvent.AudioEvent() -> void
+BrutalEngine.Audio.AudioEvent.AudioEvent(BrutalEngine.Audio.AudioEventKind Kind, BrutalEngine.Audio.AudioVoice Voice, BrutalEngine.Audio.AudioFinishReason Reason, BrutalEngine.Audio.AudioTime Time, BrutalEngine.Core.EngineError? Error) -> void
+BrutalEngine.Audio.AudioEvent.Deconstruct(out BrutalEngine.Audio.AudioEventKind Kind, out BrutalEngine.Audio.AudioVoice Voice, out BrutalEngine.Audio.AudioFinishReason Reason, out BrutalEngine.Audio.AudioTime Time, out BrutalEngine.Core.EngineError? Error) -> void
+BrutalEngine.Audio.AudioEvent.Equals(BrutalEngine.Audio.AudioEvent other) -> bool
+BrutalEngine.Audio.AudioEvent.Error.get -> BrutalEngine.Core.EngineError?
+BrutalEngine.Audio.AudioEvent.Error.init -> void
+BrutalEngine.Audio.AudioEvent.Kind.get -> BrutalEngine.Audio.AudioEventKind
+BrutalEngine.Audio.AudioEvent.Kind.init -> void
+BrutalEngine.Audio.AudioEvent.Reason.get -> BrutalEngine.Audio.AudioFinishReason
+BrutalEngine.Audio.AudioEvent.Reason.init -> void
+BrutalEngine.Audio.AudioEvent.Time.get -> BrutalEngine.Audio.AudioTime
+BrutalEngine.Audio.AudioEvent.Time.init -> void
+BrutalEngine.Audio.AudioEvent.Voice.get -> BrutalEngine.Audio.AudioVoice
+BrutalEngine.Audio.AudioEvent.Voice.init -> void
+BrutalEngine.Audio.AudioEventKind
+BrutalEngine.Audio.AudioEventKind.None = 0 -> BrutalEngine.Audio.AudioEventKind
+BrutalEngine.Audio.AudioEventKind.VoiceFinished = 1 -> BrutalEngine.Audio.AudioEventKind
 BrutalEngine.Audio.AudioFinishReason
 BrutalEngine.Audio.AudioFinishReason.ClipDisposed = 6 -> BrutalEngine.Audio.AudioFinishReason
 BrutalEngine.Audio.AudioFinishReason.Ended = 1 -> BrutalEngine.Audio.AudioFinishReason
@@ -349,6 +367,7 @@ override BrutalEngine.Audio.AudioBusSetup.ToString() -> string!
 override BrutalEngine.Audio.AudioEngineOptions.Equals(object? obj) -> bool
 override BrutalEngine.Audio.AudioEngineOptions.GetHashCode() -> int
 override BrutalEngine.Audio.AudioEngineOptions.ToString() -> string!
+override BrutalEngine.Audio.AudioEvent.GetHashCode() -> int
 override BrutalEngine.Audio.AudioFormat.GetHashCode() -> int
 override BrutalEngine.Audio.AudioMixerSetup.Equals(object? obj) -> bool
 override BrutalEngine.Audio.AudioMixerSetup.GetHashCode() -> int
@@ -375,6 +394,8 @@ static BrutalEngine.Audio.AudioClip.Load(System.ReadOnlySpan<byte> payload, Brut
 static BrutalEngine.Audio.AudioEngine.Create(BrutalEngine.Audio.Backend.IAudioBackend? backend, BrutalEngine.Audio.AudioEngineOptions! options) -> BrutalEngine.Audio.AudioEngine!
 static BrutalEngine.Audio.AudioEngineOptions.operator !=(BrutalEngine.Audio.AudioEngineOptions? left, BrutalEngine.Audio.AudioEngineOptions? right) -> bool
 static BrutalEngine.Audio.AudioEngineOptions.operator ==(BrutalEngine.Audio.AudioEngineOptions? left, BrutalEngine.Audio.AudioEngineOptions? right) -> bool
+static BrutalEngine.Audio.AudioEvent.operator !=(BrutalEngine.Audio.AudioEvent left, BrutalEngine.Audio.AudioEvent right) -> bool
+static BrutalEngine.Audio.AudioEvent.operator ==(BrutalEngine.Audio.AudioEvent left, BrutalEngine.Audio.AudioEvent right) -> bool
 static BrutalEngine.Audio.AudioFormat.operator !=(BrutalEngine.Audio.AudioFormat left, BrutalEngine.Audio.AudioFormat right) -> bool
 static BrutalEngine.Audio.AudioFormat.operator ==(BrutalEngine.Audio.AudioFormat left, BrutalEngine.Audio.AudioFormat right) -> bool
 static BrutalEngine.Audio.AudioMixerSetup.Default.get -> BrutalEngine.Audio.AudioMixerSetup!
@@ -420,6 +441,8 @@ static BrutalEngine.Audio.Effects.ReverbSettings.operator !=(BrutalEngine.Audio.
 static BrutalEngine.Audio.Effects.ReverbSettings.operator ==(BrutalEngine.Audio.Effects.ReverbSettings left, BrutalEngine.Audio.Effects.ReverbSettings right) -> bool
 ~override BrutalEngine.Audio.AudioBus.Equals(object obj) -> bool
 ~override BrutalEngine.Audio.AudioBus.ToString() -> string
+~override BrutalEngine.Audio.AudioEvent.Equals(object obj) -> bool
+~override BrutalEngine.Audio.AudioEvent.ToString() -> string
 ~override BrutalEngine.Audio.AudioFormat.Equals(object obj) -> bool
 ~override BrutalEngine.Audio.AudioFormat.ToString() -> string
 ~override BrutalEngine.Audio.AudioPlayOptions.Equals(object obj) -> bool

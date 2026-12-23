@@ -48,6 +48,13 @@ public sealed class AudioEnumTests
     }
 
     [Fact]
+    public void EventKind_MatchesTable()
+    {
+        // Written from docs/design/audio.md section 1, "Events, levels and statistics": the kinds that something raises.
+        AssertMembers<AudioEventKind>([("None", 0), ("VoiceFinished", 1)]);
+    }
+
+    [Fact]
     public void Flags_OnlyAudioCodecs()
     {
         Assert.True(Attribute.IsDefined(typeof(AudioCodecs), typeof(FlagsAttribute)));
@@ -56,6 +63,7 @@ public sealed class AudioEnumTests
         Assert.False(Attribute.IsDefined(typeof(AudioVoiceState), typeof(FlagsAttribute)));
         Assert.False(Attribute.IsDefined(typeof(AudioFinishReason), typeof(FlagsAttribute)));
         Assert.False(Attribute.IsDefined(typeof(AudioEffectKind), typeof(FlagsAttribute)));
+        Assert.False(Attribute.IsDefined(typeof(AudioEventKind), typeof(FlagsAttribute)));
     }
 
     [Fact]
