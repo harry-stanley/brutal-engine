@@ -137,8 +137,8 @@ public sealed class WorkerTests : IDisposable
         Assert.Equal([1, 4, 6, 3, 5, 2, 7], Calls());
     }
 
-    // Asset 3 is loaded for 2, at High. When it has arrived, the worker holds 5, and 2 can run. Its second load doesn't change
-    // its priority.
+    // Asset 3 is loaded for 2, at High, so it overtakes 6, which was handed over before. When it has arrived, the worker
+    // holds 5, and 2 can run. Its second load doesn't change its priority.
     [Fact]
     public void Dependencies_HaveThePriorityOfTheRequest()
     {
@@ -149,6 +149,7 @@ public sealed class WorkerTests : IDisposable
         Database.ProcessCompletions();
         _gate.WaitUntilHeld();
         _ = Load(6);
+        Database.ProcessCompletions();
         AssetHandle<Hero> hero = Load(2, AssetPriority.High);
         _ = Load(5, AssetPriority.Low);
         Database.ProcessCompletions();
@@ -404,6 +405,7 @@ public sealed class WorkerTests : IDisposable
         Record(4).References = int.MaxValue;
 
         Assert.Throws<InvalidOperationException>(Database.ProcessCompletions);
+        Assert.Equal((0, 0), (Record(2).References, Record(3).References));
         ProcessUntil(() => Database.GetState(heroes[1]) == AssetState.Loaded);
 
         Assert.Equal(AssetState.Failed, Database.GetState(heroes[0]));
