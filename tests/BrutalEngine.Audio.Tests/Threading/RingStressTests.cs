@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Threading;
 using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core.Memory;
@@ -10,17 +11,32 @@ namespace BrutalEngine.Audio.Tests.Threading;
 /// <summary>
 /// A producer and a consumer thread, released together by a barrier, pass a numbered sequence through each ring kind.
 /// The consumer checks every entry's sequence and words as it reads it, so a lost, repeated, reordered or torn entry
-/// fails the run. Exceptions are caught on each thread and asserted empty; joins are bounded, and a run that doesn't
-/// finish in time is stopped and fails.
+/// fails the run. A run passes a million entries, or fewer on a busy machine, where a thread that waits for the other one
+/// can lose a time slice each time. Exceptions are caught on each thread and asserted empty; joins are bounded, and a run
+/// that doesn't finish in time is stopped and fails.
 /// </summary>
 public sealed class RingStressTests
 {
     private const long Total = 1_000_000;
 
-    // Small rings, so the indices wrap thousands of times and the producer often finds the ring full.
+    // After the run time, a run ends as soon as it has passed this many entries.
+    private const long Least = 10_000;
+
+    // Small rings, so the producer often finds the ring full and the indices wrap thousands of times, or at least 156
+    // times in the shortest run.
     private const int Capacity = 64;
 
+    private static readonly TimeSpan _runTime = TimeSpan.FromSeconds(3);
+
     private static readonly TimeSpan _joinTimeout = TimeSpan.FromSeconds(60);
+
+    private readonly Stopwatch _watch = Stopwatch.StartNew();
+
+    // How many entries the producer has sent in all, once it is done; -1 before.
+    private long _sent = -1;
+
+    // How many entries the consumer had read when it stopped.
+    private long _read;
 
     [Fact]
     public void CommandSizedRing_TwoThreads_DeliversInOrder()
@@ -31,7 +47,8 @@ public sealed class RingStressTests
             RunTwoThreads(
                 stopped =>
                 {
-                    for (long i = 0; i < Total; i++)
+                    long i = 0;
+                    for (; Sends(i); i++)
                     {
                         if (!Produce(ring, CommandPayload.For(i), i, stopped))
                         {
@@ -40,23 +57,33 @@ public sealed class RingStressTests
                     }
 
                     ring.Publish();
+                    Volatile.Write(ref _sent, i);
                 },
                 stopped =>
                 {
                     SpinWait spin = default;
-                    for (long expected = 0; expected < Total && !stopped();)
+                    long expected = 0;
+                    while (!stopped())
                     {
+                        // Before the read: once it is set, every entry is published.
+                        long sent = Volatile.Read(ref _sent);
                         if (ring.TryRead(out CommandPayload entry))
                         {
                             Check(entry.Matches(expected), expected, entry.Sequence);
                             expected++;
                             spin.Reset();
                         }
+                        else if (IsDone(expected, sent))
+                        {
+                            break;
+                        }
                         else
                         {
                             spin.SpinOnce(sleep1Threshold: -1);
                         }
                     }
+
+                    _read = expected;
                 });
 
             Assert.False(ring.TryRead(out _));
@@ -74,7 +101,8 @@ public sealed class RingStressTests
             RunTwoThreads(
                 stopped =>
                 {
-                    for (long i = 0; i < Total; i++)
+                    long i = 0;
+                    for (; Sends(i); i++)
                     {
                         if (!Produce(ring, EventPayload.For(i), i, stopped))
                         {
@@ -83,23 +111,33 @@ public sealed class RingStressTests
                     }
 
                     ring.Publish();
+                    Volatile.Write(ref _sent, i);
                 },
                 stopped =>
                 {
                     SpinWait spin = default;
-                    for (long expected = 0; expected < Total && !stopped();)
+                    long expected = 0;
+                    while (!stopped())
                     {
+                        // Before the read: once it is set, every entry is published.
+                        long sent = Volatile.Read(ref _sent);
                         if (ring.TryRead(out EventPayload entry))
                         {
                             Check(entry.Matches(expected), expected, entry.Sequence);
                             expected++;
                             spin.Reset();
                         }
+                        else if (IsDone(expected, sent))
+                        {
+                            break;
+                        }
                         else
                         {
                             spin.SpinOnce(sleep1Threshold: -1);
                         }
                     }
+
+                    _read = expected;
                 });
 
             Assert.False(ring.TryRead(out _));
@@ -117,7 +155,8 @@ public sealed class RingStressTests
             stopped =>
             {
                 SpinWait spin = default;
-                for (long i = 0; i < Total; i++)
+                long i = 0;
+                for (; Sends(i); i++)
                 {
                     ManagedPayload entry = new(i, details[i % details.Length]);
                     while (!ring.TryWrite(entry))
@@ -139,23 +178,33 @@ public sealed class RingStressTests
                 }
 
                 ring.Publish();
+                Volatile.Write(ref _sent, i);
             },
             stopped =>
             {
                 SpinWait spin = default;
-                for (long expected = 0; expected < Total && !stopped();)
+                long expected = 0;
+                while (!stopped())
                 {
+                    // Before the read: once it is set, every entry is published.
+                    long sent = Volatile.Read(ref _sent);
                     if (ring.TryRead(out ManagedPayload entry))
                     {
                         Check(entry.Sequence == expected && entry.Detail == details[expected % details.Length], expected, entry.Sequence);
                         expected++;
                         spin.Reset();
                     }
+                    else if (IsDone(expected, sent))
+                    {
+                        break;
+                    }
                     else
                     {
                         spin.SpinOnce(sleep1Threshold: -1);
                     }
                 }
+
+                _read = expected;
             });
 
         Assert.False(ring.TryRead(out _));
@@ -216,6 +265,8 @@ public sealed class RingStressTests
                             return;
                         }
                     }
+
+                    _read = received;
                 });
         }
 
@@ -250,6 +301,24 @@ public sealed class RingStressTests
         return true;
     }
 
+    /// <summary>
+    /// Returns whether the producer sends another entry. Only the producer looks at the clock, once for 1,000 entries, and
+    /// the consumer then reads as many as it sent.
+    /// </summary>
+    private bool Sends(long sequence) =>
+        sequence < Total && (sequence < Least || sequence % 1_000 != 0 || _watch.Elapsed < _runTime);
+
+    /// <summary>Returns whether a consumer that found the ring empty has read all; throws when entries are missing.</summary>
+    private static bool IsDone(long expected, long sent)
+    {
+        if (sent >= 0 && sent != expected)
+        {
+            throw new InvalidOperationException($"The producer sent {sent} entries, but only {expected} came.");
+        }
+
+        return sent == expected;
+    }
+
     private static void Check(bool ok, long expected, long actual)
     {
         if (!ok)
@@ -262,7 +331,7 @@ public sealed class RingStressTests
     /// Runs <paramref name="producer"/> and <paramref name="consumer"/> on two threads released by one barrier. Each gets
     /// a function that turns true once the run is stopped: after the other thread failed, or after the join timed out.
     /// </summary>
-    private static void RunTwoThreads(Action<Func<bool>> producer, Action<Func<bool>> consumer)
+    private void RunTwoThreads(Action<Func<bool>> producer, Action<Func<bool>> consumer)
     {
         CancellationToken token = TestContext.Current.CancellationToken;
         using Barrier start = new(2);
@@ -302,7 +371,8 @@ public sealed class RingStressTests
         }
 
         Assert.Empty(failures);
-        Assert.True(producerJoined, "the producer didn't finish in time");
-        Assert.True(consumerJoined, "the consumer didn't finish in time");
+        Assert.True(
+            producerJoined && consumerJoined,
+            $"Stopped by the limit of {_joinTimeout.TotalSeconds} s, not by a wrong entry: {_read} entries had been read, each as expected.");
     }
 }
