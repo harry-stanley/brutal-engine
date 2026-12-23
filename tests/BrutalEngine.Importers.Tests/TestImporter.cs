@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
+using Xunit.Sdk;
 
 namespace BrutalEngine.Importers.Tests;
 
@@ -13,6 +15,7 @@ namespace BrutalEngine.Importers.Tests;
 internal class TestImporter : IImporter
 {
     private readonly Func<ImporterInfo> _info;
+    private ExceptionDispatchInfo? _failedAssert;
 
     /// <summary>Creates an importer with a valid declaration.</summary>
     public TestImporter(string id, params string[] extensions)
@@ -57,7 +60,24 @@ internal class TestImporter : IImporter
         MainKind = AssetKind.FromCode("test"),
     };
 
-    public Result<ReadOnlyMemory<byte>> NormalizeSettings(JsonElement settings, int settingsVersion) => Normalizing(settings, settingsVersion);
+    public Result<ReadOnlyMemory<byte>> NormalizeSettings(JsonElement settings, int settingsVersion) =>
+        Watch(() => Normalizing(settings, settingsVersion));
 
-    public Result Import(ImportContext context) => Importing(context);
+    public Result Import(ImportContext context) => Watch(() => Importing(context));
+
+    /// <summary>Throws what an assertion threw in one of the two methods. The run took it for the importer's exception.</summary>
+    public void ThrowIfAnAssertFailed() => _failedAssert?.Throw();
+
+    private T Watch<T>(Func<T> call)
+    {
+        try
+        {
+            return call();
+        }
+        catch (XunitException exception)
+        {
+            _failedAssert ??= ExceptionDispatchInfo.Capture(exception);
+            throw;
+        }
+    }
 }

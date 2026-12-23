@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using BrutalEngine.Core;
 using BrutalEngine.Importers.Meta;
@@ -21,6 +23,9 @@ public static class SourceImport
 {
     /// <summary>What a sidecar's path ends with, after the source's own.</summary>
     private const string SidecarExtension = ".meta";
+
+    /// <summary>The most characters of an exception's message that are shown.</summary>
+    private const int MaxExceptionText = 1024;
 
     /// <summary>Runs one import, on the calling thread.</summary>
     /// <param name="request">What to import, with what and within which limits.</param>
@@ -71,6 +76,10 @@ public static class SourceImport
     /// sidecar can hold, as settings close to the limits can be once they are written in the canonical form.
     /// </description></item>
     /// </list>
+    /// An exception from either call into the importer fails the run too: <see cref="ErrorKind.OutOfMemory"/> for an
+    /// <see cref="OutOfMemoryException"/> and <see cref="ErrorKind.Unspecified"/> for any other, with a <c>BEC0002</c>. Both
+    /// name the exception's type and have the first 1,024 characters of its message, control characters escaped. An
+    /// <see cref="OperationCanceledException"/> is <see cref="ErrorKind.Cancelled"/> while the request's token is cancelled.
     /// Before each of the two calls into the importer, a cancelled <see cref="SourceImportRequest.CancellationToken"/> is
     /// the failure <see cref="ErrorKind.Cancelled"/>. The sidecar was read by then. After <see cref="IImporter.Import"/> the
     /// token isn't looked at again: what is finished isn't thrown away, unless the importer was refused its source because
@@ -92,7 +101,9 @@ public static class SourceImport
     /// is when it quotes the source's path, and otherwise gets it in front.
     /// </para>
     /// <para>
-    /// An exception that the importer or the file system throws isn't caught: it reaches the caller, and there is no result.
+    /// Any other exception reaches the caller, and there is no result: one that the file system throws while the run itself
+    /// reads the sidecar or the source, or one of <see cref="IImporter.Info"/>. What no code can catch, such as a stack
+    /// overflow in an importer, ends the process.
     /// </para>
     /// </remarks>
     public static SourceImportResult Run(SourceImportRequest request) => new Import(request, SourceOf(request)).Run();
@@ -199,8 +210,25 @@ public static class SourceImport
                 registered.Info.MainKind,
                 request.AllowNewOutputs,
                 request.CancellationToken);
-            Result imported = registered.Importer.Import(context);
+            Result imported = Result.Success;
+            Exception? thrown = null;
+            try
+            {
+                imported = registered.Importer.Import(context);
+            }
+#pragma warning disable CA1031 // Whatever an importer throws is a bug in it, and must not end the cook of the other sources.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                thrown = exception;
+            }
+
             _diagnostics.AddRange(context.Outputs.Diagnostics);
+            if (thrown is not null)
+            {
+                return Thrown(thrown, sidecar.Importer);
+            }
+
             EngineError? failure = imported.TryGetError(out EngineError failed) ? failed
                 : context.Outputs.FirstError is { } reported ? new EngineError(ErrorKind.InvalidData, reported.Message)
                 : context.Outputs.Failure ?? FindUnread(context);
@@ -248,7 +276,18 @@ public static class SourceImport
             }
 
             using var settings = JsonDocument.Parse(sidecar.Settings);
-            Result<ReadOnlyMemory<byte>> normalized = registered.Importer.NormalizeSettings(settings.RootElement, sidecar.SettingsVersion);
+            Result<ReadOnlyMemory<byte>> normalized;
+            try
+            {
+                normalized = registered.Importer.NormalizeSettings(settings.RootElement, sidecar.SettingsVersion);
+            }
+#pragma warning disable CA1031 // As around Import.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                return Thrown(exception, sidecar.Importer);
+            }
+
             if (!normalized.TryGetValue(out ReadOnlyMemory<byte> canonical))
             {
                 return Named(source, normalized.Error);
@@ -317,6 +356,52 @@ public static class SourceImport
         private static EngineError Named(VfsPath path, EngineError error) => error.Message.Contains($"'{path}'", StringComparison.Ordinal)
             ? error
             : new EngineError(error.Kind, $"{path}: {error.Message}", error.NativeCode);
+
+        /// <summary>Gives an exception of the importer as the failure of the run, and reports it unless it is a cancellation.</summary>
+        private EngineError Thrown(Exception exception, string importer)
+        {
+            if (exception is OperationCanceledException && request.CancellationToken.IsCancellationRequested)
+            {
+                return Cancelled();
+            }
+
+            string text = TextOf(exception);
+            string message = $"the importer '{importer}' threw {exception.GetType()}{(text.Length == 0 ? string.Empty : ": ")}{text}";
+            _diagnostics.Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC0002", Message = message, File = source });
+            return new EngineError(exception is OutOfMemoryException ? ErrorKind.OutOfMemory : ErrorKind.Unspecified, $"{source}: {message}");
+        }
+
+        /// <summary>Gives the start of an exception's message, on one line.</summary>
+        /// <returns>
+        /// At most <see cref="MaxExceptionText"/> characters of it, with every character that could break the line or
+        /// reorder its text as <c>\uXXXX</c>. Empty when there is no message, or reading it throws.
+        /// </returns>
+        private static string TextOf(Exception exception)
+        {
+            string message;
+            try
+            {
+                message = exception.Message ?? string.Empty;
+            }
+#pragma warning disable CA1031 // The message is the importer's own code too, and the type still says what was thrown.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                return string.Empty;
+            }
+
+            // Not cut between the two halves of a character.
+            int length = Math.Min(message.Length, MaxExceptionText);
+            length -= length < message.Length && char.IsHighSurrogate(message[length - 1]) ? 1 : 0;
+            StringBuilder text = new(length);
+            foreach (char c in message.AsSpan(0, length))
+            {
+                bool isUnsafe = char.IsControl(c) || c is '\u2028' or '\u2029' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
+                _ = isUnsafe ? text.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}") : text.Append(c);
+            }
+
+            return text.ToString();
+        }
 
         private EngineError Cancelled() => new(ErrorKind.Cancelled, $"'{source}' wasn't imported: the import was cancelled");
     }

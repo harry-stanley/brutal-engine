@@ -217,6 +217,120 @@ public sealed class SourceImportFailureTests
         Assert.Empty(result.Outputs);
     }
 
+    /// <summary>An importer that throws from one of its two methods, in the middle of what it does.</summary>
+    [Theory]
+    [InlineData("normalize", "timeout", ErrorKind.Unspecified, "System.TimeoutException: too slow")]
+    [InlineData("import", "timeout", ErrorKind.Unspecified, "System.TimeoutException: too slow")]
+    [InlineData("normalize", "memory", ErrorKind.OutOfMemory, "System.InsufficientMemoryException: too big")]
+    [InlineData("import", "memory", ErrorKind.OutOfMemory, "System.InsufficientMemoryException: too big")]
+    [InlineData("import", "no message", ErrorKind.Unspecified, "BrutalEngine.Importers.Tests.SourceImportFailureTests+OddException")]
+    [InlineData("import", "null message", ErrorKind.Unspecified, "BrutalEngine.Importers.Tests.SourceImportFailureTests+OddException")]
+    [InlineData("normalize", "throwing message", ErrorKind.Unspecified, "BrutalEngine.Importers.Tests.SourceImportFailureTests+OddException")]
+    [InlineData("import", "after an error", ErrorKind.Unspecified, "System.TimeoutException: too slow")]
+    [InlineData("import", "misuse", ErrorKind.Unspecified, "System.ArgumentException: Can't add the main output: it has been added already. (Parameter 'output')")]
+    [InlineData("import", "file system", ErrorKind.Unspecified, "System.TimeoutException: too slow")]
+    public void ThrowingImporter(string method, string thrown, ErrorKind kind, string text)
+    {
+        Exception exception = thrown switch
+        {
+            "memory" => new InsufficientMemoryException("too big"), // An OutOfMemoryException that code may throw.
+            "no message" => new OddException(() => string.Empty),
+            "null message" => new OddException(() => null!),
+            "throwing message" => new OddException(() => throw new InvalidOperationException()),
+            _ => new TimeoutException("too slow"),
+        };
+        ImportDiagnostic reported = new()
+        {
+            Severity = thrown == "after an error" ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+            Code = "BEC2001",
+            Message = "layer 2 is broken",
+        };
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(context.ReadSource().IsSuccess);
+                context.Report(reported);
+                context.AddOutput(Output(_main, []));
+                if (thrown == "misuse")
+                {
+                    context.AddOutput(Output(_main, []));
+                }
+
+                _files.OpenException = thrown == "file system" ? exception : null;
+                _ = context.ReadSource();
+                throw exception;
+            },
+            normalize: _ => method == "normalize" ? throw exception : new("{}"u8.ToArray()));
+
+        // What was read and reported until then is kept, and the outputs aren't.
+        string message = $"the importer 'broken' threw {text}";
+        AssertFailed(result, kind, $"{SourcePath}: {message}");
+        Assert.Equal(method == "import" ? [SourcePath, MetaPath] : [MetaPath], result.Reads.Select(r => r.Path.ToString()));
+        Assert.Equal(method == "import" ? [reported] : [], result.Diagnostics.SkipLast(1));
+        Assert.Equal(("BEC0002", message, SourcePath), Describe(result.Diagnostics[^1]));
+        Assert.Equal(0, _files.OpenStreams);
+    }
+
+    [Fact]
+    public void ExceptionMessage_IsCutAndEscaped()
+    {
+        string xs = new('x', 5000);
+
+        // Each character that is escaped counts as the one it was. A pair of surrogates is kept whole or left out.
+        Assert.Equal(@"a\u000D\u000A\u0000\u0085\u2028\u202Eb" + xs[..1016], Shown("a\r\n\0\u0085\u2028\u202Eb" + xs));
+        Assert.Equal(xs[..1024], Shown(xs[..1024]));
+        Assert.Equal(xs[..1022] + "\U0001F600", Shown(xs[..1022] + "\U0001F600"));
+        Assert.Equal(xs[..1022] + "\U0001F600", Shown(xs[..1022] + "\U0001F600x"));
+        Assert.Equal(xs[..1023], Shown(xs[..1023] + "\U0001F600x"));
+
+        string Shown(string message)
+        {
+            const string Prefix = "the importer 'broken' threw System.TimeoutException: ";
+            string shown = Assert.Single(Run(_ => throw new TimeoutException(message)).Diagnostics).Message;
+            Assert.StartsWith(Prefix, shown, StringComparison.Ordinal);
+            return shown[Prefix.Length..];
+        }
+    }
+
+    [Theory]
+    [InlineData("normalize", true, "System.OperationCanceledException", ErrorKind.Cancelled)]
+    [InlineData("import", true, "System.OperationCanceledException", ErrorKind.Cancelled)]
+    [InlineData("import", true, "System.Threading.Tasks.TaskCanceledException", ErrorKind.Cancelled)]
+    [InlineData("import", true, "System.TimeoutException", ErrorKind.Unspecified)]
+    [InlineData("normalize", false, "System.OperationCanceledException", ErrorKind.Unspecified)]
+    [InlineData("import", false, "System.OperationCanceledException", ErrorKind.Unspecified)]
+    public void Cancellation(string method, bool isCancelled, string type, ErrorKind kind)
+    {
+        using CancellationTokenSource source = new();
+        Exception exception = type switch
+        {
+            "System.OperationCanceledException" => new OperationCanceledException("stop"),
+            "System.TimeoutException" => new TimeoutException("stop"),
+            _ => new System.Threading.Tasks.TaskCanceledException("stop"),
+        };
+
+        SourceImportResult result = Run(
+            _ => throw Cancelled(),
+            request => request with { CancellationToken = source.Token },
+            normalize: _ => method == "normalize" ? throw Cancelled() : new("{}"u8.ToArray()));
+
+        bool isFailure = kind == ErrorKind.Unspecified;
+        string message = isFailure ? $"the importer 'broken' threw {type}: stop" : $"'{SourcePath}' wasn't imported: the import was cancelled";
+        AssertFailed(result, kind, isFailure ? $"{SourcePath}: {message}" : message);
+        Assert.Equal(isFailure ? [("BEC0002", message, SourcePath)] : [], result.Diagnostics.Select(Describe));
+
+        Exception Cancelled()
+        {
+            if (isCancelled)
+            {
+                source.Cancel();
+            }
+
+            return exception;
+        }
+    }
+
     /// <summary>
     /// The importer is told a failure when it asks for something other than its source, and returns success. That fails the
     /// run unless the path is recorded at the end, or can't be read by any import.
@@ -492,6 +606,14 @@ public sealed class SourceImportFailureTests
         registry.Add(importer);
         registry.Freeze();
         SourceImportRequest request = new() { Files = _mounts, MetaPath = VfsPath.Parse(MetaPath), Registry = registry };
-        return SourceImport.Run(change is null ? request : change(request));
+        SourceImportResult result = SourceImport.Run(change is null ? request : change(request));
+        importer.ThrowIfAnAssertFailed();
+        return result;
+    }
+
+    /// <summary>An exception whose message is whatever a test makes of it.</summary>
+    private sealed class OddException(Func<string> message) : Exception
+    {
+        public override string Message => message();
     }
 }

@@ -643,12 +643,18 @@ public sealed class SourceImportTests
     }
 
     [Fact]
-    public void ImporterException_ReachesTheCaller()
+    public void FileSystemException_ReachesTheCaller()
     {
         TimeoutException thrown = new();
 
-        Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(_ => throw thrown)));
-        Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(Double, normalize: (_, _) => throw thrown)));
+        // While the run reads a source that its importer ignored, and then while it reads the sidecar.
+        Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(context =>
+        {
+            _files.OpenException = thrown;
+            return AddMain(context);
+        })));
+        Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(Double)));
+        Assert.Equal((1, 1), (_normalized, _imported));
         Assert.Equal(0, _files.OpenStreams);
     }
 
@@ -827,6 +833,8 @@ public sealed class SourceImportTests
             },
         };
         SourceImportRequest request = new() { Files = _mounts, MetaPath = VfsPath.Parse(MetaPath), Registry = Registry(importer) };
-        return SourceImport.Run(change is null ? request : change(request));
+        SourceImportResult result = SourceImport.Run(change is null ? request : change(request));
+        importer.ThrowIfAnAssertFailed();
+        return result;
     }
 }
