@@ -8,6 +8,7 @@ using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Tests.Mixing;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Memory;
+using CsCheck;
 using Xunit;
 using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 
@@ -430,6 +431,89 @@ public sealed class AudioEventTests
         }
     }
 
+    [Fact]
+    public void RandomVoices_MatchModel()
+    {
+        Dictionary<AudioFinishReason, int> reasons = [];
+
+        // What a step does, and a number that picks its values.
+        Gen.Select(Gen.Int[0, 9], Gen.Int[0, 9_999]).Array[150].Sample(
+            steps =>
+            {
+                using EngineRig rig = new(maxVoices: 3);
+                AudioClip[] clips = [rig.Clip(100), rig.Clip(600), rig.Clip(3_000)];
+
+                // The voices with no event yet, and the events of the next update.
+                List<Voice> voices = [];
+                List<AudioEvent> expected = [];
+                foreach ((int step, int number) in steps)
+                {
+                    if (step < 4)
+                    {
+                        Play(clips[number % 3], (byte)(number / 3 % 3 * 127));
+                    }
+                    else if (step < 6 && voices.Count > 0)
+                    {
+                        Voice voice = voices[number % voices.Count];
+                        voice.IsStopped |= rig.Engine.Stop(voice.Handle);
+                    }
+                    else if (step < 8)
+                    {
+                        Update();
+                    }
+                    else
+                    {
+                        long block = rig.Engine.Mixer.NextFrame.Frame;
+                        _ = rig.Render(BlockFrames);
+                        voices.ForEach(voice => voice.Mix(block));
+                    }
+                }
+
+                Update();
+                Assert.Equal(0, rig.Engine.DroppedEvents);
+
+                void Play(AudioClip clip, byte priority)
+                {
+                    long time = rig.Engine.Time.Frame;
+                    Voice[] before = [.. voices.Where(voice => rig.Engine.IsPlaying(voice.Handle))];
+                    AudioVoice handle = rig.Engine.Play(clip, new AudioPlayOptions { Priority = priority });
+                    if (!rig.Engine.IsPlaying(handle))
+                    {
+                        expected.Add(Finished(handle, AudioFinishReason.Rejected, time));
+                        return;
+                    }
+
+                    // The play has stolen a voice if one that played before it doesn't any more.
+                    foreach (Voice stolen in before.Where(voice => !rig.Engine.IsPlaying(voice.Handle)))
+                    {
+                        expected.Add(Finished(stolen.Handle, AudioFinishReason.Stolen, time));
+                        _ = voices.Remove(stolen);
+                    }
+
+                    voices.Add(new Voice(handle, clip.FrameCount));
+                }
+
+                void Update()
+                {
+                    rig.Engine.Update();
+                    voices.ForEach(voice => (voice.IsPublished, voice.StopIsPublished) = (true, voice.IsStopped));
+                    expected.AddRange(voices.Where(voice => voice.End is not null).Select(voice => voice.End!.Value));
+                    _ = voices.RemoveAll(voice => voice.End is not null);
+                    Assert.Equal(expected.OrderBy(Order), rig.Engine.Events.ToArray().OrderBy(Order));
+                    expected.ForEach(e => reasons[e.Reason] = reasons.GetValueOrDefault(e.Reason) + 1);
+                    expected.Clear();
+                }
+
+                static (uint Slot, uint Generation) Order(AudioEvent e) => (e.Voice.Value.Index, e.Voice.Value.Generation);
+            },
+            iter: 300,
+            threads: 1);
+
+        Assert.All(
+            (AudioFinishReason[])[AudioFinishReason.Ended, AudioFinishReason.Stopped, AudioFinishReason.Stolen, AudioFinishReason.Rejected],
+            reason => Assert.True(reasons.GetValueOrDefault(reason) > 300, $"Only {reasons.GetValueOrDefault(reason)} voices were {reason}."));
+    }
+
     private static AudioVoice Play(EngineRig rig, int frames) => rig.Engine.Play(rig.Clip(frames), new AudioPlayOptions());
 
     // Ends a voice in the mixer's place.
@@ -443,4 +527,45 @@ public sealed class AudioEventTests
 
     private static AudioEvent Finished(AudioVoice voice, AudioFinishReason reason, long frame) =>
         new(AudioEventKind.VoiceFinished, voice, reason, new AudioTime(frame), null);
+
+    /// <summary>A voice of the model, which starts with the first block that knows of it.</summary>
+    private sealed class Voice(AudioVoice handle, long frames)
+    {
+        private long? _start;
+        private long? _stop;
+
+        public AudioVoice Handle { get; } = handle;
+
+        public bool IsStopped { get; set; }
+
+        /// <summary>Whether the mixer has been told of the play, and of the stop.</summary>
+        public bool IsPublished { get; set; }
+
+        public bool StopIsPublished { get; set; }
+
+        /// <summary>Its event, once a block has ended it.</summary>
+        public AudioEvent? End { get; private set; }
+
+        public void Mix(long block)
+        {
+            if (!IsPublished || End is not null)
+            {
+                return;
+            }
+
+            // A stop fades over 240 frames, unless it comes with the play: then the voice is never heard.
+            _start ??= block;
+            if (StopIsPublished)
+            {
+                _stop ??= block;
+            }
+
+            long silent = _stop is null ? long.MaxValue : _stop == _start ? block : _stop.Value + 240;
+            long end = Math.Min(_start.Value + frames, silent);
+            if (end <= block + BlockFrames)
+            {
+                End = Finished(Handle, _stop is null ? AudioFinishReason.Ended : AudioFinishReason.Stopped, end);
+            }
+        }
+    }
 }
