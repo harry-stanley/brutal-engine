@@ -79,7 +79,7 @@ public sealed class ContextStackTests
         const string Down = "+Space +Down ~Down wheel=0,1 move=3,4";
         ButtonRig rig = new(MapOf(
             Context("game", Button("jump", "key:Space")),
-            Context(
+            SeeThrough(
                 "menu", Button("ok", "key:Space"), Button("next", "mouse-wheel:Y+"), Button("down", "key:Down") with { KeyRepeat = true },
                 Axis("tabs", "axis1d=key:A,key:Space"), Axis("scroll", "mouse-wheel:Y"), Axis("look", Look),
                 Axis("cursor", "vector2=mouse-position:X,mouse-position:Y"))));
@@ -157,7 +157,7 @@ public sealed class ContextStackTests
     {
         ButtonRig rig = new(MapOf(
             Context("game", Button("jump", "key:Space"), Button("aim", "mouse:Left"), Axis("steer", "axis1d=key:A,key:Space")),
-            Context(
+            SeeThrough(
                 "menu", Button("ok", "key:Space") with { KeyRepeat = true }, Button("cut", "keycode:c"), Button("click", "mouse:Left"),
                 Axis("tabs", "axis1d=key:A,key:Space"), Axis("grab", "mouse:Left"))));
         FrameAndStep(Keys("+Space/c").Down(MouseButton.Left));
@@ -194,7 +194,7 @@ public sealed class ContextStackTests
     public void Push_KeycodeOfSeveralKeys_OnlyNewPressesCount()
     {
         ButtonRig rig = new(
-            MapOf(Context("game", Button("run", "keycode:w")), Context("menu", Button("up", "keycode:w") with { KeyRepeat = true })));
+            MapOf(Context("game", Button("run", "keycode:w")), SeeThrough("menu", Button("up", "keycode:w") with { KeyRepeat = true })));
         rig.Call("+W/w");
         rig.Call("push menu");
 
@@ -213,7 +213,7 @@ public sealed class ContextStackTests
     {
         ButtonRig rig = new(MapOf(
             Context("game", Button("save", "key:Lctrl key:S"), Axis("pan", "key:Lctrl mouse-delta:X")),
-            Context("menu", Button("sort", "key:Lctrl key:S"), Axis("scroll", "key:Lctrl mouse-delta:X"))));
+            SeeThrough("menu", Button("sort", "key:Lctrl key:S"), Axis("scroll", "key:Lctrl mouse-delta:X"))));
         rig.Frame("+Lctrl");
 
         rig.Call("push menu");
@@ -253,7 +253,7 @@ public sealed class ContextStackTests
         const string Position = "vector2=mouse-position:X,mouse-position:Y";
         InputMap map = MapOf(
             Context("game", Button("jump", "key:Space"), Axis("point", Position)),
-            Context("menu", Button("ok", "key:Space"), Axis("cursor", Position), Axis("look", Look)));
+            SeeThrough("menu", Button("ok", "key:Space"), Axis("cursor", Position), Axis("look", Look)));
         ButtonRig rig = new(map, stack.Split(' '));
         rig.Frame("+Space move=3,4");
 
@@ -278,7 +278,7 @@ public sealed class ContextStackTests
     public void PendingMotion_BelongsToTheDevice()
     {
         ButtonRig rig = new(MapOf(
-            Context("menu", Axis("look", Look), Axis("scroll", "mouse-wheel:Y"), Button("next", "mouse-wheel:Y+")),
+            SeeThrough("menu", Axis("look", Look), Axis("scroll", "mouse-wheel:Y"), Button("next", "mouse-wheel:Y+")),
             Context("game", Axis("turn", Look), Axis("zoom", "mouse-wheel:Y"))), ["game"]);
 
         rig.Frame("move=3,4 wheel=0,0.5");
@@ -450,7 +450,7 @@ public sealed class ContextStackTests
     public void RandomChanges_WithKeysHeld_MatchModel()
     {
         string[] names = ["c0", "c1", "c2"];
-        InputMap map = MapOf([.. names.Select(name => Context(name, Button($"{name}.key", "key:W"), Button($"{name}.code", "keycode:w")))]);
+        InputMap map = MapOf([.. names.Select(name => SeeThrough(name, Button($"{name}.key", "key:W"), Button($"{name}.code", "keycode:w")))]);
         string[] actions = [.. names.SelectMany(name => (string[])[$"{name}.key", $"{name}.code"])];
         string[] calls = ["+W/w", "+W/w", "-W", "+Z/w", "+Z/w", "-Z", "push", "push", "push", "pop", "pop", "rebase"];
         (int pushesUnderAKey, int mixedKeycodes) = (0, 0);
@@ -578,9 +578,9 @@ public sealed class ContextStackTests
         }
     }
 
-    // A context for each name, with a button on the space bar: "menu.fire".
+    // A context for each name, with a button on the space bar, "menu.fire", that leaves it to the contexts below.
     private static InputMap Fires(params string[] contexts) =>
-        MapOf([.. contexts.Select(name => Context(name, Button($"{name}.fire", "key:Space")))]);
+        MapOf([.. contexts.Select(name => SeeThrough(name, Button($"{name}.fire", "key:Space")))]);
 
     // The members agree on the stack, and a press of the space bar reaches the buttons of its contexts and no others.
     private static void AssertStack(ButtonRig rig, string expected)

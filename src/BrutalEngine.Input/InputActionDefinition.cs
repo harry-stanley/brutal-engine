@@ -48,8 +48,14 @@ public sealed record InputActionDefinition
 
     /// <summary>
     /// <see langword="true"/> to leave the controls the action binds visible to the contexts below its own;
-    /// <see langword="false"/>, the default, to consume them.
+    /// <see langword="false"/>, the default, to consume them. Modifiers are never consumed.
     /// </summary>
+    /// <remarks>
+    /// A control is what a binding names. A key by its <see cref="ControlKind.Key"/> and the same key by its
+    /// <see cref="ControlKind.Keycode"/> are two controls, and so are a <see cref="ControlKind.MouseWheelStep"/> and the
+    /// <see cref="ControlKind.MouseWheel"/>. Consuming one leaves the other to the contexts below: which key a keycode is
+    /// depends on the keyboard layout, and what a context consumes doesn't.
+    /// </remarks>
     public bool PassThrough { get; init; }
 
     /// <summary>

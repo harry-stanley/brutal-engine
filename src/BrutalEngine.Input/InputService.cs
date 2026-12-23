@@ -20,8 +20,8 @@ namespace BrutalEngine.Input;
 /// </para>
 /// <para>
 /// The map's contexts (gameplay, a menu, a chat box) form a stack, and only the actions of the contexts in it count: every
-/// other action reads idle. The stack starts as <see cref="InputOptions.InitialContexts"/> says, and
-/// <see cref="PushContext"/> and <see cref="PopContext"/> change it.
+/// other action reads idle. A context takes the controls it binds away from the ones below it. The stack starts as
+/// <see cref="InputOptions.InitialContexts"/> says, and <see cref="PushContext"/> and <see cref="PopContext"/> change it.
 /// </para>
 /// <para>
 /// Give every batch of events the platform pumps to <see cref="BeginFrame"/>, one per frame. Then read the actions through

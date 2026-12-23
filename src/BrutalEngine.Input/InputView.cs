@@ -46,8 +46,8 @@ namespace BrutalEngine.Input;
 /// <see cref="InputService.Rebase"/> and <see cref="InputService.SetMap"/> start both views over at once: they read an
 /// interval without events. A key or mouse button that is down at the call doesn't count as held here until it has been
 /// released and pressed again, although <see cref="InputService.IsKeyDown"/> and <see cref="InputService.Mouse"/> show it.
-/// The same goes for one that is down at <see cref="InputService.PushContext"/>, in the actions of that context alone. The
-/// mouse's position counts all the time.
+/// The same goes for one that is down when a context gets to see it, at <see cref="InputService.PushContext"/> or
+/// <see cref="InputService.PopContext"/>, in the actions of that context alone. The mouse's position counts all the time.
 /// </para>
 /// <para>
 /// What the service releases itself (on a change of the focus, when the window is restored and after a skipped batch, see
@@ -73,9 +73,14 @@ namespace BrutalEngine.Input;
 /// Only the actions of the contexts in the service's stack count, and an action of any other context reads idle. A change of
 /// the stack (<see cref="InputService.PushContext"/>, <see cref="InputService.PopContext"/>) shows from the next frame on.
 /// Only the axes in <see cref="InputService.Fixed"/> show it from the next step on, also when that comes before the frame.
-/// Contexts in the stack don't hide controls from each other yet: <see cref="InputActionDefinition.PassThrough"/>,
-/// <see cref="InputContextDefinition.TextEntry"/> and <see cref="InputContextDefinition.BlocksLowerContexts"/> have no
-/// effect.
+/// </para>
+/// <para>
+/// A context in the stack hides controls from the ones below it, whether its own actions are pressed or not: those that its
+/// actions bind, as a control or a part but not as a modifier. An action with
+/// <see cref="InputActionDefinition.PassThrough"/> hides none. A context with
+/// <see cref="InputContextDefinition.TextEntry"/> hides every key too, and one with
+/// <see cref="InputContextDefinition.BlocksLowerContexts"/> everything. Below, a hidden control reads 0, and that holds for
+/// a modifier, the mouse's motion and position, and key repeats too.
 /// </para>
 /// <para>
 /// Get a view once: it belongs to the service, which keeps the same two for its life. Every member throws

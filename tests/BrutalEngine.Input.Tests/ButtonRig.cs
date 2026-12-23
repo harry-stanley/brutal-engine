@@ -15,7 +15,7 @@ namespace BrutalEngine.Input.Tests;
 /// processors: <c>key:Lctrl key:S scale=0.5,1</c>. A composite is its kind, then its parts in the order of
 /// <see cref="CompositePart"/>: <c>axis1d=key:A,key:D</c>. A frame is key events: <c>+W</c> for a press, <c>-W</c> for a
 /// release and <c>~W</c> for a repeat, with the keycode the event reports after a slash: <c>+W/w</c>. <c>move=3,4</c> is the
-/// mouse's motion and <c>wheel=0,1</c> a turn of the wheel.
+/// mouse's motion, <c>wheel=0,1</c> a turn of the wheel, and <c>+mouse:Left</c> a press of a mouse button.
 /// </summary>
 internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialContexts = null)
 {
@@ -59,6 +59,18 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
     public static InputContextDefinition Context(string name, params InputActionDefinition[] actions) =>
         new() { Name = name, Actions = actions };
 
+    /// <summary>A context that leaves its controls to the contexts below it.</summary>
+    public static InputContextDefinition SeeThrough(string name, params InputActionDefinition[] actions) =>
+        Context(name, [.. actions.Select(action => action with { PassThrough = true })]);
+
+    /// <summary>
+    /// A map from its text: contexts with <c>|</c> between them, each with its name, then <c>text</c> or <c>modal</c> for one
+    /// that is, then its actions. <c>game: jump key:Space or key:Up; run key:W | menu modal: ^ok key:Space</c>. An action with
+    /// <c>^</c> passes its controls through, and one with <c>~</c> counts key repeats. One that reads the mouse's motion,
+    /// position or wheel, or a composite, is an axis.
+    /// </summary>
+    public static InputMap Parse(string contexts) => MapOf([.. contexts.Split('|').Select(ParseContext)]);
+
     public static InputBatch Keys(string events)
     {
         InputBatch batch = new(64);
@@ -68,6 +80,13 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
             {
                 (float amountX, float amountY) = (float.Parse(x, CultureInfo.InvariantCulture), float.Parse(y, CultureInfo.InvariantCulture));
                 _ = kind == "move" ? batch.Motion(amountX, amountY, 10 * amountX, 10 * amountY) : batch.Wheel(amountX, amountY);
+                continue;
+            }
+
+            if (text[1..].Split("mouse:") is ["", string name])
+            {
+                MouseButton button = Enum.Parse<MouseButton>(name);
+                _ = text[0] == '-' ? batch.Up(button) : batch.Down(button);
                 continue;
             }
 
@@ -192,6 +211,30 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
         float[] arguments = [.. parts[1..].Select(argument => float.Parse(argument, CultureInfo.InvariantCulture)), 0f, 0f];
         return InputProcessor.Unchecked(Enum.Parse<ProcessorKind>(parts[0], ignoreCase: true), arguments[0], arguments[1]);
     })];
+
+    private static InputContextDefinition ParseContext(string text)
+    {
+        int colon = text.IndexOf(':', StringComparison.Ordinal);
+        string[] words = text[..colon].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return new()
+        {
+            Name = words[0],
+            TextEntry = words.Contains("text"),
+            BlocksLowerContexts = words.Contains("modal"),
+            Actions = [.. text[(colon + 1)..].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(ParseAction)],
+        };
+    }
+
+    private static InputActionDefinition ParseAction(string text)
+    {
+        string[] words = text.TrimStart('^', '~').Split(' ', 2);
+        string[] bindings = words[1].Split(" or ");
+        InputBinding first = Binding(bindings[0]);
+        bool isAxis = first.Composite != CompositeKind.None
+            || first.Control.Kind is ControlKind.MouseDelta or ControlKind.MousePosition or ControlKind.MouseWheel;
+        string flags = text[..^text.TrimStart('^', '~').Length];
+        return (isAxis ? Axis(words[0], bindings) : Button(words[0], bindings)) with { PassThrough = flags.Contains('^'), KeyRepeat = flags.Contains('~') };
+    }
 
     private string Read(InputView view, string action)
     {

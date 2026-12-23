@@ -26,10 +26,15 @@ namespace BrutalEngine.Input;
 /// before anything else is, the axes included.
 /// </para>
 /// <para>
-/// Only the actions of live contexts are evaluated, and the others read idle. The buttons of a context that goes are
-/// released at the start of the next frame, even when it is back by then. A context that comes ignores what is down: a press
-/// has a bit for each context that ignores it, and so has a control, which a context ignores when it ignores every press
-/// that holds it.
+/// A control reads 0 in a context that doesn't see it (<see cref="ContextVisibility"/>), so the actions of a context outside
+/// the stack are idle. When the stack changes, the buttons are evaluated again at the start of the next frame, which
+/// releases those that have lost what held them.
+/// </para>
+/// <para>
+/// A context that gets to see a control while it is held ignores it until it is released. A control has a bit for each
+/// context that ignores it. A keycode's control can have several presses, and a new one counts, so each press has these bits
+/// too: a context ignores the control when it ignores every press that holds it. They are about the keycode alone. The
+/// control of the key itself has one press at most, and can be seen by other contexts.
 /// </para>
 /// <para>
 /// There are two sets of results: the frame's, and the last fixed step's. A frame's edges and amounts are also added to what
@@ -86,7 +91,7 @@ internal sealed class ActionEvaluator
     private readonly int[] _axes;
 
     // The scancodes, then the mouse buttons: whether the key or button is down through a press that counted, and for such a
-    // press the contexts that ignore it and the control of its keycode.
+    // press the control of its keycode and the contexts that ignore it there.
     private readonly bool[] _isCounted = new bool[InputDevices.ScancodeCount + (int)MouseButton.X2 + 1];
     private readonly ulong[] _pressIgnoredBy = new ulong[InputDevices.ScancodeCount + (int)MouseButton.X2 + 1];
     private readonly int[] _keycodeControls = new int[InputDevices.ScancodeCount + (int)MouseButton.X2 + 1];
@@ -94,12 +99,11 @@ internal sealed class ActionEvaluator
     // By AxisComponent: the part of a notch that the wheel has turned so far, negative the other way.
     private readonly float[] _partialNotches = new float[2];
 
-    // The live contexts, and those that have gone since the last frame started.
-    private ulong _live;
-    private ulong _gone;
+    private readonly ContextVisibility _visibility;
+    private bool _isStackChanged;
 
     /// <summary>
-    /// Creates an evaluator without a live context, with every action idle and every key and button that is down masked.
+    /// Creates an evaluator for an empty stack, with every action idle and every key and button that is down masked.
     /// </summary>
     /// <param name="map">The map.</param>
     /// <param name="table">The service's action table, which has the map's actions.</param>
@@ -117,6 +121,7 @@ internal sealed class ActionEvaluator
         _holders = new int[_controls.Length];
         _amounts = new float[_controls.Length];
         _ignoredBy = new ulong[_controls.Length];
+        _visibility = new ContextVisibility(map, _controls);
 
         List<int> axes = [];
         List<int> repeating = [];
@@ -179,38 +184,31 @@ internal sealed class ActionEvaluator
     }
 
     /// <summary>
-    /// Makes a context's actions live. For them, every key and mouse button that is down is masked until it is released.
+    /// Takes a new stack: from now on a context reads the controls it sees in it, but for those it hasn't seen before and that
+    /// are held. The results keep what they have until they are worked out again, and what is pending stays.
     /// </summary>
-    /// <param name="place">The context's place in the map.</param>
-    public void Enter(int place)
+    /// <param name="places">The places of the stack's contexts in the map, the bottom first.</param>
+    public void SetStack(ReadOnlySpan<int> places)
     {
-        ulong context = 1UL << place;
-        _live |= context;
+        _visibility.Update(places);
+        _isStackChanged = true;
         for (int control = 0; control < _holders.Length; control++)
         {
-            _ignoredBy[control] |= _holders[control] > 0 ? context : 0;
+            _ignoredBy[control] |= _holders[control] > 0 ? _visibility.ShownTo(control) : 0;
         }
 
-        foreach (ref ulong contexts in _pressIgnoredBy.AsSpan())
+        for (int key = 0; key < InputDevices.ScancodeCount; key++)
         {
-            contexts |= context;
+            if (_isCounted[key] && _keycodeControls[key] >= 0)
+            {
+                _pressIgnoredBy[key] |= _visibility.ShownTo(_keycodeControls[key]);
+            }
         }
     }
 
     /// <summary>
-    /// Ends the time a context's actions are live. Its buttons keep their state until the next <see cref="BeginFrame"/>, and
-    /// what is pending stays.
-    /// </summary>
-    /// <param name="place">The context's place in the map.</param>
-    public void Leave(int place)
-    {
-        _live &= ~(1UL << place);
-        _gone |= 1UL << place;
-    }
-
-    /// <summary>
-    /// Starts a frame: forgets the edges of the frame before, keeps the levels, and releases the buttons of the contexts that
-    /// have gone.
+    /// Starts a frame: forgets the edges of the frame before, keeps the levels, and releases the buttons that a change of the
+    /// stack has taken their controls from.
     /// </summary>
     public void BeginFrame()
     {
@@ -219,16 +217,31 @@ internal sealed class ActionEvaluator
             state.ClearEdges();
         }
 
-        foreach (int action in _buttons)
+        if (_isStackChanged)
         {
-            if ((_gone & _contextOf[action]) != 0)
+            _isStackChanged = false;
+            foreach (int action in _buttons)
             {
-                _states[action].Update(0f, _thresholds[action]);
+                _states[action].Update(MagnitudeOf(action, _bindingsOf[action]), _thresholds[action]);
             }
         }
-
-        _gone = 0;
     }
+
+    /// <summary>The number that stands for a control in here.</summary>
+    /// <param name="control">The control.</param>
+    /// <returns>Its kind in the upper half and its code in the lower.</returns>
+    internal static ulong Pack(InputControl control) => Pack(control.Kind, control.Code);
+
+    /// <summary>The kind of a control, from its number.</summary>
+    /// <param name="control">The number.</param>
+    /// <returns>The kind.</returns>
+    internal static ControlKind KindOf(ulong control) => (ControlKind)(control >> 32);
+
+    /// <summary>The controls of a binding, without its modifiers.</summary>
+    /// <param name="binding">The binding.</param>
+    /// <returns>Its parts. A simple binding is its control as the only one, X, which is where a scalar goes.</returns>
+    internal static IEnumerable<CompositeControl> PartsOf(InputBinding binding) =>
+        binding.Composite == CompositeKind.None ? [new(CompositePart.X, binding.Control)] : binding.Parts;
 
     /// <summary>The state of a button action: after the last change, or as the last fixed step took it.</summary>
     /// <param name="kind">Which of the two.</param>
@@ -265,7 +278,7 @@ internal sealed class ActionEvaluator
     /// <summary>
     /// Adds a press to each button action with <see cref="InputActionDefinition.KeyRepeat"/> that the key alone presses: the
     /// key is a binding's control, not one of its modifiers, and that binding reaches the threshold. A masked key adds none,
-    /// and one that a context ignores adds none there.
+    /// and neither does a control of the key that the action's context doesn't see or ignores.
     /// </summary>
     /// <param name="scancode">A key that is down.</param>
     /// <param name="keycode">The keycode of its press.</param>
@@ -280,12 +293,14 @@ internal sealed class ActionEvaluator
         int secondKey = IndexOf(Pack(ControlKind.Keycode, keycode.Value));
         foreach (int action in _repeating)
         {
-            bool counts = IsLive(action) && (_pressIgnoredBy[(int)scancode] & _contextOf[action]) == 0;
-            ReadOnlySpan<int> bindings = counts ? _bindingsOf[action] : [];
+            // The magnitude says whether the control counts. For a keycode that can be another key's doing.
+            bool isKeycodeIgnored = (_pressIgnoredBy[(int)scancode] & _contextOf[action]) != 0;
+            ReadOnlySpan<int> bindings = _bindingsOf[action];
             for (int i = 0; i < bindings.Length; i++)
             {
                 int control = _partsOf[bindings[i]][0].Control;
-                if ((control == key || control == secondKey) && MagnitudeOf(action, bindings.Slice(i, 1)) >= _thresholds[action])
+                bool isRepeated = control == key || (control == secondKey && !isKeycodeIgnored);
+                if (isRepeated && MagnitudeOf(action, bindings.Slice(i, 1)) >= _thresholds[action])
                 {
                     _states[action].AddPresses(1);
                     break;
@@ -366,21 +381,13 @@ internal sealed class ActionEvaluator
         EvaluateAxes(Vector2.Zero, Vector2.Zero, _fixedValues);
     }
 
-    private static ulong Pack(InputControl control) => Pack(control.Kind, control.Code);
-
     private static ulong Pack(ControlKind kind, uint code) => ((ulong)kind << 32) | code;
-
-    // A simple binding is its control as the only part, X, which is where a scalar goes.
-    private static IEnumerable<CompositeControl> PartsOf(InputBinding binding) =>
-        binding.Composite == CompositeKind.None ? [new(CompositePart.X, binding.Control)] : binding.Parts;
 
     private static IEnumerable<ulong> ControlsOf(InputBinding binding) =>
         PartsOf(binding).Select(part => part.Control).Concat(binding.Modifiers).Select(Pack);
 
     private static Vector2 Process(ReadOnlySpan<InputProcessor> processors, Vector2 value, bool is2D) =>
         is2D ? ProcessorMath.Run(processors, value) : new(ProcessorMath.Run(processors, value.X), 0f);
-
-    private bool IsLive(int action) => (_live & _contextOf[action]) != 0;
 
     // Negative when no binding uses the control.
     private int IndexOf(ulong control) => _controls.AsSpan().BinarySearch(control);
@@ -437,7 +444,7 @@ internal sealed class ActionEvaluator
         SetAmounts(ControlKind.MouseWheel, wheel);
         foreach (int action in _axes)
         {
-            values[action] = IsLive(action) ? Evaluate(action, _bindingsOf[action]) : Vector2.Zero;
+            values[action] = Evaluate(action, _bindingsOf[action]);
         }
     }
 
@@ -464,10 +471,7 @@ internal sealed class ActionEvaluator
 
         foreach (int action in _buttonsOf[control])
         {
-            if (IsLive(action))
-            {
-                _states[action].Update(MagnitudeOf(action, _bindingsOf[action]), _thresholds[action]);
-            }
+            _states[action].Update(MagnitudeOf(action, _bindingsOf[action]), _thresholds[action]);
         }
     }
 
@@ -483,7 +487,7 @@ internal sealed class ActionEvaluator
             Hold(control, isDown: true);
             foreach (int action in _buttonsOf[control])
             {
-                float magnitude = IsLive(action) ? MagnitudeOf(action, _bindingsOf[action]) : 0f;
+                float magnitude = MagnitudeOf(action, _bindingsOf[action]);
                 _states[action].Pulse(magnitude, _thresholds[action], int.CreateSaturating(MathF.Abs(notches)));
             }
 
@@ -513,7 +517,8 @@ internal sealed class ActionEvaluator
         return Process(_actionProcessorsOf[action], largest, is2D);
     }
 
-    private float Read(int control, ulong context) => (_ignoredBy[control] & context) == 0 ? _amounts[control] : 0f;
+    private float Read(int control, ulong context) =>
+        (_visibility.SeenBy(control) & ~_ignoredBy[control] & context) != 0 ? _amounts[control] : 0f;
 
     private Vector2 ReadBinding(int binding, ulong context)
     {
