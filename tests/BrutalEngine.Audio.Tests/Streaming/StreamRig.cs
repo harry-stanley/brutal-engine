@@ -21,10 +21,10 @@ internal sealed class StreamRig : IDisposable
     private readonly Sink _sink = new();
     private readonly Logger _logger;
 
-    public StreamRig()
+    public StreamRig(int failureSlots = 4)
     {
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Trace });
-        Failures = new ManagedRing<StreamEventEntry>(4);
+        Failures = new ManagedRing<StreamEventEntry>(failureSlots);
         Worker = new StreamWorker(4, Failures, _logger.CreateCategory("Audio"));
     }
 

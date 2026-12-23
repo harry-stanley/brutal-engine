@@ -63,7 +63,7 @@ internal sealed class StreamWorker : IDisposable
     /// <param name="slot">The slot.</param>
     internal bool IsReleased(int slot) => Volatile.Read(ref _feeds[slot]) is null;
 
-    /// <summary>Makes one pass over all streams, in the order of their slots. Stream thread only.</summary>
+    /// <summary>Makes one pass over all streams, in the order of their slots. Never throws. Stream thread only.</summary>
     internal void RunOnce()
     {
         for (int slot = 0; slot < _feeds.Length; slot++)

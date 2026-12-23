@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Threading;
 using BrutalEngine.Core;
@@ -7,7 +8,8 @@ using BrutalEngine.Core.Logging;
 namespace BrutalEngine.Audio.Streaming;
 
 /// <summary>
-/// One stream of the <see cref="StreamWorker"/>: calls its source and fills its ring (docs/design/audio.md section 5).
+/// One stream of the <see cref="StreamWorker"/>: calls its source, fills its ring, and keeps what the source throws from the
+/// other streams (docs/design/audio.md section 5).
 /// </summary>
 /// <remarks>
 /// Only the stream thread calls the members, except the constructor, <see cref="Release"/> and <see cref="IsReleased"/>.
@@ -19,6 +21,12 @@ internal sealed class StreamFeed
 
     // With fewer free frames than this no read is worth its call.
     private const int MinFreeFrames = 1_024;
+
+    private const int MaxMessageLength = 1_024;
+
+    // The range of an AudioFormat's sample rate.
+    private const int MinSampleRate = 8_000;
+    private const int MaxSampleRate = 192_000;
 
     private readonly AudioVoice _voice;
     private readonly IAudioStreamSource _source;
@@ -66,7 +74,7 @@ internal sealed class StreamFeed
 
     /// <summary>
     /// Starts the source if that hasn't been done, and reads until fewer than 1,024 frames are free, but no more than a whole
-    /// ring, so that a stream whose frames are taken as fast as they come doesn't keep the others waiting.
+    /// ring, so that a stream whose frames are taken as fast as they come doesn't keep the others waiting. Never throws.
     /// </summary>
     internal void Fill()
     {
@@ -75,14 +83,23 @@ internal sealed class StreamFeed
             return;
         }
 
-        if (_channels == 0)
+        try
         {
-            Start();
-        }
+            if (_channels == 0)
+            {
+                Start();
+            }
 
-        for (int left = StreamRing.Frames; left > 0 && CanRead;)
+            for (int left = StreamRing.Frames; left > 0 && CanRead;)
+            {
+                left -= Read();
+            }
+        }
+#pragma warning disable CA1031 // The source is the game's code, and its bugs must stop neither the other streams nor the process (docs/design/audio.md section 5): any exception ends the stream, and is reported.
+        catch (Exception exception)
+#pragma warning restore CA1031
         {
-            left -= Read();
+            Fail(new EngineError(ErrorKind.Unspecified, MessageOf(exception)));
         }
     }
 
@@ -93,12 +110,31 @@ internal sealed class StreamFeed
         {
             _source.Dispose();
         }
-#pragma warning disable CA1031 // The source is the game's code: any exception is logged, so that one source's bug doesn't keep the others from being disposed.
+#pragma warning disable CA1031 // As above: one source's bug must not keep the others from being disposed.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
             Log(exception);
         }
+    }
+
+    // Not between the two halves of a character.
+    private static string MessageOf(Exception exception)
+    {
+        string text;
+        try
+        {
+            text = exception.Message is { Length: > 0 } message ? message : exception.GetType().ToString();
+        }
+#pragma warning disable CA1031 // The message is the game's code too, and any exception from it would hide the one it describes.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            text = exception.GetType().ToString();
+        }
+
+        return text.Length <= MaxMessageLength ? text
+            : text[..(char.IsHighSurrogate(text[MaxMessageLength - 1]) ? MaxMessageLength - 1 : MaxMessageLength)];
     }
 
     private void Start()
@@ -110,6 +146,14 @@ internal sealed class StreamFeed
         }
 
         AudioFormat format = _source.Format;
+        if (format.Channels is not (1 or 2) || format.SampleRate is < MinSampleRate or > MaxSampleRate)
+        {
+            Fail(new EngineError(ErrorKind.Unsupported, string.Create(
+                CultureInfo.InvariantCulture,
+                $"The stream has {format.Channels} channels at {format.SampleRate} Hz, but 1 or 2 channels at 8,000 to 192,000 Hz are supported.")));
+            return;
+        }
+
         _ring.Start(format);
         _channels = format.Channels;
     }
@@ -127,6 +171,12 @@ internal sealed class StreamFeed
         }
 
         int frames = result.Value;
+        if (frames < 0 || frames > asked)
+        {
+            Fail(new EngineError(ErrorKind.InvalidData, string.Create(
+                CultureInfo.InvariantCulture, $"The stream's source gave {frames} frames where {asked} were asked for.")));
+            return asked;
+        }
 
         // One NaN would stay in the filter of a bus for good.
         for (int i = 0; i < frames * _channels; i++)

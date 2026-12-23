@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Streaming;
 using BrutalEngine.Core;
 using Xunit;
@@ -87,6 +89,125 @@ public sealed class StreamWorkerTests
 
         Assert.Equal((StreamState.Running, 16_384), (ring.Look(out int frames), frames));
         Assert.Equal(new AudioFormat(sampleRate, channels), ring.Format);
+    }
+
+    // What goes wrong, the error, and the frames given before it.
+    [Theory]
+    [InlineData("start fails", ErrorKind.Io, "no file", 0)]
+    [InlineData("start throws", ErrorKind.Unspecified, "start broke", 0)]
+    [InlineData("format throws", ErrorKind.Unspecified, "format broke", 0)]
+    [InlineData("0 channels", ErrorKind.Unsupported, "0 channels at 48000 Hz", 0)]
+    [InlineData("3 channels", ErrorKind.Unsupported, "3 channels at 48000 Hz", 0)]
+    [InlineData("7,999 Hz", ErrorKind.Unsupported, "2 channels at 7999 Hz", 0)]
+    [InlineData("192,001 Hz", ErrorKind.Unsupported, "2 channels at 192001 Hz", 0)]
+    [InlineData("read fails", ErrorKind.Io, "disk gone", 4_096)]
+    [InlineData("read throws", ErrorKind.Unspecified, "read broke", 4_096)]
+    [InlineData("read has no result", ErrorKind.Unspecified, "", 4_096)]
+    [InlineData("-1 frames", ErrorKind.InvalidData, "gave -1 frames where 4096 were asked for", 4_096)]
+    [InlineData("1 frame too many", ErrorKind.InvalidData, "gave 4097 frames where 4096 were asked for", 4_096)]
+    public void Failure_EndsTheStream(string what, ErrorKind kind, string message, int good)
+    {
+        List<string> calls = [];
+        int channels = what switch { "0 channels" => 0, "3 channels" => 3, _ => 2 };
+        ScriptedSource source = new("a", calls, 100_000, channels, what switch { "7,999 Hz" => 7_999, "192,001 Hz" => 192_001, _ => 48_000 })
+        {
+            OnStart = () => what switch
+            {
+                "start fails" => new EngineError(ErrorKind.Io, "no file"),
+                "start throws" => throw new NotSupportedException("start broke"),
+                _ => Result.Success,
+            },
+            OnFormat = () => _ = what == "format throws" ? throw new NotSupportedException("format broke") : 0,
+            OnRead = (before, given) => before == 0 ? new Result<int>(given) : what switch
+            {
+                "read fails" => new EngineError(ErrorKind.Io, "disk gone"),
+                "read throws" => throw new NotSupportedException("read broke"),
+                "read has no result" => default(Result<int>),
+                "-1 frames" => -1,
+                "1 frame too many" => given + 1,
+                _ => given,
+            },
+        };
+        using StreamRig rig = new();
+        StreamRing ring = rig.Add(0, source);
+        StreamRing other = rig.Add(1, new ScriptedSource("b", null, 100_000));
+
+        // The numbers in a message don't depend on the machine's language.
+        CultureInfo culture = CultureInfo.CurrentCulture;
+        var minus = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        minus.NumberFormat.NegativeSign = "minus ";
+        CultureInfo.CurrentCulture = minus;
+        try
+        {
+            rig.Worker.RunOnce();
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        Assert.Equal((StreamState.Failed, good), (ring.Look(out int frames), frames));
+        Assert.True(rig.Failures.TryRead(out StreamEventEntry failure));
+        Assert.Equal((StreamRig.VoiceOf(0), kind), (failure.Voice, failure.Error.Kind));
+        Assert.Contains(message, failure.Error.Message, StringComparison.Ordinal);
+        Assert.True(message.Length > 0 || failure.Error.Message.Length == 0);
+        Assert.Equal(Enumerable.Range(1, good * 2).Select(i => (float)i), StreamRig.Take(ring, 16_384));
+
+        // It is reported once, and only the disposal follows. The other stream goes on.
+        int count = calls.Count;
+        _ = StreamRig.Take(other, 5_000);
+        rig.Worker.RunOnce();
+        Assert.False(rig.Failures.TryRead(out _));
+        Assert.Equal(count, calls.Count);
+        Assert.Equal((StreamState.Running, 15_480), (other.Look(out frames), frames));
+        rig.Worker.Release(0);
+        rig.Worker.RunOnce();
+        Assert.Equal((1, "a Dispose"), (source.Disposals, calls[^1]));
+        Assert.Equal(count + 1, calls.Count);
+    }
+
+    [Fact]
+    public void FailureWithoutRoom_IsCounted()
+    {
+        using StreamRig rig = new(failureSlots: 2);
+        StreamRing[] rings =
+            [.. Enumerable.Range(0, 3).Select(slot => rig.Add(slot, new ScriptedSource("a", null, 10) { OnStart = () => new EngineError(ErrorKind.Io, "no file") }))];
+
+        rig.Worker.RunOnce();
+
+        Assert.All(rings, ring => Assert.Equal(StreamState.Failed, ring.Look(out _)));
+        Assert.Equal((2, 1), (rig.Failures.Count, rig.Failures.DroppedCount));
+    }
+
+    // The text of the exception, and how much of it the error has; -1 for the name of its type.
+    [Theory]
+    [InlineData("5,000 characters", 1_024)]
+    [InlineData("1,024 characters", 1_024)]
+    [InlineData("two halves around 1,024", 1_023)]
+    [InlineData("empty", -1)]
+    [InlineData("null", -1)]
+    [InlineData("throws", -1)]
+    public void ExceptionMessage_IsCut(string what, int length)
+    {
+        string? text = what switch
+        {
+            "5,000 characters" => new string('x', 4_999) + "y",
+            "1,024 characters" => new string('x', 1_023) + "y",
+            "two halves around 1,024" => new string('x', 1_023) + "\U0001F3B5",
+            "empty" => "",
+            _ => null,
+        };
+        MessageException exception = new(() => what == "throws" ? throw new NotSupportedException("No message.") : text);
+        using StreamRig rig = new();
+        StreamRing ring = rig.Add(0, new ScriptedSource("a", null, 10) { OnStart = () => throw exception });
+
+        rig.Worker.RunOnce();
+
+        Assert.Equal(StreamState.Failed, ring.Look(out _));
+        Assert.True(rig.Failures.TryRead(out StreamEventEntry failure));
+        Assert.Equal(
+            new EngineError(ErrorKind.Unspecified, length < 0 ? typeof(MessageException).ToString() : text![..length]),
+            failure.Error);
     }
 
     [Fact]
@@ -268,5 +389,10 @@ public sealed class StreamWorkerTests
 
             return frames;
         }
+    }
+
+    private sealed class MessageException(Func<string?> message) : Exception
+    {
+        public override string Message => message()!;
     }
 }
