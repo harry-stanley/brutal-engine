@@ -18,7 +18,7 @@ internal static class UserBindingsJson
     /// <summary>The most entries a file has, those with an unknown control included.</summary>
     public const int MaxOverrides = 4096;
 
-    /// <summary>The version of the format that <see cref="Read"/> reads.</summary>
+    /// <summary>The version of the format that <see cref="Read"/> reads and <see cref="UserBindingsJsonWriter"/> writes.</summary>
     public const int FormatVersion = 1;
 
     // Of a name or a path. At 6 characters for each when all are escaped, a message stays under 1,024.

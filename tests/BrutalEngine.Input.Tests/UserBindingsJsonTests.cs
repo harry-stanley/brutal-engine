@@ -1,14 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using BrutalEngine.Core;
 using BrutalEngine.Platform;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Input.Tests;
 
-// UserBindings.FromJson: the user-bindings file of docs/design/input.md, section 5. Expected messages, lines and columns
+// UserBindings.FromJson and ToJson: the user-bindings file of docs/design/input.md, section 5. Expected messages, lines and columns
 // are written by hand from its documentation. Columns count bytes from 1.
 public sealed class UserBindingsJsonTests
 {
@@ -43,8 +45,41 @@ public sealed class UserBindingsJsonTests
         ], "map": "player-1.a_b", "version": 1}
         """;
 
+    private static readonly string[] _pieces = ["7", "é", "+", "'", "<", "\"", "\\", " ", "\n", "\0", "\u007f", "\u2028", "\U0001F600", "\uFEFF"];
+
+    private static readonly InputControl[] _controls =
+    [
+        .. Enum.GetValues<Scancode>().Where(InputControl.IsKeyScancode).Select(InputControl.ForKey),
+        .. Enum.GetValues<AxisComponent>().SelectMany(axis => (InputControl[])
+        [
+            InputControl.ForMouseDelta(axis), InputControl.ForMouseWheel(axis), InputControl.ForMousePosition(axis),
+            InputControl.ForMouseWheelStep(axis, negative: false), InputControl.ForMouseWheelStep(axis, negative: true),
+        ]),
+    ];
+
+    // Known controls of every kind, none included, and texts that no version knows: "midi:" and any of the pieces.
+    private static readonly Gen<(InputControl Control, string? Unknown)> _control = Gen.OneOf(
+        Gen.Const(default(InputControl)),
+        Gen.Int[1, 5].Select(button => InputControl.ForMouseButton((MouseButton)button)),
+        Gen.UInt[1, uint.MaxValue].Select(code => InputControl.ForKeycode(new Keycode(code))),
+        Gen.UInt[0x21, 0x2FF].Select(code => InputControl.ForKeycode(new Keycode(code))),
+        Gen.Int[0, _controls.Length - 1].Select(i => _controls[i])).Select(control => (control, (string?)null));
+
+    private static readonly Gen<(InputControl Control, string? Unknown)> _unknown =
+        Gen.Int[0, _pieces.Length - 1].Array[0, 6].Select(pieces =>
+            (default(InputControl), (string?)("midi:" + string.Concat(pieces.Select(i => _pieces[i])))));
+
+    private static readonly Gen<string> _name = Gen.Char["abz019._-"].Array[0, 63].Select(end => "a" + new string(end));
+
+    private static readonly Gen<UserBindingsEntry> _entry = Gen.Select(
+        _name,
+        Gen.OneOf(Gen.Int, Gen.Int[0, 15]),
+        Gen.Enum<CompositePart>(),
+        Gen.OneOf(_control, _control, _unknown),
+        (action, binding, part, control) => new UserBindingsEntry(new(action, binding, part, control.Control), control.Unknown));
+
     [Fact]
-    public void Example_IsRead()
+    public void Example_RoundTrips()
     {
         UserBindings bindings = AssertRead(Example);
 
@@ -56,6 +91,108 @@ public sealed class UserBindingsJsonTests
                 new("fire", 1, CompositePart.None, default),
             ],
             bindings.Overrides);
+        Assert.Equal(Example, Text(bindings));
+        Assert.Equal(Encoding.UTF8.GetBytes(Example), bindings.ToJson());
+        Assert.DoesNotContain((byte)'\r', bindings.ToJson());
+    }
+
+    [Fact]
+    public void RandomBindings_RoundTrip() =>
+        Gen.Select(_name, _entry.Array[0, 8]).Sample(
+            (map, entries) =>
+            {
+                UserBindings bindings = new(map, entries);
+                byte[] json = bindings.ToJson();
+
+                UserBindings read = AssertRead(Encoding.UTF8.GetString(json));
+
+                Assert.Equal(map, read.MapName);
+                Assert.Equal(entries, read.Entries.ToArray());
+                Assert.Equal(entries.Where(entry => entry.UnknownControl is null).Select(entry => entry.Override), read.Overrides);
+                Assert.Equal(json, read.ToJson());
+            },
+            iter: 2000);
+
+    [Fact]
+    public void UnknownControls_KeepTheirPlacesAndTexts()
+    {
+        UserBindings bindings = AssertRead(Odd);
+
+        Assert.Equal("jump 0 None key:Space, move 1 Left mouse-wheel:Y+, look -1 X none", Show(bindings));
+        Assert.Equal(
+            """
+            {
+              "version": 1,
+              "map": "player-1.a_b",
+              "overrides": [
+                { "action": "jump", "binding": 0, "control": "key:Space" },
+                { "action": "move", "binding": 1, "part": "Left", "control": "mouse-wheel:Y+" },
+                { "action": "fire", "binding": 2, "control": "midi:é\\7" },
+                { "action": "look", "binding": -1, "part": "X", "control": null }
+              ]
+            }
+            """,
+            Text(bindings));
+    }
+
+    [Fact]
+    public void NoOverrides_WrittenAsAnEmptyList() =>
+        Assert.Equal(
+            "{\n  \"version\": 1,\n  \"map\": \"player\",\n  \"overrides\": []\n}",
+            Text(AssertRead("""{"version": 1, "map": "player"}""")));
+
+    // As the file has it, and as it is written. The last ones aren't controls: an entry keeps their text.
+    [Theory]
+    [InlineData("key:space", "key:Space")]
+    [InlineData("keycode:é", "keycode:é")]
+    [InlineData("""keycode:\u0027""", "keycode:'")]
+    [InlineData("keycode:<", "keycode:<")]
+    [InlineData("keycode:\\\"", "keycode:\\\"")]
+    [InlineData("""keycode:\\""", """keycode:\\""")]
+    [InlineData("keycode:\U0001F600", """keycode:\uD83D\uDE00""")]
+    [InlineData("KEY:Space", "KEY:Space")]
+    [InlineData("", "")]
+    [InlineData("none", "none")]
+    [InlineData("""\u0001\n\u2028&+""", """\u0001\n\u2028&+""")]
+    public void ControlText_IsWrittenReadable(string text, string expected)
+    {
+        UserBindings bindings = AssertRead(InFile($$"""{"action": "jump", "binding": 0, "control": "{{text}}"}"""));
+
+        Assert.Contains($"\"control\": \"{expected}\" }}\n", Text(bindings), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ToJson_InAnyCulture()
+    {
+        // A culture whose minus isn't the one of JSON.
+        CultureInfo original = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+        try
+        {
+            Assert.Equal("\u22121", (-1).ToString(CultureInfo.CurrentCulture));
+            Assert.Contains("\"binding\": -1,", Text(AssertRead(Odd)), StringComparison.Ordinal);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Fact]
+    public void ToJson_OverTheReadLimit_OnlyWithLongUnknownControls()
+    {
+        // The longest known entries, and as many as a file takes.
+        string control = Enum.GetValues<Scancode>().Where(InputControl.IsKeyScancode).Select(key => InputControl.ForKey(key).ToString())
+            .Append("keycode:\U0001F600").MaxBy(text => text.Length)!;
+        string entry = $$"""{"action": "{{new string('a', 64)}}", "binding": -2147483648, "part": "Negative", "control": "{{control}}"}""";
+        byte[] known = AssertRead(InFile([.. Enumerable.Repeat(entry, 4096)])).ToJson();
+        Assert.Equal(4096, UserBindings.FromJson(known).Value.Overrides.Count);
+
+        // 4 bytes each in this file, and 12 when written.
+        byte[] unknown = AssertRead(InFile(entry.Replace(control, string.Concat(Enumerable.Repeat("\U0001F600", 100_000))))).ToJson();
+        Assert.Equal(
+            FormattableString.Invariant($"user bindings JSON: {unknown.Length} bytes, expected at most 1048576"),
+            UserBindings.FromJson(unknown).Error.Message);
     }
 
     [Theory]
@@ -293,6 +430,7 @@ public sealed class UserBindingsJsonTests
         Assert.InRange(allocated, 0, 10_000);
     }
 
+    // Whatever is read is also written, as something that reads the same.
     [Fact]
     public void AnyBytes_NeverThrow()
     {
@@ -339,6 +477,11 @@ public sealed class UserBindingsJsonTests
             outcomes[outcome]++;
             Assert.True(result.IsSuccess || result.Error.Kind is ErrorKind.InvalidData or ErrorKind.Unsupported, message);
             Assert.True(message.Length < 1024 && !message.Any(char.IsControl), message);
+            if (result.IsSuccess)
+            {
+                byte[] written = result.Value.ToJson();
+                Assert.Equal(written, UserBindings.FromJson(written).Value.ToJson());
+            }
         }
 
         // Every stage was reached, or the changes prove little.
@@ -355,6 +498,8 @@ public sealed class UserBindingsJsonTests
         int column = last.Length == 0 ? 1 : read.LastIndexOf(last, StringComparison.Ordinal) + last.Length + 1;
         return FormattableString.Invariant($" (line 1, column {column})");
     }
+
+    private static string Text(UserBindings bindings) => Encoding.UTF8.GetString(bindings.ToJson());
 
     private static string Show(UserBindings bindings) =>
         string.Join(", ", bindings.Overrides.Select(item => FormattableString.Invariant($"{item.Action} {item.Binding} {item.Part} {item.Control}")));

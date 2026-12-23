@@ -37,7 +37,7 @@ public sealed class UserBindings
     /// <summary>What the player changed, in the order of the file. Doesn't allocate, and no cast can write to it.</summary>
     /// <remarks>
     /// An entry whose control this version of the game doesn't know, such as one of a device that a newer version supports,
-    /// isn't in the list, and nothing else here tells that there is one. Two entries for the same place are both in it.
+    /// isn't in the list, and nothing else here tells that there is one, but <see cref="ToJson"/> writes it. Two entries for the same place are both in it.
     /// </remarks>
     public IReadOnlyList<BindingOverride> Overrides { get; }
 
@@ -55,7 +55,7 @@ public sealed class UserBindings
     /// </para>
     /// <para>
     /// Read all the same: a property that the format doesn't have, which is dropped; any whole number as <c>binding</c>; two
-    /// entries for the same place; and a text that isn't a control's, whose entry is kept for <c>ToJson</c> but isn't in
+    /// entries for the same place; and a text that isn't a control's, whose entry is kept for <see cref="ToJson"/> but isn't in
     /// <see cref="Overrides"/>. A UTF-8 byte-order mark is skipped, since some editors write one.
     /// </para>
     /// <para>The failures, in the order they are checked, <see cref="ErrorKind.InvalidData"/> unless stated:</para>
@@ -93,6 +93,32 @@ public sealed class UserBindings
     /// <param name="utf8Json">The file's bytes. Not kept.</param>
     /// <returns>The bindings, or an error naming the first failure.</returns>
     public static Result<UserBindings> FromJson(ReadOnlySpan<byte> utf8Json) => UserBindingsJson.Read(utf8Json);
+
+    /// <summary>
+    /// Writes the bindings as JSON in the form <see cref="FromJson"/> reads. The same content gives the same bytes.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Indented by 2 spaces, with an entry to a line, <c>\n</c> line breaks, none after the last bracket, and no byte-order
+    /// mark. <c>version</c> comes first, then <c>map</c> and <c>overrides</c>, which is there even when it is empty. An
+    /// entry has <c>action</c>, <c>binding</c>, <c>part</c> unless it is <see cref="CompositePart.None"/>, and
+    /// <c>control</c>, which is <see langword="null"/> for none. A control's text is escaped by
+    /// <see cref="System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping"/>, which leaves a <c>+</c> or an
+    /// <c>é</c> readable.
+    /// </para>
+    /// <para>
+    /// The entries are in the order of the file they were read from. Those with a control this version doesn't know are
+    /// among them, in their places and with the same text, so a player who goes back to a newer version keeps them. A known
+    /// control is written in its usual spelling (<see cref="InputControl.ToString"/>), and a property the format doesn't
+    /// have is gone.
+    /// </para>
+    /// <para>
+    /// <see cref="FromJson"/> reads the result back with the same content, unless unknown controls have texts so long that it is
+    /// over the 1 MiB <see cref="FromJson"/> takes. Safe to call from any thread. Allocates.
+    /// </para>
+    /// </remarks>
+    /// <returns>The JSON as UTF-8, in a new array on each call.</returns>
+    public byte[] ToJson() => UserBindingsJsonWriter.Write(this);
 }
 
 /// <summary>An entry of a user-bindings file. An immutable value, safe to use from any thread.</summary>

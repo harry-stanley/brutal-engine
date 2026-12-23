@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Threading;
 using BrutalEngine.Platform;
 using Xunit;
 
@@ -37,5 +41,43 @@ public sealed class UserBindingsTests
             """);
 
         InputMapJsonReadTests.AssertReadOnly(bindings.Overrides);
+    }
+
+    [Fact]
+    public void ReadFromSeveralThreads()
+    {
+        const int Threads = 8;
+        var timeout = TimeSpan.FromSeconds(30);
+        BindingOverride[] expected = [.. Enumerable.Range(0, 100).Select(i => new BindingOverride("jump", i, CompositePart.None, default))];
+        UserBindings bindings = new("player", [.. expected.Select(item => new UserBindingsEntry(item, null))]);
+        byte[] json = bindings.ToJson();
+        ConcurrentQueue<Exception> failures = [];
+        using Barrier start = new(Threads);
+        Thread[] threads = [.. Enumerable.Range(0, Threads).Select(_ => new Thread(() =>
+        {
+            if (Record.Exception(Read) is { } failure)
+            {
+                failures.Enqueue(failure);
+            }
+        }))];
+
+        Array.ForEach(threads, thread => thread.Start());
+
+        Assert.All(threads, thread => Assert.True(thread.Join(timeout)));
+        Assert.Empty(failures);
+
+        void Read()
+        {
+            Assert.True(start.SignalAndWait(timeout));
+            for (int i = 0; i < 200; i++)
+            {
+                // A new array on each call, which the caller may change.
+                byte[] written = bindings.ToJson();
+                Assert.Equal(json, written);
+                Array.Clear(written);
+                Assert.Equal("player", bindings.MapName);
+                Assert.Equal(expected, bindings.Overrides);
+            }
+        }
     }
 }

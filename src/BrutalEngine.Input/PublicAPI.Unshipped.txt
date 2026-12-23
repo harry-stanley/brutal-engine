@@ -253,6 +253,7 @@ BrutalEngine.Input.RebindState.Listening = 0 -> BrutalEngine.Input.RebindState
 BrutalEngine.Input.UserBindings
 BrutalEngine.Input.UserBindings.MapName.get -> string!
 BrutalEngine.Input.UserBindings.Overrides.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.BindingOverride>!
+BrutalEngine.Input.UserBindings.ToJson() -> byte[]!
 override BrutalEngine.Input.ActionId.GetHashCode() -> int
 override BrutalEngine.Input.Axis1DAction.GetHashCode() -> int
 override BrutalEngine.Input.Axis2DAction.GetHashCode() -> int
