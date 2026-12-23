@@ -59,6 +59,9 @@ public static class SourceImport
     /// sidecar can hold, as settings close to the limits can be once they are written in the canonical form.
     /// </description></item>
     /// </list>
+    /// Before each of the two calls into the importer, a cancelled <see cref="SourceImportRequest.CancellationToken"/> is
+    /// the failure <see cref="ErrorKind.Cancelled"/>. The sidecar was read by then. After <see cref="IImporter.Import"/> the
+    /// token isn't looked at again: what is finished isn't thrown away.
     /// </returns>
     /// <exception cref="ArgumentException">
     /// <paramref name="request"/>, or its <see cref="SourceImportRequest.Files"/>,
@@ -165,6 +168,11 @@ public static class SourceImport
                 return normalized.Error;
             }
 
+            if (request.CancellationToken.IsCancellationRequested)
+            {
+                return Cancelled();
+            }
+
             // Disposed after the call, so an importer that keeps the settings can't read them later.
             using var settings = JsonDocument.Parse(current.Settings);
             ImportContext context = new(
@@ -213,6 +221,11 @@ public static class SourceImport
         /// <returns>The sidecar with the canonical settings, or why there are none.</returns>
         private Result<AssetMeta> NormalizeSettings(AssetMeta sidecar, RegisteredImporter registered)
         {
+            if (request.CancellationToken.IsCancellationRequested)
+            {
+                return Cancelled();
+            }
+
             using var settings = JsonDocument.Parse(sidecar.Settings);
             Result<ReadOnlyMemory<byte>> normalized = registered.Importer.NormalizeSettings(settings.RootElement, sidecar.SettingsVersion);
             if (!normalized.TryGetValue(out ReadOnlyMemory<byte> canonical))
@@ -267,5 +280,7 @@ public static class SourceImport
         private static EngineError Named(VfsPath path, EngineError error) => error.Message.Contains($"'{path}'", StringComparison.Ordinal)
             ? error
             : new EngineError(error.Kind, $"{path}: {error.Message}", error.NativeCode);
+
+        private EngineError Cancelled() => new(ErrorKind.Cancelled, $"'{source}' wasn't imported: the import was cancelled");
     }
 }

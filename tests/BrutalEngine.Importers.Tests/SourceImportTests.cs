@@ -426,6 +426,48 @@ public sealed class SourceImportTests
     }
 
     [Fact]
+    public void CancelledToken_StopsBeforeTheImporter()
+    {
+        SourceImportResult result = Run(Double, request => request with { CancellationToken = new CancellationToken(canceled: true) });
+
+        Assert.Equal(new EngineError(ErrorKind.Cancelled, $"'{SourcePath}' wasn't imported: the import was cancelled"), result.Error);
+        Assert.Equal((0, 0), (_normalized, _imported));
+        Assert.Equal([MetaPath], result.Reads.Select(r => r.Path.ToString()));
+        Assert.Equal(_entries[..1], result.Meta!.Assets);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TokenCancelledInTheImporter(bool whileNormalizing)
+    {
+        using CancellationTokenSource source = new();
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                source.Cancel();
+                return AddMain(context);
+            },
+            request => request with { CancellationToken = source.Token },
+            normalize: (_, _) =>
+            {
+                if (whileNormalizing)
+                {
+                    source.Cancel();
+                }
+
+                return new("{}"u8.ToArray());
+            });
+
+        // An import that has finished counts, although its source is read only now.
+        Assert.Equal(whileNormalizing ? ErrorKind.Cancelled : null, result.Error?.Kind);
+        Assert.Equal((1, whileNormalizing ? 0 : 1), (_normalized, _imported));
+        Assert.Equal(whileNormalizing ? 0 : 1, result.Outputs.Count);
+        Assert.Equal(whileNormalizing ? 1 : 2, result.Reads.Count);
+    }
+
+    [Fact]
     public void ImporterException_ReachesTheCaller()
     {
         TimeoutException thrown = new();
