@@ -36,6 +36,7 @@ public sealed class AudioEngineTests : IDisposable
         "BrutalEngine.Audio.AudioVoice Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options)",
         "BrutalEngine.Audio.AudioVoiceState GetState(BrutalEngine.Audio.AudioVoice voice)",
         "BrutalEngine.Core.Result SetBusEffect(BrutalEngine.Audio.AudioBus bus, System.Int32 slot, in BrutalEngine.Audio.Effects.AudioEffectSettings settings)",
+        "BrutalEngine.Core.Result ApplySetup(BrutalEngine.Audio.AudioMixerSetup! setup, System.Collections.Generic.IReadOnlyDictionary<System.String!, System.Func<BrutalEngine.Audio.Effects.IAudioEffect!>!>? customEffects)",
         "System.Boolean IsPlaying(BrutalEngine.Audio.AudioVoice voice)",
         "System.Boolean SetPan(BrutalEngine.Audio.AudioVoice voice, System.Single pan)",
         "System.Boolean SetPaused(BrutalEngine.Audio.AudioVoice voice, System.Boolean paused)",
@@ -57,6 +58,7 @@ public sealed class AudioEngineTests : IDisposable
     [
         "Backend", "OutputFormat", "Time", "Master", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
         "SetPosition", "IsPlaying", "GetState", "GetBus", "TryGetBus", "SetBusEffect", "Setup",
+        "ApplySetup",
     ];
 
     public void Dispose()
@@ -440,6 +442,9 @@ public sealed class AudioEngineTests : IDisposable
                 break;
             case "SetBusEffect":
                 _ = engine.SetBusEffect(default, -1, AudioEffectSettings.LowPass(default));
+                break;
+            case "ApplySetup":
+                _ = engine.ApplySetup(null!, null);
                 break;
             case "Setup":
                 _ = engine.Setup;

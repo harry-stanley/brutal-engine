@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -84,7 +85,9 @@ public sealed class AudioEngine : IAudioEngine
     private readonly Func<AudioEffectSettings, BusEffect?> _makeEffect;
     private readonly Mixer _mixer;
     private readonly HandleAllocator _scopes;
-    private readonly BusTable _buses;
+    private readonly INativeAllocator _allocator;
+    private readonly LogCategory _log;
+    private BusTable _buses;
     private AudioTime _time;
     private bool _disposed;
 
@@ -100,7 +103,8 @@ public sealed class AudioEngine : IAudioEngine
         _owner = ThreadAffinity.CurrentThread();
         _options = options;
         _backend = backend;
-        LogCategory log = options.Logger.CreateCategory(LogCategoryName);
+        _allocator = allocator;
+        _log = options.Logger.CreateCategory(LogCategoryName);
         _outputFormat = new AudioFormat(options.SampleRate ?? AudioEngineOptions.DefaultSampleRate, 2);
         int streamSlots = (int)BitOperations.RoundUpToPowerOf2((uint)(StreamEventSlotsPerStream * options.MaxStreams));
         _streamEvents = new ManagedRing<StreamEventEntry>(streamSlots);
@@ -117,7 +121,7 @@ public sealed class AudioEngine : IAudioEngine
             _commands = new NativeRing<AudioCommand>(options.CommandCapacity, allocator);
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
-            _staging = new CommandStaging(options.CommandCapacity, allocator, log);
+            _staging = new CommandStaging(options.CommandCapacity, allocator, _log);
             graph = new BusGraph(buses, _buses, allocator, _makeEffect);
             _mixer = new Mixer(_commands, _voices, _sources, _effects, graph, _outputFormat.SampleRate, allocator);
         }
@@ -130,6 +134,8 @@ public sealed class AudioEngine : IAudioEngine
             _voices.Dispose();
             throw;
         }
+
+        WarnOfCustomEffects(buses);
     }
 
     /// <summary>Gets the backend the engine was created with.</summary>
@@ -411,6 +417,35 @@ public sealed class AudioEngine : IAudioEngine
         return Result.Success;
     }
 
+    /// <inheritdoc />
+    public Result ApplySetup(AudioMixerSetup setup, IReadOnlyDictionary<string, Func<IAudioEffect>>? customEffects)
+    {
+        ThrowIfUnusable("AudioEngine.ApplySetup");
+        ArgumentNullException.ThrowIfNull(setup);
+        Result<ResolvedBus[]> buses = setup.Resolve();
+        if (buses.TryGetError(out EngineError error))
+        {
+            return error;
+        }
+
+        if (!_effects.HasFreePlace)
+        {
+            return NoFreePlace();
+        }
+
+        // What can fail comes first, so a call that throws leaves no effect, no memory and no command behind.
+        _staging.EnsureRoom();
+        BusTable table = new(setup, buses.Value, _buses);
+        BusGraph graph = new(buses.Value, table, _allocator, _makeEffect);
+        AudioCommand command = new() { Kind = AudioCommandKind.ReplaceGraph };
+        command.Parameters[AudioCommand.EffectWord] = (uint)_effects.AddGraph(graph);
+        _staging.Stage(in command);
+        table.HandOut(_buses);
+        _buses = table;
+        WarnOfCustomEffects(buses.Value);
+        return Result.Success;
+    }
+
     /// <summary>
     /// Disposes the engine on the owner thread: releases every reference its voices hold on clips, so a clip disposed
     /// before frees its samples now, then frees the engine's native memory. Never disposes a clip, the backend or a given
@@ -548,6 +583,20 @@ public sealed class AudioEngine : IAudioEngine
 
     private static EngineError NoFreePlace() =>
         new(ErrorKind.Unavailable, $"{EffectTable.Places} effect changes are waiting for the mixer");
+
+    private void WarnOfCustomEffects(ReadOnlySpan<ResolvedBus> buses)
+    {
+        foreach (ResolvedBus bus in buses)
+        {
+            for (int slot = 0; slot < bus.Bus.Effects.Count; slot++)
+            {
+                if (bus.Bus.Effects[slot].Kind == AudioEffectKind.Custom)
+                {
+                    _log.Warning($"Bus '{bus.Bus.Name}' has the custom effect '{bus.Bus.Effects[slot].CustomName}' in slot {slot}, which the engine can't make, so the slot passes sound through.");
+                }
+            }
+        }
+    }
 
     // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.
     private void Collect()

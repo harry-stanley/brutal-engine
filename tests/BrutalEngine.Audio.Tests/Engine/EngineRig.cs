@@ -7,6 +7,7 @@ using System.Threading;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Mixing;
+using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using Xunit;
@@ -121,6 +122,10 @@ internal sealed class EngineRig : IDisposable
 
     /// <summary>The mixer's own record of a bus.</summary>
     public ref MixBus BusOf(AudioBus bus) => ref Buses(Engine.Mixer.Buses)[Table(Engine).SlotOf(bus)];
+
+    /// <summary>Applies a setup with master turned down as in the first one.</summary>
+    public Result Apply(AudioMixerSetup setup, IReadOnlyDictionary<string, Func<IAudioEffect>>? customEffects = null) =>
+        Engine.ApplySetup(TurnDown(setup, _headroom), customEffects);
 
     /// <summary>The place in its clip that a voice plays next, in 32.32 fixed point.</summary>
     public ulong PlaceOf(AudioVoice voice) => RecordOf(voice).Cursor.Position;

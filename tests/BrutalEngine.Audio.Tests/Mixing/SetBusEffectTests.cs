@@ -493,7 +493,7 @@ public sealed class SetBusEffectTests
         const int Least = 1_000;
         List<TestEffect> made = [];
         using KeepingAllocator memory = new(reuse: false);
-        using (EngineRig rig = new(effects: Real))
+        using (EngineRig rig = new(effects: Real(made, memory)))
         {
             AudioBus[] buses = [PlayOnMusic(rig, ResamplerTests.Noise(1_000), loops: -1), rig.Engine.Master];
             Exception? failure = null;
@@ -522,7 +522,7 @@ public sealed class SetBusEffectTests
                 while (made.Count < Enough && watch.Elapsed < TimeSpan.FromSeconds(3) && audio.IsAlive)
                 {
                     int kind = random.Next(5);
-                    AudioEffectSettings settings = kind == 0 ? default : At(_kinds[kind - 1], random.Next(16));
+                    AudioEffectSettings settings = kind == 0 ? default : At(Kinds[kind - 1], random.Next(16));
                     Result result = rig.Engine.SetBusEffect(buses[random.Next(2)], random.Next(4), settings);
                     if (result.TryGetError(out EngineError error))
                     {
@@ -553,24 +553,14 @@ public sealed class SetBusEffectTests
         Assert.All(made, effect => Assert.Equal(1, effect.Disposals));
         Assert.Equal(0, memory.Live);
         Assert.Equal([Environment.CurrentManagedThreadId], memory.FreeingThreads);
-
-        BusEffect? Real(AudioEffectSettings settings)
-        {
-            if (settings.Kind == AudioEffectKind.None)
-            {
-                return null;
-            }
-
-            made.Add(new TestEffect { Inner = BusEffect.Create(settings, 48_000, memory) });
-            return made[^1];
-        }
     }
 
-    private static readonly AudioEffectKind[] _kinds =
+    /// <summary>Every kind the engine runs.</summary>
+    internal static AudioEffectKind[] Kinds { get; } =
         [AudioEffectKind.LowPass, AudioEffectKind.HighPass, AudioEffectKind.Compressor, AudioEffectKind.Limiter];
 
     /// <summary>Sixteen different settings of each kind, no setting the same in two of them.</summary>
-    private static AudioEffectSettings At(AudioEffectKind kind, int step) => kind switch
+    internal static AudioEffectSettings At(AudioEffectKind kind, int step) => kind switch
     {
         AudioEffectKind.LowPass => AudioEffectSettings.LowPass(new(300f + (400f * step), 0.5f + (0.1f * step))),
         AudioEffectKind.HighPass => AudioEffectSettings.HighPass(new(100f + (50f * step), 2f - (0.1f * step))),
@@ -578,9 +568,9 @@ public sealed class SetBusEffectTests
         _ => AudioEffectSettings.Limiter(new(-12f + (0.5f * step), 20f + (10f * step))),
     };
 
-    private static AudioMixerSetup Music(params AudioEffectSettings[] slots) => new() { Buses = [new() { Name = "music", Effects = slots }] };
+    internal static AudioMixerSetup Music(params AudioEffectSettings[] slots) => new() { Buses = [new() { Name = "music", Effects = slots }] };
 
-    private static BusEffect Make(AudioEffectSettings settings)
+    internal static BusEffect Make(AudioEffectSettings settings)
     {
         BusEffect effect = BusEffect.Create(settings, 48_000, new HeapAllocator())!;
         effect.Configure(settings);
@@ -588,7 +578,7 @@ public sealed class SetBusEffectTests
     }
 
     /// <summary>Has the engine make effects that only count, or add a value too, and keeps them in a list.</summary>
-    private static Func<AudioEffectSettings, BusEffect?> Maker(List<TestEffect> made, INativeAllocator? memory = null, float add = 0f) => settings =>
+    internal static Func<AudioEffectSettings, BusEffect?> Maker(List<TestEffect> made, INativeAllocator? memory = null, float add = 0f) => settings =>
     {
         if (settings.Kind == AudioEffectKind.None)
         {
@@ -599,20 +589,32 @@ public sealed class SetBusEffectTests
         return made[^1];
     };
 
-    private static AudioBus PlayOnMusic(EngineRig rig, float[] samples, int loops = 0)
+    /// <summary>Has the engine make its own effects, each in one that counts, and keeps those in a list.</summary>
+    internal static Func<AudioEffectSettings, BusEffect?> Real(List<TestEffect> made, INativeAllocator memory) => settings =>
+    {
+        if (settings.Kind == AudioEffectKind.None)
+        {
+            return null;
+        }
+
+        made.Add(new TestEffect { Inner = BusEffect.Create(settings, 48_000, memory) });
+        return made[^1];
+    };
+
+    internal static AudioBus PlayOnMusic(EngineRig rig, float[] samples, int loops = 0)
     {
         AudioBus music = rig.Engine.GetBus("music");
         _ = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, samples)), new AudioPlayOptions { Bus = music, Loops = loops });
         return music;
     }
 
-    private static float[] BlocksOf(float[] samples, int first, int count) =>
+    internal static float[] BlocksOf(float[] samples, int first, int count) =>
         samples[(first * Mixer.BlockSamples)..((first + count) * Mixer.BlockSamples)];
 
     /// <summary>
     /// After the first two blocks: the filter in slot 0 of music goes on, and new settings of its kind still find it there.
     /// </summary>
-    private static void AssertOldEffectGoesOn(EngineRig rig, BusEffect alone, float[] noise)
+    internal static void AssertOldEffectGoesOn(EngineRig rig, BusEffect alone, float[] noise)
     {
         rig.Engine.Update();
         Assert.Equal(BiquadEffectTests.Play(alone, BlocksOf(noise, 2, 2)), rig.Render(2 * Mixer.BlockFrames));

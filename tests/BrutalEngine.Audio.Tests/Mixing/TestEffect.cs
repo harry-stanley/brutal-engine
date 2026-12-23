@@ -23,7 +23,7 @@ internal sealed unsafe class TestEffect(TestEffect.Processor? process = null, IN
     public AudioEffectSettings Settings { get; private set; }
 
     /// <summary>Whether it takes its settings for a filter's, which throws for any other kind.</summary>
-    public bool ReadsAFilter { get; init; }
+    public bool ReadsAFilter { get; set; }
 
     /// <summary>An effect of the engine's own that does what this one is asked to do.</summary>
     public BusEffect? Inner { get; init; }
@@ -100,7 +100,5 @@ internal sealed unsafe class TestEffect(TestEffect.Processor? process = null, IN
         Inner?.Process(block);
     }
 
-    internal override void Reset()
-    {
-    }
+    internal override void Reset() => Inner?.Reset();
 }
