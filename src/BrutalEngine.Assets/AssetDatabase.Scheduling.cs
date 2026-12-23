@@ -119,7 +119,12 @@ public sealed partial class AssetDatabase
                 load.CallLoader();
             }
 
-            if (!load.IsOpen)
+            if (load.IsOpen)
+            {
+                // The next unloads drop it. What needs it before that has to look it up again.
+                LetGoOfDependencies(record);
+            }
+            else
             {
                 Publish(record, load);
             }
@@ -160,11 +165,19 @@ public sealed partial class AssetDatabase
 
     private void HandOver(AssetRecord record)
     {
-        // Without references, it's never read: the next unloads drop it.
-        if (record.IsLookedUp && record.State == AssetState.Loading && record.WaitsFor == 0 && record.Load is null && record.References > 0)
+        if (!record.IsLookedUp || record.State != AssetState.Loading || record.WaitsFor > 0 || record.Load is not null)
+        {
+            return;
+        }
+
+        if (record.References > 0)
         {
             Start(record, Workers);
+            return;
         }
+
+        // It's never read: the next unloads drop it. What needs it before that has to look it up again.
+        LetGoOfDependencies(record);
     }
 
     // Looks up a request: finds everything it needs that isn't loaded, and what of that can run. When this throws, the

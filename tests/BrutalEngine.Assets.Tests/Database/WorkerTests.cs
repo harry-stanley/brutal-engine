@@ -395,6 +395,40 @@ public sealed class WorkerTests : IDisposable
         Assert.Equal((1, 2), (Record(1).References, Record(2).References));
     }
 
+    // Asset 2 is released when it could run: LoadNow has loaded the asset it waited for, or its bytes have arrived for a loader
+    // on the owner thread. Nothing hands it over then, and asset 1 needs it before it is dropped.
+    [Theory]
+    [InlineData(AssetLoadThread.Worker)]
+    [InlineData(AssetLoadThread.OwnerThread)]
+    public void ReleasedWhenItCouldRun_LoadsForAnother(AssetLoadThread thread)
+    {
+        Create("1:2 2:3 3: 9:", loader: new TestLoader("hero") { TraitsToGive = new() { Thread = thread } });
+        bool owner = thread == AssetLoadThread.OwnerThread;
+        if (owner)
+        {
+            _ = Database.LoadNow<Hero>(Id(3)).Value;
+        }
+        else
+        {
+            _held.Add(9);
+            _ = Load(9, AssetPriority.High);
+        }
+
+        AssetHandle<Hero> released = Load(2);
+        Database.ProcessCompletions();
+        LoadGate.WaitUntil(() => owner ? Database.Workers!.ArrivedCount == 1 : _heroes.CallCount == 1);
+        Database.Release(released);
+        _ = Database.LoadNow<Hero>(Id(3)).Value;
+
+        AssetHandle<Hero> hero = Load(1);
+        Database.ProcessCompletions();
+        _gate.Open();
+        ProcessUntil(() => Database.GetState(hero) == AssetState.Loaded);
+
+        Assert.Equal(owner ? [3, 2, 1] : [9, 3, 2, 1], Calls());
+        Assert.Equal((1, 1), (Record(1).References, Record(2).References));
+    }
+
     // Asset 4 can't get another reference, so the lookup of asset 1 throws after 3 and 2 were looked up.
     [Fact]
     public void LookupThrows_HandsNothingOver()
