@@ -181,8 +181,10 @@ public sealed class OfflineAudioBackendTests
         using OfflineAudioBackend backend = new(_stereo);
         using IAudioDevice device = Started(backend, renderer);
         renderer.During = () => throw failure;
+        float[] span = new float[4];
 
-        Assert.Same(failure, Assert.Throws<InvalidTimeZoneException>(() => backend.Render(new float[4])));
+        Assert.Same(failure, Assert.Throws<InvalidTimeZoneException>(() => backend.Render(span)));
+        Assert.Equal([1f, 2f, 3f, 4f], span);
 
         // From another thread too, so nothing of the failed call is still held.
         renderer.During = null;
@@ -193,11 +195,15 @@ public sealed class OfflineAudioBackendTests
     }
 
     [Theory]
-    [InlineData("Render")]
-    [InlineData("device")]
-    [InlineData("backend")]
-    public void CallsFromInsideTheRenderer_Throw(string call)
+    [InlineData("Render", false, typeof(InvalidOperationException))]
+    [InlineData("device", false, typeof(InvalidOperationException))]
+    [InlineData("backend", false, typeof(InvalidOperationException))]
+    [InlineData("Render", true, typeof(InvalidOperationException))]
+    [InlineData("device", true, typeof(WrongThreadException))]
+    [InlineData("backend", true, typeof(WrongThreadException))]
+    public void CallsFromInsideTheRenderer_Throw(string call, bool onAnotherThread, Type expected)
     {
+        // On another thread, the thread counts before the renderer that runs.
         ScriptedRenderer renderer = new();
         using OfflineAudioBackend backend = new(_stereo);
         using IAudioDevice device = Started(backend, renderer);
@@ -215,9 +221,10 @@ public sealed class OfflineAudioBackendTests
             thrown = Record.Exception(inner);
         };
 
-        backend.Render(new float[2]);
+        Action render = () => backend.Render(new float[2]);
+        Assert.Null(onAnotherThread ? ThrownOnAnotherThread(render) : Record.Exception(render));
 
-        _ = Assert.IsType<InvalidOperationException>(thrown);
+        Assert.IsType(expected, thrown);
         backend.Render(new float[4]);
         Assert.Equal([2, 4], renderer.Lengths);
     }
@@ -261,6 +268,70 @@ public sealed class OfflineAudioBackendTests
         Assert.Equal(0, renderer.GateTimeouts);
         Assert.Equal(0, renderer.ResumedAfterDisposeReturned);
         Assert.Equal(1, renderer.Calls);
+    }
+
+    [Fact]
+    public void SecondRender_WaitsForTheFirst()
+    {
+        // The first call is held until the second thread is blocked behind it.
+        using RecordingRenderer renderer = new(channels: 2, signalAfter: 1, gateCall: 1);
+        using OfflineAudioBackend backend = new(_stereo);
+        using IAudioDevice device = Started(backend, renderer);
+        Exception? thrown = null;
+        Thread first = new(() => backend.Render(new float[2])) { IsBackground = true };
+        Thread second = new(() => thrown = Record.Exception(() => backend.Render(new float[4]))) { IsBackground = true };
+        first.Start();
+        try
+        {
+            Assert.True(renderer.Rendered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+            second.Start();
+            Assert.True(SpinWait.SpinUntil(() => (second.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, TimeSpan.FromSeconds(30)));
+            Assert.Equal(1, renderer.Calls);
+        }
+        finally
+        {
+            renderer.Gate.Set();
+            Assert.True(first.Join(TimeSpan.FromSeconds(60)), "The first render didn't finish within 60 s.");
+        }
+
+        Assert.True(second.Join(TimeSpan.FromSeconds(60)), "The second render didn't finish within 60 s.");
+        Assert.Null(thrown);
+        Assert.Equal(2, renderer.Calls);
+        Assert.Equal(4, renderer.LastLength);
+    }
+
+    [Fact]
+    public void Dispose_NoWaitingRenderCallsAfterIt()
+    {
+        // One render holds the renderer, this thread waits in Dispose, and then a second render waits too. Whichever of the
+        // two goes on first, no call may start once Dispose has returned.
+        using RecordingRenderer renderer = new(channels: 2, signalAfter: 1, gateCall: 1);
+        using OfflineAudioBackend backend = new(_stereo);
+        using IAudioDevice device = Started(backend, renderer);
+        Thread owner = Thread.CurrentThread;
+        bool armed = false;
+        Thread first = new(() => backend.Render(new float[2])) { IsBackground = true };
+        Thread second = new(() => _ = Record.Exception(() => backend.Render(new float[2]))) { IsBackground = true };
+        Thread gateOpener = new(() =>
+        {
+            _ = SpinWait.SpinUntil(() => Volatile.Read(ref armed) && (owner.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(30));
+            second.Start();
+            _ = SpinWait.SpinUntil(() => (second.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0, TimeSpan.FromSeconds(30));
+            renderer.Gate.Set();
+        })
+        { IsBackground = true };
+        first.Start();
+        Assert.True(renderer.Rendered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        gateOpener.Start();
+        Volatile.Write(ref armed, true);
+
+        device.Dispose();
+
+        int calls = renderer.Calls;
+        Assert.True(gateOpener.Join(TimeSpan.FromSeconds(60)), "The gate opener didn't finish within 60 s.");
+        Assert.True(first.Join(TimeSpan.FromSeconds(60)), "The first render didn't finish within 60 s.");
+        Assert.True(second.Join(TimeSpan.FromSeconds(60)), "The second render didn't finish within 60 s.");
+        Assert.Equal(calls, renderer.Calls);
     }
 
     [Fact]
@@ -340,25 +411,25 @@ public sealed class OfflineAudioBackendTests
     [Fact]
     public void Render_DoesNotAllocate()
     {
+        // Another backend warms the code up, so that the first call after Start is measured too.
         using RecordingRenderer renderer = new(channels: 2, signalAfter: 1);
-        using OfflineAudioBackend backend = new(_stereo);
-        using IAudioDevice device = Started(backend, renderer);
         float[] span = new float[512];
-        Render(10);
+        _ = Allocated(10);
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        Render(1_000);
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        Assert.Equal(0, allocated);
+        Assert.Equal(0, Allocated(1_000));
         Assert.Equal(1_010, renderer.Calls);
 
-        void Render(int times)
+        long Allocated(int times)
         {
+            using OfflineAudioBackend backend = new(_stereo);
+            using IAudioDevice device = Started(backend, renderer);
+            long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < times; i++)
             {
                 backend.Render(span);
             }
+
+            return GC.GetAllocatedBytesForCurrentThread() - before;
         }
     }
 
