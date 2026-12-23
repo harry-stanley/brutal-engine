@@ -1,15 +1,44 @@
 using System;
 using System.Linq;
+using System.Text;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Materials.Internal;
+using CsCheck;
 using Xunit;
+using Xunit.Sdk;
 
 namespace BrutalEngine.Rendering2D.Tests.Materials;
 
 /// <summary>The header of a cooked shader (docs/design/asset-pipeline.md, section 3).</summary>
 public sealed class ShaderHeaderTests
 {
+    private const ulong Seed = 0x5EED_0974;
+
+    private static readonly string[] _payloads =
+        ["smallest", "smallest, row-major", "example", "compute", "no strings", "largest", "largest, row-major"];
+
+    // The checks in the issue's order, from 1 on: the error's kind and the field its message starts with.
+    private static readonly (ErrorKind Kind, string Field)[] _checks =
+    [
+        default,
+        (ErrorKind.InvalidData, "length"),
+        (ErrorKind.InvalidData, "Version"),
+        (ErrorKind.Unsupported, "Version"),
+        (ErrorKind.InvalidData, "Flags"),
+        (ErrorKind.InvalidData, "EntryPointCount"),
+        (ErrorKind.InvalidData, "BindingCount"),
+        (ErrorKind.InvalidData, "VertexInputCount"),
+        (ErrorKind.InvalidData, "PushConstantSize"),
+        (ErrorKind.InvalidData, "PushConstantStages"),
+        (ErrorKind.InvalidData, "MatrixLayout"),
+        (ErrorKind.InvalidData, "Reserved"),
+        (ErrorKind.InvalidData, "StringTableOffset"),
+        (ErrorKind.InvalidData, "StringTableLength"),
+        (ErrorKind.InvalidData, "CompilerTagLength"),
+        (ErrorKind.InvalidData, "CompilerTag,"),
+    ];
+
     /// <summary>A payload, its length, a number of string bytes or null to keep it, and the message.</summary>
     public static TheoryData<string, int, uint?, string> WrongLengths
     {
@@ -196,6 +225,67 @@ public sealed class ShaderHeaderTests
     public void Read_WrongLength_Fails(string name, int length, uint? stringLength, string message) =>
         AssertFails(ErrorKind.InvalidData, message, Broken(name, stringLength is { } value ? [20, 4, value] : [], length));
 
+    [Fact]
+    public void Read_AnyBytes_NeverThrows()
+    {
+        byte[][] valid = [.. _payloads.Select(name => Payload(name).Build())];
+        int[] reached = new int[_checks.Length];
+        for (uint stream = 0; stream < 20_000; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            byte[] payload = stream % 5 == 0 ? Random(pcg) : Damaged(valid[Next(pcg, valid.Length)], pcg);
+            int check = FirstFailure(payload);
+            reached[check]++;
+
+            Result<ShaderHeader> read = ShaderHeader.Read(payload);
+
+            bool same = check == 0
+                ? read.TryGetValue(out ShaderHeader header) && header.BindingCount == payload[6] + (256 * payload[7])
+                    && header.StringTableOffset + header.StringTableLength == payload.Length
+                : read.TryGetError(out EngineError error) && error.Kind == _checks[check].Kind
+                    && error.Message.StartsWith($"shader payload: {_checks[check].Field} ", StringComparison.Ordinal);
+            if (!same)
+            {
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}): expected check {check}, got {read} for {Convert.ToHexStringLower(payload)}");
+            }
+        }
+
+        // Valid payloads and every check, each a number of times.
+        string reach = string.Join(", ", reached);
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached.Min() >= 20, reach);
+    }
+
+    [Fact]
+    public void Read_DoesNotAllocate()
+    {
+        byte[][] payloads = [.. _payloads.Select(name => Payload(name).Build())];
+
+        // Warm up, so first-use runtime work stays out of the window.
+        long bytes = ReadAll(payloads);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (int i = 0; i < 1_000; i++)
+        {
+            bytes += ReadAll(payloads);
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Equal(1_001 * (12 + 12 + 19 + 4 + 0 + 1176 + 1176), bytes);
+
+        static long ReadAll(byte[][] payloads)
+        {
+            long bytes = 0;
+            foreach (byte[] payload in payloads)
+            {
+                bytes += ShaderHeader.Read(payload).Value.StringTableLength;
+            }
+
+            return bytes;
+        }
+    }
+
     private static ShaderPayloadBuilder Payload(string name) => name switch
     {
         "smallest" => new(),
@@ -258,5 +348,78 @@ public sealed class ShaderHeaderTests
 
         Assert.True(read.IsFailure, read.ToString());
         Assert.Equal((kind, "shader payload: " + message), (read.Error.Kind, read.Error.Message));
+    }
+
+    private static byte[] Random(PCG pcg)
+    {
+        byte[] payload = new byte[Next(pcg, 200)];
+        for (int i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)Next(pcg, 256);
+        }
+
+        return payload;
+    }
+
+    // One to three bytes changed, mostly in the header, half of them to a small number; one time in four the length too.
+    private static byte[] Damaged(byte[] valid, PCG pcg)
+    {
+        byte[] payload = [.. valid];
+        for (int i = Next(pcg, 3); i >= 0; i--)
+        {
+            int offset = Next(pcg, Next(pcg, 3) == 0 ? payload.Length : 48);
+            payload[offset] = (byte)Next(pcg, Next(pcg, 2) == 0 ? 4 : 256);
+        }
+
+        if (Next(pcg, 4) == 0)
+        {
+            Array.Resize(ref payload, Next(pcg, payload.Length + 4));
+        }
+
+        return payload;
+    }
+
+    private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
+
+    // A second reader, from the note's table and the issue's order: the place in _checks of the first one that fails, or 0.
+    private static int FirstFailure(byte[] p)
+    {
+        if (p.Length < 48)
+        {
+            return 1;
+        }
+
+        int size = U16(10);
+        int stages = U16(12);
+        long tables = 48L + (24 * U16(4)) + (16 * U16(6)) + (12 * U16(8));
+        bool[] failed =
+        [
+            U16(0) == 0,
+            U16(0) > 1,
+            U16(2) != 0,
+            U16(4) is < 1 or > 16,
+            U16(6) > 256,
+            U16(8) > 32,
+            !Enumerable.Range(0, 65).Any(words => size == 4 * words),
+            stages > 7 || (size == 0 ? stages != 0 : stages == 0),
+            U16(14) is not (0 or 1),
+            U16(46) != 0,
+            U32(16) % 4 != 0 || U32(16) < tables + (20 * U16(4)),
+            U32(16) + U32(20) != p.Length,
+            U32(40) + U16(44) > U32(20),
+        ];
+        int first = Array.IndexOf(failed, true);
+        if (first >= 0)
+        {
+            return first + 2;
+        }
+
+        // A decoder replaces what isn't UTF-8, so the bytes don't come back.
+        byte[] tag = p[(int)(U32(16) + U32(40))..][..U16(44)];
+        return Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(tag)).SequenceEqual(tag) ? 0 : 15;
+
+        int U16(int at) => p[at] + (256 * p[at + 1]);
+
+        long U32(int at) => U16(at) + (65_536L * U16(at + 2));
     }
 }
