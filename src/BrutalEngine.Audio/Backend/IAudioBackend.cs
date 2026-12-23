@@ -41,7 +41,7 @@ public interface IAudioBackend : IDisposable
     /// <see cref="AudioDeviceRequest.DeviceName"/> selects the system default device.
     /// </param>
     /// <param name="renderer">
-    /// The renderer the device calls after <see cref="IAudioDevice.Start"/>. Borrowed: the device keeps it until its
+    /// The renderer the device calls after <see cref="IAudioDevice.Start"/>. Borrowed: the device uses it until its
     /// <see cref="IDisposable.Dispose"/> returns and never disposes it.
     /// </param>
     /// <returns>
@@ -67,10 +67,14 @@ public interface IAudioBackend : IDisposable
     public void GetPlaybackDevices(List<AudioDeviceInfo> destination);
 
     /// <summary>Makes a decoder for one encoded sound.</summary>
-    /// <param name="request">What to decode, and from where to where. The bytes are borrowed until the decoder is disposed.</param>
+    /// <param name="request">
+    /// What to decode, and from where to where. The caller checks that it is valid, as <see cref="AudioDecoderRequest"/>
+    /// describes. The bytes are borrowed until the decoder is disposed.
+    /// </param>
     /// <returns>
     /// The decoder, owned by the caller; or <see cref="ErrorKind.Unsupported"/>, naming the codec, when it isn't one of
-    /// <see cref="Codecs"/>; or <see cref="ErrorKind.InvalidData"/> when the bytes aren't a sound in that codec.
+    /// <see cref="Codecs"/>; or <see cref="ErrorKind.InvalidData"/> when the bytes aren't a sound in that codec or end before
+    /// the start frame; or another kind, such as <see cref="ErrorKind.Native"/>, when the decoder itself fails.
     /// </returns>
     /// <remarks>
     /// <para>

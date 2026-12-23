@@ -187,7 +187,7 @@ public sealed class OfflineAudioBackend : IAudioBackend
     /// </para>
     /// <para>
     /// An exception the renderer throws comes out of this call, and the device stays open and started. What it had written
-    /// until then is in the span. Allocates nothing itself.
+    /// until then is in the span. Allocates nothing itself, unless it has to wait for another call.
     /// </para>
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The backend has been disposed.</exception>
