@@ -69,7 +69,9 @@ internal sealed class StreamFeed
     // A stream that has ended costs the first comparison, and one with a full ring the last.
     private bool CanRead => !_isDone && !_isReleased && _ring.FreeFrames >= MinFreeFrames;
 
-    /// <summary>Has the stream thread make no other call but the disposal. Any thread.</summary>
+    /// <summary>
+    /// Has the stream thread dispose the source, behind the start or the read that it is in or about to make. Any thread.
+    /// </summary>
     internal void Release() => _isReleased = true;
 
     /// <summary>
@@ -92,7 +94,7 @@ internal sealed class StreamFeed
 
             for (int left = StreamRing.Frames; left > 0 && CanRead;)
             {
-                left -= Read();
+                left -= Read(left);
             }
         }
 #pragma warning disable CA1031 // The source is the game's code, and its bugs must stop neither the other streams nor the process (docs/design/audio.md section 5): any exception ends the stream, and is reported.
@@ -159,9 +161,9 @@ internal sealed class StreamFeed
     }
 
     // Returns the frames it asked for.
-    private int Read()
+    private int Read(int maxFrames)
     {
-        Span<float> room = _ring.Room(MaxReadFrames);
+        Span<float> room = _ring.Room(Math.Min(maxFrames, MaxReadFrames));
         int asked = room.Length / _channels;
         Result<int> result = _source.Read(room);
         if (result.TryGetError(out EngineError error))

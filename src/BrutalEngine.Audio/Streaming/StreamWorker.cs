@@ -54,7 +54,8 @@ internal sealed class StreamWorker : IDisposable
     }
 
     /// <summary>
-    /// Has the source of a slot disposed, once the call it is in has returned. Does nothing when the slot is free.
+    /// Has the source of a slot disposed, behind the start or the read that it is in or about to get. Does nothing when the
+    /// slot is free.
     /// </summary>
     /// <param name="slot">The slot.</param>
     internal void Release(int slot) => Volatile.Read(ref _feeds[slot])?.Release();

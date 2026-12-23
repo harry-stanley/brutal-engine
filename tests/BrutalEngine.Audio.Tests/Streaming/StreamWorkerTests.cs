@@ -340,13 +340,14 @@ public sealed class StreamWorkerTests
     {
         // The frames of the first stream are taken as soon as they are there, so its ring is never full.
         List<string> calls = [];
+        bool isFast = true;
         using StreamRig rig = new();
         StreamRing? ring = null;
         ring = rig.Add(0, new ScriptedSource("a", calls, 1_000_000)
         {
             OnRead = (before, given) =>
             {
-                _ = StreamRig.Take(ring!, 16_384);
+                _ = StreamRig.Take(ring!, isFast ? 16_384 : 0);
                 return given;
             },
         });
@@ -355,6 +356,17 @@ public sealed class StreamWorkerTests
         rig.Worker.RunOnce();
 
         Assert.Equal(["a Read 4096", "a Read 4096", "a Read 4096", "a Read 4096", "b Start 0 0 0"], calls[2..7]);
+
+        // Also when a read is cut at the end of the ring's memory, which makes one read more: 16,384 frames in all.
+        isFast = false;
+        rig.Worker.RunOnce();
+        _ = StreamRig.Take(ring, 1_025);
+        rig.Worker.RunOnce();
+        _ = StreamRig.Take(ring, 16_384);
+        isFast = true;
+        calls.Clear();
+        rig.Worker.RunOnce();
+        Assert.Equal(["a Read 3071", "a Read 4096", "a Read 4096", "a Read 4096", "a Read 1025"], calls);
     }
 
     [Fact]
