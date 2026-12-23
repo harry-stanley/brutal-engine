@@ -70,11 +70,36 @@ public sealed class StreamWorkerTests
         Assert.Equal(Enumerable.Range(1, frames * channels).Select(i => (float)i), samples);
         Assert.Equal(new AudioFormat(48_000, channels), ring.Format);
 
-        // Nothing is called behind the end.
+        // Nothing is called or published behind the end.
         int count = calls.Count;
         rig.Worker.RunOnce();
         Assert.Equal(count, calls.Count);
+        Assert.Equal((StreamState.Ended, 0), (ring.Look(out there), there));
         Assert.False(rig.Failures.TryRead(out _));
+    }
+
+    // How many frames come behind the first 17,408, and what the last pass asks for. Its piece of 3,072 frames is as short as
+    // that because the ring's memory ends there.
+    [Theory]
+    [InlineData(1_000_000, false, 16_384, new[] { 4_096, 4_096, 4_096, 3_072, 1_024 })]
+    [InlineData(15_360, true, 15_360, new[] { 4_096, 4_096, 4_096, 3_072, 1_024 })]
+    [InlineData(15_359, true, 15_359, new[] { 4_096, 4_096, 4_096, 3_072 })]
+    public void ShortPiece_EndsAStreamOnlyWhenItIsntFilled(int frames, bool ends, int given, int[] asked)
+    {
+        List<string> calls = [];
+        using StreamRig rig = new();
+        StreamRing ring = rig.Add(0, new ScriptedSource("a", calls, 17_408 + frames));
+        rig.Worker.RunOnce();
+        _ = StreamRig.Take(ring, 1_024);
+        rig.Worker.RunOnce();
+        _ = StreamRig.Take(ring, 16_384);
+        calls.Clear();
+
+        rig.Worker.RunOnce();
+
+        Assert.Equal(asked.Select(piece => $"a Read {piece}"), calls);
+        Assert.Equal((ends ? StreamState.Ended : StreamState.Running, given), (ring.Look(out int there), there));
+        Assert.Equal(Enumerable.Range((17_408 * 2) + 1, given * 2).Select(i => (float)i), StreamRig.Take(ring, 16_384));
     }
 
     [Theory]
@@ -156,8 +181,9 @@ public sealed class StreamWorkerTests
         Assert.Contains(message, failure.Error.Message, StringComparison.Ordinal);
         Assert.True(message.Length > 0 || failure.Error.Message.Length == 0);
         Assert.Equal(Enumerable.Range(1, good * 2).Select(i => (float)i), StreamRig.Take(ring, 16_384));
+        Assert.Equal(good > 0, calls.Contains("a Read 4096"));
 
-        // It is reported once, stays failed, and only the disposal follows. The other stream goes on.
+        // It is reported once, stays failed, the ring stays as it is, and only the disposal follows. The other stream goes on.
         int count = calls.Count;
         _ = StreamRig.Take(other, 5_000);
         rig.Worker.RunOnce();
@@ -169,6 +195,7 @@ public sealed class StreamWorkerTests
         rig.Worker.RunOnce();
         Assert.Equal((1, "a Dispose"), (source.Disposals, calls[^1]));
         Assert.Equal(count + 1, calls.Count);
+        Assert.Equal((StreamState.Failed, 0), (ring.Look(out frames), frames));
     }
 
     [Fact]
