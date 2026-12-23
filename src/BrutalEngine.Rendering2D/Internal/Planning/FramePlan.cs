@@ -126,7 +126,7 @@ internal sealed unsafe class FramePlan : IDisposable
     /// </exception>
     /// <exception cref="StaleHandleException">
     /// An entry of a view's packet, drawn or not, has a material other than the built-in one: nothing issues others yet. The
-    /// message names the view, the packet and the entry.
+    /// message names the first view that has the packet, the packet and the entry. Each packet is checked once.
     /// </exception>
     /// <exception cref="OutOfMemoryException">The allocator can't provide the memory to grow.</exception>
     public void Plan(ReadOnlySpan<RenderView2D> views, ReadOnlySpan<TargetSize> sizes, ReadOnlySpan<LayerSortMode> layerModes)
@@ -156,6 +156,18 @@ internal sealed unsafe class FramePlan : IDisposable
             {
                 _views[i].View = views[i];
                 _views[i].Camera = Check(views[i], i, sizes[i]);
+
+                // Once for each packet. An earlier view that shares it has passed.
+                bool isChecked = false;
+                for (int earlier = 0; earlier < i && !isChecked; earlier++)
+                {
+                    isChecked = ReferenceEquals(views[earlier].Packet, views[i].Packet);
+                }
+
+                if (!isChecked)
+                {
+                    CheckMaterials(views[i].Packet, i);
+                }
 
                 // Only past views with a higher order, so views with equal orders keep the order they were given in.
                 int place = i;
@@ -214,6 +226,7 @@ internal sealed unsafe class FramePlan : IDisposable
         {
             ref PlannedView view = ref _views[_places[place]];
             view.Camera = Check(view.View, _places[place], size);
+            CheckMaterials(view.View.Packet, _places[place]);
 
             // The slots as a new Plan would have them when it comes to this view.
             _scratch.BeginFrame();
@@ -284,28 +297,29 @@ internal sealed unsafe class FramePlan : IDisposable
             throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"views[{index}]: it has no {missing}."));
         }
 
-        CameraView2D camera;
         try
         {
-            camera = view.Camera.ComputeView(size.Width, size.Height, view.Viewport);
+            return view.Camera.ComputeView(size.Width, size.Height, view.Viewport);
         }
         catch (ArgumentException e)
         {
             throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"views[{index}]: {e.Message}"), e);
         }
+    }
 
-        ReadOnlySpan<Sprite2D> sprites = view.Packet.Sprites;
+    // Throws for the first entry whose material isn't the built-in one, naming the first view that has the packet.
+    private static void CheckMaterials(FramePacket2D packet, int index)
+    {
+        ReadOnlySpan<Sprite2D> sprites = packet.Sprites;
         for (int i = 0; i < sprites.Length; i++)
         {
             if (!sprites[i].Material.IsDefault)
             {
                 throw new StaleHandleException(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"views[{index}]: entry {i} of packet '{view.Packet.Name}' has the stale material {sprites[i].Material}."));
+                    $"views[{index}]: entry {i} of packet '{packet.Name}' has the stale material {sprites[i].Material}."));
             }
         }
-
-        return camera;
     }
 
     // Plans one view into the scratch, where the next call overwrites it.

@@ -198,6 +198,25 @@ public sealed partial class FramePlanTests
         AssertNoPlan(plan);
     }
 
+    [Theory]
+    [InlineData(new[] { 0, 1, 1 }, "views[1]: entry 1 ")]
+    [InlineData(new[] { 0, 0, 1 }, "views[2]: entry 1 ")]
+    [InlineData(new[] { 0, 2, 0, 1 }, "views[3]: entry 1 ")]
+    public void SharedPacket_NamesTheFirstViewThatHasIt(int[] packets, string message)
+    {
+        // Packet 1 has the entry with a stale material.
+        using FramePacket2D zero = Packet(At(1f), At(1f));
+        using FramePacket2D one = Packet(At(1f), At(1f) with { Material = new MaterialHandle(3, 1) });
+        using FramePacket2D two = Packet(At(1f), At(1f));
+        using FramePlan plan = new(new PlanningAllocator(), 4, 10);
+
+        StaleHandleException e = Assert.Throws<StaleHandleException>(() => plan.Plan(
+            [.. packets.Select(packet => View(packet == 0 ? zero : packet == 1 ? one : two))], [.. packets.Select(_ => new TargetSize(10, 10))], _batched));
+
+        Assert.StartsWith(message, e.Message, StringComparison.Ordinal);
+        AssertNoPlan(plan);
+    }
+
     [Fact]
     public void Plan_DisposedPacketOrWrongLengths_LeavesNoPlan()
     {

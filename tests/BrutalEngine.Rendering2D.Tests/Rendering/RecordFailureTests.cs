@@ -38,6 +38,70 @@ public sealed class RecordFailureTests
     }
 
     [Theory]
+    [InlineData(FakeBackendOperation.CreateBindGroup)]
+    [InlineData(FakeBackendOperation.CreateBuffer)]
+    public void FailedClearQuad_LeavesTheViewOut(FakeBackendOperation operation)
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        RenderView2D view = RendererRig.View(swapchain, rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture))) with { Clear = _clear, Viewport = new Rect2D(0f, 0f, 0.5f, 1f) };
+        EngineError error = new(ErrorKind.OutOfMemory, "no quad");
+        rig.Script.FailNext(operation, error);
+
+        RecordedFrame drawn = rig.Draw(view, view);
+
+        // No pass for the first view: an image that no pass writes is cleared to black by the device, not left undefined.
+        Assert.Equal(error, drawn.Result.Error);
+        RecordedPass pass = Assert.Single(drawn.Passes);
+        Assert.Equal((LoadOp.Load, 2), (pass.Target.Load, pass.Draws.Count));
+        Assert.Equal((2, 0), (rig.Renderer.RecordedViews, rig.Renderer.SkippedViews));
+    }
+
+    [Theory]
+    [InlineData("error")]
+    [InlineData("loss")]
+    [InlineData("loss, then Prepare")]
+    [InlineData("loss, then Dispose")]
+    public void FailedSpritesAfterTheClearQuad_KeepTheClear(string failure)
+    {
+        // The smallest ring holds 1,365 instances: the quad of the large view fits, and its 1,400 sprites need another buffer.
+        using RendererRig rig = new(uploadRingBytes: 64 * 1024);
+        rig.Options = rig.Options with { MaxInstancesPerFrame = 2_000 };
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        Sprite2D sprite = RendererRig.At(0f, rig.Renderer.WhiteTexture);
+        RenderView2D small = RendererRig.View(swapchain, rig.NewPacket(sprite)) with { Clear = _clear, Viewport = new Rect2D(0f, 0f, 0.5f, 1f) };
+        RenderView2D large = small with { Packet = rig.NewPacket([.. Enumerable.Repeat(sprite, 1_400)]) };
+
+        // Every frame slot makes its ring, so the next buffer is the one for the sprites.
+        for (int frame = 0; frame < 3; frame++)
+        {
+            Assert.True(rig.Draw(small).Result.IsSuccess);
+        }
+
+        rig.Device.DeviceLost += (_, _) =>
+        {
+            if (failure.EndsWith("Prepare", StringComparison.Ordinal))
+            {
+                rig.Renderer.Prepare([small, small]);
+            }
+            else if (failure.EndsWith("Dispose", StringComparison.Ordinal))
+            {
+                rig.Renderer.Dispose();
+                rig.DestroySwapchains();
+            }
+        };
+        bool isLost = failure != "error";
+        rig.Script.FailNext(FakeBackendOperation.CreateBuffer, new EngineError(isLost ? ErrorKind.Unavailable : ErrorKind.OutOfMemory, "no memory for the sprites"));
+
+        RecordedFrame drawn = rig.Draw(large, small);
+
+        // The quad alone, then the other view with both; and no pass at all on a lost device.
+        (LoadOp Load, int Draws, ColorValue First)[] expected = isLost ? [] : [(LoadOp.Load, 1, _clear), (LoadOp.Load, 2, _clear)];
+        Assert.Equal((isLost, "no memory for the sprites"), (rig.Device.IsLost, drawn.Result.Error.Message));
+        Assert.Equal(expected, drawn.Passes.Select(pass => (pass.Target.Load, pass.Draws.Count, pass.Draws[0].Push.Color)));
+    }
+
+    [Theory]
     [InlineData("before", false)]
     [InlineData("before", true)]
     [InlineData("bind group", false)]
@@ -79,6 +143,7 @@ public sealed class RecordFailureTests
     [Theory]
     [InlineData("Record")]
     [InlineData("Prepare")]
+    [InlineData("Prepare, then throw")]
     [InlineData("Dispose")]
     public void DeviceLostHandler_FindsNoPlan(string member)
     {
@@ -86,12 +151,14 @@ public sealed class RecordFailureTests
         SwapchainHandle swapchain = rig.NewSwapchain();
         RenderView2D view = RendererRig.View(swapchain, rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture)));
         RenderView2D empty = RendererRig.View(swapchain, rig.NewPacket());
+        bool prepares = member.StartsWith("Prepare", StringComparison.Ordinal);
+        bool throws = member.EndsWith("throw", StringComparison.Ordinal);
         int calls = 0;
         rig.Device.DeviceLost += (_, _) =>
         {
             calls++;
             Assert.Throws<InvalidOperationException>(() => rig.Renderer.Record(default, []));
-            if (member == "Prepare")
+            if (prepares)
             {
                 rig.Renderer.Prepare([empty, empty, empty]);
             }
@@ -100,14 +167,27 @@ public sealed class RecordFailureTests
                 rig.Renderer.Dispose();
                 rig.DestroySwapchains();
             }
+
+            if (throws)
+            {
+                throw new TimeoutException("the handler's own");
+            }
         };
         rig.Script.FailNext(FakeBackendOperation.CreateBuffer, new EngineError(ErrorKind.Unavailable, "scripted loss"));
 
-        Assert.Equal("scripted loss", rig.Draw(view, view).Result.Error.Message);
+        if (throws)
+        {
+            Assert.Throws<TimeoutException>(() => rig.Draw(view, view));
+        }
+        else
+        {
+            Assert.Equal("scripted loss", rig.Draw(view, view).Result.Error.Message);
+        }
 
+        // The plan that the handler has prepared is there after the recovery, also when it threw.
         Assert.Equal(1, calls);
         Assert.True(rig.Device.Recover().IsSuccess);
-        if (member == "Prepare")
+        if (prepares)
         {
             Assert.Equal(3, rig.Record().Passes.Length);
         }
@@ -115,6 +195,31 @@ public sealed class RecordFailureTests
         {
             Assert.Throws<InvalidOperationException>(() => rig.Record());
         }
+    }
+
+    [Fact]
+    public void LostBindGroup_StopsReadingThePlan()
+    {
+        // Three batches need three bind groups, and the first one loses the device. The plan that the handler prepares takes the
+        // place of theirs in memory. Its second batch has no texture, and making a bind group for that throws, lost or not.
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        RenderView2D view = InBatches(rig.Renderer.WhiteTexture, rig.NewTexture().View, rig.NewTexture().View);
+        RenderView2D next = InBatches(rig.Renderer.WhiteTexture, default, rig.Renderer.WhiteTexture);
+        int calls = 0;
+        rig.Device.DeviceLost += (_, _) =>
+        {
+            calls++;
+            rig.Renderer.Prepare([next]);
+        };
+        rig.Script.FailNext(FakeBackendOperation.CreateBindGroup, new EngineError(ErrorKind.Unavailable, "scripted loss"));
+
+        Result result = rig.Draw(view).Result;
+
+        Assert.Equal((1, "scripted loss"), (calls, result.Error.Message));
+
+        RenderView2D InBatches(params TextureViewHandle[] textures) => RendererRig.View(
+            swapchain, rig.NewPacket([.. textures.Select((texture, i) => RendererRig.At(0f, texture) with { Order = (short)i })]));
     }
 
     [Fact]
@@ -139,6 +244,7 @@ public sealed class RecordFailureTests
     [InlineData("the target", typeof(InvalidOperationException), 1)]
     [InlineData("none", typeof(ArgumentException), 0)]
     [InlineData("format", typeof(ArgumentOutOfRangeException), 0)]
+    [InlineData("no image", typeof(ArgumentException), 0)]
     public void RefusedDraw_LeavesNoPassOpen(string fault, Type exception, int passes)
     {
         using RendererRig rig = new();
@@ -146,8 +252,8 @@ public sealed class RecordFailureTests
         SwapchainImage image = rig.NewTexture(TextureUsage.Sampled | TextureUsage.ColorTarget, 320, 200);
         rig.Renderer.Prepare([RendererRig.View(swapchain, rig.NewPacket(RendererRig.At(0f, fault == "none" ? default : image.View)))]);
 
-        Exception e = Assert.ThrowsAny<Exception>(
-            () => rig.Record([new SwapchainFrame2D(swapchain, fault == "format" ? image with { Format = TextureFormat.Bgra8Unorm } : image)]));
+        image = fault == "format" ? image with { Format = TextureFormat.Bgra8Unorm } : fault == "no image" ? default : image;
+        Exception e = Assert.ThrowsAny<Exception>(() => rig.Record([new SwapchainFrame2D(swapchain, image)]));
 
         // The device finds the target among the sprites' textures only inside the pass.
         Assert.Equal(exception, e.GetType());
