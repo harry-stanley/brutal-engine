@@ -76,8 +76,11 @@ internal sealed unsafe class StreamRing : IDisposable
         Volatile.Write(ref State, (int)StreamState.Running);
     }
 
-    /// <summary>Gets the memory for the next frames. The reader doesn't see them before <see cref="Publish"/>. Writer only.</summary>
-    /// <param name="maxFrames">The most frames to give room for.</param>
+    /// <summary>
+    /// Gets the memory for the next frames. The reader doesn't see them before <see cref="Publish"/>. Writer only, and not
+    /// before <see cref="Start"/>, which says how large a frame is.
+    /// </summary>
+    /// <param name="maxFrames">The most frames to give room for, 0 or more.</param>
     /// <returns>
     /// Room for whole frames: for fewer than <paramref name="maxFrames"/> when fewer are free, or when the ring's memory ends
     /// before that, behind which it goes on at the beginning.
@@ -90,8 +93,15 @@ internal sealed unsafe class StreamRing : IDisposable
         return new Span<float>(Samples + (first * _format.Channels), frames * _format.Channels);
     }
 
-    /// <summary>Shows the reader the next frames, and then the state. Writer only.</summary>
-    /// <param name="frames">The frames written to <see cref="Room"/> since the last call; 0 for only the state.</param>
+    /// <summary>
+    /// Shows the reader the next frames, and then the state. Writer only, and not again after
+    /// <see cref="StreamState.Ended"/> or <see cref="StreamState.Failed"/>, because the reader may be done with the stream
+    /// by then. Nothing here checks either.
+    /// </summary>
+    /// <param name="frames">
+    /// The frames written to <see cref="Room"/> since the last call, at most as many as it gave room for; 0 for only the
+    /// state.
+    /// </param>
     /// <param name="state">The state from behind these frames on.</param>
     internal void Publish(int frames, StreamState state)
     {

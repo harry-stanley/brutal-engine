@@ -18,10 +18,15 @@ namespace BrutalEngine.Audio;
 /// after any call, and also without a <see cref="Start"/>.
 /// </para>
 /// <para>
-/// <b>Threads:</b> every call comes from the one stream thread of the engine, never from the audio thread, and the thread
-/// makes one call at a time for all of the engine's sources. So a call may allocate and wait for a file, but as long as it
-/// takes, no other source is read: each has at most 16,384 frames in reserve, a third of a second at 48,000 Hz. A call must
-/// not wait without end, because the engine's own disposal waits for it.
+/// <b>Threads:</b> with one exception, every call comes from the one stream thread of the engine, never from the audio
+/// thread, and the thread makes one call at a time for all of the engine's sources. So a call may allocate and wait for a
+/// file, but as long as it takes, no other source is read: each has at most 16,384 frames in reserve, a third of a second at
+/// 48,000 Hz. A call must not wait without end, because the engine's own disposal waits for it.
+/// </para>
+/// <para>
+/// The exception is a disposal: when there is no room for one more sound, the source that was to be played is disposed at
+/// once, on the game's thread and without any other call before it. The stream thread can be in a call of another source at
+/// that time, so whatever sources share has to be safe for that.
 /// </para>
 /// <para>
 /// <b>Exceptions:</b> one from <see cref="Start"/>, <see cref="Format"/> or <see cref="Read"/> ends the sound like a failure of

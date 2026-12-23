@@ -441,7 +441,7 @@ Lock freedom on the audio path is by construction: the rings and published words
 ```csharp
 namespace BrutalEngine.Audio;
 
-public interface IAudioStreamSource : IDisposable   // the stream worker calls every member, one call at a time
+public interface IAudioStreamSource : IDisposable   // the stream worker makes every call, one at a time; only a rejected source is disposed by Play
 {
     AudioFormat Format { get; }                      // valid after a successful Start: 1 or 2 channels, 8,000..192,000 Hz
     Result Start(in AudioStreamStart start);         // once, before the first Read; may block and allocate
