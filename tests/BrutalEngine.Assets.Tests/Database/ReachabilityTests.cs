@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Assets.Tests.Packs;
 using BrutalEngine.Core;
@@ -62,7 +63,7 @@ public sealed class ReachabilityTests : IDisposable
         AssertCollected(count: 2);
     }
 
-    // The worker is held with 3, so LoadNow takes 2 back from its queue.
+    // The worker is held with 3 until Dispose waits for it, so what LoadNow takes back is still in its queue at the end.
     [Fact]
     public void DisposedAfterLoadNowTookALoadBack_IsCollected()
     {
@@ -72,10 +73,11 @@ public sealed class ReachabilityTests : IDisposable
         _database.ProcessCompletions();
         _gate.WaitUntilHeld();
         _ = _database.LoadNow<Hero>(Id(2)).Value;
-        _gate.Open();
+        Thread opener = _gate.OpenOnceThisThreadWaits();
 
         _database.Dispose();
 
+        opener.Join();
         AssertCollected(count: 2);
     }
 
