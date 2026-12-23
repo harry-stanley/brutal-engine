@@ -27,14 +27,14 @@ internal sealed class ContextVisibility
     private readonly ulong[] _shownTo;
 
     /// <summary>Creates the sets for an empty stack: no context sees a control.</summary>
-    /// <param name="map">The map.</param>
+    /// <param name="map">The map's definition with the bindings in use.</param>
     /// <param name="controls">The controls that its bindings use, packed by <see cref="ActionEvaluator.Pack(InputControl)"/>.</param>
-    public ContextVisibility(InputMap map, ReadOnlySpan<ulong> controls)
+    public ContextVisibility(InputMapDefinition map, ReadOnlySpan<ulong> controls)
     {
         _hiddenBy = new ulong[controls.Length];
         _seenBy = new ulong[controls.Length];
         _shownTo = new ulong[controls.Length];
-        foreach ((int place, InputContextDefinition context) in map.Definition.Contexts.Index())
+        foreach ((int place, InputContextDefinition context) in map.Contexts.Index())
         {
             HashSet<ulong> bound = [.. context.Actions.Where(action => !action.PassThrough)
                 .SelectMany(action => action.Bindings).SelectMany(ActionEvaluator.PartsOf).Select(part => ActionEvaluator.Pack(part.Control))];

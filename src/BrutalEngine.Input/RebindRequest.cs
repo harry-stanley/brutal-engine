@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input;
@@ -16,7 +15,7 @@ public sealed record RebindRequest
     /// <value>
     /// Required. A slot of an action of the current map, which holds a key, a mouse button or a wheel step there, or a new
     /// binding of a <see cref="ActionKind.Button"/> action: <see cref="BindingSlot.Binding"/> is the action's number of
-    /// bindings then, 15 at most.
+    /// bindings then, those the player added included, 15 at most.
     /// </value>
     public required BindingSlot Slot { get; init; }
 
@@ -43,6 +42,7 @@ public sealed record RebindRequest
 
     /// <summary>Copies the request with its lists, and checks the copy. Allocates. Safe to call from any thread.</summary>
     /// <param name="map">The current map.</param>
+    /// <param name="bindings">The map's definition with the bindings in use.</param>
     /// <param name="actionName">The name of the slot's action.</param>
     /// <param name="paramName">The caller's parameter name, reported by the exception.</param>
     /// <returns>The copy, whose lists nothing can write to.</returns>
@@ -51,14 +51,14 @@ public sealed record RebindRequest
     /// The map lacks the action, or the slot, the key mode or a control in a list isn't valid. The message names the first of
     /// them, in this order.
     /// </exception>
-    internal RebindRequest CheckedCopy(InputMap map, string actionName, string paramName)
+    internal RebindRequest CheckedCopy(InputMap map, InputMapDefinition bindings, string actionName, string paramName)
     {
         RebindRequest copy = this with
         {
             CancelControls = [.. CancelControls ?? throw new ArgumentNullException(paramName, "RebindRequest.CancelControls must not be null.")],
             ExcludedControls = [.. ExcludedControls ?? throw new ArgumentNullException(paramName, "RebindRequest.ExcludedControls must not be null.")],
         };
-        FormattableString? problem = copy.SlotProblem(map, actionName)
+        FormattableString? problem = copy.SlotProblem(map, bindings, actionName)
             ?? copy.KeyModeProblem()
             ?? ControlsProblem(nameof(CancelControls), copy.CancelControls)
             ?? ControlsProblem(nameof(ExcludedControls), copy.ExcludedControls);
@@ -90,49 +90,34 @@ public sealed record RebindRequest
         return $"KeyMode is {KeyMode}, expected Scancode or Keycode";
     }
 
-    private FormattableString? SlotProblem(InputMap map, string name)
+    private FormattableString? SlotProblem(InputMap map, InputMapDefinition bindings, string name)
     {
-        InputActionDefinition? action = ActionTable.ActionsOf(map).FirstOrDefault(candidate => candidate.Name == name);
-        if (action is null)
+        if (ActionTable.Find(bindings, name) is not { } action)
         {
             return $"Slot names action '{name}', which input map '{map.Name}' lacks";
         }
 
         // Before the part, so that nobody corrects that first for a binding that can't be.
+        IReadOnlyList<InputBinding> own = ActionTable.Find(map.Definition, name)!.Bindings;
         int count = action.Bindings.Count;
-        if (Slot.Binding == count && action.Kind != ActionKind.Button)
+        if (Slot.Binding >= own.Count && Slot.Binding <= count && action.Kind != ActionKind.Button)
         {
             return $"Slot names a new binding of action '{name}' of kind {action.Kind}, and only a Button action can get one this way";
         }
 
-        int last = action.Kind == ActionKind.Button ? Math.Min(count, InputActionRules.MaxBindings - 1) : count - 1;
-        if (last < 0)
+        int last = action.Kind == ActionKind.Button ? Math.Min(count, InputActionRules.MaxBindings - 1) : own.Count - 1;
+        if (BindingOverrides.SlotProblem(action, Slot, last) is { } problem)
         {
-            return $"Slot names binding {Slot.Binding}, and action '{name}' of kind {action.Kind} has none";
+            return problem;
         }
 
-        if (Slot.Binding < 0 || Slot.Binding > last)
-        {
-            return $"Slot names binding {Slot.Binding}, expected 0 to {last} for action '{name}'";
-        }
-
-        // A simple binding is one slot, without a part. A new binding is simple.
-        InputBinding? binding = Slot.Binding < count ? action.Bindings[Slot.Binding] : null;
-        CompositeControl[] slots = binding is null || binding.Composite == CompositeKind.None
-            ? [new(CompositePart.None, binding?.Control ?? default)]
-            : [.. binding.Parts];
-        int index = Array.FindIndex(slots, slot => slot.Part == Slot.Part);
-        if (index < 0)
-        {
-            string parts = string.Join(" or ", slots.Select(slot => slot.Part));
-            return $"Slot names part {Slot.Part}, expected {parts} for binding {Slot.Binding} of action '{name}'";
-        }
-
-        if (binding is null || slots[index].Control.IsButtonLike)
+        // The map's control decides, not the player's, or a slot that the player has left without one couldn't get one.
+        InputControl control = Slot.Binding < own.Count ? BindingOverrides.ControlOf(own[Slot.Binding], Slot.Part) : default;
+        if (control == default || control.IsButtonLike)
         {
             return null;
         }
 
-        return $"Slot holds '{slots[index].Control}' in the map, and only a key, a mouse button or a wheel step can be replaced this way";
+        return $"Slot holds '{control}' in the map, and only a key, a mouse button or a wheel step can be replaced this way";
     }
 }

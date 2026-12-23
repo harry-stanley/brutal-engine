@@ -105,9 +105,11 @@ internal sealed class ActionEvaluator
     /// <summary>
     /// Creates an evaluator for an empty stack, with every action idle and every key and button that is down masked.
     /// </summary>
-    /// <param name="map">The map.</param>
+    /// <param name="map">
+    /// The map's definition with the bindings in use. A slot without a control has one that nothing holds: <c>default</c>.
+    /// </param>
     /// <param name="table">The service's action table, which has the map's actions.</param>
-    public ActionEvaluator(InputMap map, ActionTable table)
+    public ActionEvaluator(InputMapDefinition map, ActionTable table)
     {
         _contextOf = new ulong[table.Count];
         _is2D = new bool[table.Count];
@@ -163,7 +165,7 @@ internal sealed class ActionEvaluator
             }
         }
 
-        foreach ((int place, InputContextDefinition context) in map.Definition.Contexts.Index())
+        foreach ((int place, InputContextDefinition context) in map.Contexts.Index())
         {
             foreach (InputActionDefinition action in context.Actions)
             {

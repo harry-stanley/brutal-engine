@@ -46,8 +46,9 @@ public sealed partial class InputService
     /// </para>
     /// <para>
     /// Only a control that reads as a button can be pressed: a key, a mouse button or a step of the wheel. So the slot has to
-    /// hold one in the current map, or be a new binding of a <see cref="ActionKind.Button"/> action. A slot that holds a mouse
-    /// axis is refused, and so is a new binding of an axis action. Allocates.
+    /// hold one in the current map, whatever <see cref="SetBinding"/> has put there, or be a new binding of a
+    /// <see cref="ActionKind.Button"/> action. A slot that holds a mouse axis is refused, and so is a new binding of an axis
+    /// action. Allocates.
     /// </para>
     /// </remarks>
     /// <param name="request">The slot, and how to listen. Copied, its lists too.</param>
@@ -70,7 +71,7 @@ public sealed partial class InputService
         _owner.ThrowIfNotCurrentThread("InputService.StartRebind");
         ArgumentNullException.ThrowIfNull(request);
         string action = _actions.NameOf(SlotOf(request.Slot.Action, nameof(request)));
-        RebindRequest copy = request.CheckedCopy(_map, action, nameof(request));
+        RebindRequest copy = request.CheckedCopy(_map, Bindings, action, nameof(request));
         if (_rebind?.State == RebindState.Listening)
         {
             throw new InvalidOperationException("Can't start a rebind: the last one is still listening. Cancel it first.");

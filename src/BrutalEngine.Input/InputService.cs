@@ -34,8 +34,8 @@ namespace BrutalEngine.Input;
 /// frame. <see cref="WantsTextInput"/> says when the window should ask the OS for it.
 /// </para>
 /// <para>
-/// A settings menu calls <see cref="StartRebind"/> to learn which control the player presses next. Until then every action
-/// reads idle.
+/// A settings menu calls <see cref="StartRebind"/> to learn which control the player presses next, and gives it to
+/// <see cref="SetBinding"/>. Until the press every action reads idle.
 /// </para>
 /// <para>
 /// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>
@@ -59,9 +59,9 @@ namespace BrutalEngine.Input;
 /// naming it when called from another thread, in every build, before it checks its arguments.
 /// </para>
 /// <para>
-/// The constructor, <see cref="SetMap"/> and <see cref="StartRebind"/> allocate, so they don't belong in a frame of
-/// gameplay. No other member allocates, except when it throws. The service holds no native resource, so there is nothing to
-/// dispose.
+/// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/> and <see cref="SetBinding"/> allocate, so they don't
+/// belong in a frame of gameplay. No other member allocates, except when it throws. The service holds no native resource,
+/// so there is nothing to dispose.
 /// </para>
 /// </remarks>
 public sealed partial class InputService
@@ -97,17 +97,21 @@ public sealed partial class InputService
         ArgumentNullException.ThrowIfNull(options);
         int[] initialContexts = options.Validate();
         _map = options.Map;
+        Bindings = _map.Definition;
         _actions.Add(_map);
         _mapContexts = _contexts.Add(_map);
         _stack.AddRange(initialContexts.Select(place => _mapContexts[place]));
         _devices = new InputDevices(options.Window);
         _text = new FrameText(options.TextCapacityBytes);
-        _evaluator = CreateEvaluator();
+        _evaluator = CreateEvaluator(Bindings);
         _frame = new InputView(this, InputViewKind.Frame);
         _fixed = new InputView(this, InputViewKind.FixedStep);
     }
 
-    /// <summary>The current map: the one given to the constructor or to the last <see cref="SetMap"/> that succeeded.</summary>
+    /// <summary>
+    /// The current map: the one given to the constructor or to the last <see cref="SetMap"/> that succeeded. What
+    /// <see cref="SetBinding"/> changes isn't in it.
+    /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public InputMap Map
     {
@@ -342,7 +346,8 @@ public sealed partial class InputService
     /// pressed again, what no fixed step has had yet is forgotten, and <see cref="Text"/> is empty.
     /// </para>
     /// <para>
-    /// The last operation of <see cref="StartRebind"/> is cancelled, whether it listens or has completed.
+    /// What <see cref="SetBinding"/> has changed is forgotten, also when the map is the current one. The last operation of
+    /// <see cref="StartRebind"/> is cancelled, whether it listens or has completed.
     /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
@@ -363,7 +368,7 @@ public sealed partial class InputService
         _mapContexts = _contexts.Add(map);
         _map = map;
         KeepContextsOfMap();
-        _evaluator = CreateEvaluator();
+        UseOverrides([]);
         _text.Clear();
     }
 

@@ -21,10 +21,17 @@ internal sealed class ActionTable
     public int Count => _actions.Count;
 
     /// <summary>The actions of a map, in its order: its contexts, then each one's actions. Allocates.</summary>
-    /// <param name="map">The map.</param>
+    /// <param name="map">The map's definition.</param>
     /// <returns>The actions, read from the map as they are enumerated.</returns>
-    public static IEnumerable<InputActionDefinition> ActionsOf(InputMap map) =>
-        map.Definition.Contexts.SelectMany(context => context.Actions);
+    public static IEnumerable<InputActionDefinition> ActionsOf(InputMapDefinition map) =>
+        map.Contexts.SelectMany(context => context.Actions);
+
+    /// <summary>Finds an action of a map by its name, compared ordinally. Allocates.</summary>
+    /// <param name="map">The map's definition.</param>
+    /// <param name="name">The name.</param>
+    /// <returns>The action, or <see langword="null"/> when the map lacks it.</returns>
+    public static InputActionDefinition? Find(InputMapDefinition map, string name) =>
+        ActionsOf(map).FirstOrDefault(action => action.Name == name);
 
     /// <summary>
     /// Adds the map's actions the table doesn't have, in the order of <see cref="ActionsOf"/>. The whole map is
@@ -38,7 +45,7 @@ internal sealed class ActionTable
     public void Add(InputMap map)
     {
         ThrowIfRefused(map);
-        foreach (InputActionDefinition action in ActionsOf(map))
+        foreach (InputActionDefinition action in ActionsOf(map.Definition))
         {
             if (_slots.TryAdd(action.Name, _actions.Count))
             {
@@ -70,7 +77,7 @@ internal sealed class ActionTable
     private void ThrowIfRefused(InputMap map)
     {
         int count = _actions.Count;
-        foreach (InputActionDefinition action in ActionsOf(map))
+        foreach (InputActionDefinition action in ActionsOf(map.Definition))
         {
             if (!TryFind(action.Name, out _, out ActionKind kind))
             {

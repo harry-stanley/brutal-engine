@@ -12,7 +12,7 @@ namespace BrutalEngine.Input;
 /// <remarks>
 /// <para>
 /// It listens until the player presses something, or until it is cancelled. <see cref="InputService.StartRebind"/> has the
-/// rules. The operation reports the control and changes no binding.
+/// rules. The operation reports the control and changes no binding: <see cref="InputService.SetBinding"/> does.
 /// </para>
 /// <para>
 /// A service has one operation at a time. <see cref="InputService.SetMap"/> cancels it, and so does the next

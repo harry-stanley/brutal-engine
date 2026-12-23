@@ -191,6 +191,7 @@ BrutalEngine.Input.InputService.Mouse.get -> BrutalEngine.Input.MouseSnapshot
 BrutalEngine.Input.InputService.PopContext(BrutalEngine.Input.InputContextId expectedTop) -> void
 BrutalEngine.Input.InputService.PushContext(BrutalEngine.Input.InputContextId context) -> void
 BrutalEngine.Input.InputService.Rebase() -> void
+BrutalEngine.Input.InputService.SetBinding(BrutalEngine.Input.BindingSlot slot, BrutalEngine.Input.InputControl control) -> void
 BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
 BrutalEngine.Input.InputService.StartRebind(BrutalEngine.Input.RebindRequest! request) -> BrutalEngine.Input.RebindOperation!
 BrutalEngine.Input.InputService.Text.get -> System.ReadOnlySpan<byte>

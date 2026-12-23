@@ -321,7 +321,7 @@ public sealed partial class RebindTests
     private static InputControl Control(string text) => InputControl.TryParse(text, out InputControl control) ? control : default;
 
     // An action, a binding and a part, unless it is None: "turn 0 Positive".
-    private static BindingSlot Slot(InputService service, string text)
+    internal static BindingSlot Slot(InputService service, string text)
     {
         string[] words = text.Split(' ');
         Assert.True(service.TryGetAction(words[0], out ActionId action));

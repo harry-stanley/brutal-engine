@@ -125,12 +125,12 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
 
     public void Frame(InputBatch batch) => Service.BeginFrame(batch.Events, TimeSpan.Zero);
 
-    /// <summary>Runs frames of key events, each followed by what the action must read after it.</summary>
+    /// <summary>Makes calls, each followed by what the action must read after it. A call is one of <see cref="Call"/>.</summary>
     public void AssertFrames(string action, params string[] framesAndReads)
     {
         for (int i = 0; i < framesAndReads.Length; i += 2)
         {
-            Frame(framesAndReads[i]);
+            Call(framesAndReads[i]);
             Assert.Equal((i, framesAndReads[i + 1]), (i, this[action]));
         }
     }
@@ -139,7 +139,7 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
     /// Makes calls, each followed by what the action must read after it in the frame's view and in that of the fixed steps:
     /// <c>held +1 | idle</c>. A call is <c>step</c>, <c>rebase</c>, <c>push menu</c>, <c>pop menu</c>, or a frame's events.
     /// <c>listen jump key:W</c> starts a rebind of the action's first binding that ignores the controls after it, and
-    /// <c>cancel</c> cancels that.
+    /// <c>cancel</c> cancels that. <c>set move 0 Up key:W</c> binds a slot to a control, and <c>none</c> unbinds it.
     /// </summary>
     public void AssertBothViews(string action, params string[] callsAndReads)
     {
@@ -173,6 +173,10 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
                 break;
             case "cancel":
                 Rebind!.Cancel();
+                break;
+            case "set":
+                BindingSlot slot = RebindTests.Slot(Service, string.Join(' ', words[1..^1]));
+                Service.SetBinding(slot, words[^1] == "none" ? default : Control(words[^1]));
                 break;
             default:
                 Frame(call);
