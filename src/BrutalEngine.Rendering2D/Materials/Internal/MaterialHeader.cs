@@ -243,5 +243,5 @@ internal readonly record struct MaterialHeader
         payload.Slice(header.StringOffset, header.EntryPointLength);
 
     private static EngineError Fail(ErrorKind kind, FormattableString detail) =>
-        new(kind, string.Concat("material payload: ", detail.ToString(CultureInfo.InvariantCulture)));
+        new(kind, string.Concat(MaterialRules.MessagePrefix, detail.ToString(CultureInfo.InvariantCulture)));
 }
