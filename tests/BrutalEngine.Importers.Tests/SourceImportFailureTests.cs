@@ -328,6 +328,51 @@ public sealed class SourceImportFailureTests
         AssertFailed(result, maxReadFiles == 4 ? ErrorKind.InvalidData : ErrorKind.Io, $"{SourcePath}: {message}");
     }
 
+    /// <summary>
+    /// A file system that throws, which it shouldn't, and an importer that catches it and returns success. That is a failure
+    /// like any other: the run succeeds only when the importer got what it asked for after all.
+    /// </summary>
+    [Theory]
+    [InlineData("ReadSource", "opening")]
+    [InlineData("ReadSource", "reading")]
+    [InlineData("ReadSource", "closing")]
+    [InlineData("ReadFile", "opening")]
+    [InlineData("ReadFile", "reading")]
+    [InlineData("ReadFile", "closing")]
+    [InlineData("ResolveAsset", "opening")]
+    [InlineData("ResolveAsset", "reading")]
+    [InlineData("ResolveAsset", "closing")]
+    [InlineData("ListDirectory", "opening")]
+    public void CaughtFileSystemException_FailsTheRun(string call, string where)
+    {
+        Write("res://deep/a.bin", new byte[8]);
+        Write("res://deep/a.bin.meta", _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+        string path = call switch { "ReadSource" => SourcePath, "ReadFile" => "res://deep/a.bin", "ResolveAsset" => "res://deep/a.bin.meta", _ => "res://deep" };
+        TimeoutException thrown = new("a bug");
+
+        foreach (bool triesAgain in (bool[])[false, true])
+        {
+            SourceImportResult result = Run(context =>
+            {
+                _files.OpenException = where == "opening" ? thrown : null;
+                _files.Listed = where == "opening" ? _ => throw thrown : null;
+                _files.ReadError = where == "reading" ? thrown : null;
+                _files.DisposeError = where == "closing" ? thrown : null;
+                Assert.Same(thrown, Record.Exception(() => Ask(context)));
+                _files.OpenException = _files.ReadError = _files.DisposeError = null;
+                _files.Listed = null;
+                Assert.True(!triesAgain || Ask(context));
+                return AddMain(context);
+            });
+
+            Assert.Equal(triesAgain, result.Error is null);
+            Assert.True(triesAgain || result.Error!.Value.Message.Contains(path, StringComparison.Ordinal));
+            Assert.Equal(triesAgain ? 1 : 0, result.Outputs.Count);
+        }
+
+        bool Ask(ImportContext context) => call == "ReadSource" ? context.ReadSource().IsSuccess : Call(context, call, call == "ListDirectory" ? path : "res://deep/a.bin");
+    }
+
     /// <summary>Whether one of the three calls for something other than the source succeeds.</summary>
     private static bool Call(ImportContext context, string call, string path) => call switch
     {

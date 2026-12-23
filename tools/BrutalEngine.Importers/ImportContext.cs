@@ -201,7 +201,8 @@ public sealed class ImportContext
     /// An exception of the file's stream other than an <see cref="IOException"/> or an
     /// <see cref="UnauthorizedAccessException"/> isn't turned into a failure, and neither is any exception that the file
     /// system throws instead of opening the file: it reaches the caller. A stream that was opened is closed, and nothing is
-    /// recorded. Only a <see cref="NotSupportedException"/> from the stream's length has a meaning: it isn't known.
+    /// recorded. An importer that catches it and goes on was told a failure like any other, so the import fails unless it gets
+    /// the file after all. Only a <see cref="NotSupportedException"/> from the stream's length has a meaning: it isn't known.
     /// </para>
     /// </remarks>
     public Result<ReadOnlyMemory<byte>> ReadFile(VfsPath path)
@@ -338,7 +339,7 @@ public sealed class ImportContext
     /// </para>
     /// <para>
     /// An exception that the file system throws reaches the caller, and nothing is recorded. What <see cref="ReadFile"/>
-    /// says about going on after a failure holds here too.
+    /// says about going on after a failure, and after such an exception, holds here too.
     /// </para>
     /// </remarks>
     public Result<IReadOnlyList<VfsEntry>> ListDirectory(VfsPath directory)
@@ -350,7 +351,17 @@ public sealed class ImportContext
             return refused;
         }
 
-        Result<IReadOnlyList<VfsEntry>> listed = _files.List(directory);
+        Result<IReadOnlyList<VfsEntry>> listed;
+        try
+        {
+            listed = _files.List(directory);
+        }
+        catch (Exception exception)
+        {
+            NoteFailure(directory, Threw(directory, exception), isRefused: false);
+            throw;
+        }
+
         if (!listed.TryGetValue(out IReadOnlyList<VfsEntry>? entries))
         {
             EngineError failure = RecordIfAbsent(_reads, directory, listed.Error);
@@ -498,6 +509,10 @@ public sealed class ImportContext
         }
     }
 
+    /// <summary>What the importer was told when the file system threw instead of failing.</summary>
+    private static EngineError Threw(VfsPath path, Exception exception) =>
+        new(ErrorKind.Unspecified, $"'{path}' can't be read: the file system threw {exception.GetType()}");
+
     /// <summary>Whether an import can read a path at all, whatever is there.</summary>
     private static bool IsReadable(VfsPath path) => string.Equals(path.Scheme, "res", StringComparison.Ordinal);
 
@@ -566,8 +581,26 @@ public sealed class ImportContext
     private Result<ReadOnlyMemory<byte>> Read(VfsPath path, FileRole role)
     {
         EngineError? refused = RefuseCall(path, isCounted: role != FileRole.Source);
-        Result<ReadOnlyMemory<byte>> read = refused is { } reason ? reason : ReadWithinLimits(path, role);
+        Result<ReadOnlyMemory<byte>> read;
+        try
+        {
+            read = refused is { } reason ? reason : ReadWithinLimits(path, role);
+        }
+        catch (Exception exception)
+        {
+            // A file system shouldn't throw, but an importer that catches it has no more of the file than after a failure.
+            Note(Threw(path, exception));
+            throw;
+        }
+
         if (read.TryGetError(out EngineError failure))
+        {
+            Note(failure);
+        }
+
+        return read;
+
+        void Note(EngineError failure)
         {
             NoteFailure(path, failure, isRefused: refused is not null);
 
@@ -577,8 +610,6 @@ public sealed class ImportContext
                 _sourceFailure ??= failure;
             }
         }
-
-        return read;
     }
 
     /// <summary>Reads a file that may be opened, held to the limits of its role.</summary>
