@@ -9,7 +9,7 @@ namespace BrutalEngine.Input;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Presses, motion and wheel amounts count while the input window has the focus, from that window and from events that
+/// Presses, motion, wheel amounts and text count while the input window has the focus, from that window and from events that
 /// name no window. Releases always count, from any window, so a key pressed in the game's window and released over another
 /// one doesn't stay down. The window is taken to have the focus at first, and again after a skipped batch, which may have
 /// held the event that gave it back.
@@ -83,7 +83,7 @@ internal sealed class InputDevices
     /// <typeparam name="TListener">The listener's type.</typeparam>
     /// <param name="events">The batch. Read here and not kept.</param>
     /// <param name="listener">
-    /// Told about each key and button that changes, about key repeats and about the wheel. See <see cref="IControlListener"/>.
+    /// Told about each key and button that changes, about key repeats, the wheel and text. See <see cref="IControlListener"/>.
     /// </param>
     public void Apply<TListener>(PlatformEventBatch events, ref TListener listener)
         where TListener : struct, IControlListener
@@ -99,7 +99,7 @@ internal sealed class InputDevices
 
         foreach (ref readonly PlatformEvent platformEvent in events.Events)
         {
-            ApplyEvent(in platformEvent, ref listener);
+            ApplyEvent(in events, in platformEvent, ref listener);
         }
     }
 
@@ -114,7 +114,7 @@ internal sealed class InputDevices
     private static MouseButtons FlagOf(MouseButton button) =>
         button is >= MouseButton.Left and <= MouseButton.X2 ? (MouseButtons)(1 << ((int)button - 1)) : MouseButtons.None;
 
-    private void ApplyEvent<TListener>(in PlatformEvent platformEvent, ref TListener listener)
+    private void ApplyEvent<TListener>(in PlatformEventBatch events, in PlatformEvent platformEvent, ref TListener listener)
         where TListener : struct, IControlListener
     {
         switch (platformEvent.Kind)
@@ -136,6 +136,9 @@ internal sealed class InputDevices
                 break;
             case PlatformEventKind.MouseWheel when IsNewInput(in platformEvent):
                 Scroll(platformEvent.MouseWheel, ref listener);
+                break;
+            case PlatformEventKind.TextInput when IsNewInput(in platformEvent):
+                listener.TextEntered(events.GetText(in platformEvent));
                 break;
             case PlatformEventKind.WindowMouseEntered when IsFromInputWindow(in platformEvent):
                 _isInWindow = true;

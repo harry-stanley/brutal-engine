@@ -133,6 +133,8 @@ BrutalEngine.Input.InputOptions.InitialContexts.init -> void
 BrutalEngine.Input.InputOptions.InputOptions() -> void
 BrutalEngine.Input.InputOptions.Map.get -> BrutalEngine.Input.InputMap!
 BrutalEngine.Input.InputOptions.Map.init -> void
+BrutalEngine.Input.InputOptions.TextCapacityBytes.get -> int
+BrutalEngine.Input.InputOptions.TextCapacityBytes.init -> void
 BrutalEngine.Input.InputOptions.Window.get -> BrutalEngine.Platform.WindowId
 BrutalEngine.Input.InputOptions.Window.init -> void
 BrutalEngine.Input.InputProcessor
@@ -166,7 +168,10 @@ BrutalEngine.Input.InputService.PopContext(BrutalEngine.Input.InputContextId exp
 BrutalEngine.Input.InputService.PushContext(BrutalEngine.Input.InputContextId context) -> void
 BrutalEngine.Input.InputService.Rebase() -> void
 BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
+BrutalEngine.Input.InputService.Text.get -> System.ReadOnlySpan<byte>
+BrutalEngine.Input.InputService.TruncatedTextCount.get -> long
 BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Input.ActionId action) -> bool
+BrutalEngine.Input.InputService.WantsTextInput.get -> bool
 BrutalEngine.Input.InputView
 BrutalEngine.Input.InputView.GetMagnitude(BrutalEngine.Input.ButtonAction action) -> float
 BrutalEngine.Input.InputView.GetPressCount(BrutalEngine.Input.ButtonAction action) -> int

@@ -53,6 +53,27 @@ public sealed partial class InputServiceTests
         Assert.Contains("InputOptions.Map must not be null", noMap.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(1024, true)]
+    [InlineData(1_048_576, true)]
+    [InlineData(1023, false)]
+    [InlineData(1_048_577, false)]
+    [InlineData(0, false)]
+    [InlineData(-1, false)]
+    public void Options_TextCapacity_Range(int bytes, bool isValid)
+    {
+        InputOptions options = new() { Map = Map("player", _onFoot) };
+        Assert.Equal(8192, options.TextCapacityBytes);
+
+        Exception? failure = Record.Exception(() => new InputService(options with { TextCapacityBytes = bytes }));
+
+        var e = failure as ArgumentOutOfRangeException;
+        Assert.Equal(isValid, failure is null);
+        Assert.Equal(isValid, e is null);
+        Assert.Equal(isValid ? null : "options", e?.ParamName);
+        Assert.Contains(isValid ? "" : "InputOptions.TextCapacityBytes must be from 1,024 to 1,048,576", e?.Message ?? "", StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Lookups_ReturnTypedIds_NamesRoundTrip()
     {
@@ -261,6 +282,9 @@ public sealed partial class InputServiceTests
             "PopContext(InputContextId)" => PopContext(service, top),
             "IsContextActive(InputContextId)" => service.IsContextActive(top),
             "get_ContextDepth()" => service.ContextDepth,
+            "get_WantsTextInput()" => service.WantsTextInput,
+            "get_Text()" => service.Text.Length,
+            "get_TruncatedTextCount()" => service.TruncatedTextCount,
             "GetContextAt(Int32)" => service.GetContextAt(valid ? 0 : -1),
             "get_Kind()" => view.Kind,
             "IsPressed(ButtonAction)" => view.IsPressed(button),

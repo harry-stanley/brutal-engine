@@ -33,7 +33,7 @@ public sealed record InputContextDefinition
     public IReadOnlyList<InputActionDefinition> Actions { get; init; } = [];
 
     /// <summary>
-    /// <see langword="true"/> for a context that takes typed text: the contexts below it see no
+    /// <see langword="true"/> for a context that takes typed text (<see cref="InputService.Text"/>): the contexts below it see no
     /// <see cref="ControlKind.Key"/> and no <see cref="ControlKind.Keycode"/> control, whether its own actions bind it or not,
     /// with <see cref="InputActionDefinition.PassThrough"/> or without. Its own actions see the keys they bind.
     /// <see langword="false"/>, the default.
@@ -44,5 +44,10 @@ public sealed record InputContextDefinition
     /// <see langword="true"/> for a modal context, such as a pause menu: while it is active, the contexts below it see
     /// no control. <see langword="false"/>, the default.
     /// </summary>
+    /// <remarks>
+    /// What a context doesn't see reads 0 there. For the mouse's position that is (0, 0), the corner of the window. So a game
+    /// that turns something towards the mouse, and is still drawn below a menu, should read <see cref="InputService.Mouse"/>
+    /// or keep its last value while it is covered.
+    /// </remarks>
     public bool BlocksLowerContexts { get; init; }
 }

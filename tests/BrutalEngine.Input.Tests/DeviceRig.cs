@@ -105,5 +105,7 @@ internal sealed class DeviceRig(WindowId window = default)
             Assert.Equal(rig._wheel, rig.Devices.Wheel);
             rig.NoteOther($"wheel {ButtonRig.Text(amounts)}");
         }
+
+        public void TextEntered(ReadOnlySpan<byte> utf8) => rig.NoteOther($"text {System.Text.Encoding.UTF8.GetString(utf8)}");
     }
 }
