@@ -7,6 +7,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
+    <!-- A loaded texture holds the device's handles (docs/design/assets.md section 9). -->
+    <ProjectReference Include="../BrutalEngine.Graphics/BrutalEngine.Graphics.csproj" />
     <ProjectReference Include="../BrutalEngine.Platform/BrutalEngine.Platform.csproj" />
   </ItemGroup>
 </Project>
