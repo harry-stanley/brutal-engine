@@ -161,12 +161,13 @@ public sealed class DependencyModelTests
                 Assert.Equal(loader.Loaded.Count, loader.Released.Count);
                 Assert.True(loader.Released.Select(released => released.Asset).ToHashSet(ReferenceEqualityComparer.Instance).SetEquals(loader.Loaded));
             },
-            iter: 500,
+            iter: 1_000,
             threads: 1);
 
-        // Whether a load is on its way doesn't depend on the workers: only a call of the owner takes it back.
+        // Every kind of call is reached. With half as many graphs, the rarest, a LoadNow of one that waits, came up at least 6
+        // times in each of 120 runs that were counted.
         string[] expected = ["LoadNow of one on its way", "LoadNow of one that waits", "Release of one on its way", "Release of one that waits"];
-        Assert.All(expected, outcome => Assert.Equal(workers > 0, reached.GetValueOrDefault(outcome) > 10));
+        Assert.All(expected, outcome => Assert.Equal(workers > 0, reached.GetValueOrDefault(outcome) > 0));
     }
 
     // Makes the same call of both, and names what the database had of the asset. The game only uses its own references.
