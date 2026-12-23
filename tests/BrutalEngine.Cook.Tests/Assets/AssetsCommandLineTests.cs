@@ -199,6 +199,8 @@ public sealed class AssetsCommandLineTests
         Assert.Equal(4, parts.Length);
         AssertUsage([verbs[0], "", .. parts[1].Split('\n'), "", .. parts[3].Split('\n')], AssetsCommandLine.Usage);
         Assert.All(Options(parts[1]), o => Assert.DoesNotContain("unknown", Mistake(AssetsCommandLine.TryParse([o, "x"], 8, out _, out string? error), error), StringComparison.Ordinal));
+        AssertUsage([verbs[1].Replace("      ", "Usage:", StringComparison.Ordinal), "", .. parts[2].Split('\n'), "", .. parts[3].Split('\n')], MetaCommandLine.Usage);
+        Assert.All(Options(parts[2]), o => Assert.DoesNotContain("unknown", Mistake(MetaCommandLine.TryParse([o, "x"], out _, out string? error), error), StringComparison.Ordinal));
 
         static void AssertUsage(string[] expected, string usage)
         {
@@ -245,6 +247,9 @@ public sealed class AssetsCommandLineTests
             bool isParsed = AssetsCommandLine.TryParse(args, 8, out AssetsOptions? options, out string? error);
             AssertAnswer(isParsed, options, error);
             _ = AssetsCommandLine.AsksForHelp(args);
+            isParsed = MetaCommandLine.TryParse(args, out MetaOptions? meta, out error);
+            AssertAnswer(isParsed, meta, error);
+            _ = MetaCommandLine.AsksForHelp(args);
         });
 
         static void AssertAnswer(bool isParsed, object? options, string? error)
