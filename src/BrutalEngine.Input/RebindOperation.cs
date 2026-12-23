@@ -1,4 +1,7 @@
+using System.Collections.Generic;
+using System.Numerics;
 using BrutalEngine.Core;
+using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input;
 
@@ -8,8 +11,8 @@ namespace BrutalEngine.Input;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Nothing completes an operation yet: it stays <see cref="RebindState.Listening"/> until it is cancelled, and the actions
-/// read as they do without it.
+/// It listens until the player presses something, or until it is cancelled. <see cref="InputService.StartRebind"/> has the
+/// rules. The operation reports the control and changes no binding.
 /// </para>
 /// <para>
 /// A service has one operation at a time. <see cref="InputService.SetMap"/> cancels it, and so does the next
@@ -82,15 +85,80 @@ public sealed class RebindOperation
     public void Cancel()
     {
         _service.ThrowIfNotOwnerThread("RebindOperation.Cancel");
-        _state = RebindState.Cancelled;
-        _control = default;
+        End(RebindState.Cancelled, default);
     }
 
-    /// <summary>Ends a listening operation with a control. Doesn't check the thread.</summary>
-    /// <param name="control">The control that the player pressed.</param>
-    internal void Complete(InputControl control)
+    /// <summary>Takes a new press of a key. Doesn't check the thread, like the others below.</summary>
+    /// <param name="scancode">The key, one that <see cref="InputDevices"/> tracks.</param>
+    /// <param name="keycode">The keycode of the press.</param>
+    internal void PressKey(Scancode scancode, Keycode keycode)
     {
-        _state = RebindState.Completed;
+        // Not every key has both: a scancode can be without a member, and a keycode 0.
+        InputControl key = InputControl.IsKeyScancode(scancode) ? InputControl.ForKey(scancode) : default;
+        InputControl letter = keycode.Value != 0 ? InputControl.ForKeycode(keycode) : default;
+        bool isByLetter = _request.KeyMode == RebindKeyMode.Keycode;
+        Press(isByLetter ? letter : key, isByLetter ? key : letter);
+    }
+
+    /// <summary>Takes a turn of the wheel: the first whole notch that isn't excluded, X before Y.</summary>
+    /// <param name="notches">The whole notches of one event, negative the other way.</param>
+    internal void TurnWheel(Vector2 notches)
+    {
+        TurnWheel(AxisComponent.X, notches.X);
+        TurnWheel(AxisComponent.Y, notches.Y);
+    }
+
+    /// <summary>Takes a press while the operation listens, and does nothing otherwise.</summary>
+    /// <param name="control">The control that completes it, or default when the press has none.</param>
+    /// <param name="otherName">Another control of the same press, which the lists can name.</param>
+    internal void Press(InputControl control, InputControl otherName = default)
+    {
+        if (_state != RebindState.Listening)
+        {
+            return;
+        }
+
+        if (Has(_request.CancelControls, control, otherName))
+        {
+            End(RebindState.Cancelled, default);
+        }
+        else if (control != default && !Has(_request.ExcludedControls, control, otherName))
+        {
+            End(RebindState.Completed, control);
+        }
+    }
+
+    // The lists never have default in them.
+    private static bool Has(IReadOnlyList<InputControl> list, InputControl control, InputControl otherName)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i] == control || list[i] == otherName)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void TurnWheel(AxisComponent component, float notches)
+    {
+        if (notches != 0f)
+        {
+            Press(InputControl.ForMouseWheelStep(component, notches < 0f));
+        }
+    }
+
+    private void End(RebindState state, InputControl control)
+    {
+        // One that is over never reaches the service, where another one can be listening by now.
+        bool wasListening = _state == RebindState.Listening;
+        _state = state;
         _control = control;
+        if (wasListening)
+        {
+            _service.StopListening();
+        }
     }
 }

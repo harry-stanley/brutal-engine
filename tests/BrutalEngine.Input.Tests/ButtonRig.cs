@@ -21,6 +21,9 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
 {
     public InputService Service { get; } = new(new() { Map = map, InitialContexts = initialContexts });
 
+    /// <summary>The operation of the last <c>listen</c>. Null before the first.</summary>
+    public RebindOperation? Rebind { get; private set; }
+
     /// <summary>The names of the contexts in the stack, the bottom first, with spaces between them.</summary>
     public string Stack => string.Join(
         ' ', Enumerable.Range(0, Service.ContextDepth).Select(depth => Service.GetName(Service.GetContextAt(depth))));
@@ -135,6 +138,8 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
     /// <summary>
     /// Makes calls, each followed by what the action must read after it in the frame's view and in that of the fixed steps:
     /// <c>held +1 | idle</c>. A call is <c>step</c>, <c>rebase</c>, <c>push menu</c>, <c>pop menu</c>, or a frame's events.
+    /// <c>listen jump key:W</c> starts a rebind of the action's first binding that ignores the controls after it, and
+    /// <c>cancel</c> cancels that.
     /// </summary>
     public void AssertBothViews(string action, params string[] callsAndReads)
     {
@@ -161,6 +166,13 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
                 break;
             case "rebase":
                 Service.Rebase();
+                break;
+            case "listen":
+                Assert.True(Service.TryGetAction(words[1], out ActionId action));
+                Rebind = Service.StartRebind(new() { Slot = new(action, 0, CompositePart.None), ExcludedControls = [.. words[2..].Select(Control)] });
+                break;
+            case "cancel":
+                Rebind!.Cancel();
                 break;
             default:
                 Frame(call);

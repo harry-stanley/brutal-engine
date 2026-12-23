@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -10,21 +11,23 @@ using static BrutalEngine.Input.Tests.ButtonRig;
 
 namespace BrutalEngine.Input.Tests;
 
-public sealed class RebindTests
+public sealed partial class RebindTests
 {
     private const string Jump = "jump 0";
 
     private static readonly InputControl _j = InputControl.ForKey(Scancode.J);
 
-    // "full" has the 16 bindings an action can have, "room" one less, and "bare" none.
-    private static readonly InputMap _map = MapOf(Context("game",
+    // The actions are in the second context, which isn't in the stack, as those of a game are for its settings menu. "full" has
+    // the 16 bindings an action can have, "room" one less, and "bare" and "still" none.
+    private static readonly InputMap _map = MapOf(Context("menu", Button("ok", "key:Return")), Context("game",
     [
-        .. Parse("game: jump key:Space or mouse:Left; turn axis1d=key:Q,key:E; move axis2d=key:W,key:S,key:A,key:D;"
+        .. Parse("game: jump key:Space or mouse:Left; turn axis1d=key:Q,keycode:e; move axis2d=key:W,key:S,key:A,key:D;"
             + "look vector2=mouse-delta:X,mouse-delta:Y; throttle mouse-wheel:Y or key:T or mouse-wheel:Y+; pan mouse-position:X")
             .Definition.Contexts[0].Actions,
         Button("full", Letters(16)),
         Button("room", Letters(15)),
         Button("bare"),
+        new() { Name = "still", Kind = ActionKind.Axis1D },
     ]));
 
     // A slot, what else the request has, and what the message says.
@@ -36,6 +39,11 @@ public sealed class RebindTests
         { "bare 1", "", "Slot names binding 1, expected 0 to 0 for action 'bare'" },
         { "room 16", "", "Slot names binding 16, expected 0 to 15 for action 'room'" },
         { "full 16", "", "Slot names binding 16, expected 0 to 15 for action 'full'" },
+
+        // A new binding of an axis isn't offered.
+        { "throttle 4", "", "Slot names binding 4, expected 0 to 2 for action 'throttle'" },
+        { "move -1", "", "Slot names binding -1, expected 0 to 0 for action 'move'" },
+        { "still 1", "", "Slot names binding 1, and action 'still' of kind Axis1D has none" },
 
         // A part that the binding doesn't have.
         { "jump 0 Up", "", "Slot names part Up, expected None for binding 0 of action 'jump'" },
@@ -52,6 +60,9 @@ public sealed class RebindTests
         { "pan 0", "", "Slot holds 'mouse-position:X' in the map" },
         { "throttle 3", "", "Slot names a new binding of action 'throttle' of kind Axis1D" },
         { "move 1", "", "Slot names a new binding of action 'move' of kind Axis2D" },
+        { "still 0", "", "Slot names a new binding of action 'still' of kind Axis1D" },
+        { "throttle 3 X", "", "Slot names a new binding of action 'throttle' of kind Axis1D, and only a Button action can get one" },
+        { "move 1 Up", "", "Slot names a new binding of action 'move' of kind Axis2D" },
 
         { "default", "", "The action id is default(ActionId)" },
         { "foreign", "", "The action id was given out by another input service" },
@@ -64,6 +75,9 @@ public sealed class RebindTests
         { Jump, "cancel key:A none mouse-delta:X", "CancelControls[1] is 'none', expected a key, a mouse button or a wheel step" },
         { Jump, "cancel mouse-wheel:Y", "CancelControls[0] is 'mouse-wheel:Y'" },
         { Jump, "excluded mouse:Left mouse-position:Y", "ExcludedControls[1] is 'mouse-position:Y'" },
+
+        // The slot is checked before the lists.
+        { "jump 3", "cancel mouse-wheel:Y", "Slot names binding 3" },
     };
 
     [Fact]
@@ -141,7 +155,7 @@ public sealed class RebindTests
         RebindOperation last = service.StartRebind(Request(service, Jump));
         AssertRefused();
         Assert.Equal(RebindState.Listening, last.State);
-        last.Complete(_j);
+        last.Press(_j);
         AssertRefused();
         Assert.Equal((RebindState.Completed, _j), (last.State, last.Control));
 
@@ -182,6 +196,13 @@ public sealed class RebindTests
             _ = Assert.Throws<NotSupportedException>(() => ((IList<InputControl>)list)[0] = default);
             Assert.Equal(first, list[0]);
         }
+
+        // What is checked is the copy: this list is right when it is read, and wrong when it is read again.
+        InputService other = new ButtonRig(_map).Service;
+        RebindRequest changing = Request(other, Jump) with { CancelControls = new ChangingList(), ExcludedControls = new ChangingList() };
+        kept = other.StartRebind(changing).Request;
+        Assert.Equal([_j], kept.CancelControls);
+        Assert.Equal([_j], kept.ExcludedControls);
     }
 
     [Fact]
@@ -203,7 +224,7 @@ public sealed class RebindTests
     {
         InputService service = new ButtonRig(_map).Service;
         RebindOperation first = service.StartRebind(Request(service, Jump));
-        first.Complete(_j);
+        first.Press(_j);
         Assert.Equal((RebindState.Completed, _j), (first.State, first.Control));
 
         RebindOperation second = service.StartRebind(Request(service, "jump 1"));
@@ -221,7 +242,7 @@ public sealed class RebindTests
         RebindOperation operation = service.StartRebind(Request(service, Jump));
         if (isCompleted)
         {
-            operation.Complete(_j);
+            operation.Press(_j);
         }
 
         // A map that is refused changes nothing: it has the action with another kind.
@@ -238,19 +259,31 @@ public sealed class RebindTests
     [Fact]
     public void Cancel_Twice_DoesNothing()
     {
-        InputService service = new ButtonRig(_map).Service;
+        ButtonRig rig = new(_map);
+        InputService service = rig.Service;
         RebindOperation first = service.StartRebind(Request(service, Jump));
         first.Cancel();
         Assert.Equal((RebindState.Cancelled, default), (first.State, first.Control));
 
+        // It doesn't reach the next one, which still listens and completes.
         RebindOperation second = service.StartRebind(Request(service, Jump));
         first.Cancel();
-        Assert.Equal((RebindState.Cancelled, RebindState.Listening), (first.State, second.State));
+        _ = Assert.Throws<InvalidOperationException>(() => service.StartRebind(Request(service, Jump)));
+        rig.Frame("+J");
+        Assert.Equal((RebindState.Cancelled, default), (first.State, first.Control));
+        Assert.Equal((RebindState.Completed, _j), (second.State, second.Control));
 
-        second.Complete(_j);
+        // Nor does one that had completed.
+        RebindOperation third = service.StartRebind(Request(service, Jump));
         second.Cancel();
-        second.Cancel();
+        _ = Assert.Throws<InvalidOperationException>(() => service.StartRebind(Request(service, Jump)));
+        rig.Frame("-J +J");
         Assert.Equal((RebindState.Cancelled, default), (second.State, second.Control));
+        Assert.Equal((RebindState.Completed, _j), (third.State, third.Control));
+
+        third.Cancel();
+        third.Cancel();
+        Assert.Equal((RebindState.Cancelled, default), (third.State, third.Control));
     }
 
     [Theory]
@@ -311,5 +344,22 @@ public sealed class RebindTests
             "excluded" => request with { ExcludedControls = controls },
             _ => request,
         };
+    }
+
+    // The J key for whoever reads it first, and a mouse axis after that.
+    private sealed class ChangingList : IReadOnlyList<InputControl>
+    {
+        private int _reads;
+
+        public int Count => 1;
+
+        public InputControl this[int index] => _reads++ == 0 ? _j : InputControl.ForMouseDelta(AxisComponent.X);
+
+        public IEnumerator<InputControl> GetEnumerator()
+        {
+            yield return this[0];
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

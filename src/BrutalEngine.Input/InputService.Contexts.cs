@@ -211,15 +211,17 @@ public sealed partial class InputService
         }
     }
 
+    // An empty stack while a rebind listens, so that every action reads idle and what is held then has to be pressed again.
     private void GiveStackTo(ActionEvaluator evaluator)
     {
         Span<int> places = stackalloc int[MaxContextDepth];
-        for (int depth = 0; depth < _stack.Count; depth++)
+        int count = IsListening ? 0 : _stack.Count;
+        for (int depth = 0; depth < count; depth++)
         {
             places[depth] = PlaceOf(_stack[depth]);
         }
 
-        evaluator.SetStack(places[.._stack.Count]);
+        evaluator.SetStack(places[..count]);
     }
 
     // An evaluator of the current map with the current stack, in which nothing that is down counts.

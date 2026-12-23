@@ -34,6 +34,10 @@ namespace BrutalEngine.Input;
 /// frame. <see cref="WantsTextInput"/> says when the window should ask the OS for it.
 /// </para>
 /// <para>
+/// A settings menu calls <see cref="StartRebind"/> to learn which control the player presses next. Until then every action
+/// reads idle.
+/// </para>
+/// <para>
 /// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>
 /// before each step, after the frame's <see cref="BeginFrame"/>. A frame can have any number of steps, none included, and
 /// each press, release and movement still reaches exactly one of them. Call <see cref="Rebase"/> where the game's input
@@ -210,8 +214,13 @@ public sealed partial class InputService
         ArgumentOutOfRangeException.ThrowIfLessThan(frameDelta, TimeSpan.Zero);
         _evaluator.BeginFrame();
         _text.Clear();
-        ActionListener listener = new(_evaluator, IsTextOnTop ? _text : null);
+        ActionListener listener = new(this, IsTextOnTop ? _text : null);
         _devices.Apply(events, ref listener);
+        if (IsListening)
+        {
+            _devices.ClearAmounts();
+        }
+
         _evaluator.EndFrame(_devices.Motion, _devices.Wheel, _devices.Mouse.Position);
         _frameCount++;
     }
@@ -225,6 +234,7 @@ public sealed partial class InputService
     /// The first step after a batch gets every press and release, all the motion and all the wheel amounts that no step has
     /// had yet, those of frames without a step included. More steps in the same frame get none of them, so nothing is lost and
     /// nothing counts twice. What is held, and where the mouse is, reads the same in all of them: as the last batch left it.
+    /// What moves while an operation of <see cref="StartRebind"/> listens is left out.
     /// </para>
     /// <para>
     /// So the first step after a long time without one, such as a menu or a loading screen, gets everything of that time at
@@ -510,16 +520,34 @@ public sealed partial class InputService
         return new ActionId(slot, _token, actual);
     }
 
-    private readonly struct ActionListener(ActionEvaluator evaluator, FrameText? text) : IControlListener
+    // The evaluator has each press before the rebind does. So when that press ends it, the press is among what is held.
+    private readonly struct ActionListener(InputService service, FrameText? text) : IControlListener
     {
-        public void KeyChanged(Scancode scancode, Keycode keycode, bool isDown) =>
-            evaluator.ChangeKey(scancode, keycode, isDown);
+        public void KeyChanged(Scancode scancode, Keycode keycode, bool isDown)
+        {
+            service._evaluator.ChangeKey(scancode, keycode, isDown);
+            if (isDown)
+            {
+                service._rebind?.PressKey(scancode, keycode);
+            }
+        }
 
-        public void ButtonChanged(MouseButton button, bool isDown) => evaluator.ChangeButton(button, isDown);
+        public void ButtonChanged(MouseButton button, bool isDown)
+        {
+            service._evaluator.ChangeButton(button, isDown);
+            if (isDown)
+            {
+                service._rebind?.Press(InputControl.ForMouseButton(button));
+            }
+        }
 
-        public void KeyRepeated(Scancode scancode, Keycode keycode) => evaluator.RepeatKey(scancode, keycode);
+        public void KeyRepeated(Scancode scancode, Keycode keycode) => service._evaluator.RepeatKey(scancode, keycode);
 
-        public void WheelTurned(Vector2 amounts) => evaluator.TurnWheel(amounts);
+        public void WheelTurned(Vector2 amounts)
+        {
+            Vector2 notches = service._evaluator.TurnWheel(amounts);
+            service._rebind?.TurnWheel(notches);
+        }
 
         public void TextEntered(ReadOnlySpan<byte> utf8) => text?.Append(utf8);
     }

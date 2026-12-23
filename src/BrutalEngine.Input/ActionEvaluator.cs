@@ -314,11 +314,8 @@ internal sealed class ActionEvaluator
     /// forgets the part of a notch gathered the other way.
     /// </summary>
     /// <param name="amounts">The amounts of one event, both finite.</param>
-    public void TurnWheel(Vector2 amounts)
-    {
-        TurnWheel(AxisComponent.X, amounts.X);
-        TurnWheel(AxisComponent.Y, amounts.Y);
-    }
+    /// <returns>The whole notches that it completed on each axis, negative the other way.</returns>
+    public Vector2 TurnWheel(Vector2 amounts) => new(TurnWheel(AxisComponent.X, amounts.X), TurnWheel(AxisComponent.Y, amounts.Y));
 
     /// <summary>
     /// Ends a frame, after its last event: evaluates the axis actions, from the keys and mouse buttons as they are now and
@@ -475,7 +472,7 @@ internal sealed class ActionEvaluator
         }
     }
 
-    private void TurnWheel(AxisComponent component, float amount)
+    private float TurnWheel(AxisComponent component, float amount)
     {
         ref float partial = ref _partialNotches[(int)component];
         float turned = MathF.Sign(partial) == -MathF.Sign(amount) ? amount : partial + amount;
@@ -493,6 +490,8 @@ internal sealed class ActionEvaluator
 
             Hold(control, isDown: false);
         }
+
+        return notches;
     }
 
     private float MagnitudeOf(int button, ReadOnlySpan<int> bindings) => MathF.Abs(Evaluate(button, bindings).X);
