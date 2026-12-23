@@ -12,5 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/BrutalEngine.Assets/BrutalEngine.Assets.csproj" />
+    <!-- The fake graphics backend: only a device makes a texture handle that isn't null. -->
+    <ProjectReference Include="../TestUtilities/TestUtilities.csproj" />
   </ItemGroup>
 </Project>

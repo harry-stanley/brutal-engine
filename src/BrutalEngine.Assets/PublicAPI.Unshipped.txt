@@ -99,6 +99,13 @@ BrutalEngine.Assets.Loaders.BytesLoader.Kind.get -> BrutalEngine.Assets.AssetKin
 BrutalEngine.Assets.Loaders.BytesLoader.Load(in BrutalEngine.Assets.AssetLoadContext context) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Loaders.BytesAsset!>
 BrutalEngine.Assets.Loaders.BytesLoader.Release(BrutalEngine.Assets.Loaders.BytesAsset! asset, BrutalEngine.Assets.AssetReleaseReason reason) -> void
 BrutalEngine.Assets.Loaders.BytesLoader.Traits.get -> BrutalEngine.Assets.AssetLoaderTraits
+BrutalEngine.Assets.Loaders.TextureAsset
+BrutalEngine.Assets.Loaders.TextureAsset.Format.get -> BrutalEngine.Graphics.TextureFormat
+BrutalEngine.Assets.Loaders.TextureAsset.Height.get -> int
+BrutalEngine.Assets.Loaders.TextureAsset.Texture.get -> BrutalEngine.Graphics.TextureHandle
+BrutalEngine.Assets.Loaders.TextureAsset.TextureAsset(BrutalEngine.Graphics.TextureHandle texture, BrutalEngine.Graphics.TextureViewHandle view, int width, int height, BrutalEngine.Graphics.TextureFormat format) -> void
+BrutalEngine.Assets.Loaders.TextureAsset.View.get -> BrutalEngine.Graphics.TextureViewHandle
+BrutalEngine.Assets.Loaders.TextureAsset.Width.get -> int
 BrutalEngine.Assets.Packs.AssetPack
 BrutalEngine.Assets.Packs.AssetPack.Dispose() -> void
 BrutalEngine.Assets.Packs.AssetPack.EntryCount.get -> int

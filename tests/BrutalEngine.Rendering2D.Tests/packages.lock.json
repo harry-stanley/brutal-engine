@@ -330,6 +330,7 @@
         "type": "Project",
         "dependencies": {
           "BrutalEngine.Core": "[1.0.0, )",
+          "BrutalEngine.Graphics": "[1.0.0, )",
           "BrutalEngine.Platform": "[1.0.0, )"
         }
       },
