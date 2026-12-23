@@ -251,10 +251,14 @@ public sealed class ApplySetupTests
     [InlineData("full queue", 0)]
     [InlineData("full queue", 1)]
     [InlineData("full queue", 3)]
+    [InlineData("factory throws", 0)]
+    [InlineData("factory returns null", 0)]
+    [InlineData("Prepare throws", 0)]
     public void Failure_KeepsTheOldSetup(string failure, int failAfter)
     {
         // The new setup has a block for its buses and one for each of two limiters. A full queue has to grow before them. The
-        // cave isn't in the new setup, so its handle would be stale if anything had changed.
+        // cave isn't in the new setup, so its handle would be stale if anything had changed. The custom effects are made before
+        // the limiters and after them.
         float[] noise = ResamplerTests.Noise(8 * Mixer.BlockSamples);
         AudioEffectSettings held = At(AudioEffectKind.LowPass, 1);
         using BusEffect alone = Make(held);
@@ -273,11 +277,22 @@ public sealed class ApplySetupTests
         AudioMixerSetup given = rig.Engine.Setup;
         int blocks = rig.EngineMemory.LiveAllocationCount;
         int staged = rig.Engine.StagedCommands;
-        AudioBusSetup limited = new() { Name = "new", Volume = failure == "invalid" ? 5f : 1f, Effects = [At(AudioEffectKind.Limiter, 1), At(AudioEffectKind.Limiter, 2)] };
+        AudioBusSetup limited = new() { Name = "new", Volume = failure == "invalid" ? 5f : 1f, Effects = [AudioEffectSettings.Custom("echo"), At(AudioEffectKind.Limiter, 1), At(AudioEffectKind.Limiter, 2), AudioEffectSettings.Custom("last")] };
+        List<GameEffect> made = [];
+        Dictionary<string, Func<IAudioEffect>> factories = new()
+        {
+            ["echo"] = () => Keep(new GameEffect("echo", [])),
+            ["last"] = () => failure switch
+            {
+                "factory throws" => throw new NotSupportedException("The factory can't."),
+                "factory returns null" => null!,
+                _ => Keep(new GameEffect("last", [], failure == "Prepare throws" ? "Prepare" : null)),
+            },
+        };
         rig.Allocator.FailAfter = failure is "memory" or "full queue" ? failAfter : -1;
 
         Result result = default;
-        Exception? thrown = Record.Exception(() => result = rig.Engine.ApplySetup(failure == "null" ? null! : Setup(limited), null));
+        Exception? thrown = Record.Exception(() => result = rig.Engine.ApplySetup(failure == "null" ? null! : Setup(limited), factories));
 
         Assert.StartsWith(
             failure switch
@@ -285,16 +300,27 @@ public sealed class ApplySetupTests
                 "invalid" => "InvalidData: mixer setup: bus 0 'new': Volume is 5, expected 0 to 4",
                 "null" => "ArgumentNullException",
                 "full table" => "Unavailable: 512 effect changes are waiting for the mixer",
+                "factory throws" => "NotSupportedException: The factory can't.",
+                "factory returns null" => "InvalidOperationException: The factory of the custom effect 'last' returned null.",
+                "Prepare throws" => "NotSupportedException: last can't Prepare 48000 2 256.",
                 _ => "InsufficientMemoryException",
             },
-            thrown is null ? $"{result.Error.Kind}: {result.Error.Message}" : thrown.GetType().Name,
+            thrown is null ? $"{result.Error.Kind}: {result.Error.Message}" : $"{thrown.GetType().Name}: {thrown.Message}",
             StringComparison.Ordinal);
         Assert.Same(given, rig.Engine.Setup);
         Assert.Equal((blocks, staged), (rig.EngineMemory.LiveAllocationCount, rig.Engine.StagedCommands));
         Assert.Equal((music, cave), (rig.Engine.GetBus("music"), rig.Engine.GetBus("cave")));
         Assert.True(rig.Engine.SetBusEffect(cave, 0, default).IsSuccess);
         Assert.False(rig.Engine.TryGetBus("new", out _));
+        Assert.Equal(failure == "Prepare throws" ? 2 : failure.StartsWith("factory", StringComparison.Ordinal) ? 1 : made.Count, made.Count);
+        Assert.All(made, effect => Assert.Equal((1, 0), (effect.Disposals, effect.Blocks)));
         AssertOldEffectGoesOn(rig, alone, noise);
+
+        GameEffect Keep(GameEffect effect)
+        {
+            made.Add(effect);
+            return effect;
+        }
     }
 
     [Fact]

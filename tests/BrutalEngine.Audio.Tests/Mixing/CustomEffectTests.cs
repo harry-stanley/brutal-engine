@@ -99,6 +99,95 @@ public sealed class CustomEffectTests
         Assert.Empty(rig.Log);
     }
 
+    [Theory]
+    [InlineData("Process", 3f, 1f, 2f, 2)]
+    [InlineData("Reset", 1f, 2f, 2f, 0)]
+    public void Throwing_IsBypassed(string method, float first, float second, float third, int blocks)
+    {
+        // The effect doubles music, and ui sounds beside it. When it throws, ui alone is heard for a block, then music as it is.
+        List<GameEffect> made = [];
+        string? throwsIn = method;
+        Dictionary<string, Func<IAudioEffect>> factories = Factory("echo", () => Keep(made, new GameEffect("echo", [], throwsIn)));
+        using EngineRig rig = new();
+        _ = PlayOnMusic(rig, Ones(4_000));
+        _ = rig.Engine.Play(rig.Clip(ClipPayloadWriter.Float32(2, Ones(4_000))), new AudioPlayOptions { Bus = rig.Engine.GetBus("ui") });
+        Assert.True(rig.Apply(Music(_echo), factories).IsSuccess);
+        rig.Engine.Update();
+        foreach (float expected in (float[])[first, second, third])
+        {
+            AssertFrames(256, _ => (expected, expected), rig.Render(256));
+        }
+
+        Assert.Empty(rig.Log);
+        rig.Engine.Update();
+        rig.Engine.Update();
+        Assert.StartsWith(
+            $"Error Audio: The custom effect 'echo' in slot 0 of bus 'music' threw, so the slot passes sound through until the next ApplySetup: System.NotSupportedException: echo can't {method}",
+            Assert.Single(rig.Log),
+            StringComparison.Ordinal);
+        Assert.Equal(blocks, Assert.Single(made).Blocks);
+
+        throwsIn = null;
+        Assert.True(rig.Apply(Music(_echo), factories).IsSuccess);
+        rig.Engine.Update();
+        AssertFrames(256, _ => (3f, 3f), rig.Render(256));
+        rig.Engine.Update();
+        Assert.Equal([1, 0], made.Select(effect => effect.Disposals));
+        _ = Assert.Single(rig.Log);
+    }
+
+    [Fact]
+    public void FailureBeforeDispose_IsLogged()
+    {
+        // No update comes between the exception and the end of the engine.
+        EngineRig rig = new();
+        using (rig)
+        {
+            Assert.True(rig.Apply(Music(_echo), Factory("echo", () => new GameEffect("echo", [], "Reset"))).IsSuccess);
+            rig.Engine.Update();
+            _ = rig.Render(256);
+            Assert.Empty(rig.Log);
+        }
+
+        Assert.Contains("echo can't Reset", Assert.Single(rig.Log), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Update")]
+    [InlineData("Dispose")]
+    [InlineData("Dispose with a waiting swap")]
+    public void DisposeThrows_OthersAreDisposed(string when)
+    {
+        // The effects in slots 0 and 3 throw. The rig checks that the limiter between them and the buses are freed.
+        List<GameEffect> made = [];
+        Dictionary<string, Func<IAudioEffect>> factories = Factory("echo", () => Keep(made, new GameEffect("echo", [], "Dispose")));
+        factories.Add("crush", () => Keep(made, new GameEffect("crush", [])));
+        EngineRig rig = new();
+        using (rig)
+        {
+            Assert.True(rig.Apply(Music(_echo, At(AudioEffectKind.Limiter, 1), AudioEffectSettings.Custom("crush"), _echo), factories).IsSuccess);
+            rig.Engine.Update();
+            _ = rig.Render(256);
+            Assert.True(when == "Dispose" || rig.Apply(Music()).IsSuccess);
+            if (when == "Update")
+            {
+                rig.Engine.Update();
+                _ = rig.Render(256);
+                Assert.Equal([0, 0, 0], made.Select(effect => effect.Disposals));
+                rig.Engine.Update();
+                Assert.Equal([1, 1, 1], made.Select(effect => effect.Disposals));
+            }
+        }
+
+        Assert.Equal([1, 1, 1], made.Select(effect => effect.Disposals));
+        Assert.Equal(
+            [
+                "Error Audio: The custom effect 'echo' in slot 0 of bus 'music' threw when it was disposed: System.NotSupportedException: echo can't Dispose.",
+                "Error Audio: The custom effect 'echo' in slot 3 of bus 'music' threw when it was disposed: System.NotSupportedException: echo can't Dispose.",
+            ],
+            rig.Log.Select(line => line.Split('\n')[0].TrimEnd('\r')));
+    }
+
     [Fact]
     public void SwapsBeforeARender_DisposeEachOnce()
     {
@@ -182,6 +271,33 @@ public sealed class CustomEffectTests
             }
 
             Assert.False(reference.IsAlive);
+        }
+    }
+
+    [Fact]
+    public void Running_DoesNotAllocate()
+    {
+        using EngineRig rig = new();
+        Assert.True(rig.Apply(Music(_echo, _echo), Factory("echo", () => new Bitcrush())).IsSuccess);
+        _ = PlayOnMusic(rig, ResamplerTests.Noise(1_000), loops: -1);
+        float[] block = new float[Mixer.BlockSamples];
+
+        // Warm up the exact calls first, so first-use runtime work isn't counted.
+        Run(20);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Run(1_000);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.NotEqual(0f, block.Max());
+
+        void Run(int blocks)
+        {
+            for (int i = 0; i < blocks; i++)
+            {
+                rig.Engine.Update();
+                rig.RenderInto(block);
+            }
         }
     }
 
