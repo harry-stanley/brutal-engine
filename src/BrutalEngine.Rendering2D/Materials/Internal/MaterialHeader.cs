@@ -1,9 +1,9 @@
 using System;
 using System.Buffers.Binary;
-using System.Globalization;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Graphics;
+using static System.FormattableString;
 
 namespace BrutalEngine.Rendering2D.Materials.Internal;
 
@@ -28,6 +28,9 @@ internal readonly record struct MaterialHeader
     /// <summary>The size of a texture's record in bytes.</summary>
     internal const int TextureSize = 24;
 
+    /// <summary>The payload version that is read and written.</summary>
+    internal const int SupportedVersion = 1;
+
     // The offsets of the fields; Version is at 0.
     private const int KindOffset = 2;
     private const int BlendOffset = 3;
@@ -39,11 +42,6 @@ internal readonly record struct MaterialHeader
     private const int EntryPointLengthOffset = 24;
     private const int ReservedFieldOffset = 26;
     private const int StringBytesOffset = 28;
-
-    private const int SupportedVersion = 1;
-    private const int MaxParameters = 16;
-    private const int MaxTextures = 4;
-    private const int MaxEntryPointLength = 64;
 
     /// <summary>Which shader the material draws with.</summary>
     public MaterialKind Kind { get; init; }
@@ -103,91 +101,36 @@ internal readonly record struct MaterialHeader
     {
         if (payload.Length < Size)
         {
-            return Fail(ErrorKind.InvalidData, $"length {payload.Length}, shorter than the {Size}-byte header");
+            return Fail(Invariant($"length {payload.Length}, shorter than the {Size}-byte header"));
         }
 
         ushort version = BinaryPrimitives.ReadUInt16LittleEndian(payload);
         if (version == 0)
         {
-            return Fail(ErrorKind.InvalidData, $"Version 0, expected {SupportedVersion}");
+            return Fail(Invariant($"Version 0, expected {SupportedVersion}"));
         }
 
         if (version > SupportedVersion)
         {
-            return Fail(ErrorKind.Unsupported, $"Version {version}, newer than this engine reads ({SupportedVersion})");
+            return Fail(Invariant($"Version {version}, newer than this engine reads ({SupportedVersion})"), ErrorKind.Unsupported);
         }
 
         byte kind = payload[KindOffset];
-        if (kind > (byte)MaterialKind.SdfText)
-        {
-            return Fail(ErrorKind.InvalidData, $"Kind {kind}, expected 0 (custom), 1 (bitmap text) or 2 (SDF text)");
-        }
-
-        // Any other value is a built-in kind from here on.
-        bool isCustom = kind == (byte)MaterialKind.Custom;
         byte blend = payload[BlendOffset];
-        if (blend > (byte)MaterialBlend.Opaque)
-        {
-            return Fail(ErrorKind.InvalidData, $"Blend {blend}, expected 0 (premultiplied alpha), 1 (additive) or 2 (opaque)");
-        }
-
         byte filter = payload[FilterOffset];
-        if (isCustom && filter > (byte)Filter.Linear)
-        {
-            return Fail(ErrorKind.InvalidData, $"Filter {filter}, expected 0 (nearest) or 1 (linear)");
-        }
-
-        if (!isCustom && filter != (byte)Filter.Linear)
-        {
-            return Fail(ErrorKind.InvalidData, $"Filter {filter}, expected 1 (linear) for a built-in kind");
-        }
-
         byte parameters = payload[ParameterCountOffset];
-        if (parameters > MaxParameters)
-        {
-            return Fail(ErrorKind.InvalidData, $"ParameterCount {parameters}, expected 0 to {MaxParameters}");
-        }
-
         byte textures = payload[TextureCountOffset];
-        if (isCustom && textures > MaxTextures)
-        {
-            return Fail(ErrorKind.InvalidData, $"TextureCount {textures}, expected 0 to {MaxTextures}");
-        }
-
-        if (!isCustom && textures != 0)
-        {
-            return Fail(ErrorKind.InvalidData, $"TextureCount {textures}, expected 0 for a built-in kind");
-        }
-
         byte reservedByte = payload[ReservedByteOffset];
-        if (reservedByte != 0)
-        {
-            return Fail(ErrorKind.InvalidData, $"Reserved at {ReservedByteOffset} is 0x{reservedByte:x2}, expected 0");
-        }
-
         ushort reservedField = BinaryPrimitives.ReadUInt16LittleEndian(payload[ReservedFieldOffset..]);
-        if (reservedField != 0)
-        {
-            return Fail(ErrorKind.InvalidData, $"Reserved at {ReservedFieldOffset} is 0x{reservedField:x4}, expected 0");
-        }
-
         var shader = AssetId.ReadBytes(payload[ShaderOffset..]);
-        if (isCustom == shader.IsNone)
-        {
-            return isCustom
-                ? Fail(ErrorKind.InvalidData, $"Shader is none, expected an asset's id for a custom material")
-                : Fail(ErrorKind.InvalidData, $"Shader {shader}, expected none for a built-in kind");
-        }
-
         ushort entryPointLength = BinaryPrimitives.ReadUInt16LittleEndian(payload[EntryPointLengthOffset..]);
-        if (isCustom && entryPointLength is 0 or > MaxEntryPointLength)
+        string? problem = MaterialRules.HeaderProblem(kind, blend, filter, parameters, textures)
+            ?? (reservedByte == 0 ? null : Invariant($"Reserved at {ReservedByteOffset} is 0x{reservedByte:x2}, expected 0"))
+            ?? (reservedField == 0 ? null : Invariant($"Reserved at {ReservedFieldOffset} is 0x{reservedField:x4}, expected 0"))
+            ?? MaterialRules.ShaderProblem((MaterialKind)kind, shader, entryPointLength);
+        if (problem is not null)
         {
-            return Fail(ErrorKind.InvalidData, $"EntryPointLength {entryPointLength}, expected 1 to {MaxEntryPointLength} for a custom material");
-        }
-
-        if (!isCustom && entryPointLength != 0)
-        {
-            return Fail(ErrorKind.InvalidData, $"EntryPointLength {entryPointLength}, expected 0 for a built-in kind");
+            return Fail(problem);
         }
 
         // 64-bit, so that no number of string bytes can make the sum wrap to the payload's length.
@@ -195,14 +138,13 @@ internal readonly record struct MaterialHeader
         long length = Size + (ParameterSize * parameters) + (TextureSize * textures) + (long)stringBytes;
         if (payload.Length != length)
         {
-            return Fail(
-                ErrorKind.InvalidData,
-                $"length {payload.Length}, expected {length} ({Size} + {ParameterSize} x {parameters} parameters + {TextureSize} x {textures} textures + {stringBytes} string bytes)");
+            return Fail(Invariant(
+                $"length {payload.Length}, expected {length} ({Size} + {ParameterSize} x {parameters} parameters + {TextureSize} x {textures} textures + {stringBytes} string bytes)"));
         }
 
         if (entryPointLength > stringBytes)
         {
-            return Fail(ErrorKind.InvalidData, $"EntryPointLength {entryPointLength}, expected at most the {stringBytes} string bytes");
+            return Fail(Invariant($"EntryPointLength {entryPointLength}, expected at most the {stringBytes} string bytes"));
         }
 
         MaterialHeader header = new()
@@ -216,19 +158,8 @@ internal readonly record struct MaterialHeader
             EntryPointLength = entryPointLength,
             StringBytes = (int)stringBytes,
         };
-        ReadOnlySpan<byte> entryPoint = EntryPoint(payload, header);
-        for (int i = 0; i < entryPoint.Length; i++)
-        {
-            char c = (char)entryPoint[i];
-            if (c != '_' && !char.IsAsciiLetter(c) && (i == 0 || !char.IsAsciiDigit(c)))
-            {
-                return Fail(
-                    ErrorKind.InvalidData,
-                    $"EntryPoint byte {i} is 0x{entryPoint[i]:x2}, expected ASCII letters, digits and underscores, not starting with a digit");
-            }
-        }
-
-        return header;
+        problem = MaterialRules.EntryPointBytesProblem(EntryPoint(payload, header));
+        return problem is null ? header : Fail(problem);
     }
 
     /// <summary>The bytes of the entry point's name, ASCII; none for a built-in kind.</summary>
@@ -242,6 +173,6 @@ internal readonly record struct MaterialHeader
     internal static ReadOnlySpan<byte> EntryPoint(ReadOnlySpan<byte> payload, in MaterialHeader header) =>
         payload.Slice(header.StringOffset, header.EntryPointLength);
 
-    private static EngineError Fail(ErrorKind kind, FormattableString detail) =>
-        new(kind, string.Concat(MaterialRules.MessagePrefix, detail.ToString(CultureInfo.InvariantCulture)));
+    private static EngineError Fail(string problem, ErrorKind kind = ErrorKind.InvalidData) =>
+        new(kind, MaterialRules.MessagePrefix + problem);
 }
