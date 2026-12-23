@@ -11,7 +11,7 @@ public sealed partial class InputService
 
     /// <summary>
     /// Whether the context on top of the stack takes typed text (<see cref="InputContextDefinition.TextEntry"/>). Changes at a
-    /// push or a pop, without waiting for the next frame.
+    /// push, a pop or <see cref="SetMap"/>, without waiting for the next frame.
     /// </summary>
     /// <remarks>
     /// An OS sends text only to a window that has asked for it. So call <see cref="IWindow.StartTextInput"/> on the input
@@ -36,6 +36,13 @@ public sealed partial class InputService
     /// <para>
     /// The context that was on top at that call is the one that counts: a later push or pop changes this from the next frame
     /// on. Text counts from the input window (<see cref="InputOptions.Window"/>) while it has the focus, like a key press.
+    /// </para>
+    /// <para>
+    /// Text isn't held back like a held key: when the key that opened a chat box is still down and repeats, its character
+    /// arrives here. Open the box when the key is released to avoid that.
+    /// </para>
+    /// <para>
+    /// The text belongs to the frame, and nothing keeps it for the fixed steps. So read it once per frame, not in a step.
     /// </para>
     /// <para>
     /// The bytes are the service's own, and valid until the next <see cref="BeginFrame"/>, <see cref="Rebase"/> or
