@@ -3,29 +3,32 @@ using System.Diagnostics.CodeAnalysis;
 namespace BrutalEngine.Audio.Effects;
 
 /// <summary>
-/// The settings of a compressor, which will turn a bus down while it is louder than a threshold (docs/design/audio.md
+/// The settings of a compressor, which turns a bus down while it is louder than a threshold (docs/design/audio.md
 /// section 1, "Mixer setup and effects", and section 3, "The DSP set").
 /// </summary>
 /// <param name="ThresholdDb">
-/// The level above which the compressor will turn the sound down, in dB relative to full scale, from -60 to 0.
+/// The level above which the compressor turns the sound down, in dB relative to full scale, from -60 to 0. The louder side
+/// of the bus counts, for both.
 /// </param>
 /// <param name="Ratio">
-/// How strongly the level above the threshold will be reduced, a number without a unit, from 1 to 20: 1 changes nothing,
-/// and at 2 a sound 6 dB above the threshold will come out 3 dB above it.
+/// How strongly the level above the threshold is reduced, a number without a unit, from 1 to 20: 1 changes nothing, and at
+/// 2 a sound 6 dB above the threshold comes out 3 dB above it.
 /// </param>
 /// <param name="AttackMs">
-/// The time constant, in milliseconds, with which the reduction will set in when the sound gets louder, from 0.1 to 100.
+/// The time constant, in milliseconds, with which the reduction sets in when the sound gets louder, from 0.1 to 100: after
+/// this time 63 % of it is in. A shorter peak passes nearly unreduced.
 /// </param>
 /// <param name="ReleaseMs">
-/// The time constant, in milliseconds, with which the reduction will fade when the sound gets quieter, from 10 to 2,000.
+/// The time constant, in milliseconds, with which the reduction fades when the sound gets quieter, from 10 to 2,000: after
+/// this time 63 % of it is gone.
 /// </param>
 /// <param name="MakeupDb">
-/// The gain that will be added after the reduction, in dB, from 0 to 24: 0 adds none.
+/// The gain added after the reduction, in dB, from 0 to 24: 0 adds none. It applies to a sound below the threshold too.
 /// </param>
 /// <remarks>
 /// <para>
 /// A plain value: setting a field checks nothing. The ranges above, edges included, are the ones
-/// <see cref="AudioMixerSetup.FromJson"/> checks; the engine runs no compressor yet.
+/// <see cref="AudioMixerSetup.FromJson"/> checks.
 /// </para>
 /// <para>
 /// Construct it with every value: <c>default(CompressorSettings)</c> isn't valid, because its <see cref="Ratio"/>,
