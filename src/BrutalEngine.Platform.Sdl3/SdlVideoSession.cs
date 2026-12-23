@@ -164,8 +164,9 @@ internal sealed class SdlVideoSession : IDisposable
 
     /// <summary>
     /// Stops SDL's gamepad and video subsystems (<c>SDL_QuitSubSystem</c>), resets the hints the session set
-    /// (<c>SDL_ResetHint</c>), then stops SDL (<c>SDL_Quit</c>) only when no other SDL subsystem is running, and ends the
-    /// session; once, later calls do nothing. A hint SDL doesn't have to reset (the environment variable of the same name
+    /// (<c>SDL_ResetHint</c>), the gamepads' background hint only while it still has the session's value, then stops SDL
+    /// (<c>SDL_Quit</c>) only when no other SDL subsystem is running, and ends the session; once, later calls do nothing.
+    /// A video driver or Vulkan library hint that SDL doesn't have to reset (the environment variable of the same name
     /// refused it) is logged at <see cref="LogLevel.Debug"/>, after every SDL call. Whatever the logger's
     /// <see cref="LoggerOptions.TimeProvider"/> throws for that line propagates, after SDL video is stopped and the
     /// session ended, so another session can start.

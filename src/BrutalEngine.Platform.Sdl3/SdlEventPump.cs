@@ -143,8 +143,8 @@ internal sealed class SdlEventPump
     /// fakes.
     /// </summary>
     /// <remarks>
-    /// Called on the pumping thread, once per event. Each call returns whether the event is about a gamepad the platform
-    /// holds, and the pump passes on only those events. May allocate.
+    /// Called on the pumping thread, once per event. Each call returns whether the pump passes the event on: only one about
+    /// a gamepad the platform holds, and not a second added event for it. May allocate.
     /// </remarks>
     internal interface IGamepadEvents
     {
