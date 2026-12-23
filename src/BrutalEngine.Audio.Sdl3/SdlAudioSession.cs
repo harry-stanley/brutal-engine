@@ -19,6 +19,7 @@ internal sealed class SdlAudioSession : IAudioBackend
 
     private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly StartSteps _steps;
+    private readonly string? _driver;
     private readonly LogCategory _log;
     private readonly INativeAllocator _allocator;
 
@@ -31,9 +32,10 @@ internal sealed class SdlAudioSession : IAudioBackend
     // Volatile, because CreateDecoder reads it on any thread.
     private volatile bool _disposed;
 
-    private SdlAudioSession(StartSteps steps, LogCategory log, string? startError, INativeAllocator allocator)
+    private SdlAudioSession(StartSteps steps, string? driver, LogCategory log, string? startError, INativeAllocator allocator)
     {
         _steps = steps;
+        _driver = driver;
         _log = log;
         _allocator = allocator;
         _startError = startError;
@@ -126,11 +128,11 @@ internal sealed class SdlAudioSession : IAudioBackend
                 log.Warning($"SDL's audio subsystem didn't start, so no playback device can be opened: {startError}");
             }
 
-            return new Result<IAudioBackend>(new SdlAudioSession(steps, log, startError, allocator));
+            return new Result<IAudioBackend>(new SdlAudioSession(steps, options.Driver, log, startError, allocator));
         }
         catch
         {
-            Stop(steps);
+            Stop(steps, options.Driver);
             throw;
         }
     }
@@ -221,11 +223,26 @@ internal sealed class SdlAudioSession : IAudioBackend
 
         _disposed = true;
         _device?.Dispose();
-        Stop(_steps);
+        Stop(_steps, _driver);
+    }
+
+    /// <summary>Resets a hint this backend set, but only while its value is still the one it set.</summary>
+    /// <param name="name">The hint.</param>
+    /// <param name="value">The value the backend set and SDL took.</param>
+    /// <remarks>
+    /// SDL_ResetHint deletes any value, whoever set it. Another user who set the very same one since can't be told apart.
+    /// </remarks>
+    internal static void ResetHint(string name, string value)
+    {
+        if (Sdl.PInvoke.GetHint(name) == value)
+        {
+            // SDL has just given the value, so it has one to reset and the status says nothing new.
+            _ = Sdl.PInvoke.ResetHint(name);
+        }
     }
 
     // Teardown returns nothing to check, and writes no log line, so a throwing logger can't stop it part-way.
-    private static void Stop(StartSteps steps)
+    private static void Stop(StartSteps steps, string? driver)
     {
         if ((steps & StartSteps.Subsystem) != 0)
         {
@@ -234,8 +251,7 @@ internal sealed class SdlAudioSession : IAudioBackend
 
         if ((steps & StartSteps.DriverHint) != 0)
         {
-            // False only when SDL has no such hint any more, because another user stopped SDL: nothing is left to undo.
-            _ = Sdl.PInvoke.ResetHint(DriverHint);
+            ResetHint(DriverHint, driver!);
         }
 
         if ((steps & StartSteps.Mixer) != 0)

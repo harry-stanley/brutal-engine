@@ -235,6 +235,21 @@ public sealed class SdlAudioBackendTests : IDisposable
         Assert.Equal([MissingRefused, DummyRunning], _sink.Entries);
     }
 
+    // SDL_ResetHint would delete it, and a hint belongs to whoever set it last.
+    [Fact]
+    public void Dispose_DriverSetElsewhereMeanwhile_KeepsTheirs()
+    {
+        // Keeps SDL running after the backend: SDL_Quit would clear the hint.
+        using OtherSdlUser events = new(SdlInitFlags.Events);
+        events.Start();
+        using IAudioBackend backend = Create("dummy");
+        Assert.NotEqual(0, Sdl.PInvoke.SetHint(DriverVariable, "disk"));
+
+        backend.Dispose();
+
+        Assert.Equal("disk", Sdl.PInvoke.GetHint(DriverVariable));
+    }
+
     [Fact]
     public void Create_MixerInitFails_IsNative()
     {
