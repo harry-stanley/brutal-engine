@@ -550,6 +550,75 @@ public sealed class LoadQueueTests : IDisposable
         Assert.False(database.TryGetRecord(Id(3), out _));
     }
 
+    // The game has a handle of asset 1, which it loads now, and none of asset 2, which throws.
+    [Fact]
+    public void LoadNow_ExceptionInADependency_FailsTheQueuedAsset()
+    {
+        using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
+        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        database.RegisterLoader(_heroes);
+        database.MountPack(Open(new MemoryStream(PackWriter.Write(ReadPack("1:2 2:"))))).ThrowIfFailed();
+        AssetHandle<Hero> hero = database.Load<Hero>(Id(1)).Value;
+        _heroes.OnLoad = (in AssetLoadContext context) => Number(context.Id) == 2 ? throw new TimeoutException("not ready") : null;
+
+        Exception? thrown = Record.Exception(() => database.LoadNow<Hero>(Id(1)).ToResult().ThrowIfFailed());
+
+        Assert.IsType<InsufficientMemoryException>(thrown);
+        Assert.Equal((AssetState.Failed, 1), (database.GetState(hero), database.GetReferenceCount(hero)));
+        Assert.Equal(
+            new EngineError(ErrorKind.Unspecified, Text($"dependency {{2}} failed: asset {{2}}: loading it threw: {thrown.Message}")),
+            database.GetError(hero));
+        Assert.False(database.TryGetRecord(Id(2), out _));
+    }
+
+    // Asset 1 is released, so its turn passes without a load. Then asset 2 throws, before the unloads could free asset 1.
+    [Fact]
+    public void RequestPassedOverBeforeAnException_IsQueuedAgain()
+    {
+        using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
+        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        database.RegisterLoader(_heroes);
+        database.MountPack(Open(new MemoryStream(PackWriter.Write(ReadPack("1: 2:"))))).ThrowIfFailed();
+        AssetHandle<Hero> hero = database.Load<Hero>(Id(1)).Value;
+        _ = database.Load<Hero>(Id(2)).Value;
+        database.Release(hero);
+        _heroes.OnLoad = (in AssetLoadContext context) => Number(context.Id) == 2 ? throw new TimeoutException("not ready") : null;
+        Assert.IsType<InsufficientMemoryException>(Record.Exception(database.ProcessCompletions));
+        Assert.Equal((AssetState.Loading, 0), (database.GetState(hero), database.GetReferenceCount(hero)));
+
+        Assert.Equal(hero, database.Load<Hero>(Id(1)).Value);
+        database.ProcessCompletions();
+
+        Assert.Equal((AssetState.Loaded, 1), (database.GetState(hero), database.GetReferenceCount(hero)));
+        Assert.Equal([2, 1], Calls());
+    }
+
+    [Fact]
+    public void ExceptionWhoseMessageThrows_FailsTheAsset()
+    {
+        TrackingStream stream = new(PackWriter.Write([Entry(1, "hero") with { Content = [1] }]));
+        _database.MountPack(Open(stream)).ThrowIfFailed();
+        AssetHandle<Hero> hero = Load(1);
+        TextlessException failure = new(TextlessException.Throws, text: null);
+        stream.BeforeRead = (_, _) => throw failure;
+
+        // Neither Assert.Throws nor Record.Exception, because both read the message.
+        bool reached = false;
+        try
+        {
+            _database.ProcessCompletions();
+        }
+        catch (TextlessException thrown)
+        {
+            reached = ReferenceEquals(failure, thrown);
+        }
+
+        Assert.True(reached);
+        Assert.Equal(AssetState.Failed, _database.GetState(hero));
+        Assert.Equal(
+            new EngineError(ErrorKind.Unspecified, Text($"asset {{1}}: loading it threw: {typeof(TextlessException)}")), _database.GetError(hero));
+    }
+
     [Fact]
     public void LoaderInProcessCompletions_CantChangeTheDatabase()
     {
