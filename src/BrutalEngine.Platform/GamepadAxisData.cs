@@ -5,7 +5,10 @@ namespace BrutalEngine.Platform;
 /// <summary>
 /// The payload of a <c>GamepadAxisMotion</c> event: which axis of which gamepad moved, and its new value.
 /// </summary>
-/// <param name="Gamepad">The gamepad whose axis moved.</param>
+/// <param name="Gamepad">
+/// The gamepad whose axis moved. It may be gone from <see cref="IPlatform.Gamepads"/> already: that list is as it is after
+/// the whole batch of events.
+/// </param>
 /// <param name="Axis">The axis that moved.</param>
 /// <param name="Value">
 /// The axis's new value. Backends report it normalised (sticks from -1 to 1, negative up and left; triggers from 0 to

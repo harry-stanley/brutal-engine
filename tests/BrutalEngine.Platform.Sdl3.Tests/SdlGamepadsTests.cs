@@ -152,15 +152,15 @@ public sealed class SdlGamepadsTests
         using HeldSubsystem subsystem = new(SdlInitFlags.Gamepad);
         using var pad = VirtualGamepad.Attach("Pad", 0x0001);
         using SdlGamepads gamepads = new(default);
-        gamepads.Added(pad.Id);
+        Assert.True(gamepads.Added(pad.Id));
         IReadOnlyList<GamepadInfo> list = gamepads.Gamepads;
 
-        gamepads.Added(pad.Id);
+        Assert.False(gamepads.Added(pad.Id));
 
         Assert.Same(list, gamepads.Gamepads);
         GamepadInfo info = Assert.Single(list);
         _ = Assert.Throws<NotSupportedException>(() => ((IList<GamepadInfo>)list)[0] = info with { Name = "Written" });
-        gamepads.Removed(pad.Id);
+        Assert.True(gamepads.Removed(pad.Id));
         Assert.False(IsOpen(pad));
         Assert.Empty(gamepads.Gamepads);
     }
@@ -174,7 +174,7 @@ public sealed class SdlGamepadsTests
         using SdlGamepads gamepads = new(logger.CreateCategory("Platform"));
         const uint Missing = 4_000_000_000;
 
-        gamepads.Added(Missing);
+        Assert.False(gamepads.Added(Missing));
 
         Assert.Empty(gamepads.Gamepads);
         string sdlError = Sdl.PInvoke.GetError()!;
@@ -194,11 +194,11 @@ public sealed class SdlGamepadsTests
         using HeldSubsystem subsystem = new(SdlInitFlags.Gamepad);
         using var pad = VirtualGamepad.Attach("Pad", 0x0001);
         using SdlGamepads gamepads = new(default);
-        gamepads.Added(pad.Id);
+        _ = gamepads.Added(pad.Id);
         IReadOnlyList<GamepadInfo> list = gamepads.Gamepads;
 
-        gamepads.Removed(pad.Id + 1);
-        gamepads.Remapped(pad.Id + 1);
+        Assert.False(gamepads.Removed(pad.Id + 1));
+        Assert.False(gamepads.Remapped(pad.Id + 1));
 
         Assert.Same(list, gamepads.Gamepads);
         Assert.True(IsOpen(pad));
@@ -211,11 +211,11 @@ public sealed class SdlGamepadsTests
         using HeldSubsystem subsystem = new(SdlInitFlags.Gamepad);
         using var pad = VirtualGamepad.Attach("Pad", 0x0001);
         using SdlGamepads gamepads = new(default);
-        gamepads.Added(pad.Id);
+        _ = gamepads.Added(pad.Id);
 
-        gamepads.Remapped(pad.Id);
+        Assert.True(gamepads.Remapped(pad.Id));
         Assert.True(IsOpen(pad));
-        gamepads.Removed(pad.Id);
+        Assert.True(gamepads.Removed(pad.Id));
 
         Assert.False(IsOpen(pad));
     }
@@ -227,8 +227,8 @@ public sealed class SdlGamepadsTests
         using var first = VirtualGamepad.Attach("First pad", 0x0001);
         using var second = VirtualGamepad.Attach("Second pad", 0x0002);
         SdlGamepads gamepads = new(default);
-        gamepads.Added(first.Id);
-        gamepads.Added(second.Id);
+        _ = gamepads.Added(first.Id);
+        _ = gamepads.Added(second.Id);
         Assert.True(IsOpen(first) && IsOpen(second));
 
         gamepads.Dispose();

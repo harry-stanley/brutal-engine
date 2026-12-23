@@ -43,8 +43,10 @@ namespace BrutalEngine.Platform.Sdl3;
 /// counted (<see cref="RefreshFailureCount"/>, <see cref="LastRefreshError"/>).
 /// </para>
 /// <para>
-/// <b>Gamepads:</b> after translating a gamepad added, removed or remapped event, the pump passes its id to
-/// <see cref="IGamepadEvents"/>, so the platform opens, closes or reads that gamepad inside the pump.
+/// <b>Gamepads:</b> a gamepad added, removed or remapped event goes to <see cref="IGamepadEvents"/>, so the platform
+/// opens, closes or reads that gamepad inside the pump, and then into the buffer, but only for a gamepad the platform
+/// holds. So the platform's list agrees with the whole batch once the pump returns, and a gamepad that couldn't be
+/// opened gives no event, neither when it is added nor when it is removed.
 /// </para>
 /// <para>
 /// <b>Timestamps:</b> the clock's <see cref="TimeProvider.GetTimestamp"/>, read once for each event taken from SDL,
@@ -140,20 +142,29 @@ internal sealed class SdlEventPump
     /// Follows the gamepads SDL connects and disconnects. The platform implements it over its open gamepads; tests use
     /// fakes.
     /// </summary>
-    /// <remarks>Called on the pumping thread, once per event. May allocate.</remarks>
+    /// <remarks>
+    /// Called on the pumping thread, once per event. Each call returns whether the pump passes the event on: only one about
+    /// a gamepad the platform holds, and not a second added event for it. May allocate.
+    /// </remarks>
     internal interface IGamepadEvents
     {
         /// <summary>A gamepad was connected (<c>SDL_EVENT_GAMEPAD_ADDED</c>).</summary>
         /// <param name="id">Its SDL joystick id.</param>
-        public void Added(uint id);
+        /// <returns>
+        /// <see langword="true"/> if the platform holds it from now on; <see langword="false"/> if it can't be used, or was
+        /// held already.
+        /// </returns>
+        public bool Added(uint id);
 
         /// <summary>A gamepad was disconnected (<c>SDL_EVENT_GAMEPAD_REMOVED</c>).</summary>
         /// <param name="id">Its SDL joystick id.</param>
-        public void Removed(uint id);
+        /// <returns><see langword="true"/> if the platform held it until now.</returns>
+        public bool Removed(uint id);
 
         /// <summary>A gamepad's mapping changed (<c>SDL_EVENT_GAMEPAD_REMAPPED</c>).</summary>
         /// <param name="id">Its SDL joystick id.</param>
-        public void Remapped(uint id);
+        /// <returns><see langword="true"/> if the platform holds it.</returns>
+        public bool Remapped(uint id);
     }
 
     /// <summary>Gets the buffer each pump clears and fills, which the host reads through its batch.</summary>
@@ -190,7 +201,8 @@ internal sealed class SdlEventPump
     /// </returns>
     /// <remarks>
     /// An event the translator ignores is removed from SDL's queue, or from the held slot, and adds nothing, but still
-    /// runs the window, display and gamepad hooks. A window's refresh throws <see cref="ObjectDisposedException"/> or
+    /// runs the window, display and gamepad hooks; the gamepad hook decides whether a gamepad device event is added. A
+    /// window's refresh throws <see cref="ObjectDisposedException"/> or
     /// <see cref="WrongThreadException"/> if the lookup returned a disposed window or the pump runs off the windows'
     /// thread, which are bugs in the caller; the buffer then keeps the events added before. Allocates nothing, except
     /// the new gamepad list when a gamepad is added, removed or remapped, and the message when it throws.
@@ -312,7 +324,8 @@ internal sealed class SdlEventPump
 
     // Translates one event, taken from SDL or held by a wait, then runs the hooks for its type range: a window event
     // refreshes the snapshot of the live window it names, even when the translator ignores its type, a display event
-    // marks the display list for a rebuild, and a gamepad device event reaches the platform's gamepads.
+    // marks the display list for a rebuild, and a gamepad device event reaches the platform's gamepads and then the
+    // buffer.
     private void Take(in SdlEvent sdlEvent, long timestamp, ref SdlEventTranslator.SdlScaleSource scales)
     {
         _ = SdlEventTranslator.TryAdd(sdlEvent, _buffer, timestamp, ref scales);
@@ -325,17 +338,26 @@ internal sealed class SdlEventPump
         {
             _displaysChanged = true;
         }
-        else if (sdlEvent.type == SdlEventType.GamepadAdded)
+        else if (sdlEvent.type is SdlEventType.GamepadAdded or SdlEventType.GamepadRemoved or SdlEventType.GamepadRemapped)
         {
-            _gamepads.Added(sdlEvent.gdevice.which);
+            TakeGamepadDevice(sdlEvent.gdevice, timestamp);
         }
-        else if (sdlEvent.type == SdlEventType.GamepadRemoved)
+    }
+
+    // The hook first, so that the platform's list already agrees with the event, and because only it knows whether the
+    // platform holds the gamepad: one it couldn't open would be of no use to a game.
+    private void TakeGamepadDevice(in SdlGamepadDeviceEvent e, long timestamp)
+    {
+        (PlatformEventKind kind, bool isHeld) = e.type switch
         {
-            _gamepads.Removed(sdlEvent.gdevice.which);
-        }
-        else if (sdlEvent.type == SdlEventType.GamepadRemapped)
+            SdlEventType.GamepadAdded => (PlatformEventKind.GamepadAdded, _gamepads.Added(e.which)),
+            SdlEventType.GamepadRemoved => (PlatformEventKind.GamepadRemoved, _gamepads.Removed(e.which)),
+            _ => (PlatformEventKind.GamepadRemapped, _gamepads.Remapped(e.which)),
+        };
+        if (isHeld)
         {
-            _gamepads.Remapped(sdlEvent.gdevice.which);
+            GamepadDeviceData device = new(new GamepadId(e.which));
+            _buffer.Add(PlatformEvent.CreateGamepadDevice(new(kind, default, timestamp), device));
         }
     }
 

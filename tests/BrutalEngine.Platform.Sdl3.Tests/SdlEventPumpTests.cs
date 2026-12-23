@@ -32,7 +32,7 @@ public sealed unsafe class SdlEventPumpTests
     // A lookup that knows no window and records nothing, for rows that don't look at the hooks.
     private static readonly LiveWindows _noWindows = new();
 
-    // Gamepad events are ignored, so a real controller on the machine changes no row.
+    // Holds no gamepad, so a real controller on the machine changes no row.
     private static readonly FakeGamepads _noGamepads = new();
 
     private static WindowOptions NoSurfaceWindow { get; } = new() { Title = "Platform.Sdl3.Tests", ContentSize = new(320, 200), Surface = WindowSurface.None };
@@ -776,13 +776,17 @@ public sealed unsafe class SdlEventPumpTests
     }
 
     // Added, removed and remapped events reach the hook once each, in order, with their own id; every other type,
-    // the joystick and gamepad ones beside them included, doesn't. A held event reaches it at the pump, not the wait.
-    [Fact]
-    public void GamepadDeviceEvents_CallTheHookOnce()
+    // the joystick and gamepad ones beside them included, doesn't. An event held by a wait, an added or a removed one,
+    // reaches it at the pump, not the wait. The hook's answer decides whether the event is added, with the clock's reading
+    // for it: the wait took the first.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GamepadDeviceEvents_CallTheHookOnce(bool isHeld)
     {
         using var variable = NativeEnvironmentVariable.Set("SDL_VIDEO_DRIVER", null);
         using SdlVideoSession session = StartDummy();
-        FakeGamepads gamepads = new();
+        FakeGamepads gamepads = new() { IsHeld = isHeld };
         SdlEventPump pump = new(Capacity, TextCapacity, new ScriptedClock(), _noWindows, gamepads);
         Push(Gamepad(SdlEventType.GamepadAdded, FakeGamepads.FirstId));
         Assert.True(pump.WaitForEvents(TimeSpan.FromSeconds(30)));
@@ -800,7 +804,22 @@ public sealed unsafe class SdlEventPumpTests
         PlatformEventBatch batch = pump.Pump();
 
         Assert.Equal(["Added 0", "Remapped 1", "Removed 2"], gamepads.Calls);
-        Assert.Empty(batch.Events.ToArray());
+        PlatformEvent[] devices =
+        [
+            PlatformEvent.CreateGamepadDevice(new(PlatformEventKind.GamepadAdded, default, 1), new(new GamepadId(FakeGamepads.FirstId))),
+            PlatformEvent.CreateGamepadDevice(new(PlatformEventKind.GamepadRemapped, default, 2), new(new GamepadId(FakeGamepads.FirstId + 1))),
+            PlatformEvent.CreateGamepadDevice(new(PlatformEventKind.GamepadRemoved, default, 3), new(new GamepadId(FakeGamepads.FirstId + 2))),
+        ];
+        var button = PlatformEvent.CreateGamepadButton(
+            new(PlatformEventKind.GamepadButtonUp, default, 6), new(new GamepadId(FakeGamepads.FirstId + 5), GamepadButton.South));
+        Assert.Equal(isHeld ? [.. devices, button] : [button], batch.Events.ToArray());
+
+        Push(Gamepad(SdlEventType.GamepadRemoved, FakeGamepads.FirstId + 9));
+        Assert.True(pump.WaitForEvents(TimeSpan.FromSeconds(30)));
+        Assert.Equal(3, gamepads.Calls.Count);
+        batch = pump.Pump();
+        Assert.Equal(["Removed 9"], gamepads.Calls[3..]);
+        Assert.Equal(isHeld ? [PlatformEventKind.GamepadRemoved] : [], Array.ConvertAll(batch.Events.ToArray(), e => e.Kind));
     }
 
     // A display event pumped and not acknowledged, then a wait for a non-display event: the pump that hands out the
@@ -942,7 +961,7 @@ public sealed unsafe class SdlEventPumpTests
         Assert.Equal(0, allocated);
 
         // Every mapped type adds one event per round; the ignored types add none.
-        Assert.Equal(1001L * 29 * 1000, checksum);
+        Assert.Equal(1001L * 32 * 1000, checksum);
         Assert.Equal(0, pump.RefreshFailureCount);
         Assert.Equal(0, pump.Buffer.DeferredPumpCount);
     }
@@ -1078,12 +1097,14 @@ public sealed unsafe class SdlEventPumpTests
             PlatformEventKind.WindowDisplayChanged or PlatformEventKind.DisplayAdded or PlatformEventKind.DisplayRemoved
                 or PlatformEventKind.DisplayCurrentModeChanged => platformEvent.Display.Value,
             PlatformEventKind.WindowDisplayScaleChanged or PlatformEventKind.DisplayContentScaleChanged => platformEvent.Scale,
+            PlatformEventKind.GamepadButtonDown or PlatformEventKind.GamepadButtonUp => (float)platformEvent.GamepadButton.Button,
+            PlatformEventKind.GamepadAxisMotion => platformEvent.GamepadAxis.Value,
             _ => platformEvent.Timestamp,
         };
         return float.IsNaN(value) ? 1 : 0;
     }
 
-    // One SDL event of every type the translator maps (29), then two it ignores, for a live window and display.
+    // One SDL event of every type the translator maps (32), then two it ignores, for a live window and display.
     private static SdlEvent[] EveryKind(uint windowId, uint displayId)
     {
         SdlEventType[] windowTypes =
@@ -1119,7 +1140,10 @@ public sealed unsafe class SdlEventPumpTests
         events.Add(new SdlEvent { button = new SdlMouseButtonEvent { type = SdlEventType.MouseButtonDown, windowID = windowId, button = 1, clicks = 1, down = 1 } });
         events.Add(new SdlEvent { button = new SdlMouseButtonEvent { type = SdlEventType.MouseButtonUp, windowID = windowId, button = 1, clicks = 1 } });
         events.Add(new SdlEvent { wheel = new SdlMouseWheelEvent { type = SdlEventType.MouseWheel, windowID = windowId, y = 1f, direction = SdlMouseWheelDirection.Flipped } });
-        events.Add(new SdlEvent { type = SdlEventType.GamepadAxisMotion });
+        events.Add(new SdlEvent { gbutton = new SdlGamepadButtonEvent { type = SdlEventType.GamepadButtonDown, which = 1, button = 3, down = 1 } });
+        events.Add(new SdlEvent { gbutton = new SdlGamepadButtonEvent { type = SdlEventType.GamepadButtonUp, which = 1, button = 3 } });
+        events.Add(new SdlEvent { gaxis = new SdlGamepadAxisEvent { type = SdlEventType.GamepadAxisMotion, which = 1, axis = 5, value = 9000 } });
+        events.Add(new SdlEvent { type = SdlEventType.GamepadTouchpadDown });
         events.Add(new SdlEvent { type = SdlEventType.DropFile });
         return [.. events];
     }
@@ -1262,18 +1286,22 @@ public sealed unsafe class SdlEventPumpTests
 
         public List<string> Calls { get; } = [];
 
-        public void Added(uint id) => Record(nameof(Added), id);
+        public bool IsHeld { get; init; }
 
-        public void Removed(uint id) => Record(nameof(Removed), id);
+        public bool Added(uint id) => Record(nameof(Added), id);
 
-        public void Remapped(uint id) => Record(nameof(Remapped), id);
+        public bool Removed(uint id) => Record(nameof(Removed), id);
 
-        private void Record(string call, uint id)
+        public bool Remapped(uint id) => Record(nameof(Remapped), id);
+
+        private bool Record(string call, uint id)
         {
             if (id >= FirstId)
             {
                 Calls.Add($"{call} {id - FirstId}");
             }
+
+            return IsHeld;
         }
     }
 

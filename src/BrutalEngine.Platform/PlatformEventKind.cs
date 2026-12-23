@@ -119,6 +119,11 @@ public enum PlatformEventKind : ushort
     GamepadRemoved = 31,
 
     /// <summary>A gamepad's button and axis mapping changed. Payload: <c>PlatformEvent.GamepadDevice</c>.</summary>
+    /// <remarks>
+    /// A button or trigger held at that moment may never report its release, and a stick that is pushed never its way back
+    /// to 0, not even when the gamepad is removed. Code that keeps a gamepad's state releases everything of that gamepad
+    /// here, its sticks included.
+    /// </remarks>
     GamepadRemapped = 32,
 
     /// <summary>A gamepad button was pressed. Payload: <c>PlatformEvent.GamepadButton</c>.</summary>

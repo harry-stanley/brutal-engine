@@ -211,7 +211,8 @@ public interface IPlatform : IDisposable
     /// given another button mapping. Between those, reading it allocates nothing and returns the same list. It is empty
     /// until the first <see cref="PumpEvents"/>. That pump also finds the gamepads connected before the platform was
     /// created, but only when the platform is what started the backend's gamepad support: if other code in the process
-    /// was already running it, they can be missing. Main thread only.
+    /// was already running it, they can be missing. Button and axis events can come even for such a gamepad, which was never
+    /// added; ignore the ids you don't know. Main thread only.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The platform has been disposed.</exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the main thread.</exception>

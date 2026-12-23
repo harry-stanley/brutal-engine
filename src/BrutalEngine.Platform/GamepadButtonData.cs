@@ -3,7 +3,10 @@ namespace BrutalEngine.Platform;
 /// <summary>
 /// The payload of a <c>GamepadButtonDown</c> or <c>GamepadButtonUp</c> event: which button of which gamepad.
 /// </summary>
-/// <param name="Gamepad">The gamepad whose button changed.</param>
+/// <param name="Gamepad">
+/// The gamepad whose button changed. It may be gone from <see cref="IPlatform.Gamepads"/> already: that list is as it is
+/// after the whole batch of events.
+/// </param>
 /// <param name="Button">The button that was pressed or released.</param>
 /// <remarks>
 /// <para>

@@ -45,13 +45,14 @@ internal sealed class SdlGamepads : SdlEventPump.IGamepadEvents, IDisposable
     /// <inheritdoc/>
     /// <remarks>
     /// Opens it and adds it at the end of the list. An id that is already open is ignored. A gamepad SDL can't open (it
-    /// may be unplugged again already) adds nothing and logs a warning with its id and SDL's message.
+    /// may be unplugged again already) adds nothing and logs a warning with its id and SDL's message. Both return
+    /// <see langword="false"/>.
     /// </remarks>
-    public void Added(uint id)
+    public bool Added(uint id)
     {
         if (IndexOf(id) >= 0)
         {
-            return;
+            return false;
         }
 
         SdlGamepad handle = Sdl.PInvoke.OpenGamepad(id);
@@ -59,43 +60,46 @@ internal sealed class SdlGamepads : SdlEventPump.IGamepadEvents, IDisposable
         {
             string message = SdlCheck.Error("SDL_OpenGamepad").Message;
             _log.Warning($"Gamepad {id} was connected but can't be used: {message}");
-            return;
+            return false;
         }
 
         _open.Add((handle, ReadInfo(handle, id)));
         RebuildList();
+        return true;
     }
 
     /// <inheritdoc/>
     /// <remarks>Closes it and takes it off the list. An id that isn't open is ignored.</remarks>
-    public void Removed(uint id)
+    public bool Removed(uint id)
     {
         int index = IndexOf(id);
         if (index < 0)
         {
-            return;
+            return false;
         }
 
         Sdl.PInvoke.CloseGamepad(_open[index].Handle);
         _open.RemoveAt(index);
         RebuildList();
+        return true;
     }
 
     /// <inheritdoc/>
     /// <remarks>
     /// Reads its info again, because a mapping can name the gamepad and set its type. An id that isn't open is ignored.
     /// </remarks>
-    public void Remapped(uint id)
+    public bool Remapped(uint id)
     {
         int index = IndexOf(id);
         if (index < 0)
         {
-            return;
+            return false;
         }
 
         SdlGamepad handle = _open[index].Handle;
         _open[index] = (handle, ReadInfo(handle, id));
         RebuildList();
+        return true;
     }
 
     /// <summary>Rumbles an open gamepad, in place of any rumble it is still doing.</summary>
