@@ -194,6 +194,10 @@ public sealed partial class AssetDatabase
                 return;
             }
 
+            // First, so that neither queue can run out of memory when results are taken, also when this throws further on. Until
+            // the next lookup, each asset that waits already or is looked up here gets into each queue at most once.
+            _ready.EnsureCapacity(_ready.Count + _records.Count + plan.Assets.Count);
+            _failing.EnsureCapacity(_records.Count + plan.Assets.Count);
             foreach (AssetId id in plan.Assets)
             {
                 AssetRecord record = TryGetRecord(id, out AssetRecord? known) ? known : Add(id);
@@ -205,10 +209,6 @@ public sealed partial class AssetDatabase
                     _ready.Enqueue(record, record.Turn);
                 }
             }
-
-            // So that neither queue can run out of memory when results are taken.
-            _ready.EnsureCapacity(_ready.Count + _records.Count);
-            _failing.EnsureCapacity(_records.Count);
         }
         catch (Exception exception)
         {
