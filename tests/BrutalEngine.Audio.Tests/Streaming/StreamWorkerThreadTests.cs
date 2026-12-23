@@ -24,15 +24,7 @@ public sealed class StreamWorkerThreadTests
         using ManualResetEventSlim entered = new();
         using ManualResetEventSlim gate = new();
         List<string> calls = [];
-        ScriptedSource held = new("a", calls, 100_000)
-        {
-            OnRead = (before, given) =>
-            {
-                entered.Set();
-                _ = gate.Wait(_limit, token);
-                return given;
-            },
-        };
+        ScriptedSource held = Held(calls, entered, gate, token);
         using StreamRig rig = new(runs: true, passMilliseconds: Timeout.Infinite);
         _ = rig.Add(0, new ScriptedSource("first", calls, 10));
         _ = rig.Add(1, held);
@@ -63,6 +55,32 @@ public sealed class StreamWorkerThreadTests
                 "a Start 0 0 0", "a Format", "a Read 4096", "a Dispose", "late Dispose", "first Dispose",
             ],
             calls);
+    }
+
+    [Fact]
+    public void Release_DuringItsOwnRead_WaitsForTheCall()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using ManualResetEventSlim entered = new();
+        using ManualResetEventSlim gate = new();
+        List<string> calls = [];
+        ScriptedSource held = Held(calls, entered, gate, token);
+        using StreamRig rig = new(runs: true, passMilliseconds: Timeout.Infinite);
+        _ = rig.Add(0, held);
+        try
+        {
+            Assert.True(entered.Wait(_limit, token), "The read didn't come.");
+            rig.Worker.Release(0);
+            Assert.Equal((false, 0), (rig.Worker.IsReleased(0), held.Disposals));
+        }
+        finally
+        {
+            gate.Set();
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => rig.Worker.IsReleased(0), _limit), "The source wasn't disposed.");
+        rig.Worker.Dispose();
+        Assert.Equal(["a Start 0 0 0", "a Format", "a Read 4096", "a Dispose"], calls);
     }
 
     [Fact]
@@ -219,4 +237,16 @@ public sealed class StreamWorkerThreadTests
         Assert.Equal(0, wrong);
         Assert.Equal([frames, (frames + 123) * 2], seen);
     }
+
+    // A source "a" whose reads don't return before the gate is open.
+    private static ScriptedSource Held(List<string> calls, ManualResetEventSlim entered, ManualResetEventSlim gate, CancellationToken token) =>
+        new("a", calls, 100_000)
+        {
+            OnRead = (before, given) =>
+            {
+                entered.Set();
+                _ = gate.Wait(_limit, token);
+                return given;
+            },
+        };
 }
