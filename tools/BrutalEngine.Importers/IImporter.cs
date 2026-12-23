@@ -14,7 +14,9 @@ namespace BrutalEngine.Importers;
 /// sidecar names it.
 /// </para>
 /// <para>
-/// <b>Threads.</b> An importer is thread-safe: several threads call it at once, for different sources.
+/// <b>Threads.</b> An importer is thread-safe: several threads call it at once, for different sources. When it starts
+/// threads of its own, it waits for each of them before it returns, and catches what they throw. Nobody else can: an
+/// exception on such a thread ends the process, and with it the import of every other source.
 /// </para>
 /// <para>
 /// <b>Failures.</b> A problem with the source or its settings is a failed result, never an exception: the source's

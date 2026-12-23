@@ -49,7 +49,9 @@ namespace BrutalEngine.Importers;
 /// <b>The end.</b> The context is closed once <see cref="IImporter.Import"/> has returned or thrown. Every method then
 /// throws, so an importer that kept its context, or a thread that it left behind, can't change what the import made. A call
 /// that such a thread is making at that moment is finished first and counts, and the run waits for it. Only the data of an
-/// output can still change, because it isn't copied.
+/// output can still change, because it isn't copied. On a thread that the importer started, nobody catches the
+/// <see cref="InvalidOperationException"/>, and it ends the process: wait for every thread you start, and catch what it
+/// throws.
 /// </para>
 /// <para><b>Allocation.</b> Every method may allocate; the properties don't.</para>
 /// </remarks>
