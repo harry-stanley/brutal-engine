@@ -249,19 +249,16 @@ public sealed class SourceImportTests
     }
 
     /// <summary>
-    /// Importers that return success without the source's bytes. The source has 3 bytes, <c>other.bin</c> has 8.
+    /// Importers that return success without the source's bytes, or with more of them than <c>ReadSource</c> gives. The
+    /// source has 3 bytes, <c>other.bin</c> has 8.
     /// </summary>
     [Theory]
     [InlineData("ignores it", 3, 8, null)]
     [InlineData("ignores it", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
     [InlineData("ignores it after other.bin", 3, 8, null)]
-    [InlineData("reads it after other.bin", 3, 8, "'res://sprites/hero.png' is too long: its length is at least 1, over the 0 left of the MaxReadBytes of 8")]
-    [InlineData("reads it", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
     [InlineData("reads it before and after other.bin", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
     [InlineData("reads it as a file", 2, 8, null)]
-    [InlineData("reads it, missing", 3, 8, "res://sprites/hero.png: No file exists at 'sprites/hero.png'.")]
     [InlineData("lists it", 3, 8, "'res://sprites/hero.png' changed during the import")]
-    [InlineData("reads it, broken once", 3, 8, null)]
     public void UnreadSource_IsHeldToItsLimit(string importer, long maxSourceBytes, long maxReadBytes, string? error)
     {
         var source = VfsPath.Parse(SourcePath);
@@ -277,16 +274,8 @@ public sealed class SourceImportTests
                     Assert.True(context.ReadFile(other).IsSuccess);
                 }
 
-                _files.OpenError = importer.EndsWith("missing", StringComparison.Ordinal) ? new EngineError(ErrorKind.NotFound, "No file exists at 'sprites/hero.png'.")
-                    : importer.EndsWith("broken once", StringComparison.Ordinal) ? new EngineError(ErrorKind.Io, "a cable is loose")
-                    : null;
-                if (importer.StartsWith("reads", StringComparison.Ordinal))
-                {
-                    bool isRead = importer == "reads it as a file" ? context.ReadFile(source).IsSuccess : context.ReadSource().IsSuccess;
-                    Assert.Equal(importer == "reads it as a file", isRead);
-                }
-
-                _files.OpenError = null;
+                Assert.True(!importer.Contains("before and after", StringComparison.Ordinal) || context.ReadSource().IsFailure);
+                Assert.True(importer != "reads it as a file" || context.ReadFile(source).IsSuccess);
                 if (importer == "lists it")
                 {
                     Assert.True(context.ListDirectory(source).IsFailure);
@@ -338,6 +327,91 @@ public sealed class SourceImportTests
 
         Assert.Contains(message, result.Error?.Message, StringComparison.Ordinal);
         Assert.Empty(result.Diagnostics);
+    }
+
+    /// <summary>
+    /// The importer is told a failure when it asks for the source's bytes, and returns success. That fails the run, unless
+    /// it reads the source whole as well: before the failure, or after it.
+    /// </summary>
+    [Theory]
+    [InlineData("missing", null, ErrorKind.NotFound, "res://sprites/hero.png: No file exists at 'sprites/hero.png'.")]
+    [InlineData("too long", null, ErrorKind.InvalidData, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
+    [InlineData("too long", "after", null, null)]
+    [InlineData("broken once", null, ErrorKind.Io, "res://sprites/hero.png: a cable is loose")]
+    [InlineData("broken once", "after", null, null)]
+    [InlineData("locked", null, ErrorKind.Unavailable, "res://sprites/hero.png: another program has it")]
+    [InlineData("locked", "after", null, null)]
+    [InlineData("cancelled", null, ErrorKind.Cancelled, "'res://sprites/hero.png' wasn't read: the import was cancelled")]
+    [InlineData("cancelled", "before", null, null)]
+    [InlineData("no reads left", null, ErrorKind.InvalidData, "'res://sprites/hero.png' can't be read: the import has made the 1 reads that MaxReadFiles allows")]
+    [InlineData("no reads left", "after", null, null)]
+    [InlineData("no bytes left", null, ErrorKind.InvalidData, "'res://sprites/hero.png' is too long: its length is at least 1, over the 0 left of the MaxReadBytes of 8")]
+    public void DroppedSourceFailure_FailsTheRun(string reason, string? readWhole, ErrorKind? kind, string? message)
+    {
+        using CancellationTokenSource cancellation = new();
+        var source = VfsPath.Parse(SourcePath);
+        Write("res://other.bin", new byte[8]);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(readWhole != "before" || context.ReadSource().IsSuccess);
+                bool asFile = reason.StartsWith("no ", StringComparison.Ordinal);
+                Assert.True(!asFile || context.ReadFile(VfsPath.Parse("res://other.bin")).IsSuccess);
+                if (reason == "cancelled")
+                {
+                    cancellation.Cancel();
+                }
+
+                _files.OpenError = reason switch
+                {
+                    "missing" => new EngineError(ErrorKind.NotFound, "No file exists at 'sprites/hero.png'."),
+                    "broken once" => new EngineError(ErrorKind.Io, "a cable is loose"),
+                    "locked" => new EngineError(ErrorKind.Unavailable, "another program has it"),
+                    _ => null,
+                };
+                Assert.True((asFile ? context.ReadFile(source) : context.ReadSource()).IsFailure);
+                _files.OpenError = null;
+                Assert.True(readWhole != "after" || (asFile ? context.ReadSource() : context.ReadFile(source)).IsSuccess);
+                return AddMain(context);
+            },
+            request => request with
+            {
+                CancellationToken = cancellation.Token,
+                Limits = new ImportLimits
+                {
+                    MaxSourceBytes = reason == "too long" ? 2 : 3,
+                    MaxReadFiles = reason == "no reads left" ? 1 : 8,
+                    MaxReadBytes = reason == "no bytes left" ? 8 : 64,
+                },
+            });
+
+        Assert.Equal((kind, message), (result.Error?.Kind, result.Error?.Message));
+        Assert.Equal(kind is null ? 1 : 0, result.Outputs.Count);
+        Assert.Equal(kind is null, result.Reads.Any(r => r.Path == source && !r.Sha256.IsEmpty));
+    }
+
+    /// <summary>Calls that don't promise the source's bytes can fail for its path, and the run still reads it.</summary>
+    [Fact]
+    public void FailuresOfOtherCalls_DontCount()
+    {
+        Write("res://a.meta", [1]);
+        Write("res://a.meta.meta", Encoding.UTF8.GetBytes(Canonical));
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                // The source is itself what another source's sidecar would be. Then no reads are left for the directory.
+                _files.OpenError = new EngineError(ErrorKind.Io, "a cable is loose");
+                Assert.True(context.ResolveAsset(VfsPath.Parse("res://a")).IsFailure);
+                _files.OpenError = null;
+                Assert.True(context.ListDirectory(context.SourcePath).IsFailure);
+                return AddMain(context);
+            },
+            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta"), Limits = new ImportLimits { MaxReadFiles = 1 } });
+
+        Assert.Null(result.Error);
+        Assert.Equal((32, 32), (result.Reads[0].Sha256.Length, result.Reads[1].Sha256.Length));
     }
 
     /// <summary>

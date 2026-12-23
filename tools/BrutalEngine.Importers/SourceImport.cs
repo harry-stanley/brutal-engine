@@ -50,9 +50,10 @@ public static class SourceImport
     /// as <see cref="ImportContext.AddOutput"/> describes.
     /// </description></item>
     /// <item><description>
-    /// Have the source read whole. If the importer didn't read it, that is done now, held to
-    /// <see cref="ImportLimits.MaxSourceBytes"/> alone. If the importer couldn't, because the source is missing or too long,
-    /// that is the failure, even though the importer returned success.
+    /// Have the source read whole. If the importer never asked for its bytes, that is done now, held to
+    /// <see cref="ImportLimits.MaxSourceBytes"/> alone. If it asked and never got them, the first failure it was told is the
+    /// run's, whatever the reason (missing, too long, an I/O error, a cancelled token, no reads left), even though the
+    /// importer returned success: its outputs were made without the source.
     /// </description></item>
     /// <item><description>
     /// Write the new sidecar to memory: <see cref="ErrorKind.InvalidData"/> with <c>BEC1002</c> when it is more than a
@@ -61,7 +62,8 @@ public static class SourceImport
     /// </list>
     /// Before each of the two calls into the importer, a cancelled <see cref="SourceImportRequest.CancellationToken"/> is
     /// the failure <see cref="ErrorKind.Cancelled"/>. The sidecar was read by then. After <see cref="IImporter.Import"/> the
-    /// token isn't looked at again: what is finished isn't thrown away.
+    /// token isn't looked at again: what is finished isn't thrown away, unless the importer was refused its source because
+    /// of it.
     /// </returns>
     /// <exception cref="ArgumentException">
     /// <paramref name="request"/>, or its <see cref="SourceImportRequest.Files"/>,
