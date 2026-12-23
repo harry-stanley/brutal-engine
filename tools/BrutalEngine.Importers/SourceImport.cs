@@ -60,6 +60,12 @@ public static class SourceImport
     /// </description></item>
     /// </list>
     /// </returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="request"/>, or its <see cref="SourceImportRequest.Files"/>,
+    /// <see cref="SourceImportRequest.Registry"/> or <see cref="SourceImportRequest.Limits"/>, is <see langword="null"/>; the
+    /// registry isn't frozen; a limit is outside its range; or <see cref="SourceImportRequest.MetaPath"/> isn't the path of a
+    /// sidecar. Nothing was read then.
+    /// </exception>
     /// <remarks>
     /// <para>
     /// Nothing is written to a file. When <see cref="SourceImportResult.MetaChanged"/> is <see langword="true"/>, writing
@@ -73,7 +79,39 @@ public static class SourceImport
     /// An exception that the importer or the file system throws isn't caught: it reaches the caller, and there is no result.
     /// </para>
     /// </remarks>
-    public static SourceImportResult Run(SourceImportRequest request) => new Import(request, VfsPath.Parse(request.MetaPath.ToString()[..^SidecarExtension.Length])).Run();
+    public static SourceImportResult Run(SourceImportRequest request) => new Import(request, SourceOf(request)).Run();
+
+    /// <summary>Checks a request and gives the path of its source.</summary>
+    /// <param name="request">The request.</param>
+    /// <returns>The sidecar's path without <c>.meta</c>.</returns>
+    /// <exception cref="ArgumentException">As <see cref="Run"/> documents.</exception>
+    private static VfsPath SourceOf(SourceImportRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        string? missing = request.Files is null ? nameof(request.Files)
+            : request.Registry is null ? nameof(request.Registry)
+            : request.Limits is null ? nameof(request.Limits)
+            : null;
+        if (missing is not null)
+        {
+            throw new ArgumentException($"The request's {missing} is null.", nameof(request));
+        }
+
+        if (!request.Registry!.IsFrozen)
+        {
+            throw new ArgumentException("The request's Registry isn't frozen: add every importer, then call Freeze.", nameof(request));
+        }
+
+        request.Limits!.Validate();
+        VfsPath sidecar = request.MetaPath;
+        return !sidecar.IsDefault
+            && string.Equals(sidecar.Scheme, "res", StringComparison.Ordinal)
+            && sidecar.Name.Length > SidecarExtension.Length
+            && sidecar.Name.EndsWith(SidecarExtension, StringComparison.Ordinal)
+            && VfsPath.TryParse(sidecar.ToString()[..^SidecarExtension.Length], out VfsPath source)
+            ? source
+            : throw new ArgumentException($"The request's MetaPath is '{sidecar}', which isn't a sidecar such as res://hero.png.meta.", nameof(request));
+    }
 
     /// <summary>One run: the steps, and what they have read and reported so far.</summary>
     private sealed class Import(SourceImportRequest request, VfsPath source)

@@ -5,7 +5,7 @@ namespace BrutalEngine.Importers;
 
 /// <summary>What <see cref="SourceImport.Run"/> imports: which source, from which files, with which importers and limits.</summary>
 /// <remarks>
-/// An object initialiser checks nothing. Immutable and safe to use from any thread.
+/// An object initialiser checks nothing: <see cref="SourceImport.Run"/> does. Immutable and safe to use from any thread.
 /// Equality is compiler-generated: the file system and the registry compare by reference.
 /// </remarks>
 public sealed record SourceImportRequest

@@ -435,6 +435,53 @@ public sealed class SourceImportTests
         Assert.Equal(0, _files.OpenStreams);
     }
 
+    [Theory]
+    [InlineData("request", "request", "")]
+    [InlineData("files", "request", "Files is null")]
+    [InlineData("registry", "request", "Registry is null")]
+    [InlineData("limits", "request", "Limits is null")]
+    [InlineData("not frozen", "request", "Registry isn't frozen")]
+    [InlineData("broken limits", "MaxReadFiles", "")]
+    [InlineData("no path", "request", "MetaPath is ''")]
+    [InlineData("res://", "request", "MetaPath is 'res://'")]
+    [InlineData("res://hero.png", "request", "MetaPath is 'res://hero.png'")]
+    [InlineData("res://hero.png.META", "request", "MetaPath is 'res://hero.png.META'")]
+    [InlineData("res://.meta", "request", "MetaPath is 'res://.meta'")]
+    [InlineData("res://deep/.meta", "request", "MetaPath is 'res://deep/.meta'")]
+    [InlineData("res://hero..meta", "request", "MetaPath is 'res://hero..meta'")]
+    [InlineData("user://hero.png.meta", "request", "MetaPath is 'user://hero.png.meta'")]
+    public void Misuse_Throws(string mistake, string parameter, string message)
+    {
+        _mounts.Mount("user", _files);
+
+        ArgumentException thrown = Assert.ThrowsAny<ArgumentException>(() => Run(Double, request => mistake switch
+        {
+            "request" => null!,
+            "files" => request with { Files = null! },
+            "registry" => request with { Registry = null! },
+            "limits" => request with { Limits = null! },
+            "not frozen" => request with { Registry = new ImporterRegistry() },
+            "broken limits" => request with { Limits = new ImportLimits { MaxReadFiles = 0 } },
+            _ => request with { MetaPath = mistake == "no path" ? default : VfsPath.Parse(mistake) },
+        }));
+
+        Assert.Equal(parameter, thrown.ParamName);
+        Assert.Contains(message, thrown.Message, StringComparison.Ordinal);
+        Assert.Equal(0, _files.Opens);
+    }
+
+    [Fact]
+    public void ShortestSource_IsImported()
+    {
+        Write("res://a", [1]);
+        Write("res://a.meta", Encoding.UTF8.GetBytes(Canonical));
+
+        SourceImportResult result = Run(Double, request => request with { MetaPath = VfsPath.Parse("res://a.meta") });
+
+        Assert.Null(result.Error);
+        Assert.Equal(["res://a", "res://a.meta"], result.Reads.Select(r => r.Path.ToString()));
+    }
+
     /// <summary>Imports a source into its bytes, twice over.</summary>
     private static Result Double(ImportContext context)
     {
