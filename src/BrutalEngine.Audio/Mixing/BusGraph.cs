@@ -58,12 +58,12 @@ internal sealed unsafe class BusGraph : IDisposable
     /// <param name="table">The same buses, with what they take over from the graph before.</param>
     /// <param name="allocator">Where the memory comes from; it must outlive the graph.</param>
     /// <param name="effects">
-    /// Makes the effect for the settings of a slot, which the graph then configures and owns, or returns
-    /// <see langword="null"/> for a kind that doesn't run. It isn't asked for an effect that comes from the graph before.
+    /// Makes the effect for a slot of a bus, which the graph then configures and owns, or returns <see langword="null"/> when
+    /// nothing runs there. It isn't asked for an effect that comes from the graph before.
     /// Whatever it throws, the graph frees all it has made so far.
     /// </param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
-    internal BusGraph(ReadOnlySpan<ResolvedBus> buses, BusTable table, INativeAllocator allocator, Func<AudioEffectSettings, BusEffect?> effects)
+    internal BusGraph(ReadOnlySpan<ResolvedBus> buses, BusTable table, INativeAllocator allocator, Func<AudioBusSetup, int, BusEffect?> effects)
     {
         _allocator = allocator;
         _count = buses.Length;
@@ -178,6 +178,11 @@ internal sealed unsafe class BusGraph : IDisposable
         return slot >= 0 ? slot : Order[^1];
     }
 
+    /// <summary>Gets whether nothing runs in a slot. Owner thread, before the mixer has the graph.</summary>
+    /// <param name="bus">The bus's slot.</param>
+    /// <param name="slot">The effect's slot, from 0 to 3.</param>
+    internal bool IsEmpty(int bus, int slot) => EffectsOf(bus)[slot] is null;
+
     /// <summary>Gets a bus's samples in the block at hand, to add to. They are 0 before the first addition.</summary>
     /// <param name="slot">The bus's slot.</param>
     /// <returns><see cref="Mixer.BlockFrames"/> stereo frames.</returns>
@@ -245,7 +250,10 @@ internal sealed unsafe class BusGraph : IDisposable
             }
 
             bus.HasSound = false;
-            if (bus.IsSilent && left.FramesLeft == 0)
+
+            // Left out rather than added at a gain of 0, which NaN and infinity get through. What it had in the block before
+            // decides: a bus that ramps down to silence is still heard.
+            if (bus.IsSilent && left.Current == 0f && right.Current == 0f)
             {
                 continue;
             }
@@ -274,7 +282,7 @@ internal sealed unsafe class BusGraph : IDisposable
         _memory = null;
     }
 
-    private void AddEffects(ReadOnlySpan<ResolvedBus> buses, Func<AudioEffectSettings, BusEffect?> effects)
+    private void AddEffects(ReadOnlySpan<ResolvedBus> buses, Func<AudioBusSetup, int, BusEffect?> effects)
     {
         for (int slot = 0; slot < _count; slot++)
         {
@@ -282,7 +290,7 @@ internal sealed unsafe class BusGraph : IDisposable
             for (int i = 0; i < settings.Count; i++)
             {
                 bool isKept = _kept[(slot * AudioMixerSetup.MaxEffects) + i].Kind != AudioEffectKind.None;
-                if (!isKept && effects(settings[i]) is { } effect)
+                if (!isKept && effects(buses[slot].Bus, i) is { } effect)
                 {
                     // Kept first, so that Dispose finds it when its configuration fails.
                     EffectsOf(slot)[i] = effect;

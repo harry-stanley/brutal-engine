@@ -76,6 +76,12 @@ internal sealed class EngineRig : IDisposable
     /// <summary>Every log entry so far, as "Level Category: message".</summary>
     public IReadOnlyList<string> Log => _sink.Entries;
 
+    /// <summary>Whether the log has no memory left: every entry then throws, as a sink's own exception of that kind does.</summary>
+    public bool LogIsFull
+    {
+        set => _sink.IsFull = value;
+    }
+
     /// <summary>The voices' references on a clip, read from its counter: bit 0 is the owner's, the bits above count voices.</summary>
     public static long VoiceReferences(AudioClip clip) => Volatile.Read(ref References(clip)) >> 1;
 
@@ -231,8 +237,17 @@ internal sealed class EngineRig : IDisposable
     {
         public List<string> Entries { get; } = [];
 
-        public void Write(scoped in LogEntry entry) =>
+        public bool IsFull { get; set; }
+
+        public void Write(scoped in LogEntry entry)
+        {
+            if (IsFull)
+            {
+                throw new InsufficientMemoryException("The sink has no room left.");
+            }
+
             Entries.Add($"{entry.Level} {entry.Category}: {Encoding.UTF8.GetString(entry.Message)}");
+        }
 
         public void Flush()
         {

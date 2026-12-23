@@ -58,6 +58,8 @@ public sealed class ApplySetupTests
     [InlineData("volume", 0.5f, 0.5f, 2f, 2f)]
     [InlineData("pan", 1f, 1f, 0.25f, 1f)]
     [InlineData("mute", 1f, 1f, 0f, 0f)]
+    [InlineData("mute on the left", 1f, 0f, 0f, 0f)]
+    [InlineData("mute on the right", 0f, 1f, 0f, 0f)]
     [InlineData("unmute", 0f, 0f, 1f, 1f)]
     [InlineData("solo", 1f, 1f, 0f, 0f)]
     [InlineData("left out", 0.5f, 0.5f, 1f, 1f)]
@@ -69,6 +71,8 @@ public sealed class ApplySetupTests
             "volume" => ([plain with { Volume = 0.5f }], [plain with { Volume = 2f }]),
             "pan" => ([plain], [plain with { Pan = 0.75f }]),
             "mute" => ([plain], [plain with { Mute = true }]),
+            "mute on the left" => ([plain with { Pan = -1f }], [plain with { Pan = -1f, Mute = true }]),
+            "mute on the right" => ([plain with { Pan = 1f }], [plain with { Pan = 1f, Mute = true }]),
             "unmute" => ([plain with { Mute = true }], [plain]),
             "solo" => ([plain], [plain, new() { Name = "ui", Solo = true }]),
             _ => ((AudioBusSetup[], AudioBusSetup[]))([plain with { Volume = 0.5f }], []),
@@ -89,6 +93,61 @@ public sealed class ApplySetupTests
                 return (oldLeft + ((newLeft - oldLeft) * done), oldRight + ((newRight - oldRight) * done));
             },
             rig.Render(3 * Frames));
+    }
+
+    [Fact]
+    public void TwoSetupsBeforeABlock_RampFromWhatWasHeard()
+    {
+        // The volume of 4 in between is never heard.
+        using EngineRig rig = new(setup: Setup(new AudioBusSetup { Name = "music", Volume = 0.5f }));
+        _ = PlayOnMusic(rig, Ones(4_000));
+        rig.Engine.Update();
+        _ = rig.Render(Frames);
+
+        Assert.True(rig.Apply(Setup(new AudioBusSetup { Name = "music", Volume = 4f })).IsSuccess);
+        Assert.True(rig.Apply(Setup(new AudioBusSetup { Name = "music", Volume = 2f })).IsSuccess);
+        rig.Engine.Update();
+
+        AssertFrames(
+            Frames,
+            t =>
+            {
+                float gain = 0.5f + (1.5f * ((t + 1) / (float)Frames));
+                return (gain, gain);
+            },
+            rig.Render(Frames));
+    }
+
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public void MutedBus_IsLeftOutInTheSwapsBlock(float bad)
+    {
+        // An effect writes every sample of the cave, and music sounds beside it. The cave is muted, stays muted in the next setup
+        // while the effect writes what a gain of 0 doesn't silence, and is heard again after that.
+        float written = 1f;
+        using EngineRig rig = new(
+            setup: Cave(mute: false),
+            effects: settings => settings.Kind == AudioEffectKind.LowPass ? new TestEffect(block => block.Fill(written)) : null);
+        _ = PlayOnMusic(rig, Ones(6_000));
+        foreach ((bool mute, float sample, float from, float to) in
+            ((bool, float, float, float)[])[(false, 1f, 1f, 1f), (true, 1f, 1f, 0f), (true, bad, 0f, 0f), (false, 1f, 0f, 1f)])
+        {
+            written = sample;
+            Assert.True(rig.Apply(Cave(mute)).IsSuccess);
+            rig.Engine.Update();
+            AssertFrames(
+                2 * Frames,
+                t =>
+                {
+                    float both = 1f + from + ((to - from) * (Math.Min(t + 1, Frames) / (float)Frames));
+                    return (both, both);
+                },
+                rig.Render(2 * Frames));
+        }
+
+        static AudioMixerSetup Cave(bool mute) =>
+            Setup(new() { Name = "music" }, new() { Name = "cave", Mute = mute, Effects = [At(AudioEffectKind.LowPass, 1)] });
     }
 
     [Fact]
@@ -117,6 +176,36 @@ public sealed class ApplySetupTests
         rig.Engine.Update();
 
         AssertFrames(2 * Frames, _ => (4f, 4f), rig.Render(2 * Frames));
+    }
+
+    [Fact]
+    public void AppliedSetup_IsTheCurrentOne()
+    {
+        using EngineRig rig = new();
+        AudioMixerSetup setup = Setup(new AudioBusSetup { Name = "cave" });
+
+        Assert.True(rig.Engine.ApplySetup(setup, null).IsSuccess);
+
+        Assert.Same(setup, rig.Engine.Setup);
+    }
+
+    [Fact]
+    public void AllOtherBuses_AreExchanged()
+    {
+        // With the five built-in buses every setup has 64, as many as there are handles.
+        using EngineRig rig = new(setup: Others("a"));
+        HashSet<AudioBus> handles = [];
+        foreach ((string now, string next) in ((string, string)[])[("a", "b"), ("b", "a"), ("a", "b")])
+        {
+            AudioBus[] buses = [.. Enumerable.Range(0, 59).Select(i => rig.Engine.GetBus($"{now}{i}"))];
+            Assert.All(buses, bus => Assert.True(handles.Add(bus)));
+
+            Assert.True(rig.Apply(Others(next)).IsSuccess);
+
+            Assert.All(buses, bus => Assert.Throws<StaleHandleException>(() => rig.Engine.SetBusEffect(bus, 0, default)));
+        }
+
+        static AudioMixerSetup Others(string letter) => Setup([.. Enumerable.Range(0, 59).Select(i => new AudioBusSetup { Name = $"{letter}{i}" })]);
     }
 
     [Fact]
@@ -251,10 +340,16 @@ public sealed class ApplySetupTests
     [InlineData("full queue", 0)]
     [InlineData("full queue", 1)]
     [InlineData("full queue", 3)]
+    [InlineData("factory throws", 0)]
+    [InlineData("factory returns null", 0)]
+    [InlineData("Prepare throws", 0)]
+    [InlineData("factory calls", 0)]
+    [InlineData("Prepare calls", 0)]
     public void Failure_KeepsTheOldSetup(string failure, int failAfter)
     {
         // The new setup has a block for its buses and one for each of two limiters. A full queue has to grow before them. The
-        // cave isn't in the new setup, so its handle would be stale if anything had changed.
+        // cave isn't in the new setup, so its handle would be stale if anything had changed. The custom effects are made before
+        // the limiters and after them.
         float[] noise = ResamplerTests.Noise(8 * Mixer.BlockSamples);
         AudioEffectSettings held = At(AudioEffectKind.LowPass, 1);
         using BusEffect alone = Make(held);
@@ -273,11 +368,23 @@ public sealed class ApplySetupTests
         AudioMixerSetup given = rig.Engine.Setup;
         int blocks = rig.EngineMemory.LiveAllocationCount;
         int staged = rig.Engine.StagedCommands;
-        AudioBusSetup limited = new() { Name = "new", Volume = failure == "invalid" ? 5f : 1f, Effects = [At(AudioEffectKind.Limiter, 1), At(AudioEffectKind.Limiter, 2)] };
+        AudioBusSetup limited = new() { Name = "new", Volume = failure == "invalid" ? 5f : 1f, Effects = [AudioEffectSettings.Custom("echo"), At(AudioEffectKind.Limiter, 1), At(AudioEffectKind.Limiter, 2), AudioEffectSettings.Custom("last")] };
+        List<GameEffect> made = [];
+        Dictionary<string, Func<IAudioEffect>> factories = new()
+        {
+            ["echo"] = () => Keep(new GameEffect("echo", [])),
+            ["last"] = () => failure switch
+            {
+                "factory throws" => throw new NotSupportedException("The factory can't."),
+                "factory returns null" => null!,
+                "factory calls" => Keep(new GameEffect(rig.Engine.Master.ToString(), [])),
+                _ => Keep(new GameEffect("last", [], failure == "Prepare throws" ? "Prepare" : null) { InPrepare = failure == "Prepare calls" ? rig.Engine.Update : null }),
+            },
+        };
         rig.Allocator.FailAfter = failure is "memory" or "full queue" ? failAfter : -1;
 
         Result result = default;
-        Exception? thrown = Record.Exception(() => result = rig.Engine.ApplySetup(failure == "null" ? null! : Setup(limited), null));
+        Exception? thrown = Record.Exception(() => result = rig.Engine.ApplySetup(failure == "null" ? null! : Setup(limited), factories));
 
         Assert.StartsWith(
             failure switch
@@ -285,16 +392,29 @@ public sealed class ApplySetupTests
                 "invalid" => "InvalidData: mixer setup: bus 0 'new': Volume is 5, expected 0 to 4",
                 "null" => "ArgumentNullException",
                 "full table" => "Unavailable: 512 effect changes are waiting for the mixer",
+                "factory throws" => "NotSupportedException: The factory can't.",
+                "factory returns null" => "InvalidOperationException: The factory of the custom effect 'last' returned null.",
+                "Prepare throws" => "NotSupportedException: last can't Prepare 48000 2 256.",
+                "factory calls" => "InvalidOperationException: AudioEngine.Master was called by a factory",
+                "Prepare calls" => "InvalidOperationException: AudioEngine.Update was called by a factory or an effect's Prepare",
                 _ => "InsufficientMemoryException",
             },
-            thrown is null ? $"{result.Error.Kind}: {result.Error.Message}" : thrown.GetType().Name,
+            thrown is null ? $"{result.Error.Kind}: {result.Error.Message}" : $"{thrown.GetType().Name}: {thrown.Message}",
             StringComparison.Ordinal);
         Assert.Same(given, rig.Engine.Setup);
         Assert.Equal((blocks, staged), (rig.EngineMemory.LiveAllocationCount, rig.Engine.StagedCommands));
         Assert.Equal((music, cave), (rig.Engine.GetBus("music"), rig.Engine.GetBus("cave")));
         Assert.True(rig.Engine.SetBusEffect(cave, 0, default).IsSuccess);
         Assert.False(rig.Engine.TryGetBus("new", out _));
+        Assert.Equal(failure.StartsWith("Prepare", StringComparison.Ordinal) ? 2 : failure.StartsWith("factory", StringComparison.Ordinal) ? 1 : made.Count, made.Count);
+        Assert.All(made, effect => Assert.Equal((1, 0), (effect.Disposals, effect.Blocks)));
         AssertOldEffectGoesOn(rig, alone, noise);
+
+        GameEffect Keep(GameEffect effect)
+        {
+            made.Add(effect);
+            return effect;
+        }
     }
 
     [Fact]

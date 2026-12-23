@@ -88,9 +88,15 @@ public sealed class AudioEngine : IAudioEngine
     private readonly HandleAllocator _scopes;
     private readonly INativeAllocator _allocator;
     private readonly LogCategory _log;
+
+    // The game's effects that aren't disposed yet, wherever they are by now: the graphs' slots belong to the audio thread.
+    private readonly List<CustomBusEffect> _customEffects = [];
     private BusTable _buses;
     private AudioTime _time;
     private bool _disposed;
+
+    // Whether a factory or an effect's Prepare runs, in the middle of ApplySetup.
+    private bool _makesEffect;
 
     // The caller validated the options, which gave the buses. The log category, which a disposed logger refuses, comes before
     // any native block, and a failure part-way frees the blocks allocated before it and disposes the effects.
@@ -123,7 +129,10 @@ public sealed class AudioEngine : IAudioEngine
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, _log);
-            graph = new BusGraph(buses, _buses, allocator, _makeEffect);
+            graph = new BusGraph(buses, _buses, allocator, (bus, slot) => _makeEffect(bus.Effects[slot]));
+
+            // Throws when a sink of the logger runs out of memory. It comes before the mixer, which isn't freed below.
+            WarnOfMissingFactories(buses, graph);
             _mixer = new Mixer(_commands, _voices, _sources, _effects, graph, _outputFormat.SampleRate, allocator);
         }
         catch
@@ -135,8 +144,6 @@ public sealed class AudioEngine : IAudioEngine
             _voices.Dispose();
             throw;
         }
-
-        WarnOfCustomEffects(buses);
     }
 
     /// <summary>Gets the backend the engine was created with.</summary>
@@ -245,6 +252,7 @@ public sealed class AudioEngine : IAudioEngine
         Collect();
         _effects.CollectDone();
         _time = _mixer.NextFrame;
+        ReportCustomEffects();
     }
 
     /// <inheritdoc />
@@ -437,13 +445,13 @@ public sealed class AudioEngine : IAudioEngine
         // What can fail comes first, so a call that throws leaves no effect, no memory and no command behind.
         _staging.EnsureRoom();
         BusTable table = new(setup, buses.Value, _buses);
-        BusGraph graph = new(buses.Value, table, _allocator, _makeEffect);
+        BusGraph graph = new(buses.Value, table, _allocator, (bus, slot) => _makeEffect(bus.Effects[slot]) ?? MakeCustomEffect(bus, slot, customEffects));
         AudioCommand command = new() { Kind = AudioCommandKind.ReplaceGraph };
         command.Parameters[AudioCommand.EffectWord] = (uint)_effects.AddGraph(graph);
         _staging.Stage(in command);
         table.HandOut(_buses);
         _buses = table;
-        WarnOfCustomEffects(buses.Value);
+        WarnOfMissingFactories(buses.Value, graph);
         return Result.Success;
     }
 
@@ -455,6 +463,12 @@ public sealed class AudioEngine : IAudioEngine
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the owner thread, disposed or not; nothing is freed then.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>; nothing is freed then.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// A custom effect threw, and a sink of the logger had no memory left for that. Everything is freed all the same.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("AudioEngine.Dispose");
@@ -463,6 +477,7 @@ public sealed class AudioEngine : IAudioEngine
             return;
         }
 
+        ThrowIfMakesEffect("AudioEngine.Dispose");
         _disposed = true;
 
         // Section 9's order: the device, the stream worker and sources first once they exist, then the voices' clips, then
@@ -477,6 +492,7 @@ public sealed class AudioEngine : IAudioEngine
         _staging.Dispose();
         _events.Dispose();
         _commands.Dispose();
+        ReportCustomEffects();
     }
 
     /// <summary>Gets the options the engine was created with.</summary>
@@ -585,18 +601,69 @@ public sealed class AudioEngine : IAudioEngine
     private static EngineError NoFreePlace() =>
         new(ErrorKind.Unavailable, $"{EffectTable.Places} effect changes are waiting for the mixer");
 
-    private void WarnOfCustomEffects(ReadOnlySpan<ResolvedBus> buses)
+    // Makes the effect that a setup names, ready for its first block, or returns null when the game has no factory for it.
+    private CustomBusEffect? MakeCustomEffect(AudioBusSetup bus, int slot, IReadOnlyDictionary<string, Func<IAudioEffect>>? factories)
     {
-        foreach (ResolvedBus bus in buses)
+        AudioEffectSettings settings = bus.Effects[slot];
+        if (settings.Kind != AudioEffectKind.Custom || factories is null || !factories.TryGetValue(settings.CustomName, out Func<IAudioEffect>? factory))
         {
-            for (int slot = 0; slot < bus.Bus.Effects.Count; slot++)
+            return null;
+        }
+
+        // The object around the effect comes first, and its place in the list: once the effect is made, nothing can keep it from
+        // being disposed, not even that there is no memory left.
+        CustomBusEffect custom = new(settings.CustomName, bus.Name, slot, _log);
+        _customEffects.Add(custom);
+        try
+        {
+            _makesEffect = true;
+            try
             {
-                if (bus.Bus.Effects[slot].Kind == AudioEffectKind.Custom)
+                IAudioEffect effect = factory() ?? throw new InvalidOperationException($"The factory of the custom effect '{settings.CustomName}' returned null.");
+                custom.Take(effect);
+                effect.Prepare(_outputFormat, Mixer.BlockFrames);
+            }
+            finally
+            {
+                // Before the disposal below, in which an effect may call the engine.
+                _makesEffect = false;
+            }
+
+            return custom;
+        }
+        catch
+        {
+            custom.Dispose();
+            throw;
+        }
+    }
+
+    private void WarnOfMissingFactories(ReadOnlySpan<ResolvedBus> buses, BusGraph graph)
+    {
+        for (int i = 0; i < buses.Length; i++)
+        {
+            AudioBusSetup bus = buses[i].Bus;
+            for (int slot = 0; slot < bus.Effects.Count; slot++)
+            {
+                if (bus.Effects[slot].Kind == AudioEffectKind.Custom && graph.IsEmpty(i, slot))
                 {
-                    _log.Warning($"Bus '{bus.Bus.Name}' has the custom effect '{bus.Bus.Effects[slot].CustomName}' in slot {slot}, which the engine can't make, so the slot passes sound through.");
+                    _log.Warning($"Bus '{bus.Name}' has the custom effect '{bus.Effects[slot].CustomName}' in slot {slot}, but there is no factory for it, so the slot passes sound through.");
                 }
             }
         }
+    }
+
+    // Comes after what is replaced was disposed, so that the engine lets go of a game's object in the same update. What an
+    // effect threw in its last block can be read by then. It comes last of all, because it throws when a sink of the logger
+    // runs out of memory. The next update then reports what is left.
+    private void ReportCustomEffects()
+    {
+        foreach (CustomBusEffect effect in _customEffects)
+        {
+            effect.Report();
+        }
+
+        _ = _customEffects.RemoveAll(static effect => effect.IsDisposed);
     }
 
     // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.
@@ -640,5 +707,16 @@ public sealed class AudioEngine : IAudioEngine
     {
         _owner.ThrowIfNotCurrentThread(apiName);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfMakesEffect(apiName);
+    }
+
+    // The setup that is being made has decided by then what goes on from the one before, and from which slots.
+    private void ThrowIfMakesEffect(string apiName)
+    {
+        if (_makesEffect)
+        {
+            throw new InvalidOperationException(
+                $"{apiName} was called by a factory or an effect's Prepare, but a custom effect can't call the engine that is making it.");
+        }
     }
 }

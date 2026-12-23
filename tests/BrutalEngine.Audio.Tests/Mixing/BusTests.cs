@@ -462,7 +462,7 @@ public sealed class BusTests
     private static BusGraph Graph(AudioMixerSetup setup)
     {
         ResolvedBus[] buses = setup.Resolve().Value;
-        return new(buses, new BusTable(setup, buses, null), new HeapAllocator(), _ => null);
+        return new(buses, new BusTable(setup, buses, null), new HeapAllocator(), (_, _) => null);
     }
 
     private static AudioMixerSetup Setup(params AudioBusSetup[] buses) => new() { Buses = buses };
