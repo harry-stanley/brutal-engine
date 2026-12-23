@@ -82,11 +82,30 @@ public sealed class MaterialHeaderTests
     public void Builder_MakesTheNotesExample() =>
         Assert.Equal(NoteExample, Convert.ToHexStringLower(new MaterialPayloadBuilder().Build()));
 
+    [Fact]
+    public void Builder_CountsBytesAndThrowsForWhatItCantWrite()
+    {
+        // U+00E9 has two bytes in UTF-8, so 127 of them and one letter are 255: the most that a name's length can be.
+        MaterialPayloadBuilder longest = Named("a" + new string('\u00E9', 127));
+        byte[] payload = longest.Build();
+        Assert.Equal((255, 8 + 255), (payload[36], BitConverter.ToInt32(payload, 28)));
+        Assert.Equal((byte[])[(byte)'a', 0xC3, 0xA9], payload[72..75]);
+
+        Assert.Throws<OverflowException>(() => Named(new string('\u00E9', 128)).Build());
+        Assert.Throws<EncoderFallbackException>(() => Named("\uD800").Build());
+        Assert.Throws<InvalidOperationException>(() => new MaterialPayloadBuilder { Parameters = [("a", 0, [0f, 0f, 0f], 0f, 1f)] }.Build());
+        Assert.Throws<InvalidOperationException>(() => new MaterialPayloadBuilder { Shader = "00" }.Build());
+        Assert.Throws<ArgumentOutOfRangeException>(() => MaterialPayloadBuilder.Replace(new byte[4], 0, 1, 256));
+
+        static MaterialPayloadBuilder Named(string name) => new() { Parameters = [(name, 0, _half, 0f, 1f)], Textures = [] };
+    }
+
     // The offsets and lengths by hand: 32, 32 bytes for each parameter, 24 for each texture, then the names.
     [Theory]
     [InlineData("example", MaterialKind.Custom, MaterialBlend.PremultipliedAlpha, Filter.Linear, 1, 1, "dissolve", 64, 88, 107)]
     [InlineData("smallest custom", MaterialKind.Custom, MaterialBlend.Additive, Filter.Nearest, 0, 0, "a", 32, 32, 33)]
     [InlineData("largest custom", MaterialKind.Custom, MaterialBlend.Opaque, Filter.Linear, 16, 4, LongestEntryPoint, 544, 640, 760)]
+    [InlineData("long names", MaterialKind.Custom, MaterialBlend.PremultipliedAlpha, Filter.Linear, 16, 0, "main_fragment", 544, 544, 1581)] // 1,037 string bytes
     [InlineData("bitmap text", MaterialKind.BitmapText, MaterialBlend.PremultipliedAlpha, Filter.Linear, 0, 0, "", 32, 32, 32)]
     [InlineData("SDF text", MaterialKind.SdfText, MaterialBlend.Opaque, Filter.Linear, 16, 0, "", 544, 544, 592)]
     public void Read_ValidPayload(
@@ -273,6 +292,12 @@ public sealed class MaterialHeaderTests
             EntryPoint = LongestEntryPoint,
             Parameters = Parameters(16),
             Textures = [.. Enumerable.Range(1, 4).Select(i => ($"t{i}", $"a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5{i}"))],
+        },
+        "long names" => new()
+        {
+            EntryPoint = "main_fragment",
+            Parameters = [.. Enumerable.Range(10, 16).Select(i => ($"p{i}".PadRight(64, '_'), (byte)0, _half, 0f, 1f))],
+            Textures = [],
         },
         "bitmap text" => MaterialPayloadBuilder.BuiltIn(1),
         "SDF text" => MaterialPayloadBuilder.BuiltIn(2) with { Blend = 2, Parameters = Parameters(16) },

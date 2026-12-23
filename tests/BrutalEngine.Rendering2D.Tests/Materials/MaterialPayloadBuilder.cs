@@ -1,17 +1,20 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 
 namespace BrutalEngine.Rendering2D.Tests.Materials;
 
 /// <summary>
 /// Cooked material payloads (<c>MATL</c>) for the tests, written from the table in docs/design/rendering2d-materials.md,
-/// section 4. It shares nothing with the reader under test and checks nothing. A new one is the note's worked example.
+/// section 4. It shares nothing with the readers under test. It writes any value that fits its field, valid or not, and
+/// throws for one that doesn't. A new one is the note's worked example.
 /// </summary>
 internal sealed record MaterialPayloadBuilder
 {
+    // Throws for text that has no UTF-8 form.
+    private static readonly UTF8Encoding _utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     /// <summary>0 custom, 1 bitmap text, 2 SDF text.</summary>
     public byte Kind { get; init; }
 
@@ -42,8 +45,10 @@ internal sealed record MaterialPayloadBuilder
     /// <param name="offset">Where the value starts.</param>
     /// <param name="size">How many of its bytes to write, 1 to 4, the lowest first.</param>
     /// <param name="value">The value.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The value needs more bytes.</exception>
     public static void Replace(byte[] payload, int offset, int size, uint value)
     {
+        ArgumentOutOfRangeException.ThrowIfNotEqual((ulong)value >> (8 * size), 0ul, nameof(value));
         for (int i = 0; i < size; i++)
         {
             payload[offset + i] = (byte)(value >> (8 * i));
@@ -51,42 +56,56 @@ internal sealed record MaterialPayloadBuilder
     }
 
     /// <summary>The payload, in the order of the table.</summary>
+    /// <exception cref="OverflowException">A count, or the length of a name in bytes, doesn't fit its field.</exception>
+    /// <exception cref="EncoderFallbackException">A name has no UTF-8 form.</exception>
+    /// <exception cref="InvalidOperationException">A value doesn't have four numbers, or an id 16 bytes.</exception>
     public byte[] Build()
     {
-        string[] names = [EntryPoint, .. Parameters.Select(parameter => parameter.Name), .. Textures.Select(texture => texture.Name)];
+        byte[] entryPoint = _utf8.GetBytes(EntryPoint);
+        List<byte> strings = [.. entryPoint];
         List<byte> payload = [];
         AddU16(1);
-        payload.AddRange([Kind, Blend, Filter, (byte)Parameters.Count, (byte)Textures.Count, 0]);
+        payload.AddRange([Kind, Blend, Filter, checked((byte)Parameters.Count), checked((byte)Textures.Count), 0]);
         AddId(Shader);
-        AddU16(EntryPoint.Length);
+        AddU16(entryPoint.Length);
         AddU16(0);
-        AddU32(names.Sum(name => name.Length));
+        AddU32(0); // the size of the strings, known at the end
 
-        int nameOffset = EntryPoint.Length;
         foreach ((string name, byte type, float[] value, float min, float max) in Parameters)
         {
-            AddU32(nameOffset);
-            payload.AddRange([(byte)name.Length, type, 0, 0]);
+            Require(value.Length == 4, $"The value of {name} has {value.Length} numbers, not 4.");
+            AddName(name);
+            payload.AddRange([type, 0, 0]);
             foreach (float number in (float[])[.. value, min, max])
             {
                 AddU32(BitConverter.SingleToInt32Bits(number));
             }
-
-            nameOffset += name.Length;
         }
 
         foreach ((string name, string id) in Textures)
         {
-            AddU32(nameOffset);
-            payload.AddRange([(byte)name.Length, 0, 0, 0]);
+            AddName(name);
+            payload.AddRange([0, 0, 0]);
             AddId(id);
-            nameOffset += name.Length;
         }
 
-        payload.AddRange(Encoding.ASCII.GetBytes(string.Concat(names)));
-        return [.. payload];
+        byte[] built = [.. payload, .. strings];
+        Replace(built, 28, 4, (uint)strings.Count);
+        return built;
 
-        void AddU16(int value) => payload.AddRange([(byte)value, (byte)(value >> 8)]);
+        void AddName(string name)
+        {
+            byte[] bytes = _utf8.GetBytes(name);
+            AddU32(strings.Count);
+            payload.Add(checked((byte)bytes.Length));
+            strings.AddRange(bytes);
+        }
+
+        void AddU16(int value)
+        {
+            ushort field = checked((ushort)value);
+            payload.AddRange([(byte)field, (byte)(field >> 8)]);
+        }
 
         void AddU32(int value)
         {
@@ -95,6 +114,19 @@ internal sealed record MaterialPayloadBuilder
             payload.AddRange(bytes);
         }
 
-        void AddId(string id) => payload.AddRange(Convert.FromHexString(id.Replace("-", "", StringComparison.Ordinal)));
+        void AddId(string id)
+        {
+            byte[] bytes = Convert.FromHexString(id.Replace("-", "", StringComparison.Ordinal));
+            Require(bytes.Length == 16, $"The id {id} has {bytes.Length} bytes, not 16.");
+            payload.AddRange(bytes);
+        }
+
+        static void Require(bool condition, string message)
+        {
+            if (!condition)
+            {
+                throw new InvalidOperationException(message);
+            }
+        }
     }
 }
