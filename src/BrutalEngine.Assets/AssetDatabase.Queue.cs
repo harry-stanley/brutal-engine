@@ -32,7 +32,8 @@ public sealed partial class AssetDatabase
     /// </para>
     /// <para>
     /// What the asset depends on is looked up when it is loaded, not here, so packs that are mounted or unmounted in between
-    /// count. A dependency is loaded right before the first asset that needs it, whatever its own priority.
+    /// count. A dependency that isn't loaded by then is loaded right before the first asset that needs it, whatever its own
+    /// priority; one that is queued at a higher priority has had its own turn already.
     /// </para>
     /// <para>This reads nothing from a pack. Allocates for an asset that has no handle yet.</para>
     /// </remarks>

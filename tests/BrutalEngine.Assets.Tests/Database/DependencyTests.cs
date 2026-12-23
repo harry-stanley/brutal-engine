@@ -134,6 +134,27 @@ public sealed class DependencyTests : IDisposable
         Assert.All(Enumerable.Range(1, 5), number => Assert.False(_database.TryGetRecord(Id(number), out _)));
     }
 
+    [Fact]
+    public void Release_StillHoldsTheDependencies()
+    {
+        List<int> counts = [];
+        AssetHandle<Hero> shared = default;
+        TestLoader loader = new("hero");
+        AssetDatabase database = Create(_logger, loader: loader);
+        loader.OnCall = () => counts.Add(shared.IsNull ? 0 : database.GetReferenceCount(shared));
+        database.MountPack(Open(ReadPack("1:2 2:"))).ThrowIfFailed();
+        AssetHandle<Hero> top = database.LoadNow<Hero>(Id(1)).Value;
+        shared = new AssetHandle<Hero>(Find(database, 2).Handle);
+        database.Release(top);
+
+        database.ProcessCompletions();
+        database.Dispose();
+
+        // In the two loads, and in the releases of asset 1 and then of asset 2.
+        Assert.Equal([0, 0, 1, 0], counts);
+        Assert.Equal(["1", "2"], loader.Released.Select(released => Short(released.Asset)));
+    }
+
     [Theory]
     [InlineData("two", "1:2 2:1", 2, "asset {2}: it depends on itself: {1} -> {2} -> {1}")]
     [InlineData("three", "1:3 2:1 3:2", 1, "asset {1}: it depends on itself: {1} -> {3} -> {2} -> {1}")]
@@ -157,18 +178,19 @@ public sealed class DependencyTests : IDisposable
         AssertFailsBeforeLoading(assets, 1, new EngineError(kind, Text(message)));
     }
 
-    // Asset 1 depends on 2 and 5, and asset 2 on 3 and 4. What had loaded waits for its unload, a dependant before what it
-    // depends on. The failing asset held its dependencies while its loader ran, and gave them back in id order.
+    // What had loaded waits for its unload, a dependant before what it depends on. The failing asset held its dependencies
+    // while its loader ran, and gave them back in id order.
     [Theory]
-    [InlineData(4, "dependency {2} failed: dependency {4} failed: ", "3")]
-    [InlineData(2, "dependency {2} failed: ", "3 4")]
-    [InlineData(5, "dependency {5} failed: ", "2 3 4")]
-    [InlineData(1, "", "2 5 3 4")]
-    public void FailedDependency_FailsItsDependants(int failing, string prefix, string unloaded)
+    [InlineData("1:2,5 2:3,4 3: 4: 5:", 4, "dependency {2} failed: dependency {4} failed: ", "3")]
+    [InlineData("1:2,5 2:3,4 3: 4: 5:", 2, "dependency {2} failed: ", "3 4")]
+    [InlineData("1:2,5 2:3,4 3: 4: 5:", 5, "dependency {5} failed: ", "2 3 4")]
+    [InlineData("1:2,5 2:3,4 3: 4: 5:", 1, "", "2 5 3 4")]
+    [InlineData("1:2,3,4 2: 3: 4:", 4, "dependency {4} failed: ", "2 3")]
+    public void FailedDependency_FailsItsDependants(string assets, int failing, string prefix, string unloaded)
     {
         EngineError broken = new(ErrorKind.Io, "no disk", 7);
         _heroes.OnLoad = (in AssetLoadContext context) => Number(context.Id) == failing ? broken : null;
-        Mount("1:2,5 2:3,4 3: 4: 5:");
+        Mount(assets);
 
         EngineError error = _database.LoadNow<Hero>(Id(1)).Error;
 

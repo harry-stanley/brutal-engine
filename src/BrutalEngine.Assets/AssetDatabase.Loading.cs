@@ -30,8 +30,9 @@ public sealed partial class AssetDatabase
     /// </typeparam>
     /// <param name="id">The asset's id.</param>
     /// <returns>
-    /// The asset's handle, the same one from every load of it, with one reference more. Or an error, with no reference: the
-    /// one the asset has already (<see cref="GetError"/>), or else the first of these:
+    /// The asset's handle, the same one from every load of it, with one reference more. Or the first of these errors, with
+    /// no reference. An asset that has failed already isn't loaded again: when none of the first three fits, it gives the
+    /// error it has (<see cref="GetError"/>).
     /// <list type="number">
     /// <item><see cref="ErrorKind.NotFound"/>: no mounted pack has the asset.</item>
     /// <item><see cref="ErrorKind.Unsupported"/>: no loader is registered for its kind.</item>

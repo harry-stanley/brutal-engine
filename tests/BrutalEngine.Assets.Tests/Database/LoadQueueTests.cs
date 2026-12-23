@@ -467,6 +467,27 @@ public sealed class LoadQueueTests : IDisposable
         Assert.All(queued, hero => Assert.Equal(1, _database.GetReferenceCount(hero)));
     }
 
+    // The walk finds the failure, before any loader runs.
+    [Theory]
+    [InlineData("1:9", ErrorKind.NotFound)]
+    [InlineData("1:2 2:1", ErrorKind.InvalidData)]
+    public void LoadNow_FailsInTheWalk_FailsTheQueuedAsset(string assets, ErrorKind kind)
+    {
+        Mount(assets);
+        AssetHandle<Hero> hero = Load(1);
+
+        EngineError error = _database.LoadNow<Hero>(Id(1)).Error;
+
+        Assert.Equal(kind, error.Kind);
+        Assert.Equal((AssetState.Failed, 1), (_database.GetState(hero), _database.GetReferenceCount(hero)));
+        Assert.Equal(error, _database.GetError(hero));
+        Assert.Equal(error, _database.LoadNow<Hero>(Id(1)).Error);
+
+        // Another type is refused before the error that the asset has.
+        Assert.Contains("it can't be loaded as a ", _database.LoadNow<BytesAsset>(Id(1)).Error.Message, StringComparison.Ordinal);
+        Assert.Empty(_heroes.Calls);
+    }
+
     // Assets 1 to 4 are queued, and 5 waits for its unload. Asset 2 throws, in its turn or in a LoadNow before that.
     [Theory]
     [InlineData("the log", false)]
