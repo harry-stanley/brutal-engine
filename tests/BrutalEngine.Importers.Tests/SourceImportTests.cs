@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -328,7 +329,7 @@ public sealed class SourceImportTests
             normalize: (settings, _) => new(Encoding.UTF8.GetBytes(settings.GetRawText())));
 
         Assert.Contains(message, result.Error?.Message, StringComparison.Ordinal);
-        Assert.Empty(result.Diagnostics);
+        Assert.Equal("BEC0004", Assert.Single(result.Diagnostics).Code);
     }
 
     /// <summary>
@@ -445,24 +446,26 @@ public sealed class SourceImportTests
     /// layout and assets aren't what a run would write.
     /// </summary>
     [Theory]
-    [InlineData("missing sidecar", ErrorKind.NotFound, "res://sprites/hero.png.meta: No file exists at 'sprites/hero.png.meta'.", null, 0, 0)]
-    [InlineData("unreadable sidecar", ErrorKind.Io, "res://sprites/hero.png.meta: a cable is loose", null, 0, 0)]
-    [InlineData("damaged sidecar", ErrorKind.InvalidData, "res://sprites/hero.png.meta: entry 4 of the pack is damaged", null, 0, 0)]
+    [InlineData("missing sidecar", ErrorKind.NotFound, "res://sprites/hero.png.meta: No file exists at 'sprites/hero.png.meta'.", "BEC1001", 0, 0)]
+    [InlineData("unreadable sidecar", ErrorKind.Io, "res://sprites/hero.png.meta: a cable is loose", "BEC0004", 0, 0)]
+    [InlineData("breaking sidecar", ErrorKind.Io, "'res://sprites/hero.png.meta' can't be read: a cable is loose", "BEC0004", 0, 0)]
+    [InlineData("damaged sidecar", ErrorKind.InvalidData, "res://sprites/hero.png.meta: entry 4 of the pack is damaged", "BEC0004", 0, 0)]
     [InlineData("long sidecar", ErrorKind.InvalidData, "res://sprites/hero.png.meta: the sidecar is longer than the limit of 1048576 bytes", "BEC1002", 0, 0)]
     [InlineData("malformed", ErrorKind.InvalidData, "res://sprites/hero.png.meta: malformed JSON (line 2, column 3)", "BEC1002", 2, 3)]
     [InlineData("newer version", ErrorKind.Unsupported, "res://sprites/hero.png.meta: version 2 is newer than this reader (line 1, column 12)", "BEC1006", 1, 12)]
     [InlineData("unknown importer", ErrorKind.Unsupported, "res://sprites/hero.png.meta: the importer 'double' isn't registered; registered are 'alpha', 'zeta'", "BEC1004", 0, 0)]
     [InlineData("no importers", ErrorKind.Unsupported, "res://sprites/hero.png.meta: the importer 'double' isn't registered; no importer is", "BEC1004", 0, 0)]
     [InlineData("newer settings", ErrorKind.Unsupported, "res://sprites/hero.png.meta: settingsVersion 4 is newer than the 3 of the importer 'double'", "BEC1006", 0, 0)]
-    [InlineData("failed normalisation", ErrorKind.InvalidData, "res://sprites/hero.png: size is wrong", null, 0, 0)]
-    [InlineData("invalid normalisation", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: settings must be an object, found an array (line 1, column 1)", null, 0, 0)]
-    [InlineData("repeated setting", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: a (Parameter 'settings') b appears more than once (line 1, column 62)", null, 0, 0)]
-    [InlineData("failed import", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
-    [InlineData("failed import, named", ErrorKind.Unsupported, "layer 2 of 'res://sprites/hero.png' is broken", "BEC2001", 0, 0)]
-    [InlineData("failed import, long output", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
-    [InlineData("long output", ErrorKind.InvalidData, "res://sprites/hero.png: the main output is too long: it has 9 bytes, over the MaxOutputBytes of 8", "BEC2001", 0, 0)]
+    [InlineData("failed normalisation", ErrorKind.InvalidData, "res://sprites/hero.png: size is wrong", "BEC0004", 0, 0)]
+    [InlineData("invalid normalisation", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: settings must be an object, found an array (line 1, column 1)", "BEC0004", 0, 0)]
+    [InlineData("repeated setting", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: a (Parameter 'settings') b appears more than once (line 1, column 62)", "BEC0004", 0, 0)]
+    [InlineData("failed import", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC0004", 0, 0)]
+    [InlineData("failed import, silent", ErrorKind.Unsupported, "res://sprites/hero.png: it failed without a message", "BEC0004", 0, 0)]
+    [InlineData("failed import, named", ErrorKind.Unsupported, "layer 2 of 'res://sprites/hero.png' is broken", "BEC0004", 0, 0)]
+    [InlineData("failed import, long output", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC0004", 0, 0)]
+    [InlineData("long output", ErrorKind.InvalidData, "res://sprites/hero.png: the main output is too long: it has 9 bytes, over the MaxOutputBytes of 8", "BEC0004", 0, 0)]
     [InlineData("long new sidecar", ErrorKind.InvalidData, "res://sprites/hero.png.meta: The sidecar can't be written: the sidecar is ", "BEC1002", 0, 0)]
-    public void Failures_KeepReadsAndDiagnostics(string cause, ErrorKind kind, string message, string? code, int line, int column)
+    public void Failures_KeepReadsAndDiagnostics(string cause, ErrorKind kind, string message, string code, int line, int column)
     {
         string layers = $$"""{ "a": [{{string.Join(',', Enumerable.Repeat("1", 200_000))}}] }""";
         byte[] sidecar = cause switch
@@ -484,6 +487,7 @@ public sealed class SourceImportTests
             "damaged sidecar" => new EngineError(ErrorKind.InvalidData, "entry 4 of the pack is damaged"),
             _ => null,
         };
+        _files.ReadError = cause == "breaking sidecar" ? new IOException("a cable is loose", 5) : null;
         SourceImportResult result = Run(
             context =>
             {
@@ -493,6 +497,7 @@ public sealed class SourceImportTests
                 return cause switch
                 {
                     "failed import" or "failed import, long output" => new EngineError(ErrorKind.Unsupported, "no layers", 6),
+                    "failed import, silent" => new EngineError(ErrorKind.Unsupported, string.Empty),
                     "failed import, named" => new EngineError(ErrorKind.Unsupported, $"layer 2 of '{SourcePath}' is broken"),
                     _ => Result.Success,
                 };
@@ -517,37 +522,35 @@ public sealed class SourceImportTests
             });
 
         EngineError error = Assert.NotNull(result.Error);
-        Assert.Equal((kind, cause switch { "unreadable sidecar" => 5, "failed import" or "failed import, long output" => 6, _ => 0 }), (error.Kind, error.NativeCode));
+        Assert.Equal((kind, cause switch { "unreadable sidecar" or "breaking sidecar" => 5, "failed import" or "failed import, long output" => 6, _ => 0 }), (error.Kind, error.NativeCode));
         Assert.StartsWith(message, error.Message, StringComparison.Ordinal);
         Assert.True(cause == "long new sidecar" || error.Message.Length == message.Length, error.Message);
         Assert.Empty(result.Outputs);
         Assert.False(result.MetaChanged);
-        bool isImported = code == "BEC2001" || cause == "long new sidecar";
+        bool isImported = cause.StartsWith("failed import", StringComparison.Ordinal) || cause is "long output" or "long new sidecar";
         Assert.Equal(isImported ? 1 : 0, _imported);
 
         // The sidecar as it was read, or none; and what was read until then.
-        bool isParsed = cause is not ("missing sidecar" or "unreadable sidecar" or "damaged sidecar" or "long sidecar" or "malformed" or "newer version");
+        bool isParsed = cause is not ("missing sidecar" or "unreadable sidecar" or "breaking sidecar" or "damaged sidecar" or "long sidecar" or "malformed" or "newer version");
         Assert.Equal(isParsed, result.Meta is { Compression: AssetCompression.Brotli, Assets.Count: 3, SettingsVersion: >= 3 });
         Assert.Equal(isParsed, result.Meta is not null);
         Assert.Equal(
-            cause is "unreadable sidecar" or "damaged sidecar" ? [] : isImported ? [SourcePath, MetaPath] : [MetaPath],
+            cause is "unreadable sidecar" or "breaking sidecar" or "damaged sidecar" ? [] : isImported ? [SourcePath, MetaPath] : [MetaPath],
             result.Reads.Select(r => r.Path.ToString()));
 
-        // What the importer reported comes first, and is all there is when the failure is its own.
+        // What the importer reported comes first. Behind it is one error, for the file that the run's error is about.
         ImportDiagnostic[] reported = [.. result.Diagnostics];
         if (isImported)
         {
             Assert.Equal(("BEC2001", 7, (VfsPath?)null), (reported[0].Code, reported[0].Line, reported[0].File));
         }
 
-        Assert.Equal((isImported ? 1 : 0) + (code is null or "BEC2001" ? 0 : 1), reported.Length);
-        Assert.Equal(code, reported.Length == 0 ? null : reported[^1].Code);
-        if (code is not (null or "BEC2001"))
-        {
-            ImportDiagnostic own = reported[^1];
-            Assert.Equal((DiagnosticSeverity.Error, line, column, MetaPath), (own.Severity, own.Line, own.Column, own.File.ToString()));
-            Assert.Equal(line == 0 ? error.Message : error.Message[..error.Message.LastIndexOf(" (line", StringComparison.Ordinal)], $"{MetaPath}: {own.Message}");
-        }
+        Assert.Equal(isImported ? 2 : 1, reported.Length);
+        ImportDiagnostic own = reported[^1];
+        string file = !isParsed || message.StartsWith(MetaPath, StringComparison.Ordinal) ? MetaPath : SourcePath;
+        Assert.Equal((DiagnosticSeverity.Error, code, line, column, file), (own.Severity, own.Code, own.Line, own.Column, own.File.ToString()));
+        string text = line == 0 ? error.Message : error.Message[..error.Message.LastIndexOf(" (line", StringComparison.Ordinal)];
+        Assert.Equal(text.StartsWith($"{file}: ", StringComparison.Ordinal) ? text[(file.Length + 2)..] : text, own.Message);
     }
 
     [Fact]
@@ -579,6 +582,8 @@ public sealed class SourceImportTests
         SourceImportResult result = Run(Double, request => request with { CancellationToken = new CancellationToken(canceled: true) });
 
         Assert.Equal(new EngineError(ErrorKind.Cancelled, $"'{SourcePath}' wasn't imported: the import was cancelled"), result.Error);
+        ImportDiagnostic added = Assert.Single(result.Diagnostics);
+        Assert.Equal((DiagnosticSeverity.Error, "BEC0004", result.Error?.Message, SourcePath), (added.Severity, added.Code, added.Message, added.File.ToString()));
         Assert.Equal((0, 0), (_normalized, _imported));
         Assert.Equal([MetaPath], result.Reads.Select(r => r.Path.ToString()));
         Assert.Equal(_entries[..1], result.Meta!.Assets);

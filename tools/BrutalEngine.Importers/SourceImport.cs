@@ -80,6 +80,8 @@ public static class SourceImport
     /// <see cref="OutOfMemoryException"/> and <see cref="ErrorKind.Unspecified"/> for any other, with a <c>BEC0002</c>. Both
     /// name the exception's type and have the first 1,024 characters of its message, control characters escaped. An
     /// <see cref="OperationCanceledException"/> is <see cref="ErrorKind.Cancelled"/> while the request's token is cancelled.
+    /// Every failed run has an error among its <see cref="SourceImportResult.Diagnostics"/>. When nobody reported one, it is
+    /// made from the run's error: a <c>BEC1001</c> when there is no sidecar, and a <c>BEC0004</c> otherwise.
     /// Before each of the two calls into the importer, a cancelled <see cref="SourceImportRequest.CancellationToken"/> is
     /// the failure <see cref="ErrorKind.Cancelled"/>. The sidecar was read by then. After <see cref="IImporter.Import"/> the
     /// token isn't looked at again: what is finished isn't thrown away, unless the importer was refused its source because
@@ -146,6 +148,9 @@ public static class SourceImport
         private readonly ReadRecorder _reads = new();
         private readonly List<ImportDiagnostic> _diagnostics = [];
 
+        // How much was reported that isn't among those.
+        private int _dropped;
+
         // The sidecar as it was read, and the file's bytes.
         private AssetMeta? _sidecar;
         private ReadOnlyMemory<byte> _sidecarBytes;
@@ -155,6 +160,17 @@ public static class SourceImport
         public SourceImportResult Run()
         {
             Result<SourceImportResult> run = RunSteps();
+            if (run.TryGetError(out EngineError error) && !_diagnostics.Exists(d => d.Severity == DiagnosticSeverity.Error))
+            {
+                _diagnostics.Add(Describe(error));
+            }
+
+            if (_dropped > 0)
+            {
+                string message = $"not listed: {_dropped} more that the import reported";
+                _diagnostics.Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Info, Code = "BEC0004", Message = message, File = source });
+            }
+
             SourceImportResult result = run.TryGetValue(out SourceImportResult? made)
                 ? made
                 : new SourceImportResult { Error = run.Error, Meta = _sidecar, Outputs = [], Reads = [], Diagnostics = [] };
@@ -225,6 +241,7 @@ public static class SourceImport
 
             context.Close();
             _diagnostics.AddRange(context.Outputs.Diagnostics);
+            _dropped = context.Outputs.DroppedDiagnostics;
             if (thrown is not null)
             {
                 return Thrown(thrown, sidecar.Importer);
@@ -353,10 +370,26 @@ public static class SourceImport
             return new EngineError(kind, $"{request.MetaPath}: {message}");
         }
 
+        /// <summary>Gives the diagnostic of a failure that nobody reported.</summary>
+        /// <returns>An error for the file that the message begins with, without that path; for the sidecar while it hasn't been read.</returns>
+        private ImportDiagnostic Describe(EngineError error)
+        {
+            bool isUnread = _sidecar is null;
+            VfsPath file = isUnread || error.Message.StartsWith($"{request.MetaPath}: ", StringComparison.Ordinal) ? request.MetaPath : source;
+            string prefix = $"{file}: ";
+            return new ImportDiagnostic
+            {
+                Severity = DiagnosticSeverity.Error,
+                Code = isUnread && error.Kind == ErrorKind.NotFound ? "BEC1001" : "BEC0004",
+                Message = error.Message.StartsWith(prefix, StringComparison.Ordinal) ? error.Message[prefix.Length..] : error.Message,
+                File = file,
+            };
+        }
+
         /// <summary>Puts a path in front of an error's message, unless the message quotes it already.</summary>
         private static EngineError Named(VfsPath path, EngineError error) => error.Message.Contains($"'{path}'", StringComparison.Ordinal)
             ? error
-            : new EngineError(error.Kind, $"{path}: {error.Message}", error.NativeCode);
+            : new EngineError(error.Kind, $"{path}: {(error.Message.Length == 0 ? "it failed without a message" : error.Message)}", error.NativeCode);
 
         /// <summary>Gives an exception of the importer as the failure of the run, and reports it unless it is a cancellation.</summary>
         private EngineError Thrown(Exception exception, string importer)

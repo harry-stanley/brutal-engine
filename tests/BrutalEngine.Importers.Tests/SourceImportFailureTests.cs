@@ -217,6 +217,37 @@ public sealed class SourceImportFailureTests
         Assert.Equal(kind, error.Kind);
         Assert.StartsWith(message, error.Message, StringComparison.Ordinal);
         Assert.Empty(result.Outputs);
+        Assert.Single(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [InlineData(1002, null)]
+    [InlineData(1001, "no layers")]
+    public void DroppedDiagnostics_AreCounted(int count, string? failure)
+    {
+        SourceImportResult result = Run(context =>
+        {
+            for (int i = 1; i <= count; i++)
+            {
+                context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = $"number {i}" });
+            }
+
+            return failure is null ? AddMain(context) : new EngineError(ErrorKind.Unsupported, failure);
+        });
+
+        // The count is the last line, also behind the error that the run adds.
+        Assert.Equal(failure is null, result.Error is null);
+        Assert.Equal(Enumerable.Range(1, 1000).Select(i => $"number {i}"), result.Diagnostics.Take(1000).Select(d => d.Message));
+        Assert.Equal(failure is null ? [] : [("BEC0004", failure, SourcePath)], result.Diagnostics.Skip(1000).SkipLast(1).Select(Describe));
+        Assert.Equal(
+            new ImportDiagnostic
+            {
+                Severity = DiagnosticSeverity.Info,
+                Code = "BEC0004",
+                Message = $"not listed: {count - 1000} more that the import reported",
+                File = VfsPath.Parse(SourcePath),
+            },
+            result.Diagnostics[^1]);
     }
 
     /// <summary>An importer that throws from one of its two methods, in the middle of what it does.</summary>
@@ -320,7 +351,7 @@ public sealed class SourceImportFailureTests
         bool isFailure = kind == ErrorKind.Unspecified;
         string message = isFailure ? $"the importer 'broken' threw {type}: stop" : $"'{SourcePath}' wasn't imported: the import was cancelled";
         AssertFailed(result, kind, isFailure ? $"{SourcePath}: {message}" : message);
-        Assert.Equal(isFailure ? [("BEC0002", message, SourcePath)] : [], result.Diagnostics.Select(Describe));
+        Assert.Equal((isFailure ? "BEC0002" : "BEC0004", message, SourcePath), Describe(Assert.Single(result.Diagnostics)));
 
         Exception Cancelled()
         {
