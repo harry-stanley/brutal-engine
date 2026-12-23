@@ -163,19 +163,23 @@ public sealed class RebaseTests
     private static void AssertDropsWhatIsPending(Action<InputService> call)
     {
         ButtonRig rig = new(Map(
-            Button("jump", "key:Space"), Button("next", "mouse-wheel:Y+"),
+            Button("jump", "key:Space"), Button("next", "mouse-wheel:Y+"), Button("half", "mouse-wheel:X+"),
             Axis("look", "vector2=mouse-delta:X,mouse-delta:Y"), Axis("zoom", "mouse-wheel:Y")));
-        rig.Frame("+Space -Space wheel=0,1 move=3,4");
+        rig.Frame("+Space -Space wheel=1,1 move=3,4");
+        rig.Service.BeginFixedStep();
+        AssertFixed("idle +1 -", "idle +1 -", "idle +1 -", "3 4", "1");
+        rig.Frame("+Space -Space wheel=0.5,1 move=3,4");
 
         call(rig.Service);
 
+        AssertFixed("idle", "idle", "idle", "0 0", "0");
         rig.Service.BeginFixedStep();
-        AssertFixed("idle", "idle", "0 0", "0");
-        rig.Frame("+Space wheel=0,2 move=1,2");
+        AssertFixed("idle", "idle", "idle", "0 0", "0");
+        rig.Frame("+Space wheel=0.5,2 move=1,2");
         rig.Service.BeginFixedStep();
-        AssertFixed("held +1", "idle +2 -", "1 2", "2");
+        AssertFixed("held +1", "idle +2 -", "idle", "1 2", "2");
 
         void AssertFixed(params string[] expected) =>
-            Assert.Equal(expected, ((string[])["jump", "next", "look", "zoom"]).Select(rig.Fixed));
+            Assert.Equal(expected, ((string[])["jump", "next", "half", "look", "zoom"]).Select(rig.Fixed));
     }
 }
