@@ -49,6 +49,7 @@ BrutalEngine.Audio.AudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) ->
 BrutalEngine.Audio.AudioEngine.Master.get -> BrutalEngine.Audio.AudioBus
 BrutalEngine.Audio.AudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
 BrutalEngine.Audio.AudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
+BrutalEngine.Audio.AudioEngine.SetBusEffect(BrutalEngine.Audio.AudioBus bus, int slot, in BrutalEngine.Audio.Effects.AudioEffectSettings settings) -> BrutalEngine.Core.Result
 BrutalEngine.Audio.AudioEngine.SetPan(BrutalEngine.Audio.AudioVoice voice, float pan) -> bool
 BrutalEngine.Audio.AudioEngine.SetPaused(BrutalEngine.Audio.AudioVoice voice, bool paused) -> bool
 BrutalEngine.Audio.AudioEngine.SetPitch(BrutalEngine.Audio.AudioVoice voice, float pitch) -> bool
@@ -281,6 +282,7 @@ BrutalEngine.Audio.IAudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -
 BrutalEngine.Audio.IAudioEngine.Master.get -> BrutalEngine.Audio.AudioBus
 BrutalEngine.Audio.IAudioEngine.OutputFormat.get -> BrutalEngine.Audio.AudioFormat
 BrutalEngine.Audio.IAudioEngine.Play(BrutalEngine.Audio.AudioClip! clip, in BrutalEngine.Audio.AudioPlayOptions options) -> BrutalEngine.Audio.AudioVoice
+BrutalEngine.Audio.IAudioEngine.SetBusEffect(BrutalEngine.Audio.AudioBus bus, int slot, in BrutalEngine.Audio.Effects.AudioEffectSettings settings) -> BrutalEngine.Core.Result
 BrutalEngine.Audio.IAudioEngine.SetPan(BrutalEngine.Audio.AudioVoice voice, float pan) -> bool
 BrutalEngine.Audio.IAudioEngine.SetPaused(BrutalEngine.Audio.AudioVoice voice, bool paused) -> bool
 BrutalEngine.Audio.IAudioEngine.SetPitch(BrutalEngine.Audio.AudioVoice voice, float pitch) -> bool

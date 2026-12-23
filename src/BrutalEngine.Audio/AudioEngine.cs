@@ -40,12 +40,13 @@ namespace BrutalEngine.Audio;
 /// has 1 ms of sound in native memory, and the worker-to-owner ring (4 x
 /// <see cref="AudioEngineOptions.MaxStreams"/> slots, rounded up to a power of two), the voice, scope and bus tables, the
 /// table of what the voices play (2 x <see cref="AudioEngineOptions.MaxVoices"/> places and one per fade slot) and the one of
-/// effects that change (512 places) in managed memory. Only the staging buffer, which holds the
+/// effects that change (512 places) in managed memory. <see cref="SetBusEffect"/> allocates the effect of another kind, which
+/// is freed once it is replaced, and nothing for new settings of the same kind. Only the staging buffer, which holds the
 /// calls made since the last <see cref="Update"/> and those the command ring had no room for, grows after that: it doubles
 /// when a call, or the stop of a disposed clip, finds it full (one frame with many calls, or a mixer that doesn't take
 /// them), keeps its new size, and logs the first growth once, at <c>Warning</c> in the <c>Audio</c> category. Apart from a
 /// growth and a call that throws, <see cref="Update"/>, <see cref="Play"/>, the calls that take a voice and those that find
-/// a bus allocate nothing.
+/// a bus allocate nothing. An update that disposes replaced effects frees their memory.
 /// <see cref="Dispose"/> frees the native memory.
 /// </para>
 /// <para>
@@ -355,6 +356,50 @@ public sealed class AudioEngine : IAudioEngine
         return _buses.TryGet(name, out bus);
     }
 
+    /// <inheritdoc />
+    public Result SetBusEffect(AudioBus bus, int slot, in AudioEffectSettings settings)
+    {
+        ThrowIfUnusable("AudioEngine.SetBusEffect");
+        int index = _buses.SlotOf(bus);
+        ArgumentOutOfRangeException.ThrowIfNegative(slot);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(slot, AudioMixerSetup.MaxEffects);
+        if (!settings.TryValidate(out string? field))
+        {
+            throw new ArgumentOutOfRangeException(nameof(settings), $"The {settings.Kind} effect's {field} isn't valid.");
+        }
+
+        if (settings.Kind is AudioEffectKind.Custom or AudioEffectKind.Reverb)
+        {
+            return new EngineError(ErrorKind.Unsupported, $"SetBusEffect can't make a {settings.Kind} effect");
+        }
+
+        ref AudioEffectSettings held = ref _buses.EffectOf(index, slot);
+        AudioCommand command = new() { Kind = AudioCommandKind.ConfigureEffect };
+        command.Parameters[AudioCommand.BusWord] = (uint)index;
+        command.Parameters[AudioCommand.EffectSlotWord] = (uint)slot;
+        if (settings.Kind != held.Kind)
+        {
+            if (!_effects.HasFreePlace)
+            {
+                return new EngineError(ErrorKind.Unavailable, $"{EffectTable.Places} effect changes are waiting for the mixer");
+            }
+
+            // What can fail comes first, so a call that throws leaves no effect and no command behind.
+            _staging.EnsureRoom();
+            command.Kind = AudioCommandKind.ReplaceEffect;
+            command.Parameters[AudioCommand.EffectWord] = (uint)_effects.Add(MakeEffect(in settings));
+            _staging.Stage(in command);
+        }
+        else if (settings.Kind != AudioEffectKind.None)
+        {
+            command.SetEffectSettings(in settings);
+            _staging.Stage(in command);
+        }
+
+        held = settings;
+        return Result.Success;
+    }
+
     /// <summary>
     /// Disposes the engine on the owner thread: releases every reference its voices hold on clips, so a clip disposed
     /// before frees its samples now, then frees the engine's native memory. Never disposes a clip, the backend or a given
@@ -424,7 +469,7 @@ public sealed class AudioEngine : IAudioEngine
     internal int ScopeSlots => _scopes.MaxSlots;
 
     // The tests' seam: defaultAllocator stands in for the engine's own HeapAllocator when the options name none, and effects
-    // makes the effects that run in the buses' slots, instead of BusEffect.Create.
+    // makes the effects that run in the buses' slots, those of SetBusEffect too, instead of BusEffect.Create.
     internal static AudioEngine CreateCore(
         IAudioBackend? backend,
         AudioEngineOptions options,
@@ -495,6 +540,22 @@ public sealed class AudioEngine : IAudioEngine
     {
         _voices.CollectFinished();
         _sources.CollectDone();
+    }
+
+    // Makes an effect that is ready for its first block.
+    private BusEffect? MakeEffect(in AudioEffectSettings settings)
+    {
+        BusEffect? effect = _makeEffect(settings);
+        try
+        {
+            effect?.Configure(in settings);
+            return effect;
+        }
+        catch
+        {
+            effect?.Dispose();
+            throw;
+        }
     }
 
     // Stages a command with one parameter, unless the voice has finished or is default.
