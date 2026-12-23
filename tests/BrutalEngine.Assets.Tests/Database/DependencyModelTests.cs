@@ -137,6 +137,7 @@ public sealed class DependencyModelTests
                 Model model = new(graph, failing);
                 Dictionary<int, (AssetHandle<Hero> Handle, int Calls)> stays = [];
                 Dictionary<int, (AssetHandle<Hero> Handle, int Calls)> starts = [];
+                Dictionary<int, (AssetHandle<Hero> Handle, AssetPriority Priority)> asked = [];
 
                 foreach ((int index, int number) in steps)
                 {
@@ -148,9 +149,10 @@ public sealed class DependencyModelTests
                     }
 
                     int[] before = [.. called];
-                    string outcome = StepWithWorkers(database, model, call, number);
+                    string outcome = StepWithWorkers(database, model, call, number, asked);
                     reached[outcome] = reached.GetValueOrDefault(outcome) + 1;
                     AssertCalledOnce(database, before, called, starts);
+                    AssertRanks(database, call == ProcessCompletions ? asked : []);
                 }
 
                 CompareSettled(database, loader, model, stays);
@@ -172,12 +174,17 @@ public sealed class DependencyModelTests
 
         // Every kind of call is reached. With half as many graphs, the rarest, a LoadNow of one that waits, came up at least 6
         // times in each of 120 runs that were counted.
-        string[] expected = ["LoadNow of one on its way", "LoadNow of one that waits", "Release of one on its way", "Release of one that waits"];
+        string[] expected =
+        [
+            "LoadNow of one on its way", "LoadNow of one that waits", "Release of one on its way", "Release of one that waits",
+            "Raise of one on its way", "Raise of one that waits",
+        ];
         Assert.All(expected, outcome => Assert.Equal(workers > 0, reached.GetValueOrDefault(outcome) > 0));
     }
 
     // Makes the same call of both, and names what the database had of the asset. The game only uses its own references.
-    private static string StepWithWorkers(AssetDatabase database, Model model, int call, int number)
+    private static string StepWithWorkers(
+        AssetDatabase database, Model model, int call, int number, Dictionary<int, (AssetHandle<Hero> Handle, AssetPriority Priority)> asked)
     {
         _ = database.TryGetRecord(Id(number), out Internal.AssetRecord? record);
         string before = record?.Load is not null ? "one on its way" : record is { WaitsFor: > 0 } ? "one that waits" : "another";
@@ -189,9 +196,17 @@ public sealed class DependencyModelTests
                 return $"LoadNow of {before}";
 
             case LoadLow or LoadNormal or LoadHigh:
-                int priority = call - LoadNormal;
-                Assert.Equal(model.Load(number, priority) is null, database.Load<Hero>(Id(number), (AssetPriority)priority).IsSuccess);
-                return $"Load of {before}";
+                var priority = (AssetPriority)(call - LoadNormal);
+                bool isRaise = record is { IsLookedUp: true } && AssetPriority.High - priority < record.Rank.Priority;
+                Result<AssetHandle<Hero>> loaded = database.Load<Hero>(Id(number), priority);
+                Assert.Equal(model.Load(number, (int)priority) is null, loaded.IsSuccess);
+                if (loaded.TryGetValue(out AssetHandle<Hero> handle)
+                    && (!asked.TryGetValue(number, out (AssetHandle<Hero> Handle, AssetPriority Priority) highest) || highest.Handle != handle || highest.Priority < priority))
+                {
+                    asked[number] = (handle, priority);
+                }
+
+                return $"{(isRaise ? "Raise" : "Load")} of {before}";
 
             case ProcessCompletions:
                 database.ProcessCompletions();
@@ -207,6 +222,12 @@ public sealed class DependencyModelTests
                 database.Release(new AssetHandle<Hero>(record!.Handle));
                 entry.Own--;
                 model.WaitWithoutReference(number);
+                if (entry.Own == 0)
+                {
+                    // A raise doesn't count for an asset without references.
+                    asked.Remove(number);
+                }
+
                 return $"Release of {before}";
 
             default:
@@ -235,6 +256,30 @@ public sealed class DependencyModelTests
 
             int calls = Volatile.Read(ref called[number]) - start.Calls;
             Assert.True(calls <= 1, $"The loader of asset {number} was called {calls} times in one stay.");
+        }
+    }
+
+    // The order of the loads can't be seen, but what decides it can. No asset is behind one that waits for it, neither in
+    // priority nor in the number of the request, and none has a lower priority than the game has asked for.
+    private static void AssertRanks(AssetDatabase database, Dictionary<int, (AssetHandle<Hero> Handle, AssetPriority Priority)> asked)
+    {
+        for (int number = 1; number <= Assets; number++)
+        {
+            if (!database.TryGetRecord(Id(number), out Internal.AssetRecord? record) || record.State != AssetState.Loading || !record.IsLookedUp)
+            {
+                continue;
+            }
+
+            foreach (Internal.AssetRecord dependency in record.Dependencies.Where(dependency => dependency.State == AssetState.Loading))
+            {
+                Assert.InRange(dependency.Rank.Priority, 0, record.Rank.Priority);
+                Assert.InRange(dependency.Rank.Number, 1, record.Rank.Number);
+            }
+
+            if (asked.TryGetValue(number, out (AssetHandle<Hero> Handle, AssetPriority Priority) highest) && highest.Handle.Value == record.Handle)
+            {
+                Assert.InRange(record.Rank.Priority, 0, AssetPriority.High - highest.Priority);
+            }
         }
     }
 
