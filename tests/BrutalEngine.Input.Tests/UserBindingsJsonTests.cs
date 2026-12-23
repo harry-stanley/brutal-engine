@@ -282,6 +282,7 @@ public sealed class UserBindingsJsonTests
     [InlineData("""{"action": "jump", "binding": 0, "part": "Top", "control": null}""", ".part: 'Top', " + PartRule)]
     // What Enum.TryParse takes for a part.
     [InlineData("""{"action": "jump", "binding": 0, "part": "3", "control": null}""", ".part: '3', " + PartRule)]
+    [InlineData("""{"action": "jump", "binding": 0, "part": "9", "control": null}""", ".part: '9', " + PartRule)]
     [InlineData("""{"action": "jump", "binding": 0, "part": "Up ", "control": null}""", ".part: 'Up ', " + PartRule)]
     [InlineData("""{"action": "jump", "binding": 0, "part": "Up,Up", "control": null}""", ".part: 'Up,Up', " + PartRule)]
     [InlineData("""{"action": "jump", "binding": 0, "control": 5}""", ".control: " + Shape, "5")]

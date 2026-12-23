@@ -88,9 +88,10 @@ internal static class UserBindingsJson
             ? name!
             : throw InputMapJson.Problem(path, $"'{Quote(name!)}' doesn't match {InputMapRules.NameGrammar}");
 
-    // The name comes back out of the value it was read as, so a number, a list of names and white space are refused.
+    // The value has to be a member, and the name has to come back out of it. So a number is refused whether it has a member
+    // or not, and so are a list of names and white space.
     private static CompositePart Part(string name, string path) =>
-        Enum.TryParse(name, out CompositePart part) && part != CompositePart.None && part.ToString() == name
+        Enum.TryParse(name, out CompositePart part) && part != CompositePart.None && Enum.IsDefined(part) && part.ToString() == name
             ? part
             : throw InputMapJson.Problem(path, $"'{Quote(name)}', expected Negative, Positive, Up, Down, Left, Right, X or Y");
 
