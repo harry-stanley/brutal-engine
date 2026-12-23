@@ -352,6 +352,7 @@ internal sealed class ActionEvaluator
         Array.Clear(_isCounted);
         Array.Clear(_holders);
         Array.Clear(_amounts);
+        Array.Clear(_ignoredBy);
         Array.Clear(_partialNotches);
         Array.Clear(_pendingEdges);
         _pendingMotion = Vector2.Zero;

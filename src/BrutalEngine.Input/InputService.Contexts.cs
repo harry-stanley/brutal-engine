@@ -71,7 +71,8 @@ public sealed partial class InputService
     /// <para>
     /// Motion, wheel amounts and the part of a wheel notch belong to the mouse and not to a context. So in the next fixed step
     /// an axis of this context reads all the motion that no step has had yet, that from before the call too. Call
-    /// <see cref="Rebase"/> after the push if the context should start without it.
+    /// <see cref="Rebase"/> after the push if the context should start without it. That starts every context over: what is
+    /// held stops counting in the contexts below too, and presses that no step has had yet are lost.
     /// </para>
     /// <para>
     /// The contexts below stay in the stack, and their actions go on as before: contexts don't hide controls from each other
