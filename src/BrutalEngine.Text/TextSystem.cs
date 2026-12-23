@@ -1,15 +1,18 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Core.Memory;
 using BrutalEngine.Text.Interop;
+using BrutalEngine.Text.Unicode;
 
 namespace BrutalEngine.Text;
 
 /// <summary>
-/// The text subsystem: one FreeType library and the memory it uses (docs/design/text.md, sections 1 and 2).
+/// The text subsystem: one FreeType library, the line-break data and the memory they use (docs/design/text.md, sections 1,
+/// 2 and 6).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -43,16 +46,20 @@ public sealed unsafe class TextSystem : IDisposable
     private readonly TextSystemOptions _options;
     private readonly LogCategory _log;
     private readonly FreeTypeAllocator _allocator;
+    private readonly LineBreakTable _lineBreaks;
     private readonly FtMemoryRec* _memory;
     private readonly nint _library;
     private readonly string _freeTypeVersion;
     private bool _disposed;
 
-    private TextSystem(TextSystemOptions options, LogCategory log, FreeTypeAllocator allocator, FtMemoryRec* memory, nint library, string freeTypeVersion)
+    private TextSystem(
+        TextSystemOptions options, LogCategory log, FreeTypeAllocator allocator, LineBreakTable lineBreaks, FtMemoryRec* memory, nint library,
+        string freeTypeVersion)
     {
         _options = options;
         _log = log;
         _allocator = allocator;
+        _lineBreaks = lineBreaks;
         _memory = memory;
         _library = library;
         _freeTypeVersion = freeTypeVersion;
@@ -91,7 +98,8 @@ public sealed unsafe class TextSystem : IDisposable
     /// <see cref="ErrorKind.Unavailable"/> when the FreeType library, one it needs or a function in it is missing (the
     /// message names it); <see cref="ErrorKind.OutOfMemory"/> when the options' allocator fails an allocation, whatever
     /// exception it throws, or the process runs out of managed memory; <see cref="ErrorKind.Native"/> when FreeType
-    /// doesn't answer as the version the engine ships does.
+    /// doesn't answer as the version the engine ships does; <see cref="ErrorKind.InvalidData"/> when the line-break data
+    /// inside this assembly is missing or damaged, which only a broken build can cause.
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or its <see cref="TextSystemOptions.Allocator"/> is <see langword="null"/>.
@@ -104,22 +112,25 @@ public sealed unsafe class TextSystem : IDisposable
     /// <see cref="TextSystemOptions.Logger"/> has no <c>Text</c> category yet and no room for one more.
     /// </exception>
     /// <remarks>
-    /// Load-time work: it loads FreeType on first use and allocates managed and unmanaged memory. Exceptions for misuse
-    /// are thrown before anything is allocated from the allocator. Any thread may call it. If the allocator refuses a
-    /// free while a failed creation cleans up, that is logged as an error, and the original error is still returned.
+    /// Load-time work: it loads FreeType on first use, reads the line-break data and allocates managed and unmanaged
+    /// memory. Exceptions for misuse are thrown before anything is allocated from the allocator. Any thread may call it.
+    /// If the allocator refuses a free while a failed creation cleans up, that is logged as an error, and the original
+    /// error is still returned.
     /// </remarks>
     public static Result<TextSystem> Create(TextSystemOptions options) =>
         CreateCore(options, ImportBinding.BindDoneLibrary, ImportBinding.BindAll);
 
-    // The tests' seam: the two delegates stand in for ImportBinding's steps, to fail as a missing or different library
-    // would.
-    internal static Result<TextSystem> CreateCore(TextSystemOptions options, Func<Result> bindDoneLibrary, Func<nint, Result> bindImports)
+    // The tests' seam: the first two delegates stand in for ImportBinding's steps, to fail as a missing or different
+    // library would, the last one for LineBreakTable.OpenFile, to hand over a damaged file.
+    internal static Result<TextSystem> CreateCore(
+        TextSystemOptions options, Func<Result> bindDoneLibrary, Func<nint, Result> bindImports, Func<Stream?>? openLineBreaks = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         LogCategory log = options.Logger?.CreateCategory("Text") ?? default;
 
         FreeTypeAllocator allocator = new(options.Allocator);
+        LineBreakTable? lineBreaks = null;
         FtMemoryRec* memory = null;
         nint library = 0;
         TextSystem? system = null;
@@ -129,6 +140,17 @@ public sealed unsafe class TextSystem : IDisposable
             if (bindDoneLibrary().TryGetError(out EngineError error))
             {
                 return error;
+            }
+
+            using (Stream? file = (openLineBreaks ?? LineBreakTable.OpenFile)())
+            {
+                Result<LineBreakTable> loaded = LineBreakTable.Load(allocator, file);
+                if (loaded.TryGetError(out error))
+                {
+                    return error;
+                }
+
+                lineBreaks = loaded.Value;
             }
 
             // Sound: the record stays at its address until Destroy, after the library is gone; FreeType writes the local
@@ -154,7 +176,7 @@ public sealed unsafe class TextSystem : IDisposable
                 return error;
             }
 
-            system = new TextSystem(options, log, allocator, memory, library, version);
+            system = new TextSystem(options, log, allocator, lineBreaks, memory, library, version);
             return system;
         }
         catch (Exception exception) when (exception is OutOfMemoryException || allocator.AllocationFailed)
@@ -170,6 +192,7 @@ public sealed unsafe class TextSystem : IDisposable
         {
             if (system is null)
             {
+                lineBreaks?.Dispose();
                 if (library != 0)
                 {
                     CloseLibrary(library, log);
@@ -186,7 +209,7 @@ public sealed unsafe class TextSystem : IDisposable
     }
 
     /// <summary>
-    /// Closes the FreeType library and frees its memory. Later calls do nothing; every other member then throws.
+    /// Closes the FreeType library and frees the system's memory. Later calls do nothing; every other member then throws.
     /// </summary>
     /// <remarks>
     /// Logs an error, and still releases the rest, if FreeType fails to close or if the allocator refuses a free; of
@@ -205,6 +228,7 @@ public sealed unsafe class TextSystem : IDisposable
         }
 
         _disposed = true;
+        _lineBreaks.Dispose();
         CloseLibrary(_library, _log);
         FreeTypeMemory.Destroy(_memory);
         LogRefusedFree(_allocator, _log);
@@ -242,8 +266,9 @@ public sealed unsafe class TextSystem : IDisposable
     }
 
     /// <summary>
-    /// The options' allocator as the memory record and FreeType's callbacks reach it: passes every call on, and remembers
-    /// the failures that <see cref="FreeTypeMemory"/> and FreeType don't report.
+    /// The options' allocator as the line-break table, the memory record and FreeType's callbacks reach it: passes every
+    /// call on, and remembers the failures that <see cref="LineBreakTable"/>, <see cref="FreeTypeMemory"/> and FreeType
+    /// don't report.
     /// </summary>
     private sealed class FreeTypeAllocator(INativeAllocator inner) : INativeAllocator
     {
