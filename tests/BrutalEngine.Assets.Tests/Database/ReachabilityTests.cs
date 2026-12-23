@@ -105,11 +105,16 @@ public sealed class ReachabilityTests : IDisposable
         return hero;
     }
 
-    // Again and again, because a worker that has just handed a result back can take a moment to let go of it.
+    // Again and again, because a worker that has just handed a result back can take a moment to let go of it. A collection
+    // stops every thread, so without a pause a row that fails here would slow the ones beside it until they fail too.
     private void AssertCollected(int count)
     {
         Assert.Equal((count, count), (_heroes.Made.Count, _heroes.Releases));
-        LoadGate.WaitUntil(() => !_heroes.Made.Any(made => made.IsAlive), GC.Collect);
+        LoadGate.WaitUntil(() => !_heroes.Made.Any(made => made.IsAlive), () =>
+        {
+            GC.Collect();
+            _ = TestContext.Current.CancellationToken.WaitHandle.WaitOne(10);
+        });
         GC.KeepAlive(_database);
     }
 
