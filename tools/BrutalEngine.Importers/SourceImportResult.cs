@@ -46,7 +46,8 @@ public sealed record SourceImportResult
     /// <summary>Gets the problems to show to people.</summary>
     /// <value>
     /// In the order they were reported, also after a failure. Of what the importer reported, the first 1,000. A failure
-    /// doesn't always have one, so show <see cref="Error"/> too.
+    /// doesn't always have one, so show <see cref="Error"/> too. The importer's messages aren't checked: they can have line
+    /// breaks and control characters and be of any length, so escape and cut them before you print them.
     /// </value>
     public required IReadOnlyList<ImportDiagnostic> Diagnostics { get; init; }
 }

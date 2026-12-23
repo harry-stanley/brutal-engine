@@ -49,6 +49,7 @@ internal sealed class OutputCollector
     public EngineError? Failure { get; private set; }
 
     /// <summary>Gets what was reported first, in that order: at most <see cref="MaxDiagnostics"/>.</summary>
+    /// <value>Their messages aren't checked, as <see cref="ImportContext.Report"/> says.</value>
     public IReadOnlyList<ImportDiagnostic> Diagnostics => _diagnostics;
 
     /// <summary>Gets how many diagnostics were reported after those.</summary>
@@ -73,7 +74,7 @@ internal sealed class OutputCollector
 
             if (_ids.Count == AssetMeta.MaxAssets)
             {
-                return TooMany(name, $"a sidecar lists at most {AssetMeta.MaxAssets} assets, and {_sidecar.Count} are in this one already");
+                return TooMany(name, $"a sidecar lists at most {AssetMeta.MaxAssets} assets, and this import has {_sidecar.Count} from the sidecar and {newNames} with new names");
             }
 
             id = _allowNewOutputs ? AssetId.NewId() : default;

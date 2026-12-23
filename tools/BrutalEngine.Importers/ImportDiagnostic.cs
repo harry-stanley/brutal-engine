@@ -8,8 +8,9 @@ namespace BrutalEngine.Importers;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A value: it validates nothing itself. <see cref="Code"/> is documented as <c>BEC</c> and four digits (for example
-/// <c>BEC1002</c>, a malformed sidecar); the codes are listed in the note's section 4 and never reused.
+/// A value: it validates nothing itself. The engine's codes are <c>BEC</c> and four digits (for example <c>BEC1002</c>, a
+/// malformed sidecar); they are listed in the note's section 4 and never reused. An importer outside the engine can have
+/// codes of its own, as <see cref="ImportContext.Report"/> says.
 /// </para>
 /// <para>
 /// Immutable and safe to use from any thread. Equality and <see cref="object.ToString"/> are compiler-generated; only
@@ -32,7 +33,7 @@ public readonly record struct ImportDiagnostic
     public required DiagnosticSeverity Severity { get; init; }
 
     /// <summary>Gets the problem's stable code.</summary>
-    /// <value><c>BEC</c> and four digits, for example <c>BEC1002</c>. Not checked.</value>
+    /// <value>1 to 32 ASCII letters and digits; an engine code is <c>BEC</c> and four digits, for example <c>BEC1002</c>. Not checked.</value>
     public required string Code { get; init; }
 
     /// <summary>Gets the problem in words, without the file or the position.</summary>

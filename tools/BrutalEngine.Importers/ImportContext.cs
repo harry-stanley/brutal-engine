@@ -388,7 +388,9 @@ public sealed class ImportContext
     /// <summary>Reports a problem that people should see: a warning, an info, or the error that a failure goes with.</summary>
     /// <param name="diagnostic">
     /// The problem. Its <see cref="ImportDiagnostic.Code"/> is 1 to 32 ASCII letters and digits, so an importer outside the
-    /// engine can have codes of its own. Its file, line, column and offset are kept as they are given.
+    /// engine can have codes of its own. Its file, line, column and offset are kept as they are given, and so is its
+    /// message: it can have line breaks and control characters and be of any length, so whoever prints it has to deal with
+    /// that.
     /// </param>
     /// <exception cref="ArgumentException">
     /// The severity isn't a <see cref="DiagnosticSeverity"/>, the code isn't such a code, or the message is

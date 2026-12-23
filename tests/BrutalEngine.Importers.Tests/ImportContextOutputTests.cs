@@ -169,26 +169,28 @@ public sealed class ImportContextOutputTests
     [Theory]
     [InlineData("outputs", "output 'run' is one too many: the import has the 2 outputs that MaxOutputs allows")]
     [InlineData("names", "output 'c' is one too many: the import has used the 2 new names that MaxOutputs allows")]
-    [InlineData("sidecar", "output 'c' is one too many: a sidecar lists at most 1024 assets, and 1023 are in this one already")]
+    [InlineData("sidecar", "output 'c' is one too many: a sidecar lists at most 1024 assets, and this import has 1023 from the sidecar and 1 with new names")]
+    [InlineData("sidecar, new names", "output 'c' is one too many: a sidecar lists at most 1024 assets, and this import has 1 from the sidecar and 1023 with new names")]
     [InlineData("bytes", "output 'idle' is too long: it has 11 bytes, over the MaxOutputBytes of 10")]
     [InlineData("main bytes", "the main output is too long: it has 11 bytes, over the MaxOutputBytes of 10")]
     public void Limits_BothSides(string limit, string message)
     {
+        // Full with one more name; and what fills a sidecar that has only the main asset.
         AssetMetaEntry[] full = [_sidecar[0], .. Enumerable.Range(0, 1022).Select(i => new AssetMetaEntry($"s{i:0000}", AssetId.NewId(), AssetKind.Texture))];
         ImportContext context = Context(
             allowNewOutputs: true,
             new ImportLimits { MaxOutputs = limit is "outputs" or "names" ? 2 : 1024, MaxOutputBytes = 10 },
-            limit == "sidecar" ? full : _sidecar);
+            limit switch { "sidecar" => full, "sidecar, new names" => _sidecar[..1], _ => _sidecar });
         string[] fit = limit switch
         {
             "outputs" => [string.Empty, "idle"],
             "names" => ["a", "b"],
-            "sidecar" => [string.Empty, "a", .. full.Select(e => e.Name).Skip(1)],
+            "sidecar" or "sidecar, new names" => [string.Empty, "a", .. full.Select(e => e.Name).Skip(1)],
             _ => ["run"],
         };
         string refused = limit switch { "outputs" => "run", "bytes" => "idle", "main bytes" => string.Empty, _ => "c" };
         EngineError expected = new(ErrorKind.InvalidData, message);
-        bool isAboutNames = limit is "names" or "sidecar";
+        bool isAboutNames = limit is "names" or "sidecar" or "sidecar, new names";
 
         // What a limit says about a new name is the same from both members, and only AddOutput fails the import with it.
         if (isAboutNames)
@@ -217,7 +219,7 @@ public sealed class ImportContextOutputTests
 
         // The sidecar can be written with them and the main asset, also when it is full.
         IReadOnlyList<AssetMetaEntry> entries = context.Outputs.GetEntries();
-        Assert.Equal(limit switch { "sidecar" => 1024, "names" => 3, "main bytes" or "bytes" or "outputs" => 2, _ => 0 }, entries.Count);
+        Assert.Equal(limit switch { "sidecar" or "sidecar, new names" => 1024, "names" => 3, "main bytes" or "bytes" or "outputs" => 2, _ => 0 }, entries.Count);
         Assert.Equal(entries, Sidecar().WithAssets(entries).Assets);
     }
 
