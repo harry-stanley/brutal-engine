@@ -41,6 +41,7 @@ BrutalEngine.Audio.AudioCodecs
 BrutalEngine.Audio.AudioCodecs.None = 0 -> BrutalEngine.Audio.AudioCodecs
 BrutalEngine.Audio.AudioCodecs.Vorbis = 1 -> BrutalEngine.Audio.AudioCodecs
 BrutalEngine.Audio.AudioEngine
+BrutalEngine.Audio.AudioEngine.ApplySetup(BrutalEngine.Audio.AudioMixerSetup! setup, System.Collections.Generic.IReadOnlyDictionary<string!, System.Func<BrutalEngine.Audio.Effects.IAudioEffect!>!>? customEffects) -> BrutalEngine.Core.Result
 BrutalEngine.Audio.AudioEngine.Backend.get -> BrutalEngine.Audio.Backend.IAudioBackend?
 BrutalEngine.Audio.AudioEngine.Dispose() -> void
 BrutalEngine.Audio.AudioEngine.GetBus(string! name) -> BrutalEngine.Audio.AudioBus
@@ -252,6 +253,10 @@ BrutalEngine.Audio.Effects.FilterSettings.FilterSettings() -> void
 BrutalEngine.Audio.Effects.FilterSettings.FilterSettings(float CutoffHz, float Q) -> void
 BrutalEngine.Audio.Effects.FilterSettings.Q.get -> float
 BrutalEngine.Audio.Effects.FilterSettings.Q.init -> void
+BrutalEngine.Audio.Effects.IAudioEffect
+BrutalEngine.Audio.Effects.IAudioEffect.Prepare(BrutalEngine.Audio.AudioFormat format, int maxBlockFrames) -> void
+BrutalEngine.Audio.Effects.IAudioEffect.Process(System.Span<float> block) -> void
+BrutalEngine.Audio.Effects.IAudioEffect.Reset() -> void
 BrutalEngine.Audio.Effects.LimiterSettings
 BrutalEngine.Audio.Effects.LimiterSettings.CeilingDb.get -> float
 BrutalEngine.Audio.Effects.LimiterSettings.CeilingDb.init -> void
@@ -277,6 +282,7 @@ BrutalEngine.Audio.Effects.ReverbSettings.Wet.init -> void
 BrutalEngine.Audio.Effects.ReverbSettings.Width.get -> float
 BrutalEngine.Audio.Effects.ReverbSettings.Width.init -> void
 BrutalEngine.Audio.IAudioEngine
+BrutalEngine.Audio.IAudioEngine.ApplySetup(BrutalEngine.Audio.AudioMixerSetup! setup, System.Collections.Generic.IReadOnlyDictionary<string!, System.Func<BrutalEngine.Audio.Effects.IAudioEffect!>!>? customEffects) -> BrutalEngine.Core.Result
 BrutalEngine.Audio.IAudioEngine.GetBus(string! name) -> BrutalEngine.Audio.AudioBus
 BrutalEngine.Audio.IAudioEngine.GetState(BrutalEngine.Audio.AudioVoice voice) -> BrutalEngine.Audio.AudioVoiceState
 BrutalEngine.Audio.IAudioEngine.IsPlaying(BrutalEngine.Audio.AudioVoice voice) -> bool

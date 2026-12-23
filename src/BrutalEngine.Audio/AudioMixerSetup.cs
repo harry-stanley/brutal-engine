@@ -39,8 +39,10 @@ public sealed record AudioMixerSetup
     /// <summary>The most effects of one bus, and so the number of its slots in the mixer.</summary>
     internal const int MaxEffects = 4;
 
+    /// <summary>The most buses of a setup, the built-in ones included.</summary>
+    internal const int MaxBuses = 64;
+
     private const string Master = "master";
-    private const int MaxBuses = 64;
 
     // The most characters of a name that a message shows, which is all of a valid one.
     private const int MaxShownChars = 64;

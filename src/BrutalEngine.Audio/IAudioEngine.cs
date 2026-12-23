@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using BrutalEngine.Audio.Effects;
@@ -63,11 +64,15 @@ public interface IAudioEngine : IDisposable
     /// Gets the mixer setup with every change of <see cref="SetBusEffect"/>, as soon as that returns: the mixer gets to it later.
     /// </summary>
     /// <value>
-    /// The object the engine was created with until an effect changes, then a new one: a valid setup, in which only the effects
-    /// of the changed buses differ, each at its slot, with <see cref="AudioEffectKind.None"/> in an empty slot before another
-    /// effect. A built-in bus the first setup left out is added at the end when it is changed. Between two changes every read
-    /// returns the same object; the first read after a change allocates it.
+    /// The object the engine was last given, at its creation or by <see cref="ApplySetup"/>, until an effect changes, then a
+    /// new one: a valid setup, in which only the effects of the changed buses differ, each at its slot, with
+    /// <see cref="AudioEffectKind.None"/> in an empty slot before another effect. A built-in bus the given setup left out is
+    /// added at the end when it is changed. Between two changes every read returns the same object; the first read after a
+    /// change allocates it.
     /// </value>
+    /// <remarks>
+    /// It holds the lists of the setup the engine was given: change none of them afterwards, or this shows what isn't played.
+    /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     public AudioMixerSetup Setup { get; }
@@ -77,7 +82,7 @@ public interface IAudioEngine : IDisposable
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
     /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update
     /// after that lets go of it, unless a play already has. It also disposes the effects that <see cref="SetBusEffect"/>
-    /// replaced, once the mixer has let go of them.
+    /// replaced, and the buses and effects that <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
     /// </summary>
     /// <remarks>
     /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost. A
@@ -257,7 +262,10 @@ public interface IAudioEngine : IDisposable
     /// The exact name, in lower case as every bus's: one of the setup's or of the built-in buses <c>master</c>, <c>music</c>,
     /// <c>sfx</c>, <c>ui</c> and <c>voice</c>, which every setup has.
     /// </param>
-    /// <returns>The bus. The handle is the same on every call, so look it up once and keep it.</returns>
+    /// <returns>
+    /// The bus. Its handle stays the same until an <see cref="ApplySetup"/> removes the bus, so look it up once and keep it. A
+    /// bus that a later setup brings back has a new handle.
+    /// </returns>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
@@ -291,8 +299,8 @@ public interface IAudioEngine : IDisposable
     /// <returns>
     /// Success, or an error, with which nothing changes: <see cref="ErrorKind.Unsupported"/> for a
     /// <see cref="AudioEffectKind.Custom"/> effect, and for now for a <see cref="AudioEffectKind.Reverb"/>;
-    /// <see cref="ErrorKind.Unavailable"/> when 512 changes of an effect's kind are waiting for the mixer, until it has taken
-    /// some and an <see cref="Update"/> has seen that.
+    /// <see cref="ErrorKind.Unavailable"/> when 512 changes of effects and setups are waiting for the mixer, until it has
+    /// taken some and an <see cref="Update"/> has seen that.
     /// </returns>
     /// <remarks>
     /// <para>
@@ -322,4 +330,47 @@ public interface IAudioEngine : IDisposable
     /// There was no memory for the effect, or the call was one more than the queue holds and it couldn't grow. Nothing changes.
     /// </exception>
     public Result SetBusEffect(AudioBus bus, int slot, in AudioEffectSettings settings);
+
+    /// <summary>
+    /// Replaces the whole mixer setup while the voices play on, from the first block of 256 frames the mixer makes after the
+    /// next <see cref="Update"/>. In order with the calls around it: what was played before still plays on the bus it named.
+    /// </summary>
+    /// <param name="setup">The new setup. <see cref="Setup"/> returns it from now on, until an effect changes.</param>
+    /// <param name="customEffects">
+    /// Makes the custom effects that the setup names. Not used yet: every custom effect logs a <c>Warning</c> and passes the
+    /// sound through.
+    /// </param>
+    /// <returns>
+    /// Success, or an error, with which nothing changes: <see cref="ErrorKind.InvalidData"/> for a setup that breaks a rule,
+    /// with the message <see cref="AudioMixerSetup.FromJson"/> gives for such a file; <see cref="ErrorKind.Unavailable"/> when
+    /// 512 changes of effects and setups are waiting for the mixer, until it has taken some and an <see cref="Update"/> has
+    /// seen that.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// A bus whose name the new setup has too is the same bus: it keeps its handle and its sound. Its volume, pan, mute and solo
+    /// ramp to the new values over that block. A new parent applies at once. A built-in bus that the setup leaves out is kept,
+    /// with the values of <see cref="AudioBusSetup"/>'s defaults.
+    /// </para>
+    /// <para>
+    /// The handle of a removed bus is stale when this returns. Its voices go on, on <c>master</c>, and its effects are gone with
+    /// their tails.
+    /// </para>
+    /// <para>
+    /// An effect goes on with the new settings if its bus had one of the same kind in the same slot. It keeps what it remembers
+    /// of past sound, unless its bus has another parent. Every other effect starts as if silence had come before it.
+    /// </para>
+    /// <para>
+    /// Allocates the new buses and effects. The first <see cref="Update"/> after the mixer has let go of the old ones disposes
+    /// them.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="setup"/> is <see langword="null"/>.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// There was no memory for the buses or an effect, or the call was one more than the queue holds and it couldn't grow.
+    /// Nothing changes.
+    /// </exception>
+    public Result ApplySetup(AudioMixerSetup setup, IReadOnlyDictionary<string, Func<IAudioEffect>>? customEffects);
 }
