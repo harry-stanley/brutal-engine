@@ -129,9 +129,7 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
         bool opened = false;
         try
         {
-            // Lowered before anything reads it, so that the hint and the number to report agree.
-            int? period = request.BufferFrames > MaxPeriod ? MaxPeriod : request.BufferFrames;
-            if (device.OpenStream(ChooseRate(request.SampleRate, PreferredRate()), period).TryGetError(out EngineError error))
+            if (device.OpenStream(ChooseRate(request.SampleRate, PreferredRate()), request.BufferFrames).TryGetError(out EngineError error))
             {
                 return new EngineError(ErrorKind.Unavailable, error.Message);
             }
@@ -162,12 +160,17 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     /// <param name="reported">What SDL says about the open device; 0 when it doesn't know.</param>
     /// <param name="reportedRate">The hardware's rate, at which <paramref name="reported"/> counts.</param>
     /// <param name="sampleRate">The stream's rate.</param>
-    /// <param name="requested">The period asked for, lowered to the limit, or <see langword="null"/>.</param>
-    /// <returns>SDL's, converted and rounded up; else the one asked for, as it is; else 0.</returns>
+    /// <param name="requested">The period asked for, or <see langword="null"/>.</param>
+    /// <returns>SDL's, converted and rounded up; else the one asked for, only lowered to the limit; else 0.</returns>
     internal static int ChooseBufferFrames(int reported, int reportedRate, int sampleRate, int? requested) =>
         reported > 0 && reportedRate > 0
             ? (int)Math.Min(int.MaxValue, (((long)reported * sampleRate) + reportedRate - 1) / reportedRate)
-            : requested ?? 0;
+            : LowerPeriod(requested) ?? 0;
+
+    /// <summary>The period to ask SDL for.</summary>
+    /// <param name="requested">The period asked for, or <see langword="null"/>.</param>
+    /// <returns>It, but at most 8,192 frames.</returns>
+    private static int? LowerPeriod(int? requested) => requested > MaxPeriod ? MaxPeriod : requested;
 
     /// <summary>Resumes the stream, which opened paused.</summary>
     /// <remarks>If SDL can't, the device stays silent and the reason is logged at <c>Error</c>.</remarks>
@@ -311,7 +314,7 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
 
         // Sound: SDL copies the spec during the call and fills it in during the second one; it is a local of this frame.
         SdlAudioSpec spec = new() { format = SdlAudioFormat.F32, channels = Channels, freq = sampleRate };
-        if (OpenWithPeriod(&spec, requestedFrames?.ToString(CultureInfo.InvariantCulture)).TryGetError(out EngineError error))
+        if (OpenWithPeriod(&spec, LowerPeriod(requestedFrames)?.ToString(CultureInfo.InvariantCulture)).TryGetError(out EngineError error))
         {
             return error;
         }

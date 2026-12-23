@@ -134,6 +134,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
     [InlineData(1024, 44_100, 192_000, null, 4459)]
     [InlineData(int.MaxValue, 8_000, 192_000, null, int.MaxValue)]
     [InlineData(0, 48_000, 8_000, 64, 64)]
+    [InlineData(0, 48_000, 8_000, 8_193, 8_192)]
     [InlineData(0, 48_000, 8_000, null, 0)]
     [InlineData(1024, 0, 8_000, 64, 64)]
     public void ChooseBufferFrames_Table(int reported, int reportedRate, int rate, int? requested, int expected) =>
