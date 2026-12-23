@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BrutalEngine.Core;
 using BrutalEngine.Text.Interop;
 using Xunit;
@@ -135,6 +136,16 @@ public sealed class FtCheckTests
         }
 
         Assert.Equal(94, codes.Count);
+    }
+
+    [Fact]
+    public void Name_DefinedCode_AllocatesNothing()
+    {
+        int[] codes = [.. HeaderTable.Select(row => row.Data.Item1)];
+        Assert.Equal(94, codes.Length);
+        _ = BytesAllocatedByNames(codes);
+
+        Assert.Equal(0, BytesAllocatedByNames(codes));
     }
 
     [Theory]
@@ -290,5 +301,19 @@ public sealed class FtCheckTests
         ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => FtCheck.Check(error, null!));
 
         Assert.Equal("call", exception.ParamName);
+    }
+
+    private static long BytesAllocatedByNames(int[] codes)
+    {
+        int length = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        foreach (int code in codes)
+        {
+            length += FtCheck.Name(code).Length;
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(length > codes.Length);
+        return allocated;
     }
 }
