@@ -285,6 +285,7 @@ public sealed partial class InputServiceTests
             "get_WantsTextInput()" => service.WantsTextInput,
             "get_Text()" => service.Text.Length,
             "get_TruncatedTextCount()" => service.TruncatedTextCount,
+            "StartRebind(RebindRequest)" => service.StartRebind(valid ? new() { Slot = new(ids[0], 0, CompositePart.None) } : null!),
             "GetContextAt(Int32)" => service.GetContextAt(valid ? 0 : -1),
             "get_Kind()" => view.Kind,
             "IsPressed(ButtonAction)" => view.IsPressed(button),

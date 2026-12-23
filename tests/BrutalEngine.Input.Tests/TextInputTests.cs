@@ -27,10 +27,10 @@ public sealed class TextInputTests
         { "chat", ["text=a other=b none=c", "ac"] },
         { "chat", ["text=a lost text=b none=c gained text=d", "ad", "lost", "", "text=e", "", "skip", "", "text=f", "f"] },
 
-        // A new start, and a call that is refused.
+        // A new start, calls that are refused, and a skipped batch, which counts from the next frame on.
         { "chat", ["text=a", "a", "rebase", "", "text=b", "b"] },
         { "chat", ["text=a", "a", "setmap", "", "text=b", "b"] },
-        { "chat", ["text=a", "a", "refused", "a"] },
+        { "chat", ["text=a", "a", "refused", "a", "refusedmap", "a", "skip", "a"] },
     };
 
     [Theory]
@@ -174,6 +174,10 @@ public sealed class TextInputTests
                 break;
             case ["skip"]:
                 service.MarkBatchesSkipped();
+                break;
+            case ["refusedmap"]:
+                // It has "jump" as an axis, and the service knows it as a button.
+                _ = Assert.Throws<InvalidOperationException>(() => service.SetMap(Parse("chat text: jump mouse-wheel:Y")));
                 break;
             case ["refused"]:
                 _ = Assert.Throws<ArgumentOutOfRangeException>(() => service.BeginFrame(default, TimeSpan.MinValue));

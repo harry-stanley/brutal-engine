@@ -55,8 +55,9 @@ namespace BrutalEngine.Input;
 /// naming it when called from another thread, in every build, before it checks its arguments.
 /// </para>
 /// <para>
-/// The constructor and <see cref="SetMap"/> allocate, so they don't belong in a frame. No other member allocates, except
-/// when it throws. The service holds no native resource, so there is nothing to dispose.
+/// The constructor, <see cref="SetMap"/> and <see cref="StartRebind"/> allocate, so they don't belong in a frame of
+/// gameplay. No other member allocates, except when it throws. The service holds no native resource, so there is nothing to
+/// dispose.
 /// </para>
 /// </remarks>
 public sealed partial class InputService
@@ -330,6 +331,9 @@ public sealed partial class InputService
     /// triggers an action by itself: a key or mouse button that is down drives no action until it has been released and
     /// pressed again, what no fixed step has had yet is forgotten, and <see cref="Text"/> is empty.
     /// </para>
+    /// <para>
+    /// The last operation of <see cref="StartRebind"/> is cancelled, whether it listens or has completed.
+    /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -345,6 +349,7 @@ public sealed partial class InputService
         ArgumentNullException.ThrowIfNull(map);
         _contexts.ThrowIfRefused(map);
         _actions.Add(map);
+        _rebind?.Cancel();
         _mapContexts = _contexts.Add(map);
         _map = map;
         KeepContextsOfMap();
