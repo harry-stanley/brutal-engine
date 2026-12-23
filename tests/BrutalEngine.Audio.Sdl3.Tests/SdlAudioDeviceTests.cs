@@ -25,6 +25,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
     private const string PeriodHint = Sdl.Constants.HintAudioDeviceSampleFrames;
 
     private readonly RecordingSink _sink = new();
+    private readonly FailingClock _clock = new();
     private readonly Logger _logger;
     private readonly FailingAllocator _heap = new();
     private readonly TrackingAllocator _allocator;
@@ -36,7 +37,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
     public SdlAudioDeviceTests()
     {
         _allocator = new TrackingAllocator(_heap, "SDL audio device");
-        _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Warning });
+        _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Warning, TimeProvider = _clock });
     }
 
     // Closes the device too, when a failed test left it open. SDL stops with its last user, which clears the hints.
@@ -108,11 +109,12 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
 
     // Whoever set it and with whatever priority: SDL uses that value, and it is still there afterwards.
     [Theory]
-    [InlineData("environment")]
-    [InlineData("Default")]
-    [InlineData("Normal")]
-    [InlineData("Override")]
-    public void PeriodHint_OfAnotherUser_Stays(string setBy)
+    [InlineData("environment", 64)]
+    [InlineData("Default", 64)]
+    [InlineData("Normal", 64)]
+    [InlineData("Normal", 1000)]
+    [InlineData("Override", 64)]
+    public void PeriodHint_OfAnotherUser_Stays(string setBy, int asked)
     {
         IAudioBackend backend = Create("dummy", period: null);
         using var variable = NativeEnvironmentVariable.Set(PeriodHint, setBy == "environment" ? "1000" : null);
@@ -121,7 +123,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
             Assert.NotEqual(0, Sdl.PInvoke.SetHintWithPriority(PeriodHint, "1000", Enum.Parse<SdlHintPriority>(setBy)));
         }
 
-        using IAudioDevice device = backend.OpenDevice(new(null, null, 64), new TestRenderer()).Value;
+        using IAudioDevice device = backend.OpenDevice(new(null, null, asked), new TestRenderer()).Value;
 
         Assert.Equal((1000, "1000"), (device.BufferFrames, Sdl.PInvoke.GetHint(PeriodHint)));
     }
@@ -200,18 +202,20 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
     [Fact]
     public void Open_DriverRefuses_LeavesNothing()
     {
-        IAudioBackend backend = Create("disk");
+        IAudioBackend backend = Create("disk", period: null);
         SetHint(Sdl.Constants.HintAudioDiskOutputFile, "/brutalengine-no-such-folder/audio.raw");
 
-        EngineError error = backend.OpenDevice(default, new TestRenderer()).Error;
+        EngineError error = backend.OpenDevice(new(null, null, 64), new TestRenderer()).Error;
 
         Assert.Equal(ErrorKind.Unavailable, error.Kind);
         Assert.StartsWith("SDL_OpenAudioDeviceStream failed: ", error.Message, StringComparison.Ordinal);
         Assert.Contains("brutalengine-no-such-folder", error.Message, StringComparison.Ordinal);
         Assert.Equal((1, 0), (_allocator.TotalAllocationCount, _allocator.LiveAllocationCount));
 
-        // The refused open doesn't count as the backend's device.
-        Assert.StartsWith("SDL_OpenAudioDeviceStream failed: ", backend.OpenDevice(default, new TestRenderer()).Error.Message, StringComparison.Ordinal);
+        Assert.Null(Sdl.PInvoke.GetHint(PeriodHint));
+
+        // The refused open doesn't count as the backend's device, and leaves no handle, which would keep the renderer.
+        AssertCollected(FailToOpen(backend, "SDL_OpenAudioDeviceStream", null));
     }
 
     // Each step after its real call went well, so everything it made is there to be undone: the memory, the handle, which
@@ -537,6 +541,36 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         Assert.Equal(["Error Audio: SDL refused 3 chunks of sound for the audio device 'System audio playback device', which played silence instead."], _sink.Entries);
     }
 
+    // Both can happen before one poll, and each has its line.
+    [Fact]
+    public void RefusedChunkAndException_AreBothReported()
+    {
+        _outcome = (call, succeeded) => succeeded && call != "SDL_PutAudioStreamData";
+        using IAudioDevice device = PlayUntilTheSecondCallThrows();
+
+        _ = device.Poll();
+        _ = device.Poll();
+
+        Assert.Collection(
+            _sink.Entries,
+            line => Assert.Contains("because the renderer threw: ", line, StringComparison.Ordinal),
+            line => Assert.Contains("SDL refused 1 chunks", line, StringComparison.Ordinal));
+    }
+
+    // The exception is forgotten only once its line is out.
+    [Fact]
+    public void Poll_LogThrows_ReportsAtTheNextPoll()
+    {
+        using IAudioDevice device = PlayUntilTheSecondCallThrows();
+        _clock.Failure = new InvalidOperationException("no time");
+
+        Assert.Same(_clock.Failure, Assert.Throws<InvalidOperationException>(() => _ = device.Poll()));
+        _clock.Failure = null;
+        _ = device.Poll();
+
+        Assert.Contains("because the renderer threw: ", Assert.Single(_sink.Entries), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Start_SdlRefuses_IsLogged()
     {
@@ -559,6 +593,9 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
             destination[i] = Ramp(rendered++);
         }
     }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_failure")]
+    private static extern ref Exception? FailureOf(SdlAudioDevice device);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_self")]
     private static extern ref GCHandle HandleOf(SdlAudioDevice device);
@@ -639,6 +676,23 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         }
     }
 
+    // Waits until the device has the exception, not only until the renderer has thrown it.
+    private IAudioDevice PlayUntilTheSecondCallThrows()
+    {
+        TestRenderer renderer = null!;
+        renderer = new TestRenderer(_ =>
+        {
+            if (renderer.Calls == 2)
+            {
+                throw new InvalidOperationException("renderer failure");
+            }
+        });
+        IAudioDevice device = Create("dummy").OpenDevice(default, renderer).Value;
+        device.Start();
+        TestRenderer.WaitUntil(() => FailureOf((SdlAudioDevice)device) is not null, "the exception");
+        return device;
+    }
+
     // The period is SDL's hint: a short one also makes SDL close the device quickly, because it lets two periods play out.
     private IAudioBackend Create(string driver, int? period = 256)
     {
@@ -653,13 +707,20 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         return _backend;
     }
 
+    private sealed class FailingClock : TimeProvider
+    {
+        public Exception? Failure { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Failure is null ? DateTimeOffset.UnixEpoch : throw Failure;
+    }
+
     private sealed class HostileException(string text) : Exception
     {
         public override string ToString() => text switch
         {
             "null" => null!,
             "empty" => "",
-            "long" => new string('x', 2049),
+            "long" => new string('x', 2048) + "y",
             "longest" => new string('x', 2048),
             _ => throw new InvalidOperationException("no text"),
         };

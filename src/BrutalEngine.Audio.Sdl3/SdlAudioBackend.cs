@@ -17,12 +17,18 @@ namespace BrutalEngine.Audio.Sdl3;
 /// as its <c>SDL_AUDIO_DEVICE_SAMPLE_FRAMES</c> hint, which counts at the hardware's rate; a value that hint has already, from
 /// the environment or another user of SDL, wins and stays. A period above 8,192 frames is lowered to that first, because SDL
 /// counts the buffer's bytes in an <c>int</c> and closing the device can wait for the period to end.
-/// <see cref="IAudioDevice.BufferFrames"/> says what came of it, in frames of <see cref="IAudioDevice.Format"/>'s rate. SDL
-/// moves the sound along when the system's default device changes.
+/// <see cref="IAudioDevice.BufferFrames"/> says what came of it, in frames of <see cref="IAudioDevice.Format"/>'s rate. The
+/// hint is set only during the call, but for the whole process: another thread that opens an SDL audio device meanwhile can
+/// get that period too.
+/// </para>
+/// <para>
+/// SDL moves the sound along when the system's default device changes. The new device doesn't get the period asked for,
+/// because the hint is gone by then.
 /// </para>
 /// <para>
 /// After an exception from the renderer the device plays silence. <see cref="IAudioDevice.Poll"/> logs that exception, and
-/// sound that SDL refused, each once at <c>Error</c>.
+/// sound that SDL refused, each once at <c>Error</c>. What the logger's clock throws comes out of that call, and the next one
+/// logs the line.
 /// </para>
 /// <para>
 /// The backend lists no devices, so <see cref="IAudioBackend.GetPlaybackDevices"/> gives none and a request with a name is
