@@ -64,6 +64,16 @@ public sealed partial class InputService
     /// until then. A <see cref="BeginFixedStep"/> before that already works out the axes of the new stack.
     /// </para>
     /// <para>
+    /// A key or mouse button that is down at the call does nothing in this context until it has been released and pressed
+    /// again, not even as a modifier. So the key that opens a menu never presses something in it. The contexts that are in the
+    /// stack already go on using it.
+    /// </para>
+    /// <para>
+    /// Motion, wheel amounts and the part of a wheel notch belong to the mouse and not to a context. So in the next fixed step
+    /// an axis of this context reads all the motion that no step has had yet, that from before the call too. Call
+    /// <see cref="Rebase"/> after the push if the context should start without it.
+    /// </para>
+    /// <para>
     /// The contexts below stay in the stack, and their actions go on as before: contexts don't hide controls from each other
     /// yet. Allocates nothing.
     /// </para>
@@ -101,6 +111,8 @@ public sealed partial class InputService
     /// The change applies at the call and shows at the next <see cref="BeginFrame"/>: <see cref="Frame"/> keeps what it read
     /// until then. In that frame a button of the context that was still pressed has its release edge, and from then on every
     /// action of the context reads idle. A <see cref="BeginFixedStep"/> before that already reads 0 for the context's axes.
+    /// A context that is pushed back before the next frame starts over all the same: its buttons have the release edge, and it
+    /// ignores what is down.
     /// </para>
     /// <para>
     /// The presses and releases of the context's actions that no fixed step has had yet still reach the next one: they
