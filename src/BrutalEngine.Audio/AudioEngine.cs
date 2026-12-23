@@ -294,7 +294,9 @@ public sealed class AudioEngine : IAudioEngine
         Handle stolen = _voices.HasFreeSlot ? default : _voices.FindCandidate(options.Priority);
         if (!_sources.HasFreePlace || (!_voices.HasFreeSlot && stolen.IsNull))
         {
-            return new AudioVoice(_voices.Reject());
+            Handle rejected = _voices.Reject();
+            AddFinished(rejected, AudioFinishReason.Rejected);
+            return new AudioVoice(rejected);
         }
 
         // What can fail comes first, so a call that throws steals no voice and leaves no command, reference or handle behind:
@@ -303,6 +305,11 @@ public sealed class AudioEngine : IAudioEngine
         clip.AddVoiceReference();
         VoiceEntry entry = new() { Clip = clip, Priority = options.Priority };
         Handle voice = stolen.IsNull ? _voices.Add(in entry) : _voices.Steal(stolen, in entry);
+        if (!stolen.IsNull)
+        {
+            AddFinished(stolen, AudioFinishReason.Stolen);
+        }
+
         int source = _sources.Add(new VoiceSource
         {
             Voice = voice,
@@ -693,6 +700,13 @@ public sealed class AudioEngine : IAudioEngine
         }
 
         _ = _customEffects.RemoveAll(static effect => effect.IsDisposed);
+    }
+
+    // For a voice that ends in a call of the game: the mixer has no part in it, so the time is the one the game knows.
+    private void AddFinished(Handle voice, AudioFinishReason reason)
+    {
+        AudioEvent finished = new(AudioEventKind.VoiceFinished, new AudioVoice(voice), reason, _time, null);
+        _eventList.Add(in finished);
     }
 
     // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.

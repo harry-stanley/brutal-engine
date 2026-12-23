@@ -226,6 +226,63 @@ public sealed class AudioEventTests
     }
 
     [Fact]
+    public void RejectedAndStolen_InCallOrder()
+    {
+        // All calls come after the update that reads 256, and the mixer goes on meanwhile. The first voice loses its slot before
+        // its clip ends in that block, so it was stolen and nothing else. The third one ends there too, and the last play finds it.
+        using EngineRig rig = new(maxVoices: 3);
+        AudioVoice first = Play(rig, 300);
+        AudioVoice second = Play(rig, 3_000);
+        AudioVoice third = rig.Engine.Play(rig.Clip(400), new AudioPlayOptions { Priority = 200 });
+        rig.Engine.Update();
+        _ = rig.Render(BlockFrames);
+        rig.Engine.Update();
+        AudioClip clip = rig.Clip(9_000);
+        AudioVoice refused = rig.Engine.Play(clip, new AudioPlayOptions { Priority = 1 });
+        AudioVoice high = rig.Engine.Play(clip, new AudioPlayOptions { Priority = 200 });
+        _ = rig.Render(BlockFrames);
+        AudioVoice alsoHigh = rig.Engine.Play(clip, new AudioPlayOptions { Priority = 199 });
+        Assert.Equal(AudioVoiceState.Finished, rig.Engine.GetState(third));
+        Assert.True(rig.Engine.Events.IsEmpty);
+
+        rig.Engine.Update();
+
+        Assert.Equal(
+            [Finished(refused, AudioFinishReason.Rejected, 256), Finished(first, AudioFinishReason.Stolen, 256), Ended(third, 400)],
+            rig.Engine.Events);
+
+        // The play that found the third voice over took its slot, and the second voice kept its own. It is stolen now, a block
+        // after the time the engine knows, and gives no other event when its fade is over.
+        Assert.True(rig.Engine.IsPlaying(second));
+        _ = rig.Render(BlockFrames);
+        _ = rig.Engine.Play(clip, new AudioPlayOptions { Priority = 128 });
+        rig.Engine.Update();
+        Assert.Equal([Finished(second, AudioFinishReason.Stolen, 512)], rig.Engine.Events);
+        for (int i = 0; i < 4; i++)
+        {
+            _ = rig.Render(BlockFrames);
+            rig.Engine.Update();
+            Assert.True(rig.Engine.Events.IsEmpty);
+        }
+
+        Assert.True(rig.Engine.IsPlaying(high) && rig.Engine.IsPlaying(alsoHigh));
+    }
+
+    [Fact]
+    public void PlayThatThrows_GivesNoEvent()
+    {
+        // It would have stolen the first voice, but the queue can't grow.
+        using EngineRig rig = new(maxVoices: 256, commandCapacity: 256);
+        _ = rig.PlayMany(rig.Clip(), 256);
+        rig.Allocator.FailAfter = 0;
+        _ = Assert.Throws<InsufficientMemoryException>(() => Play(rig, 100));
+
+        rig.Engine.Update();
+
+        Assert.True(rig.Engine.Events.IsEmpty);
+    }
+
+    [Fact]
     public void EndsBetweenUpdates_AreKept()
     {
         // Both voices are over before an update has seen that, and the next play finds them because it needs a slot. They come
@@ -320,6 +377,19 @@ public sealed class AudioEventTests
         rig.Engine.Update();
         Assert.Equal([Ended(next, 70)], rig.Engine.Events);
         Assert.Equal(2, rig.Engine.DroppedEvents);
+
+        // Rejected plays take room as well, and then a voice ends without an event.
+        next = Play(rig, 100);
+        for (int i = 0; i < 68; i++)
+        {
+            Assert.False(rig.Engine.IsPlaying(rig.Engine.Play(rig.Clip(), new AudioPlayOptions { Priority = 1 })));
+        }
+
+        Finish(rig, next, 71);
+        rig.Engine.Update();
+        Assert.Equal((68, 3), (rig.Engine.Events.Length, rig.Engine.DroppedEvents));
+        Assert.DoesNotContain(rig.Engine.Events.ToArray(), e => e.Voice == next);
+        Assert.Equal((AudioVoiceState.Finished, 0), (rig.Engine.GetState(next), rig.Engine.LiveVoices));
     }
 
     [Fact]
@@ -369,6 +439,8 @@ public sealed class AudioEventTests
         rig.Engine.ReportVoice(voice.Value, AudioVoiceState.Finished, AudioFinishReason.Ended, frame);
     }
 
-    private static AudioEvent Ended(AudioVoice voice, long frame) =>
-        new(AudioEventKind.VoiceFinished, voice, AudioFinishReason.Ended, new AudioTime(frame), null);
+    private static AudioEvent Ended(AudioVoice voice, long frame) => Finished(voice, AudioFinishReason.Ended, frame);
+
+    private static AudioEvent Finished(AudioVoice voice, AudioFinishReason reason, long frame) =>
+        new(AudioEventKind.VoiceFinished, voice, reason, new AudioTime(frame), null);
 }
