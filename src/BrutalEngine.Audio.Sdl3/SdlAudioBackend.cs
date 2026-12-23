@@ -7,14 +7,21 @@ using BrutalEngine.Core.Memory;
 namespace BrutalEngine.Audio.Sdl3;
 
 /// <summary>
-/// Creates the SDL 3 audio backend, which starts SDL_mixer and SDL's audio subsystem and stops them when it is disposed
-/// (docs/design/audio.md section 6).
+/// Creates the SDL 3 audio backend, which plays through the system's default device. It starts SDL_mixer and SDL's audio
+/// subsystem and stops them when it is disposed (docs/design/audio.md section 6).
 /// </summary>
 /// <remarks>
-/// The backend opens no playback device and decodes nothing: <see cref="IAudioBackend.OpenDevice"/> returns
-/// <see cref="ErrorKind.Unavailable"/>, <see cref="IAudioBackend.GetPlaybackDevices"/> lists nothing and
-/// <see cref="IAudioBackend.Codecs"/> is <see cref="AudioCodecs.None"/>. Its <see cref="IAudioBackend.Name"/> is
-/// <c>sdl3</c>.
+/// <para>
+/// <see cref="IAudioBackend.OpenDevice"/> opens the system's default device, one at a time, at the rate asked for or, without
+/// one, at the device's own if that is from 22,050 to 192,000 Hz and at 48,000 Hz otherwise. The period is SDL's, whatever
+/// the request says. SDL moves the sound along when the system's default device changes. After an exception from the
+/// renderer the device plays silence.
+/// </para>
+/// <para>
+/// The backend lists no devices, so <see cref="IAudioBackend.GetPlaybackDevices"/> gives none and a request with a name is
+/// <see cref="ErrorKind.NotFound"/>. It decodes nothing: <see cref="IAudioBackend.Codecs"/> is
+/// <see cref="AudioCodecs.None"/>. Its <see cref="IAudioBackend.Name"/> is <c>sdl3</c>.
+/// </para>
 /// </remarks>
 public static class SdlAudioBackend
 {
@@ -35,9 +42,10 @@ public static class SdlAudioBackend
     /// </para>
     /// <para>
     /// SDL is process-wide and counts its users. The backend works whether the rest of SDL, a window's video for example,
-    /// starts before it, after it or never, and <see cref="IDisposable.Dispose"/> undoes only what this call did: it
-    /// releases the audio subsystem, resets the driver hint if it set one and releases SDL_mixer, then stops SDL when no
-    /// subsystem is left running. It writes no log line of its own, so a throwing logger can't stop it part-way.
+    /// starts before it, after it or never, and <see cref="IDisposable.Dispose"/> undoes only what this call did: it closes
+    /// the backend's device if that is still open, releases the audio subsystem, resets the driver hint if it set one and
+    /// releases SDL_mixer, then stops SDL when no subsystem is left running. It writes no log line of its own, so a throwing
+    /// logger can't stop it part-way.
     /// </para>
     /// <para>
     /// Neither this call nor <see cref="IDisposable.Dispose"/> may overlap another thread that uses SDL's audio or
