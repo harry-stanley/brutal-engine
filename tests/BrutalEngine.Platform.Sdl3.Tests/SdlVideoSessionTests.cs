@@ -297,13 +297,17 @@ public sealed class SdlVideoSessionTests
         Assert.EndsWith("SDL_InitSubSystem failed: " + sdlError, message, StringComparison.Ordinal);
     }
 
-    // Audio keeps SDL and its hints alive past the session. SDL takes the session's value unless the environment or
-    // another user of SDL has a stronger one, which then stays as it is, afterwards too.
+    // Audio keeps SDL and its hints alive past the session. The session sets the hint only when there is no value yet, and
+    // resets it only while the value is still its own: one from the environment or another user of SDL stays, whatever its
+    // priority, and so does one set during the run.
     [Theory]
     [InlineData("free", "1", null)]
     [InlineData("platform fails", "1", null)]
+    [InlineData("gamepads fail", "1", null)]
     [InlineData("environment", "0", "0")]
     [InlineData("another user", "0", "0")]
+    [InlineData("another user, same priority", "0", "0")]
+    [InlineData("another user, later", "1", "0")]
     public void BackgroundHint_IsSetAndReset(string row, string whileRunning, string? afterwards)
     {
         MemoryLogSink sink = new(16, 4096);
@@ -314,6 +318,10 @@ public sealed class SdlVideoSessionTests
         if (row == "another user")
         {
             Assert.NotEqual(0, Sdl.PInvoke.SetHintWithPriority(BackgroundEventsVariable, "0", SdlHintPriority.Override));
+        }
+        else if (row == "another user, same priority")
+        {
+            Assert.NotEqual(0, Sdl.PInvoke.SetHint(BackgroundEventsVariable, "0"));
         }
 
         string? seen = null;
@@ -327,20 +335,28 @@ public sealed class SdlVideoSessionTests
         }
         else
         {
-            using SdlVideoSession session = SdlVideoSession.Start(Options(HeadlessMode.NoSurface, logger), null).Value;
+            using SdlVideoSession session = SdlVideoSession.Start(
+                Options(HeadlessMode.NoSurface, logger), null, row == "gamepads fail" ? () => 0 : null).Value;
             seen = Sdl.PInvoke.GetHint(BackgroundEventsVariable);
+            if (row == "another user, later")
+            {
+                Assert.NotEqual(0, Sdl.PInvoke.SetHint(BackgroundEventsVariable, "0"));
+            }
         }
 
         string? left = Sdl.PInvoke.GetHint(BackgroundEventsVariable);
         _ = Sdl.PInvoke.ResetHint(BackgroundEventsVariable);
         Assert.Equal((whileRunning, afterwards), (seen, left));
         (LogLevel Level, string Category, string Message)[] records = Records(logger, sink);
-        Assert.Equal(afterwards is null ? [] : [LogLevel.Information], Array.ConvertAll(records, record => record.Level));
-        Assert.All(records, record => Assert.Contains(BackgroundEventsVariable, record.Message, StringComparison.Ordinal));
+        LogLevel[] levels = row == "gamepads fail" ? [LogLevel.Warning] : whileRunning == "0" ? [LogLevel.Information] : [];
+        Assert.Equal(levels, Array.ConvertAll(records, record => record.Level));
+        Assert.All(
+            Array.FindAll(records, record => record.Level == LogLevel.Information),
+            record => Assert.Contains(BackgroundEventsVariable + " is 0 already", record.Message, StringComparison.Ordinal));
     }
 
-    // Also with gamepads that can't start, when SDL never makes an entry for the hint. A refused hint isn't reset, so the
-    // session's end logs nothing about it.
+    // Also with gamepads that can't start, when SDL never makes an entry for the hint. The session doesn't reset what it
+    // didn't set, so its end logs nothing about it.
     [Fact]
     public void Start_BackgroundHintOverriddenByEnvironment_LogsInformation()
     {
