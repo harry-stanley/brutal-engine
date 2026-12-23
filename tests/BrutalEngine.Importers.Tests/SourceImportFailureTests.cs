@@ -373,6 +373,68 @@ public sealed class SourceImportFailureTests
         bool Ask(ImportContext context) => call == "ReadSource" ? context.ReadSource().IsSuccess : Call(context, call, call == "ListDirectory" ? path : "res://deep/a.bin");
     }
 
+    /// <summary>
+    /// The importer drops a failure for a path that is recorded all the same: by the run, which reads the source and its
+    /// sidecar, or by another call, before or after it. Only a call that gets the same thing makes the failure good.
+    /// </summary>
+    [Theory]
+    [InlineData("ReadFile", MetaPath, "I/O error", null, null, ErrorKind.Io)]
+    [InlineData("ReadFile", MetaPath, "damaged", null, null, ErrorKind.InvalidData)]
+    [InlineData("ReadFile", MetaPath, "cancelled", null, null, ErrorKind.Cancelled)]
+    [InlineData("ReadFile", MetaPath, "I/O error", "ResolveAsset", SourcePath, ErrorKind.Io)]
+    [InlineData("ReadFile", MetaPath, "I/O error", "ReadFile", MetaPath, null)]
+    [InlineData("ResolveAsset", SourcePath, "I/O error", null, null, ErrorKind.Io)]
+    [InlineData("ResolveAsset", SourcePath, "I/O error", "ReadFile", MetaPath, ErrorKind.Io)]
+    [InlineData("ResolveAsset", SourcePath, "I/O error", "ResolveAsset", SourcePath, null)]
+    [InlineData("ListDirectory", SourcePath, "cancelled", null, null, ErrorKind.Cancelled)]
+    [InlineData("ReadFile", "res://a.meta", "I/O error", "ResolveAsset", "res://a", ErrorKind.Io)]
+    [InlineData("ReadFile", "res://a.meta", "damaged", "ResolveAsset", "res://a", ErrorKind.InvalidData)]
+    [InlineData("ReadFile", "res://a.meta", "too long", "ResolveAsset", "res://a", null)]
+    [InlineData("ReadFile", "res://a.meta", "missing", "ResolveAsset", "res://a.png", null)]
+    [InlineData("ListDirectory", "res://a.meta", "not a directory", "ReadFile", "res://a.meta", ErrorKind.Unavailable)]
+    public void DroppedFailures_ARecordAloneIsNotEnough(string call, string path, string reason, string? otherCall, string? otherPath, ErrorKind? kind)
+    {
+        foreach (bool isBefore in (bool[])[true, false])
+        {
+            using CancellationTokenSource cancellation = new();
+            if (reason != "missing")
+            {
+                Write("res://a.meta", _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+            }
+
+            SourceImportResult result = Run(
+                context =>
+                {
+                    // Another call for a file that is missing gets nothing either; and what isn't a directory is missing at first.
+                    bool isGiven = reason != "missing" && (isBefore || reason != "not a directory");
+                    Assert.True(otherCall is null || !isBefore || Call(context, otherCall, otherPath!) == isGiven);
+                    if (reason == "cancelled")
+                    {
+                        cancellation.Cancel();
+                    }
+
+                    _files.OpenError = reason switch
+                    {
+                        "I/O error" => new EngineError(ErrorKind.Io, "a cable is loose"),
+                        "damaged" => new EngineError(ErrorKind.InvalidData, "entry 4 of the pack is damaged"),
+                        _ => null,
+                    };
+                    Assert.False(Call(context, call, path));
+                    _files.OpenError = null;
+                    Assert.True(otherCall is null || isBefore || Call(context, otherCall, otherPath!) == isGiven);
+                    return AddMain(context);
+                },
+                request => request with
+                {
+                    CancellationToken = cancellation.Token,
+                    Limits = new ImportLimits { MaxReadBytes = reason == "too long" ? 3 : 1000 },
+                });
+
+            Assert.Equal((kind, isBefore), (result.Error?.Kind, isBefore));
+            Assert.Equal(kind is null ? 1 : 0, result.Outputs.Count);
+        }
+    }
+
     /// <summary>Whether one of the three calls for something other than the source succeeds.</summary>
     private static bool Call(ImportContext context, string call, string path) => call switch
     {

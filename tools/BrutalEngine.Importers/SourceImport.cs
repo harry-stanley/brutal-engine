@@ -57,8 +57,8 @@ public static class SourceImport
     /// importer returned success: its outputs were made without the source.
     /// </description></item>
     /// <item><description>
-    /// Have a record of everything else that the importer asked for. If there is none for a path that it was told a failure
-    /// for, the first such failure is the run's, as <see cref="ImportContext.ReadFile"/> describes.
+    /// Look for anything else that the importer asked for and never got. The first failure it was told for such a path is the
+    /// run's, as <see cref="ImportContext.ReadFile"/> describes.
     /// </description></item>
     /// <item><description>
     /// Check the outputs together: <see cref="ErrorKind.InvalidData"/> for the first of these rules that they break, and an

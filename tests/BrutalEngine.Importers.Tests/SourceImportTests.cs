@@ -393,7 +393,34 @@ public sealed class SourceImportTests
         Assert.Equal(kind is null, result.Reads.Any(r => r.Path == source && !r.Sha256.IsEmpty));
     }
 
-    /// <summary>Calls that don't promise the source's bytes can fail for its path: the run still reads it.</summary>
+    /// <summary>
+    /// A source that is itself what another source's sidecar would be. Having it as one of them isn't having it as the other,
+    /// although there is one record for both.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SourceReadAsASidecar_IsNotTheSameThing(bool isSourceDropped)
+    {
+        Write("res://a.meta", Encoding.UTF8.GetBytes(Canonical));
+        Write("res://a.meta.meta", Encoding.UTF8.GetBytes(Canonical));
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                _files.OpenError = new EngineError(ErrorKind.Io, "a cable is loose");
+                Assert.True(isSourceDropped ? context.ReadSource().IsFailure : context.ResolveAsset(VfsPath.Parse("res://a")).IsFailure);
+                _files.OpenError = null;
+                Assert.True(isSourceDropped ? context.ResolveAsset(VfsPath.Parse("res://a")).IsSuccess : context.ReadSource().IsSuccess);
+                return AddMain(context);
+            },
+            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta") });
+
+        Assert.Equal(ErrorKind.Io, result.Error?.Kind);
+        Assert.Equal([32, 32], result.Reads.Select(r => r.Sha256.Length));
+    }
+
+    /// <summary>A sidecar that is no use to the importer was read all the same, and the run reads the source itself.</summary>
     [Fact]
     public void FailuresOfOtherCalls_DontCount()
     {
@@ -403,14 +430,11 @@ public sealed class SourceImportTests
         SourceImportResult result = Run(
             context =>
             {
-                // The source is itself what another source's sidecar would be. Then no reads are left for the directory.
-                _files.OpenError = new EngineError(ErrorKind.Io, "a cable is loose");
+                // The source is itself what another source's sidecar would be, but for its contents.
                 Assert.True(context.ResolveAsset(VfsPath.Parse("res://a")).IsFailure);
-                _files.OpenError = null;
-                Assert.True(context.ListDirectory(context.SourcePath).IsFailure);
                 return AddMain(context);
             },
-            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta"), Limits = new ImportLimits { MaxReadFiles = 1 } });
+            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta") });
 
         Assert.Null(result.Error);
         Assert.Equal((32, 32), (result.Reads[0].Sha256.Length, result.Reads[1].Sha256.Length));
