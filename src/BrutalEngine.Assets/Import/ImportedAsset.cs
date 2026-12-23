@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace BrutalEngine.Assets;
 
-/// <summary>What <c>IAssetImporter.Import</c> made of one asset.</summary>
+/// <summary>What <see cref="IAssetImporter.Import"/> made of one asset.</summary>
 /// <remarks>
 /// <para>
 /// Values are stored as given: nothing is checked or copied here. Nobody changes the memory or the list afterwards, neither

@@ -111,6 +111,10 @@ BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Failed = 3 -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Loaded = 2 -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Loading = 1 -> BrutalEngine.Assets.AssetState
+BrutalEngine.Assets.IAssetImporter
+BrutalEngine.Assets.IAssetImporter.CreateMeta(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath sourcePath) -> BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Assets.AssetSource>!>
+BrutalEngine.Assets.IAssetImporter.Import(BrutalEngine.Assets.AssetImportRequest! request, out System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.Vfs.VfsPath>! readPaths) -> BrutalEngine.Core.Result<BrutalEngine.Assets.ImportedAsset!>
+BrutalEngine.Assets.IAssetImporter.ReadMeta(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath metaPath) -> BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Assets.AssetSource>!>
 BrutalEngine.Assets.IAssetLoader<T>
 BrutalEngine.Assets.IAssetLoader<T>.Kind.get -> BrutalEngine.Assets.AssetKind
 BrutalEngine.Assets.IAssetLoader<T>.Load(in BrutalEngine.Assets.AssetLoadContext context) -> BrutalEngine.Core.Result<T!>

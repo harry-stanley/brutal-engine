@@ -3,14 +3,14 @@ using BrutalEngine.Platform.Vfs;
 
 namespace BrutalEngine.Assets;
 
-/// <summary>What <c>IAssetImporter.Import</c> is asked for: one asset of one source.</summary>
+/// <summary>What <see cref="IAssetImporter.Import"/> is asked for: one asset of one source.</summary>
 /// <remarks>
 /// An immutable record, safe to use from any thread. Setting a property checks nothing. Equality is compiler-generated:
 /// <see cref="Files"/> compares by reference.
 /// </remarks>
 public sealed record AssetImportRequest
 {
-    /// <summary>Gets the asset, as <c>IAssetImporter.ReadMeta</c> or <c>IAssetImporter.CreateMeta</c> gave it.</summary>
+    /// <summary>Gets the asset, as <see cref="IAssetImporter.ReadMeta"/> or <see cref="IAssetImporter.CreateMeta"/> gave it.</summary>
     /// <value>Required. Each asset of a source with several is asked for on its own.</value>
     public required AssetSource Source { get; init; }
 
