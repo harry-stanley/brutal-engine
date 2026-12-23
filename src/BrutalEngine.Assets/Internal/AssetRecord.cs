@@ -32,7 +32,9 @@ internal sealed class AssetRecord
 
     /// <summary>
     /// The records of the assets it depends on, in ascending id order. It holds one reference to each, from the moment its
-    /// load is looked up until it's unloaded or has failed. Empty before that and after a failure.
+    /// load is looked up until it's unloaded or has failed. Empty before that and after a failure, and again when it still
+    /// waits but nothing needs it any more: what it was looked up for has failed (without workers), its lookup threw,
+    /// or it could run but had no references left.
     /// </summary>
     internal AssetRecord[] Dependencies { get; set; } = [];
 

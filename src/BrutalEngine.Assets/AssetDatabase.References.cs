@@ -86,8 +86,10 @@ public sealed partial class AssetDatabase
 
     /// <summary>
     /// Gets how many references an asset has: its loads and the references added to it, less the ones given back, and one
-    /// for each asset that depends on it, from the moment that one's load needs it until it's unloaded or has failed.
-    /// Allocates nothing.
+    /// for each asset that depends on it, from the moment that one's load is looked up until it's unloaded or has failed.
+    /// With an <see cref="AssetDatabaseOptions.WorkerCount"/> of 0, an asset that waits gives its references back when what it
+    /// was looked up for fails, and takes them again in its own turn if it's queued itself. With workers, one that nothing
+    /// refers to any more gives them back once it no longer has to wait. Allocates nothing.
     /// </summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
@@ -115,6 +117,11 @@ public sealed partial class AssetDatabase
     /// asset is <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> once its result is taken. When it has
     /// failed, so has everything that waits for it. Then the assets whose dependencies are loaded now, and those queued since
     /// the last call, are handed over: the ones of a higher priority first, each after what it depends on.
+    /// </para>
+    /// <para>
+    /// When a request fails, an asset that was looked up for it and still waits lets go of its own dependencies if nothing
+    /// else needs it (<see cref="GetReferenceCount"/>), and an error whose text can't be made has a fixed one
+    /// (<see cref="GetError"/>).
     /// </para>
     /// <para>
     /// With an <see cref="AssetDatabaseOptions.WorkerCount"/> of 0, the loads run inside this call, on the calling thread,

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace BrutalEngine.Assets.Internal;
@@ -37,6 +38,8 @@ internal sealed class AssetWorkers
     /// <param name="start">Starts one thread. When it throws, the threads before that one have ended.</param>
     internal AssetWorkers(int count, Action<Thread> start)
     {
+        // Now, so that no thread that has started can fail to get into the list: Stop waits only for those in it.
+        _threads.EnsureCapacity(count);
         try
         {
             for (int i = 0; i < count; i++)
@@ -161,22 +164,38 @@ internal sealed class AssetWorkers
 
     private void Work()
     {
-        while (TryStart(out AssetLoad? load))
+        bool goesOn = true;
+        while (goesOn)
         {
-            // Never throws, so nothing ends this thread but Stop.
-            load.RunOnWorker();
-            lock (_gate)
+            goesOn = RunNext();
+        }
+    }
+
+    // Waits for a load and runs it. False when the thread has to end. It has a frame of its own, because the last load, and
+    // with it an object that may be unloaded by now, would otherwise stay reachable from this thread while it sleeps.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool RunNext()
+    {
+        if (!TryStart(out AssetLoad? load))
+        {
+            return false;
+        }
+
+        // Never throws, so nothing ends this thread but Stop.
+        load.RunOnWorker();
+        lock (_gate)
+        {
+            _arrived.AddLast(load.Arrival!);
+            _arrivedCount++;
+            load.Stage = AssetLoadStage.Arrived;
+            if (_awaited == load)
             {
-                _arrived.AddLast(load.Arrival!);
-                _arrivedCount++;
-                load.Stage = AssetLoadStage.Arrived;
-                if (_awaited == load)
-                {
-                    // All, because workers wait here too.
-                    Monitor.PulseAll(_gate);
-                }
+                // All, because workers wait here too.
+                Monitor.PulseAll(_gate);
             }
         }
+
+        return true;
     }
 
     // Waits for the next load. False when the thread has to end.

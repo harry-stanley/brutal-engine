@@ -82,8 +82,9 @@ public sealed class AssetWorkersTests : IDisposable
         opener.Join();
         Assert.Same(_heroes.Loaded[0], loads[0].Asset);
 
-        // The one that arrived last can be taken out of the middle too.
+        // The one that arrived last can be taken out of the middle too, but not dropped: its object would be lost.
         LoadGate.WaitUntil(() => workers.ArrivedCount == 2);
+        Assert.False(workers.TryDrop(loads[3]));
         Assert.False(workers.TakeBack(loads[3]));
         Assert.True(workers.TryTakeArrived(out AssetLoad? left));
         Assert.Same(loads[4], left);
@@ -92,6 +93,45 @@ public sealed class AssetWorkersTests : IDisposable
         workers.Stop();
         Assert.Equal([Id(1), Id(5), Id(4)], _heroes.Calls.Select(call => call.Id));
         Assert.All(loads, load => Assert.Equal(AssetLoadStage.Owned, load.Stage));
+    }
+
+    // One thread has the load, and the other sleeps for longer than the owner waits, so it is the first to be woken. The owner
+    // is a thread of its own here, so that a wait without an end fails only this row.
+    [Fact]
+    public void TakeBack_WhileAnotherThreadSleeps_Returns()
+    {
+        using LoadGate gate = new();
+        _heroes.OnCall = gate.Hold;
+        List<Thread> threads = [];
+        AssetWorkers workers = new(2, thread =>
+        {
+            threads.Add(thread);
+            thread.Start();
+        });
+        LoadGate.WaitUntil(() => threads.TrueForAll(Waits));
+        AssetLoad load = Create(0);
+        workers.Post(load, (0, 0));
+        gate.WaitUntilHeld();
+        bool? isUntouched = null;
+        Thread owner = new(() => isUntouched = workers.TakeBack(load)) { IsBackground = true };
+        owner.Start();
+        LoadGate.WaitUntil(() => Waits(owner));
+
+        gate.Open();
+        try
+        {
+            LoadGate.WaitUntil(() => !owner.IsAlive);
+        }
+        finally
+        {
+            // Wakes all that wait, the owner too.
+            workers.Stop();
+        }
+
+        Assert.False(isUntouched);
+        Assert.Same(Assert.Single(_heroes.Loaded), load.Asset);
+
+        static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
     }
 
     // The worker holds asset 1, and asset 2 is queued.

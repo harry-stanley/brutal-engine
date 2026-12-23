@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
@@ -244,6 +246,21 @@ public sealed class WorkerTests : IDisposable
         Assert.Same(Thread.CurrentThread, _heroes.Threads[Calls().ToList().IndexOf(1)]);
     }
 
+    // Its bytes have arrived, and its loader, which runs on the owner thread, wouldn't be called for an asset without references.
+    [Fact]
+    public void LoadNow_OfOneReleasedOnItsWay_LoadsIt()
+    {
+        Create("1:", loader: new TestLoader("hero") { TraitsToGive = new() { Thread = AssetLoadThread.OwnerThread } });
+        AssetHandle<Hero> hero = Load(1);
+        Database.ProcessCompletions();
+        LoadGate.WaitUntil(() => Database.Workers!.ArrivedCount == 1);
+        Database.Release(hero);
+
+        Assert.Equal(hero, Database.LoadNow<Hero>(Id(1)).Value);
+
+        Assert.Equal((AssetState.Loaded, 1), (Database.GetState(hero), Database.GetReferenceCount(hero)));
+    }
+
     [Fact]
     public void ReleasedInFlight_ObjectIsReleasedOnce()
     {
@@ -448,6 +465,55 @@ public sealed class WorkerTests : IDisposable
         Record(4).References = 1;
     }
 
+    // Asset 3 is looked up for 2, so it can run when the turn of its own request comes. The lookup of 4 throws, because 5 can't
+    // get another reference, so this call hands nothing over. Asset 3 would be, if its request went ahead of the others.
+    [Fact]
+    public void LookedUpRequest_KeepsItsTurn()
+    {
+        Create("2:3 3: 4:5 5:");
+        _ = Database.LoadNow<Hero>(Id(5)).Value;
+        _ = Load(2, AssetPriority.High);
+        _ = Load(3, AssetPriority.Low);
+        _ = Load(4, AssetPriority.Low);
+        Record(5).References = int.MaxValue;
+
+        Assert.Throws<InvalidOperationException>(Database.ProcessCompletions);
+
+        Assert.True(Record(3).IsLookedUp);
+        Assert.Null(Record(3).Load);
+        Record(5).References = 1;
+    }
+
+    // The loader of asset 1 runs inside the call, and goes on only when the bytes of 2 have arrived too.
+    [Fact]
+    public void ResultThatArrivesDuringACall_WaitsForTheNext()
+    {
+        Create("1: 2:", loader: new TestLoader("hero") { TraitsToGive = new() { Thread = AssetLoadThread.OwnerThread } }, content: true);
+        int reads = 0;
+        _stream!.BeforeRead = (_, _) =>
+        {
+            if (++reads == 2)
+            {
+                _gate.Hold();
+            }
+        };
+        AssetHandle<Hero>[] heroes = [Load(1), Load(2)];
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        _heroes.OnCall = () =>
+        {
+            _gate.Open();
+            LoadGate.WaitUntil(() => Database.Workers!.ArrivedCount == 1);
+        };
+
+        Database.ProcessCompletions();
+
+        _heroes.OnCall = null;
+        Assert.Equal([AssetState.Loaded, AssetState.Loading], heroes.Select(Database.GetState));
+        Database.ProcessCompletions();
+        Assert.Equal(AssetState.Loaded, Database.GetState(heroes[1]));
+    }
+
     // Asset 3 fails first and then 2. When the worker holds 4, both results have arrived.
     [Fact]
     public void FailedDependencies_TheLowestIdIsNamed()
@@ -529,6 +595,31 @@ public sealed class WorkerTests : IDisposable
         Assert.Equal(!released, Database.TryGetRecord(Id(1), out _));
     }
 
+    // Whoever sees the exception in the game's log has to find the stream that threw it, not the database.
+    [Theory]
+    [InlineData(0, "ProcessCompletions")]
+    [InlineData(0, "LoadNow")]
+    [InlineData(1, "ProcessCompletions")]
+    [InlineData(1, "LoadNow")]
+    public void ExceptionOfTheStream_KeepsItsStack(int workers, string call)
+    {
+        Create("1:", workers, content: true);
+        NotSupportedException unread = new("no reads today");
+        _stream!.BeforeRead = (_, _) => ThrowInTheStream(unread);
+        _ = Load(1);
+        if (workers > 0)
+        {
+            Database.ProcessCompletions();
+            LoadGate.WaitUntil(() => Database.Workers!.ArrivedCount == 1);
+        }
+
+        Exception? thrown = Xunit.Record.Exception(
+            call == "LoadNow" ? () => Database.LoadNow<Hero>(Id(1)).ToResult().ThrowIfFailed() : Database.ProcessCompletions);
+
+        Assert.Same(unread, thrown);
+        Assert.Contains(nameof(ThrowInTheStream), thrown!.StackTrace, StringComparison.Ordinal);
+    }
+
     // Asset 1 depends on 2, which is loaded. The worker holds 1, assets 5 and 4 have arrived, 5 with an exception of the log,
     // and 3 is queued.
     [Fact]
@@ -556,6 +647,102 @@ public sealed class WorkerTests : IDisposable
         Assert.Equal([2, 5, 4, 1], Calls());
         Assert.Equal([1, 4, 2], _heroes.Released.Select(released => Number(released.Asset.Name)));
         Assert.All(_heroes.Released, released => Assert.Equal(AssetReleaseReason.DatabaseDisposed, released.Reason));
+    }
+
+    // Checks at every load that the asset has no other object, and at every release that no object is left that was given this
+    // one. Assets depend on higher ones. Some loaders fail, and some throw.
+    [Fact]
+    public void Stress_EveryObjectReleasedOnce()
+    {
+        const int Count = 2_000;
+        Random random = new(840);
+        int[][] graph =
+        [
+            [],
+            .. Enumerable.Range(1, Count).Select(number => Enumerable.Range(0, random.Next(4))
+                .Select(_ => (number * 2) + random.Next(50)).Where(dependency => dependency <= Count).Distinct().Order().ToArray()),
+        ];
+        int[] objects = new int[Count + 1];
+        int[] users = new int[Count + 1];
+        ConcurrentQueue<string> problems = [];
+        TestLoader loader = new("hero")
+        {
+            OnRelease = (hero, _) =>
+            {
+                int number = Number(hero.Name);
+                if (Interlocked.Decrement(ref objects[number]) != 0 || Volatile.Read(ref users[number]) != 0)
+                {
+                    problems.Enqueue($"{number} is released with {objects[number]} other objects and {users[number]} users");
+                }
+
+                Array.ForEach(graph[number], dependency => Interlocked.Decrement(ref users[dependency]));
+            },
+        };
+        Create(string.Join(' ', Enumerable.Range(1, Count).Select(number => $"{number}:{string.Join(',', graph[number])}")), workers: 8, loader: loader);
+        _failing.UnionWith(Enumerable.Range(1, Count).Where(number => number % 97 == 0));
+        _throwing.UnionWith(Enumerable.Range(1, Count).Where(number => number % 89 == 0));
+        LoadScript script = loader.OnLoad!;
+        loader.OnLoad = (in AssetLoadContext context) =>
+        {
+            Result<Hero>? failed = script(in context);
+            int number = Number(context.Id.ToString());
+            if (failed is null)
+            {
+                Array.ForEach(graph[number], dependency => Interlocked.Increment(ref users[dependency]));
+                if (Interlocked.Increment(ref objects[number]) != 1)
+                {
+                    problems.Enqueue($"{number} is loaded twice");
+                }
+            }
+
+            return failed;
+        };
+
+        List<AssetHandle<Hero>> heroes = [];
+        for (int i = 0; i < 20_000; i++)
+        {
+            int number = random.Next(1, Count + 1);
+            switch (random.Next(20))
+            {
+                case 0:
+                    Database.ProcessCompletions();
+                    break;
+
+                case 1:
+                    if (Database.LoadNow<Hero>(Id(number)).TryGetValue(out AssetHandle<Hero> hero))
+                    {
+                        heroes.Add(hero);
+                    }
+
+                    break;
+
+                case < 11:
+                    heroes.Add(Load(number, (AssetPriority)random.Next(-1, 2)));
+                    break;
+
+                case var _ when heroes.Count > 0:
+                    int at = random.Next(heroes.Count);
+                    Database.Release(heroes[at]);
+                    heroes[at] = heroes[^1];
+                    heroes.RemoveAt(heroes.Count - 1);
+                    break;
+            }
+        }
+
+        // Of these, the workers have what depends on nothing, or have brought it back.
+        for (int number = 1; number <= Count; number++)
+        {
+            _ = Load(number);
+        }
+
+        Database.ProcessCompletions();
+        Database.Dispose();
+
+        Assert.Empty(problems);
+        Assert.Equal(loader.Loaded.Count, loader.Released.Count);
+        Assert.True(loader.Released.Select(released => released.Asset).ToHashSet(ReferenceEqualityComparer.Instance).SetEquals(loader.Loaded));
+        Assert.All(objects, left => Assert.Equal(0, left));
+        Assert.All((AssetReleaseReason[])[AssetReleaseReason.Unloaded, AssetReleaseReason.DatabaseDisposed], reason => Assert.True(loader.Released.Count(released => released.Reason == reason) > 100));
     }
 
     [Theory]
@@ -589,6 +776,10 @@ public sealed class WorkerTests : IDisposable
     }
 
     private static int Number(string id) => int.Parse(id[^12..], CultureInfo.InvariantCulture);
+
+    // A row looks for this method in a stack, and an inlined one has no line there.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowInTheStream(Exception exception) => throw exception;
 
     private void LogTo(ILogSink sink)
     {
