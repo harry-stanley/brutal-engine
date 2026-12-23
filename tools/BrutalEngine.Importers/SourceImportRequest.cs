@@ -37,6 +37,6 @@ public sealed record SourceImportRequest
     public bool AllowNewOutputs { get; init; }
 
     /// <summary>Gets the token to cancel when the result is no longer wanted.</summary>
-    /// <value>Given to the importer, as <see cref="ImportContext.CancellationToken"/>.</value>
+    /// <value>Also given to the importer, as <see cref="ImportContext.CancellationToken"/>.</value>
     public CancellationToken CancellationToken { get; init; }
 }

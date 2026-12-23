@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -248,19 +249,16 @@ public sealed class SourceImportTests
     }
 
     /// <summary>
-    /// Importers that return success without the source's bytes. The source has 3 bytes, <c>other.bin</c> has 8.
+    /// Importers that return success without the source's bytes, or with more of them than <c>ReadSource</c> gives. The
+    /// source has 3 bytes, <c>other.bin</c> has 8.
     /// </summary>
     [Theory]
     [InlineData("ignores it", 3, 8, null)]
     [InlineData("ignores it", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
     [InlineData("ignores it after other.bin", 3, 8, null)]
-    [InlineData("reads it after other.bin", 3, 8, "'res://sprites/hero.png' is too long: its length is at least 1, over the 0 left of the MaxReadBytes of 8")]
-    [InlineData("reads it", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
     [InlineData("reads it before and after other.bin", 2, 8, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
     [InlineData("reads it as a file", 2, 8, null)]
-    [InlineData("reads it, missing", 3, 8, "res://sprites/hero.png: No file exists at 'sprites/hero.png'.")]
     [InlineData("lists it", 3, 8, "'res://sprites/hero.png' changed during the import")]
-    [InlineData("reads it, broken once", 3, 8, null)]
     public void UnreadSource_IsHeldToItsLimit(string importer, long maxSourceBytes, long maxReadBytes, string? error)
     {
         var source = VfsPath.Parse(SourcePath);
@@ -276,16 +274,8 @@ public sealed class SourceImportTests
                     Assert.True(context.ReadFile(other).IsSuccess);
                 }
 
-                _files.OpenError = importer.EndsWith("missing", StringComparison.Ordinal) ? new EngineError(ErrorKind.NotFound, "No file exists at 'sprites/hero.png'.")
-                    : importer.EndsWith("broken once", StringComparison.Ordinal) ? new EngineError(ErrorKind.Io, "a cable is loose")
-                    : null;
-                if (importer.StartsWith("reads", StringComparison.Ordinal))
-                {
-                    bool isRead = importer == "reads it as a file" ? context.ReadFile(source).IsSuccess : context.ReadSource().IsSuccess;
-                    Assert.Equal(importer == "reads it as a file", isRead);
-                }
-
-                _files.OpenError = null;
+                Assert.True(!importer.Contains("before and after", StringComparison.Ordinal) || context.ReadSource().IsFailure);
+                Assert.True(importer != "reads it as a file" || context.ReadFile(source).IsSuccess);
                 if (importer == "lists it")
                 {
                     Assert.True(context.ListDirectory(source).IsFailure);
@@ -301,6 +291,130 @@ public sealed class SourceImportTests
         Assert.Equal(error is null ? 1 : 0, result.Outputs.Count);
     }
 
+    [Fact]
+    public void SourceListedAsADirectory_IsNotRead()
+    {
+        Assert.True(_mounts.Delete(VfsPath.Parse(SourcePath)).IsSuccess);
+        Write(SourcePath + "/layer", [1]);
+
+        SourceImportResult result = Run(context =>
+        {
+            Assert.True(context.ListDirectory(context.SourcePath).IsSuccess);
+            return AddMain(context);
+        });
+
+        Assert.Equal(new EngineError(ErrorKind.Unavailable, $"'{SourcePath}' changed during the import"), result.Error);
+        Assert.Empty(result.Outputs);
+    }
+
+    [Theory]
+    [InlineData(9, "over the MaxOutputBytes of 8")]
+    [InlineData(8, "No file exists at 'sprites/hero.png'")]
+    public void SeveralFailures_TheFirstStepCounts(int outputBytes, string message)
+    {
+        // The source is gone, and the settings fit a sidecar only as they are written here.
+        Write(MetaPath, Sidecar($$"""{ "a": [{{string.Join(',', Enumerable.Repeat("1", 200_000))}}] }"""));
+        Assert.True(_mounts.Delete(VfsPath.Parse(SourcePath)).IsSuccess);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                context.AddOutput(new ImportOutput(string.Empty, _mainKind, new byte[outputBytes], []));
+                return Result.Success;
+            },
+            request => request with { Limits = new ImportLimits { MaxOutputBytes = 8 } },
+            normalize: (settings, _) => new(Encoding.UTF8.GetBytes(settings.GetRawText())));
+
+        Assert.Contains(message, result.Error?.Message, StringComparison.Ordinal);
+        Assert.Empty(result.Diagnostics);
+    }
+
+    /// <summary>
+    /// The importer is told a failure when it asks for the source's bytes, and returns success. That fails the run, unless
+    /// it reads the source whole as well: before the failure, or after it.
+    /// </summary>
+    [Theory]
+    [InlineData("missing", null, ErrorKind.NotFound, "res://sprites/hero.png: No file exists at 'sprites/hero.png'.")]
+    [InlineData("too long", null, ErrorKind.InvalidData, "'res://sprites/hero.png' is too long: its length is at least 3, over the MaxSourceBytes of 2")]
+    [InlineData("too long", "after", null, null)]
+    [InlineData("broken once", null, ErrorKind.Io, "res://sprites/hero.png: a cable is loose")]
+    [InlineData("broken once", "after", null, null)]
+    [InlineData("locked", null, ErrorKind.Unavailable, "res://sprites/hero.png: another program has it")]
+    [InlineData("locked", "after", null, null)]
+    [InlineData("cancelled", null, ErrorKind.Cancelled, "'res://sprites/hero.png' wasn't read: the import was cancelled")]
+    [InlineData("cancelled", "before", null, null)]
+    [InlineData("no reads left", null, ErrorKind.InvalidData, "'res://sprites/hero.png' can't be read: the import has made the 1 reads that MaxReadFiles allows")]
+    [InlineData("no reads left", "after", null, null)]
+    [InlineData("no bytes left", null, ErrorKind.InvalidData, "'res://sprites/hero.png' is too long: its length is at least 1, over the 0 left of the MaxReadBytes of 8")]
+    public void DroppedSourceFailure_FailsTheRun(string reason, string? readWhole, ErrorKind? kind, string? message)
+    {
+        using CancellationTokenSource cancellation = new();
+        var source = VfsPath.Parse(SourcePath);
+        Write("res://other.bin", new byte[8]);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(readWhole != "before" || context.ReadSource().IsSuccess);
+                bool asFile = reason.StartsWith("no ", StringComparison.Ordinal);
+                Assert.True(!asFile || context.ReadFile(VfsPath.Parse("res://other.bin")).IsSuccess);
+                if (reason == "cancelled")
+                {
+                    cancellation.Cancel();
+                }
+
+                _files.OpenError = reason switch
+                {
+                    "missing" => new EngineError(ErrorKind.NotFound, "No file exists at 'sprites/hero.png'."),
+                    "broken once" => new EngineError(ErrorKind.Io, "a cable is loose"),
+                    "locked" => new EngineError(ErrorKind.Unavailable, "another program has it"),
+                    _ => null,
+                };
+                Assert.True((asFile ? context.ReadFile(source) : context.ReadSource()).IsFailure);
+                _files.OpenError = null;
+                Assert.True(readWhole != "after" || (asFile ? context.ReadSource() : context.ReadFile(source)).IsSuccess);
+                return AddMain(context);
+            },
+            request => request with
+            {
+                CancellationToken = cancellation.Token,
+                Limits = new ImportLimits
+                {
+                    MaxSourceBytes = reason == "too long" ? 2 : 3,
+                    MaxReadFiles = reason == "no reads left" ? 1 : 8,
+                    MaxReadBytes = reason == "no bytes left" ? 8 : 64,
+                },
+            });
+
+        Assert.Equal((kind, message), (result.Error?.Kind, result.Error?.Message));
+        Assert.Equal(kind is null ? 1 : 0, result.Outputs.Count);
+        Assert.Equal(kind is null, result.Reads.Any(r => r.Path == source && !r.Sha256.IsEmpty));
+    }
+
+    /// <summary>Calls that don't promise the source's bytes, or are for another file, can fail: the run still reads it.</summary>
+    [Fact]
+    public void FailuresOfOtherCalls_DontCount()
+    {
+        Write("res://a.meta", [1]);
+        Write("res://a.meta.meta", Encoding.UTF8.GetBytes(Canonical));
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                // The source is itself what another source's sidecar would be. Then no reads are left for the directory.
+                _files.OpenError = new EngineError(ErrorKind.Io, "a cable is loose");
+                Assert.True(context.ResolveAsset(VfsPath.Parse("res://a")).IsFailure);
+                _files.OpenError = null;
+                Assert.True(context.ListDirectory(context.SourcePath).IsFailure);
+                Assert.True(context.ReadFile(VfsPath.Parse("res://other.bin")).IsFailure);
+                return AddMain(context);
+            },
+            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta"), Limits = new ImportLimits { MaxReadFiles = 1 } });
+
+        Assert.Null(result.Error);
+        Assert.Equal((32, 32), (result.Reads[0].Sha256.Length, result.Reads[1].Sha256.Length));
+    }
+
     /// <summary>
     /// Every step that can fail. The importer reads its source, reports a warning, and then fails or not. The sidecar's
     /// layout and assets aren't what a run would write.
@@ -308,6 +422,7 @@ public sealed class SourceImportTests
     [Theory]
     [InlineData("missing sidecar", ErrorKind.NotFound, "res://sprites/hero.png.meta: No file exists at 'sprites/hero.png.meta'.", null, 0, 0)]
     [InlineData("unreadable sidecar", ErrorKind.Io, "res://sprites/hero.png.meta: a cable is loose", null, 0, 0)]
+    [InlineData("damaged sidecar", ErrorKind.InvalidData, "res://sprites/hero.png.meta: entry 4 of the pack is damaged", null, 0, 0)]
     [InlineData("long sidecar", ErrorKind.InvalidData, "res://sprites/hero.png.meta: the sidecar is longer than the limit of 1048576 bytes", "BEC1002", 0, 0)]
     [InlineData("malformed", ErrorKind.InvalidData, "res://sprites/hero.png.meta: malformed JSON (line 2, column 3)", "BEC1002", 2, 3)]
     [InlineData("newer version", ErrorKind.Unsupported, "res://sprites/hero.png.meta: version 2 is newer than this reader (line 1, column 12)", "BEC1006", 1, 12)]
@@ -315,7 +430,7 @@ public sealed class SourceImportTests
     [InlineData("no importers", ErrorKind.Unsupported, "res://sprites/hero.png.meta: the importer 'double' isn't registered; no importer is", "BEC1004", 0, 0)]
     [InlineData("newer settings", ErrorKind.Unsupported, "res://sprites/hero.png.meta: settingsVersion 4 is newer than the 3 of the importer 'double'", "BEC1006", 0, 0)]
     [InlineData("failed normalisation", ErrorKind.InvalidData, "res://sprites/hero.png: size is wrong", null, 0, 0)]
-    [InlineData("invalid normalisation", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: ", null, 0, 0)]
+    [InlineData("invalid normalisation", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: settings must be an object, found an array (line 1, column 1)", null, 0, 0)]
     [InlineData("failed import", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
     [InlineData("failed import, named", ErrorKind.Unsupported, "layer 2 of 'res://sprites/hero.png' is broken", "BEC2001", 0, 0)]
     [InlineData("failed import, long output", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
@@ -337,7 +452,12 @@ public sealed class SourceImportTests
             Assert.True(_mounts.Delete(VfsPath.Parse(MetaPath)).IsSuccess);
         }
 
-        _files.OpenError = cause == "unreadable sidecar" ? new EngineError(ErrorKind.Io, "a cable is loose", 5) : null;
+        _files.OpenError = cause switch
+        {
+            "unreadable sidecar" => new EngineError(ErrorKind.Io, "a cable is loose", 5),
+            "damaged sidecar" => new EngineError(ErrorKind.InvalidData, "entry 4 of the pack is damaged"),
+            _ => null,
+        };
         SourceImportResult result = Run(
             context =>
             {
@@ -372,17 +492,18 @@ public sealed class SourceImportTests
         EngineError error = Assert.NotNull(result.Error);
         Assert.Equal((kind, cause switch { "unreadable sidecar" => 5, "failed import" or "failed import, long output" => 6, _ => 0 }), (error.Kind, error.NativeCode));
         Assert.StartsWith(message, error.Message, StringComparison.Ordinal);
+        Assert.True(cause == "long new sidecar" || error.Message.Length == message.Length, error.Message);
         Assert.Empty(result.Outputs);
         Assert.False(result.MetaChanged);
         bool isImported = code == "BEC2001" || cause == "long new sidecar";
         Assert.Equal(isImported ? 1 : 0, _imported);
 
         // The sidecar as it was read, or none; and what was read until then.
-        bool isParsed = cause is not ("missing sidecar" or "unreadable sidecar" or "long sidecar" or "malformed" or "newer version");
+        bool isParsed = cause is not ("missing sidecar" or "unreadable sidecar" or "damaged sidecar" or "long sidecar" or "malformed" or "newer version");
         Assert.Equal(isParsed, result.Meta is { Compression: AssetCompression.Brotli, Assets.Count: 3, SettingsVersion: >= 3 });
         Assert.Equal(isParsed, result.Meta is not null);
         Assert.Equal(
-            cause == "unreadable sidecar" ? [] : isImported ? [SourcePath, MetaPath] : [MetaPath],
+            cause is "unreadable sidecar" or "damaged sidecar" ? [] : isImported ? [SourcePath, MetaPath] : [MetaPath],
             result.Reads.Select(r => r.Path.ToString()));
 
         // What the importer reported comes first, and is all there is when the failure is its own.
@@ -426,6 +547,48 @@ public sealed class SourceImportTests
     }
 
     [Fact]
+    public void CancelledToken_StopsBeforeTheImporter()
+    {
+        SourceImportResult result = Run(Double, request => request with { CancellationToken = new CancellationToken(canceled: true) });
+
+        Assert.Equal(new EngineError(ErrorKind.Cancelled, $"'{SourcePath}' wasn't imported: the import was cancelled"), result.Error);
+        Assert.Equal((0, 0), (_normalized, _imported));
+        Assert.Equal([MetaPath], result.Reads.Select(r => r.Path.ToString()));
+        Assert.Equal(_entries[..1], result.Meta!.Assets);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TokenCancelledInTheImporter(bool whileNormalizing)
+    {
+        using CancellationTokenSource source = new();
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                source.Cancel();
+                return AddMain(context);
+            },
+            request => request with { CancellationToken = source.Token },
+            normalize: (_, _) =>
+            {
+                if (whileNormalizing)
+                {
+                    source.Cancel();
+                }
+
+                return new("{}"u8.ToArray());
+            });
+
+        // An import that has finished counts, although its source is read only now.
+        Assert.Equal(whileNormalizing ? ErrorKind.Cancelled : null, result.Error?.Kind);
+        Assert.Equal((1, whileNormalizing ? 0 : 1), (_normalized, _imported));
+        Assert.Equal(whileNormalizing ? 0 : 1, result.Outputs.Count);
+        Assert.Equal(whileNormalizing ? 1 : 2, result.Reads.Count);
+    }
+
+    [Fact]
     public void ImporterException_ReachesTheCaller()
     {
         TimeoutException thrown = new();
@@ -433,6 +596,63 @@ public sealed class SourceImportTests
         Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(_ => throw thrown)));
         Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(Double, normalize: (_, _) => throw thrown)));
         Assert.Equal(0, _files.OpenStreams);
+    }
+
+    [Fact]
+    public void ParallelRuns_AreIdentical()
+    {
+        InMemoryFileSystem files = new();
+        Assert.True(files.WriteAllBytes("hero.png", [.. Enumerable.Range(0, 100_000).Select(i => (byte)i)]).IsSuccess);
+        Assert.True(files.WriteAllBytes("hero.png.meta", Sidecar("""{ "b": [1, 2], "a": "x" }""", entries: _entries)).IsSuccess);
+        VirtualFileSystem mounts = new();
+        mounts.Mount("res", files);
+        TestImporter importer = new("double", ".png")
+        {
+            Normalizing = (settings, _) => new(Encoding.UTF8.GetBytes(settings.GetRawText())),
+            Importing = context =>
+            {
+                context.AddOutput(new ImportOutput("idle", AssetKind.Texture, Encoding.UTF8.GetBytes(context.Settings.GetRawText()), [context.Id]));
+                return Double(context);
+            },
+        };
+        SourceImportRequest request = new() { Files = mounts, MetaPath = VfsPath.Parse("res://hero.png.meta"), Registry = Registry(importer) };
+        ConcurrentQueue<string> results = [];
+        ConcurrentQueue<Exception> failures = [];
+        using Barrier start = new(8);
+
+        Thread[] threads =
+        [
+            .. Enumerable.Range(0, 8).Select(_ => new Thread(() =>
+            {
+                try
+                {
+                    for (int round = 0; round < 25; round++)
+                    {
+                        Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(30)));
+                        results.Enqueue(Text(SourceImport.Run(request)));
+                    }
+                }
+                catch (Exception exception)
+                {
+                    failures.Enqueue(exception);
+                }
+            })),
+        ];
+        Assert.All(threads, thread => thread.Start());
+        Assert.All(threads, thread => Assert.True(thread.Join(TimeSpan.FromSeconds(60))));
+
+        Assert.Empty(failures);
+        Assert.Equal(200, results.Count);
+        Assert.Single(results.Distinct());
+        Assert.Contains("idle", results.First(), StringComparison.Ordinal);
+
+        static string Text(SourceImportResult result) => string.Join('\n',
+        [
+            $"{result.Error} {result.MetaChanged} {result.Diagnostics.Count}",
+            Encoding.UTF8.GetString(result.Meta!.ToJson()),
+            .. result.Outputs.Select(o => $"{o.Name} {o.Kind} {string.Join(',', o.Dependencies)} {Convert.ToHexString(o.Data.Span)}"),
+            .. result.Reads.Select(r => $"{Describe(r)}"),
+        ]);
     }
 
     [Theory]

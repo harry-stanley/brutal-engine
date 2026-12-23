@@ -58,7 +58,7 @@ public sealed class ImportContext
     private long _readBytes;
     private int _readFiles;
 
-    // Why the source couldn't be read whole, when that is recorded: the first such failure.
+    // The first failure that the importer was told when it asked for the source's bytes.
     private EngineError? _sourceFailure;
 
     /// <summary>Creates the context of one import.</summary>
@@ -130,7 +130,13 @@ public sealed class ImportContext
     /// <see cref="ImportLimits.MaxSourceBytes"/>.
     /// </returns>
     /// <remarks>
+    /// <para>
     /// What <see cref="ReadFile"/> says about the length a stream claims, and about exceptions, holds here too.
+    /// </para>
+    /// <para>
+    /// An import that asked for its source's bytes, here or with <see cref="ReadFile"/>, and never got them fails with the
+    /// first failure it was told, also when the importer returns success. One that tries again and gets them doesn't.
+    /// </para>
     /// </remarks>
     public Result<ReadOnlyMemory<byte>> ReadSource() => Read(SourcePath, FileRole.Source);
 
@@ -388,7 +394,9 @@ public sealed class ImportContext
     /// <summary>Reports a problem that people should see: a warning, an info, or the error that a failure goes with.</summary>
     /// <param name="diagnostic">
     /// The problem. Its <see cref="ImportDiagnostic.Code"/> is 1 to 32 ASCII letters and digits, so an importer outside the
-    /// engine can have codes of its own. Its file, line, column and offset are kept as they are given.
+    /// engine can have codes of its own. Its file, line, column and offset are kept as they are given, and so is its
+    /// message: it can have line breaks and control characters and be of any length, so whoever prints it has to deal with
+    /// that.
     /// </param>
     /// <exception cref="ArgumentException">
     /// The severity isn't a <see cref="DiagnosticSeverity"/>, the code isn't such a code, or the message is
@@ -403,9 +411,10 @@ public sealed class ImportContext
 
     /// <summary>Makes sure that the source was read whole, as every import that succeeds needs: its record has a hash then.</summary>
     /// <returns>
-    /// Success when it was, or when nothing is recorded for it and it can be read now. That read is held to
-    /// <see cref="ImportLimits.MaxSourceBytes"/> alone and costs nothing of <see cref="ImportLimits.MaxReadBytes"/>.
-    /// Otherwise why the source can't be read: what the importer was told when it tried, or what the read now finds.
+    /// Success when it was. Otherwise the first failure that the importer was told when it asked for the source's bytes,
+    /// whatever the reason: what it made was made without them. When it never asked, what reading the source now gives.
+    /// That read is held to <see cref="ImportLimits.MaxSourceBytes"/> alone and costs nothing of
+    /// <see cref="ImportLimits.MaxReadBytes"/>.
     /// </returns>
     /// <remarks>For whoever runs the import, once its importer has returned. A cancelled import doesn't stop it.</remarks>
     internal Result RequireSource()
@@ -478,17 +487,29 @@ public sealed class ImportContext
     private static EngineError RecordIfAbsent(ReadRecorder reads, VfsPath path, EngineError error) =>
         error.Kind == ErrorKind.NotFound && reads.AddAbsent(path).TryGetError(out EngineError changed) ? changed : error;
 
-    /// <summary>Reads a file and records what was found.</summary>
+    /// <summary>Reads a file and records what was found, or refuses to.</summary>
     /// <param name="path">The file's path.</param>
     /// <param name="role">What it is read as.</param>
     /// <returns>As <see cref="ReadFile"/> documents.</returns>
     private Result<ReadOnlyMemory<byte>> Read(VfsPath path, FileRole role)
     {
-        if (RefuseCall(path, isCounted: role != FileRole.Source) is { } refused)
+        Result<ReadOnlyMemory<byte>> read = RefuseCall(path, isCounted: role != FileRole.Source) is { } refused ? refused : ReadWithinLimits(path, role);
+
+        // A sidecar is read for what it says about another source, not for its bytes.
+        if (path == SourcePath && role != FileRole.Sidecar && read.TryGetError(out EngineError failure))
         {
-            return refused;
+            _sourceFailure ??= failure;
         }
 
+        return read;
+    }
+
+    /// <summary>Reads a file that may be opened, held to the limits of its role.</summary>
+    /// <param name="path">The file's path.</param>
+    /// <param name="role">What it is read as.</param>
+    /// <returns>As <see cref="ReadFile"/> documents.</returns>
+    private Result<ReadOnlyMemory<byte>> ReadWithinLimits(VfsPath path, FileRole role)
+    {
         long left = Limits.MaxReadBytes - _readBytes;
         long max = role switch
         {
@@ -505,10 +526,6 @@ public sealed class ImportContext
         {
             // A sidecar is held to its own limit alone.
             _readBytes += role == FileRole.Sidecar ? 0 : contents.Length;
-        }
-        else if (path == SourcePath && _reads.Find(path) is not null)
-        {
-            _sourceFailure ??= read.Error;
         }
 
         return read;

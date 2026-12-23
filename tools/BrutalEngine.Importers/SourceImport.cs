@@ -30,8 +30,8 @@ public static class SourceImport
     /// <list type="number">
     /// <item><description>
     /// Read the sidecar. The file system's own failure, such as <see cref="ErrorKind.NotFound"/>; or what
-    /// <see cref="AssetMeta.Read(ReadOnlySpan{byte}, VfsPath)"/> refuses, a sidecar over 1 MiB included, with a
-    /// <c>BEC1002</c> or <c>BEC1006</c> diagnostic at its line and column.
+    /// <see cref="AssetMeta.Read(ReadOnlySpan{byte}, VfsPath)"/> refuses, with a <c>BEC1002</c> or <c>BEC1006</c>
+    /// diagnostic at its line and column. A sidecar over 1 MiB is refused too, with a <c>BEC1002</c> that has neither.
     /// </description></item>
     /// <item><description>
     /// Find its importer in the registry, by its id: <see cref="ErrorKind.Unsupported"/> with <c>BEC1004</c>, naming the
@@ -50,15 +50,20 @@ public static class SourceImport
     /// as <see cref="ImportContext.AddOutput"/> describes.
     /// </description></item>
     /// <item><description>
-    /// Have the source read whole. If the importer didn't read it, that is done now, held to
-    /// <see cref="ImportLimits.MaxSourceBytes"/> alone. If the importer couldn't, because the source is missing or too long,
-    /// that is the failure, even though the importer returned success.
+    /// Have the source read whole. If the importer never asked for its bytes, that is done now, held to
+    /// <see cref="ImportLimits.MaxSourceBytes"/> alone. If it asked and never got them, the first failure it was told is the
+    /// run's, whatever the reason (missing, too long, an I/O error, a cancelled token, no reads left), even though the
+    /// importer returned success: its outputs were made without the source.
     /// </description></item>
     /// <item><description>
     /// Write the new sidecar to memory: <see cref="ErrorKind.InvalidData"/> with <c>BEC1002</c> when it is more than a
     /// sidecar can hold, as settings close to the limits can be once they are written in the canonical form.
     /// </description></item>
     /// </list>
+    /// Before each of the two calls into the importer, a cancelled <see cref="SourceImportRequest.CancellationToken"/> is
+    /// the failure <see cref="ErrorKind.Cancelled"/>. The sidecar was read by then. After <see cref="IImporter.Import"/> the
+    /// token isn't looked at again: what is finished isn't thrown away, unless the importer was refused its source because
+    /// of it.
     /// </returns>
     /// <exception cref="ArgumentException">
     /// <paramref name="request"/>, or its <see cref="SourceImportRequest.Files"/>,
@@ -165,6 +170,11 @@ public static class SourceImport
                 return normalized.Error;
             }
 
+            if (request.CancellationToken.IsCancellationRequested)
+            {
+                return Cancelled();
+            }
+
             // Disposed after the call, so an importer that keeps the settings can't read them later.
             using var settings = JsonDocument.Parse(current.Settings);
             ImportContext context = new(
@@ -193,8 +203,8 @@ public static class SourceImport
             Result<ReadOnlyMemory<byte>> read = ImportContext.ReadWhole(request.Files, _reads, path, AssetMeta.MaxBytes, ImportContext.SidecarLimit);
             if (!read.TryGetValue(out _sidecarBytes))
             {
-                // Its length is the only thing about the file itself that a read refuses.
-                return read.Error.Kind == ErrorKind.InvalidData
+                // Only a file that is too long is recorded without having been read.
+                return _reads.Find(path) is { Kind: ImportReadKind.File }
                     ? Refuse(ErrorKind.InvalidData, "BEC1002", $"the sidecar is longer than the limit of {AssetMeta.MaxBytes} bytes")
                     : Named(path, read.Error);
             }
@@ -213,6 +223,11 @@ public static class SourceImport
         /// <returns>The sidecar with the canonical settings, or why there are none.</returns>
         private Result<AssetMeta> NormalizeSettings(AssetMeta sidecar, RegisteredImporter registered)
         {
+            if (request.CancellationToken.IsCancellationRequested)
+            {
+                return Cancelled();
+            }
+
             using var settings = JsonDocument.Parse(sidecar.Settings);
             Result<ReadOnlyMemory<byte>> normalized = registered.Importer.NormalizeSettings(settings.RootElement, sidecar.SettingsVersion);
             if (!normalized.TryGetValue(out ReadOnlyMemory<byte> canonical))
@@ -226,9 +241,11 @@ public static class SourceImport
             }
             catch (ArgumentException exception)
             {
+                // The runtime adds the name of WithSettings' parameter to the message.
+                string why = exception.Message.Replace($" (Parameter '{exception.ParamName}')", string.Empty, StringComparison.Ordinal);
                 return new EngineError(
                     ErrorKind.Unspecified,
-                    $"{request.MetaPath}: the importer '{sidecar.Importer}' gave settings that a sidecar can't have: {exception.Message}");
+                    $"{request.MetaPath}: the importer '{sidecar.Importer}' gave settings that a sidecar can't have: {why}");
             }
         }
 
@@ -267,5 +284,7 @@ public static class SourceImport
         private static EngineError Named(VfsPath path, EngineError error) => error.Message.Contains($"'{path}'", StringComparison.Ordinal)
             ? error
             : new EngineError(error.Kind, $"{path}: {error.Message}", error.NativeCode);
+
+        private EngineError Cancelled() => new(ErrorKind.Cancelled, $"'{source}' wasn't imported: the import was cancelled");
     }
 }
