@@ -364,9 +364,10 @@ public interface IAudioEngine : IDisposable
     /// effect is always made again, because the code behind its name may be another by now.
     /// </para>
     /// <para>
-    /// The engine owns the custom effects that the factories return. When one throws on the audio thread, its bus is silent for
-    /// that block, and then the slot passes the sound through until the next call. The next <see cref="Update"/> logs the
-    /// exception at <c>Error</c>, and so is one logged that an effect throws when it is disposed.
+    /// The engine owns the custom effects that the factories return. When one throws on the audio thread, its slot gives silence for
+    /// that block, though the effects behind it can still be heard with a tail. After that the slot passes the sound through
+    /// until the next call. The next <see cref="Update"/> logs the exception at <c>Error</c>, and so is one logged that an
+    /// effect throws when it is disposed.
     /// </para>
     /// <para>
     /// Allocates the new buses and effects. The first <see cref="Update"/> after the mixer has let go of the old ones disposes
