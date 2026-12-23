@@ -38,9 +38,12 @@ brutal-cook shader --help
 | 4 | `OutputFailed` | The output directory can't be created or a file can't be written. Files written before the failure stay |
 | 5 | `ToolFailure` | The Slang native library didn't load, or a global session, the `spirv_1_6` profile, a compile request or an entry point's code was missing |
 | 6 | `CheckFailed` | `--check` found a missing, unreadable or different file; each is named on standard error and nothing was written |
+| 7 | `AssetErrors` | For the asset verbs; no verb gives it yet. An asset couldn't be cooked, or has a warning with `--warnings-as-errors`; the diagnostics name each |
+| 8 | `CacheInUse` | For the asset verbs; no verb gives it yet. Another run is using the cache |
+| 9 | `Cancelled` | For the asset verbs; no verb gives it yet. The run was cancelled |
 | 64 | `Usage` | Bad command line (the error and the usage go to standard error), or an invalid manifest (one line naming the manifest, the JSON path and the rule) |
 
-1 is never used, so a crash can't pass for a known failure. New verbs add codes from 7 up.
+1 is never used, so a crash can't pass for a known failure. New verbs add codes from 7 up; the next free one is 10. The [asset pipeline note](asset-pipeline.md#4-the-assets-command) says which code counts when a run of the asset verbs has several.
 
 ## Compilation
 
