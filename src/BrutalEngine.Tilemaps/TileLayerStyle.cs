@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Numerics;
 using BrutalEngine.Rendering2D;
 
@@ -61,4 +62,34 @@ public readonly record struct TileLayerStyle
 
     /// <summary>Gets whether the layer's cells are sorted by their y one by one, together with sprites.</summary>
     public bool YSort { get; init; }
+
+    /// <summary>Checks the offset, the parallax and the opacity; the other members can't be wrong.</summary>
+    /// <param name="layer">The layer's name; a message shows at most 64 characters of it.</param>
+    /// <param name="parameter">What the public method that takes the style calls its parameter.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A member is outside what its documentation allows. The message names it and the layer.
+    /// </exception>
+    internal void Validate(string layer, string parameter)
+    {
+        CheckFinite(Offset, nameof(Offset), layer, parameter);
+        CheckFinite(Parallax, nameof(Parallax), layer, parameter);
+
+        // Asks for what is allowed, so that NaN, which is neither below 0 nor above 1, is refused too.
+        if (Opacity is not (>= 0 and <= 1))
+        {
+            throw new ArgumentOutOfRangeException(
+                parameter,
+                string.Create(CultureInfo.InvariantCulture, $"layer '{TileLayerOptions.Shown(layer)}': TileLayerStyle.{nameof(Opacity)} is {Opacity}, expected 0 to 1"));
+        }
+    }
+
+    private static void CheckFinite(Vector2 value, string member, string layer, string parameter)
+    {
+        if (!float.IsFinite(value.X) || !float.IsFinite(value.Y))
+        {
+            throw new ArgumentOutOfRangeException(
+                parameter,
+                string.Create(CultureInfo.InvariantCulture, $"layer '{TileLayerOptions.Shown(layer)}': TileLayerStyle.{member} is ({value.X}, {value.Y}), expected finite numbers"));
+        }
+    }
 }

@@ -44,6 +44,18 @@ BrutalEngine.Tilemaps.TileLayerKind
 BrutalEngine.Tilemaps.TileLayerKind.IntGrid = 1 -> BrutalEngine.Tilemaps.TileLayerKind
 BrutalEngine.Tilemaps.TileLayerKind.Objects = 2 -> BrutalEngine.Tilemaps.TileLayerKind
 BrutalEngine.Tilemaps.TileLayerKind.Tiles = 0 -> BrutalEngine.Tilemaps.TileLayerKind
+BrutalEngine.Tilemaps.TileLayerOptions
+BrutalEngine.Tilemaps.TileLayerOptions.<Clone>$() -> BrutalEngine.Tilemaps.TileLayerOptions!
+BrutalEngine.Tilemaps.TileLayerOptions.Bounds.get -> BrutalEngine.Tilemaps.TileRect
+BrutalEngine.Tilemaps.TileLayerOptions.Bounds.init -> void
+BrutalEngine.Tilemaps.TileLayerOptions.Equals(BrutalEngine.Tilemaps.TileLayerOptions? other) -> bool
+BrutalEngine.Tilemaps.TileLayerOptions.Kind.get -> BrutalEngine.Tilemaps.TileLayerKind
+BrutalEngine.Tilemaps.TileLayerOptions.Kind.init -> void
+BrutalEngine.Tilemaps.TileLayerOptions.Name.get -> string!
+BrutalEngine.Tilemaps.TileLayerOptions.Name.init -> void
+BrutalEngine.Tilemaps.TileLayerOptions.Style.get -> BrutalEngine.Tilemaps.TileLayerStyle
+BrutalEngine.Tilemaps.TileLayerOptions.Style.init -> void
+BrutalEngine.Tilemaps.TileLayerOptions.TileLayerOptions() -> void
 BrutalEngine.Tilemaps.TileLayerStyle
 BrutalEngine.Tilemaps.TileLayerStyle.Equals(BrutalEngine.Tilemaps.TileLayerStyle other) -> bool
 BrutalEngine.Tilemaps.TileLayerStyle.Layer.get -> BrutalEngine.Rendering2D.RenderLayer?
@@ -141,6 +153,9 @@ override BrutalEngine.Tilemaps.TileDefinition.Equals(object? obj) -> bool
 override BrutalEngine.Tilemaps.TileDefinition.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TileDefinition.ToString() -> string!
 override BrutalEngine.Tilemaps.TileFrame.GetHashCode() -> int
+override BrutalEngine.Tilemaps.TileLayerOptions.Equals(object? obj) -> bool
+override BrutalEngine.Tilemaps.TileLayerOptions.GetHashCode() -> int
+override BrutalEngine.Tilemaps.TileLayerOptions.ToString() -> string!
 override BrutalEngine.Tilemaps.TileLayerStyle.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TileRect.GetHashCode() -> int
 static BrutalEngine.Tilemaps.TileCell.Empty.get -> BrutalEngine.Tilemaps.TileCell
@@ -153,6 +168,8 @@ static BrutalEngine.Tilemaps.TileDefinition.operator !=(BrutalEngine.Tilemaps.Ti
 static BrutalEngine.Tilemaps.TileDefinition.operator ==(BrutalEngine.Tilemaps.TileDefinition? left, BrutalEngine.Tilemaps.TileDefinition? right) -> bool
 static BrutalEngine.Tilemaps.TileFrame.operator !=(BrutalEngine.Tilemaps.TileFrame left, BrutalEngine.Tilemaps.TileFrame right) -> bool
 static BrutalEngine.Tilemaps.TileFrame.operator ==(BrutalEngine.Tilemaps.TileFrame left, BrutalEngine.Tilemaps.TileFrame right) -> bool
+static BrutalEngine.Tilemaps.TileLayerOptions.operator !=(BrutalEngine.Tilemaps.TileLayerOptions? left, BrutalEngine.Tilemaps.TileLayerOptions? right) -> bool
+static BrutalEngine.Tilemaps.TileLayerOptions.operator ==(BrutalEngine.Tilemaps.TileLayerOptions? left, BrutalEngine.Tilemaps.TileLayerOptions? right) -> bool
 static BrutalEngine.Tilemaps.TileLayerStyle.Default.get -> BrutalEngine.Tilemaps.TileLayerStyle
 static BrutalEngine.Tilemaps.TileLayerStyle.operator !=(BrutalEngine.Tilemaps.TileLayerStyle left, BrutalEngine.Tilemaps.TileLayerStyle right) -> bool
 static BrutalEngine.Tilemaps.TileLayerStyle.operator ==(BrutalEngine.Tilemaps.TileLayerStyle left, BrutalEngine.Tilemaps.TileLayerStyle right) -> bool
