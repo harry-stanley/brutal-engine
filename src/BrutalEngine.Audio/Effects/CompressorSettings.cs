@@ -35,6 +35,11 @@ namespace BrutalEngine.Audio.Effects;
 /// <see cref="AttackMs"/> and <see cref="ReleaseMs"/> of 0 are out of range.
 /// </para>
 /// <para>
+/// A compressor that gets other settings while it plays moves its make-up gain to the new one in an even ramp of its dB over
+/// one block of 256 frames, without a click. The others apply at once, and the reduction follows them with the attack and
+/// the release.
+/// </para>
+/// <para>
 /// Equality compares every field. Immutable and safe to use from any thread. No member allocates, except
 /// <c>ToString</c>.
 /// </para>

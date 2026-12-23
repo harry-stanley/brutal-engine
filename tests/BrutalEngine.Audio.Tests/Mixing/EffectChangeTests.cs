@@ -133,6 +133,40 @@ public sealed class EffectChangeTests
     }
 
     [Fact]
+    public void CompressorSettings_AllChange()
+    {
+        // Half a second of -6 dB behind the change: 12 dB above the threshold, of which 9 go and 6 come back. Then the release
+        // time of -40 dB, after which 1 / e of the 9 dB is left. The old settings reduce nothing and are slow.
+        const int Loud = 94 * Mixer.BlockFrames;
+        (float loud, float quiet) = ((float)Math.Pow(10, -6 / 20.0), 0.01f);
+        float[] input = [.. Enumerable.Range(0, 117 * Mixer.BlockSamples).Select(i => i / 2 < Loud + (4 * Mixer.BlockFrames) ? loud : quiet)];
+
+        float[] after = PlayChange(
+            AudioEffectSettings.Compressor(new(0f, 1f, 100f, 2_000f, 0f)), AudioEffectSettings.Compressor(new(-18f, 4f, 10f, 100f, 6f)), input, change: 4);
+
+        Assert.Equal(-9, Decibels(after[(2 * Loud) - 1]), 1e-3);
+        Assert.Equal(-40 + 6 - (9 / Math.E), Decibels(after[(2 * (Loud + 4_800)) - 1]), 1e-3);
+    }
+
+    [Fact]
+    public void MakeupGain_Ramps()
+    {
+        // -40 dB is far below the threshold, so only the make-up gain acts.
+        float[] steady = [.. Enumerable.Repeat(0.01f, 3 * Mixer.BlockSamples)];
+
+        float[] after = PlayChange(
+            AudioEffectSettings.Compressor(new(0f, 4f, 10f, 100f, 0f)), AudioEffectSettings.Compressor(new(0f, 4f, 10f, 100f, 24f)), steady, change: 1);
+
+        for (int i = 0; i < Mixer.BlockSamples; i++)
+        {
+            Assert.Equal(-40 + (24.0 * ((i / 2) + 1) / Mixer.BlockFrames), Decibels(after[i]), 1e-5);
+        }
+
+        float loudest = (float)(0.01f * Math.Pow(10, 24 / 20.0));
+        Assert.All(after[(Mixer.BlockSamples - 2)..], sample => Assert.Equal(loudest, sample));
+    }
+
+    [Fact]
     public void Ceiling_RampsAndHolds()
     {
         // A steady 1 comes out at the ceiling itself, which goes from 1 to 0.25 in 256 even steps. The first 48 frames behind the
@@ -251,6 +285,8 @@ public sealed class EffectChangeTests
         effect.Configure(to);
         return BiquadEffectTests.Play(effect, input[(change * Mixer.BlockSamples)..]);
     }
+
+    private static double Decibels(float sample) => 20 * Math.Log10(sample);
 
     private static AudioEffectSettings Filter(AudioEffectKind kind, float cutoff, float q) =>
         kind == AudioEffectKind.LowPass ? AudioEffectSettings.LowPass(new(cutoff, q)) : AudioEffectSettings.HighPass(new(cutoff, q));

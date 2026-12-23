@@ -72,7 +72,8 @@ public sealed class CompressorEffectTests
     [Fact]
     public void Configure_BetweenBlocks_KeepsTheReduction()
     {
-        // The change comes while the reduction of a burst fades. From there on everything is 6 dB louder, and nothing else.
+        // The change comes while the reduction of a burst fades. Over the next block everything gets 6 dB louder, by the same step
+        // in each frame, and stays so. Nothing else changes.
         const int Change = 5 * Mixer.BlockSamples;
         float[] bursts = DynamicsTests.Bursts(16 * Mixer.BlockFrames, 48_000);
         CompressorSettings settings = new(-18f, 8f, 1f, 50f, 0f);
@@ -83,9 +84,10 @@ public sealed class CompressorEffectTests
         changed.Configure(AudioEffectSettings.Compressor(settings with { MakeupDb = 6f }));
 
         float[] after = BiquadEffectTests.Play(changed, bursts[Change..]);
-        double louder = Math.Pow(10, 6 / 20.0);
-        double[] expected = [.. BiquadEffectTests.Play(undisturbed, bursts).Select((sample, i) => i < Change ? sample : sample * louder)];
+        double[] expected = [.. BiquadEffectTests.Play(undisturbed, bursts).Select((sample, i) => sample * Math.Pow(10, Louder(i / 2) / 20))];
         DynamicsTests.AssertClose(expected, [.. before, .. after]);
+
+        static double Louder(int frame) => 6 * Math.Clamp((frame + 1 - (Change / 2)) / (double)Mixer.BlockFrames, 0, 1);
     }
 
     [Fact]
