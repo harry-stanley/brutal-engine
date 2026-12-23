@@ -71,11 +71,13 @@ public static class SdlAudioBackend
     /// </exception>
     public static Result<IAudioBackend> Create(SdlAudioBackendOptions options) => CreateCore(options, SdlMixer.PInvoke.Init, new HeapAllocator());
 
-    // The tests' seam: initMixer stands in for MIX_Init, the first native call, and allocator for the device's memory.
-    internal static Result<IAudioBackend> CreateCore(SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator)
+    // The tests' seam: initMixer stands in for MIX_Init, the first native call, allocator gives the device's memory, and
+    // outcome can turn the success of one of the device's SDL calls into a failure.
+    internal static Result<IAudioBackend> CreateCore(
+        SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator, Func<string, bool, bool>? outcome = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
-        return SdlAudioSession.Start(options, initMixer, allocator);
+        return SdlAudioSession.Start(options, initMixer, allocator, outcome);
     }
 }

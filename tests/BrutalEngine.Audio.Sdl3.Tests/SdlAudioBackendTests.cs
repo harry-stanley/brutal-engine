@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 using System.Threading;
 using Brutal.SdlApi;
 using Brutal.SdlApi.Mixer;
@@ -451,17 +450,5 @@ public sealed class SdlAudioBackendTests : IDisposable
         private int _calls;
 
         public override DateTimeOffset GetUtcNow() => ++_calls >= throwFromCall ? throw exception : DateTimeOffset.UnixEpoch;
-    }
-
-    private sealed class RecordingSink : ILogSink
-    {
-        public List<string> Entries { get; } = [];
-
-        public void Write(scoped in LogEntry entry) =>
-            Entries.Add($"{entry.Level} {entry.Category}: {Encoding.UTF8.GetString(entry.Message)}");
-
-        public void Flush()
-        {
-        }
     }
 }

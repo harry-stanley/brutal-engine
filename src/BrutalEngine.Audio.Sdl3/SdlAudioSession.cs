@@ -22,6 +22,7 @@ internal sealed class SdlAudioSession : IAudioBackend
     private readonly string? _driver;
     private readonly LogCategory _log;
     private readonly INativeAllocator _allocator;
+    private readonly Func<string, bool, bool>? _outcome;
 
     // SDL's message when its audio subsystem didn't start; otherwise null.
     private readonly string? _startError;
@@ -32,12 +33,14 @@ internal sealed class SdlAudioSession : IAudioBackend
     // Volatile, because CreateDecoder reads it on any thread.
     private volatile bool _disposed;
 
-    private SdlAudioSession(StartSteps steps, string? driver, LogCategory log, string? startError, INativeAllocator allocator)
+    private SdlAudioSession(
+        StartSteps steps, string? driver, LogCategory log, string? startError, INativeAllocator allocator, Func<string, bool, bool>? outcome)
     {
         _steps = steps;
         _driver = driver;
         _log = log;
         _allocator = allocator;
+        _outcome = outcome;
         _startError = startError;
     }
 
@@ -75,9 +78,11 @@ internal sealed class SdlAudioSession : IAudioBackend
     /// <param name="options">The options, already validated.</param>
     /// <param name="initMixer"><c>MIX_Init</c>, or a test's stand-in for it.</param>
     /// <param name="allocator">Where a device's memory comes from.</param>
+    /// <param name="outcome"><see langword="null"/>, or a test's judge of a device's SDL calls.</param>
     /// <returns>The session, or the <see cref="ErrorKind.Native"/> error of a failed <c>MIX_Init</c>.</returns>
     /// <remarks>Every SDL call comes before the log lines. One that throws undoes the steps done.</remarks>
-    public static Result<IAudioBackend> Start(SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator)
+    public static Result<IAudioBackend> Start(
+        SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator, Func<string, bool, bool>? outcome)
     {
         // First, so that a disposed logger throws before any native call.
         LogCategory log = options.Logger.CreateCategory("Audio");
@@ -128,7 +133,7 @@ internal sealed class SdlAudioSession : IAudioBackend
                 log.Warning($"SDL's audio subsystem didn't start, so no playback device can be opened: {startError}");
             }
 
-            return new Result<IAudioBackend>(new SdlAudioSession(steps, options.Driver, log, startError, allocator));
+            return new Result<IAudioBackend>(new SdlAudioSession(steps, options.Driver, log, startError, allocator, outcome));
         }
         catch
         {
@@ -175,7 +180,7 @@ internal sealed class SdlAudioSession : IAudioBackend
             return new EngineError(ErrorKind.Unavailable, "The sdl3 backend's device is already open.");
         }
 
-        Result<SdlAudioDevice> opened = SdlAudioDevice.Open(this, _log, request, renderer, _allocator);
+        Result<SdlAudioDevice> opened = SdlAudioDevice.Open(this, _log, request, renderer, _allocator, _outcome);
         if (opened.TryGetError(out EngineError error))
         {
             return error;

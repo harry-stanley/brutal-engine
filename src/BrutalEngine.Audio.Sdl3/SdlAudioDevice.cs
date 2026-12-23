@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Brutal.SdlApi;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Core;
@@ -26,7 +27,8 @@ namespace BrutalEngine.Audio.Sdl3;
 /// </para>
 /// <para>
 /// <b>Exceptions</b> never reach SDL, which can't handle them: after the renderer's first one, the device plays silence and
-/// doesn't call it again. A callback allocates no managed memory once the first one on its thread is over, and takes no lock
+/// doesn't call it again. The next <see cref="Poll"/> logs it; one that no poll sees before <see cref="Dispose"/> is lost. A
+/// callback allocates no managed memory once the first one on its thread is over, and takes no lock
 /// of the engine's.
 /// </para>
 /// </remarks>
@@ -34,6 +36,7 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
 {
     private const int Channels = 2;
     private const int FallbackRate = 48_000;
+    private const int MaxExceptionText = 2048;
     private const string PeriodHint = Sdl.Constants.HintAudioDeviceSampleFrames;
 
     // SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK (SDL_audio.h). BRUTAL has no name for it.
@@ -53,6 +56,9 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     private readonly IAudioRenderer _renderer;
     private readonly INativeAllocator _allocator;
 
+    // The tests' seam, null otherwise: gets a call's name and whether it succeeded, and says what the device is to see.
+    private readonly Func<string, bool, bool>? _outcome;
+
     // Room for one chunk; written on the audio thread only.
     private float* _scratch;
 
@@ -65,15 +71,20 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     private bool _started;
     private bool _disposed;
 
-    // Set and read in the callback only, which SDL never runs twice at a time.
-    private bool _rendererFailed;
+    // Written in the callback, which SDL never runs twice at a time, and read by Poll: the renderer's first exception, after
+    // which the device plays silence, and the chunks SDL didn't take.
+    private volatile Exception? _failure;
+    private int _refusedChunks;
+    private bool _failureReported;
+    private bool _refusalReported;
 
-    private SdlAudioDevice(SdlAudioSession session, LogCategory log, IAudioRenderer renderer, INativeAllocator allocator)
+    private SdlAudioDevice(SdlAudioSession session, LogCategory log, IAudioRenderer renderer, INativeAllocator allocator, Func<string, bool, bool>? outcome)
     {
         _session = session;
         _log = log;
         _renderer = renderer;
         _allocator = allocator;
+        _outcome = outcome;
     }
 
     /// <summary>The rate asked for, or the device's preferred one, and 2 channels; SDL converts to the hardware's.</summary>
@@ -94,12 +105,18 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     /// </param>
     /// <param name="renderer">What the callback calls once the device has started. Borrowed.</param>
     /// <param name="allocator">Where the memory the renderer writes into comes from. Borrowed.</param>
+    /// <param name="outcome"><see langword="null"/>, or a test's judge of each SDL call, which lets one fail or throw.</param>
     /// <returns>The device; or <see cref="ErrorKind.Unavailable"/> with the SDL call that failed and SDL's message.</returns>
     /// <remarks>All or nothing: a step that fails or throws undoes the ones before it.</remarks>
     public static Result<SdlAudioDevice> Open(
-        SdlAudioSession session, LogCategory log, in AudioDeviceRequest request, IAudioRenderer renderer, INativeAllocator allocator)
+        SdlAudioSession session,
+        LogCategory log,
+        in AudioDeviceRequest request,
+        IAudioRenderer renderer,
+        INativeAllocator allocator,
+        Func<string, bool, bool>? outcome)
     {
-        SdlAudioDevice device = new(session, log, renderer, allocator);
+        SdlAudioDevice device = new(session, log, renderer, allocator, outcome);
         bool opened = false;
         try
         {
@@ -153,11 +170,29 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
         }
     }
 
-    /// <summary>Reports nothing yet: SDL itself moves the stream when the system's default device changes.</summary>
-    /// <returns><see cref="AudioDevicePoll.Unchanged"/>.</returns>
+    /// <summary>
+    /// Logs what went wrong on the audio thread, each once at <c>Error</c>: the exception that silenced the device, with at most
+    /// 2,048 characters of its text, and the number of chunks SDL had refused by then.
+    /// </summary>
+    /// <returns>
+    /// <see cref="AudioDevicePoll.Unchanged"/>, always: SDL itself moves the stream when the system's default device changes.
+    /// </returns>
     public AudioDevicePoll Poll()
     {
         ThrowIfUnusable("IAudioDevice.Poll");
+        if (!_failureReported && _failure is { } failure)
+        {
+            _log.Error($"The audio device '{_name}' plays silence from now on, because the renderer threw: {Describe(failure)}");
+            _failureReported = true;
+        }
+
+        int refusedChunks = Volatile.Read(ref _refusedChunks);
+        if (!_refusalReported && refusedChunks > 0)
+        {
+            _log.Error($"SDL refused {refusedChunks} chunks of sound for the audio device '{_name}', which played silence instead.");
+            _refusalReported = true;
+        }
+
         return AudioDevicePoll.Unchanged;
     }
 
@@ -176,7 +211,7 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     }
 
     // Called by SDL on its audio thread. An exception that left this method would end the process, so everything is inside
-    // the try, and the catch only stores a flag.
+    // the try, and the catch only stores the exception.
     // Sound: userdata is the handle OpenStream made. It is freed only after SDL_DestroyAudioStream has returned, and SDL makes
     // no call after that.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -189,21 +224,44 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
             device?.RenderInto(stream, additional);
         }
 #pragma warning disable CA1031 // Any exception, whatever its type, would end the process here.
-        catch (Exception)
+        catch (Exception exception)
 #pragma warning restore CA1031
         {
             if (device is not null)
             {
-                device._rendererFailed = true;
+                device._failure = exception;
             }
         }
+    }
+
+    // The text is the renderer's code too, so it can be missing or throw; the exception's type has to do then.
+    private static string Describe(Exception exception)
+    {
+        string? text;
+        try
+        {
+            text = exception.ToString();
+        }
+#pragma warning disable CA1031 // The text is only for a log line, and any exception from it would hide the one it describes.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            text = null;
+        }
+
+        if (string.IsNullOrEmpty(text))
+        {
+            text = exception.GetType().ToString();
+        }
+
+        return text.Length <= MaxExceptionText ? text : text[..MaxExceptionText];
     }
 
     // Gives the stream at least the bytes SDL asks for, in whole blocks; what is left over serves its next request. SDL plays
     // silence for whatever it doesn't get.
     private void RenderInto(SdlAudioStream stream, int additional)
     {
-        if (_rendererFailed)
+        if (_failure is not null)
         {
             return;
         }
@@ -214,10 +272,10 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
 
             // Sound: the memory holds MaxChunkBlocks blocks and lives as long as the stream; SDL copies the bytes.
             _renderer.Render(new Span<float>(_scratch, part * BlockSamples));
-            if (Sdl.PInvoke.PutAudioStreamData(stream, _scratch, part * BlockBytes) == 0)
+            if (!Succeeded(Sdl.PInvoke.PutAudioStreamData(stream, _scratch, part * BlockBytes) != 0, "SDL_PutAudioStreamData"))
             {
-                // SDL has no memory for more, so the rest of this request would be lost as well.
-                return;
+                // Only counted, because the audio thread can't log.
+                Volatile.Write(ref _refusedChunks, _refusedChunks + 1);
             }
         }
     }
@@ -303,7 +361,9 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
         _scratch = null;
     }
 
-    private static Result Check(bool succeeded, string call) => SdlAudioCheck.Check(succeeded ? (byte)1 : (byte)0, call);
+    private Result Check(bool succeeded, string call) => SdlAudioCheck.Check(Succeeded(succeeded, call) ? (byte)1 : (byte)0, call);
+
+    private bool Succeeded(bool succeeded, string call) => _outcome is null ? succeeded : _outcome(call, succeeded);
 
     private T OnOwner<T>(T value, string apiName)
     {
