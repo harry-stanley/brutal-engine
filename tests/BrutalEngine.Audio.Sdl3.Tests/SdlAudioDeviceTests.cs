@@ -26,7 +26,8 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
 
     private readonly RecordingSink _sink = new();
     private readonly Logger _logger;
-    private readonly TrackingAllocator _allocator = new(new HeapAllocator(), "SDL audio device");
+    private readonly FailingAllocator _heap = new();
+    private readonly TrackingAllocator _allocator;
     private IAudioBackend? _backend;
 
     // Decides over the device's SDL calls: the call, and whether it really succeeded.
@@ -34,6 +35,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
 
     public SdlAudioDeviceTests()
     {
+        _allocator = new TrackingAllocator(_heap, "SDL audio device");
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Warning });
     }
 
@@ -190,6 +192,44 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         Assert.StartsWith("SDL_OpenAudioDeviceStream failed: ", backend.OpenDevice(default, new TestRenderer()).Error.Message, StringComparison.Ordinal);
     }
 
+    // Each step after its real call went well, so everything it made is there to be undone: the memory, the handle, which
+    // would keep the renderer, SDL's device, which has its own format back once it is closed, and the hint.
+    [Theory]
+    [InlineData("memory", true)]
+    [InlineData("SDL_OpenAudioDeviceStream", false)]
+    [InlineData("SDL_OpenAudioDeviceStream", true)]
+    [InlineData("SDL_GetAudioStreamDevice", false)]
+    [InlineData("SDL_GetAudioStreamDevice", true)]
+    [InlineData("SDL_GetAudioDeviceFormat", false)]
+    [InlineData("SDL_GetAudioDeviceFormat", true)]
+    [InlineData("SDL_GetAudioDeviceName", false)]
+    [InlineData("SDL_GetAudioDeviceName", true)]
+    public void FailedStep_LeavesNothing(string step, bool throws)
+    {
+        InvalidOperationException failure = new("scripted");
+        bool fails = true;
+        _outcome = (call, succeeded) => succeeded && (!fails || call != step || (throws ? throw failure : false));
+        _heap.Failure = step == "memory" ? failure : null;
+        IAudioBackend backend = Create("dummy", period: null);
+
+        WeakReference renderer = FailToOpen(backend, step, throws ? failure : null);
+
+        Assert.Equal(0, _allocator.LiveAllocationCount);
+        Assert.Null(Sdl.PInvoke.GetHint(PeriodHint));
+
+        // Sound: SDL fills in the spec, a local of this frame, during the call, and takes NULL for the period.
+        SdlAudioSpec spec = default;
+        Assert.NotEqual(0, Sdl.PInvoke.GetAudioDeviceFormat(DefaultDevice, &spec, null));
+        Assert.Equal(SdlAudioFormat.S16le, spec.format);
+        AssertCollected(renderer);
+
+        fails = false;
+        _heap.Failure = null;
+        using IAudioDevice device = backend.OpenDevice(new(null, null, 64), new TestRenderer()).Value;
+        Assert.Equal(64, device.BufferFrames);
+        Assert.Empty(_sink.Entries);
+    }
+
     [Theory]
     [InlineData("Format", false)]
     [InlineData("BufferFrames", false)]
@@ -256,13 +296,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         }
 
         Assert.Equal((50, 0), (_allocator.TotalAllocationCount, _allocator.LiveAllocationCount));
-        for (int i = 0; i < 10 && Array.Exists(closed, device => device.IsAlive); i++)
-        {
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-        }
-
-        Assert.DoesNotContain(closed, device => device.IsAlive);
+        AssertCollected(closed);
     }
 
     // SDL's first request is one period at the renderer's rate, 1,024 frames of 48,000 Hz being 512 of 24,000: rounded up to
@@ -489,6 +523,37 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_self")]
     private static extern ref GCHandle HandleOf(SdlAudioDevice device);
+
+    private static void AssertCollected(params WeakReference[] references)
+    {
+        for (int i = 0; i < 10 && Array.Exists(references, reference => reference.IsAlive); i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.DoesNotContain(references, reference => reference.IsAlive);
+    }
+
+    // A method of its own, so that no local of the caller's keeps the renderer.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference FailToOpen(IAudioBackend backend, string step, Exception? failure)
+    {
+        TestRenderer renderer = new();
+        AudioDeviceRequest request = new(null, null, 64);
+        if (failure is not null)
+        {
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => _ = backend.OpenDevice(request, renderer)));
+        }
+        else
+        {
+            EngineError error = backend.OpenDevice(request, renderer).Error;
+            Assert.Equal(ErrorKind.Unavailable, error.Kind);
+            Assert.StartsWith(step + " failed", error.Message, StringComparison.Ordinal);
+        }
+
+        return new WeakReference(renderer);
+    }
 
     // A method of its own, so that no local of the caller's keeps the device.
     [MethodImpl(MethodImplOptions.NoInlining)]
