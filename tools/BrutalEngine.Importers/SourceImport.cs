@@ -46,14 +46,21 @@ public static class SourceImport
     /// succeeds with settings that <see cref="AssetMeta.WithSettings"/> refuses, which is a mistake of the importer.
     /// </description></item>
     /// <item><description>
-    /// <see cref="IImporter.Import"/>: the importer's own failure; or else the first output that was refused for a limit,
-    /// as <see cref="ImportContext.AddOutput"/> describes.
+    /// <see cref="IImporter.Import"/>: the importer's own failure; or else the first error that was reported, as
+    /// <see cref="ErrorKind.InvalidData"/> with its message; or else the first output that was refused for a limit, as
+    /// <see cref="ImportContext.AddOutput"/> describes.
     /// </description></item>
     /// <item><description>
     /// Have the source read whole. If the importer never asked for its bytes, that is done now, held to
     /// <see cref="ImportLimits.MaxSourceBytes"/> alone. If it asked and never got them, the first failure it was told is the
     /// run's, whatever the reason (missing, too long, an I/O error, a cancelled token, no reads left), even though the
     /// importer returned success: its outputs were made without the source.
+    /// </description></item>
+    /// <item><description>
+    /// Check the outputs together: <see cref="ErrorKind.InvalidData"/> for the first of these rules that they break, and an
+    /// error diagnostic for every one. The main output was added (<c>BEC0004</c>). Each output has the kind that the sidecar
+    /// lists it with (<c>BEC1007</c>). None depends on the default id or on itself, or lists a dependency twice
+    /// (<c>BEC0004</c>); one may depend on another. An asset that the sidecar lists and that wasn't produced is no error.
     /// </description></item>
     /// <item><description>
     /// Write the new sidecar to memory: <see cref="ErrorKind.InvalidData"/> with <c>BEC1002</c> when it is more than a
@@ -191,8 +198,9 @@ public static class SourceImport
             Result imported = registered.Importer.Import(context);
             _diagnostics.AddRange(context.Outputs.Diagnostics);
             EngineError? failure = imported.TryGetError(out EngineError failed) ? failed
+                : context.Outputs.FirstError is { } reported ? new EngineError(ErrorKind.InvalidData, reported.Message)
                 : context.Outputs.Failure ?? (context.RequireSource().TryGetError(out EngineError unread) ? unread : null);
-            return failure is { } error ? Named(source, error) : Finish(current.WithAssets(context.Outputs.GetEntries()), context.Outputs);
+            return failure is { } error ? Named(source, error) : Finish(current, context.Outputs);
         }
 
         /// <summary>Reads, records and parses the sidecar.</summary>
@@ -249,10 +257,23 @@ public static class SourceImport
             }
         }
 
-        /// <summary>Writes the new sidecar to memory and compares it with the file.</summary>
-        /// <returns>The successful result, still without what was read and reported; or why the sidecar can't be written.</returns>
-        private Result<SourceImportResult> Finish(AssetMeta meta, OutputCollector outputs)
+        /// <summary>Checks the outputs, writes the new sidecar to memory, and compares it with the file.</summary>
+        /// <returns>
+        /// The successful result, still without what was read and reported; or the first rule that the outputs break; or why
+        /// the sidecar can't be written.
+        /// </returns>
+        private Result<SourceImportResult> Finish(AssetMeta current, OutputCollector collected)
         {
+            IReadOnlyList<ImportOutput> outputs = collected.GetOutputs();
+            IReadOnlyList<AssetMetaEntry> entries = collected.GetEntries();
+            IReadOnlyList<ImportDiagnostic> broken = OutputRules.Check(outputs, entries, source, request.MetaPath);
+            _diagnostics.AddRange(broken);
+            if (broken.Count > 0)
+            {
+                return new EngineError(ErrorKind.InvalidData, $"{broken[0].File}: {broken[0].Message}");
+            }
+
+            AssetMeta meta = current.WithAssets(entries);
             byte[] canonical;
             try
             {
@@ -267,7 +288,7 @@ public static class SourceImport
             {
                 Meta = meta,
                 MetaChanged = !_sidecarBytes.Span.SequenceEqual(canonical),
-                Outputs = outputs.GetOutputs(),
+                Outputs = outputs,
                 Reads = [],
                 Diagnostics = [],
             };

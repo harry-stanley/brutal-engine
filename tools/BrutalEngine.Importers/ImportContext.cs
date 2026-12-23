@@ -359,15 +359,16 @@ public sealed class ImportContext
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/> or not such a name.</exception>
     /// <remarks>
-    /// Asking for an id doesn't promise the output, and a new name is only added to the sidecar when its output is. A
-    /// failure here fails the import only if the importer returns it.
+    /// Asking for an id doesn't promise the output, and a new name is only added to the sidecar when its output is. A name
+    /// that has no id fails the import, as every reported error does. One that is refused for a limit does so only if the
+    /// importer returns the failure.
     /// </remarks>
     public Result<AssetId> GetOutputId(string name) => Outputs.GetId(name);
 
     /// <summary>Hands over one cooked asset that the import made.</summary>
     /// <param name="output">
     /// The output. Its name is one that <see cref="GetOutputId"/> takes, but need not have been asked for: a new one gets its
-    /// id here. The list of dependencies is copied, and the ids in it aren't checked here. The data isn't copied: don't
+    /// id here. The list of dependencies is copied, and the ids in it are checked once the importer has returned. The data isn't copied: don't
     /// change its memory afterwards.
     /// </param>
     /// <exception cref="ArgumentException">
@@ -405,7 +406,9 @@ public sealed class ImportContext
     /// <remarks>
     /// The first 1,000 diagnostics of an import are kept, in the order they are reported in, those of
     /// <see cref="GetOutputId"/> included. The ones after them are only counted, because a crafted source could cause one for
-    /// every byte. Reporting an error doesn't fail the import: an importer that can't go on returns a failure as well.
+    /// every byte. The first error is kept however late it comes. It also fails the import: with
+    /// <see cref="ErrorKind.InvalidData"/> and its message, unless the importer returns a failure of its own. An importer
+    /// that can't go on returns one.
     /// </remarks>
     public void Report(ImportDiagnostic diagnostic) => Outputs.Report(diagnostic);
 

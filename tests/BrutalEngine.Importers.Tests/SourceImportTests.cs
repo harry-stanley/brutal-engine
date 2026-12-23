@@ -215,9 +215,10 @@ public sealed class SourceImportTests
             return Result.Success;
         });
 
-        Assert.Null(result.Error);
-        Assert.Equal(["idle"], result.Outputs.Select(o => o.Name));
-        Assert.Equal(_entries[..2], result.Meta!.Assets);
+        // Only a new sidecar loses the entries that weren't produced, and a failed run has none.
+        Assert.Equal(ErrorKind.InvalidData, result.Error?.Kind);
+        Assert.Empty(result.Outputs);
+        Assert.Equal(_entries, result.Meta!.Assets);
     }
 
     [Theory]
