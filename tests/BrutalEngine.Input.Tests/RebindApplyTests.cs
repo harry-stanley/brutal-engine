@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using BrutalEngine.Platform;
+using CsCheck;
 using Xunit;
 using static BrutalEngine.Input.Tests.ButtonRig;
 
@@ -53,6 +55,80 @@ public sealed class RebindApplyTests
     [InlineData("~jump key:Space", "jump", "set jump 0 none", "idle", "+Space ~Space", "idle")]
     public void NewControl_DrivesTheAction(string map, string action, params string[] callsAndReads) =>
         new ButtonRig(Parse($"game: {map}")).AssertFrames(action, callsAndReads);
+
+    // Contexts with their actions, an action, then calls with what it reads after each.
+    [Theory]
+
+    // The old control is held, the new one is, or both are.
+    [InlineData("game: jump key:Space", "jump", "+Space", "held +1", "set jump 0 key:W", "held +1", "", "idle -", "-Space +Space", "idle", "+W", "held +1")]
+    [InlineData("game: jump key:Space", "jump", "+Space", "held +1", "set jump 0 none", "held +1", "", "idle -")]
+    [InlineData("game: ~jump key:Space", "jump", "+W", "idle", "set jump 0 key:W", "idle", "~W", "idle", "-W", "idle", "+W ~W", "held +2")]
+    [InlineData("game: jump key:Space", "jump", "+mouse:Left", "idle", "set jump 0 mouse:Left", "idle", "", "idle", "-mouse:Left +mouse:Left", "held +1")]
+    [InlineData("game: jump key:Space", "jump", "+Space +W", "held +1", "set jump 0 key:W", "held +1", "", "idle -", "-W", "idle", "+W", "held +1")]
+    [InlineData("game: jump key:Space", "jump", "+W", "idle", "set jump 1 key:W", "idle", "", "idle", "+Space", "held +1", "-Space", "idle -")]
+
+    // Another binding holds the action, so there is no edge.
+    [InlineData("game: jump key:Space or key:Up", "jump", "+Space +Up", "held +1", "set jump 0 key:W", "held +1", "", "held", "-Up", "idle -")]
+
+    // Another action goes on with the control that the slot ignores, and with everything else.
+    [InlineData("game: jump key:Space; run key:W", "run", "+W", "held +1", "set jump 0 key:W", "held +1", "", "held", "-W", "idle -")]
+    [InlineData("game: jump key:Space; run key:W", "jump", "+W", "idle", "set jump 0 key:W", "idle", "", "idle", "-W +W", "held +1")]
+    [InlineData("game: jump key:Space; run key:R", "run", "+R", "held +1", "set jump 0 key:W", "held +1", "", "held", "~R", "held", "-R", "idle -")]
+    [InlineData("game: jump key:Space; run key:W", "jump", "+W", "idle", "set jump 0 key:W", "idle", "set run 0 key:L", "idle", "", "idle", "-W +W", "held +1")]
+
+    // The control that the slot has already. There and back again is two changes.
+    [InlineData("game: jump key:Space", "jump", "+Space", "held +1", "set jump 0 key:Space", "held +1", "", "held", "-Space", "idle -")]
+    [InlineData("game: jump key:Space", "jump", "+Space", "held +1", "set jump 0 key:W", "held +1", "set jump 0 key:Space", "held +1", "", "idle -", "-Space +Space", "held +1")]
+
+    // Two keys with the keycode: the slot reads the press after the change, and that key's repeats, as long as it is held.
+    [InlineData("game: ~jump key:Space", "jump", "+W/w", "idle", "set jump 0 keycode:w", "idle", "+E/w", "held +1", "~W/w", "held", "~E/w", "held +1", "-E/w", "idle -", "-W/w +W/w", "held +1")]
+    [InlineData("game: ~jump key:Space; run keycode:w", "jump", "+W/w", "idle", "set jump 0 keycode:w", "idle", "+E/w", "held +1", "~W/w", "held", "~E/w", "held +1", "-E/w", "idle -", "-W/w +W/w", "held +1")]
+    [InlineData("game: jump key:Space; run keycode:w", "jump", "+W/w", "idle", "set jump 0 keycode:w", "idle", "+E/w", "held +1", "-W/w", "held", "-E/w", "idle -")]
+    [InlineData("game: jump key:Space; run keycode:w", "run", "+W/w", "held +1", "set jump 0 keycode:w", "held +1", "+E/w", "held", "-E/w", "held", "-W/w", "idle -")]
+
+    // Modifiers and the other parts go on.
+    [InlineData("game: save key:Lctrl key:S", "save", "+Lctrl", "idle", "set save 0 key:K", "idle", "+K", "held +1")]
+    [InlineData("game: steer axis1d=key:A,key:D", "steer", "+D +J", "1", "set steer 0 Negative key:J", "1", "", "1", "-J +J", "0")]
+    [InlineData("game: move axis2d=key:W,key:S,key:A,key:D", "move", "+D +J", "1 0", "set move 0 Up key:J", "1 0", "", "1 0", "-J +J", "1 -1", "set move 0 Left key:K", "1 -1", "", "1 -1")]
+
+    // A part of a notch, and a key that a rebase or an ended rebind has masked.
+    [InlineData("game: jump mouse-wheel:Y+; run key:R", "jump", "wheel=0,0.5", "idle", "set run 0 key:L", "idle", "wheel=0,0.5", "idle +1 -")]
+    [InlineData("game: jump key:Space", "jump", "+W", "idle", "rebase", "idle", "set jump 0 key:W", "idle", "~W", "idle", "-W +W", "held +1")]
+    [InlineData("game: jump key:Space; run key:R", "jump", "listen jump", "idle", "+W", "idle", "set jump 0 key:W", "idle", "", "idle", "-W +W", "held +1")]
+
+    // The menu gives a held key back to the game, or takes it.
+    [InlineData("game: jump key:Space | menu: ok key:Space", "ok", "push menu", "idle", "+Space", "held +1", "set ok 0 key:Return", "held +1", "", "idle -")]
+    [InlineData("game: jump key:Space | menu: ok key:Space", "jump", "push menu", "idle", "+Space", "idle", "set ok 0 key:Return", "idle", "", "idle", "-Space +Space", "held +1")]
+    [InlineData("game: jump key:Space | menu: ok key:Return", "jump", "push menu", "idle", "+Space", "held +1", "set ok 0 key:Space", "held +1", "", "idle -", "-Space +Space", "idle")]
+    [InlineData("game: jump key:Space | menu: ok key:W; no key:N", "ok", "+W", "idle", "push menu", "idle", "set no 0 key:M", "idle", "", "idle", "-W +W", "held +1")]
+    [InlineData("game: jump key:Space | menu: ok keycode:w; no key:N", "ok", "+W/w", "idle", "push menu", "idle", "set no 0 key:M", "idle", "+E/w", "held +1", "-E/w", "idle -")]
+    public void HeldControls_StartOver(string contexts, string action, params string[] callsAndReads) =>
+        new ButtonRig(Parse(contexts)).AssertFrames(action, callsAndReads);
+
+    // What a fixed step reads after a change: what no step has had yet, and the axes with the new control.
+    [Theory]
+    [InlineData("jump", "+Space -Space", "idle +1 - | idle", "set jump 0 key:W", "idle +1 - | idle", "step", "idle +1 - | idle +1 -")]
+    [InlineData("jump", "+Space", "held +1 | idle", "step", "held +1 | held +1", "set jump 0 key:W", "held +1 | held +1", "step", "held +1 | held", "", "idle - | held", "step", "idle - | idle -")]
+    [InlineData("turn", "move=2,0 wheel=0,3", "3 | 0", "set turn 0 mouse-delta:X", "3 | 0", "step", "3 | 2", "step", "3 | 0", "", "0 | 0")]
+    [InlineData("turn", "move=2,0 wheel=0,3", "3 | 0", "set jump 0 key:W", "3 | 0", "step", "3 | 3")]
+    [InlineData("pan", "move=3,4", "30 | 0", "set jump 0 key:W", "30 | 0", "step", "30 | 30", "set pan 0 mouse-position:Y", "30 | 30", "step", "30 | 40", "", "40 | 40")]
+    public void FixedSteps_GetWhatNoneHasHad(string action, params string[] callsAndReads) =>
+        new ButtonRig(Parse("game: jump key:Space; turn mouse-wheel:Y; pan mouse-position:X")).AssertBothViews(action, callsAndReads);
+
+    [Fact]
+    public void SetBinding_DuringARebind_LeavesTheOperation()
+    {
+        ButtonRig rig = new(Parse("game: jump key:Space; run key:R"));
+        rig.Call("listen jump");
+        rig.Call("set run 0 key:L");
+        Assert.Equal(RebindState.Listening, rig.Rebind!.State);
+        rig.AssertFrames("run", "+L", "idle", "", "idle");
+
+        rig.Call("set run 1 key:M");
+
+        Assert.Equal((RebindState.Completed, InputControl.ForKey(Scancode.L)), (rig.Rebind.State, rig.Rebind.Control));
+        rig.AssertFrames("run", "", "idle", "-L +L", "held +1");
+    }
 
     // A slot, a control, the parameter at fault and what the message says.
     [Theory]
@@ -193,5 +269,97 @@ public sealed class RebindApplyTests
             message,
             Assert.Throws<ArgumentException>(() => service.StartRebind(new() { Slot = RebindTests.Slot(service, slot) })).Message,
             StringComparison.Ordinal);
+    }
+
+    // Changes, a menu that opens and closes, and few controls, so that slots share them; W and E both have the keycode w. The
+    // model keeps times and no flags: a slot reads the presses that are later than its last change and than the moment its
+    // context got to see the control. A modifier has no change of its own.
+    [Fact]
+    public void RandomChanges_UnderHeldControls_MatchModel()
+    {
+        string[] controls = ["key:W", "key:E", "keycode:w", "mouse:Left", "none"];
+        string[] events = ["+W/w", "-W/w", "+E/w", "-E/w", "+mouse:Left", "-mouse:Left"];
+        (string Name, string Context, string Modifier)[] slots =
+            [("jump 0", "game", ""), ("jump 1", "game", ""), ("run 0", "game", ""), ("save 0", "game", "key:E"), ("ok 0", "menu", ""), ("ok 1", "menu", "")];
+        string[] actions = ["jump", "run", "save", "ok"];
+        var genCall = Gen.Select(Gen.Int[0, 7], Gen.Int[0, slots.Length - 1], Gen.Int[0, controls.Length - 1]);
+        (int ignoredByOne, int released) = (0, 0);
+
+        Gen.Select(genCall, Gen.Int[0, events.Length - 1].Array[0, 4]).Array[1, 15].Sample(frames =>
+        {
+            ButtonRig rig = new(Parse("game: jump key:W or mouse:Left; run keycode:w; save key:E mouse:Left | menu: ok key:W or keycode:w"));
+            string[] bound = ["key:W", "mouse:Left", "keycode:w", "mouse:Left", "key:W", "keycode:w"];
+            int[] changed = new int[slots.Length];
+            Dictionary<string, (int Time, string[] Controls)> held = [];
+            Dictionary<(string Context, string Control), int> shown = [];
+            Dictionary<string, (bool IsPressed, int Presses, bool WasReleased)> reads = actions.ToDictionary(action => action, _ => (false, 0, false));
+            bool isMenuOpen = false;
+            int now = 0;
+            Show();
+            foreach (((int kind, int slot, int control), int[] batch) in frames)
+            {
+                now++;
+                if (kind < 4)
+                {
+                    string next = controls[control] == slots[slot].Modifier ? "none" : controls[control];
+                    rig.Call($"set {slots[slot].Name} {next}");
+                    changed[slot] = next == bound[slot] ? changed[slot] : now;
+                    bound[slot] = next;
+                }
+                else if (kind == 4)
+                {
+                    rig.Call(isMenuOpen ? "pop menu" : "push menu");
+                    isMenuOpen = !isMenuOpen;
+                }
+
+                Show();
+                rig.Frame(string.Join(' ', batch.Select(e => events[e])));
+                foreach (string action in actions)
+                {
+                    reads[action] = (reads[action].IsPressed, 0, false);
+                }
+
+                Evaluate();
+                foreach (string e in batch.Select(e => events[e]))
+                {
+                    now++;
+                    _ = e[0] == '-' ? held.Remove(e[1..]) : held.TryAdd(e[1..], (now, e[1] == 'm' ? [e[1..]] : [$"key:{e[1]}", "keycode:w"]));
+                    Evaluate();
+                }
+
+                Assert.Equal(actions.Select(a => Text(reads[a].IsPressed, reads[a].Presses, reads[a].IsPressed ? 1 : 0, reads[a].WasReleased)), actions.Select(a => rig[a]));
+            }
+
+            void Show()
+            {
+                foreach (string control in controls[..^1])
+                {
+                    bool isTaken = isMenuOpen && slots.Index().Any(slot => slot.Item.Context == "menu" && bound[slot.Index] == control);
+                    foreach ((string context, bool isSeen) in (ReadOnlySpan<(string, bool)>)[("menu", isMenuOpen), ("game", !isTaken)])
+                    {
+                        _ = isSeen ? shown.TryAdd((context, control), now) : shown.Remove((context, control));
+                    }
+                }
+            }
+
+            bool Reads(string context, string control, int since) =>
+                shown.TryGetValue((context, control), out int time) && held.Values.Any(p => p.Controls.Contains(control) && p.Time > Math.Max(time, since));
+
+            void Evaluate()
+            {
+                foreach (string action in actions)
+                {
+                    int[] own = [.. Enumerable.Range(0, slots.Length).Where(i => slots[i].Name.StartsWith(action, StringComparison.Ordinal))];
+                    bool isPressed = own.Any(i =>
+                        (slots[i].Modifier == "" || Reads(slots[i].Context, slots[i].Modifier, 0)) && Reads(slots[i].Context, bound[i], changed[i]));
+                    (bool wasPressed, int presses, bool wasReleased) = reads[action];
+                    reads[action] = (isPressed, presses + (isPressed && !wasPressed ? 1 : 0), wasReleased || (wasPressed && !isPressed));
+                    released += wasPressed && !isPressed ? 1 : 0;
+                    ignoredByOne += own.Any(i => !Reads(slots[i].Context, bound[i], changed[i]) && Reads(slots[i].Context, bound[i], 0)) ? 1 : 0;
+                }
+            }
+        }, iter: 2000, threads: 1);
+
+        Assert.True(ignoredByOne > 500 && released > 500, $"{ignoredByOne} presses ignored by a changed slot, {released} releases");
     }
 }

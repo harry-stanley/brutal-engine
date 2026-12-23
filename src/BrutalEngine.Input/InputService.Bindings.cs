@@ -36,8 +36,19 @@ public sealed partial class InputService
     /// of control that the map has in it: an amount (<see cref="InputControl.IsDelta"/>) or the mouse's position.
     /// </para>
     /// <para>
-    /// Every action starts over as with <see cref="Rebase"/>: a key or mouse button that is down does nothing until it has been
-    /// released and pressed again. An operation of <see cref="StartRebind"/> goes on. Allocates.
+    /// A slot that gets another control starts over, and nothing else does. A key or mouse button that is down at the call does
+    /// nothing in this slot until it has been released and pressed again, and goes on in the others. The slot no longer reads its
+    /// old control: a button that only this held has its release edge in the next <see cref="BeginFrame"/>. Until then
+    /// <see cref="Frame"/> keeps what it read, while a <see cref="BeginFixedStep"/> before it already works out the axes with the
+    /// new control. The presses, releases and amounts that no step has had yet still reach the next one.
+    /// </para>
+    /// <para>
+    /// The slot's context now takes the new control away from the contexts below it, and no longer the old one, if no other
+    /// action of it binds that (see <see cref="PushContext"/>). A key or mouse button that the ones below get back while it is
+    /// down does nothing there until it has been released and pressed again.
+    /// </para>
+    /// <para>
+    /// An operation of <see cref="StartRebind"/> goes on, whether it listens or has completed. Allocates.
     /// </para>
     /// </remarks>
     /// <param name="slot">A slot of an action of the current map.</param>
@@ -81,7 +92,10 @@ public sealed partial class InputService
     internal void UseOverrides(BindingOverride[] overrides)
     {
         InputMapDefinition bindings = BindingOverrides.PutOn(_map.Definition, overrides);
-        _evaluator = CreateEvaluator(bindings);
+        ActionEvaluator evaluator = new(bindings, _actions);
+        evaluator.ContinueFrom(_evaluator, _devices);
+        GiveStackTo(evaluator);
+        _evaluator = evaluator;
         _overrides = overrides;
         Bindings = bindings;
     }

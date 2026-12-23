@@ -49,6 +49,15 @@ internal sealed class ContextVisibility
         }
     }
 
+    /// <summary>
+    /// Takes over which contexts saw a control, so that the next <see cref="Update"/> compares with it. Without this, no context
+    /// did.
+    /// </summary>
+    /// <param name="control">The control.</param>
+    /// <param name="old">The sets of the same contexts with other bindings.</param>
+    /// <param name="oldControl">The same control in there.</param>
+    public void ContinueFrom(int control, ContextVisibility old, int oldControl) => _seenBy[control] = old._seenBy[oldControl];
+
     /// <summary>Works out who sees what in a stack.</summary>
     /// <param name="stack">The places of its contexts in the map, the bottom first.</param>
     public void Update(ReadOnlySpan<int> stack)

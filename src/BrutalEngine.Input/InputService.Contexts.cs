@@ -225,9 +225,9 @@ public sealed partial class InputService
     }
 
     // An evaluator of the current map with the current stack, in which nothing that is down counts.
-    private ActionEvaluator CreateEvaluator(InputMapDefinition bindings)
+    private ActionEvaluator CreateEvaluator()
     {
-        ActionEvaluator evaluator = new(bindings, _actions);
+        ActionEvaluator evaluator = new(Bindings, _actions);
         GiveStackTo(evaluator);
         evaluator.Rebase(_devices.Mouse.Position);
         return evaluator;

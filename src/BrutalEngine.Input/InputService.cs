@@ -103,7 +103,7 @@ public sealed partial class InputService
         _stack.AddRange(initialContexts.Select(place => _mapContexts[place]));
         _devices = new InputDevices(options.Window);
         _text = new FrameText(options.TextCapacityBytes);
-        _evaluator = CreateEvaluator(Bindings);
+        _evaluator = CreateEvaluator();
         _frame = new InputView(this, InputViewKind.Frame);
         _fixed = new InputView(this, InputViewKind.FixedStep);
     }
@@ -368,7 +368,9 @@ public sealed partial class InputService
         _mapContexts = _contexts.Add(map);
         _map = map;
         KeepContextsOfMap();
-        UseOverrides([]);
+        _overrides = [];
+        Bindings = map.Definition;
+        _evaluator = CreateEvaluator();
         _text.Clear();
     }
 
