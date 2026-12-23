@@ -129,20 +129,4 @@ public sealed partial class AssetDatabase
                 ErrorKind.InvalidData,
                 $"asset {id}: it can't be loaded as a {typeof(T)}, because the loader of its kind {source.Kind} makes a {loader.AssetType}");
     }
-
-    // Loads everything that is queued. Each request is taken off first, so this ends whatever becomes of it.
-    private void RunQueue()
-    {
-        while (_queue.First is AssetRecord next)
-        {
-            LoadQueue.Remove(next);
-
-            // One that the game has released is on the pending list, unless a later request depends on it and loads it.
-            if (next.References > 0)
-            {
-                // An error is in the record then.
-                _ = Run(next.Id, keepsFailures: true);
-            }
-        }
-    }
 }

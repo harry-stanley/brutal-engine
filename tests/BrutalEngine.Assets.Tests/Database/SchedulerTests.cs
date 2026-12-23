@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using BrutalEngine.Assets.Internal;
+using BrutalEngine.Assets.Packs;
+using BrutalEngine.Assets.Tests.Packs;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
+using Xunit;
+using static BrutalEngine.Assets.Tests.Database.DependencyWalkTests;
+
+namespace BrutalEngine.Assets.Tests.Database;
+
+/// <summary>
+/// What the assets of a queued load do while they wait for each other (docs/design/assets.md section 3). A loader may read
+/// the database while it runs, so the rows look at the waiting assets from there. Graphs are written as in
+/// <see cref="DependencyWalkTests"/>. The order of the loads is in <see cref="LoadQueueTests"/>.
+/// </summary>
+public sealed class SchedulerTests : IDisposable
+{
+    private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
+    private readonly TestLoader _heroes = new("hero");
+    private readonly HashSet<int> _failing = [];
+    private readonly AssetDatabase _database;
+    private AssetPack? _pack;
+
+    public SchedulerTests()
+    {
+        _heroes.OnLoad = (in AssetLoadContext context) => _failing.Contains(Number(context.Id)) ? new EngineError(ErrorKind.Io, "no disk", 7) : null;
+        _database = Create(_heroes);
+    }
+
+    public void Dispose()
+    {
+        _database.Dispose();
+        _pack?.Dispose();
+        _logger.Dispose();
+    }
+
+    // Asset 1 needs 2, 3 and 4. Asset 3 is loaded, and nothing else uses it.
+    [Fact]
+    public void WaitingAsset_HoldsItsDependencies()
+    {
+        Mount("1:2,3,4 2: 3: 4:");
+        _database.Release(_database.LoadNow<Hero>(Id(3)).Value);
+        List<string> seen = [];
+        _heroes.OnCall = () => seen.Add(string.Join(' ', Enumerable.Range(1, 4).Select(Show)));
+        _ = Load(1);
+
+        _database.ProcessCompletions();
+
+        // While 2 runs, then 4, then 1.
+        Assert.Equal(["Loading1 Loading1 Loaded1 Loading1", "Loading1 Loaded1 Loaded1 Loading1", "Loading1 Loaded1 Loaded1 Loaded1"], seen);
+        Assert.Empty(_heroes.Released);
+
+        string Show(int number)
+        {
+            AssetHandle<Hero> hero = new(Record(number).Handle);
+            return $"{_database.GetState(hero)}{_database.GetReferenceCount(hero)}";
+        }
+    }
+
+    // Assets 8 and 9 are released in this order. Then asset 1 holds 8 while it waits for 7, so 8 loses its last reference
+    // when 7 has failed.
+    [Fact]
+    public void FailedLoad_LetsGoOfWhatItHeld()
+    {
+        Mount("1:7,8 7: 8: 9:");
+        _failing.Add(7);
+        AssetHandle<Hero>[] loaded = [_database.LoadNow<Hero>(Id(8)).Value, _database.LoadNow<Hero>(Id(9)).Value];
+        Array.ForEach(loaded, _database.Release);
+        _ = Load(1);
+
+        _database.ProcessCompletions();
+
+        Assert.Equal([9, 8], _heroes.Released.Select(released => Number(AssetId.Parse(released.Asset.Name))));
+    }
+
+    // Everything but the failing asset is queued, asset 1 first, and asset 9 depends on nothing. Its loader sees the others.
+    [Theory]
+    [InlineData("a chain", "1:2 2:3 3:4 4:", 4)]
+    [InlineData("a diamond", "1:2,3 2:4 3:4 4:", 4)]
+    [InlineData("a longer way with a lower id", "1:2,5 2:4 4:5 5:", 5)]
+    [InlineData("a longer way with a higher id", "1:3,4 3: 4:5 5:3", 3)]
+    public void FailedDependency_FailsAllThatWait(string graph, string assets, int failing)
+    {
+        _ = graph;
+        Mount(assets + " 9:");
+        _failing.Add(failing);
+        int[] waiting = [.. ReadPack(assets).Select(entry => Number(AssetId.Parse(entry.Id))).Where(number => number != failing)];
+        EngineError[] expected = [.. waiting.Select(LoadAlone)];
+        AssetHandle<Hero>[] heroes = [.. waiting.Select(number => Load(number, number == 1 ? AssetPriority.High : AssetPriority.Low))];
+        _ = Load(9);
+        AssetState[] seen = [];
+        _heroes.OnCall = () => seen = [.. heroes.Select(_database.GetState)];
+
+        _database.ProcessCompletions();
+
+        // The loads of asset 1: the one that failed. Then asset 9, before the turn of the others.
+        Assert.Equal([failing, 9], _heroes.Calls.Select(call => Number(call.Id)));
+        Assert.All(seen, state => Assert.Equal(AssetState.Failed, state));
+        Assert.Equal(waiting.Length, seen.Length);
+        Assert.Equal(expected, heroes.Select(_database.GetError));
+        Assert.Equal(waiting.Select(_ => 1), heroes.Select(_database.GetReferenceCount));
+        Assert.False(_database.TryGetRecord(Id(failing), out _));
+
+        // What LoadNow gives in a database of its own.
+        EngineError LoadAlone(int number)
+        {
+            using AssetDatabase database = Create(new TestLoader("hero") { OnLoad = _heroes.OnLoad });
+            database.MountPack(_pack!).ThrowIfFailed();
+            return database.LoadNow<Hero>(Id(number)).Error;
+        }
+    }
+
+    // Asset 1 needs 2 and 3, and 2 fails. So 3 isn't loaded for 1, but in its own turn, after 5, and what only it needed
+    // before that isn't loaded at all.
+    [Fact]
+    public void RestOfAFailedRequest_KeepsItsOwnTurn()
+    {
+        Mount("1:2,3,4 2: 3:6 4: 5: 6:");
+        _failing.Add(2);
+        AssetHandle<Hero> last = Load(3, AssetPriority.Low);
+        _ = Load(5);
+        _ = Load(1, AssetPriority.High);
+
+        _database.ProcessCompletions();
+
+        Assert.Equal([2, 5, 6, 3], _heroes.Calls.Select(call => Number(call.Id)));
+        Assert.Equal((AssetState.Loaded, 1), (_database.GetState(last), _database.GetReferenceCount(last)));
+        Assert.Equal((1, 1), (Record(6).References, Record(6).HeldReferences));
+        Assert.All([2, 4], number => Assert.False(_database.TryGetRecord(Id(number), out _)));
+    }
+
+    // Asset 2 can't get another reference, so the lookup of asset 1 throws after 3 and 4 were looked up.
+    [Fact]
+    public void LookupThrows_FailsTheRequest()
+    {
+        Mount("1:2,4 2: 3: 4:3 5:");
+        AssetHandle<Hero> most = _database.LoadNow<Hero>(Id(2)).Value;
+        AssetHandle<Hero>[] heroes = [Load(1), Load(4), Load(5)];
+        Record(2).References = int.MaxValue;
+
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(_database.ProcessCompletions);
+
+        Assert.Equal([AssetState.Failed, AssetState.Loading, AssetState.Loading], heroes.Select(_database.GetState));
+        Assert.Equal(new EngineError(ErrorKind.Unspecified, Text($"asset {{1}}: loading it threw: {thrown.Message}")), _database.GetError(heroes[0]));
+        Assert.Equal((int.MaxValue, 0), (_database.GetReferenceCount(most), Record(2).HeldReferences));
+        Assert.Equal((0, 0), (Record(3).References, Record(4).HeldReferences));
+
+        _database.ProcessCompletions();
+        Assert.Equal([AssetState.Failed, AssetState.Loaded, AssetState.Loaded], heroes.Select(_database.GetState));
+        Assert.Equal([2, 3, 4, 5], _heroes.Calls.Select(call => Number(call.Id)));
+        Record(2).References = 1;
+    }
+
+    private static int Number(AssetId id) => int.Parse(id.ToString()[^12..], CultureInfo.InvariantCulture);
+
+    private AssetHandle<Hero> Load(int number, AssetPriority priority = AssetPriority.Normal) => _database.Load<Hero>(Id(number), priority).Value;
+
+    private AssetRecord Record(int number)
+    {
+        Assert.True(_database.TryGetRecord(Id(number), out AssetRecord? record));
+        return record;
+    }
+
+    private AssetDatabase Create(TestLoader loader)
+    {
+        AssetDatabase database = AssetDatabase.Create(new() { Logger = _logger }).Value;
+        database.RegisterLoader(loader);
+        return database;
+    }
+
+    private void Mount(string assets)
+    {
+        _pack = AssetPack.Open(new MemoryStream(PackWriter.Write(ReadPack(assets))), "game.bepack").Value;
+        _database.MountPack(_pack).ThrowIfFailed();
+    }
+}

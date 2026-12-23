@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Runtime.ExceptionServices;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
@@ -97,7 +96,7 @@ public sealed partial class AssetDatabase
             _loaderRuns = true;
             try
             {
-                if (Run(id, keepsFailures: false) is AssetFailure failed)
+                if (RunNow(id) is AssetFailure failed)
                 {
                     return failed.Error;
                 }
@@ -189,35 +188,26 @@ public sealed partial class AssetDatabase
     internal bool TryGetRecord(AssetId id, [NotNullWhen(true)] out AssetRecord? record) =>
         _assets.TryGetValue(id, out record);
 
-    // Loads an asset that is neither loaded nor failed, after everything it depends on that isn't loaded. An asset that
-    // fails, or throws, gets its failure into its record, if it has one before this. With keepsFailures, a dependency
-    // without one gets one, so that the next asset that needs it doesn't run its loader again. Otherwise nothing is kept
-    // of it.
-    private AssetFailure? Run(AssetId id, bool keepsFailures)
+    // Loads an asset that is neither loaded nor failed, after everything it depends on that isn't loaded, without the queue.
+    // When it fails, or this throws, only assets that had a record before keep their failure.
+    private AssetFailure? RunNow(AssetId id)
     {
         AssetId current = id;
         DependencyWalk.Plan? plan = null;
         try
         {
-            // Nothing is loaded for an asset whose own content is certain to be refused.
-            CatalogueEntry source = _catalogue[id];
-            if (CheckContent(id, source, _loaders[source.Kind]).TryGetError(out EngineError refused))
-            {
-                return Fail(id, new AssetFailure(refused));
-            }
-
-            plan = DependencyWalk.Find(id, new Catalogue(this));
+            plan = FindLoads(id);
             if (plan.Problem is not null)
             {
-                return Fail(id, plan.Problem);
+                return FailNow(id, plan.Problem);
             }
 
             foreach (AssetId next in plan.Assets)
             {
                 current = next;
-                if (LoadOne(next, keepsFailures).TryGetError(out EngineError error))
+                if (LoadOneNow(next) is AssetFailure failure)
                 {
-                    return Fail(id, plan.Fail(next, new AssetFailure(error)));
+                    return FailNow(id, plan.Fail(next, failure));
                 }
             }
 
@@ -225,46 +215,39 @@ public sealed partial class AssetDatabase
         }
         catch (Exception exception)
         {
-            // An asset that stayed queued would throw again in every frame, and the ones after it would never load.
-            AssetFailure thrown = new(new EngineError(
-                ErrorKind.Unspecified, $"asset {current}: loading it threw: {ExceptionText.Message(exception)}"));
-            _ = Fail(current, thrown);
-            _ = Fail(id, plan?.Fail(current, thrown) ?? thrown);
+            AssetFailure thrown = FailureOf(current, exception);
+            _ = FailNow(current, thrown);
+            _ = FailNow(id, plan?.Fail(current, thrown) ?? thrown);
             throw;
         }
     }
 
     // Loads an asset whose dependencies are loaded.
-    private Result LoadOne(AssetId id, bool keepsFailures)
+    private AssetFailure? LoadOneNow(AssetId id)
     {
         bool isNew = !TryGetRecord(id, out AssetRecord? record);
         record ??= Add(id);
         try
         {
-            Result loaded = LoadContent(record, _catalogue[id]);
-            if (loaded.TryGetError(out EngineError error))
-            {
-                _ = Fail(id, new AssetFailure(error));
-            }
-
-            return loaded;
+            Wait(record);
+            LoadOne(record);
+            return record.Failure;
         }
         finally
         {
-            if (isNew && !keepsFailures && record.State != AssetState.Loaded)
+            if (isNew && record.State != AssetState.Loaded)
             {
                 Forget(record);
             }
         }
     }
 
-    // Makes an asset that is still loading a failed one, for good. Does nothing for one without a record.
-    private AssetFailure Fail(AssetId id, AssetFailure failure)
+    // Fails an asset, when it has a record.
+    private AssetFailure FailNow(AssetId id, AssetFailure failure)
     {
-        if (TryGetRecord(id, out AssetRecord? record) && record.State == AssetState.Loading)
+        if (TryGetRecord(id, out AssetRecord? record))
         {
-            record.Failure = failure;
-            LoadQueue.Remove(record);
+            Fail(record, failure);
         }
 
         return failure;
@@ -328,63 +311,6 @@ public sealed partial class AssetDatabase
         _assets.Remove(record.Id);
         _records[(int)record.Handle.Index] = null;
         _handles.Free(record.Handle);
-    }
-
-    // Calls the loader of an asset, and keeps the object. The asset holds its dependencies from here on.
-    private Result LoadContent(AssetRecord record, in CatalogueEntry source)
-    {
-        if (CheckContent(record.Id, source, record.Loader).TryGetError(out EngineError refused))
-        {
-            return refused;
-        }
-
-        // What can run out of memory comes before the loader runs: keeping the object it makes can't fail then, so the
-        // object can't be lost.
-        ReadOnlySpan<AssetId> ids = source.Pack.GetDependencies(source.Index);
-        var dependencies = new AssetRecord[ids.Length];
-        for (int i = 0; i < ids.Length; i++)
-        {
-            dependencies[i] = _assets[ids[i]];
-        }
-
-        AssetLoad load = new(source.Pack, source.Index, record.Loader, new LoadedDependencies(dependencies), _log);
-        int held = 0;
-        try
-        {
-            for (; held < dependencies.Length; held++)
-            {
-                Hold(dependencies[held]);
-            }
-
-            load.Read();
-            load.CallLoader();
-            if (load.Exception is not null)
-            {
-                ExceptionDispatchInfo.Throw(load.Exception);
-            }
-
-            if (load.Error is EngineError error)
-            {
-                return error;
-            }
-
-            record.Content = load.Content;
-            record.Dependencies = dependencies;
-            record.LoadNumber = _loadNumber++;
-            record.Asset = load.Asset;
-            LoadQueue.Remove(record);
-            return Result.Success;
-        }
-        finally
-        {
-            if (record.State != AssetState.Loaded)
-            {
-                foreach (AssetRecord dependency in dependencies.AsSpan(0, held))
-                {
-                    LetGo(dependency);
-                }
-            }
-        }
     }
 
     // The checks every member that takes a handle makes.

@@ -31,10 +31,27 @@ internal sealed class AssetRecord
     internal LoaderSlot Loader { get; }
 
     /// <summary>
-    /// The records of the assets it depends on, in ascending id order. It holds one reference to each while it's loaded.
-    /// Empty before that, and for an asset that failed: a load gives back the references it took when it fails.
+    /// The records of the assets it depends on, in ascending id order. It holds one reference to each, from the moment its
+    /// load is looked up until it's unloaded or has failed. Empty before that and after a failure.
     /// </summary>
     internal AssetRecord[] Dependencies { get; set; } = [];
+
+    /// <summary>The assets that wait for this one: they depend on it, and it isn't loaded yet.</summary>
+    internal LinkedList<AssetRecord> Waiters { get; } = new();
+
+    /// <summary>
+    /// For each of <see cref="Dependencies"/>, its node for that one's <see cref="Waiters"/>, which is in the list while this
+    /// asset waits for it. Empty once it's loaded.
+    /// </summary>
+    internal LinkedListNode<AssetRecord>[] Waits { get; set; } = [];
+
+    /// <summary>How many of <see cref="Dependencies"/> it still waits for.</summary>
+    internal int WaitsFor { get; set; }
+
+    /// <summary>
+    /// Its place among the assets that were looked up: higher than that of everything it depends on. Only while it holds them.
+    /// </summary>
+    internal long Place { get; set; }
 
     /// <summary>Its node for the list of assets that wait for their unload. It's in that list while the count is 0.</summary>
     internal LinkedListNode<AssetRecord> Pending { get; }
