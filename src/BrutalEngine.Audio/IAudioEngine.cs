@@ -59,18 +59,21 @@ public interface IAudioEngine : IDisposable
     public AudioTime Time { get; }
 
     /// <summary>
-    /// Gets what has happened, as the last <see cref="Update"/> collected it: one event for each voice whose sound has ended
-    /// since the update before, with the reason and the frame.
+    /// Gets what has happened, as the last <see cref="Update"/> collected it: one event for each voice that has finished since
+    /// the update before, with the reason and the frame. A rejected play and a stolen voice give one too.
     /// </summary>
     /// <value>
-    /// The events in the order the engine found them, which needn't be that of their times. It stays the same until the next
-    /// update, and is empty before the first one, after one that found nothing and after one that threw.
+    /// The events in the order the engine found them: first the voices that finished in a <see cref="Play"/>, in the order of the
+    /// calls, then those the update found. What an update that threw had found comes before them. That needn't be the
+    /// order of their times. It stays the same until the next update, and is empty before the first one, after one that
+    /// found nothing and after one that threw.
     /// </value>
     /// <remarks>
     /// Read it once behind every update, and each event is seen once: an update that throws keeps what it had collected for the
-    /// next one. A play that is rejected and a voice that is stolen give no event yet. An engine has room for a limited number of
-    /// events between two updates and drops those that come later, so don't build on them alone: <see cref="IsPlaying"/> and
-    /// <see cref="GetState"/> are right in any case. Reading it allocates nothing.
+    /// next one. An engine has room for a limited number of events between two updates and drops those that come later, so don't
+    /// build on them alone: <see cref="IsPlaying"/> and <see cref="GetState"/> are right in any case. An update that an
+    /// effect's <c>Dispose</c> calls inside another one shows no events: the outer one brings them. Reading it
+    /// allocates nothing.
     /// </remarks>
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
@@ -103,8 +106,9 @@ public interface IAudioEngine : IDisposable
     /// Hands the calls made since the last update to the mixer, together and in the order they were made, then lets go of
     /// the voices that have finished: their slots are free for new voices, and their clips are no longer referenced. A stolen
     /// voice reads finished at once, but its clip stays referenced until the mixer is done with its fade: the first update
-    /// after that lets go of it, unless a play already has. <see cref="Events"/> then lists what ended. It also disposes the effects that <see cref="SetBusEffect"/>
-    /// replaced, and the buses and effects that <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
+    /// after that lets go of it, unless a play already has. <see cref="Events"/> then lists what ended. The update also
+    /// disposes the effects that <see cref="SetBusEffect"/> replaced, and the buses and effects that
+    /// <see cref="ApplySetup"/> replaced, once the mixer has let go of them.
     /// </summary>
     /// <remarks>
     /// Call it once per frame. Calls that don't fit the mixer's queue wait, in order, for a later update; none is lost. A
