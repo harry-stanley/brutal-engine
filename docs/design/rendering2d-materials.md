@@ -314,6 +314,8 @@ Rendering2D declares the kind `MATL` for materials, as the asset database note a
 
 The loader checks, in order, and fails with `InvalidData` naming the field: the length at least 32; version; kind, blend and filter values; both counts; reserved bytes; the shader id against the kind; the entry point's length against the kind; the exact total `32 + 32P + 24T + S`, and after it the entry point inside the strings; the entry point's characters (ASCII letters, digits and underscores, not starting with a digit); each parameter's name (inside the strings, valid UTF-8, the name rule, unique), type, values (finite; the components the type doesn't use 0; `Int` whole; each used component inside `Min..Max`; `Min <= Max`; colours in 0..1 with `Min` 0 and `Max` 1), and a built-in kind's names and types; each texture's name (as for parameters) and id (non-zero, unique, listed in `context.Dependencies`); and the shader id listed in `context.Dependencies`.
 
+**A name only has to lie inside the strings.** Bytes that no name uses are allowed and aren't checked, and names may share theirs, a parameter's with a texture's too: the loader finds each name by its offset and length, so neither can mislead it.
+
 A worked example: the dissolve material above, with the shader `5d6a0c3e-1f2b-4c8d-9e7a-0b1c2d3e4f50` and the texture `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d`; 107 bytes:
 
 ```text
