@@ -238,6 +238,10 @@ public sealed partial class InputService
     /// </summary>
     /// <remarks>
     /// <para>
+    /// Call it after the frame's <see cref="BeginFrame"/>. Presses and motion that were queued while a load blocked the thread
+    /// only arrive with the next batch, and count when that comes after this call.
+    /// </para>
+    /// <para>
     /// A key or mouse button that is down now drives no action until it has been released and pressed again. Neither this
     /// call nor that release makes an edge, and its key repeats add no presses. <see cref="IsKeyDown"/> and
     /// <see cref="Mouse"/> still show it as held.
@@ -245,7 +249,8 @@ public sealed partial class InputService
     /// <para>
     /// <see cref="Frame"/> and <see cref="Fixed"/> change at once, to an interval without events: no edges, no motion and no
     /// wheel amounts. What no fixed step has had yet is forgotten, and so is a part of a wheel notch. The mouse's position is
-    /// kept, and an axis bound to it reads it.
+    /// kept, and an axis bound to it reads it. The context stack is the current one: after a <see cref="PopContext"/>, the
+    /// context's actions read idle at once and make no release edge.
     /// </para>
     /// <para>
     /// <see cref="FrameCount"/> and <see cref="FixedStepCount"/> don't change, and a skip noted by

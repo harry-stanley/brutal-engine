@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BrutalEngine.Platform;
 using CsCheck;
 using Xunit;
 using static BrutalEngine.Input.Tests.ButtonRig;
@@ -124,7 +125,8 @@ public sealed class ContextStackTests
         new ButtonRig(map).AssertBothViews(
             "jump",
             "+Space", "held +1 | idle", "step", "held +1 | held +1", "pop game", "held +1 | held +1", "step", "held +1 | held",
-            "", "idle - | held", "step", "idle - | idle -", "", "idle | idle -", "step", "idle | idle", "-Space +Space", "idle | idle");
+            "", "idle - | held", "step", "idle - | idle -", "", "idle | idle -", "step", "idle | idle", "-Space +Space", "idle | idle",
+            "-Space", "idle | idle", "push game", "idle | idle", "+Space", "held +1 | idle", "", "held | idle", "step", "held | held +1");
         new ButtonRig(map).AssertBothViews(
             "steer", "+Space", "1 | 0", "step", "1 | 1", "pop game", "1 | 1", "step", "1 | 0", "", "0 | 0", "step", "0 | 0");
     }
@@ -147,6 +149,155 @@ public sealed class ContextStackTests
         rig.Frame();
         rig.Service.BeginFixedStep();
         Assert.Equal("idle +1 -", rig.Fixed("jump"));
+    }
+
+    // Through every kind of control that can be held. The game below goes on using them.
+    [Fact]
+    public void Push_HeldKey_IgnoredUntilReleased()
+    {
+        ButtonRig rig = new(MapOf(
+            Context("game", Button("jump", "key:Space"), Button("aim", "mouse:Left"), Axis("steer", "axis1d=key:A,key:Space")),
+            Context(
+                "menu", Button("ok", "key:Space") with { KeyRepeat = true }, Button("cut", "keycode:c"), Button("click", "mouse:Left"),
+                Axis("tabs", "axis1d=key:A,key:Space"), Axis("grab", "mouse:Left"))));
+        FrameAndStep(Keys("+Space/c").Down(MouseButton.Left));
+        AssertBothViews("held +1", "held +1", "1", "idle", "idle", "idle", "0", "0");
+
+        rig.Call("push menu");
+        AssertBothViews("held +1", "held +1", "1", "idle", "idle", "idle", "0", "0");
+        rig.Service.BeginFixedStep();
+        Assert.Equal(("held", "1", "0"), (rig.Fixed("jump"), rig.Fixed("steer"), rig.Fixed("tabs")));
+        FrameAndStep(Keys("~Space/c"));
+        AssertBothViews("held", "held", "1", "idle", "idle", "idle", "0", "0");
+        FrameAndStep(Keys("-Space").Up(MouseButton.Left));
+        AssertBothViews("idle -", "idle -", "0", "idle", "idle", "idle", "0", "0");
+        FrameAndStep(Keys("+Space/c ~Space/c").Down(MouseButton.Left));
+        AssertBothViews("held +1", "held +1", "1", "held +2", "held +1", "held +1", "1", "1");
+
+        void FrameAndStep(InputBatch batch)
+        {
+            rig.Frame(batch);
+            rig.Service.BeginFixedStep();
+        }
+
+        void AssertBothViews(params string[] expected)
+        {
+            string[] names = ["jump", "aim", "steer", "ok", "cut", "click", "tabs", "grab"];
+            Assert.Equal(expected, names.Select(name => rig[name]));
+            Assert.Equal(expected, names.Select(rig.Fixed));
+        }
+    }
+
+    // W is down at the push. Z and Q have the same keycode and go down after it, so only they hold it in the menu, and only
+    // their repeats count. E has another keycode.
+    [Fact]
+    public void Push_KeycodeOfSeveralKeys_OnlyNewPressesCount()
+    {
+        ButtonRig rig = new(
+            MapOf(Context("game", Button("run", "keycode:w")), Context("menu", Button("up", "keycode:w") with { KeyRepeat = true })));
+        rig.Call("+W/w");
+        rig.Call("push menu");
+
+        rig.AssertFrames(
+            "up",
+            "+E/e", "idle", "+Z/w", "held +1", "~W/w", "held", "~Z/w", "held +1", "+Q/w", "held", "-Q", "held", "-Z", "idle -");
+        Assert.Equal("held", rig["run"]);
+        rig.AssertFrames(
+            "up",
+            "~W/w", "idle", "+Z/w", "held +1", "-W", "held", "-Z", "idle -", "+W/w", "held +1", "+Z/w", "held", "-Z", "held", "-W", "idle -");
+        Assert.Equal("idle -", rig["run"]);
+    }
+
+    [Fact]
+    public void Push_HeldModifier_IsMasked()
+    {
+        ButtonRig rig = new(MapOf(
+            Context("game", Button("save", "key:Lctrl key:S"), Axis("pan", "key:Lctrl mouse-delta:X")),
+            Context("menu", Button("sort", "key:Lctrl key:S"), Axis("scroll", "key:Lctrl mouse-delta:X"))));
+        rig.Frame("+Lctrl");
+
+        rig.Call("push menu");
+
+        rig.Frame("+S move=3,0");
+        Assert.Equal(("held +1", "3", "idle", "0"), (rig["save"], rig["pan"], rig["sort"], rig["scroll"]));
+        rig.Frame("-Lctrl +Lctrl move=3,0");
+        Assert.Equal(("held +1 -", "3", "held +1", "3"), (rig["save"], rig["pan"], rig["sort"], rig["scroll"]));
+    }
+
+    // Held in a context that is popped and pushed back before the next frame: the frame can't tell it from a pop alone.
+    [Fact]
+    public void PopAndPush_SameFrame_ReleasesNextFrame()
+    {
+        ButtonRig rig = new(Map(Button("jump", "key:Space"), Axis("steer", "axis1d=key:A,key:Space")));
+
+        rig.AssertBothViews(
+            "jump",
+            "+Space", "held +1 | idle", "step", "held +1 | held +1", "pop game", "held +1 | held +1", "push game", "held +1 | held +1",
+            "step", "held +1 | held", "", "idle - | held", "step", "idle - | idle -", "-Space", "idle | idle -", "step", "idle | idle",
+            "+Space", "held +1 | idle");
+        rig.AssertBothViews("steer", "", "1 | 0", "pop game", "1 | 0", "push game", "1 | 0", "step", "1 | 0", "", "0 | 0", "-Space +Space", "1 | 0");
+
+        // A press in that frame comes after the release.
+        rig.AssertBothViews("jump", "pop game", "held +1 | held +1", "push game", "held +1 | held +1", "-Space +Space", "held +1 - | held +1");
+    }
+
+    // What the views read after the rebase, and still read after a step and after a frame: the game's button and position, then
+    // the menu's.
+    [Theory]
+    [InlineData("game", "push menu", "idle, 30 40, idle, 30 40, 0 0")]
+    [InlineData("game menu", "pop menu", "idle, 30 40, idle, 0 0, 0 0")]
+    [InlineData("game menu", "pop menu, push menu", "idle, 30 40, idle, 30 40, 0 0")]
+    [InlineData("game", "pop game", "idle, 0 0, idle, 0 0, 0 0")]
+    public void RebaseAfterAChange_ReadsTheNewStack(string stack, string changes, string expected)
+    {
+        const string Position = "vector2=mouse-position:X,mouse-position:Y";
+        InputMap map = MapOf(
+            Context("game", Button("jump", "key:Space"), Axis("point", Position)),
+            Context("menu", Button("ok", "key:Space"), Axis("cursor", Position), Axis("look", Look)));
+        ButtonRig rig = new(map, stack.Split(' '));
+        rig.Frame("+Space move=3,4");
+
+        Array.ForEach(changes.Split(", "), rig.Call);
+        rig.Call("rebase");
+
+        foreach (string call in (string[])["", "step", " ", "step", "-Space", "step"])
+        {
+            if (call.Length > 0)
+            {
+                rig.Call(call);
+            }
+
+            Assert.Equal((call, expected, expected), (call, Read(name => rig[name]), Read(rig.Fixed)));
+        }
+
+        static string Read(Func<string, string> view) => string.Join(", ", ((string[])["jump", "point", "ok", "cursor", "look"]).Select(view));
+    }
+
+    // Motion, wheel and half a notch from before the push count in the menu, and don't in the game once it is popped.
+    [Fact]
+    public void PendingMotion_BelongsToTheDevice()
+    {
+        ButtonRig rig = new(MapOf(
+            Context("menu", Axis("look", Look), Axis("scroll", "mouse-wheel:Y"), Button("next", "mouse-wheel:Y+")),
+            Context("game", Axis("turn", Look), Axis("zoom", "mouse-wheel:Y"))), ["game"]);
+
+        rig.Frame("move=3,4 wheel=0,0.5");
+        rig.Call("push menu");
+        rig.Call("step");
+        AssertFixed("3 4", "0.5", "3 4", "0.5");
+        rig.Frame("move=1,2 wheel=0,0.5");
+        Assert.Equal("idle +1 -", rig["next"]);
+        rig.Frame("move=1,2");
+        rig.Call("pop menu");
+        rig.Call("step");
+        AssertFixed("0 0", "0", "2 4", "0.5");
+
+        rig.Call("push menu");
+        rig.Call("step");
+        AssertFixed("0 0", "0", "0 0", "0");
+
+        void AssertFixed(params string[] expected) =>
+            Assert.Equal(expected, ((string[])["look", "scroll", "turn", "zoom"]).Select(rig.Fixed));
     }
 
     [Theory]
@@ -245,13 +396,16 @@ public sealed class ContextStackTests
         AssertStack(rig, back);
     }
 
+    // The new map is refused for its action, a button in the old one. Its first context is new to the service.
     [Fact]
     public void SetMap_Refused_KeepsTheStack()
     {
         ButtonRig rig = new(_map, ["menu", "game"]);
+        InputMap refused = MapOf(Context("pause"), Context("menu", Axis("game.fire", "key:Space")));
 
-        _ = Assert.Throws<InvalidOperationException>(() => rig.Service.SetMap(MapOf(Context("menu", Axis("game.fire", "key:Space")))));
+        _ = Assert.Throws<InvalidOperationException>(() => rig.Service.SetMap(refused));
 
+        Assert.Equal("name", Assert.Throws<ArgumentException>(() => rig.Service.GetContext("pause")).ParamName);
         AssertStack(rig, "menu game");
     }
 
@@ -290,7 +444,91 @@ public sealed class ContextStackTests
         Assert.True(full > 100 && empty > 20, $"full {full} times, empty {empty} times");
     }
 
-    // A push and a pop in every round, and every member that reads the stack.
+    // At most one key changes in a frame, and stack changes and rebases come between the frames. W and Z have one keycode, so the
+    // second button of a context is held while a press of either counts in it.
+    [Fact]
+    public void RandomChanges_WithKeysHeld_MatchModel()
+    {
+        string[] names = ["c0", "c1", "c2"];
+        InputMap map = MapOf([.. names.Select(name => Context(name, Button($"{name}.key", "key:W"), Button($"{name}.code", "keycode:w")))]);
+        string[] actions = [.. names.SelectMany(name => (string[])[$"{name}.key", $"{name}.code"])];
+        string[] calls = ["+W/w", "+W/w", "-W", "+Z/w", "+Z/w", "-Z", "push", "push", "push", "pop", "pop", "rebase"];
+        (int pushesUnderAKey, int mixedKeycodes) = (0, 0);
+
+        Gen.Select(Gen.Int[0, calls.Length - 1], Gen.Int[0, 2]).Array[1, 40].Sample(steps =>
+        {
+            ButtonRig rig = new(map);
+            List<string> stack = [names[0]];
+            HashSet<string> down = [];
+            HashSet<(string Context, string Key)> counting = []; // the keys that are down, by the contexts they count in
+            HashSet<string> popped = [];
+            Dictionary<string, (bool IsPressed, string Text)> reads = actions.ToDictionary(action => action, _ => (false, "idle"));
+            foreach ((int index, int pick) in steps)
+            {
+                string call = calls[index];
+                string[] others = [.. names.Except(stack)];
+                if (call == "push" && others.Length > 0)
+                {
+                    string pushed = others[pick % others.Length];
+                    rig.Call($"push {pushed}");
+                    stack.Add(pushed);
+                    _ = counting.RemoveWhere(press => press.Context == pushed);
+                    pushesUnderAKey += down.Count > 0 ? 1 : 0;
+                }
+                else if (call == "pop" && stack.Count > 0)
+                {
+                    rig.Call($"pop {stack[^1]}");
+                    _ = popped.Add(stack[^1]);
+                    stack.RemoveAt(stack.Count - 1);
+                }
+                else if (call == "rebase")
+                {
+                    rig.Call(call);
+                    counting.Clear();
+                    Array.ForEach(actions, action => reads[action] = (false, "idle"));
+                }
+                else if (call[0] == '+')
+                {
+                    rig.Call(call);
+                    counting.UnionWith(down.Add(call[1..2]) ? names.Select(name => (name, call[1..2])) : []);
+                    Array.ForEach(actions, Read);
+                    popped.Clear();
+                }
+                else if (call[0] == '-')
+                {
+                    rig.Call(call);
+                    _ = down.Remove(call[1..]);
+                    _ = counting.RemoveWhere(press => press.Key == call[1..]);
+                    Array.ForEach(actions, Read);
+                    popped.Clear();
+                }
+
+                if (call[0] is '+' or '-')
+                {
+                    rig.Call("step");
+                    mixedKeycodes += stack.Any(name => down.Count == 2 && counting.Count(press => press.Context == name) == 1) ? 1 : 0;
+                }
+
+                Assert.Equal(actions.Select(action => (action, reads[action].Text)), actions.Select(action => (action, rig[action])));
+                Assert.Equal(actions.Select(action => reads[action].Text), actions.Select(rig.Fixed));
+            }
+
+            // What the button reads after a frame. One whose context was popped since the last frame is released first.
+            void Read(string action)
+            {
+                (string context, string button) = (action[..2], action[3..]);
+                bool isPressed = stack.Contains(context) && counting.Any(press => press.Context == context && (button == "code" || press.Key == "W"));
+                (bool wasPressed, _) = reads[action];
+                bool isReleased = wasPressed && (popped.Contains(context) || !isPressed);
+                bool isNew = isPressed && (!wasPressed || isReleased);
+                reads[action] = (isPressed, Text(isPressed, isNew ? 1 : 0, isPressed ? 1 : 0, isReleased));
+            }
+        }, iter: 1000, threads: 1);
+
+        Assert.True(pushesUnderAKey > 100 && mixedKeycodes > 100, $"{pushesUnderAKey} pushes under a key, {mixedKeycodes} mixed keycodes");
+    }
+
+    // A push and a pop in every round, with a key down at both, and every member that reads the stack.
     [Fact]
     public void PushAndPop_DoNotAllocate()
     {
@@ -298,7 +536,8 @@ public sealed class ContextStackTests
         InputService service = rig.Service;
         InputContextId menu = service.GetContext("menu");
         ButtonAction[] fires = [service.GetButton("game.fire"), service.GetButton("menu.fire")];
-        InputBatch tap = Keys("+Space -Space");
+        InputBatch tap = Keys("+Space -Space +Space");
+        InputBatch release = Keys("-Space");
         _ = Exercise(4);
 
         // A collection between warm-up and the window rebuilds any cache that only a weak handle keeps.
@@ -310,8 +549,8 @@ public sealed class ContextStackTests
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
 
-        // In a round the game's button is pressed twice, and the menu's once, while the menu is in the stack.
-        Assert.Equal((3000, 1000 * ("game".Length + "menu".Length + "menu".Length + 2 + 1)), (presses, names));
+        // In a round there are two presses in the game alone, and two in the game and the menu.
+        Assert.Equal((6000, 1000 * ("game".Length + "menu".Length + "menu".Length + 2 + 1)), (presses, names));
 
         (long Presses, long Names) Exercise(int frames)
         {
@@ -321,6 +560,7 @@ public sealed class ContextStackTests
                 service.BeginFrame(tap.Events, TimeSpan.Zero);
                 presses += service.Frame.GetPressCount(fires[0]) + service.Frame.GetPressCount(fires[1]);
                 service.PushContext(menu);
+                service.BeginFrame(release.Events, TimeSpan.Zero);
                 service.BeginFrame(tap.Events, TimeSpan.Zero);
                 presses += service.Frame.GetPressCount(fires[0]) + service.Frame.GetPressCount(fires[1]);
                 service.BeginFixedStep();
@@ -331,6 +571,7 @@ public sealed class ContextStackTests
 
                 names += service.GetName(service.GetContext("menu")).Length + service.ContextDepth + (service.IsContextActive(menu) ? 1 : 0);
                 service.PopContext(menu);
+                service.BeginFrame(release.Events, TimeSpan.Zero);
             }
 
             return (presses, names);

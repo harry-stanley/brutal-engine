@@ -403,13 +403,13 @@ public sealed partial class ButtonActionTests
         rig.AssertFrames("fire", "-Space", "idle", "+Space", "held +1", "-Space", "idle -");
     }
 
-    // Through every kind of control, as an action's own and as a modifier.
+    // Through every kind of control, as an action's own and as a modifier, and a release while another key has the keycode.
     [Fact]
     public void Frames_DoNotAllocate()
     {
         ButtonRig rig = new(Map(("fire", ["key:Space", "keycode:w"]), ("save", ["key:Lctrl key:S"]), ("aim", ["mouse:Left mouse:Right"])));
         ButtonAction[] actions = [.. ((string[])["fire", "save", "aim"]).Select(rig.Service.GetButton)];
-        InputBatch batch = Keys("+Space +Z/w -Space -Z +Space -Space +Lctrl +S -Lctrl -S +E/e -E")
+        InputBatch batch = Keys("+Space +Z/w +W/w -W -Space -Z +Space -Space +Lctrl +S -Lctrl -S +E/e -E")
             .Down(MouseButton.Left).Down(MouseButton.Right).Up(MouseButton.Left).Down(MouseButton.Left)
             .Up(MouseButton.Left).Up(MouseButton.Right).Down(Scancode.Lctrl).Down(Scancode.S);
         InputBatch releases = Keys("-Lctrl -S");

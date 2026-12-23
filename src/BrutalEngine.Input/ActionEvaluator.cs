@@ -27,7 +27,9 @@ namespace BrutalEngine.Input;
 /// </para>
 /// <para>
 /// Only the actions of live contexts are evaluated, and the others read idle. The buttons of a context that goes are
-/// released at the start of the next frame, even when it is back by then.
+/// released at the start of the next frame, even when it is back by then. A context that comes ignores what is down: a press
+/// has a bit for each context that ignores it, and so has a control, which a context ignores when it ignores every press
+/// that holds it.
 /// </para>
 /// <para>
 /// There are two sets of results: the frame's, and the last fixed step's. A frame's edges and amounts are also added to what
@@ -48,9 +50,11 @@ internal sealed class ActionEvaluator
     // The map's distinct controls in ascending order, each packed by Pack. The index in here identifies a control below.
     private readonly ulong[] _controls;
 
-    // By control: how many keys or mouse buttons hold it, what it reads, and the button actions that use it.
+    // By control: how many keys or mouse buttons hold it, what it reads, the contexts that ignore that, and the button actions
+    // that use it. A control that nothing holds is never ignored.
     private readonly int[] _holders;
     private readonly float[] _amounts;
+    private readonly ulong[] _ignoredBy;
     private readonly IndexLists<int> _buttonsOf;
 
     // By binding: the controls of its modifiers, its parts with their controls, and its processors.
@@ -81,8 +85,11 @@ internal sealed class ActionEvaluator
     private readonly int[] _repeating;
     private readonly int[] _axes;
 
-    // The scancodes, then the mouse buttons: whether the key or button is down through a press that counted.
+    // The scancodes, then the mouse buttons: whether the key or button is down through a press that counted, and for such a
+    // press the contexts that ignore it and the control of its keycode.
     private readonly bool[] _isCounted = new bool[InputDevices.ScancodeCount + (int)MouseButton.X2 + 1];
+    private readonly ulong[] _pressIgnoredBy = new ulong[InputDevices.ScancodeCount + (int)MouseButton.X2 + 1];
+    private readonly int[] _keycodeControls = new int[InputDevices.ScancodeCount + (int)MouseButton.X2 + 1];
 
     // By AxisComponent: the part of a notch that the wheel has turned so far, negative the other way.
     private readonly float[] _partialNotches = new float[2];
@@ -109,6 +116,7 @@ internal sealed class ActionEvaluator
         _controls = [.. ActionTable.ActionsOf(map).SelectMany(action => action.Bindings).SelectMany(ControlsOf).Distinct().Order()];
         _holders = new int[_controls.Length];
         _amounts = new float[_controls.Length];
+        _ignoredBy = new ulong[_controls.Length];
 
         List<int> axes = [];
         List<int> repeating = [];
@@ -170,9 +178,24 @@ internal sealed class ActionEvaluator
         _bindingProcessorsOf = new(bindings.Count, bindingProcessors);
     }
 
-    /// <summary>Makes a context's actions live.</summary>
+    /// <summary>
+    /// Makes a context's actions live. For them, every key and mouse button that is down is masked until it is released.
+    /// </summary>
     /// <param name="place">The context's place in the map.</param>
-    public void Enter(int place) => _live |= 1UL << place;
+    public void Enter(int place)
+    {
+        ulong context = 1UL << place;
+        _live |= context;
+        for (int control = 0; control < _holders.Length; control++)
+        {
+            _ignoredBy[control] |= _holders[control] > 0 ? context : 0;
+        }
+
+        foreach (ref ulong contexts in _pressIgnoredBy.AsSpan())
+        {
+            contexts |= context;
+        }
+    }
 
     /// <summary>
     /// Ends the time a context's actions are live. Its buttons keep their state until the next <see cref="BeginFrame"/>, and
@@ -241,7 +264,8 @@ internal sealed class ActionEvaluator
 
     /// <summary>
     /// Adds a press to each button action with <see cref="InputActionDefinition.KeyRepeat"/> that the key alone presses: the
-    /// key is a binding's control, not one of its modifiers, and that binding reaches the threshold. A masked key adds none.
+    /// key is a binding's control, not one of its modifiers, and that binding reaches the threshold. A masked key adds none,
+    /// and one that a context ignores adds none there.
     /// </summary>
     /// <param name="scancode">A key that is down.</param>
     /// <param name="keycode">The keycode of its press.</param>
@@ -256,7 +280,8 @@ internal sealed class ActionEvaluator
         int secondKey = IndexOf(Pack(ControlKind.Keycode, keycode.Value));
         foreach (int action in _repeating)
         {
-            ReadOnlySpan<int> bindings = IsLive(action) ? _bindingsOf[action] : [];
+            bool counts = IsLive(action) && (_pressIgnoredBy[(int)scancode] & _contextOf[action]) == 0;
+            ReadOnlySpan<int> bindings = counts ? _bindingsOf[action] : [];
             for (int i = 0; i < bindings.Length; i++)
             {
                 int control = _partsOf[bindings[i]][0].Control;
@@ -327,6 +352,7 @@ internal sealed class ActionEvaluator
         Array.Clear(_isCounted);
         Array.Clear(_holders);
         Array.Clear(_amounts);
+        Array.Clear(_ignoredBy);
         Array.Clear(_partialNotches);
         Array.Clear(_pendingEdges);
         _pendingMotion = Vector2.Zero;
@@ -369,16 +395,37 @@ internal sealed class ActionEvaluator
         }
 
         _isCounted[source] = isDown;
+        _pressIgnoredBy[source] = 0;
+        _keycodeControls[source] = secondControl;
         Hold(control, isDown);
         Hold(secondControl, isDown);
+        if (!isDown && secondControl >= 0 && _holders[secondControl] > 0)
+        {
+            _ignoredBy[secondControl] = IgnoredByAllHoldersOf(secondControl);
+        }
+
         EvaluateButtonsOf(control);
         EvaluateButtonsOf(secondControl);
     }
 
+    // For the control of a keycode, which other keys still hold.
+    private ulong IgnoredByAllHoldersOf(int control)
+    {
+        ulong contexts = ulong.MaxValue;
+        for (int key = 0; key < InputDevices.ScancodeCount; key++)
+        {
+            contexts &= _isCounted[key] && _keycodeControls[key] == control ? _pressIgnoredBy[key] : ulong.MaxValue;
+        }
+
+        return contexts;
+    }
+
+    // Whatever changes, a new press counts in every context, and so does a control that nothing holds.
     private void Hold(int control, bool isDown)
     {
         if (control >= 0)
         {
+            _ignoredBy[control] = 0;
             _holders[control] += isDown ? 1 : -1;
             _amounts[control] = _holders[control] > 0 ? 1f : 0f;
         }
@@ -454,7 +501,7 @@ internal sealed class ActionEvaluator
         float largestMagnitude = 0f;
         foreach (int binding in bindings)
         {
-            Vector2 value = Process(_bindingProcessorsOf[binding], Read(binding), is2D);
+            Vector2 value = Process(_bindingProcessorsOf[binding], ReadBinding(binding, _contextOf[action]), is2D);
             float magnitude = is2D ? ProcessorMath.Length(value) : MathF.Abs(value.X);
             if (magnitude > largestMagnitude)
             {
@@ -466,11 +513,13 @@ internal sealed class ActionEvaluator
         return Process(_actionProcessorsOf[action], largest, is2D);
     }
 
-    private Vector2 Read(int binding)
+    private float Read(int control, ulong context) => (_ignoredBy[control] & context) == 0 ? _amounts[control] : 0f;
+
+    private Vector2 ReadBinding(int binding, ulong context)
     {
         foreach (int modifier in _modifiersOf[binding])
         {
-            if (_amounts[modifier] == 0f)
+            if (Read(modifier, context) == 0f)
             {
                 return Vector2.Zero;
             }
@@ -479,7 +528,7 @@ internal sealed class ActionEvaluator
         Vector2 value = Vector2.Zero;
         foreach ((CompositePart part, int control) in _partsOf[binding])
         {
-            float amount = _amounts[control];
+            float amount = Read(control, context);
             value += part switch
             {
                 CompositePart.Negative or CompositePart.Left => new(-amount, 0f),
