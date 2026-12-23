@@ -665,7 +665,13 @@ public sealed class WorkerTests : IDisposable
             }
         }
 
-        // Some are on their way.
+        // Of these, the workers have what depends on nothing, or have brought it back.
+        for (int number = 1; number <= Count; number++)
+        {
+            _ = Load(number);
+        }
+
+        Database.ProcessCompletions();
         Database.Dispose();
 
         Assert.Empty(problems);
