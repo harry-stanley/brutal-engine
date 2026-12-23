@@ -101,6 +101,24 @@ public sealed class BackendValueTests
     }
 
     [Fact]
+    public void DecoderRequestAndStart()
+    {
+        // The positional shapes from docs/design/audio.md sections 2 and 5.
+        Assert.Equal("System.Int64 StartFrame, System.Int32 Loops, System.Int64 LoopStartFrame", PrimaryConstructor<AudioStreamStart>());
+        Assert.Equal(
+            "BrutalEngine.Audio.AudioCodec Codec, System.IntPtr Data, System.Int64 Length, BrutalEngine.Audio.AudioFormat Format, BrutalEngine.Audio.AudioStreamStart Start, System.Int64 FrameCount",
+            PrimaryConstructor<AudioDecoderRequest>());
+
+        AudioStreamStart start = new(100, -1, 200);
+        AudioDecoderRequest request = new(AudioCodec.Vorbis, 0x1000, 300, new AudioFormat(44_100, 1), start, 400);
+        AssertEqual(request, new AudioDecoderRequest(AudioCodec.Vorbis, 0x1000, 300, new AudioFormat(44_100, 1), new AudioStreamStart(100, -1, 200), 400));
+        AssertNotEqual(request, request with { Data = 0x1001 });
+        AssertNotEqual(request, request with { Start = start with { LoopStartFrame = -1 } });
+        AssertEqual(default, new AudioStreamStart(0, 0, 0));
+        AssertEqual(default, new AudioDecoderRequest(0, 0, 0, default, default, 0));
+    }
+
+    [Fact]
     public void Members_DoNotAllocate()
     {
         // Warm up the exact calls first, so first-use runtime work isn't counted.
