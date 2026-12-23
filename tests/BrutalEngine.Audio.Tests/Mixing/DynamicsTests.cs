@@ -66,26 +66,29 @@ public sealed class DynamicsTests
     [InlineData(AudioEffectKind.Compressor, float.NaN, 255, 1)]
     [InlineData(AudioEffectKind.Compressor, float.PositiveInfinity, 100, 0)]
     [InlineData(AudioEffectKind.Compressor, float.NegativeInfinity, 100, 1)]
+    [InlineData(AudioEffectKind.Compressor, float.NaN, 100, 2)]
     [InlineData(AudioEffectKind.Limiter, float.NaN, 0, 0)]
     [InlineData(AudioEffectKind.Limiter, float.NaN, 255, 1)]
     [InlineData(AudioEffectKind.Limiter, float.PositiveInfinity, 100, 0)]
     [InlineData(AudioEffectKind.Limiter, float.NegativeInfinity, 100, 1)]
+    [InlineData(AudioEffectKind.Limiter, float.NaN, 100, 2)]
     public void NonFinite_Recovers(AudioEffectKind kind, float bad, int frame, int side)
     {
-        // The bad sample is in the second block, in the middle of a burst. It stays bad, and every other sample is the one
-        // that comes out with a 0 in its place.
-        int at = Mixer.BlockSamples + (frame * 2) + side;
+        // The bad sample is in the second block, in the middle of a burst; side 2 stands for one on both sides of the frame. It
+        // stays bad, and every other sample is the one that comes out with a 0 in its place.
+        int count = side == 2 ? 2 : 1;
+        int at = Mixer.BlockSamples + (frame * 2) + (side % 2);
         float[] zeroed = Bursts(8 * Mixer.BlockFrames, 48_000);
-        zeroed[at] = 0f;
+        zeroed.AsSpan(at, count).Clear();
         float[] poisoned = [.. zeroed];
-        poisoned[at] = bad;
+        poisoned.AsSpan(at, count).Fill(bad);
         using BusEffect effect = Make(Typical(kind));
         using BusEffect spared = Make(Typical(kind));
 
         float[] output = BiquadEffectTests.Play(effect, poisoned);
 
-        Assert.Equal(bad, output[at + Delay(kind)]);
-        output[at + Delay(kind)] = 0f;
+        Assert.All(output[(at + Delay(kind))..(at + Delay(kind) + count)], sample => Assert.Equal(bad, sample));
+        output.AsSpan(at + Delay(kind), count).Clear();
         Assert.Equal(BiquadEffectTests.Play(spared, zeroed), output);
     }
 
