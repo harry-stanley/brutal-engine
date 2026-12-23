@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using BrutalEngine.Audio.Internal;
 using BrutalEngine.Audio.Streaming;
 using BrutalEngine.Audio.Threading;
@@ -11,8 +12,8 @@ using BrutalEngine.Core.Memory;
 namespace BrutalEngine.Audio.Tests.Streaming;
 
 /// <summary>
-/// A stream worker with its log and its ring of failures, and the rings of the streams it was given. The test
-/// makes the passes itself.
+/// A stream worker with its log and its ring of failures, and the rings of the streams it was given. Its thread is started
+/// only when a test asks for that; otherwise the test makes the passes itself.
 /// </summary>
 internal sealed class StreamRig : IDisposable
 {
@@ -21,11 +22,12 @@ internal sealed class StreamRig : IDisposable
     private readonly Sink _sink = new();
     private readonly Logger _logger;
 
-    public StreamRig(int failureSlots = 4)
+    public StreamRig(bool runs = false, int passMilliseconds = 10, int failureSlots = 4, Action<Thread>? startThread = null)
     {
         _logger = new Logger(new LoggerOptions { Sinks = [_sink], MinimumLevel = LogLevel.Trace });
         Failures = new ManagedRing<StreamEventEntry>(failureSlots);
-        Worker = new StreamWorker(4, Failures, _logger.CreateCategory("Audio"));
+        Worker = new StreamWorker(
+            4, Failures, _logger.CreateCategory("Audio"), startThread ?? (runs ? null : static _ => { }), passMilliseconds);
     }
 
     public StreamWorker Worker { get; }

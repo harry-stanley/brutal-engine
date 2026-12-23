@@ -1,0 +1,212 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using BrutalEngine.Audio.Streaming;
+using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
+using Xunit;
+
+namespace BrutalEngine.Audio.Tests.Streaming;
+
+/// <summary>The worker with its own thread.</summary>
+public sealed class StreamWorkerThreadTests
+{
+    private static readonly TimeSpan _limit = TimeSpan.FromSeconds(30);
+
+    [Fact]
+    public void Dispose_WaitsForARead()
+    {
+        // The first source's read is held until the disposing thread waits. The second one comes too late for its start.
+        CancellationToken token = TestContext.Current.CancellationToken;
+        using ManualResetEventSlim entered = new();
+        using ManualResetEventSlim gate = new();
+        List<string> calls = [];
+        ScriptedSource held = new("a", calls, 100_000)
+        {
+            OnRead = (before, given) =>
+            {
+                entered.Set();
+                _ = gate.Wait(_limit, token);
+                return given;
+            },
+        };
+        using StreamRig rig = new(runs: true, passMilliseconds: Timeout.Infinite);
+        _ = rig.Add(0, held);
+        bool hasReturned = false;
+        Thread disposer = new(() =>
+        {
+            rig.Worker.Dispose();
+            Volatile.Write(ref hasReturned, true);
+        });
+        try
+        {
+            Assert.True(entered.Wait(_limit, token), "The read didn't come.");
+            _ = rig.Add(1, new ScriptedSource("b", calls, 100_000));
+            disposer.Start();
+            Assert.True(SpinWait.SpinUntil(() => (disposer.ThreadState & (System.Threading.ThreadState.WaitSleepJoin | System.Threading.ThreadState.Stopped)) != 0, _limit));
+            Assert.False(Volatile.Read(ref hasReturned));
+            Assert.Equal(0, held.Disposals);
+        }
+        finally
+        {
+            gate.Set();
+        }
+
+        Assert.True(disposer.Join(_limit), "Dispose didn't return.");
+        Assert.Equal(["a Start 0 0 0", "a Format", "a Read 4096", "a Dispose", "b Dispose"], calls);
+    }
+
+    [Fact]
+    public void Calls_WakeTheThread()
+    {
+        // Without a call that asks for one, no pass ever comes.
+        string? description = null;
+        int starts = 0;
+        using StreamRig rig = new(
+            passMilliseconds: Timeout.Infinite,
+            startThread: thread =>
+            {
+                starts++;
+                thread.Start();
+            });
+        ScriptedSource first = new("a", null, 10)
+        {
+            OnStart = () =>
+            {
+                description = $"{Thread.CurrentThread.Name}, {Thread.CurrentThread.IsBackground}, {Thread.CurrentThread.Priority}";
+                return Result.Success;
+            },
+        };
+        ScriptedSource second = new("b", null, 10);
+
+        AssertSoon(Ended(rig.Add(0, first)));
+        rig.Worker.Release(0);
+        AssertSoon(() => rig.Worker.IsReleased(0));
+        AssertSoon(Ended(rig.Add(0, second)));
+        Thread disposer = new(rig.Worker.Dispose) { IsBackground = true };
+        disposer.Start();
+        Assert.True(disposer.Join(_limit), "Dispose didn't return.");
+
+        // One thread makes every call, the disposals too, and it's neither of this test's.
+        Assert.Equal((1, "BrutalEngine.Audio streams, True, AboveNormal"), (starts, description));
+        Assert.Equal((1, 1), (first.Disposals, second.Disposals));
+        int caller = Assert.Single(first.Threads.Union(second.Threads));
+        Assert.NotEqual(Environment.CurrentManagedThreadId, caller);
+        Assert.NotEqual(disposer.ManagedThreadId, caller);
+
+        static Func<bool> Ended(StreamRing ring) => () => ring.Look(out _) == StreamState.Ended;
+
+        static void AssertSoon(Func<bool> condition) => Assert.True(SpinWait.SpinUntil(condition, _limit), "The thread didn't wake.");
+    }
+
+    [Fact]
+    public void DisposeRightAfterAdd_DisposesTheSource()
+    {
+        // The stop can come at any point of the thread's first pass, and before it. Two seconds are enough on a busy machine.
+        int rounds = 0;
+        var watch = Stopwatch.StartNew();
+        for (; rounds < 1_000 && watch.Elapsed < TimeSpan.FromSeconds(2); rounds++)
+        {
+            ScriptedSource[] sources = [new("a", null, 0), new("b", null, 0)];
+            using (StreamRig rig = new(runs: true))
+            {
+                _ = rig.Add(0, sources[0]);
+                _ = rig.Add(1, sources[1]);
+            }
+
+            Assert.Equal([1, 1], sources.Select(source => source.Disposals));
+        }
+
+        Assert.True(rounds > 0);
+    }
+
+    [Fact]
+    public void Failure_IsThereWithTheState()
+    {
+        // Whoever sees that a stream has failed finds the error. Two seconds are enough on a busy machine.
+        HeapAllocator memory = new();
+        using StreamRig rig = new(runs: true, passMilliseconds: Timeout.Infinite);
+        int rounds = 0;
+        int missing = 0;
+        var watch = Stopwatch.StartNew();
+        for (; rounds < 100_000 && watch.Elapsed < TimeSpan.FromSeconds(2); rounds++)
+        {
+            using StreamRing ring = new(memory);
+            rig.Worker.Add(0, StreamRig.VoiceOf(0), new ScriptedSource("a", null, 0) { OnStart = () => new EngineError(ErrorKind.Io, "no file") }, default, ring);
+            AwaitFast(() => ring.Look(out _) == StreamState.Failed);
+            missing += rig.Failures.TryRead(out _) ? 0 : 1;
+            rig.Worker.Release(0);
+            AwaitFast(() => rig.Worker.IsReleased(0));
+            _ = rig.Failures.TryRead(out _);
+        }
+
+        Assert.Equal(0, missing);
+        Assert.True(rounds > 0);
+
+        // Without the waits of a SpinWait, which come too late to see a gap between two writes.
+        void AwaitFast(Func<bool> condition)
+        {
+            for (uint i = 1; !condition(); i++)
+            {
+                if (i % 4_096 == 0)
+                {
+                    Assert.True(watch.Elapsed < _limit, "The thread didn't come.");
+                    _ = Thread.Yield();
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void RandomStream_ArrivesComplete()
+    {
+        // The worker's own clock fills two rings, and this thread takes pieces of random sizes as they come. Sample i is i + 1.
+        const int Frames = 400_000;
+        using StreamRig rig = new(runs: true);
+        StreamRing[] rings =
+            [rig.Add(0, new ScriptedSource("a", null, Frames, channels: 1)), rig.Add(1, new ScriptedSource("b", null, Frames + 123, channels: 2))];
+        float[] piece = new float[5_000 * 2];
+        long[] seen = [0, 0];
+        bool[] hasEnded = [false, false];
+        long wrong = 0;
+        uint random = 2_463_534_242;
+        var watch = Stopwatch.StartNew();
+        while (hasEnded.Contains(false))
+        {
+            TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+            Assert.True(watch.Elapsed < _limit, $"Only {seen[0]} and {seen[1]} samples came.");
+            bool isIdle = true;
+            for (int i = 0; i < 2; i++)
+            {
+                StreamState state = rings[i].Look(out int there);
+                hasEnded[i] = state == StreamState.Ended && there == 0;
+                if (there == 0)
+                {
+                    continue;
+                }
+
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                int channels = i + 1;
+                int samples = rings[i].Read(piece.AsSpan(0, (1 + (int)(random % 5_000)) * channels)) * channels;
+                for (int sample = 0; sample < samples; sample++)
+                {
+                    wrong += piece[sample].Equals(++seen[i]) ? 0 : 1;
+                }
+
+                isIdle = false;
+            }
+
+            if (isIdle)
+            {
+                _ = Thread.Yield();
+            }
+        }
+
+        Assert.Equal(0, wrong);
+        Assert.Equal([Frames, (Frames + 123) * 2], seen);
+    }
+}

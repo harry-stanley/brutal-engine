@@ -8,49 +8,81 @@ using BrutalEngine.Core.Logging;
 namespace BrutalEngine.Audio.Streaming;
 
 /// <summary>
-/// Reads the sources of an engine's streams into their rings, a little ahead of the audio thread
+/// The thread that reads the sources of an engine's streams into their rings, a little ahead of the audio thread
 /// (docs/design/audio.md section 5, "Rings and the worker's schedule").
 /// </summary>
 /// <remarks>
 /// <para>
-/// The owner thread calls every member but <see cref="RunOnce"/>, which is the stream thread's.
+/// The owner thread calls every member but <see cref="RunOnce"/>, which is the stream thread's. The thread starts with the first
+/// stream, and makes a pass over all of them every 10 ms, or at once when one is added or released. It is a background thread,
+/// so it never keeps a process alive.
 /// </para>
 /// <para>
 /// A slot has one stream at a time. The source is the worker's from <see cref="Add"/> on, and disposed once, on the stream
 /// thread. The ring stays the owner's, who disposes it when <see cref="IsReleased"/> says that the slot is free.
 /// </para>
 /// <para>
-/// <see cref="Add"/> allocates a small record. A pass allocates nothing itself, except for a failure.
+/// <see cref="Add"/> allocates a small record, and the thread with the first one. A pass allocates nothing itself, except for
+/// a failure.
 /// </para>
 /// </remarks>
 internal sealed class StreamWorker : IDisposable
 {
+    private const string ThreadName = "BrutalEngine.Audio streams";
+
     private readonly StreamFeed?[] _feeds;
     private readonly ManagedRing<StreamEventEntry> _failures;
     private readonly LogCategory _log;
-    private bool _isDisposed;
+    private readonly Action<Thread> _startThread;
+    private readonly int _passMilliseconds;
+    private readonly AutoResetEvent _wake = new(initialState: false);
+    private Thread? _thread;
+    private volatile bool _stops;
 
-    /// <summary>Creates a worker with free slots.</summary>
+    /// <summary>Creates a worker with free slots, and no thread.</summary>
     /// <param name="maxStreams">The number of slots, at least 1.</param>
     /// <param name="failures">Where the streams' failures go. The worker is the ring's one producer.</param>
     /// <param name="log">Where an exception from a source's disposal goes.</param>
-    internal StreamWorker(int maxStreams, ManagedRing<StreamEventEntry> failures, LogCategory log)
+    /// <param name="startThread">
+    /// Starts the thread; <see langword="null"/> for <see cref="Thread.Start()"/>. A test that calls <see cref="RunOnce"/> itself
+    /// gives one that does nothing.
+    /// </param>
+    /// <param name="passMilliseconds">The time between two passes; -1 for passes only when a call asks for one.</param>
+    internal StreamWorker(
+        int maxStreams,
+        ManagedRing<StreamEventEntry> failures,
+        LogCategory log,
+        Action<Thread>? startThread = null,
+        int passMilliseconds = 10)
     {
         _feeds = new StreamFeed?[maxStreams];
         _failures = failures;
         _log = log;
+        _startThread = startThread ?? (static thread => thread.Start());
+        _passMilliseconds = passMilliseconds;
     }
 
     /// <summary>Hands a source over, to be started and read on the stream thread.</summary>
     /// <param name="slot">A free slot.</param>
     /// <param name="voice">The voice that a failure names.</param>
-    /// <param name="source">The source.</param>
+    /// <param name="source">The source. If this throws, it stays the caller's, and nothing has changed.</param>
     /// <param name="start">What the source is started with.</param>
     /// <param name="ring">A new ring, which must stay until the slot is free again.</param>
+    /// <exception cref="OutOfMemoryException">There was no memory, or the thread couldn't be started.</exception>
+    /// <exception cref="ThreadStartException">The thread couldn't be started.</exception>
     internal void Add(int slot, AudioVoice voice, IAudioStreamSource source, in AudioStreamStart start, StreamRing ring)
     {
         Debug.Assert(IsReleased(slot), "The caller waits until the slot is free.");
-        Volatile.Write(ref _feeds[slot], new StreamFeed(voice, source, in start, ring, _failures, _log));
+        StreamFeed feed = new(voice, source, in start, ring, _failures, _log);
+        if (_thread is null)
+        {
+            Thread thread = new(Run) { Name = ThreadName, IsBackground = true, Priority = ThreadPriority.AboveNormal };
+            _startThread(thread);
+            _thread = thread;
+        }
+
+        Volatile.Write(ref _feeds[slot], feed);
+        _ = _wake.Set();
     }
 
     /// <summary>
@@ -58,7 +90,11 @@ internal sealed class StreamWorker : IDisposable
     /// slot is free.
     /// </summary>
     /// <param name="slot">The slot.</param>
-    internal void Release(int slot) => Volatile.Read(ref _feeds[slot])?.Release();
+    internal void Release(int slot)
+    {
+        Volatile.Read(ref _feeds[slot])?.Release();
+        _ = _wake.Set();
+    }
 
     /// <summary>Gets whether a slot is free: its source is disposed, and nothing writes to its ring any more.</summary>
     /// <param name="slot">The slot.</param>
@@ -89,20 +125,48 @@ internal sealed class StreamWorker : IDisposable
         }
     }
 
-    /// <summary>Disposes every source. Later calls do nothing, and no other member may be called.</summary>
+    /// <summary>
+    /// Ends the thread and has it dispose every source. Waits for the call it is in, however long that takes, because the source
+    /// may still write to a ring in it. Later calls do nothing, and no other member may be called.
+    /// </summary>
     public void Dispose()
     {
-        if (_isDisposed)
+        if (_stops)
         {
             return;
         }
 
-        _isDisposed = true;
+        // The streams first: a thread that sees the stop makes one more pass, in which it finds all of them released.
         foreach (ref StreamFeed? feed in _feeds.AsSpan())
         {
             Volatile.Read(ref feed)?.Release();
         }
 
-        RunOnce();
+        _stops = true;
+        _ = _wake.Set();
+        if (_thread is { IsAlive: true })
+        {
+            _thread.Join();
+        }
+        else
+        {
+            // Nothing to do without a stream, or a test never started the thread.
+            RunOnce();
+        }
+
+        _wake.Dispose();
+    }
+
+    private void Run()
+    {
+        for (bool isLast = false; !isLast;)
+        {
+            isLast = _stops;
+            RunOnce();
+            if (!isLast)
+            {
+                _ = _wake.WaitOne(_passMilliseconds);
+            }
+        }
     }
 }

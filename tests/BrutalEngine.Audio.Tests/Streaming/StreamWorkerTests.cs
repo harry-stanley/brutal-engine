@@ -387,6 +387,39 @@ public sealed class StreamWorkerTests
     }
 
     [Fact]
+    public void ThreadThatCantStart_LeavesTheSource()
+    {
+        int starts = 0;
+        using StreamRig rig = new(startThread: _ => starts += starts == 0 ? throw new InsufficientMemoryException($"No thread, {++starts}.") : 1);
+        List<string> calls = [];
+        ScriptedSource source = new("a", calls, 10);
+
+        _ = Assert.Throws<InsufficientMemoryException>(() => rig.Add(0, source));
+
+        rig.Worker.RunOnce();
+        Assert.Empty(calls);
+        Assert.True(rig.Worker.IsReleased(0));
+
+        // The next one tries again, and all streams have one thread.
+        StreamRing ring = rig.Add(0, source);
+        _ = rig.Add(1, new ScriptedSource("b", null, 10));
+        rig.Worker.RunOnce();
+        Assert.Equal((2, StreamState.Ended), (starts, ring.Look(out _)));
+    }
+
+    [Fact]
+    public void WithoutAStream_NoThreadStarts()
+    {
+        int starts = 0;
+        using (StreamRig rig = new(startThread: _ => starts++))
+        {
+            rig.Worker.Release(0);
+        }
+
+        Assert.Equal(0, starts);
+    }
+
+    [Fact]
     public void Passes_DoNotAllocate()
     {
         // One stream is read all the time, one is full, one has ended and one has failed.
