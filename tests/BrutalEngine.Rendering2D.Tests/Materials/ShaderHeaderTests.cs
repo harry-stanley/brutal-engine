@@ -154,6 +154,8 @@ public sealed class ShaderHeaderTests
     [InlineData(new uint[] { 44, 2, 0, 92, 1, 0xFF }, 92, 12)] // an empty tag, before a byte that isn't UTF-8
     [InlineData(new uint[] { 40, 4, 12, 44, 2, 0 }, 92, 12)] // an empty tag at the table's end
     [InlineData(new uint[] { 40, 4, 1, 44, 2, 2, 92, 4, 0xFF_A9C3_FF }, 92, 12)] // U+00E9 between two bytes that aren't UTF-8
+    [InlineData(new uint[] { 92, 3, 0xAC82E2 }, 92, 12)] // U+20AC, 3 bytes
+    [InlineData(new uint[] { 92, 4, 0x80989FF0 }, 92, 12)] // U+1F600, 4 bytes
     public void Read_ValidPlaces(uint[] changes, int stringOffset, int stringLength)
     {
         ShaderHeader header = ShaderHeader.Read(Broken("smallest", changes)).Value;
@@ -215,6 +217,9 @@ public sealed class ShaderHeaderTests
     [InlineData("smallest", new uint[] { 92, 1, 0xFF }, ErrorKind.InvalidData, "CompilerTag, 8 bytes from 0 in the string table, expected valid UTF-8")]
     [InlineData("smallest", new uint[] { 99, 2, 0xA9C3 }, ErrorKind.InvalidData, "CompilerTag, 8 bytes from 0 in the string table, expected valid UTF-8")] // cut inside U+00E9
     [InlineData("smallest", new uint[] { 40, 4, 1, 44, 2, 3, 95, 1, 0x80 }, ErrorKind.InvalidData, "CompilerTag, 3 bytes from 1 in the string table, expected valid UTF-8")]
+    [InlineData("smallest", new uint[] { 92, 2, 0x80C0 }, ErrorKind.InvalidData, "CompilerTag, 8 bytes from 0 in the string table, expected valid UTF-8")] // U+0000 in 2 bytes
+    [InlineData("smallest", new uint[] { 92, 3, 0x80A0ED }, ErrorKind.InvalidData, "CompilerTag, 8 bytes from 0 in the string table, expected valid UTF-8")] // U+D800, a surrogate
+    [InlineData("smallest", new uint[] { 92, 4, 0x808090F4 }, ErrorKind.InvalidData, "CompilerTag, 8 bytes from 0 in the string table, expected valid UTF-8")] // U+110000
     public void Read_BrokenField_NamesIt(string name, uint[] changes, ErrorKind kind, string message) =>
         AssertFails(kind, message, Broken(name, changes));
 
@@ -242,6 +247,32 @@ public sealed class ShaderHeaderTests
     [MemberData(nameof(WrongLengths))]
     public void Read_WrongLength_Fails(string name, int length, uint? stringLength, string message) =>
         AssertFails(ErrorKind.InvalidData, message, Broken(name, stringLength is { } value ? [20, 4, value] : [], length));
+
+    // The other payloads' tags are 8 bytes or fewer, near the table's start.
+    [Theory]
+    [InlineData(0, 65_535)]
+    [InlineData(300, 300)]
+    public void Read_LongTag_IsCheckedWhole(int offset, int length)
+    {
+        byte[] payload = new ShaderPayloadBuilder { CompilerTag = new string('a', offset + length) }.Build();
+        ShaderPayloadBuilder.Replace(payload, 40, 4, (uint)offset);
+        ShaderPayloadBuilder.Replace(payload, 44, 2, (uint)length);
+
+        // The bytes beside the tag aren't its own.
+        payload[92 + offset + length] = 0xFF;
+        if (offset > 0)
+        {
+            payload[92 + offset - 1] = 0xFF;
+        }
+
+        Assert.True(ShaderHeader.Read(payload).IsSuccess);
+        foreach (int place in new[] { 0, length - 1 })
+        {
+            byte[] broken = [.. payload];
+            broken[92 + offset + place] = 0xFF;
+            AssertFails(ErrorKind.InvalidData, $"CompilerTag, {length} bytes from {offset} in the string table, expected valid UTF-8", broken);
+        }
+    }
 
     [Fact]
     public void Read_AnyBytes_NeverThrows()
