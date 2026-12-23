@@ -136,6 +136,22 @@ public sealed class SchedulerTests : IDisposable
         Assert.All([2, 4], number => Assert.False(_database.TryGetRecord(Id(number), out _)));
     }
 
+    // As above, and then 7 fails in the turn of asset 3, which has been looked up twice by then.
+    [Fact]
+    public void RestOfAFailedRequest_FailsInItsOwnTurn()
+    {
+        Mount("1:2,3,4 2: 3:6,7 4: 5: 6: 7:");
+        _failing.UnionWith([2, 7]);
+        AssetHandle<Hero> last = Load(3, AssetPriority.Low);
+        _ = Load(1, AssetPriority.High);
+
+        _database.ProcessCompletions();
+
+        Assert.Equal([2, 6, 7], _heroes.Calls.Select(call => Number(call.Id)));
+        Assert.Equal(new EngineError(ErrorKind.Io, Text("dependency {7} failed: no disk"), 7), _database.GetError(last));
+        Assert.All([6, 7], number => Assert.False(_database.TryGetRecord(Id(number), out _)));
+    }
+
     // Asset 4 can't get another reference, so the lookup of asset 1 throws after 3 and 2 were looked up. The second time, the
     // text of the failure can't be made either.
     [Theory]
