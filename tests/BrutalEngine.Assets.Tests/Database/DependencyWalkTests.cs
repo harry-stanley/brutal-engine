@@ -59,6 +59,35 @@ public sealed class DependencyWalkTests : IDisposable
     }
 
     [Theory]
+    [InlineData(2, "3 4 1")]
+    [InlineData(3, "2 4 1")]
+    [InlineData(4, "2 3 1")]
+    public void Find_SkipsALoadedAssetAnywhereInAList(int loaded, string expected)
+    {
+        Catalogue catalogue = Read("1:2,3,4 2: 3: 4:");
+        catalogue.Loaded.Add(Id(loaded));
+
+        Assert.Equal(Ids(expected), DependencyWalk.Find(Id(1), catalogue).Value.Assets);
+    }
+
+    // Asset n depends on the next 100. A closure for each of the 95,000 steps would take over 3 MB.
+    [Fact]
+    public void Find_AllocatesNoClosures()
+    {
+        const int Count = 1_000;
+        Catalogue catalogue = Read([.. Enumerable.Range(1, Count).Select(number =>
+            Entry(number, "hero", [.. Enumerable.Range(number + 1, Math.Min(100, Count - number))]))]);
+        _ = DependencyWalk.Find(Id(1), catalogue).Value;
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        DependencyWalk.Plan plan = DependencyWalk.Find(Id(1), catalogue).Value;
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(Count, plan.Assets.Count);
+        Assert.InRange(allocated, 1, 1_000_000);
+    }
+
+    [Theory]
     [InlineData("two", "1:2 2:1", 1, "asset {1}: it depends on itself: {1} -> {2} -> {1}")]
     [InlineData("two, from the higher", "1:2 2:1", 2, "asset {2}: it depends on itself: {1} -> {2} -> {1}")]
     [InlineData("three", "1:3 2:1 3:2", 1, "asset {1}: it depends on itself: {1} -> {3} -> {2} -> {1}")]

@@ -28,7 +28,7 @@ internal static class DependencyWalk
     // The most ids of one path in a message.
     private const int MaxNamedIds = 16;
 
-    /// <summary>What the walk asks about assets.</summary>
+    /// <summary>What the walk asks about assets. Every answer has to stay the same for a whole walk.</summary>
     internal interface ICatalogue
     {
         /// <summary>Whether an asset is loaded. The walk doesn't go into it then: its dependencies are loaded too.</summary>
@@ -55,7 +55,7 @@ internal static class DependencyWalk
 
         /// <summary>Gets the ids an asset depends on.</summary>
         /// <param name="id">The id of an asset that a mounted pack has.</param>
-        /// <returns>The ids, in ascending order. The same ones for the whole walk.</returns>
+        /// <returns>The ids, in ascending order.</returns>
         public ReadOnlySpan<AssetId> GetDependencies(AssetId id);
     }
 
@@ -101,7 +101,9 @@ internal static class DependencyWalk
             AssetId dependency = dependencies[next];
             if (open.Contains(dependency))
             {
-                IEnumerable<AssetId> cycle = path.Select(step => step.Id).SkipWhile(step => step != dependency);
+                // A copy: a lambda that captured the loop's variable would cost an allocation in every step.
+                AssetId start = dependency;
+                IEnumerable<AssetId> cycle = path.Select(step => step.Id).SkipWhile(step => step != start);
                 return Nest(id, dependency, dependants, Cycle(dependency, [.. cycle]));
             }
 
