@@ -252,6 +252,24 @@ public sealed class SourceImportFailureTests
             result.Diagnostics[^1]);
     }
 
+    [Fact]
+    public void DroppedDiagnostics_AreCountedAfterAnException()
+    {
+        SourceImportResult result = Run(context =>
+        {
+            for (int i = 1; i <= 1002; i++)
+            {
+                context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = $"number {i}" });
+            }
+
+            throw new TimeoutException("too slow");
+        });
+
+        Assert.Equal(1002, result.Diagnostics.Count);
+        Assert.Equal("BEC0002", result.Diagnostics[1000].Code);
+        Assert.Equal("not listed: 2 more that the import reported", result.Diagnostics[1001].Message);
+    }
+
     /// <summary>An importer that throws from one of its two methods, in the middle of what it does.</summary>
     [Theory]
     [InlineData("normalize", "timeout", ErrorKind.Unspecified, "System.TimeoutException: too slow")]
@@ -422,13 +440,14 @@ public sealed class SourceImportFailureTests
         using ManualResetEventSlim entered = new();
         using ManualResetEventSlim released = new();
         SourceImportResult result = null!;
+        ImportDiagnostic late = new() { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = "the last layer is empty" };
         Exception? refused = null;
         bool hasReturned = false;
         Thread? leftBehind = null;
         Thread run = new(() => result = Run(context =>
         {
-            // The context copies the dependencies during the call.
-            ImportOutput output = Output(_main, []) with { Dependencies = new BlockingList(entered, released) };
+            // The context copies the dependencies during the call. Another call can be made inside it, on the same thread.
+            ImportOutput output = Output(_main, []) with { Dependencies = new BlockingList(entered, released, () => context.Report(late)) };
             leftBehind = new Thread(() => refused = Record.Exception(() => context.AddOutput(output)));
             leftBehind.Start();
             entered.Wait(TestContext.Current.CancellationToken);
@@ -446,6 +465,7 @@ public sealed class SourceImportFailureTests
         Assert.Null(result.Error);
         Assert.Null(refused);
         Assert.Equal([string.Empty], result.Outputs.Select(o => o.Name));
+        Assert.Equal(late, Assert.Single(result.Diagnostics));
     }
 
     /// <summary>
@@ -911,9 +931,9 @@ public sealed class SourceImportFailureTests
         IEnumerator IEnumerable.GetEnumerator() => throw exception;
     }
 
-    /// <summary>Dependencies, none in fact, that keep whoever copies them waiting.</summary>
+    /// <summary>Dependencies, none in fact, that keep whoever copies them waiting, and then do one thing more.</summary>
     [SuppressMessage("Naming", "CA1710:Identifiers should have correct suffix", Justification = "A list, not a collection of its own kind.")]
-    private sealed class BlockingList(ManualResetEventSlim entered, ManualResetEventSlim released) : IReadOnlyList<AssetId>
+    private sealed class BlockingList(ManualResetEventSlim entered, ManualResetEventSlim released, Action last) : IReadOnlyList<AssetId>
     {
         public int Count => 0;
 
@@ -923,6 +943,7 @@ public sealed class SourceImportFailureTests
         {
             entered.Set();
             released.Wait();
+            last();
             yield break;
         }
 
