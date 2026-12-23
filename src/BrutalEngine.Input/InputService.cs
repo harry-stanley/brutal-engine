@@ -35,7 +35,8 @@ namespace BrutalEngine.Input;
 /// </para>
 /// <para>
 /// A settings menu calls <see cref="StartRebind"/> to learn which control the player presses next, and gives it to
-/// <see cref="SetBinding"/>. Until the press every action reads idle.
+/// <see cref="SetBinding"/>. Until the press every action reads idle. <see cref="ResetBinding"/> and
+/// <see cref="ResetBindings"/> bring the map's controls back.
 /// </para>
 /// <para>
 /// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>
@@ -59,9 +60,9 @@ namespace BrutalEngine.Input;
 /// naming it when called from another thread, in every build, before it checks its arguments.
 /// </para>
 /// <para>
-/// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/> and <see cref="SetBinding"/> allocate, so they don't
-/// belong in a frame of gameplay. No other member allocates, except when it throws. The service holds no native resource,
-/// so there is nothing to dispose.
+/// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/>, <see cref="SetBinding"/>, <see cref="ResetBinding"/> and
+/// <see cref="ResetBindings"/> allocate, so they don't belong in a frame of gameplay. No other member allocates, except when
+/// it throws. The service holds no native resource, so there is nothing to dispose.
 /// </para>
 /// </remarks>
 public sealed partial class InputService

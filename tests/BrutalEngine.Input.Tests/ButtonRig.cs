@@ -140,6 +140,7 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
     /// <c>held +1 | idle</c>. A call is <c>step</c>, <c>rebase</c>, <c>push menu</c>, <c>pop menu</c>, or a frame's events.
     /// <c>listen jump key:W</c> starts a rebind of the action's first binding that ignores the controls after it, and
     /// <c>cancel</c> cancels that. <c>set move 0 Up key:W</c> binds a slot to a control, and <c>none</c> unbinds it.
+    /// <c>reset move 0 Up</c> takes that back, and <c>reset</c> alone every change.
     /// </summary>
     public void AssertBothViews(string action, params string[] callsAndReads)
     {
@@ -177,6 +178,12 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
             case "set":
                 BindingSlot slot = RebindTests.Slot(Service, string.Join(' ', words[1..^1]));
                 Service.SetBinding(slot, words[^1] == "none" ? default : Control(words[^1]));
+                break;
+            case "reset" when words.Length == 1:
+                Service.ResetBindings();
+                break;
+            case "reset":
+                Service.ResetBinding(RebindTests.Slot(Service, string.Join(' ', words[1..])));
                 break;
             default:
                 Frame(call);

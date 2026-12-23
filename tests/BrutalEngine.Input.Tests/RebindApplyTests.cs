@@ -187,6 +187,12 @@ public sealed class RebindApplyTests
 
         Assert.Equal(parameter, e.ParamName);
         Assert.Contains(message, e.Message, StringComparison.Ordinal);
+        if (parameter == "slot")
+        {
+            ArgumentException reset = Assert.Throws<ArgumentException>(() => service.ResetBinding(target));
+            Assert.Equal((e.ParamName, e.Message), (reset.ParamName, reset.Message));
+        }
+
         Assert.Same(bindings, service.Bindings);
         rig.AssertFrames("jump", "", "held", "-J", "idle -", "+J", "held +1");
     }
@@ -230,6 +236,11 @@ public sealed class RebindApplyTests
         // A slot that has been changed can still change.
         rig.Call("set a63 15 Right key:L");
         rig.AssertFrames("a63", "+K", "0 0", "+L", "1 0");
+
+        // One that is reset makes room for another.
+        rig.Call("reset a63 15 Right");
+        rig.Call("set jump 0 key:W");
+        rig.AssertFrames("jump", "", "idle -", "-W +W", "held +1");
     }
 
     [Fact]
@@ -281,7 +292,7 @@ public sealed class RebindApplyTests
             StringComparison.Ordinal);
     }
 
-    // Changes, a menu that opens and closes, and few controls, so that slots share them; W and E both have the keycode w. The
+    // Changes, resets, a menu that opens and closes, and few controls, so that slots share them; W and E both have the keycode w. The
     // model keeps times and no flags: a slot reads the presses that are later than its last change and than the moment its
     // context got to see the control. A modifier has no change of its own.
     [Fact]
@@ -291,6 +302,7 @@ public sealed class RebindApplyTests
         string[] events = ["+W/w", "-W/w", "+E/w", "-E/w", "+mouse:Left", "-mouse:Left"];
         (string Name, string Context, string Modifier)[] slots =
             [("jump 0", "game", ""), ("jump 1", "game", ""), ("run 0", "game", ""), ("save 0", "game", "key:E"), ("ok 0", "menu", ""), ("ok 1", "menu", "")];
+        string[] defaults = ["key:W", "mouse:Left", "keycode:w", "mouse:Left", "key:W", "keycode:w"];
         string[] actions = ["jump", "run", "save", "ok"];
         var genCall = Gen.Select(Gen.Int[0, 7], Gen.Int[0, slots.Length - 1], Gen.Int[0, controls.Length - 1]);
         (int ignoredByOne, int released) = (0, 0);
@@ -298,7 +310,7 @@ public sealed class RebindApplyTests
         Gen.Select(genCall, Gen.Int[0, events.Length - 1].Array[0, 4]).Array[1, 15].Sample(frames =>
         {
             ButtonRig rig = new(Parse("game: jump key:W or mouse:Left; run keycode:w; save key:E mouse:Left | menu: ok key:W or keycode:w"));
-            string[] bound = ["key:W", "mouse:Left", "keycode:w", "mouse:Left", "key:W", "keycode:w"];
+            string[] bound = [.. defaults];
             int[] changed = new int[slots.Length];
             Dictionary<string, (int Time, string[] Controls)> held = [];
             Dictionary<(string Context, string Control), int> shown = [];
@@ -309,10 +321,10 @@ public sealed class RebindApplyTests
             foreach (((int kind, int slot, int control), int[] batch) in frames)
             {
                 now++;
-                if (kind < 4)
+                if (kind is < 4 or 5)
                 {
-                    string next = controls[control] == slots[slot].Modifier ? "none" : controls[control];
-                    rig.Call($"set {slots[slot].Name} {next}");
+                    string next = kind == 5 ? defaults[slot] : controls[control] == slots[slot].Modifier ? "none" : controls[control];
+                    rig.Call(kind == 5 ? $"reset {slots[slot].Name}" : $"set {slots[slot].Name} {next}");
                     changed[slot] = next == bound[slot] ? changed[slot] : now;
                     bound[slot] = next;
                 }
