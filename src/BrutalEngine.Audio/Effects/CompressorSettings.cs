@@ -16,7 +16,7 @@ namespace BrutalEngine.Audio.Effects;
 /// </param>
 /// <param name="AttackMs">
 /// The time constant, in milliseconds, with which the reduction sets in when the sound gets louder, from 0.1 to 100: after
-/// this time 63 % of it is in. A shorter peak passes nearly unreduced.
+/// this time 63 % of it is in. A much shorter peak passes nearly unreduced.
 /// </param>
 /// <param name="ReleaseMs">
 /// The time constant, in milliseconds, with which the reduction fades when the sound gets quieter, from 10 to 2,000: after

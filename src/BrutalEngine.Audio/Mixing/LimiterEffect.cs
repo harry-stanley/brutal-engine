@@ -40,7 +40,8 @@ internal sealed unsafe class LimiterEffect : BusEffect
     private float _ceiling;
     private double _release;
 
-    // A double, because with a long release and a high sample rate a frame changes it by less than a float can hold.
+    // A double: a float would stop on its way back to 1, where a frame changes it by less than it can hold. With a release of
+    // 1 s at 192,000 Hz it stops at 0.994, and a quiet bus never comes out unchanged again.
     private double _gain;
 
     // The place in the delay line of its oldest frame, where the next one goes; and the first of the peaks and their number.
