@@ -18,7 +18,8 @@ namespace BrutalEngine.Audio.Effects;
 /// <para>
 /// A plain value: the factories check nothing except a null name. The ranges of the settings, and the grammar
 /// <c>[a-z0-9._-]{1,64}</c> of a custom effect's name, are the ones <see cref="AudioMixerSetup.FromJson"/> and
-/// <see cref="IAudioEngine.SetBusEffect"/> check. The engine runs all kinds but the reverb and custom effects so far.
+/// <see cref="IAudioEngine.SetBusEffect"/> check. The engine runs all kinds but the reverb so far, a custom effect
+/// only with a factory from <see cref="IAudioEngine.ApplySetup"/>.
 /// </para>
 /// <para>
 /// Equality compares the kind and that kind's payload; names compare ordinally, so their case counts. Immutable and safe

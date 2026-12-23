@@ -88,6 +88,9 @@ public sealed class AudioEngine : IAudioEngine
     private readonly HandleAllocator _scopes;
     private readonly INativeAllocator _allocator;
     private readonly LogCategory _log;
+
+    // The game's effects that aren't disposed yet, wherever they are by now: the graphs' slots belong to the audio thread.
+    private readonly List<CustomBusEffect> _customEffects = [];
     private BusTable _buses;
     private AudioTime _time;
     private bool _disposed;
@@ -123,7 +126,7 @@ public sealed class AudioEngine : IAudioEngine
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, _log);
-            graph = new BusGraph(buses, _buses, allocator, _makeEffect);
+            graph = new BusGraph(buses, _buses, allocator, (bus, slot) => _makeEffect(bus.Effects[slot]));
             _mixer = new Mixer(_commands, _voices, _sources, _effects, graph, _outputFormat.SampleRate, allocator);
         }
         catch
@@ -136,7 +139,7 @@ public sealed class AudioEngine : IAudioEngine
             throw;
         }
 
-        WarnOfCustomEffects(buses);
+        WarnOfMissingFactories(buses, graph);
     }
 
     /// <summary>Gets the backend the engine was created with.</summary>
@@ -244,6 +247,7 @@ public sealed class AudioEngine : IAudioEngine
 
         Collect();
         _effects.CollectDone();
+        ReportCustomEffects();
         _time = _mixer.NextFrame;
     }
 
@@ -437,13 +441,13 @@ public sealed class AudioEngine : IAudioEngine
         // What can fail comes first, so a call that throws leaves no effect, no memory and no command behind.
         _staging.EnsureRoom();
         BusTable table = new(setup, buses.Value, _buses);
-        BusGraph graph = new(buses.Value, table, _allocator, _makeEffect);
+        BusGraph graph = new(buses.Value, table, _allocator, (bus, slot) => _makeEffect(bus.Effects[slot]) ?? MakeCustomEffect(bus, slot, customEffects));
         AudioCommand command = new() { Kind = AudioCommandKind.ReplaceGraph };
         command.Parameters[AudioCommand.EffectWord] = (uint)_effects.AddGraph(graph);
         _staging.Stage(in command);
         table.HandOut(_buses);
         _buses = table;
-        WarnOfCustomEffects(buses.Value);
+        WarnOfMissingFactories(buses.Value, graph);
         return Result.Success;
     }
 
@@ -472,6 +476,7 @@ public sealed class AudioEngine : IAudioEngine
         _sources.Dispose();
         _mixer.Buses.Dispose();
         _effects.Dispose();
+        ReportCustomEffects();
         _voices.Dispose();
         _mixer.Dispose();
         _staging.Dispose();
@@ -585,18 +590,55 @@ public sealed class AudioEngine : IAudioEngine
     private static EngineError NoFreePlace() =>
         new(ErrorKind.Unavailable, $"{EffectTable.Places} effect changes are waiting for the mixer");
 
-    private void WarnOfCustomEffects(ReadOnlySpan<ResolvedBus> buses)
+    // Makes the effect that a setup names, ready for its first block, or returns null when the game has no factory for it.
+    private CustomBusEffect? MakeCustomEffect(AudioBusSetup bus, int slot, IReadOnlyDictionary<string, Func<IAudioEffect>>? factories)
     {
-        foreach (ResolvedBus bus in buses)
+        AudioEffectSettings settings = bus.Effects[slot];
+        if (settings.Kind != AudioEffectKind.Custom || factories is null || !factories.TryGetValue(settings.CustomName, out Func<IAudioEffect>? factory))
         {
-            for (int slot = 0; slot < bus.Bus.Effects.Count; slot++)
+            return null;
+        }
+
+        IAudioEffect effect = factory() ?? throw new InvalidOperationException($"The factory of the custom effect '{settings.CustomName}' returned null.");
+        CustomBusEffect custom = new(effect, settings.CustomName, bus.Name, slot, _log);
+        try
+        {
+            _customEffects.Add(custom);
+            effect.Prepare(_outputFormat, Mixer.BlockFrames);
+            return custom;
+        }
+        catch
+        {
+            custom.Dispose();
+            throw;
+        }
+    }
+
+    private void WarnOfMissingFactories(ReadOnlySpan<ResolvedBus> buses, BusGraph graph)
+    {
+        for (int i = 0; i < buses.Length; i++)
+        {
+            AudioBusSetup bus = buses[i].Bus;
+            for (int slot = 0; slot < bus.Effects.Count; slot++)
             {
-                if (bus.Bus.Effects[slot].Kind == AudioEffectKind.Custom)
+                if (bus.Effects[slot].Kind == AudioEffectKind.Custom && graph.IsEmpty(i, slot))
                 {
-                    _log.Warning($"Bus '{bus.Bus.Name}' has the custom effect '{bus.Bus.Effects[slot].CustomName}' in slot {slot}, which the engine can't make, so the slot passes sound through.");
+                    _log.Warning($"Bus '{bus.Name}' has the custom effect '{bus.Effects[slot].CustomName}' in slot {slot}, but there is no factory for it, so the slot passes sound through.");
                 }
             }
         }
+    }
+
+    // Comes after what is replaced was disposed, so that the engine lets go of a game's object in the same update. What an
+    // effect threw in its last block can be read by then.
+    private void ReportCustomEffects()
+    {
+        foreach (CustomBusEffect effect in _customEffects)
+        {
+            effect.Report();
+        }
+
+        _ = _customEffects.RemoveAll(static effect => effect.IsDisposed);
     }
 
     // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.

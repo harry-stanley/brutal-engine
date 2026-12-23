@@ -337,8 +337,10 @@ public interface IAudioEngine : IDisposable
     /// </summary>
     /// <param name="setup">The new setup. <see cref="Setup"/> returns it from now on, until an effect changes.</param>
     /// <param name="customEffects">
-    /// Makes the custom effects that the setup names. Not used yet: every custom effect logs a <c>Warning</c> and passes the
-    /// sound through.
+    /// Makes the custom effects that the setup names: for each name a factory, which returns a new effect at every call and
+    /// doesn't call the engine. They are called before anything changes, in the order of the setup's buses and their slots, and
+    /// neither they nor the dictionary are kept. For a name without a factory, and with <see langword="null"/> for any name,
+    /// each slot that has it logs a <c>Warning</c> and passes the sound through.
     /// </param>
     /// <returns>
     /// Success, or an error, with which nothing changes: <see cref="ErrorKind.InvalidData"/> for a setup that breaks a rule,
@@ -358,7 +360,13 @@ public interface IAudioEngine : IDisposable
     /// </para>
     /// <para>
     /// An effect goes on with the new settings if its bus had one of the same kind in the same slot. It keeps what it remembers
-    /// of past sound, unless its bus has another parent. Every other effect starts as if silence had come before it.
+    /// of past sound, unless its bus has another parent. Every other effect starts as if silence had come before it. A custom
+    /// effect is always made again, because the code behind its name may be another by now.
+    /// </para>
+    /// <para>
+    /// The engine owns the custom effects that the factories return. When one throws on the audio thread, its bus is silent for
+    /// that block, and then the slot passes the sound through until the next call. The next <see cref="Update"/> logs the
+    /// exception at <c>Error</c>, and so is one logged that an effect throws when it is disposed.
     /// </para>
     /// <para>
     /// Allocates the new buses and effects. The first <see cref="Update"/> after the mixer has let go of the old ones disposes
@@ -368,9 +376,13 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="Core.WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="setup"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A factory returned <see langword="null"/>; the message names the effect. This, and whatever a factory or
+    /// <see cref="IAudioEffect.Prepare"/> throws, reaches the caller. Nothing changes, and the effects made so far are disposed.
+    /// </exception>
     /// <exception cref="OutOfMemoryException">
     /// There was no memory for the buses or an effect, or the call was one more than the queue holds and it couldn't grow.
-    /// Nothing changes.
+    /// Nothing changes, and the effects made so far are disposed.
     /// </exception>
     public Result ApplySetup(AudioMixerSetup setup, IReadOnlyDictionary<string, Func<IAudioEffect>>? customEffects);
 }
