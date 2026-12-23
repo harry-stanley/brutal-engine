@@ -56,6 +56,8 @@ public sealed partial class AssetDatabase
     /// loader returns <see langword="null"/> as the object, or throws, which is also logged as an error with the stack.
     /// </item>
     /// </list>
+    /// When the message about a dependency can't be made, as when memory runs out, the error is
+    /// <see cref="ErrorKind.Unspecified"/> with a fixed text.
     /// </returns>
     /// <remarks>
     /// <para>

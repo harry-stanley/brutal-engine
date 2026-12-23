@@ -100,8 +100,9 @@ public sealed partial class AssetDatabase
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <returns>
-    /// One of the errors that <see cref="LoadNow"/> lists, from the fourth on; or <see cref="ErrorKind.Unspecified"/> with
-    /// the text of an exception that got out of the load (<see cref="ProcessCompletions"/>), or a fixed text when not even
+    /// One of the errors that <see cref="LoadNow"/> lists, from the fourth on. An asset that waits for a dependency which
+    /// fails has that one's error, also when its own content would be refused, because that is looked at only once nothing it
+    /// needs is missing. Or <see cref="ErrorKind.Unspecified"/> with the text of an exception that got out of the load (<see cref="ProcessCompletions"/>), or a fixed text when not even
     /// that could be made.
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>

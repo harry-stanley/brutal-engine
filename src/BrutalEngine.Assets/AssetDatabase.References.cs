@@ -86,8 +86,9 @@ public sealed partial class AssetDatabase
 
     /// <summary>
     /// Gets how many references an asset has: its loads and the references added to it, less the ones given back, and one
-    /// for each asset that depends on it, from the moment that one's load needs it until it's unloaded or has failed.
-    /// Allocates nothing.
+    /// for each asset that depends on it, from the moment that one's load is looked up until it's unloaded or has failed.
+    /// With an <see cref="AssetDatabaseOptions.WorkerCount"/> of 0, an asset that waits gives its references back when what it
+    /// was looked up for fails, and takes them again in its own turn if it's queued itself. Allocates nothing.
     /// </summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
