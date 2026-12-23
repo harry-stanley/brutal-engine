@@ -110,7 +110,10 @@ public sealed partial class InputService
     /// <para>
     /// The change applies at the call and shows at the next <see cref="BeginFrame"/>: <see cref="Frame"/> keeps what it read
     /// until then. In that frame a button of the context that was still pressed has its release edge, and from then on every
-    /// action of the context reads idle. A <see cref="BeginFixedStep"/> before that already reads 0 for the context's axes.
+    /// action of the context reads idle. In a <see cref="BeginFixedStep"/> before that frame the context's axes already read 0,
+    /// while a button that was pressed still reads as pressed.
+    /// </para>
+    /// <para>
     /// A context that is pushed back before the next frame starts over all the same: its buttons have the release edge, and it
     /// ignores what is down.
     /// </para>
