@@ -5,8 +5,8 @@ namespace BrutalEngine.Platform;
 /// <summary>The part every platform event has: its kind, its window and when it was translated.</summary>
 /// <param name="Kind">What the event reports, which decides its payload.</param>
 /// <param name="Window">
-/// The window the event is for. Default for <see cref="PlatformEventKind.QuitRequested"/> and the <c>Display*</c>
-/// kinds; never default for a <c>Window*</c> kind; either for key, text and mouse kinds.
+/// The window the event is for. Default for <see cref="PlatformEventKind.QuitRequested"/>, the <c>Display*</c> kinds and
+/// the <c>Gamepad*</c> kinds; never default for a <c>Window*</c> kind; either for key, text and mouse kinds.
 /// </param>
 /// <param name="Timestamp">
 /// When the backend's pump translated the event: <see cref="System.TimeProvider.GetTimestamp"/> of the platform's
