@@ -9,7 +9,7 @@ internal enum CookFindings
     /// <summary>Nothing went wrong.</summary>
     None = 0,
 
-    /// <summary>The folder, a source file or an importer assembly is missing.</summary>
+    /// <summary>The folder, a source file, an importer assembly or a reference pack is missing.</summary>
     MissingInput = 1,
 
     /// <summary>Another run holds the cache.</summary>
@@ -21,7 +21,7 @@ internal enum CookFindings
     /// <summary>The run was cancelled.</summary>
     Cancelled = 8,
 
-    /// <summary>The pack, a sidecar or the cache couldn't be written.</summary>
+    /// <summary>The pack, its manifest, a sidecar or the cache couldn't be written.</summary>
     OutputFailed = 16,
 
     /// <summary>An asset has an error, or a warning that counts as one.</summary>

@@ -11,8 +11,8 @@ internal static class AssetsArguments
     /// <summary>The end of each verb's usage text.</summary>
     public const string ExitCodes = """
         Exit codes (the cook tool's, plus the assets verbs' from 7 up):
-           0 success          3 <assets-dir>, a source file or an --importers assembly is missing
-           4 the pack, a .meta file or the cache can't be written                  5 internal error, or an importer clash
+           0 success          3 <assets-dir>, a source file, an --importers assembly or a --reference-pack file is missing
+           4 the pack, its manifest, a .meta file or the cache can't be written    5 internal error, or an importer clash
            6 --locked found a .meta file to create, move or change (nothing was written)
            7 asset errors (diagnostics name each)    8 the cache is in use by another run    9 cancelled    64 usage error
         """;

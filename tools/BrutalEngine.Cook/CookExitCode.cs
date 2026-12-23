@@ -15,22 +15,27 @@ internal enum CookExitCode
 
     /// <summary>
     /// An input doesn't exist or can't be read: a shader source or manifest; the folder to archive, a file in it, or a link,
-    /// which an archive can't hold; or what an asset verb is given to cook.
+    /// which an archive can't hold; or a folder or file that an asset verb is given.
     /// </summary>
     InputNotFound = 3,
 
-    /// <summary>The output directory couldn't be created, or an output file couldn't be written.</summary>
+    /// <summary>
+    /// The output directory couldn't be created, or an output file couldn't be written. For an asset verb: the pack, its
+    /// manifest, a <c>.meta</c> file or the cache.
+    /// </summary>
     OutputFailed = 4,
 
     /// <summary>
     /// The Slang runtime failed to load, a Slang global session or compile request couldn't be created, Slang has no
-    /// <c>spirv_1_6</c> profile, or it produced no code for an entry point.
+    /// <c>spirv_1_6</c> profile, or it produced no code for an entry point. For an asset verb: an internal error, or two
+    /// importers that claim the same id or extension.
     /// </summary>
     ToolFailure = 5,
 
     /// <summary>
     /// <c>shader --check</c> found a cooked output that is missing, unreadable or differs by a byte from the file on
-    /// disk. Each such file was named on standard error, and nothing was written.
+    /// disk. Each such file was named on standard error, and nothing was written. For an asset verb: <c>--locked</c> found a
+    /// <c>.meta</c> file to create, move or change, and nothing was written.
     /// </summary>
     CheckFailed = 6,
 
