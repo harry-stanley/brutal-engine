@@ -49,14 +49,15 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
 
     // SDL's own periods: 1,024 frames up to 48,000 Hz and 4,096 above 96,000, at 44,100 Hz or more. The dummy driver prefers
     // 44,100 Hz, unless another user of SDL has opened the device with more. A period in the request goes to SDL as a hint,
-    // which is gone again once the device is open.
+    // which is gone again once the device is open. BufferFrames is the period in frames of Format's rate, rounded up.
     [Theory]
-    [InlineData(8_000, null, null, 8_000, 1024)]
-    [InlineData(22_050, null, null, 22_050, 1024)]
+    [InlineData(8_000, null, null, 8_000, 186)]
+    [InlineData(8_000, 64, null, 8_000, 12)]
+    [InlineData(22_050, null, null, 22_050, 512)]
     [InlineData(48_000, null, null, 48_000, 1024)]
     [InlineData(192_000, null, null, 192_000, 4096)]
     [InlineData(null, null, null, 44_100, 1024)]
-    [InlineData(null, null, 384_000, 48_000, 4096)]
+    [InlineData(null, null, 384_000, 48_000, 512)]
     [InlineData(48_000, 1, null, 48_000, 1)]
     [InlineData(48_000, 64, null, 48_000, 64)]
     [InlineData(48_000, 8_192, null, 48_000, 8_192)]
@@ -109,11 +110,15 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1024, 64, 1024)]
-    [InlineData(0, 64, 64)]
-    [InlineData(0, null, 0)]
-    public void ChooseBufferFrames_Table(int reported, int? requested, int expected) =>
-        Assert.Equal(expected, SdlAudioDevice.ChooseBufferFrames(reported, requested));
+    [InlineData(1024, 48_000, 48_000, 64, 1024)]
+    [InlineData(1024, 48_000, 22_050, 64, 471)]
+    [InlineData(1024, 44_100, 192_000, null, 4459)]
+    [InlineData(int.MaxValue, 8_000, 192_000, null, int.MaxValue)]
+    [InlineData(0, 48_000, 8_000, 64, 64)]
+    [InlineData(0, 48_000, 8_000, null, 0)]
+    [InlineData(1024, 0, 8_000, 64, 64)]
+    public void ChooseBufferFrames_Table(int reported, int reportedRate, int rate, int? requested, int expected) =>
+        Assert.Equal(expected, SdlAudioDevice.ChooseBufferFrames(reported, reportedRate, rate, requested));
 
     [Theory]
     [InlineData(8_000, 44_100, 8_000)]

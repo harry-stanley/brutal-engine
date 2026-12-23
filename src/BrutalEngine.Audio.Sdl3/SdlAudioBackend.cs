@@ -14,9 +14,9 @@ namespace BrutalEngine.Audio.Sdl3;
 /// <para>
 /// <see cref="IAudioBackend.OpenDevice"/> opens the system's default device, one at a time, at the rate asked for or, without
 /// one, at the device's own if that is from 22,050 to 192,000 Hz and at 48,000 Hz otherwise. The period asked for goes to SDL
-/// as its <c>SDL_AUDIO_DEVICE_SAMPLE_FRAMES</c> hint; a value that hint has already, from the environment or another user of
-/// SDL, wins and stays. <see cref="IAudioDevice.BufferFrames"/> says what came of it. SDL moves the sound along when the
-/// system's default device changes.
+/// as its <c>SDL_AUDIO_DEVICE_SAMPLE_FRAMES</c> hint, which counts at the hardware's rate; a value that hint has already, from
+/// the environment or another user of SDL, wins and stays. <see cref="IAudioDevice.BufferFrames"/> says what came of it, in
+/// frames of <see cref="IAudioDevice.Format"/>'s rate. SDL moves the sound along when the system's default device changes.
 /// </para>
 /// <para>
 /// After an exception from the renderer the device plays silence. <see cref="IAudioDevice.Poll"/> logs that exception, and

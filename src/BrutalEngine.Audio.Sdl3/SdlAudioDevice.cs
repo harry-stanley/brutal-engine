@@ -90,7 +90,10 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     /// <summary>The rate asked for, or the device's preferred one, and 2 channels; SDL converts to the hardware's.</summary>
     public AudioFormat Format => OnOwner(_format, "IAudioDevice.Format");
 
-    /// <summary>The frames SDL's device takes at a time, counted at the hardware's rate.</summary>
+    /// <summary>
+    /// What SDL's device took at a time when it opened, converted from the hardware's rate to frames of <see cref="Format"/>'s
+    /// rate and rounded up.
+    /// </summary>
     public int BufferFrames => OnOwner(_bufferFrames, "IAudioDevice.BufferFrames");
 
     /// <summary>The name SDL gives the device that was the system's default when this one opened.</summary>
@@ -147,11 +150,16 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
     internal static int ChooseRate(int? requested, int? preferred) =>
         requested ?? (preferred is >= 22_050 and <= 192_000 ? preferred.Value : FallbackRate);
 
-    /// <summary>The period to report.</summary>
+    /// <summary>The period to report, in frames of the stream's rate.</summary>
     /// <param name="reported">What SDL says about the open device; 0 when it doesn't know.</param>
+    /// <param name="reportedRate">The hardware's rate, at which <paramref name="reported"/> counts.</param>
+    /// <param name="sampleRate">The stream's rate.</param>
     /// <param name="requested">The period asked for, or <see langword="null"/>.</param>
-    /// <returns>SDL's; else the one asked for; else 0.</returns>
-    internal static int ChooseBufferFrames(int reported, int? requested) => reported > 0 ? reported : requested ?? 0;
+    /// <returns>SDL's, converted and rounded up; else the one asked for, as it is; else 0.</returns>
+    internal static int ChooseBufferFrames(int reported, int reportedRate, int sampleRate, int? requested) =>
+        reported > 0 && reportedRate > 0
+            ? (int)Math.Min(int.MaxValue, (((long)reported * sampleRate) + reportedRate - 1) / reportedRate)
+            : requested ?? 0;
 
     /// <summary>Resumes the stream, which opened paused.</summary>
     /// <remarks>If SDL can't, the device stays silent and the reason is logged at <c>Error</c>.</remarks>
@@ -319,7 +327,7 @@ internal sealed unsafe class SdlAudioDevice : IAudioDevice
         }
 
         _format = new AudioFormat(sampleRate, Channels);
-        _bufferFrames = ChooseBufferFrames(bufferFrames, requestedFrames);
+        _bufferFrames = ChooseBufferFrames(bufferFrames, spec.freq, sampleRate, requestedFrames);
         _name = name!;
         return Result.Success;
     }
