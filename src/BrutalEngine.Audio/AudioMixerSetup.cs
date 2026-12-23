@@ -47,7 +47,7 @@ public sealed record AudioMixerSetup
 
     /// <summary>
     /// The setup to start from: the five built-in buses with their defaults, and one effect, a limiter on <c>master</c>
-    /// with a ceiling of -1 dBFS and a release of 100 ms.
+    /// with a ceiling of -1 dBFS and a release of 100 ms. It delays everything alike by 1 ms.
     /// </summary>
     /// <value>A new object each time. Allocates.</value>
     public static AudioMixerSetup Default => new()

@@ -1,5 +1,6 @@
 using System;
 using BrutalEngine.Audio.Effects;
+using BrutalEngine.Core.Memory;
 
 namespace BrutalEngine.Audio.Mixing;
 
@@ -16,11 +17,14 @@ internal abstract class BusEffect : IDisposable
     /// <summary>Makes the engine's own effect for the settings of a slot. It still has to be configured.</summary>
     /// <param name="settings">Checked settings.</param>
     /// <param name="sampleRate">The mixer's sample rate, in Hz.</param>
+    /// <param name="allocator">Where an effect that needs native memory gets it; it must outlive the effect.</param>
     /// <returns>The effect, or <see langword="null"/> for an empty slot and for a kind that doesn't run yet.</returns>
-    internal static BusEffect? Create(AudioEffectSettings settings, int sampleRate) => settings.Kind switch
+    /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
+    internal static BusEffect? Create(AudioEffectSettings settings, int sampleRate, INativeAllocator allocator) => settings.Kind switch
     {
         AudioEffectKind.LowPass or AudioEffectKind.HighPass => new BiquadEffect(sampleRate),
         AudioEffectKind.Compressor => new CompressorEffect(sampleRate),
+        AudioEffectKind.Limiter => new LimiterEffect(sampleRate, allocator),
         _ => null,
     };
 

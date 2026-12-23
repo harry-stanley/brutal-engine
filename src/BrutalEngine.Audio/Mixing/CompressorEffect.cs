@@ -14,8 +14,9 @@ namespace BrutalEngine.Audio.Mixing;
 /// attack has set in.
 /// </para>
 /// <para>
-/// The reduction is a <see cref="double"/>, because with a long release and a high sample rate one frame changes it by less
-/// than a <see cref="float"/> can hold. After each block one too small to matter becomes 0.
+/// The reduction is a <see cref="double"/>. A <see cref="float"/> would stop on its way, where one frame changes it by less
+/// than it can hold: with a release of 2 s at 192,000 Hz, on the way from 40 to 13.5 dB, it stops 0.18 dB too high. After
+/// each block a reduction too small to matter becomes 0.
 /// </para>
 /// <para>
 /// A sample that is NaN or infinite turns nothing down and stays one: the mixer's last step makes it 0 and counts it.

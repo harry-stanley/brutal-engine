@@ -509,7 +509,9 @@ public sealed class VoiceStealingTests
     [Fact]
     public void StealsAndRejections_DoNotAllocate()
     {
+        // Ten steals in a block are two more than there are fade slots, so in every block some voices are cut.
         const int Blocks = 1_000;
+        const int Steals = 10;
         using EngineRig rig = new(maxVoices: 16);
         AudioClip clip = Side(rig, 0);
         float[] block = new float[BlockFrames * 2];
@@ -523,17 +525,20 @@ public sealed class VoiceStealingTests
 
         Assert.Equal(0, allocated);
 
-        // Two of the three plays of a block steal a voice, and the third is rejected.
-        Assert.Equal(2 * (Blocks + 20), playing);
-        Assert.Equal((2 * (Blocks + 20), Blocks + 20), (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
+        // All plays of a block steal a voice but the last one, which is rejected.
+        Assert.Equal(Steals * (Blocks + 20), playing);
+        Assert.Equal((Steals * (Blocks + 20), Blocks + 20), (rig.Engine.VoicesStolen, rig.Engine.VoicesRejected));
 
         int Run(int blocks)
         {
             int playing = 0;
             for (int i = 0; i < blocks; i++)
             {
-                playing += rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 })) ? 1 : 0;
-                playing += rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 })) ? 1 : 0;
+                for (int steal = 0; steal < Steals; steal++)
+                {
+                    playing += rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Loops = -1 })) ? 1 : 0;
+                }
+
                 playing += rig.Engine.IsPlaying(rig.Engine.Play(clip, new AudioPlayOptions { Priority = 1 })) ? 1 : 0;
                 rig.Engine.Update();
                 rig.RenderInto(block);

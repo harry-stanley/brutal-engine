@@ -22,6 +22,9 @@ public sealed class AudioEngineTests : IDisposable
     // The command ring, the staging buffer, the audio-event ring, the completion words, the buses and the mixer's block.
     private const int EngineBlocks = 6;
 
+    // The same with the default setup, whose limiter has a block too.
+    private const int DefaultBlocks = EngineBlocks + 1;
+
     // Written by hand from docs/design/audio.md section 1, "The engine": each later row adds its members here.
     private static readonly string[] _noteMembers =
     [
@@ -92,13 +95,13 @@ public sealed class AudioEngineTests : IDisposable
     {
         DisposableAllocator allocator = new(_tracking);
         var engine = AudioEngine.Create(null, Options() with { Allocator = allocator });
-        Assert.Equal(EngineBlocks, allocator.Allocations);
+        Assert.Equal(DefaultBlocks, allocator.Allocations);
 
         engine.Dispose();
         engine.Dispose();
 
         Assert.Equal(0, allocator.DisposeCount);
-        Assert.Equal(EngineBlocks, allocator.Frees);
+        Assert.Equal(DefaultBlocks, allocator.Frees);
     }
 
     [Fact]
@@ -108,7 +111,7 @@ public sealed class AudioEngineTests : IDisposable
 
         Assert.Null(engine.Backend);
         Assert.Equal(new AudioFormat(44_100, 2), engine.OutputFormat);
-        Assert.Equal(EngineBlocks, _tracking.LiveAllocationCount);
+        Assert.Equal(DefaultBlocks, _tracking.LiveAllocationCount);
     }
 
     [Fact]
@@ -117,13 +120,13 @@ public sealed class AudioEngineTests : IDisposable
         var engine = AudioEngine.Create(null, Options() with { CommandCapacity = 512, MaxVoices = 100 });
 
         // The command ring and the staging buffer (512 slots of 64 bytes each), the audio-event ring (2 x 100 + 64 = 264,
-        // rounded up to 512 slots of 24 bytes), the five buses, the mixer's block and 100 completion words, each 64-byte
-        // aligned.
+        // rounded up to 512 slots of 24 bytes), the five buses, the limiter on master, the mixer's block and 100 completion
+        // words, each 64-byte aligned.
         NativeAllocationInfo[] blocks = [.. _tracking.GetLiveAllocations()];
         nuint[] expected =
         [
             (nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes), BusBytes(5), MixerBytes(100),
-            (nuint)(100 * WordBytes),
+            (nuint)(100 * WordBytes), LimiterBytes,
         ];
         Assert.Equal(expected.Order(), blocks.Select(b => b.ByteCount).Order());
         Assert.All(blocks, b => Assert.Equal((nuint)64, b.Alignment));
@@ -133,7 +136,7 @@ public sealed class AudioEngineTests : IDisposable
 
         engine.Dispose();
         Assert.Equal(0, _tracking.LiveAllocationCount);
-        Assert.Equal(EngineBlocks, _tracking.TotalAllocationCount);
+        Assert.Equal(DefaultBlocks, _tracking.TotalAllocationCount);
     }
 
     [Fact]
@@ -141,12 +144,12 @@ public sealed class AudioEngineTests : IDisposable
     {
         TrackingAllocator ownHeap = new(new HeapAllocator(), "Own heap");
         var engine = AudioEngine.CreateCore(null, Options() with { Allocator = null }, ownHeap);
-        Assert.Equal(EngineBlocks, ownHeap.LiveAllocationCount);
+        Assert.Equal(DefaultBlocks, ownHeap.LiveAllocationCount);
 
         engine.Dispose();
 
         ownHeap.ThrowIfLeaks();
-        Assert.Equal(EngineBlocks, ownHeap.TotalAllocationCount);
+        Assert.Equal(DefaultBlocks, ownHeap.TotalAllocationCount);
         Assert.Equal(0, _tracking.TotalAllocationCount);
     }
 
@@ -156,7 +159,7 @@ public sealed class AudioEngineTests : IDisposable
         TrackingAllocator ownHeap = new(new HeapAllocator(), "Own heap");
         using (AudioEngine.CreateCore(null, Options(), ownHeap))
         {
-            Assert.Equal(EngineBlocks, _tracking.LiveAllocationCount);
+            Assert.Equal(DefaultBlocks, _tracking.LiveAllocationCount);
         }
 
         Assert.Equal(0, ownHeap.TotalAllocationCount);
@@ -173,32 +176,36 @@ public sealed class AudioEngineTests : IDisposable
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
-    [InlineData(5)]
-    [InlineData(6)]
-    [InlineData(7)]
-    [InlineData(8)]
-    public void Create_FailsPartWay_FreesEarlierAllocations(int failAfter)
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    [InlineData(4, false)]
+    [InlineData(5, false)]
+    [InlineData(6, false)]
+    [InlineData(7, false)]
+    [InlineData(8, false)]
+    [InlineData(5, true)]
+    [InlineData(6, true)]
+    public void Create_FailsPartWay_FreesEarlierAllocations(int failAfter, bool defaultSetup)
     {
-        // Three effects on two buses, each with a native block. They come behind the buses and before the mixer's block.
+        // Three effects on two buses, each with a native block, or the limiter of the default setup. They come behind the
+        // buses and before the mixer's block.
         var custom = AudioEffectSettings.Custom("echo");
         AudioMixerSetup setup = new() { Buses = [new() { Name = "music", Effects = [custom, default, custom] }, new() { Name = "ui", Effects = [custom] }] };
         FailingAllocator failing = new(_tracking) { FailAfter = failAfter };
-        AudioEngineOptions options = Options() with { Allocator = failing, Setup = setup };
+        AudioEngineOptions options = Options() with { Allocator = failing, Setup = defaultSetup ? AudioMixerSetup.Default : setup };
+        Func<AudioEffectSettings, BusEffect?>? effects = defaultSetup ? null : MakeEffect;
 
-        _ = Assert.Throws<InsufficientMemoryException>(() => AudioEngine.CreateCore(null, options, null, MakeEffect));
+        _ = Assert.Throws<InsufficientMemoryException>(() => AudioEngine.CreateCore(null, options, null, effects));
 
         Assert.Equal(failAfter, failing.Allocations);
         Assert.Equal(failAfter, _tracking.TotalAllocationCount);
         _tracking.ThrowIfLeaks();
 
         // The allocator works again, and so does the next Create.
-        using var engine = AudioEngine.CreateCore(null, options, null, MakeEffect);
-        Assert.Equal(EngineBlocks + 3, _tracking.LiveAllocationCount);
+        using var engine = AudioEngine.CreateCore(null, options, null, effects);
+        Assert.Equal(defaultSetup ? DefaultBlocks : EngineBlocks + 3, _tracking.LiveAllocationCount);
 
         TestEffect? MakeEffect(AudioEffectSettings settings) =>
             settings.Kind == AudioEffectKind.Custom ? new(allocator: failing) : null;
@@ -215,6 +222,34 @@ public sealed class AudioEngineTests : IDisposable
 
         Assert.Equal(EngineBlocks, _tracking.TotalAllocationCount);
         _tracking.ThrowIfLeaks();
+    }
+
+    [Fact]
+    public void DefaultSetup_LimitsTheMaster()
+    {
+        // The voices play the same noise, so 32 of them are up to 32 times as loud as it is. The highest level is -1 dBFS.
+        float[] noise = BiquadEffectTests.Noise(blocks: 8);
+
+        float[] loud = Render(noise, 32);
+        float[] quiet = [.. noise.Select(sample => sample / 2f)];
+
+        Assert.InRange(loud.Max(Math.Abs), 0.8912f, 0.8913f);
+        Assert.Equal([.. new float[96], .. quiet[..^96]], Render(quiet, 1));
+
+        float[] Render(float[] samples, int voices)
+        {
+            using var engine = AudioEngine.Create(null, Options());
+            using var clip = AudioClip.Create(samples, new AudioFormat(48_000, 2), _tracking);
+            for (int i = 0; i < voices; i++)
+            {
+                _ = engine.Play(clip, new AudioPlayOptions());
+            }
+
+            engine.Update();
+            float[] output = new float[samples.Length];
+            engine.Mixer.Render(output);
+            return output;
+        }
     }
 
     [Fact]
@@ -274,7 +309,7 @@ public sealed class AudioEngineTests : IDisposable
         nuint[] expectedBlocks =
         [
             (nuint)(commandCapacity * CommandBytes), (nuint)(commandCapacity * CommandBytes), (nuint)(eventCapacity * EventEntryBytes),
-            (nuint)(maxVoices * WordBytes), BusBytes(5), MixerBytes(maxVoices),
+            (nuint)(maxVoices * WordBytes), BusBytes(5), LimiterBytes, MixerBytes(maxVoices),
         ];
         Assert.Equal(expectedBlocks.Order(), _tracking.GetLiveAllocations().Select(b => b.ByteCount).Order());
     }
@@ -307,7 +342,7 @@ public sealed class AudioEngineTests : IDisposable
             // Nothing changed, Dispose included: the engine still works on its own thread and holds its memory.
             Assert.Same(backend, engine.Backend);
             Assert.Equal(new AudioFormat(44_100, 2), engine.OutputFormat);
-            Assert.Equal(EngineBlocks, _tracking.LiveAllocationCount);
+            Assert.Equal(DefaultBlocks, _tracking.LiveAllocationCount);
         }
 
         Assert.Equal(0, backend.DisposeCount);
@@ -427,6 +462,9 @@ public sealed class AudioEngineTests : IDisposable
         Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The other thread didn't finish.");
         return failure;
     }
+
+    // At 48,000 Hz: a delay line of 48 stereo float frames, and a peak for each of them and for the frame that comes in.
+    private static nuint LimiterBytes => ((48 * 2) + 49) * sizeof(float);
 
     // Two blocks of 256 stereo float frames, then a record for each voice and each fade slot.
     private static nuint MixerBytes(int maxVoices) => (nuint)((2 * 256 * 2 * sizeof(float)) + ((maxVoices + Math.Max(8, maxVoices / 4)) * Unsafe.SizeOf<MixVoice>()));
