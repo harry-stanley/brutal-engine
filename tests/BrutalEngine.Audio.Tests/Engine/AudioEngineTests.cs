@@ -18,9 +18,9 @@ public sealed class AudioEngineTests : IDisposable
 {
     private const int CommandBytes = 64;
     private const int EventEntryBytes = 24;
-    private const int WordBytes = 8;
+    private const int VoiceReportBytes = 16;
 
-    // The command ring, the staging buffer, the audio-event ring, the completion words, the buses and the mixer's block.
+    // The command ring, the staging buffer, the audio-event ring, the voices' reports, the buses and the mixer's block.
     private const int EngineBlocks = 6;
 
     // The same with the default setup, whose limiter has a block too.
@@ -38,6 +38,7 @@ public sealed class AudioEngineTests : IDisposable
         "BrutalEngine.Audio.AudioVoiceState GetState(BrutalEngine.Audio.AudioVoice voice)",
         "BrutalEngine.Core.Result SetBusEffect(BrutalEngine.Audio.AudioBus bus, System.Int32 slot, in BrutalEngine.Audio.Effects.AudioEffectSettings settings)",
         "BrutalEngine.Core.Result ApplySetup(BrutalEngine.Audio.AudioMixerSetup! setup, System.Collections.Generic.IReadOnlyDictionary<System.String!, System.Func<BrutalEngine.Audio.Effects.IAudioEffect!>!>? customEffects)",
+        "System.ReadOnlySpan<BrutalEngine.Audio.AudioEvent> Events { get; }",
         "System.Boolean IsPlaying(BrutalEngine.Audio.AudioVoice voice)",
         "System.Boolean SetPan(BrutalEngine.Audio.AudioVoice voice, System.Single pan)",
         "System.Boolean SetPaused(BrutalEngine.Audio.AudioVoice voice, System.Boolean paused)",
@@ -59,7 +60,7 @@ public sealed class AudioEngineTests : IDisposable
     [
         "Backend", "OutputFormat", "Time", "Master", "Update", "Play", "Stop", "Stop(at)", "SetPaused", "SetVolume", "SetPitch", "SetPan",
         "SetPosition", "IsPlaying", "GetState", "GetBus", "TryGetBus", "SetBusEffect", "Setup",
-        "ApplySetup",
+        "ApplySetup", "Events",
     ];
 
     public void Dispose()
@@ -125,13 +126,13 @@ public sealed class AudioEngineTests : IDisposable
         var engine = AudioEngine.Create(null, Options() with { CommandCapacity = 512, MaxVoices = 100 });
 
         // The command ring and the staging buffer (512 slots of 64 bytes each), the audio-event ring (2 x 100 + 64 = 264,
-        // rounded up to 512 slots of 24 bytes), the five buses, the limiter on master, the mixer's block and 100 completion
-        // words, each 64-byte aligned.
+        // rounded up to 512 slots of 24 bytes), the five buses, the limiter on master, the mixer's block and 100 times
+        // a completion word and a frame, each 64-byte aligned.
         NativeAllocationInfo[] blocks = [.. _tracking.GetLiveAllocations()];
         nuint[] expected =
         [
             (nuint)(512 * CommandBytes), (nuint)(512 * CommandBytes), (nuint)(512 * EventEntryBytes), BusBytes(5), MixerBytes(100),
-            (nuint)(100 * WordBytes), LimiterBytes,
+            (nuint)(100 * VoiceReportBytes), LimiterBytes,
         ];
         Assert.Equal(expected.Order(), blocks.Select(b => b.ByteCount).Order());
         Assert.All(blocks, b => Assert.Equal((nuint)64, b.Alignment));
@@ -308,13 +309,14 @@ public sealed class AudioEngineTests : IDisposable
         Assert.Equal(commandCapacity, engine.StagingCapacity);
         Assert.Equal(eventCapacity, engine.EventRingCapacity);
         Assert.Equal(streamEventCapacity, engine.StreamEventRingCapacity);
+        Assert.Equal((4 * maxVoices) + 64, engine.EventRoom);
         Assert.Equal(maxVoices, engine.VoiceSlots);
         Assert.Equal(sources, engine.Sources.Places);
         Assert.Equal(maxScopes, engine.ScopeSlots);
         nuint[] expectedBlocks =
         [
             (nuint)(commandCapacity * CommandBytes), (nuint)(commandCapacity * CommandBytes), (nuint)(eventCapacity * EventEntryBytes),
-            (nuint)(maxVoices * WordBytes), BusBytes(5), LimiterBytes, MixerBytes(maxVoices),
+            (nuint)(maxVoices * VoiceReportBytes), BusBytes(5), LimiterBytes, MixerBytes(maxVoices),
         ];
         Assert.Equal(expectedBlocks.Order(), _tracking.GetLiveAllocations().Select(b => b.ByteCount).Order());
     }
@@ -482,6 +484,9 @@ public sealed class AudioEngineTests : IDisposable
                 break;
             case "Setup":
                 _ = engine.Setup;
+                break;
+            case "Events":
+                _ = engine.Events;
                 break;
             case "Dispose":
                 engine.Dispose();

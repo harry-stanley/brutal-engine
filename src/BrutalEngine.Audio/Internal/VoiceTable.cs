@@ -8,7 +8,7 @@ namespace BrutalEngine.Audio.Internal;
 
 /// <summary>
 /// The engine's voices as the owner thread sees them: the handles of a fixed number of slots, and for each slot what the
-/// owner thread notes of its voice and its completion word (docs/design/audio.md section 4).
+/// owner thread notes of its voice, its completion word and the frame its voice finished at (docs/design/audio.md section 4).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,6 +19,10 @@ namespace BrutalEngine.Audio.Internal;
 /// bits 0 to 7. Only the audio side writes it, whole, so a report can't be lost or read by halves. The word outlives its
 /// voice: until the audio side first reports the next voice of the slot, the generation tells that the word isn't that
 /// voice's.
+/// </para>
+/// <para>
+/// The word has no room for the frame, which has a 64-bit value of its own. The audio side writes it before the word, whose
+/// release write publishes both.
 /// </para>
 /// </remarks>
 internal sealed unsafe class VoiceTable : IDisposable
@@ -31,11 +35,12 @@ internal sealed unsafe class VoiceTable : IDisposable
     private readonly HandleAllocator _handles;
     private readonly VoiceEntry[] _entries;
     private ulong* _words;
+    private long* _frames;
     private long _issued;
 
     /// <summary>Creates a table with no live voice.</summary>
     /// <param name="slots">The number of voices that can be live at once, at least 1.</param>
-    /// <param name="allocator">Where the completion words come from; it must outlive the table.</param>
+    /// <param name="allocator">Where the completion words and the frames come from; it must outlive the table.</param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
     internal VoiceTable(int slots, INativeAllocator allocator)
     {
@@ -43,10 +48,11 @@ internal sealed unsafe class VoiceTable : IDisposable
         _handles = new HandleAllocator(slots, slots);
         _entries = new VoiceEntry[slots];
 
-        // Sound: the block holds exactly slots words, 64-byte aligned (more than a word needs), and Clear sets them all:
-        // generation 0 is no voice's.
-        _words = (ulong*)allocator.Allocate((nuint)slots * sizeof(ulong), BlockAlignment);
-        new Span<ulong>(_words, slots).Clear();
+        // Sound: the block holds exactly slots words and behind them as many frames, all of 8 bytes and the first one 64-byte
+        // aligned (more than either needs). Clear sets them all: generation 0 is no voice's.
+        _words = (ulong*)allocator.Allocate((nuint)slots * (sizeof(ulong) + sizeof(long)), BlockAlignment);
+        _frames = (long*)(_words + slots);
+        new Span<ulong>(_words, 2 * slots).Clear();
     }
 
     /// <summary>Gets the number of voices that can be live at once.</summary>
@@ -172,10 +178,11 @@ internal sealed unsafe class VoiceTable : IDisposable
     }
 
     /// <summary>
-    /// Ends every live voice the audio side has reported finished: notes the reason and frees the handle. The reference on
-    /// the clip goes with <see cref="SourceTable.CollectDone"/>.
+    /// Ends every live voice the audio side has reported finished: notes the reason, frees the handle and adds the event. The
+    /// reference on the clip goes with <see cref="SourceTable.CollectDone"/>.
     /// </summary>
-    internal void CollectFinished()
+    /// <param name="events">Where the events go, in the order of the slots.</param>
+    internal void CollectFinished(EventList events)
     {
         foreach (ref VoiceEntry entry in _entries.AsSpan())
         {
@@ -188,29 +195,37 @@ internal sealed unsafe class VoiceTable : IDisposable
             ulong word = ReadWord(entry.Voice);
             if (IsReportOn(entry.Voice, word) && StateOf(word) == AudioVoiceState.Finished)
             {
+                // Sound: as for the word, whose read came first. The audio side writes the frame again only for the slot's next
+                // voice.
+                AudioTime time = new(_frames[entry.Voice.Index]);
                 entry.FinishReason = (AudioFinishReason)(byte)(word >> ReasonShift);
                 entry.Clip = null;
                 _handles.Free(entry.Voice);
+                AudioEvent finished = new(AudioEventKind.VoiceFinished, new AudioVoice(entry.Voice), entry.FinishReason, time, null);
+                events.Add(in finished);
             }
         }
     }
 
     /// <summary>
     /// Writes a voice's completion word with one release write, so the owner thread that reads it also sees everything the
-    /// audio side did before. Audio side only.
+    /// audio side did before, the frame included. Audio side only.
     /// </summary>
     /// <param name="voice">A voice whose play command the audio side has taken, and hasn't reported finished.</param>
     /// <param name="state">The voice's state.</param>
     /// <param name="reason">Why it finished; <see cref="AudioFinishReason.None"/> with any other state.</param>
-    internal void Report(Handle voice, AudioVoiceState state, AudioFinishReason reason)
+    /// <param name="frame">The first frame without it, when it has finished; not read with any other state.</param>
+    internal void Report(Handle voice, AudioVoiceState state, AudioFinishReason reason, long frame = 0)
     {
-        // Sound: this table issued the voice, so its index is below the number of words; an aligned 64-bit write is whole.
+        // Sound: this table issued the voice, so its index is below the number of words and of frames; an aligned 64-bit write
+        // is whole.
+        _frames[voice.Index] = frame;
         Volatile.Write(
             ref _words[voice.Index], ((ulong)voice.Generation << GenerationShift) | ((ulong)reason << ReasonShift) | (ulong)state);
     }
 
     /// <summary>
-    /// Frees the completion words and forgets the voices, whose clips the table would keep reachable otherwise. Call it once
+    /// Frees the words and frames and forgets the voices, whose clips the table would keep reachable otherwise. Call it once
     /// the audio side has stopped; the table isn't used after it.
     /// </summary>
     public void Dispose()
@@ -220,6 +235,7 @@ internal sealed unsafe class VoiceTable : IDisposable
         // Sound: the block came from this allocator; Free ignores the null left by an earlier Dispose.
         _allocator.Free(_words);
         _words = null;
+        _frames = null;
     }
 
     private static bool IsReportOn(Handle voice, ulong word) => (uint)(word >> GenerationShift) == voice.Generation;
