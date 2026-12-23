@@ -54,16 +54,18 @@ public sealed class UserBindings
     /// <see langword="null"/> for none.
     /// </para>
     /// <para>
-    /// Read all the same: a property that the format doesn't have, which is dropped; any whole number as <c>binding</c>; two
-    /// entries for the same place; and a text that isn't a control's, whose entry is kept for <see cref="ToJson"/> but isn't in
-    /// <see cref="Overrides"/>. A UTF-8 byte-order mark is skipped, since some editors write one.
+    /// Read all the same: a property that the format doesn't have, which is dropped, a name with bytes that aren't UTF-8
+    /// included; any <see cref="int"/>, written as a whole number, as <c>binding</c>; two entries for the same place; and a
+    /// text that isn't a control's, whose entry is kept for <see cref="ToJson"/> but isn't in <see cref="Overrides"/>. A UTF-8
+    /// byte-order mark is skipped, since some editors write one.
     /// </para>
     /// <para>The failures, in the order they are checked, <see cref="ErrorKind.InvalidData"/> unless stated:</para>
     /// <list type="number">
     /// <item><description>More than 1 MiB, a byte-order mark included, before anything is parsed.</description></item>
     /// <item><description>
     /// Malformed JSON anywhere (a comment and a trailing comma included), nesting deeper than 32 objects and arrays, a root
-    /// that isn't an object or has a property name that isn't valid text, or a second <c>version</c> or <c>overrides</c>.
+    /// that isn't an object or has a property name with an escaped lone surrogate (<c>"\ud800"</c>), or a second
+    /// <c>version</c> or <c>overrides</c>.
     /// </description></item>
     /// <item><description>
     /// <c>version</c> missing, below 1 or not an <see cref="int"/> written as a whole number; a higher one is
@@ -71,7 +73,8 @@ public sealed class UserBindings
     /// </description></item>
     /// <item><description>More than 4,096 overrides, those with an unknown control included, before any is read.</description></item>
     /// <item><description>
-    /// A property of the format that is there twice, has a value of the wrong JSON type or a string that isn't valid text.
+    /// A property of the format that is there twice, has a value of the wrong JSON type or a string that isn't valid text, or
+    /// an entry's property name with an escaped lone surrogate.
     /// </description></item>
     /// <item><description>
     /// Entry by entry, after the map's name: <c>map</c>, <c>action</c>, <c>binding</c> or <c>control</c> missing, a name that
@@ -81,9 +84,9 @@ public sealed class UserBindings
     /// <para>
     /// The message starts with <c>user bindings JSON: </c>, then names the place where it has one, then the problem, for example
     /// <c>user bindings JSON: overrides[2].part: 'up', expected Negative, Positive, Up, Down, Left, Right, X or Y</c>. A
-    /// failure of the second or fifth item also has the position where the parser stopped, as <see cref="InputMap.FromJson"/>
-    /// gives it; columns are counted after a byte-order mark. A text from the file is quoted up to its 128th character,
-    /// with control characters escaped, so a message has fewer than 1,024 characters.
+    /// failure of the second or fifth item, but for a root of <see langword="null"/>, also has the position where the parser
+    /// stopped, as <see cref="InputMap.FromJson"/> gives it; columns are counted after a byte-order mark. A text from the file
+    /// is quoted up to its 128th character, with control characters escaped, so a message has fewer than 1,024 characters.
     /// </para>
     /// <para>
     /// Safe to call from any thread. Never throws because of the input. Reads through source-generated metadata, not

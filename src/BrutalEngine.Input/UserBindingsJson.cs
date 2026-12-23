@@ -6,9 +6,9 @@ namespace BrutalEngine.Input;
 
 /// <summary>
 /// Reads a user-bindings file (docs/design/input.md, section 5) for <see cref="UserBindings.FromJson"/>. The file is the
-/// player's, so each limit is checked before anything is sized by what the file says, and a text from it reaches a message
-/// only through <see cref="InputMessageText.Quote"/>. Problems travel as in <see cref="InputMapJson"/>, whose helpers it
-/// uses. Allocates; not used in a frame. Stateless and thread-safe.
+/// player's, so its size, its version and the number of its entries are checked before any entry becomes an object, and a
+/// text from it reaches a message only through <see cref="InputMessageText.Quote"/>. Problems travel as in
+/// <see cref="InputMapJson"/>, whose helpers it uses. Allocates; not used in a frame. Stateless and thread-safe.
 /// </summary>
 internal static class UserBindingsJson
 {

@@ -288,6 +288,7 @@ public sealed class UserBindingsJsonTests
     [InlineData("""{"action": "jump", "binding": 0, "control": 5}""", ".control: " + Shape, "5")]
     [InlineData("""{"action": "jump", "binding": 0, "control": {}}""", ".control: " + Shape, "\"control\": {")]
     [InlineData("""{"action": "jump", "binding": 0, "control": "\ud800"}""", ".control: " + Shape, "\"\\ud800\"")]
+    [InlineData("""{"action": "jump", "binding": 0, "control": null, "\ud800": 1}""", ": " + Shape, "\"\\ud800\":")]
     // Twice.
     [InlineData("""{"action": "jump", "\u0061ction": "fire", "binding": 0, "control": null}""", ".action: " + Shape, "\"fire\"")]
     [InlineData("""{"action": "jump", "binding": 0, "binding": 7, "control": null}""", ".binding: " + Shape, "7")]
@@ -358,6 +359,11 @@ public sealed class UserBindingsJsonTests
         Assert.Equal("player", bindings.MapName);
         Assert.Equal(overrides, Show(bindings));
     }
+
+    [Fact]
+    public void NameWithBytesThatAreNotUtf8_IsDropped() =>
+        Assert.Equal("jump 0 None none", Show(UserBindings.FromJson(Encoding.Latin1.GetBytes(
+            """{"ÿ": 1, "version": 1, "map": "player", "overrides": [{"ÿ": 1, "action": "jump", "binding": 0, "control": null}]}""")).Value));
 
     [Fact]
     public void Parts_ByTheirNames()
