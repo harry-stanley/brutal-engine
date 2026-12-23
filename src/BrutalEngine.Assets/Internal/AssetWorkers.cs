@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Threading;
+
+namespace BrutalEngine.Assets.Internal;
+
+/// <summary>
+/// The worker threads of an asset database, the loads that wait for one of them, and the loads that have come back.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Only the database's owner thread calls the members. A load that it hands over (<see cref="Post"/>) comes back once:
+/// through <see cref="TryTakeArrived"/>, <see cref="TakeBack"/> or <see cref="TryDrop"/>. In between, the owner leaves it
+/// alone. The lock that a load goes through both ways is what makes its fields visible to the other thread.
+/// </para>
+/// <para>Without anything to do, the threads sleep. They are background threads, so they never keep a process alive.</para>
+/// </remarks>
+internal sealed class AssetWorkers
+{
+    // Guards everything below, and the Stage of each load. The workers wait on it for a load, and the owner for a result.
+    private readonly object _gate = new();
+
+    // Also has loads that the owner took back, until a worker comes to them.
+    private readonly PriorityQueue<AssetLoad, (int Priority, long Place)> _queue = new();
+    private readonly LinkedList<AssetLoad> _arrived = new();
+    private readonly List<Thread> _threads = [];
+
+    // The load that the owner waits for.
+    private AssetLoad? _awaited;
+    private volatile int _arrivedCount;
+    private bool _stops;
+
+    /// <summary>Starts the threads, named "BrutalEngine.Assets.Worker 0" and so on.</summary>
+    /// <param name="count">How many, from 1 (not checked).</param>
+    /// <param name="start">Starts one thread. When it throws, the threads before that one have ended.</param>
+    internal AssetWorkers(int count, Action<Thread> start)
+    {
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Thread thread = new(Work)
+                {
+                    IsBackground = true,
+                    Name = string.Create(CultureInfo.InvariantCulture, $"BrutalEngine.Assets.Worker {i}"),
+                };
+                start(thread);
+                _threads.Add(thread);
+            }
+        }
+        catch
+        {
+            Stop();
+            throw;
+        }
+    }
+
+    /// <summary>How many results have arrived and weren't taken yet. Takes no lock.</summary>
+    internal int ArrivedCount => _arrivedCount;
+
+    /// <summary>Hands a load over. When this throws, it hasn't.</summary>
+    /// <param name="load">A load of which no step has run.</param>
+    /// <param name="turn">Its turn: the lowest one runs first.</param>
+    internal void Post(AssetLoad load, (int Priority, long Place) turn)
+    {
+        // Now, so that handing it back takes no memory.
+        load.Arrival = new LinkedListNode<AssetLoad>(load);
+        lock (_gate)
+        {
+            _queue.Enqueue(load, turn);
+            load.Stage = AssetLoadStage.Queued;
+            Monitor.Pulse(_gate);
+        }
+    }
+
+    /// <summary>Takes the result that arrived first.</summary>
+    /// <param name="load">The load, when this returns <see langword="true"/>.</param>
+    /// <returns><see langword="false"/> when none has arrived.</returns>
+    internal bool TryTakeArrived([NotNullWhen(true)] out AssetLoad? load)
+    {
+        lock (_gate)
+        {
+            load = _arrived.First?.Value;
+            if (load is not null)
+            {
+                TakeArrived(load);
+            }
+
+            return load is not null;
+        }
+    }
+
+    /// <summary>
+    /// Takes one load back: at once when no worker has started it or its result has arrived, and otherwise when it arrives.
+    /// </summary>
+    /// <param name="load">A load that was handed over and hasn't come back.</param>
+    /// <returns><see langword="true"/> when no step of it has run.</returns>
+    internal bool TakeBack(AssetLoad load)
+    {
+        lock (_gate)
+        {
+            _awaited = load;
+            while (load.Stage == AssetLoadStage.Started)
+            {
+                Monitor.Wait(_gate);
+            }
+
+            _awaited = null;
+            if (load.Stage == AssetLoadStage.Queued)
+            {
+                load.Stage = AssetLoadStage.Owned;
+                return true;
+            }
+
+            TakeArrived(load);
+            return false;
+        }
+    }
+
+    /// <summary>Takes a load back if no worker has started it. It never runs then.</summary>
+    /// <param name="load">A load that was handed over and hasn't come back.</param>
+    /// <returns><see langword="false"/> when a worker has started it, so its result arrives or has arrived.</returns>
+    internal bool TryDrop(AssetLoad load)
+    {
+        lock (_gate)
+        {
+            if (load.Stage != AssetLoadStage.Queued)
+            {
+                return false;
+            }
+
+            load.Stage = AssetLoadStage.Owned;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Ends the threads, each after the load it has, and waits for that. The loads that weren't started never run. What has
+    /// arrived can still be taken.
+    /// </summary>
+    internal void Stop()
+    {
+        lock (_gate)
+        {
+            _stops = true;
+            Monitor.PulseAll(_gate);
+        }
+
+        _threads.ForEach(thread => thread.Join());
+    }
+
+    private void TakeArrived(AssetLoad load)
+    {
+        _arrived.Remove(load.Arrival!);
+        _arrivedCount--;
+        load.Stage = AssetLoadStage.Owned;
+    }
+
+    private void Work()
+    {
+        while (TryStart(out AssetLoad? load))
+        {
+            // Never throws, so nothing ends this thread but Stop.
+            load.RunOnWorker();
+            lock (_gate)
+            {
+                _arrived.AddLast(load.Arrival!);
+                _arrivedCount++;
+                load.Stage = AssetLoadStage.Arrived;
+                if (_awaited == load)
+                {
+                    // All, because workers wait here too.
+                    Monitor.PulseAll(_gate);
+                }
+            }
+        }
+    }
+
+    // Waits for the next load. False when the thread has to end.
+    private bool TryStart([NotNullWhen(true)] out AssetLoad? load)
+    {
+        lock (_gate)
+        {
+            while (!_stops)
+            {
+                while (_queue.TryDequeue(out load, out _))
+                {
+                    if (load.Stage == AssetLoadStage.Queued)
+                    {
+                        load.Stage = AssetLoadStage.Started;
+                        return true;
+                    }
+                }
+
+                Monitor.Wait(_gate);
+            }
+
+            load = null;
+            return false;
+        }
+    }
+}

@@ -1,10 +1,27 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 
 namespace BrutalEngine.Assets.Internal;
+
+/// <summary>Who has an <see cref="AssetLoad"/>. Only <see cref="AssetWorkers"/> changes it, under its lock.</summary>
+internal enum AssetLoadStage
+{
+    /// <summary>The thread that made it, or took it back.</summary>
+    Owned,
+
+    /// <summary>The queue of the workers. It can be taken back at once.</summary>
+    Queued,
+
+    /// <summary>A worker. It comes back when that one is done with it.</summary>
+    Started,
+
+    /// <summary>The list of results, until the owner thread takes it.</summary>
+    Arrived,
+}
 
 /// <summary>
 /// One load of an asset, in two steps: reading its content (<see cref="Read"/>), and calling its loader
@@ -31,6 +48,15 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
 {
     // The content for a loader that takes bytes, between the two steps.
     private byte[] _data = [];
+
+    /// <summary>The asset's id.</summary>
+    internal AssetId Id { get; } = pack.GetEntry(index).Id;
+
+    /// <summary>Who has it.</summary>
+    internal AssetLoadStage Stage { get; set; }
+
+    /// <summary>Its node for the list of results, made when it's handed over.</summary>
+    internal LinkedListNode<AssetLoad>? Arrival { get; set; }
 
     /// <summary>The object the loader made. Whoever takes it releases it through the loader.</summary>
     internal object? Asset { get; private set; }
@@ -59,10 +85,28 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     /// </summary>
     internal void Read() => Run(reads: true);
 
-    /// <summary>Calls the loader, unless reading failed. The buffer is let go of either way.</summary>
+    /// <summary>Whether nothing has come of it yet. After <see cref="Read"/>, the loader is still to be called then.</summary>
+    internal bool IsOpen => Asset is null && Error is null && Exception is null;
+
+    /// <summary>
+    /// Runs what a worker does of a load: everything for a loader that runs on workers, and only the reading for one that
+    /// runs on the owner thread.
+    /// </summary>
+    internal void RunOnWorker()
+    {
+        Read();
+        if (loader.Traits.Thread == AssetLoadThread.Worker)
+        {
+            CallLoader();
+        }
+    }
+
+    /// <summary>
+    /// Calls the loader, unless reading failed or it was called already. The buffer is let go of either way.
+    /// </summary>
     internal void CallLoader()
     {
-        if (Error is null && Exception is null)
+        if (IsOpen)
         {
             Run(reads: false);
         }
