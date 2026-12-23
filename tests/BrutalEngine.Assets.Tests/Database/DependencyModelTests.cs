@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -92,6 +93,147 @@ public sealed class DependencyModelTests
             "dropped", "unloaded", "ran", "toggled",
         ];
         Assert.All(expected, outcome => Assert.True(reached.GetValueOrDefault(outcome) > 10, $"{outcome}: {reached.GetValueOrDefault(outcome)}"));
+    }
+
+    // What a call finds depends on how far the workers are, but what is left once everything is processed doesn't, so the
+    // model without workers has the answers. Which loaders fail is fixed for each graph: an asset that a worker has stays a
+    // call longer, and could outlive a change of that.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    [InlineData(8)]
+    public void RandomGraphs_SameWithWorkers(int workers)
+    {
+        Dictionary<string, int> reached = [];
+        Gen.Select(_graph, Gen.Int[0, 5].Array[Assets], Gen.Bool, Gen.Select(Gen.Int[0, _calls.Length - 1], Gen.Int[1, Assets]).Array[1, 80]).Sample(
+            (graph, chances, onOwner, steps) =>
+            {
+                HashSet<int> failing = [.. Enumerable.Range(1, Assets).Where(number => chances[number - 1] == 0)];
+                ConcurrentDictionary<int, bool> alive = [];
+                using Logger logger = new(new LoggerOptions { Sinks = [] });
+                TestLoader loader = new("hero")
+                {
+                    TraitsToGive = new() { Thread = onOwner ? AssetLoadThread.OwnerThread : AssetLoadThread.Worker },
+                    OnRelease = (hero, _) => alive.TryRemove(Number(hero.Name), out bool _),
+                };
+                loader.OnLoad = (in AssetLoadContext context) =>
+                {
+                    int number = Number(context.Id.ToString());
+
+                    // The exception fails the asset, which the comparison notices.
+                    return failing.Contains(number) ? new EngineError(ErrorKind.Io, "no disk")
+                        : alive.TryAdd(number, true) ? null
+                        : throw new InvalidOperationException("It has an object already.");
+                };
+                using AssetPack odd = Open(graph, 1);
+                using AssetPack even = Open(graph, 0);
+                using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger, WorkerCount = workers }).Value;
+                database.RegisterLoader(loader);
+                database.MountPack(odd).ThrowIfFailed();
+                database.MountPack(even).ThrowIfFailed();
+                Model model = new(graph, failing);
+                Dictionary<int, (AssetHandle<Hero> Handle, int Calls)> stays = [];
+
+                foreach ((int index, int number) in steps)
+                {
+                    int call = _calls[index];
+                    if (call == ToggleFailure)
+                    {
+                        CompareSettled(database, loader, model, stays);
+                        continue;
+                    }
+
+                    string outcome = StepWithWorkers(database, model, call, number);
+                    reached[outcome] = reached.GetValueOrDefault(outcome) + 1;
+                }
+
+                CompareSettled(database, loader, model, stays);
+
+                // What the workers have of these is released with the rest.
+                foreach (int number in Enumerable.Range(1, Assets))
+                {
+                    _ = database.Load<Hero>(Id(number));
+                }
+
+                database.ProcessCompletions();
+                database.Dispose();
+                Assert.Empty(alive);
+                Assert.Equal(loader.Loaded.Count, loader.Released.Count);
+                Assert.True(loader.Released.Select(released => released.Asset).ToHashSet(ReferenceEqualityComparer.Instance).SetEquals(loader.Loaded));
+            },
+            iter: 500,
+            threads: 1);
+
+        // Whether a load is on its way doesn't depend on the workers: only a call of the owner takes it back.
+        string[] expected = ["LoadNow of one on its way", "LoadNow of one that waits", "Release of one on its way", "Release of one that waits"];
+        Assert.All(expected, outcome => Assert.Equal(workers > 0, reached.GetValueOrDefault(outcome) > 10));
+    }
+
+    // Makes the same call of both, and names what the database had of the asset. The game only uses its own references.
+    private static string StepWithWorkers(AssetDatabase database, Model model, int call, int number)
+    {
+        _ = database.TryGetRecord(Id(number), out Internal.AssetRecord? record);
+        string before = record?.Load is not null ? "one on its way" : record is { WaitsFor: > 0 } ? "one that waits" : "another";
+        Entry? entry = model.Entries.GetValueOrDefault(number);
+        switch (call)
+        {
+            case LoadNow:
+                Assert.Equal(model.LoadNow(number) is null, database.LoadNow<Hero>(Id(number)).IsSuccess);
+                return $"LoadNow of {before}";
+
+            case LoadLow or LoadNormal or LoadHigh:
+                int priority = call - LoadNormal;
+                Assert.Equal(model.Load(number, priority) is null, database.Load<Hero>(Id(number), (AssetPriority)priority).IsSuccess);
+                return $"Load of {before}";
+
+            case ProcessCompletions:
+                database.ProcessCompletions();
+                model.ProcessCompletions();
+                return "ProcessCompletions";
+
+            case AddReference when entry?.Own > 0:
+                database.AddReference(new AssetHandle<Hero>(record!.Handle));
+                entry.Own++;
+                return $"AddReference of {before}";
+
+            case Release when entry?.Own > 0:
+                database.Release(new AssetHandle<Hero>(record!.Handle));
+                entry.Own--;
+                model.WaitWithoutReference(number);
+                return $"Release of {before}";
+
+            default:
+                return "nothing to use";
+        }
+    }
+
+    // Processes until nothing is queued, on its way or without references, and compares what is left. An asset that stayed
+    // since the last time had no other call of its loader.
+    private static void CompareSettled(
+        AssetDatabase database, TestLoader loader, Model model, Dictionary<int, (AssetHandle<Hero> Handle, int Calls)> stays)
+    {
+        int[] numbers = [.. Enumerable.Range(1, Assets)];
+        model.ProcessCompletions();
+        LoadGate.WaitUntil(
+            () => numbers.All(number => !database.TryGetRecord(Id(number), out Internal.AssetRecord? record) || (record.State != AssetState.Loading && record.References > 0)),
+            database.ProcessCompletions);
+        foreach (int number in numbers)
+        {
+            Assert.Equal(model.Entries.TryGetValue(number, out Entry? entry), database.TryGetRecord(Id(number), out Internal.AssetRecord? record));
+            if (entry is null)
+            {
+                stays.Remove(number);
+                continue;
+            }
+
+            AssetHandle<Hero> handle = new(record!.Handle);
+            Assert.Equal((entry.State, entry.Count, entry.Held), (database.GetState(handle), database.GetReferenceCount(handle), record.HeldReferences));
+            Assert.Equal(entry.State == AssetState.Loaded, database.TryGet(handle, out Hero? hero));
+            Assert.Same(hero is null ? null : loader.Loaded.FindLast(loaded => Number(loaded.Name) == number), hero);
+            int calls = loader.Calls.Count(made => made.Id == Id(number));
+            Assert.Equal(stays.TryGetValue(number, out (AssetHandle<Hero> Handle, int Calls) stay) && stay.Handle == handle ? stay.Calls : calls, calls);
+            stays[number] = (handle, calls);
+        }
     }
 
     // Makes the same call of both, compares what they answer, and names it.
