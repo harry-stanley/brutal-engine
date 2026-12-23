@@ -269,18 +269,25 @@ public sealed class AudioEventTests
         Assert.True(rig.Engine.IsPlaying(high) && rig.Engine.IsPlaying(alsoHigh));
     }
 
-    [Fact]
-    public void PlayThatThrows_GivesNoEvent()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PlayThatThrows_GivesNoEvent(bool clipIsDisposed)
     {
-        // It would have stolen the first voice, but the queue can't grow.
+        // It would have stolen the first voice, but the queue can't grow, or it grows and the clip is disposed meanwhile, as
+        // another thread can do.
         using EngineRig rig = new(maxVoices: 256, commandCapacity: 256);
-        _ = rig.PlayMany(rig.Clip(), 256);
-        rig.Allocator.FailAfter = 0;
-        _ = Assert.Throws<InsufficientMemoryException>(() => Play(rig, 100));
+        AudioVoice[] voices = rig.PlayMany(rig.Clip(), 256);
+        AudioClip clip = rig.Clip();
+        rig.Allocator.FailAfter = clipIsDisposed ? -1 : 0;
+        rig.Allocator.BeforeNext = clipIsDisposed ? clip.Dispose : null;
+        Exception? thrown = Record.Exception(() => rig.Engine.Play(clip, new AudioPlayOptions()));
 
         rig.Engine.Update();
 
+        Assert.Equal(clipIsDisposed ? typeof(ObjectDisposedException) : typeof(InsufficientMemoryException), thrown?.GetType());
         Assert.True(rig.Engine.Events.IsEmpty);
+        Assert.All(voices, voice => Assert.True(rig.Engine.IsPlaying(voice)));
     }
 
     [Fact]
