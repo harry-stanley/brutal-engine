@@ -450,6 +450,55 @@ public sealed class WorkerTests : IDisposable
         Record(4).References = 1;
     }
 
+    // Asset 3 is looked up for 2, so it can run when the turn of its own request comes. The lookup of 4 throws, because 5 can't
+    // get another reference, so this call hands nothing over. Asset 3 would be, if its request went ahead of the others.
+    [Fact]
+    public void LookedUpRequest_KeepsItsTurn()
+    {
+        Create("2:3 3: 4:5 5:");
+        _ = Database.LoadNow<Hero>(Id(5)).Value;
+        _ = Load(2, AssetPriority.High);
+        _ = Load(3, AssetPriority.Low);
+        _ = Load(4, AssetPriority.Low);
+        Record(5).References = int.MaxValue;
+
+        Assert.Throws<InvalidOperationException>(Database.ProcessCompletions);
+
+        Assert.True(Record(3).IsLookedUp);
+        Assert.Null(Record(3).Load);
+        Record(5).References = 1;
+    }
+
+    // The loader of asset 1 runs inside the call, and goes on only when the bytes of 2 have arrived too.
+    [Fact]
+    public void ResultThatArrivesDuringACall_WaitsForTheNext()
+    {
+        Create("1: 2:", loader: new TestLoader("hero") { TraitsToGive = new() { Thread = AssetLoadThread.OwnerThread } }, content: true);
+        int reads = 0;
+        _stream!.BeforeRead = (_, _) =>
+        {
+            if (++reads == 2)
+            {
+                _gate.Hold();
+            }
+        };
+        AssetHandle<Hero>[] heroes = [Load(1), Load(2)];
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        _heroes.OnCall = () =>
+        {
+            _gate.Open();
+            LoadGate.WaitUntil(() => Database.Workers!.ArrivedCount == 1);
+        };
+
+        Database.ProcessCompletions();
+
+        _heroes.OnCall = null;
+        Assert.Equal([AssetState.Loaded, AssetState.Loading], heroes.Select(Database.GetState));
+        Database.ProcessCompletions();
+        Assert.Equal(AssetState.Loaded, Database.GetState(heroes[1]));
+    }
+
     // Asset 3 fails first and then 2. When the worker holds 4, both results have arrived.
     [Fact]
     public void FailedDependencies_TheLowestIdIsNamed()
