@@ -117,6 +117,27 @@ public sealed class SchedulerTests : IDisposable
         }
     }
 
+    // What the model finds too, but with other graphs in every run. The count is the one of asset 3.
+    [Theory]
+    [InlineData("a loaded asset leaves the queue", "1:2 2:3 3:", "1 2", 0, "3 2 1", 1, null)]
+    [InlineData("a failed asset leaves the queue", "1:2 2:3 3:", "1 2", 2, "3 2", 0, "dependency {2} failed: no disk")]
+    [InlineData("through an asset without a handle", "1:2 2:3 3:", "1", 3, "3", 0, "dependency {2} failed: dependency {3} failed: no disk")]
+    [InlineData("the order of the walk", "1:2,4 2:3 3: 4:", "1", 0, "3 2 4 1", 1, null)]
+    public void QueuedLoad_RunsEachAssetOnce(string rule, string assets, string queued, int failing, string calls, int references, string? error)
+    {
+        _ = rule;
+        Mount(assets);
+        _failing.Add(failing);
+        AssetHandle<Hero>[] heroes = [.. queued.Split(' ').Select(number => Load(int.Parse(number, CultureInfo.InvariantCulture)))];
+
+        _database.ProcessCompletions();
+
+        Assert.Equal(calls, string.Join(' ', _heroes.Calls.Select(call => Number(call.Id))));
+        Assert.Equal(references, _database.TryGetRecord(Id(3), out AssetRecord? third) ? third.References : 0);
+        Assert.Equal(error is null ? AssetState.Loaded : AssetState.Failed, _database.GetState(heroes[0]));
+        Assert.Equal(error is null ? null : Text(error), error is null ? null : _database.GetError(heroes[0]).Message);
+    }
+
     // Asset 1 needs 2 and 3, and 2 fails. So 3 isn't loaded for 1, but in its own turn, after 5, and what only it needed
     // before that isn't loaded at all.
     [Fact]
@@ -199,8 +220,8 @@ public sealed class SchedulerTests : IDisposable
         Record(3).References = 1;
     }
 
-    // Asset 2 fails, and memory runs out when a failure is made: at the first one, which is that of asset 2, or at the
-    // second one, which is that of asset 1. It is still out for the ones after it.
+    // Asset 2 fails, and making a failure throws: the first one, which is that of asset 2, or the second one, which is that of
+    // asset 1, and all after it. What it throws isn't a lack of memory, because nothing may depend on the type.
     [Theory]
     [InlineData(1, false)]
     [InlineData(1, true)]
@@ -212,12 +233,12 @@ public sealed class SchedulerTests : IDisposable
         _failing.Add(2);
         AssetHandle<Hero>[] heroes = [Load(1), Load(3)];
         int made = 0;
-        InsufficientMemoryException full = new();
+        TimeoutException unmadeBecause = new("not ready");
         _database.BeforeFailure = () =>
         {
             if (++made >= failure)
             {
-                throw full;
+                throw unmadeBecause;
             }
         };
         EngineError? error = null;
@@ -236,7 +257,7 @@ public sealed class SchedulerTests : IDisposable
 
         // Without the failure of asset 2, nobody knows its error, so the exception reaches the caller.
         EngineError unmade = new(ErrorKind.Unspecified, Unmade);
-        Assert.Same(failure == 1 ? full : null, thrown);
+        Assert.Same(failure == 1 ? unmadeBecause : null, thrown);
         Assert.Equal(failure == 2 && now ? unmade : null, error);
         Assert.Equal((AssetState.Failed, unmade), (_database.GetState(heroes[0]), _database.GetError(heroes[0])));
         Assert.Equal(1, _database.GetReferenceCount(heroes[0]));
