@@ -393,7 +393,8 @@ input.PushContext(menu);               // InvalidOperationException if already i
 input.PopContext(menu);                // InvalidOperationException unless menu is the top
 ```
 
-- **Initial stack:** `InputOptions.InitialContexts` (bottom first), or the map's first context. `SetMap` keeps the stack, dropping contexts the new map lacks.
+- **Initial stack:** `InputOptions.InitialContexts` (bottom first), or the map's first context. `SetMap` keeps the stack, dropping contexts the new map lacks. If that leaves nothing of a stack that wasn't empty, the stack becomes the new map's first context, because a renamed context would otherwise leave the game without input.
+- **An empty stack is legal:** the last context may be popped, and `InitialContexts` may be an empty list, for a game that pushes its first context itself. Every action then reads idle. `SetMap` leaves an empty stack empty.
 - **Context ids never go stale** either: the context table is append-only like the action table (section 1), so an `InputContextId` stays valid after `SetMap` drops its context, and `GetContext` still resolves the name. While the current map lacks the context, `IsContextActive` is false and `PushContext` throws `InvalidOperationException` ("context '<name>' isn't in the current map"); a later map that brings the name back makes it usable again.
 - **Changes apply at the call.** The current views keep what they sampled; the next `BeginFrame` evaluates actions through the new stack. A pending fixed edge of an action whose context was just covered is still delivered: it happened while the context was active.
 
