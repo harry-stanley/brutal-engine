@@ -18,7 +18,7 @@ public sealed partial class RebindTests
     private static readonly InputControl _j = InputControl.ForKey(Scancode.J);
 
     // The actions are in the second context, which isn't in the stack, as those of a game are for its settings menu. "full" has
-    // the 16 bindings an action can have, "room" one less, and "bare" none.
+    // the 16 bindings an action can have, "room" one less, and "bare" and "still" none.
     private static readonly InputMap _map = MapOf(Context("menu", Button("ok", "key:Return")), Context("game",
     [
         .. Parse("game: jump key:Space or mouse:Left; turn axis1d=key:Q,keycode:e; move axis2d=key:W,key:S,key:A,key:D;"
@@ -27,6 +27,7 @@ public sealed partial class RebindTests
         Button("full", Letters(16)),
         Button("room", Letters(15)),
         Button("bare"),
+        new() { Name = "still", Kind = ActionKind.Axis1D },
     ]));
 
     // A slot, what else the request has, and what the message says.
@@ -38,6 +39,11 @@ public sealed partial class RebindTests
         { "bare 1", "", "Slot names binding 1, expected 0 to 0 for action 'bare'" },
         { "room 16", "", "Slot names binding 16, expected 0 to 15 for action 'room'" },
         { "full 16", "", "Slot names binding 16, expected 0 to 15 for action 'full'" },
+
+        // A new binding of an axis isn't offered.
+        { "throttle 4", "", "Slot names binding 4, expected 0 to 2 for action 'throttle'" },
+        { "move -1", "", "Slot names binding -1, expected 0 to 0 for action 'move'" },
+        { "still 1", "", "Slot names binding 1, and action 'still' of kind Axis1D has none" },
 
         // A part that the binding doesn't have.
         { "jump 0 Up", "", "Slot names part Up, expected None for binding 0 of action 'jump'" },
@@ -54,6 +60,9 @@ public sealed partial class RebindTests
         { "pan 0", "", "Slot holds 'mouse-position:X' in the map" },
         { "throttle 3", "", "Slot names a new binding of action 'throttle' of kind Axis1D" },
         { "move 1", "", "Slot names a new binding of action 'move' of kind Axis2D" },
+        { "still 0", "", "Slot names a new binding of action 'still' of kind Axis1D" },
+        { "throttle 3 X", "", "Slot names a new binding of action 'throttle' of kind Axis1D, and only a Button action can get one" },
+        { "move 1 Up", "", "Slot names a new binding of action 'move' of kind Axis2D" },
 
         { "default", "", "The action id is default(ActionId)" },
         { "foreign", "", "The action id was given out by another input service" },

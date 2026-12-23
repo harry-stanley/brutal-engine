@@ -76,10 +76,12 @@ public sealed partial class InputService
             throw new InvalidOperationException("Can't start a rebind: the last one is still listening. Cancel it first.");
         }
 
+        // First the new one: without the memory for it, one that has completed keeps its control.
+        RebindOperation next = new(this, copy);
         _rebind?.Cancel();
-        _rebind = new RebindOperation(this, copy);
+        _rebind = next;
         GiveStackTo(_evaluator);
-        return _rebind;
+        return next;
     }
 
     /// <summary>

@@ -98,8 +98,19 @@ public sealed record RebindRequest
             return $"Slot names action '{name}', which input map '{map.Name}' lacks";
         }
 
+        // Before the part, so that nobody corrects that first for a binding that can't be.
         int count = action.Bindings.Count;
-        int last = Math.Min(count, InputActionRules.MaxBindings - 1);
+        if (Slot.Binding == count && action.Kind != ActionKind.Button)
+        {
+            return $"Slot names a new binding of action '{name}' of kind {action.Kind}, and only a Button action can get one this way";
+        }
+
+        int last = action.Kind == ActionKind.Button ? Math.Min(count, InputActionRules.MaxBindings - 1) : count - 1;
+        if (last < 0)
+        {
+            return $"Slot names binding {Slot.Binding}, and action '{name}' of kind {action.Kind} has none";
+        }
+
         if (Slot.Binding < 0 || Slot.Binding > last)
         {
             return $"Slot names binding {Slot.Binding}, expected 0 to {last} for action '{name}'";
@@ -117,14 +128,9 @@ public sealed record RebindRequest
             return $"Slot names part {Slot.Part}, expected {parts} for binding {Slot.Binding} of action '{name}'";
         }
 
-        if (binding is null ? action.Kind == ActionKind.Button : slots[index].Control.IsButtonLike)
+        if (binding is null || slots[index].Control.IsButtonLike)
         {
             return null;
-        }
-
-        if (binding is null)
-        {
-            return $"Slot names a new binding of action '{name}' of kind {action.Kind}, and only a Button action can get one this way";
         }
 
         return $"Slot holds '{slots[index].Control}' in the map, and only a key, a mouse button or a wheel step can be replaced this way";
