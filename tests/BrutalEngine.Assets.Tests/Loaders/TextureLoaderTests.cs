@@ -117,6 +117,22 @@ public sealed class TextureLoaderTests : IDisposable
         Assert.Equal(2, _rig.LiveObjects);
     }
 
+    // The device calls the handlers of DeviceLost inside the write, and one of them can recover it at once.
+    [Fact]
+    public void RecoveredInTheWrite_KeepsTheError()
+    {
+        _rig.Database.RegisterLoader(_rig.Loader);
+        _rig.MountTexture(TexturePayloads.Create(3, 2, TextureFormat.R8Unorm));
+        _rig.Device.DeviceLost += (_, _) => _rig.Device.Recover().ThrowIfFailed();
+        _rig.Script.FailNext(FakeBackendOperation.CreateBuffer, new EngineError(ErrorKind.Unavailable, "the device is gone", 9));
+
+        EngineError error = _rig.Database.LoadNow<TextureAsset>(DeviceRig.Id(1)).Error;
+
+        Assert.Equal((ErrorKind.Unavailable, $"{DeviceRig.HeroName}: the device is gone", 9), (error.Kind, error.Message, error.NativeCode));
+        Assert.Equal(0, _rig.LiveObjects);
+        Assert.True(_rig.Database.LoadNow<TextureAsset>(DeviceRig.Id(1)).IsSuccess);
+    }
+
     [Theory]
     [InlineData(AssetReleaseReason.Unloaded)]
     [InlineData(AssetReleaseReason.DatabaseDisposed)]

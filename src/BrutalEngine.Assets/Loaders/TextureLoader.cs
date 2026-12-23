@@ -49,8 +49,9 @@ public sealed class TextureLoader : IAssetLoader<TextureAsset>
     /// <list type="bullet">
     /// <item><see cref="ErrorKind.InvalidData"/>: the content is damaged.</item>
     /// <item>
-    /// <see cref="ErrorKind.Unsupported"/>: the content is of a newer version or in another format, or a side of the
-    /// texture is longer than the device's <see cref="GraphicsLimits.MaxTextureDimension2D"/>.
+    /// <see cref="ErrorKind.Unsupported"/>: the content is of a newer version or in another format, a side of the texture
+    /// is longer than the device's <see cref="GraphicsLimits.MaxTextureDimension2D"/>, or the device can't sample the
+    /// format or copy into it.
     /// </item>
     /// <item>
     /// The device's error, when it can't create the texture or take the texels: <see cref="ErrorKind.OutOfMemory"/>, or
@@ -58,12 +59,16 @@ public sealed class TextureLoader : IAssetLoader<TextureAsset>
     /// </item>
     /// </list>
     /// </returns>
-    /// <remarks>When this throws, no texture is left on the device either. Allocates.</remarks>
+    /// <remarks>
+    /// When this throws, no texture is left on the device either, unless the memory for destroying it ran out too: then the
+    /// device destroys it when it is disposed. Allocates.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="context"/> is <c>default(AssetLoadContext)</c>.
     /// </exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    /// <exception cref="OutOfMemoryException">Memory ran out.</exception>
     public Result<TextureAsset> Load(in AssetLoadContext context)
     {
         string name = context.Name;
@@ -115,7 +120,14 @@ public sealed class TextureLoader : IAssetLoader<TextureAsset>
             // Also when something above throws: nobody else has the handle.
             if (asset is null)
             {
-                _device.Destroy(texture);
+                try
+                {
+                    _device.Destroy(texture);
+                }
+                catch (StaleHandleException)
+                {
+                    // A handler of DeviceLost recovered the device during the write, and the texture went with the old one.
+                }
             }
         }
     }
@@ -128,10 +140,13 @@ public sealed class TextureLoader : IAssetLoader<TextureAsset>
     /// <param name="reason">Why it is released.</param>
     /// <exception cref="ArgumentNullException"><paramref name="asset"/> is <see langword="null"/>.</exception>
     /// <exception cref="StaleHandleException">
-    /// The texture is destroyed already, or the device was lost and has been recovered since.
+    /// The texture is destroyed already, also by a <see cref="GraphicsDevice.Recover"/> after the device was lost.
     /// </exception>
     /// <exception cref="WrongThreadException">Called from a thread other than the device's owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The device is disposed.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The device has no memory left to queue the destruction. The texture stays alive until the device is disposed.
+    /// </exception>
     public void Release(TextureAsset asset, AssetReleaseReason reason)
     {
         ArgumentNullException.ThrowIfNull(asset);
