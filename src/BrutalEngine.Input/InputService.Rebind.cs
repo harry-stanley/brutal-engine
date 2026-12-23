@@ -9,12 +9,37 @@ public sealed partial class InputService
     // The last operation, which can be over. Null before the first.
     private RebindOperation? _rebind;
 
+    private bool IsListening => _rebind?.State == RebindState.Listening;
+
     /// <summary>
     /// Starts an operation that asks the player for the new control of a slot: the "press the new key" of a settings menu.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Nothing completes an operation yet: it listens until it is cancelled, and the actions read as they do without it.
+    /// The operation listens in <see cref="BeginFrame"/>, and the first press ends it. One of
+    /// <see cref="RebindRequest.CancelControls"/> cancels it, one of <see cref="RebindRequest.ExcludedControls"/> is ignored,
+    /// and any other control completes it. A press is a key or mouse button that goes down, or a whole notch of the wheel, to
+    /// which a part from before the call counts. What is down at the call has to be released first. Key repeats, motion and
+    /// keys that have no control in <see cref="RebindRequest.KeyMode"/> are ignored.
+    /// </para>
+    /// <para>
+    /// While it listens every action reads idle, as if the context stack were empty: <see cref="Frame"/> keeps what it read
+    /// until the next <see cref="BeginFrame"/>, in which a button that was pressed has its release edge.
+    /// <see cref="IsKeyDown"/>, <see cref="Mouse"/>, <see cref="Text"/> and the stack go on as always, and a context pushed or
+    /// popped meanwhile counts afterwards.
+    /// </para>
+    /// <para>
+    /// When it ends, a key or mouse button that is down does nothing in any context until it has been released and pressed
+    /// again. So the press that ends it triggers no action. What comes after that press in the same batch counts.
+    /// </para>
+    /// <para>
+    /// Motion and wheel amounts from the time it listens reach no axis, not in a later step either, and the notch that ends it
+    /// is among them. So a list that scrolls with the wheel stays where it is. Motion from before the call that no step has had
+    /// still reaches the next step, unless that comes while it listens, when it is dropped.
+    /// </para>
+    /// <para>
+    /// <see cref="Rebase"/>, <see cref="MarkBatchesSkipped"/> and a lost focus don't end it. Don't listen while a context for
+    /// text (<see cref="InputContextDefinition.TextEntry"/>) is on top of the stack: the key that is pressed can type there.
     /// </para>
     /// <para>
     /// A service has one operation at a time. One that has completed is cancelled when the next one starts.
@@ -53,6 +78,18 @@ public sealed partial class InputService
 
         _rebind?.Cancel();
         _rebind = new RebindOperation(this, copy);
+        GiveStackTo(_evaluator);
         return _rebind;
+    }
+
+    /// <summary>
+    /// Gives the actions their controls back when the operation has stopped listening, also between two events of a batch. Only
+    /// what moves after this reaches an axis. Between frames it changes nothing for an operation that had ended already. Doesn't
+    /// check the thread.
+    /// </summary>
+    internal void StopListening()
+    {
+        _devices.ClearAmounts();
+        GiveStackTo(_evaluator);
     }
 }

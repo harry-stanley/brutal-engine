@@ -10,7 +10,7 @@ using static BrutalEngine.Input.Tests.ButtonRig;
 
 namespace BrutalEngine.Input.Tests;
 
-public sealed class RebindTests
+public sealed partial class RebindTests
 {
     private const string Jump = "jump 0";
 
@@ -141,7 +141,7 @@ public sealed class RebindTests
         RebindOperation last = service.StartRebind(Request(service, Jump));
         AssertRefused();
         Assert.Equal(RebindState.Listening, last.State);
-        last.Complete(_j);
+        last.Press(_j);
         AssertRefused();
         Assert.Equal((RebindState.Completed, _j), (last.State, last.Control));
 
@@ -203,7 +203,7 @@ public sealed class RebindTests
     {
         InputService service = new ButtonRig(_map).Service;
         RebindOperation first = service.StartRebind(Request(service, Jump));
-        first.Complete(_j);
+        first.Press(_j);
         Assert.Equal((RebindState.Completed, _j), (first.State, first.Control));
 
         RebindOperation second = service.StartRebind(Request(service, "jump 1"));
@@ -221,7 +221,7 @@ public sealed class RebindTests
         RebindOperation operation = service.StartRebind(Request(service, Jump));
         if (isCompleted)
         {
-            operation.Complete(_j);
+            operation.Press(_j);
         }
 
         // A map that is refused changes nothing: it has the action with another kind.
@@ -247,7 +247,7 @@ public sealed class RebindTests
         first.Cancel();
         Assert.Equal((RebindState.Cancelled, RebindState.Listening), (first.State, second.State));
 
-        second.Complete(_j);
+        second.Press(_j);
         second.Cancel();
         second.Cancel();
         Assert.Equal((RebindState.Cancelled, default), (second.State, second.Control));

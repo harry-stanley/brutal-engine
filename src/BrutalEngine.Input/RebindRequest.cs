@@ -24,14 +24,20 @@ public sealed record RebindRequest
     /// <value>Default, <see cref="RebindKeyMode.Scancode"/>: the physical key.</value>
     public RebindKeyMode KeyMode { get; init; } = RebindKeyMode.Scancode;
 
-    /// <summary>The controls that cancel the operation when the player presses one of them.</summary>
+    /// <summary>
+    /// The controls that cancel the operation when the player presses one of them. A key is meant by its scancode and by its
+    /// keycode alike, whatever <see cref="KeyMode"/> is.
+    /// </summary>
     /// <value>
     /// Default, the <c>Escape</c> key alone. Only controls that read as a button (<see cref="InputControl.IsButtonLike"/>). An
     /// empty list: nothing the player presses cancels.
     /// </value>
     public IReadOnlyList<InputControl> CancelControls { get; init; } = [InputControl.ForKey(Scancode.Escape)];
 
-    /// <summary>The controls that the operation ignores, for example those that the game keeps for itself.</summary>
+    /// <summary>
+    /// The controls that the operation ignores, for example those that the game keeps for itself. They match a key as in
+    /// <see cref="CancelControls"/>, and a control in both lists cancels.
+    /// </summary>
     /// <value>Default, empty. Only controls that read as a button (<see cref="InputControl.IsButtonLike"/>).</value>
     public IReadOnlyList<InputControl> ExcludedControls { get; init; } = [];
 

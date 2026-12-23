@@ -53,10 +53,14 @@ internal sealed class InputDevices
     /// <summary>The pointer and the buttons after the last change.</summary>
     public MouseSnapshot Mouse => new(_position, _buttons, _isInWindow);
 
-    /// <summary>The motion of the last batch, added up over its events, in window coordinates.</summary>
+    /// <summary>
+    /// The motion of the last batch, added up over its events since the last <see cref="ClearAmounts"/>, in window coordinates.
+    /// </summary>
     public Vector2 Motion { get; private set; }
 
-    /// <summary>The wheel amounts of the last batch, added up over its events: +X scrolls right, +Y away from the user.</summary>
+    /// <summary>
+    /// The wheel amounts of the last batch, added up in the same way: +X scrolls right, +Y away from the user.
+    /// </summary>
     public Vector2 Wheel { get; private set; }
 
     /// <summary>Whether a key is held.</summary>
@@ -77,6 +81,15 @@ internal sealed class InputDevices
     public void MarkSkipped() => _isSkipPending = true;
 
     /// <summary>
+    /// Zeroes <see cref="Motion"/> and <see cref="Wheel"/>. A listener can call it: the events after its own count again.
+    /// </summary>
+    public void ClearAmounts()
+    {
+        Motion = Vector2.Zero;
+        Wheel = Vector2.Zero;
+    }
+
+    /// <summary>
     /// Starts a frame: zeroes <see cref="Motion"/> and <see cref="Wheel"/>, puts right what a skipped batch may have left
     /// wrong (see <see cref="MarkSkipped"/>), then applies the batch's events in order.
     /// </summary>
@@ -88,8 +101,7 @@ internal sealed class InputDevices
     public void Apply<TListener>(PlatformEventBatch events, ref TListener listener)
         where TListener : struct, IControlListener
     {
-        Motion = Vector2.Zero;
-        Wheel = Vector2.Zero;
+        ClearAmounts();
         if (_isSkipPending)
         {
             _isSkipPending = false;

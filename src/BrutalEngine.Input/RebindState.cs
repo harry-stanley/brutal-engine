@@ -11,8 +11,7 @@ public enum RebindState : byte
     Listening = 0,
 
     /// <summary>
-    /// The player pressed something that fits the slot, and <see cref="RebindOperation.Control"/> has it (value 1). No
-    /// operation gets here yet.
+    /// The player pressed something that fits the slot, and <see cref="RebindOperation.Control"/> has it (value 1).
     /// </summary>
     Completed = 1,
 
