@@ -47,6 +47,18 @@ BrutalEngine.Assets.AssetId.ToString(string? format, System.IFormatProvider? for
 BrutalEngine.Assets.AssetId.TryFormat(System.Span<byte> utf8Destination, out int bytesWritten, System.ReadOnlySpan<char> format, System.IFormatProvider? provider) -> bool
 BrutalEngine.Assets.AssetId.TryFormat(System.Span<char> destination, out int charsWritten, System.ReadOnlySpan<char> format, System.IFormatProvider? provider) -> bool
 BrutalEngine.Assets.AssetId.WriteBytes(System.Span<byte> destination) -> void
+BrutalEngine.Assets.AssetImportRequest
+BrutalEngine.Assets.AssetImportRequest.<Clone>$() -> BrutalEngine.Assets.AssetImportRequest!
+BrutalEngine.Assets.AssetImportRequest.AssetImportRequest() -> void
+BrutalEngine.Assets.AssetImportRequest.CancellationToken.get -> System.Threading.CancellationToken
+BrutalEngine.Assets.AssetImportRequest.CancellationToken.init -> void
+BrutalEngine.Assets.AssetImportRequest.Equals(BrutalEngine.Assets.AssetImportRequest? other) -> bool
+BrutalEngine.Assets.AssetImportRequest.Files.get -> BrutalEngine.Platform.Vfs.VirtualFileSystem!
+BrutalEngine.Assets.AssetImportRequest.Files.init -> void
+BrutalEngine.Assets.AssetImportRequest.MetaPath.get -> BrutalEngine.Platform.Vfs.VfsPath
+BrutalEngine.Assets.AssetImportRequest.MetaPath.init -> void
+BrutalEngine.Assets.AssetImportRequest.Source.get -> BrutalEngine.Assets.AssetSource
+BrutalEngine.Assets.AssetImportRequest.Source.init -> void
 BrutalEngine.Assets.AssetKind
 BrutalEngine.Assets.AssetKind.AssetKind() -> void
 BrutalEngine.Assets.AssetKind.Equals(BrutalEngine.Assets.AssetKind other) -> bool
@@ -84,15 +96,38 @@ BrutalEngine.Assets.AssetReleaseReason.DatabaseDisposed = 3 -> BrutalEngine.Asse
 BrutalEngine.Assets.AssetReleaseReason.DeviceLost = 2 -> BrutalEngine.Assets.AssetReleaseReason
 BrutalEngine.Assets.AssetReleaseReason.Replaced = 1 -> BrutalEngine.Assets.AssetReleaseReason
 BrutalEngine.Assets.AssetReleaseReason.Unloaded = 0 -> BrutalEngine.Assets.AssetReleaseReason
+BrutalEngine.Assets.AssetSource
+BrutalEngine.Assets.AssetSource.AssetSource() -> void
+BrutalEngine.Assets.AssetSource.AssetSource(BrutalEngine.Assets.AssetId Id, BrutalEngine.Assets.AssetKind Kind, BrutalEngine.Platform.Vfs.VfsPath SourcePath) -> void
+BrutalEngine.Assets.AssetSource.Deconstruct(out BrutalEngine.Assets.AssetId Id, out BrutalEngine.Assets.AssetKind Kind, out BrutalEngine.Platform.Vfs.VfsPath SourcePath) -> void
+BrutalEngine.Assets.AssetSource.Equals(BrutalEngine.Assets.AssetSource other) -> bool
+BrutalEngine.Assets.AssetSource.Id.get -> BrutalEngine.Assets.AssetId
+BrutalEngine.Assets.AssetSource.Id.init -> void
+BrutalEngine.Assets.AssetSource.Kind.get -> BrutalEngine.Assets.AssetKind
+BrutalEngine.Assets.AssetSource.Kind.init -> void
+BrutalEngine.Assets.AssetSource.SourcePath.get -> BrutalEngine.Platform.Vfs.VfsPath
+BrutalEngine.Assets.AssetSource.SourcePath.init -> void
 BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Failed = 3 -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Loaded = 2 -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetState.Loading = 1 -> BrutalEngine.Assets.AssetState
+BrutalEngine.Assets.IAssetImporter
+BrutalEngine.Assets.IAssetImporter.CreateMeta(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath sourcePath) -> BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Assets.AssetSource>!>
+BrutalEngine.Assets.IAssetImporter.Import(BrutalEngine.Assets.AssetImportRequest! request, out System.Collections.Generic.IReadOnlyList<BrutalEngine.Platform.Vfs.VfsPath>! readPaths) -> BrutalEngine.Core.Result<BrutalEngine.Assets.ImportedAsset!>
+BrutalEngine.Assets.IAssetImporter.ReadMeta(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath metaPath) -> BrutalEngine.Core.Result<System.Collections.Generic.IReadOnlyList<BrutalEngine.Assets.AssetSource>!>
 BrutalEngine.Assets.IAssetLoader<T>
 BrutalEngine.Assets.IAssetLoader<T>.Kind.get -> BrutalEngine.Assets.AssetKind
 BrutalEngine.Assets.IAssetLoader<T>.Load(in BrutalEngine.Assets.AssetLoadContext context) -> BrutalEngine.Core.Result<T!>
 BrutalEngine.Assets.IAssetLoader<T>.Release(T! asset, BrutalEngine.Assets.AssetReleaseReason reason) -> void
 BrutalEngine.Assets.IAssetLoader<T>.Traits.get -> BrutalEngine.Assets.AssetLoaderTraits
+BrutalEngine.Assets.ImportedAsset
+BrutalEngine.Assets.ImportedAsset.<Clone>$() -> BrutalEngine.Assets.ImportedAsset!
+BrutalEngine.Assets.ImportedAsset.Data.get -> System.ReadOnlyMemory<byte>
+BrutalEngine.Assets.ImportedAsset.Data.init -> void
+BrutalEngine.Assets.ImportedAsset.Dependencies.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Assets.AssetId>!
+BrutalEngine.Assets.ImportedAsset.Dependencies.init -> void
+BrutalEngine.Assets.ImportedAsset.Equals(BrutalEngine.Assets.ImportedAsset? other) -> bool
+BrutalEngine.Assets.ImportedAsset.ImportedAsset() -> void
 BrutalEngine.Assets.Loaders.BytesAsset
 BrutalEngine.Assets.Loaders.BytesAsset.Data.get -> System.ReadOnlyMemory<byte>
 BrutalEngine.Assets.Loaders.BytesLoader
@@ -146,10 +181,17 @@ override BrutalEngine.Assets.AssetHandle<T>.ToString() -> string!
 override BrutalEngine.Assets.AssetId.Equals(object? obj) -> bool
 override BrutalEngine.Assets.AssetId.GetHashCode() -> int
 override BrutalEngine.Assets.AssetId.ToString() -> string!
+override BrutalEngine.Assets.AssetImportRequest.Equals(object? obj) -> bool
+override BrutalEngine.Assets.AssetImportRequest.GetHashCode() -> int
+override BrutalEngine.Assets.AssetImportRequest.ToString() -> string!
 override BrutalEngine.Assets.AssetKind.Equals(object? obj) -> bool
 override BrutalEngine.Assets.AssetKind.GetHashCode() -> int
 override BrutalEngine.Assets.AssetKind.ToString() -> string!
 override BrutalEngine.Assets.AssetLoaderTraits.GetHashCode() -> int
+override BrutalEngine.Assets.AssetSource.GetHashCode() -> int
+override BrutalEngine.Assets.ImportedAsset.Equals(object? obj) -> bool
+override BrutalEngine.Assets.ImportedAsset.GetHashCode() -> int
+override BrutalEngine.Assets.ImportedAsset.ToString() -> string!
 override BrutalEngine.Assets.Packs.AssetPackEntry.GetHashCode() -> int
 static BrutalEngine.Assets.AssetDatabase.Create(BrutalEngine.Assets.AssetDatabaseOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetDatabase!>
 static BrutalEngine.Assets.AssetDatabaseOptions.operator !=(BrutalEngine.Assets.AssetDatabaseOptions? left, BrutalEngine.Assets.AssetDatabaseOptions? right) -> bool
@@ -167,6 +209,8 @@ static BrutalEngine.Assets.AssetId.operator <=(BrutalEngine.Assets.AssetId left,
 static BrutalEngine.Assets.AssetId.operator ==(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
 static BrutalEngine.Assets.AssetId.operator >(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
 static BrutalEngine.Assets.AssetId.operator >=(BrutalEngine.Assets.AssetId left, BrutalEngine.Assets.AssetId right) -> bool
+static BrutalEngine.Assets.AssetImportRequest.operator !=(BrutalEngine.Assets.AssetImportRequest? left, BrutalEngine.Assets.AssetImportRequest? right) -> bool
+static BrutalEngine.Assets.AssetImportRequest.operator ==(BrutalEngine.Assets.AssetImportRequest? left, BrutalEngine.Assets.AssetImportRequest? right) -> bool
 static BrutalEngine.Assets.AssetKind.AudioClip.get -> BrutalEngine.Assets.AssetKind
 static BrutalEngine.Assets.AssetKind.AudioStream.get -> BrutalEngine.Assets.AssetKind
 static BrutalEngine.Assets.AssetKind.Bytes.get -> BrutalEngine.Assets.AssetKind
@@ -178,11 +222,17 @@ static BrutalEngine.Assets.AssetKind.operator !=(BrutalEngine.Assets.AssetKind l
 static BrutalEngine.Assets.AssetKind.operator ==(BrutalEngine.Assets.AssetKind left, BrutalEngine.Assets.AssetKind right) -> bool
 static BrutalEngine.Assets.AssetLoaderTraits.operator !=(BrutalEngine.Assets.AssetLoaderTraits left, BrutalEngine.Assets.AssetLoaderTraits right) -> bool
 static BrutalEngine.Assets.AssetLoaderTraits.operator ==(BrutalEngine.Assets.AssetLoaderTraits left, BrutalEngine.Assets.AssetLoaderTraits right) -> bool
+static BrutalEngine.Assets.AssetSource.operator !=(BrutalEngine.Assets.AssetSource left, BrutalEngine.Assets.AssetSource right) -> bool
+static BrutalEngine.Assets.AssetSource.operator ==(BrutalEngine.Assets.AssetSource left, BrutalEngine.Assets.AssetSource right) -> bool
+static BrutalEngine.Assets.ImportedAsset.operator !=(BrutalEngine.Assets.ImportedAsset? left, BrutalEngine.Assets.ImportedAsset? right) -> bool
+static BrutalEngine.Assets.ImportedAsset.operator ==(BrutalEngine.Assets.ImportedAsset? left, BrutalEngine.Assets.ImportedAsset? right) -> bool
 static BrutalEngine.Assets.Packs.AssetPack.Open(BrutalEngine.Platform.Vfs.VirtualFileSystem! files, BrutalEngine.Platform.Vfs.VfsPath path) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Packs.AssetPack!>
 static BrutalEngine.Assets.Packs.AssetPack.Open(System.IO.Stream! stream, string! name) -> BrutalEngine.Core.Result<BrutalEngine.Assets.Packs.AssetPack!>
 static BrutalEngine.Assets.Packs.AssetPackEntry.operator !=(BrutalEngine.Assets.Packs.AssetPackEntry left, BrutalEngine.Assets.Packs.AssetPackEntry right) -> bool
 static BrutalEngine.Assets.Packs.AssetPackEntry.operator ==(BrutalEngine.Assets.Packs.AssetPackEntry left, BrutalEngine.Assets.Packs.AssetPackEntry right) -> bool
 ~override BrutalEngine.Assets.AssetLoaderTraits.Equals(object obj) -> bool
 ~override BrutalEngine.Assets.AssetLoaderTraits.ToString() -> string
+~override BrutalEngine.Assets.AssetSource.Equals(object obj) -> bool
+~override BrutalEngine.Assets.AssetSource.ToString() -> string
 ~override BrutalEngine.Assets.Packs.AssetPackEntry.Equals(object obj) -> bool
 ~override BrutalEngine.Assets.Packs.AssetPackEntry.ToString() -> string
