@@ -194,6 +194,8 @@ public sealed partial class AssetDatabase
         }
         finally
         {
+            // It would keep the last request's objects alive after their unload.
+            _needed.Clear();
             _loaderRuns = false;
         }
     }
@@ -310,6 +312,7 @@ public sealed partial class AssetDatabase
         _assets.Clear();
         _pending.Clear();
         _queue.Clear();
+        _ready.Clear();
         first?.Throw();
     }
 }
