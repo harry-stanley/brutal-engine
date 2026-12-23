@@ -40,6 +40,29 @@ BrutalEngine.Tilemaps.TileFrame.Tile.get -> int
 BrutalEngine.Tilemaps.TileFrame.Tile.init -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame() -> void
 BrutalEngine.Tilemaps.TileFrame.TileFrame(int Tile, int DurationMs) -> void
+BrutalEngine.Tilemaps.TileLayerKind
+BrutalEngine.Tilemaps.TileLayerKind.IntGrid = 1 -> BrutalEngine.Tilemaps.TileLayerKind
+BrutalEngine.Tilemaps.TileLayerKind.Objects = 2 -> BrutalEngine.Tilemaps.TileLayerKind
+BrutalEngine.Tilemaps.TileLayerKind.Tiles = 0 -> BrutalEngine.Tilemaps.TileLayerKind
+BrutalEngine.Tilemaps.TileLayerStyle
+BrutalEngine.Tilemaps.TileLayerStyle.Equals(BrutalEngine.Tilemaps.TileLayerStyle other) -> bool
+BrutalEngine.Tilemaps.TileLayerStyle.Layer.get -> BrutalEngine.Rendering2D.RenderLayer?
+BrutalEngine.Tilemaps.TileLayerStyle.Layer.init -> void
+BrutalEngine.Tilemaps.TileLayerStyle.Offset.get -> System.Numerics.Vector2
+BrutalEngine.Tilemaps.TileLayerStyle.Offset.init -> void
+BrutalEngine.Tilemaps.TileLayerStyle.Opacity.get -> float
+BrutalEngine.Tilemaps.TileLayerStyle.Opacity.init -> void
+BrutalEngine.Tilemaps.TileLayerStyle.Order.get -> short?
+BrutalEngine.Tilemaps.TileLayerStyle.Order.init -> void
+BrutalEngine.Tilemaps.TileLayerStyle.Parallax.get -> System.Numerics.Vector2
+BrutalEngine.Tilemaps.TileLayerStyle.Parallax.init -> void
+BrutalEngine.Tilemaps.TileLayerStyle.TileLayerStyle() -> void
+BrutalEngine.Tilemaps.TileLayerStyle.Tint.get -> uint
+BrutalEngine.Tilemaps.TileLayerStyle.Tint.init -> void
+BrutalEngine.Tilemaps.TileLayerStyle.Visible.get -> bool
+BrutalEngine.Tilemaps.TileLayerStyle.Visible.init -> void
+BrutalEngine.Tilemaps.TileLayerStyle.YSort.get -> bool
+BrutalEngine.Tilemaps.TileLayerStyle.YSort.init -> void
 BrutalEngine.Tilemaps.TileObject
 BrutalEngine.Tilemaps.TileObject.Class.get -> string!
 BrutalEngine.Tilemaps.TileObject.Id.get -> int
@@ -118,6 +141,7 @@ override BrutalEngine.Tilemaps.TileDefinition.Equals(object? obj) -> bool
 override BrutalEngine.Tilemaps.TileDefinition.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TileDefinition.ToString() -> string!
 override BrutalEngine.Tilemaps.TileFrame.GetHashCode() -> int
+override BrutalEngine.Tilemaps.TileLayerStyle.GetHashCode() -> int
 override BrutalEngine.Tilemaps.TileRect.GetHashCode() -> int
 static BrutalEngine.Tilemaps.TileCell.Empty.get -> BrutalEngine.Tilemaps.TileCell
 static BrutalEngine.Tilemaps.TileCell.FromRawValue(uint value) -> BrutalEngine.Tilemaps.TileCell
@@ -129,11 +153,16 @@ static BrutalEngine.Tilemaps.TileDefinition.operator !=(BrutalEngine.Tilemaps.Ti
 static BrutalEngine.Tilemaps.TileDefinition.operator ==(BrutalEngine.Tilemaps.TileDefinition? left, BrutalEngine.Tilemaps.TileDefinition? right) -> bool
 static BrutalEngine.Tilemaps.TileFrame.operator !=(BrutalEngine.Tilemaps.TileFrame left, BrutalEngine.Tilemaps.TileFrame right) -> bool
 static BrutalEngine.Tilemaps.TileFrame.operator ==(BrutalEngine.Tilemaps.TileFrame left, BrutalEngine.Tilemaps.TileFrame right) -> bool
+static BrutalEngine.Tilemaps.TileLayerStyle.Default.get -> BrutalEngine.Tilemaps.TileLayerStyle
+static BrutalEngine.Tilemaps.TileLayerStyle.operator !=(BrutalEngine.Tilemaps.TileLayerStyle left, BrutalEngine.Tilemaps.TileLayerStyle right) -> bool
+static BrutalEngine.Tilemaps.TileLayerStyle.operator ==(BrutalEngine.Tilemaps.TileLayerStyle left, BrutalEngine.Tilemaps.TileLayerStyle right) -> bool
 static BrutalEngine.Tilemaps.TileRect.operator !=(BrutalEngine.Tilemaps.TileRect left, BrutalEngine.Tilemaps.TileRect right) -> bool
 static BrutalEngine.Tilemaps.TileRect.operator ==(BrutalEngine.Tilemaps.TileRect left, BrutalEngine.Tilemaps.TileRect right) -> bool
 ~override BrutalEngine.Tilemaps.TileCoord.Equals(object obj) -> bool
 ~override BrutalEngine.Tilemaps.TileCoord.ToString() -> string
 ~override BrutalEngine.Tilemaps.TileFrame.Equals(object obj) -> bool
 ~override BrutalEngine.Tilemaps.TileFrame.ToString() -> string
+~override BrutalEngine.Tilemaps.TileLayerStyle.Equals(object obj) -> bool
+~override BrutalEngine.Tilemaps.TileLayerStyle.ToString() -> string
 ~override BrutalEngine.Tilemaps.TileRect.Equals(object obj) -> bool
 ~override BrutalEngine.Tilemaps.TileRect.ToString() -> string
