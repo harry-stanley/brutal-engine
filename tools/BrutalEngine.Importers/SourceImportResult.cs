@@ -19,8 +19,9 @@ public sealed record SourceImportResult
     /// <value>
     /// After a success, the sidecar with the importer's current settings version, the settings in their canonical form, and
     /// the assets that were produced, new ones included. An asset that wasn't produced isn't in it, except the main one,
-    /// which a sidecar can't be without. After a failure, the sidecar as it was read, or <see langword="null"/> when it
-    /// couldn't be.
+    /// which a sidecar can't be without. Once this is written, the id of such an asset is gone, and an output of its name
+    /// that comes back later gets another one. After a failure, the sidecar as it was read, or <see langword="null"/> when
+    /// it couldn't be.
     /// </value>
     public AssetMeta? Meta { get; init; }
 
@@ -39,7 +40,9 @@ public sealed record SourceImportResult
     /// <value>
     /// In ordinal order of the paths, each path once. The sidecar is always among them, unless the file system couldn't say
     /// what is there. So is the source after a success, with its hash, whether or not the importer read it. After a failure,
-    /// what was read until then: the source can be imported again once one of them changes.
+    /// what was read until then: the source can be imported again once one of them changes. After an
+    /// <see cref="ErrorKind.Io"/> or <see cref="ErrorKind.Unavailable"/>, the file that couldn't be read may not be among
+    /// them, so try again without waiting for a change.
     /// </value>
     public required IReadOnlyList<ImportRead> Reads { get; init; }
 
