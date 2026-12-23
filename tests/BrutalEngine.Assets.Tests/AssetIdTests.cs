@@ -263,10 +263,10 @@ public sealed class AssetIdTests
     {
         List<AssetId> ids =
         [
-            AssetId.FromGuid(Guid.Parse("80000000-0000-0000-0000-000000000000")),
-            AssetId.FromGuid(Guid.Parse("00000100-0000-0000-0000-000000000000")),
+            AssetId.FromGuid(Guid.Parse("80000000-0000-0000-0000-000000000000"u8)),
+            AssetId.FromGuid(Guid.Parse("00000100-0000-0000-0000-000000000000"u8)),
             default,
-            AssetId.FromGuid(Guid.Parse("00000001-0000-0000-0000-000000000000")),
+            AssetId.FromGuid(Guid.Parse("00000001-0000-0000-0000-000000000000"u8)),
         ];
 
         ids.Sort();
@@ -370,8 +370,8 @@ public sealed class AssetIdTests
     public void GetHashCode_HalvesSwapped_Differ()
     {
         // Ids that hold the same two halves in the other order are different ids, and hash differently.
-        var first = AssetId.FromGuid(Guid.Parse("00000000-0000-0001-0000-000000000002"));
-        var second = AssetId.FromGuid(Guid.Parse("00000000-0000-0002-0000-000000000001"));
+        var first = AssetId.FromGuid(Guid.Parse("00000000-0000-0001-0000-000000000002"u8));
+        var second = AssetId.FromGuid(Guid.Parse("00000000-0000-0002-0000-000000000001"u8));
 
         Assert.NotEqual(first, second);
         Assert.NotEqual(first.GetHashCode(), second.GetHashCode());
