@@ -24,7 +24,8 @@ namespace BrutalEngine.Importers;
 /// the caller: the context keeps no file contents. <see cref="ResolveAsset"/> reads the sidecar of another source, and
 /// <see cref="ListDirectory"/> the entries of a directory. Each file they read or refuse for its length, each directory
 /// they list, and each path where they didn't find what they looked for is recorded as an <see cref="ImportRead"/>, once
-/// however often it is read. What is recorded is what the outputs depend on.
+/// however often it is read. What is recorded is what the outputs depend on, so an import that asked for something and
+/// never got it fails, even when the importer returns success: <see cref="ReadFile"/> says when.
 /// </para>
 /// <para>
 /// <b>Limits.</b> A successful <see cref="ReadSource"/> or <see cref="ReadFile"/> costs its bytes of
@@ -58,8 +59,13 @@ public sealed class ImportContext
     private long _readBytes;
     private int _readFiles;
 
-    // The first failure that the importer was told when it asked for the source's bytes.
-    private EngineError? _sourceFailure;
+    // What the importer asked for, in that order: null once it has its answer, until then the first failure it was told. Each
+    // of these calls cost one of MaxReadFiles, except for the source's, so there is no more here than that and one.
+    private readonly OrderedDictionary<(VfsPath Path, FileRole Role), EngineError?> _asked = [];
+
+    // The first path of a call that was refused and had no answer before, because the import is cancelled or has no reads
+    // left. Neither passes, so there is none later, and no call after it can come before it in the order.
+    private (VfsPath Path, EngineError Failure)? _refused;
 
     /// <summary>Creates the context of one import.</summary>
     /// <param name="files">Where files are read from.</param>
@@ -182,10 +188,19 @@ public sealed class ImportContext
     /// until its end, which is the first read that gives none.
     /// </para>
     /// <para>
+    /// An importer that is told a failure may go on without the file only when it is missing or too long, because that is
+    /// recorded, or when another call of this method gets it, before or after. Otherwise the import fails with the first such
+    /// failure, also when the importer returns success: its outputs were made without the file, and nothing would import the
+    /// source again once the file can be read. That something else reads the path isn't enough: <see cref="ResolveAsset"/>,
+    /// or the run itself, which reads the source and its sidecar. Dropping the failure for another scheme than
+    /// <c>res://</c> is fine, because no import can read such a path.
+    /// </para>
+    /// <para>
     /// An exception of the file's stream other than an <see cref="IOException"/> or an
     /// <see cref="UnauthorizedAccessException"/> isn't turned into a failure, and neither is any exception that the file
     /// system throws instead of opening the file: it reaches the caller. A stream that was opened is closed, and nothing is
-    /// recorded. Only a <see cref="NotSupportedException"/> from the stream's length has a meaning: it isn't known.
+    /// recorded. An importer that catches it and goes on was told a failure like any other, so the import fails unless it gets
+    /// the file after all. Only a <see cref="NotSupportedException"/> from the stream's length has a meaning: it isn't known.
     /// </para>
     /// </remarks>
     public Result<ReadOnlyMemory<byte>> ReadFile(VfsPath path)
@@ -235,7 +250,10 @@ public sealed class ImportContext
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="source"/> is <c>default(VfsPath)</c>.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
-    /// <remarks>What <see cref="ReadFile"/> says about exceptions holds here too.</remarks>
+    /// <remarks>
+    /// What <see cref="ReadFile"/> says about exceptions, and about going on after a failure, holds here too, for the
+    /// sidecar's path. Going on without the id of a source that can't have a sidecar is fine.
+    /// </remarks>
     public Result<AssetId> ResolveAsset(VfsPath source, string name = "")
     {
         ThrowIfDefault(source, nameof(source));
@@ -315,26 +333,44 @@ public sealed class ImportContext
     /// Don't ask for one path both as a file and as a directory in one import. The first call records what it found or
     /// that it found nothing, and the second then fails with <see cref="ErrorKind.Unavailable"/>, "... changed during the
     /// import", in either order and although nothing changed: a directory that <see cref="ReadFile"/> didn't find as a file
-    /// can't be told from one that has just appeared.
+    /// can't be told from one that has just appeared. That fails the import too, unless the second call had its answer before.
     /// </para>
-    /// <para>An exception that the file system throws reaches the caller, and nothing is recorded.</para>
+    /// <para>
+    /// An exception that the file system throws reaches the caller, and nothing is recorded. What <see cref="ReadFile"/>
+    /// says about going on after a failure, and after such an exception, holds here too.
+    /// </para>
     /// </remarks>
     public Result<IReadOnlyList<VfsEntry>> ListDirectory(VfsPath directory)
     {
         ThrowIfDefault(directory, nameof(directory));
         if (RefuseCall(directory, isCounted: true) is { } refused)
         {
+            Note(directory, FileRole.Directory, refused, isRefused: true);
             return refused;
         }
 
-        Result<IReadOnlyList<VfsEntry>> listed = _files.List(directory);
+        Result<IReadOnlyList<VfsEntry>> listed;
+        try
+        {
+            listed = _files.List(directory);
+        }
+        catch (Exception exception)
+        {
+            Note(directory, FileRole.Directory, Threw(directory, exception));
+            throw;
+        }
+
         if (!listed.TryGetValue(out IReadOnlyList<VfsEntry>? entries))
         {
-            return RecordIfAbsent(_reads, directory, listed.Error);
+            EngineError failure = RecordIfAbsent(_reads, directory, listed.Error);
+            Note(directory, FileRole.Directory, failure.Kind == ErrorKind.NotFound ? null : failure);
+            return failure;
         }
 
         VfsEntry[] sorted = DirectoryListing.Sort(entries);
-        return _reads.AddListing(directory, sorted).TryGetError(out EngineError changed) ? changed : sorted;
+        bool isChanged = _reads.AddListing(directory, sorted).TryGetError(out EngineError changed);
+        Note(directory, FileRole.Directory, isChanged ? changed : null);
+        return isChanged ? changed : sorted;
     }
 
     /// <summary>Gets the id of one of this source's outputs, for example to write it into another one that refers to it.</summary>
@@ -359,16 +395,17 @@ public sealed class ImportContext
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/> or not such a name.</exception>
     /// <remarks>
-    /// Asking for an id doesn't promise the output, and a new name is only added to the sidecar when its output is. A
-    /// failure here fails the import only if the importer returns it.
+    /// Asking for an id doesn't promise the output, and a new name is only added to the sidecar when its output is. A name
+    /// that has no id fails the import, as every reported error does. One that is refused for a limit does so only if the
+    /// importer returns the failure.
     /// </remarks>
     public Result<AssetId> GetOutputId(string name) => Outputs.GetId(name);
 
     /// <summary>Hands over one cooked asset that the import made.</summary>
     /// <param name="output">
     /// The output. Its name is one that <see cref="GetOutputId"/> takes, but need not have been asked for: a new one gets its
-    /// id here. The list of dependencies is copied, and the ids in it aren't checked here. The data isn't copied: don't
-    /// change its memory afterwards.
+    /// id here. The list of dependencies is copied, and the ids in it are checked once the importer has returned. The data
+    /// isn't copied: don't change its memory afterwards.
     /// </param>
     /// <exception cref="ArgumentException">
     /// A mistake of the importer: the name is <see langword="null"/> or not a valid one, or an output with it has been
@@ -405,7 +442,9 @@ public sealed class ImportContext
     /// <remarks>
     /// The first 1,000 diagnostics of an import are kept, in the order they are reported in, those of
     /// <see cref="GetOutputId"/> included. The ones after them are only counted, because a crafted source could cause one for
-    /// every byte. Reporting an error doesn't fail the import: an importer that can't go on returns a failure as well.
+    /// every byte. The first error is kept however late it comes. It also fails the import: with
+    /// <see cref="ErrorKind.InvalidData"/> and its message, unless the importer returns a failure of its own. An importer
+    /// that can't go on returns one.
     /// </remarks>
     public void Report(ImportDiagnostic diagnostic) => Outputs.Report(diagnostic);
 
@@ -419,22 +458,71 @@ public sealed class ImportContext
     /// <remarks>For whoever runs the import, once its importer has returned. A cancelled import doesn't stop it.</remarks>
     internal Result RequireSource()
     {
-        if (_reads.Find(SourcePath) is { Kind: ImportReadKind.File, Sha256.IsEmpty: false })
-        {
-            return Result.Success;
-        }
-
-        return _sourceFailure is { } failure ? failure
+        return _asked.GetValueOrDefault((SourcePath, FileRole.Source)) is { } failure ? failure
+            : _reads.Find(SourcePath) is { Kind: ImportReadKind.File, Sha256.IsEmpty: false } ? Result.Success
             : ReadWhole(_files, _reads, SourcePath, Limits.MaxSourceBytes, SourceLimit).TryGetError(out EngineError unread) ? unread
             : Result.Success;
     }
 
-    /// <summary>What a file is read as, which decides the limits it is held to.</summary>
+    /// <summary>Finds what the importer asked for and never got.</summary>
+    /// <returns>
+    /// The first such path, and what the importer was told; or <see langword="null"/>. What the import made was then made
+    /// without it, although something else may have recorded the path.
+    /// </returns>
+    /// <remarks>For whoever runs the import, once <see cref="RequireSource"/> has succeeded.</remarks>
+    internal (VfsPath Path, EngineError Failure)? FindUnread()
+    {
+        foreach (((VfsPath Path, FileRole Role) asked, EngineError? failure) in _asked)
+        {
+            if (failure is { } unread)
+            {
+                return (asked.Path, unread);
+            }
+        }
+
+        return _refused;
+    }
+
+    /// <summary>Remembers what came of a call of the importer, unless no import can read the path.</summary>
+    /// <param name="path">What was asked for.</param>
+    /// <param name="role">As what: a path is asked for as each of them on its own.</param>
+    /// <param name="failure">What the importer is told; <see langword="null"/> when it has its answer.</param>
+    /// <param name="isRefused">Whether <see cref="RefuseCall"/> gave the failure.</param>
+    private void Note(VfsPath path, FileRole role, EngineError? failure, bool isRefused = false)
+    {
+        if (!IsReadable(path))
+        {
+            return;
+        }
+
+        if (failure is not { } told)
+        {
+            _asked[(path, role)] = null;
+        }
+        else if (!isRefused || role == FileRole.Source)
+        {
+            _ = _asked.TryAdd((path, role), told);
+        }
+        else if (!_asked.ContainsKey((path, role)))
+        {
+            _refused ??= (path, told);
+        }
+    }
+
+    /// <summary>What the importer was told when the file system threw instead of failing.</summary>
+    private static EngineError Threw(VfsPath path, Exception exception) =>
+        new(ErrorKind.Unspecified, $"'{path}' can't be read: the file system threw {exception.GetType()}");
+
+    /// <summary>Whether an import can read a path at all, whatever is there.</summary>
+    private static bool IsReadable(VfsPath path) => string.Equals(path.Scheme, "res", StringComparison.Ordinal);
+
+    /// <summary>What a path is read as, which decides the limits it is held to.</summary>
     private enum FileRole
     {
         Source,
         File,
         Sidecar,
+        Directory,
     }
 
     /// <summary>Whether a message can quote a name, which can come from a source: it is short, and all printable ASCII.</summary>
@@ -459,7 +547,7 @@ public sealed class ImportContext
             return new EngineError(ErrorKind.Cancelled, $"'{path}' wasn't read: the import was cancelled");
         }
 
-        if (!string.Equals(path.Scheme, "res", StringComparison.Ordinal))
+        if (!IsReadable(path))
         {
             return new EngineError(ErrorKind.InvalidData, $"'{path}' can't be read in an import: only res:// files can");
         }
@@ -493,22 +581,34 @@ public sealed class ImportContext
     /// <returns>As <see cref="ReadFile"/> documents.</returns>
     private Result<ReadOnlyMemory<byte>> Read(VfsPath path, FileRole role)
     {
-        Result<ReadOnlyMemory<byte>> read = RefuseCall(path, isCounted: role != FileRole.Source) is { } refused ? refused : ReadWithinLimits(path, role);
-
-        // A sidecar is read for what it says about another source, not for its bytes.
-        if (path == SourcePath && role != FileRole.Sidecar && read.TryGetError(out EngineError failure))
+        // The source's bytes are the same thing for both calls that read them.
+        FileRole asked = path == SourcePath && role == FileRole.File ? FileRole.Source : role;
+        bool isRecorded = false;
+        EngineError? refused = RefuseCall(path, isCounted: role != FileRole.Source);
+        Result<ReadOnlyMemory<byte>> read;
+        try
         {
-            _sourceFailure ??= failure;
+            read = refused is { } reason ? reason : ReadWithinLimits(path, role, out isRecorded);
+        }
+        catch (Exception exception)
+        {
+            // A file system shouldn't throw, but an importer that catches it has no more of the file than after a failure.
+            Note(path, asked, Threw(path, exception));
+            throw;
         }
 
+        // That a file is missing or too long is an answer, but no import does without its source.
+        bool isAnswer = read.IsSuccess || (isRecorded && asked != FileRole.Source);
+        Note(path, asked, isAnswer ? null : read.Error, isRefused: refused is not null);
         return read;
     }
 
     /// <summary>Reads a file that may be opened, held to the limits of its role.</summary>
     /// <param name="path">The file's path.</param>
     /// <param name="role">What it is read as.</param>
+    /// <param name="isRecorded">Whether what came of it is recorded: the bytes, that the file is missing, or that it is too long.</param>
     /// <returns>As <see cref="ReadFile"/> documents.</returns>
-    private Result<ReadOnlyMemory<byte>> ReadWithinLimits(VfsPath path, FileRole role)
+    private Result<ReadOnlyMemory<byte>> ReadWithinLimits(VfsPath path, FileRole role, out bool isRecorded)
     {
         long left = Limits.MaxReadBytes - _readBytes;
         long max = role switch
@@ -528,6 +628,9 @@ public sealed class ImportContext
             _readBytes += role == FileRole.Sidecar ? 0 : contents.Length;
         }
 
+        // The file system has failures of the same kind as a file that is too long, but then the record isn't longer than allowed.
+        isRecorded = read.IsSuccess || read.Error.Kind == ErrorKind.NotFound
+            || (read.Error.Kind == ErrorKind.InvalidData && _reads.Find(path) is { Kind: ImportReadKind.File } file && file.Length > max);
         return read;
     }
 

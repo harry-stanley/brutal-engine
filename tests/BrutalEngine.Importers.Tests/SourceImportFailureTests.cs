@@ -1,0 +1,497 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using BrutalEngine.Assets;
+using BrutalEngine.Core;
+using BrutalEngine.Importers.Meta;
+using BrutalEngine.Platform.Vfs;
+using Xunit;
+
+namespace BrutalEngine.Importers.Tests;
+
+/// <summary>
+/// What an importer can do wrong in one import, and what the run makes of it (docs/design/asset-pipeline.md, section 2).
+/// </summary>
+public sealed class SourceImportFailureTests
+{
+    private const string SourcePath = "res://sprites/hero.png";
+    private const string MetaPath = SourcePath + ".meta";
+
+    private static readonly AssetKind _mainKind = AssetKind.FromCode("test");
+
+    private static readonly AssetMetaEntry _main = new(string.Empty, AssetId.Parse("0f8fad5b-d9cb-469f-a165-70867728950e"), _mainKind);
+    private static readonly AssetMetaEntry _idle = new("idle", AssetId.Parse("7c9e6679-7425-40de-944b-e07fc1f90ae7"), AssetKind.Texture);
+    private static readonly AssetMetaEntry _run = new("run", AssetId.Parse("3f2504e0-4f89-41d3-9a0c-0305e82c3301"), AssetKind.Texture);
+
+    private readonly TestFileSystem _files = new();
+    private readonly VirtualFileSystem _mounts = new();
+
+    public SourceImportFailureTests()
+    {
+        _mounts.Mount("res", _files);
+        Write(SourcePath, [1, 2, 3]);
+        WriteSidecar("{}", _main, _idle, _run);
+    }
+
+    [Theory]
+    [InlineData("no outputs", "BEC0004", SourcePath, "the main output is missing: the importer returned success without adding it")]
+    [InlineData("no main output", "BEC0004", SourcePath, "the main output is missing: the importer returned success without adding it")]
+    [InlineData("kind", "BEC1007", MetaPath, "output 'idle' has the kind FONT, and the sidecar lists it as TXTR")]
+    [InlineData("main kind", "BEC1007", MetaPath, "the main output has the kind test, and the sidecar lists it as TXTR")]
+    [InlineData("default dependency", "BEC0004", SourcePath, "output 'idle' depends on the default id, which no asset has")]
+    [InlineData("own dependency", "BEC0004", SourcePath, "output 'idle' depends on itself")]
+    [InlineData("own dependency of the main output", "BEC0004", SourcePath, "the main output depends on itself")]
+    [InlineData("own dependency of a new output", "BEC0004", SourcePath, "output 'page' depends on itself")]
+    [InlineData("repeated dependency", "BEC0004", SourcePath, "output 'idle' lists the dependency 3f2504e0-4f89-41d3-9a0c-0305e82c3301 more than once")]
+    public void OutputRules(string broken, string code, string file, string message)
+    {
+        if (broken == "main kind")
+        {
+            WriteSidecar("{}", _main with { Kind = AssetKind.Texture });
+        }
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                if (broken is not ("no outputs" or "no main output"))
+                {
+                    context.AddOutput(Output(_main, broken == "own dependency of the main output" ? [_idle.Id, _main.Id] : []));
+                }
+
+                if (broken == "own dependency of a new output")
+                {
+                    context.AddOutput(new ImportOutput("page", AssetKind.Texture, default, [context.GetOutputId("page").Value]));
+                }
+
+                if (broken != "no outputs" && broken != "main kind")
+                {
+                    AssetId[] dependencies = broken switch
+                    {
+                        "default dependency" => [_main.Id, default],
+                        "own dependency" => [_run.Id, _idle.Id],
+                        "repeated dependency" => [_run.Id, _main.Id, _run.Id],
+                        _ => [],
+                    };
+                    context.AddOutput(Output(_idle, dependencies) with { Kind = broken == "kind" ? AssetKind.FromCode("FONT") : AssetKind.Texture });
+                }
+
+                return Result.Success;
+            },
+            request => request with { AllowNewOutputs = true });
+
+        AssertFailed(result, ErrorKind.InvalidData, $"{file}: {message}");
+        Assert.Equal((code, message, file), Describe(Assert.Single(result.Diagnostics)));
+    }
+
+    [Fact]
+    public void TwoBrokenRules_BothReported()
+    {
+        SourceImportResult result = Run(context =>
+        {
+            context.AddOutput(Output(_run, [default, _run.Id, _main.Id, default, _main.Id, _main.Id]) with { Kind = AssetKind.FromCode("FONT") });
+            context.AddOutput(Output(_idle, [_idle.Id]) with { Kind = AssetKind.FromCode("FONT") });
+            return Result.Success;
+        });
+
+        // In the order of the rules, then of the names, and each once for an output however often it is broken.
+        AssertFailed(result, ErrorKind.InvalidData, $"{SourcePath}: the main output is missing: the importer returned success without adding it");
+        Assert.Equal(
+            [
+                ("BEC0004", "the main output is missing: the importer returned success without adding it", SourcePath),
+                ("BEC1007", "output 'idle' has the kind FONT, and the sidecar lists it as TXTR", MetaPath),
+                ("BEC1007", "output 'run' has the kind FONT, and the sidecar lists it as TXTR", MetaPath),
+                ("BEC0004", "output 'idle' depends on itself", SourcePath),
+                ("BEC0004", "output 'run' depends on the default id, which no asset has", SourcePath),
+                ("BEC0004", "output 'run' depends on itself", SourcePath),
+                ("BEC0004", $"output 'run' lists the dependency {_main.Id} more than once", SourcePath),
+            ],
+            result.Diagnostics.Select(Describe));
+    }
+
+    [Fact]
+    public void SiblingDependency_Passes()
+    {
+        SourceImportResult result = Run(context =>
+        {
+            context.AddOutput(Output(_main, [_idle.Id, _run.Id]));
+            context.AddOutput(Output(_idle, [_main.Id]));
+            context.AddOutput(Output(_run, [_main.Id, _idle.Id]));
+            return Result.Success;
+        });
+
+        Assert.Null(result.Error);
+        Assert.Equal([2, 1, 2], result.Outputs.Select(o => o.Dependencies.Count));
+        Assert.Empty(result.Diagnostics);
+    }
+
+    /// <summary>What a reported problem does to an import whose importer returns success.</summary>
+    [Theory]
+    [InlineData("a warning", null)]
+    [InlineData("an error", "layer 2 is broken")]
+    [InlineData("two errors", "layer 2 is broken")]
+    [InlineData("an error after 1,000 warnings", "layer 2 is broken")]
+    [InlineData("an output without an id", "output 'page' has no id: run brutal-cook assets")]
+    public void ReportedErrors_FailTheRun(string reported, string? message)
+    {
+        ImportDiagnostic warning = new() { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = "layer 1 is empty" };
+        ImportDiagnostic error = new() { Severity = DiagnosticSeverity.Error, Code = "Level7", Message = "layer 2 is broken", Line = 4, Column = 2 };
+
+        SourceImportResult result = Run(context =>
+        {
+            Assert.All(Enumerable.Repeat(warning, reported.EndsWith("warnings", StringComparison.Ordinal) ? 1000 : 1), context.Report);
+            if (reported.Contains("error", StringComparison.Ordinal))
+            {
+                context.Report(error);
+            }
+
+            if (reported == "two errors")
+            {
+                context.Report(error with { Message = "layer 3 is broken" });
+            }
+
+            Assert.True(reported != "an output without an id" || context.GetOutputId("page").IsFailure);
+            return AddMain(context);
+        });
+
+        if (message is null)
+        {
+            Assert.Null(result.Error);
+            Assert.Equal(warning, Assert.Single(result.Diagnostics));
+            return;
+        }
+
+        // The error is there as it was reported, behind the warnings before it, and nothing is added to it.
+        AssertFailed(result, ErrorKind.InvalidData, $"{SourcePath}: {message}");
+        Assert.All(result.Diagnostics.Take(reported.EndsWith("warnings", StringComparison.Ordinal) ? 1000 : 1), d => Assert.Equal(warning, d));
+        ImportDiagnostic[] errors = [.. result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)];
+        Assert.Equal(reported == "two errors" ? 2 : 1, errors.Length);
+        Assert.Equal(message, errors[0].Message);
+        Assert.Equal(errors[^1], result.Diagnostics[^1]);
+        Assert.True(reported == "an output without an id" || errors[0] == error);
+    }
+
+    /// <summary>Everything goes wrong from one cause on. The first is the error, in the order of the rows.</summary>
+    [Theory]
+    [InlineData(0, ErrorKind.Unsupported, "res://sprites/hero.png: no layers")]
+    [InlineData(1, ErrorKind.InvalidData, "res://sprites/hero.png: layer 2 is broken")]
+    [InlineData(2, ErrorKind.InvalidData, "res://sprites/hero.png: output 'idle' is too long: it has 9 bytes, over the MaxOutputBytes of 8")]
+    [InlineData(3, ErrorKind.Io, "res://sprites/hero.png: a cable is loose")]
+    [InlineData(4, ErrorKind.Unavailable, "res://sprites/hero.png: res://other.bin: another program has it")]
+    [InlineData(5, ErrorKind.InvalidData, "res://sprites/hero.png: the main output is missing: the importer returned success without adding it")]
+    [InlineData(6, ErrorKind.InvalidData, "res://sprites/hero.png.meta: The sidecar can't be written: ")]
+    public void SeveralFailures_InOrder(int first, ErrorKind kind, string message)
+    {
+        // The settings fit a sidecar only as they are written here.
+        WriteSidecar($$"""{ "a": [{{string.Join(',', Enumerable.Repeat("1", 200_000))}}] }""", _main, _idle);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                if (first <= 1)
+                {
+                    context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC2001", Message = "layer 2 is broken" });
+                }
+
+                context.AddOutput(Output(_idle, []) with { Data = new byte[first <= 2 ? 9 : 8] });
+                _files.OpenError = first <= 3 ? new EngineError(ErrorKind.Io, "a cable is loose") : null;
+                Assert.Equal(first > 3, context.ReadSource().IsSuccess);
+                _files.OpenError = first <= 4 ? new EngineError(ErrorKind.Unavailable, "another program has it") : null;
+                _ = context.ReadFile(VfsPath.Parse("res://other.bin"));
+                _files.OpenError = null;
+                if (first > 5)
+                {
+                    context.AddOutput(Output(_main, []));
+                }
+
+                return first == 0 ? new EngineError(ErrorKind.Unsupported, "no layers") : Result.Success;
+            },
+            request => request with { Limits = new ImportLimits { MaxOutputBytes = 8 } },
+            normalize: settings => new(Encoding.UTF8.GetBytes(settings.GetRawText())));
+
+        EngineError error = Assert.NotNull(result.Error);
+        Assert.Equal(kind, error.Kind);
+        Assert.StartsWith(message, error.Message, StringComparison.Ordinal);
+        Assert.Empty(result.Outputs);
+    }
+
+    /// <summary>
+    /// The importer is told a failure when it asks for something other than its source, and returns success. That fails the
+    /// run unless the path is recorded at the end, or can't be read by any import.
+    /// </summary>
+    [Theory]
+    [InlineData("ReadFile", "I/O error", ErrorKind.Io, "res://deep/a.bin: a cable is loose")]
+    [InlineData("ReadFile", "in use", ErrorKind.Unavailable, "res://deep/a.bin: another program has it")]
+    [InlineData("ReadFile", "cancelled", ErrorKind.Cancelled, "'res://deep/a.bin' wasn't read: the import was cancelled")]
+    [InlineData("ReadFile", "no reads left", ErrorKind.InvalidData, "'res://deep/a.bin' can't be read: the import has made the 1 reads that MaxReadFiles allows")]
+    [InlineData("ResolveAsset", "I/O error", ErrorKind.Io, "res://deep/a.bin.meta: a cable is loose")]
+    [InlineData("ResolveAsset", "in use", ErrorKind.Unavailable, "res://deep/a.bin.meta: another program has it")]
+    [InlineData("ResolveAsset", "cancelled", ErrorKind.Cancelled, "'res://deep/a.bin.meta' wasn't read: the import was cancelled")]
+    [InlineData("ResolveAsset", "no reads left", ErrorKind.InvalidData, "'res://deep/a.bin.meta' can't be read: the import has made the 1 reads that MaxReadFiles allows")]
+    [InlineData("ListDirectory", "I/O error", ErrorKind.Io, "res://deep: a cable is loose")]
+    [InlineData("ListDirectory", "in use", ErrorKind.Unavailable, "res://deep: another program has it")]
+    [InlineData("ListDirectory", "cancelled", ErrorKind.Cancelled, "'res://deep' wasn't read: the import was cancelled")]
+    [InlineData("ListDirectory", "no reads left", ErrorKind.InvalidData, "'res://deep' can't be read: the import has made the 1 reads that MaxReadFiles allows")]
+    [InlineData("ReadFile", "missing", null, null)]
+    [InlineData("ResolveAsset", "missing", null, null)]
+    [InlineData("ListDirectory", "missing", null, null)]
+    [InlineData("ReadFile", "too long", null, null)]
+    [InlineData("ResolveAsset", "too long", null, null)]
+    [InlineData("ReadFile", "I/O error once", null, null)]
+    [InlineData("ResolveAsset", "I/O error once", null, null)]
+    [InlineData("ListDirectory", "I/O error once", null, null)]
+    [InlineData("ReadFile", "cancelled after it was read", null, null)]
+    [InlineData("ReadFile", "another scheme", null, null)]
+    [InlineData("ResolveAsset", "another scheme", null, null)]
+    [InlineData("ListDirectory", "another scheme", null, null)]
+    [InlineData("ReadFile", "another scheme, cancelled", null, null)]
+    [InlineData("ResolveAsset", "no possible sidecar", null, null)]
+    [InlineData("ResolveAsset", "no possible sidecar, cancelled", null, null)]
+    public void DroppedFailures_FailTheRun(string call, string reason, ErrorKind? kind, string? message)
+    {
+        using CancellationTokenSource cancellation = new();
+        Write("res://deep/a.bin", new byte[reason == "too long" ? 9 : 8]);
+        Write("res://deep/a.bin.meta", reason == "too long" ? new byte[(1024 * 1024) + 1] : _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+        string path = reason.Split(',')[0] switch
+        {
+            "missing" => "res://deep/none",
+            "another scheme" => "user://deep/a.bin",
+            "no possible sidecar" => "res://",
+            _ => call == "ListDirectory" ? "res://deep" : "res://deep/a.bin",
+        };
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(context.ReadSource().IsSuccess);
+                Assert.True(reason is not ("no reads left" or "cancelled after it was read") || Call(context, "ReadFile", reason == "no reads left" ? SourcePath : path));
+                if (reason.Contains("cancelled", StringComparison.Ordinal))
+                {
+                    cancellation.Cancel();
+                }
+
+                EngineError? error = reason.StartsWith("I/O error", StringComparison.Ordinal) ? new EngineError(ErrorKind.Io, "a cable is loose", 5)
+                    : reason == "in use" ? new EngineError(ErrorKind.Unavailable, "another program has it", 5)
+                    : null;
+                _files.OpenError = error;
+                _files.Listed = error is { } unlisted ? _ => unlisted : null;
+                Assert.False(Call(context, call, path));
+                _files.OpenError = null;
+                _files.Listed = null;
+                Assert.True(reason != "I/O error once" || Call(context, call, path));
+                return AddMain(context);
+            },
+            request => request with
+            {
+                CancellationToken = cancellation.Token,
+                Limits = new ImportLimits { MaxReadFiles = reason == "no reads left" ? 1 : 8, MaxReadBytes = 11 },
+            });
+
+        if (kind is { } expected)
+        {
+            AssertFailed(result, expected, $"{SourcePath}: {message}", reason is "I/O error" or "in use" ? 5 : 0);
+        }
+        else
+        {
+            Assert.Null(result.Error);
+            Assert.Single(result.Outputs);
+        }
+    }
+
+    /// <summary>Of several dropped failures, the first whose path has no record at the end counts.</summary>
+    [Theory]
+    [InlineData(3, "res://b: number 2")]
+    [InlineData(4, "'res://c' can't be read: the import has made the 4 reads that MaxReadFiles allows")]
+    public void DroppedFailures_TheFirstWithoutARecordCounts(int maxReadFiles, string message)
+    {
+        Write("res://a", [1]);
+        Write("res://b", [2]);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                _files.OpenError = new EngineError(ErrorKind.Io, "number 1");
+                Assert.False(Call(context, "ReadFile", "res://a"));
+                _files.OpenError = new EngineError(ErrorKind.Io, "number 2");
+                Assert.False(Call(context, "ReadFile", "res://b"));
+                _files.OpenError = null;
+                Assert.True(Call(context, "ReadFile", "res://a"));
+                Assert.Equal(maxReadFiles == 4, Call(context, "ReadFile", "res://b"));
+                Assert.False(Call(context, "ListDirectory", "res://c"));
+                Assert.False(Call(context, "ReadFile", "res://d"));
+                return AddMain(context);
+            },
+            request => request with { Limits = new ImportLimits { MaxReadFiles = maxReadFiles } });
+
+        AssertFailed(result, maxReadFiles == 4 ? ErrorKind.InvalidData : ErrorKind.Io, $"{SourcePath}: {message}");
+    }
+
+    /// <summary>
+    /// A file system that throws, which it shouldn't, and an importer that catches it and returns success. That is a failure
+    /// like any other: the run succeeds only when the importer got what it asked for after all.
+    /// </summary>
+    [Theory]
+    [InlineData("ReadSource", "opening")]
+    [InlineData("ReadSource", "reading")]
+    [InlineData("ReadSource", "closing")]
+    [InlineData("ReadFile", "opening")]
+    [InlineData("ReadFile", "reading")]
+    [InlineData("ReadFile", "closing")]
+    [InlineData("ResolveAsset", "opening")]
+    [InlineData("ResolveAsset", "reading")]
+    [InlineData("ResolveAsset", "closing")]
+    [InlineData("ListDirectory", "opening")]
+    public void CaughtFileSystemException_FailsTheRun(string call, string where)
+    {
+        Write("res://deep/a.bin", new byte[8]);
+        Write("res://deep/a.bin.meta", _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+        string path = call switch { "ReadSource" => SourcePath, "ReadFile" => "res://deep/a.bin", "ResolveAsset" => "res://deep/a.bin.meta", _ => "res://deep" };
+        TimeoutException thrown = new("a bug");
+
+        foreach (bool triesAgain in (bool[])[false, true])
+        {
+            SourceImportResult result = Run(context =>
+            {
+                _files.OpenException = where == "opening" ? thrown : null;
+                _files.Listed = where == "opening" ? _ => throw thrown : null;
+                _files.ReadError = where == "reading" ? thrown : null;
+                _files.DisposeError = where == "closing" ? thrown : null;
+                Assert.Same(thrown, Record.Exception(() => Ask(context)));
+                _files.OpenException = _files.ReadError = _files.DisposeError = null;
+                _files.Listed = null;
+                Assert.True(!triesAgain || Ask(context));
+                return AddMain(context);
+            });
+
+            Assert.Equal(triesAgain, result.Error is null);
+            Assert.True(triesAgain || result.Error!.Value.Message.Contains(path, StringComparison.Ordinal));
+            Assert.Equal(triesAgain ? 1 : 0, result.Outputs.Count);
+        }
+
+        bool Ask(ImportContext context) => call == "ReadSource" ? context.ReadSource().IsSuccess : Call(context, call, call == "ListDirectory" ? path : "res://deep/a.bin");
+    }
+
+    /// <summary>
+    /// The importer drops a failure for a path that is recorded all the same: by the run, which reads the source and its
+    /// sidecar, or by another call, before or after it. Only a call that gets the same thing makes the failure good.
+    /// </summary>
+    [Theory]
+    [InlineData("ReadFile", MetaPath, "I/O error", null, null, ErrorKind.Io)]
+    [InlineData("ReadFile", MetaPath, "damaged", null, null, ErrorKind.InvalidData)]
+    [InlineData("ReadFile", MetaPath, "cancelled", null, null, ErrorKind.Cancelled)]
+    [InlineData("ReadFile", MetaPath, "I/O error", "ResolveAsset", SourcePath, ErrorKind.Io)]
+    [InlineData("ReadFile", MetaPath, "I/O error", "ReadFile", MetaPath, null)]
+    [InlineData("ResolveAsset", SourcePath, "I/O error", null, null, ErrorKind.Io)]
+    [InlineData("ResolveAsset", SourcePath, "I/O error", "ReadFile", MetaPath, ErrorKind.Io)]
+    [InlineData("ResolveAsset", SourcePath, "I/O error", "ResolveAsset", SourcePath, null)]
+    [InlineData("ListDirectory", SourcePath, "cancelled", null, null, ErrorKind.Cancelled)]
+    [InlineData("ReadFile", "res://a.meta", "I/O error", "ResolveAsset", "res://a", ErrorKind.Io)]
+    [InlineData("ReadFile", "res://a.meta", "damaged", "ResolveAsset", "res://a", ErrorKind.InvalidData)]
+    [InlineData("ReadFile", "res://a.meta", "too long", "ResolveAsset", "res://a", null)]
+    [InlineData("ReadFile", "res://a.meta", "missing", "ResolveAsset", "res://a.png", null)]
+    [InlineData("ListDirectory", "res://a.meta", "not a directory", "ReadFile", "res://a.meta", ErrorKind.Unavailable)]
+    public void DroppedFailures_ARecordAloneIsNotEnough(string call, string path, string reason, string? otherCall, string? otherPath, ErrorKind? kind)
+    {
+        foreach (bool isBefore in (bool[])[true, false])
+        {
+            using CancellationTokenSource cancellation = new();
+            if (reason != "missing")
+            {
+                Write("res://a.meta", _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+            }
+
+            SourceImportResult result = Run(
+                context =>
+                {
+                    // Another call for a file that is missing gets nothing either; and what isn't a directory is missing at first.
+                    bool isGiven = reason != "missing" && (isBefore || reason != "not a directory");
+                    Assert.True(otherCall is null || !isBefore || Call(context, otherCall, otherPath!) == isGiven);
+                    if (reason == "cancelled")
+                    {
+                        cancellation.Cancel();
+                    }
+
+                    _files.OpenError = reason switch
+                    {
+                        "I/O error" => new EngineError(ErrorKind.Io, "a cable is loose"),
+                        "damaged" => new EngineError(ErrorKind.InvalidData, "entry 4 of the pack is damaged"),
+                        _ => null,
+                    };
+                    Assert.False(Call(context, call, path));
+                    _files.OpenError = null;
+                    Assert.True(otherCall is null || isBefore || Call(context, otherCall, otherPath!) == isGiven);
+                    return AddMain(context);
+                },
+                request => request with
+                {
+                    CancellationToken = cancellation.Token,
+                    Limits = new ImportLimits { MaxReadBytes = reason == "too long" ? 3 : 1000 },
+                });
+
+            Assert.Equal((kind, isBefore), (result.Error?.Kind, isBefore));
+            Assert.Equal(kind is null ? 1 : 0, result.Outputs.Count);
+        }
+    }
+
+    /// <summary>Whether one of the three calls for something other than the source succeeds.</summary>
+    private static bool Call(ImportContext context, string call, string path) => call switch
+    {
+        "ReadFile" => context.ReadFile(VfsPath.Parse(path)).IsSuccess,
+        "ResolveAsset" => context.ResolveAsset(VfsPath.Parse(path)).IsSuccess,
+        _ => context.ListDirectory(VfsPath.Parse(path)).IsSuccess,
+    };
+
+    private static (string Code, string Message, string? File) Describe(ImportDiagnostic diagnostic)
+    {
+        Assert.Equal((DiagnosticSeverity.Error, 0, 0), (diagnostic.Severity, diagnostic.Line, diagnostic.Column));
+        return (diagnostic.Code, diagnostic.Message, diagnostic.File?.ToString());
+    }
+
+    private static ImportOutput Output(AssetMetaEntry entry, AssetId[] dependencies) => new(entry.Name, entry.Name.Length == 0 ? _mainKind : entry.Kind, new byte[1], dependencies);
+
+    private static Result AddMain(ImportContext context)
+    {
+        context.AddOutput(Output(_main, []));
+        return Result.Success;
+    }
+
+    /// <summary>A failed run gives no outputs, and leaves the sidecar as it was read.</summary>
+    private void AssertFailed(SourceImportResult result, ErrorKind kind, string message, int nativeCode = 0)
+    {
+        Assert.Equal(new EngineError(kind, message, nativeCode), result.Error);
+        Assert.Empty(result.Outputs);
+        Assert.False(result.MetaChanged);
+        Assert.Equal(_mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value, result.Meta!.ToJson());
+    }
+
+    private void Write(string path, byte[] contents) => Assert.True(_mounts.WriteAllBytes(VfsPath.Parse(path), contents).IsSuccess);
+
+    /// <summary>Writes the sidecar in its canonical form, unless its settings are too long for that.</summary>
+    private void WriteSidecar(string settings, params AssetMetaEntry[] assets)
+    {
+        IEnumerable<string> entries = assets.Select(e => $$"""{ "name": "{{e.Name}}", "id": "{{e.Id}}", "kind": "{{e.Kind}}" }""");
+        byte[] text = Encoding.UTF8.GetBytes(
+            $$"""{ "version": 1, "importer": "broken", "settingsVersion": 1, "settings": {{settings}}, "assets": [{{string.Join(", ", entries)}}] }""");
+        Write(MetaPath, settings.Length > 1000 ? text : AssetMeta.Read(text, VfsPath.Parse(MetaPath)).Value.ToJson());
+    }
+
+    /// <summary>Runs an import of the source with an importer that does what it is given.</summary>
+    private SourceImportResult Run(
+        Func<ImportContext, Result> import,
+        Func<SourceImportRequest, SourceImportRequest>? change = null,
+        Func<JsonElement, Result<ReadOnlyMemory<byte>>>? normalize = null)
+    {
+        TestImporter importer = new("broken", ".png")
+        {
+            Normalizing = (settings, _) => normalize is null ? new("{}"u8.ToArray()) : normalize(settings),
+            Importing = import,
+        };
+        ImporterRegistry registry = new();
+        registry.Add(importer);
+        registry.Freeze();
+        SourceImportRequest request = new() { Files = _mounts, MetaPath = VfsPath.Parse(MetaPath), Registry = registry };
+        return SourceImport.Run(change is null ? request : change(request));
+    }
+}

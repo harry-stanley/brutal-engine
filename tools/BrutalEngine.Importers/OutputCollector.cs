@@ -48,11 +48,18 @@ internal sealed class OutputCollector
     /// <value>The failure of the import, whatever its importer returns; <see langword="null"/> when none was refused.</value>
     public EngineError? Failure { get; private set; }
 
-    /// <summary>Gets what was reported first, in that order: at most <see cref="MaxDiagnostics"/>.</summary>
+    /// <summary>
+    /// Gets what was reported first, in that order: at most <see cref="MaxDiagnostics"/>, and the first error behind them
+    /// when it came later.
+    /// </summary>
     /// <value>Their messages aren't checked, as <see cref="ImportContext.Report"/> says.</value>
     public IReadOnlyList<ImportDiagnostic> Diagnostics => _diagnostics;
 
-    /// <summary>Gets how many diagnostics were reported after those.</summary>
+    /// <summary>Gets the first error that was reported. It is always among <see cref="Diagnostics"/>.</summary>
+    /// <value>The failure of the import, whatever its importer returns; <see langword="null"/> when none was reported.</value>
+    public ImportDiagnostic? FirstError { get; private set; }
+
+    /// <summary>Gets how many diagnostics were reported and aren't among those.</summary>
     public int DroppedDiagnostics { get; private set; }
 
     /// <summary>Gives the id of an output's name.</summary>
@@ -139,7 +146,10 @@ internal sealed class OutputCollector
             throw new ArgumentException($"The diagnostic's {mistake}.", nameof(diagnostic));
         }
 
-        if (_diagnostics.Count < MaxDiagnostics)
+        // An import that fails because of an error shows it, however much was reported before it.
+        bool isFirstError = FirstError is null && diagnostic.Severity == DiagnosticSeverity.Error;
+        FirstError = isFirstError ? diagnostic : FirstError;
+        if (isFirstError || _diagnostics.Count < MaxDiagnostics)
         {
             _diagnostics.Add(diagnostic);
         }
@@ -181,5 +191,6 @@ internal sealed class OutputCollector
 
     private static EngineError TooMany(string name, string why) => new(ErrorKind.InvalidData, $"{Quoted(name)} is one too many: {why}");
 
-    private static string Quoted(string name) => name.Length == 0 ? "the main output" : $"output '{name}'";
+    /// <summary>What a message calls an output with a valid name.</summary>
+    internal static string Quoted(string name) => name.Length == 0 ? "the main output" : $"output '{name}'";
 }

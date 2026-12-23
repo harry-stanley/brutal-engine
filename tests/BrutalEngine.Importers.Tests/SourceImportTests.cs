@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -215,9 +216,10 @@ public sealed class SourceImportTests
             return Result.Success;
         });
 
-        Assert.Null(result.Error);
-        Assert.Equal(["idle"], result.Outputs.Select(o => o.Name));
-        Assert.Equal(_entries[..2], result.Meta!.Assets);
+        // Only a new sidecar loses the entries that weren't produced, and a failed run has none.
+        Assert.Equal(ErrorKind.InvalidData, result.Error?.Kind);
+        Assert.Empty(result.Outputs);
+        Assert.Equal(_entries, result.Meta!.Assets);
     }
 
     [Theory]
@@ -391,7 +393,34 @@ public sealed class SourceImportTests
         Assert.Equal(kind is null, result.Reads.Any(r => r.Path == source && !r.Sha256.IsEmpty));
     }
 
-    /// <summary>Calls that don't promise the source's bytes, or are for another file, can fail: the run still reads it.</summary>
+    /// <summary>
+    /// A source that is itself what another source's sidecar would be. Having it as one of them isn't having it as the other,
+    /// although there is one record for both.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SourceReadAsASidecar_IsNotTheSameThing(bool isSourceDropped)
+    {
+        Write("res://a.meta", Encoding.UTF8.GetBytes(Canonical));
+        Write("res://a.meta.meta", Encoding.UTF8.GetBytes(Canonical));
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                _files.OpenError = new EngineError(ErrorKind.Io, "a cable is loose");
+                Assert.True(isSourceDropped ? context.ReadSource().IsFailure : context.ResolveAsset(VfsPath.Parse("res://a")).IsFailure);
+                _files.OpenError = null;
+                Assert.True(isSourceDropped ? context.ResolveAsset(VfsPath.Parse("res://a")).IsSuccess : context.ReadSource().IsSuccess);
+                return AddMain(context);
+            },
+            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta") });
+
+        Assert.Equal(ErrorKind.Io, result.Error?.Kind);
+        Assert.Equal([32, 32], result.Reads.Select(r => r.Sha256.Length));
+    }
+
+    /// <summary>A sidecar that is no use to the importer was read all the same, and the run reads the source itself.</summary>
     [Fact]
     public void FailuresOfOtherCalls_DontCount()
     {
@@ -401,15 +430,11 @@ public sealed class SourceImportTests
         SourceImportResult result = Run(
             context =>
             {
-                // The source is itself what another source's sidecar would be. Then no reads are left for the directory.
-                _files.OpenError = new EngineError(ErrorKind.Io, "a cable is loose");
+                // The source is itself what another source's sidecar would be, but for its contents.
                 Assert.True(context.ResolveAsset(VfsPath.Parse("res://a")).IsFailure);
-                _files.OpenError = null;
-                Assert.True(context.ListDirectory(context.SourcePath).IsFailure);
-                Assert.True(context.ReadFile(VfsPath.Parse("res://other.bin")).IsFailure);
                 return AddMain(context);
             },
-            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta"), Limits = new ImportLimits { MaxReadFiles = 1 } });
+            request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta") });
 
         Assert.Null(result.Error);
         Assert.Equal((32, 32), (result.Reads[0].Sha256.Length, result.Reads[1].Sha256.Length));
@@ -431,6 +456,7 @@ public sealed class SourceImportTests
     [InlineData("newer settings", ErrorKind.Unsupported, "res://sprites/hero.png.meta: settingsVersion 4 is newer than the 3 of the importer 'double'", "BEC1006", 0, 0)]
     [InlineData("failed normalisation", ErrorKind.InvalidData, "res://sprites/hero.png: size is wrong", null, 0, 0)]
     [InlineData("invalid normalisation", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: settings must be an object, found an array (line 1, column 1)", null, 0, 0)]
+    [InlineData("repeated setting", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: a (Parameter 'settings') b appears more than once (line 1, column 62)", null, 0, 0)]
     [InlineData("failed import", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
     [InlineData("failed import, named", ErrorKind.Unsupported, "layer 2 of 'res://sprites/hero.png' is broken", "BEC2001", 0, 0)]
     [InlineData("failed import, long output", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
@@ -486,6 +512,7 @@ public sealed class SourceImportTests
             {
                 "failed normalisation" => new EngineError(ErrorKind.InvalidData, "size is wrong"),
                 "invalid normalisation" => (ReadOnlyMemory<byte>)"[]"u8.ToArray(),
+                "repeated setting" => (ReadOnlyMemory<byte>)"""{"a (Parameter 'settings') b":1,"a (Parameter 'settings') b":2}"""u8.ToArray(),
                 _ => new Result<ReadOnlyMemory<byte>>(Encoding.UTF8.GetBytes(settings.GetRawText())),
             });
 
@@ -555,6 +582,33 @@ public sealed class SourceImportTests
         Assert.Equal((0, 0), (_normalized, _imported));
         Assert.Equal([MetaPath], result.Reads.Select(r => r.Path.ToString()));
         Assert.Equal(_entries[..1], result.Meta!.Assets);
+    }
+
+    [Fact]
+    public void CancelledWhileNormalizingFails_TheImportersFailureCounts()
+    {
+        using CancellationTokenSource source = new();
+
+        SourceImportResult result = Run(
+            Double,
+            request => request with { CancellationToken = source.Token },
+            normalize: (_, _) =>
+            {
+                source.Cancel();
+                return new EngineError(ErrorKind.InvalidData, "size is wrong");
+            });
+
+        Assert.Equal(new EngineError(ErrorKind.InvalidData, $"{SourcePath}: size is wrong"), result.Error);
+        Assert.Equal((1, 0), (_normalized, _imported));
+    }
+
+    [Fact]
+    public void CancelledToken_AnEarlierStepsFailureCounts()
+    {
+        SourceImportResult result = Run(Double, request => request with { CancellationToken = new CancellationToken(canceled: true), Registry = Registry() });
+
+        Assert.Equal(ErrorKind.Unsupported, result.Error?.Kind);
+        Assert.Equal("BEC1004", Assert.Single(result.Diagnostics).Code);
     }
 
     [Theory]
@@ -629,7 +683,7 @@ public sealed class SourceImportTests
                     for (int round = 0; round < 25; round++)
                     {
                         Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(30)));
-                        results.Enqueue(Text(SourceImport.Run(request)));
+                        results.Enqueue(Hash(Text(SourceImport.Run(request))));
                     }
                 }
                 catch (Exception exception)
@@ -643,8 +697,12 @@ public sealed class SourceImportTests
 
         Assert.Empty(failures);
         Assert.Equal(200, results.Count);
-        Assert.Single(results.Distinct());
-        Assert.Contains("idle", results.First(), StringComparison.Ordinal);
+        string alone = Text(SourceImport.Run(request));
+        Assert.Contains("idle", alone, StringComparison.Ordinal);
+        Assert.Equal([Hash(alone)], results.Distinct());
+
+        // A text has 400,000 characters.
+        static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
         static string Text(SourceImportResult result) => string.Join('\n',
         [
