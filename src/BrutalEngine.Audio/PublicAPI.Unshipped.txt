@@ -362,6 +362,10 @@ BrutalEngine.Audio.IAudioEngine.Stop(BrutalEngine.Audio.AudioVoice voice, Brutal
 BrutalEngine.Audio.IAudioEngine.Time.get -> BrutalEngine.Audio.AudioTime
 BrutalEngine.Audio.IAudioEngine.TryGetBus(string! name, out BrutalEngine.Audio.AudioBus bus) -> bool
 BrutalEngine.Audio.IAudioEngine.Update() -> void
+BrutalEngine.Audio.IAudioStreamSource
+BrutalEngine.Audio.IAudioStreamSource.Format.get -> BrutalEngine.Audio.AudioFormat
+BrutalEngine.Audio.IAudioStreamSource.Read(System.Span<float> destination) -> BrutalEngine.Core.Result<int>
+BrutalEngine.Audio.IAudioStreamSource.Start(in BrutalEngine.Audio.AudioStreamStart start) -> BrutalEngine.Core.Result
 override BrutalEngine.Audio.AudioBus.GetHashCode() -> int
 override BrutalEngine.Audio.AudioBusSetup.Equals(object? obj) -> bool
 override BrutalEngine.Audio.AudioBusSetup.GetHashCode() -> int
