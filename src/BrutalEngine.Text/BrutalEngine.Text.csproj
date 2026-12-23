@@ -13,4 +13,13 @@
     <ProjectReference Include="../BrutalEngine.Core/BrutalEngine.Core.csproj" />
     <PackageReference Include="Ahwoo.Brutal.FreeType" />
   </ItemGroup>
+
+  <!--
+    The line-break table, made from the Unicode data files by tools/unicode/make-line-break-table.cs, and the licence of
+    those files, which has to go wherever the table goes (docs/design/text.md sections 6 and 11).
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Unicode/LineBreak.bin" LogicalName="BrutalEngine.Text.Unicode.LineBreak.bin" />
+    <None Update="LICENSES/UNICODE-THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="LICENSES/UNICODE-THIRD-PARTY-NOTICES.txt" />
+  </ItemGroup>
 </Project>
