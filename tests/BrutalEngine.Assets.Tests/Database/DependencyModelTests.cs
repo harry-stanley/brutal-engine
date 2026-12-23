@@ -14,8 +14,8 @@ using static BrutalEngine.Assets.Tests.Database.DependencyWalkTests;
 namespace BrutalEngine.Assets.Tests.Database;
 
 /// <summary>
-/// Random dependency graphs and random calls against a model written from the design note (docs/design/assets.md
-/// section 3). The model shares no code with the engine.
+/// Random dependency graphs and random calls, queued loads included, against a model written from the design note
+/// (docs/design/assets.md section 3). The model shares no code with the engine.
 /// </summary>
 public sealed class DependencyModelTests
 {
@@ -28,9 +28,14 @@ public sealed class DependencyModelTests
     private const int Release = 2;
     private const int ProcessCompletions = 3;
     private const int ToggleFailure = 4;
+    private const int LoadLow = 5;
+    private const int LoadNormal = 6;
+    private const int LoadHigh = 7;
 
     private static readonly int[] _calls =
-        [LoadNow, LoadNow, LoadNow, LoadNow, AddReference, Release, Release, Release, Release, ProcessCompletions, ToggleFailure];
+    [
+        LoadNow, LoadNow, LoadLow, LoadNormal, LoadNormal, LoadHigh, AddReference, Release, Release, Release, Release, ProcessCompletions, ToggleFailure,
+    ];
 
     // For each asset, what it depends on and whether its kind has a loader. An asset depends mostly on higher ones, so
     // that most graphs have no cycle, and seldom on the missing one.
@@ -72,46 +77,50 @@ public sealed class DependencyModelTests
 
                 database.Dispose();
                 model.Dispose();
-                Assert.Equal(model.Log, Log(loader));
+                Assert.Equal(model.Releases, loader.Released.Select(released => $"{released.Reason} {Number(released.Asset.Name)}"));
             },
             iter: 1_000,
             threads: 1);
 
-        // Every kind of outcome is reached. In three runs that were counted, the rarest came up over 300 times each.
+        // Every kind of outcome is reached, with the state that the asset had before. In three runs that were counted, the
+        // rarest came up over 200 times each.
         string[] expected =
-            ["loaded", "loaded again", "InvalidData", "NotFound", "Unsupported", "Io", "added", "released", "refused", "not the game's", "unloaded", "toggled"];
+        [
+            "got ", "got Loading", "got Loaded", "InvalidData", "NotFound", "Unsupported", "Io", "no Loading", "no Failed",
+            "got , queued", "got Loading, queued", "got Loaded, queued", "got Failed, queued", "Unsupported , queued",
+            "added", "released Loading", "released Loaded", "released Failed", "refused", "not the game's",
+            "dropped", "unloaded", "ran", "toggled",
+        ];
         Assert.All(expected, outcome => Assert.True(reached.GetValueOrDefault(outcome) > 10, $"{outcome}: {reached.GetValueOrDefault(outcome)}"));
     }
 
     // Makes the same call of both, compares what they answer, and names it.
     private static string Step(AssetDatabase database, Model model, Dictionary<int, AssetHandle<Hero>> handles, int call, int number)
     {
+        AssetState? before = model.Entries.GetValueOrDefault(number)?.State;
         switch (call)
         {
             case LoadNow:
-                bool wasLoaded = model.Loaded.ContainsKey(number);
                 ErrorKind? expected = model.LoadNow(number);
-                Result<AssetHandle<Hero>> loaded = database.LoadNow<Hero>(Id(number));
-                Assert.Equal(expected, loaded.TryGetError(out EngineError error) ? error.Kind : null);
-                if (loaded.TryGetValue(out AssetHandle<Hero> handle))
-                {
-                    handles[number] = handle;
-                }
+                string loaded = Same(expected, database.LoadNow<Hero>(Id(number)));
+                return expected is null ? $"{loaded} {before}" : before is null ? loaded : $"no {before}";
 
-                return expected?.ToString() ?? (wasLoaded ? "loaded again" : "loaded");
+            case LoadLow or LoadNormal or LoadHigh:
+                int priority = call - LoadNormal;
+                return $"{Same(model.Load(number, priority), database.Load<Hero>(Id(number), (AssetPriority)priority))} {before}, queued";
 
             case ProcessCompletions:
-                int before = model.Log.Count;
+                (int calls, int releases, int dropped) = (model.Calls.Count, model.Releases.Count, model.Dropped);
                 database.ProcessCompletions();
                 model.ProcessCompletions();
-                return model.Log.Count > before ? "unloaded" : "nothing to unload";
+                return model.Dropped > dropped ? "dropped" : model.Releases.Count > releases ? "unloaded" : model.Calls.Count > calls ? "ran" : "nothing to do";
 
             case ToggleFailure:
                 model.ToggleFailure(number);
                 return "toggled";
 
-            // The game only has handles of assets it loaded, and only uses those of assets that are still loaded.
-            case AddReference when handles.TryGetValue(number, out AssetHandle<Hero> known) && model.Loaded.TryGetValue(number, out Entry? entry):
+            // The game only has handles of assets it loaded, and only uses those of assets that aren't unloaded.
+            case AddReference when handles.TryGetValue(number, out AssetHandle<Hero> known) && model.Entries.TryGetValue(number, out Entry? entry):
                 known = Current(database, known, number);
                 Exception? notAdded = Xunit.Record.Exception(() => database.AddReference(known));
                 if (entry.Count == 0)
@@ -124,7 +133,7 @@ public sealed class DependencyModelTests
                 entry.Own++;
                 return "added";
 
-            case Release when handles.TryGetValue(number, out AssetHandle<Hero> known) && model.Loaded.TryGetValue(number, out Entry? entry):
+            case Release when handles.TryGetValue(number, out AssetHandle<Hero> known) && model.Entries.TryGetValue(number, out Entry? entry):
                 known = Current(database, known, number);
                 Exception? notReleased = Xunit.Record.Exception(() => database.Release(known));
                 if (entry.Own == 0)
@@ -136,10 +145,21 @@ public sealed class DependencyModelTests
                 Assert.Null(notReleased);
                 entry.Own--;
                 model.WaitWithoutReference(number);
-                return "released";
+                return $"released {entry.State}";
 
             default:
                 return "no handle";
+        }
+
+        string Same(ErrorKind? expected, Result<AssetHandle<Hero>> result)
+        {
+            Assert.Equal(expected, result.TryGetError(out EngineError error) ? error.Kind : null);
+            if (result.TryGetValue(out AssetHandle<Hero> handle))
+            {
+                handles[number] = handle;
+            }
+
+            return expected?.ToString() ?? "got";
         }
     }
 
@@ -149,7 +169,7 @@ public sealed class DependencyModelTests
         Assert.True(database.TryGetRecord(Id(number), out Internal.AssetRecord? record));
         if (record.Handle != handle.Value)
         {
-            Assert.Throws<StaleHandleException>(() => database.Get(handle));
+            Assert.Throws<StaleHandleException>(() => database.GetState(handle));
         }
 
         return new AssetHandle<Hero>(record.Handle);
@@ -159,25 +179,21 @@ public sealed class DependencyModelTests
     {
         for (int number = 1; number <= Assets; number++)
         {
-            Assert.Equal(model.Loaded.TryGetValue(number, out Entry? entry), database.TryGetRecord(Id(number), out Internal.AssetRecord? record));
+            Assert.Equal(model.Entries.TryGetValue(number, out Entry? entry), database.TryGetRecord(Id(number), out Internal.AssetRecord? record));
             if (entry is not null)
             {
                 AssetHandle<Hero> handle = new(record!.Handle);
-                Assert.Equal(entry.Count, database.GetReferenceCount(handle));
-                Assert.Same(loader.Loaded[entry.Object], database.Get(handle));
+                Assert.Equal((entry.State, entry.Count), (database.GetState(handle), database.GetReferenceCount(handle)));
+                Assert.Equal(entry.State == AssetState.Loaded, database.TryGet(handle, out Hero? hero));
+                Assert.Same(entry.State == AssetState.Loaded ? loader.Loaded[entry.Object] : null, hero);
+                Assert.Equal(entry.Error, entry.State == AssetState.Failed ? database.GetError(handle).Kind : null);
             }
         }
 
-        Assert.Equal(model.Log, Log(loader));
+        // The loads of a ProcessCompletions come before its unloads: an asset that waited is still there for them.
+        Assert.Equal(model.Calls, loader.Calls.Select(call => Number(call.Id.ToString())));
+        Assert.Equal(model.Releases, loader.Released.Select(released => $"{released.Reason} {Number(released.Asset.Name)}"));
     }
-
-    // The loads that made an object, and then the releases. Their order against each other shows in the comparison of
-    // every step, because no call does both.
-    private static IEnumerable<string> Log(TestLoader loader) =>
-    [
-        .. loader.Loaded.Select(hero => $"load {Number(hero.Name)}"),
-        .. loader.Released.Select(released => $"{released.Reason} {Number(released.Asset.Name)}"),
-    ];
 
     private static AssetPack Open(Node[] graph, int remainder)
     {
@@ -193,14 +209,19 @@ public sealed class DependencyModelTests
         public override string ToString() => $"{string.Join(',', Dependencies)}{(HasLoader ? string.Empty : "!")}";
     }
 
-    // A loaded asset: the game's references, those of loaded assets that depend on it, and which of the loader's objects it is.
+    // An asset with a handle: the game's references, those of loaded assets that depend on it, and which of the loader's
+    // objects it is, or what it failed with.
     private sealed class Entry
     {
+        public AssetState State { get; set; } = AssetState.Loading;
+
         public int Own { get; set; }
 
         public int Held { get; set; }
 
-        public int Object { get; init; }
+        public int Object { get; set; }
+
+        public ErrorKind? Error { get; set; }
 
         public int Count => Own + Held;
     }
@@ -210,12 +231,32 @@ public sealed class DependencyModelTests
     {
         private readonly List<int> _waiting = [];
         private readonly List<int> _loadOrder = [];
-        private readonly List<string> _loads = [];
-        private readonly List<string> _releases = [];
+        private readonly List<(int Number, int Priority)> _queue = [];
+        private int _objects;
 
-        public Dictionary<int, Entry> Loaded { get; } = [];
+        public Dictionary<int, Entry> Entries { get; } = [];
 
-        public List<string> Log => [.. _loads, .. _releases];
+        // The assets whose loader was called, in order.
+        public List<int> Calls { get; } = [];
+
+        public List<string> Releases { get; } = [];
+
+        public int Dropped { get; private set; }
+
+        public ErrorKind? Load(int number, int priority)
+        {
+            if (!graph[number - 1].HasLoader)
+            {
+                return ErrorKind.Unsupported;
+            }
+
+            if (Take(number).State == AssetState.Loading && !_queue.Exists(request => request.Number == number))
+            {
+                _queue.Add((number, priority));
+            }
+
+            return null;
+        }
 
         public ErrorKind? LoadNow(int number)
         {
@@ -224,28 +265,41 @@ public sealed class DependencyModelTests
                 return ErrorKind.Unsupported;
             }
 
-            if (!Loaded.ContainsKey(number) && (Problem(number, []) ?? Load(number)) is ErrorKind error)
+            AssetState state = Entries.TryGetValue(number, out Entry? entry) ? entry.State : AssetState.Loading;
+            ErrorKind? error = state == AssetState.Loading ? Run(number, keepsFailures: false) : entry!.Error;
+            if (error is null)
             {
-                return error;
+                _ = Take(number);
             }
 
-            Loaded[number].Own++;
-            _waiting.Remove(number);
-            return null;
+            return error;
         }
 
         public void ProcessCompletions()
         {
+            while (_queue.Count > 0)
+            {
+                int number = _queue.OrderByDescending(request => request.Priority).First().Number;
+                if (Entries[number].Count > 0)
+                {
+                    _ = Run(number, keepsFailures: true);
+                }
+                else
+                {
+                    _ = _queue.RemoveAll(request => request.Number == number);
+                    Dropped++;
+                }
+            }
+
             for (; _waiting.Count > 0; _waiting.RemoveAt(0))
             {
                 int number = _waiting[0];
-                _releases.Add($"Unloaded {number}");
-                Loaded.Remove(number);
-                _loadOrder.Remove(number);
-                foreach (int dependency in graph[number - 1].Dependencies)
+                Entries.Remove(number, out Entry? entry);
+                if (entry!.State == AssetState.Loaded)
                 {
-                    Loaded[dependency].Held--;
-                    WaitWithoutReference(dependency);
+                    Releases.Add($"Unloaded {number}");
+                    _loadOrder.Remove(number);
+                    LetGoOfDependencies(number);
                 }
             }
         }
@@ -260,23 +314,61 @@ public sealed class DependencyModelTests
 
         public void WaitWithoutReference(int number)
         {
-            if (Loaded[number].Count == 0)
+            if (Entries[number].Count == 0)
             {
                 _waiting.Add(number);
             }
         }
 
-        public void Dispose() => _releases.AddRange(Enumerable.Reverse(_loadOrder).Select(number => $"DatabaseDisposed {number}"));
+        public void Dispose() => Releases.AddRange(Enumerable.Reverse(_loadOrder).Select(number => $"DatabaseDisposed {number}"));
+
+        // A reference for the game.
+        private Entry Take(int number)
+        {
+            Entry entry = Find(number);
+            entry.Own++;
+            _waiting.Remove(number);
+            return entry;
+        }
+
+        // A new one waits for its unload until something needs it.
+        private Entry Find(int number)
+        {
+            if (!Entries.TryGetValue(number, out Entry? entry))
+            {
+                Entries.Add(number, entry = new Entry());
+                _waiting.Add(number);
+            }
+
+            return entry;
+        }
+
+        private ErrorKind? Run(int number, bool keepsFailures)
+        {
+            ErrorKind? error = Problem(number, []);
+            foreach (int next in error is null ? Order(number).Distinct().ToArray() : [])
+            {
+                error ??= LoadOne(next, keepsFailures);
+            }
+
+            if (error is not null && Entries.TryGetValue(number, out Entry? entry))
+            {
+                Finish(number, entry, AssetState.Failed, error);
+            }
+
+            return error;
+        }
 
         // The first problem of an asset's dependencies, in id order, depth first.
         private ErrorKind? Problem(int number, int[] path)
         {
             foreach (int dependency in graph[number - 1].Dependencies)
             {
+                Entry? entry = Entries.GetValueOrDefault(dependency);
                 ErrorKind? problem =
                     dependency == number || path.Contains(dependency) ? ErrorKind.InvalidData
                     : dependency > Assets ? ErrorKind.NotFound
-                    : Loaded.ContainsKey(dependency) ? null
+                    : entry?.State is AssetState.Loaded or AssetState.Failed ? entry.Error
                     : !graph[dependency - 1].HasLoader ? ErrorKind.Unsupported
                     : Problem(dependency, [.. path, number]);
                 if (problem is not null)
@@ -288,40 +380,56 @@ public sealed class DependencyModelTests
             return null;
         }
 
-        private ErrorKind? Load(int number)
+        // What isn't loaded, dependencies first. The first place of an asset counts.
+        private IEnumerable<int> Order(int number) => graph[number - 1].Dependencies
+            .Where(dependency => Entries.GetValueOrDefault(dependency)?.State != AssetState.Loaded).SelectMany(Order).Append(number);
+
+        private ErrorKind? LoadOne(int number, bool keepsFailures)
         {
-            int[] dependencies = graph[number - 1].Dependencies;
-            foreach (int dependency in dependencies)
-            {
-                if (!Loaded.ContainsKey(dependency) && Load(dependency) is ErrorKind error)
-                {
-                    return error;
-                }
-            }
+            bool isNew = !Entries.ContainsKey(number);
+            Entry entry = Find(number);
 
             // The asset holds its dependencies while its loader runs.
-            foreach (int dependency in dependencies)
+            foreach (int dependency in graph[number - 1].Dependencies)
             {
-                Loaded[dependency].Held++;
+                Entries[dependency].Held++;
                 _waiting.Remove(dependency);
             }
 
-            if (failing.Contains(number))
+            Calls.Add(number);
+            if (!failing.Contains(number))
             {
-                foreach (int dependency in dependencies)
-                {
-                    Loaded[dependency].Held--;
-                    WaitWithoutReference(dependency);
-                }
-
-                return ErrorKind.Io;
+                entry.Object = _objects++;
+                _loadOrder.Add(number);
+                Finish(number, entry, AssetState.Loaded, error: null);
+                return null;
             }
 
-            Loaded.Add(number, new Entry { Object = _loads.Count });
-            _loads.Add($"load {number}");
-            _loadOrder.Add(number);
-            _waiting.Add(number);
-            return null;
+            LetGoOfDependencies(number);
+            Finish(number, entry, AssetState.Failed, ErrorKind.Io);
+            if (isNew && !keepsFailures)
+            {
+                Entries.Remove(number);
+                _waiting.Remove(number);
+            }
+
+            return ErrorKind.Io;
+        }
+
+        private void Finish(int number, Entry entry, AssetState state, ErrorKind? error)
+        {
+            entry.State = state;
+            entry.Error = error;
+            _queue.RemoveAll(request => request.Number == number);
+        }
+
+        private void LetGoOfDependencies(int number)
+        {
+            foreach (int dependency in graph[number - 1].Dependencies)
+            {
+                Entries[dependency].Held--;
+                WaitWithoutReference(dependency);
+            }
         }
     }
 }
