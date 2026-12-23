@@ -173,6 +173,16 @@ BrutalEngine.Rendering2D.Materials.MaterialTextureEntry.Path.get -> string!
 BrutalEngine.Rendering2D.Materials.MaterialTextureEntry.Path.init -> void
 BrutalEngine.Rendering2D.Materials.MaterialTextureEntry.View.get -> BrutalEngine.Graphics.TextureViewHandle
 BrutalEngine.Rendering2D.Materials.MaterialTextureEntry.View.init -> void
+BrutalEngine.Rendering2D.Materials.Shader2D
+BrutalEngine.Rendering2D.Materials.Shader2D.BindingCount.get -> int
+BrutalEngine.Rendering2D.Materials.Shader2D.Dispose() -> void
+BrutalEngine.Rendering2D.Materials.Shader2D.EntryPointCount.get -> int
+BrutalEngine.Rendering2D.Materials.Shader2D.GetBinding(int index) -> BrutalEngine.Rendering2D.Materials.ShaderBinding2D
+BrutalEngine.Rendering2D.Materials.Shader2D.GetEntryPoint(int index) -> BrutalEngine.Rendering2D.Materials.ShaderEntryPoint2D
+BrutalEngine.Rendering2D.Materials.Shader2D.IsDisposed.get -> bool
+BrutalEngine.Rendering2D.Materials.Shader2D.Name.get -> string!
+BrutalEngine.Rendering2D.Materials.Shader2D.PushConstantSize.get -> int
+BrutalEngine.Rendering2D.Materials.Shader2D.PushConstantStages.get -> BrutalEngine.Graphics.ShaderStages
 BrutalEngine.Rendering2D.Materials.ShaderBinding2D
 BrutalEngine.Rendering2D.Materials.ShaderBinding2D.Binding.get -> int
 BrutalEngine.Rendering2D.Materials.ShaderBinding2D.Binding.init -> void
