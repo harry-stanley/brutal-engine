@@ -20,7 +20,15 @@ public sealed partial class AssetDatabase
 
     // The assets of the request that runs, in the order of the walk. The request is the last one.
     private readonly List<AssetRecord> _needed = [];
+
+    // For an asset whose failure can't be made. It exists beforehand, so it takes no memory then.
+    private readonly AssetFailure _unmade = new(new EngineError(
+        ErrorKind.Unspecified, "it failed to load, and then the text of its error couldn't be made, as when memory runs out"));
+
     private long _nextPlace;
+
+    /// <summary>Called before the failure of an asset is made. Tests throw from it, as if memory had run out.</summary>
+    internal Action? BeforeFailure { get; set; }
 
     // Loads everything that is queued, one request after the other. Each is taken off first, so this ends whatever becomes
     // of it.
@@ -188,6 +196,7 @@ public sealed partial class AssetDatabase
 
         if (load.Error is EngineError error)
         {
+            BeforeFailure?.Invoke();
             Fail(record, new AssetFailure(error));
             return;
         }
@@ -211,7 +220,7 @@ public sealed partial class AssetDatabase
     }
 
     // Makes an asset a failed one, for good, and with it all that wait for it, directly or not. Does nothing for one that is
-    // loaded or has failed.
+    // loaded or has failed. Never throws: an asset that stayed Loading here would never be loaded.
     private void Fail(AssetRecord record, AssetFailure failure)
     {
         if (record.State != AssetState.Loading)
@@ -244,14 +253,49 @@ public sealed partial class AssetDatabase
         LetGoOfDependencies(record);
     }
 
+#pragma warning disable CA1031 // These three make the failure of an asset, and whatever keeps them from it must not keep the asset from failing: it gets the one made beforehand.
     // The failure of an asset whose load threw.
-    private static AssetFailure FailureOf(AssetId id, Exception exception) => new(new EngineError(
-        ErrorKind.Unspecified, $"asset {id}: loading it threw: {ExceptionText.Message(exception)}"));
+    private AssetFailure FailureOf(AssetId id, Exception exception)
+    {
+        try
+        {
+            BeforeFailure?.Invoke();
+            return new AssetFailure(new EngineError(
+                ErrorKind.Unspecified, $"asset {id}: loading it threw: {ExceptionText.Message(exception)}"));
+        }
+        catch (Exception)
+        {
+            return _unmade;
+        }
+    }
 
     // The failure of an asset that has a failed dependency: of several, the one with the lowest id counts, as in the walk.
-    private static AssetFailure FailureOfDependant(AssetRecord record)
+    private AssetFailure FailureOfDependant(AssetRecord record)
     {
-        AssetRecord failed = Array.Find(record.Dependencies, dependency => dependency.State == AssetState.Failed)!;
-        return failed.Failure!.Nest([failed.Id]);
+        try
+        {
+            BeforeFailure?.Invoke();
+            AssetRecord failed = Array.Find(record.Dependencies, dependency => dependency.State == AssetState.Failed)!;
+            return failed.Failure!.Nest([failed.Id]);
+        }
+        catch (Exception)
+        {
+            return _unmade;
+        }
     }
+
+    // The failure of the asset that LoadNow was asked for, when one that it needs has failed.
+    private AssetFailure FailureOfPlan(DependencyWalk.Plan plan, AssetId failed, AssetFailure failure)
+    {
+        try
+        {
+            BeforeFailure?.Invoke();
+            return plan.Fail(failed, failure);
+        }
+        catch (Exception)
+        {
+            return _unmade;
+        }
+    }
+#pragma warning restore CA1031
 }

@@ -207,7 +207,7 @@ public sealed partial class AssetDatabase
                 current = next;
                 if (LoadOneNow(next) is AssetFailure failure)
                 {
-                    return FailNow(id, plan.Fail(next, failure));
+                    return FailNow(id, FailureOfPlan(plan, next, failure));
                 }
             }
 
@@ -217,7 +217,7 @@ public sealed partial class AssetDatabase
         {
             AssetFailure thrown = FailureOf(current, exception);
             _ = FailNow(current, thrown);
-            _ = FailNow(id, plan?.Fail(current, thrown) ?? thrown);
+            _ = FailNow(id, plan is null ? thrown : FailureOfPlan(plan, current, thrown));
             throw;
         }
     }

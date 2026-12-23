@@ -94,7 +94,8 @@ public sealed partial class AssetDatabase
     /// <param name="handle">A handle from this database.</param>
     /// <returns>
     /// One of the errors that <see cref="LoadNow"/> lists, from the fourth on; or <see cref="ErrorKind.Unspecified"/> with
-    /// the text of an exception that got out of the load (<see cref="ProcessCompletions"/>).
+    /// the text of an exception that got out of the load (<see cref="ProcessCompletions"/>), or a fixed text when not even
+    /// that could be made.
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>

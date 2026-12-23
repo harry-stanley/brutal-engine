@@ -20,6 +20,8 @@ namespace BrutalEngine.Assets.Tests.Database;
 /// </summary>
 public sealed class SchedulerTests : IDisposable
 {
+    private const string Unmade = "it failed to load, and then the text of its error couldn't be made, as when memory runs out";
+
     private readonly Logger _logger = new(new LoggerOptions { Sinks = [] });
     private readonly TestLoader _heroes = new("hero");
     private readonly HashSet<int> _failing = [];
@@ -134,19 +136,23 @@ public sealed class SchedulerTests : IDisposable
         Assert.All([2, 4], number => Assert.False(_database.TryGetRecord(Id(number), out _)));
     }
 
-    // Asset 2 can't get another reference, so the lookup of asset 1 throws after 3 and 4 were looked up.
-    [Fact]
-    public void LookupThrows_FailsTheRequest()
+    // Asset 2 can't get another reference, so the lookup of asset 1 throws after 3 and 4 were looked up. The second time, the
+    // text of the failure can't be made either.
+    [Theory]
+    [InlineData("asset {1}: loading it threw: ")]
+    [InlineData(null)]
+    public void LookupThrows_FailsTheRequest(string? text)
     {
         Mount("1:2,4 2: 3: 4:3 5:");
         AssetHandle<Hero> most = _database.LoadNow<Hero>(Id(2)).Value;
         AssetHandle<Hero>[] heroes = [Load(1), Load(4), Load(5)];
         Record(2).References = int.MaxValue;
+        _database.BeforeFailure = text is null ? () => throw new InsufficientMemoryException() : null;
 
         InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(_database.ProcessCompletions);
 
         Assert.Equal([AssetState.Failed, AssetState.Loading, AssetState.Loading], heroes.Select(_database.GetState));
-        Assert.Equal(new EngineError(ErrorKind.Unspecified, Text($"asset {{1}}: loading it threw: {thrown.Message}")), _database.GetError(heroes[0]));
+        Assert.Equal(new EngineError(ErrorKind.Unspecified, text is null ? Unmade : Text(text) + thrown.Message), _database.GetError(heroes[0]));
         Assert.Equal((int.MaxValue, 0), (_database.GetReferenceCount(most), Record(2).HeldReferences));
         Assert.Equal((0, 0), (Record(3).References, Record(4).HeldReferences));
 
@@ -154,6 +160,58 @@ public sealed class SchedulerTests : IDisposable
         Assert.Equal([AssetState.Failed, AssetState.Loaded, AssetState.Loaded], heroes.Select(_database.GetState));
         Assert.Equal([2, 3, 4, 5], _heroes.Calls.Select(call => Number(call.Id)));
         Record(2).References = 1;
+    }
+
+    // Asset 2 fails, and memory runs out when a failure is made: at the first one, which is that of asset 2, or at the
+    // second one, which is that of asset 1. It is still out for the ones after it.
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    public void FailureCantBeMade_FailsTheAsset(int failure, bool now)
+    {
+        Mount("1:2 2: 3:");
+        _failing.Add(2);
+        AssetHandle<Hero>[] heroes = [Load(1), Load(3)];
+        int made = 0;
+        InsufficientMemoryException full = new();
+        _database.BeforeFailure = () =>
+        {
+            if (++made >= failure)
+            {
+                throw full;
+            }
+        };
+        EngineError? error = null;
+
+        Exception? thrown = Xunit.Record.Exception(() =>
+        {
+            if (now)
+            {
+                error = _database.LoadNow<Hero>(Id(1)).Error;
+            }
+            else
+            {
+                _database.ProcessCompletions();
+            }
+        });
+
+        // Without the failure of asset 2, nobody knows its error, so the exception reaches the caller.
+        EngineError unmade = new(ErrorKind.Unspecified, Unmade);
+        Assert.Same(failure == 1 ? full : null, thrown);
+        Assert.Equal(failure == 2 && now ? unmade : null, error);
+        Assert.Equal((AssetState.Failed, unmade), (_database.GetState(heroes[0]), _database.GetError(heroes[0])));
+        Assert.Equal(1, _database.GetReferenceCount(heroes[0]));
+
+        // The database goes on, and the asset can be loaded again.
+        _database.BeforeFailure = null;
+        _failing.Clear();
+        _database.Release(heroes[0]);
+        _database.ProcessCompletions();
+        Assert.Equal(AssetState.Loaded, _database.GetState(heroes[1]));
+        Assert.All([1, 2], number => Assert.False(_database.TryGetRecord(Id(number), out _)));
+        Assert.True(_database.LoadNow<Hero>(Id(1)).IsSuccess);
     }
 
     private static int Number(AssetId id) => int.Parse(id.ToString()[^12..], CultureInfo.InvariantCulture);
