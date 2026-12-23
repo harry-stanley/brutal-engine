@@ -776,8 +776,9 @@ public sealed unsafe class SdlEventPumpTests
     }
 
     // Added, removed and remapped events reach the hook once each, in order, with their own id; every other type,
-    // the joystick and gamepad ones beside them included, doesn't. A held event reaches it at the pump, not the wait. The
-    // hook's answer decides whether the event is added, with the clock's reading for it: the wait took the first.
+    // the joystick and gamepad ones beside them included, doesn't. An event held by a wait, an added or a removed one,
+    // reaches it at the pump, not the wait. The hook's answer decides whether the event is added, with the clock's reading
+    // for it: the wait took the first.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -812,6 +813,13 @@ public sealed unsafe class SdlEventPumpTests
         var button = PlatformEvent.CreateGamepadButton(
             new(PlatformEventKind.GamepadButtonUp, default, 6), new(new GamepadId(FakeGamepads.FirstId + 5), GamepadButton.South));
         Assert.Equal(isHeld ? [.. devices, button] : [button], batch.Events.ToArray());
+
+        Push(Gamepad(SdlEventType.GamepadRemoved, FakeGamepads.FirstId + 9));
+        Assert.True(pump.WaitForEvents(TimeSpan.FromSeconds(30)));
+        Assert.Equal(3, gamepads.Calls.Count);
+        batch = pump.Pump();
+        Assert.Equal(["Removed 9"], gamepads.Calls[3..]);
+        Assert.Equal(isHeld ? [PlatformEventKind.GamepadRemoved] : [], Array.ConvertAll(batch.Events.ToArray(), e => e.Kind));
     }
 
     // A display event pumped and not acknowledged, then a wait for a non-display event: the pump that hands out the
