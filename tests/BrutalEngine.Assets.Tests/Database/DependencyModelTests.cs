@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Assets.Tests.Packs;
 using BrutalEngine.Core;
@@ -110,6 +111,7 @@ public sealed class DependencyModelTests
             {
                 HashSet<int> failing = [.. Enumerable.Range(1, Assets).Where(number => chances[number - 1] == 0)];
                 ConcurrentDictionary<int, bool> alive = [];
+                int[] called = new int[Assets + 1];
                 using Logger logger = new(new LoggerOptions { Sinks = [] });
                 TestLoader loader = new("hero")
                 {
@@ -119,6 +121,7 @@ public sealed class DependencyModelTests
                 loader.OnLoad = (in AssetLoadContext context) =>
                 {
                     int number = Number(context.Id.ToString());
+                    Interlocked.Increment(ref called[number]);
 
                     // The exception fails the asset, which the comparison notices.
                     return failing.Contains(number) ? new EngineError(ErrorKind.Io, "no disk")
@@ -133,6 +136,7 @@ public sealed class DependencyModelTests
                 database.MountPack(even).ThrowIfFailed();
                 Model model = new(graph, failing);
                 Dictionary<int, (AssetHandle<Hero> Handle, int Calls)> stays = [];
+                Dictionary<int, (AssetHandle<Hero> Handle, int Calls)> starts = [];
 
                 foreach ((int index, int number) in steps)
                 {
@@ -143,8 +147,10 @@ public sealed class DependencyModelTests
                         continue;
                     }
 
+                    int[] before = [.. called];
                     string outcome = StepWithWorkers(database, model, call, number);
                     reached[outcome] = reached.GetValueOrDefault(outcome) + 1;
+                    AssertCalledOnce(database, before, called, starts);
                 }
 
                 CompareSettled(database, loader, model, stays);
@@ -205,6 +211,30 @@ public sealed class DependencyModelTests
 
             default:
                 return "nothing to use";
+        }
+    }
+
+    // Since an asset came in, its loader was called at most once, also when that failed. Only for a single call of the
+    // database: inside CompareSettled an asset can go and come back, and nothing tells the calls of the two stays apart.
+    private static void AssertCalledOnce(
+        AssetDatabase database, int[] before, int[] called, Dictionary<int, (AssetHandle<Hero> Handle, int Calls)> starts)
+    {
+        for (int number = 1; number <= Assets; number++)
+        {
+            if (!database.TryGetRecord(Id(number), out Internal.AssetRecord? record))
+            {
+                continue;
+            }
+
+            AssetHandle<Hero> handle = new(record.Handle);
+            if (!starts.TryGetValue(number, out (AssetHandle<Hero> Handle, int Calls) start) || start.Handle != handle)
+            {
+                start = (handle, before[number]);
+                starts[number] = start;
+            }
+
+            int calls = Volatile.Read(ref called[number]) - start.Calls;
+            Assert.True(calls <= 1, $"The loader of asset {number} was called {calls} times in one stay.");
         }
     }
 
