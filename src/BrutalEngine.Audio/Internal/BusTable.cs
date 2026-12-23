@@ -7,14 +7,21 @@ namespace BrutalEngine.Audio.Internal;
 
 /// <summary>
 /// The engine's buses by name and by handle, and what the owner last asked for in the slots of their effects
-/// (docs/design/audio.md section 1). A bus's slot is its index in the checked setup, by which the mixer knows it.
+/// (docs/design/audio.md section 1). A bus's slot is its index in the checked setup, by which the mixer knows it. Its handle
+/// says nothing about that: a bus that a later setup has too keeps its handle, at whatever slot it is then.
 /// </summary>
-/// <remarks>Owner thread only. Only the constructor allocates, and <see cref="Setup"/> when it is first read after a change.</remarks>
+/// <remarks>
+/// There is one table per setup, and the tables of an engine share the handles. Owner thread only. Only the constructor
+/// allocates, and <see cref="Setup"/> when it is first read after a change.
+/// </remarks>
 internal sealed class BusTable
 {
     private readonly HandleAllocator _handles;
     private readonly Dictionary<string, AudioBus> _buses = new(StringComparer.Ordinal);
-    private readonly AudioBus _forClips;
+
+    // The slot of the bus that has a handle, by the handle's index.
+    private readonly int[] _slots = new int[AudioMixerSetup.MaxBuses];
+    private AudioBus _forClips;
 
     // The setup's buses as it lists them, then the built-in ones it leaves out; and MaxEffects slots for each, one bus after
     // the other.
@@ -31,37 +38,84 @@ internal sealed class BusTable
     // Null from a change until it is read.
     private AudioMixerSetup? _setup;
 
-    /// <summary>Gives every bus of a setup a handle.</summary>
+    /// <summary>Makes a table, which has no handles for new buses until <see cref="HandOut"/>.</summary>
     /// <param name="given">A checked setup.</param>
     /// <param name="buses">Its buses, then the built-in ones it leaves out.</param>
-    internal BusTable(AudioMixerSetup given, ReadOnlySpan<ResolvedBus> buses)
+    /// <param name="before">The table it is to replace, which stays as it is; none for the engine's first.</param>
+    internal BusTable(AudioMixerSetup given, ReadOnlySpan<ResolvedBus> buses, BusTable? before)
     {
         _given = given;
         _listed = given.Buses.Count;
         _setup = given;
         _setups = new AudioBusSetup[buses.Length];
 
-        // A new allocator hands out its slots in order.
-        _handles = new HandleAllocator(buses.Length, buses.Length);
+        _handles = before?._handles ?? new HandleAllocator(AudioMixerSetup.MaxBuses, AudioMixerSetup.MaxBuses);
         _effects = new AudioEffectSettings[buses.Length * AudioMixerSetup.MaxEffects];
-        foreach (ResolvedBus bus in buses)
+        Kept = new AudioEffectSettings[_effects.Length];
+        CameFrom = new int[buses.Length];
+        for (int slot = 0; slot < buses.Length; slot++)
         {
-            Handle handle = _handles.Allocate();
-            _buses.Add(bus.Bus.Name, new AudioBus(handle));
-            int slot = (int)handle.Index;
-            _setups[slot] = slot < _listed ? given.Buses[slot] : bus.Bus;
-            for (int i = 0; i < bus.Bus.Effects.Count; i++)
+            AudioBusSetup bus = buses[slot].Bus;
+            AudioBus handle = default;
+            bool isKept = before is not null && before.TryGet(bus.Name, out handle);
+            CameFrom[slot] = isKept ? before!.SlotOf(handle) : -1;
+            _buses.Add(bus.Name, handle);
+            _setups[slot] = slot < _listed ? given.Buses[slot] : bus;
+            for (int i = 0; i < bus.Effects.Count; i++)
             {
-                _effects[IndexOf(slot, i)] = bus.Bus.Effects[i];
+                AudioEffectSettings settings = bus.Effects[i];
+                _effects[IndexOf(slot, i)] = settings;
+                if (isKept && settings.Kind != AudioEffectKind.Custom && settings.Kind == before!.KindOf(CameFrom[slot], i))
+                {
+                    Kept[IndexOf(slot, i)] = settings;
+                }
             }
+        }
+    }
+
+    /// <summary>Gets the slot each bus has in the table before, or -1 for a new bus.</summary>
+    internal int[] CameFrom { get; }
+
+    /// <summary>
+    /// Gets the settings of each effect that goes on from the setup before, because its bus had one of that kind in the same
+    /// slot, whether or not the mixer has got to it; <see cref="AudioEffectKind.None"/> in every other slot. A custom effect is
+    /// always made again: the code behind its name may be another.
+    /// </summary>
+    internal AudioEffectSettings[] Kept { get; }
+
+    /// <summary>Gets the bus that feeds the output.</summary>
+    internal AudioBus Master { get; private set; }
+
+    /// <summary>
+    /// Frees the handles of the buses that are gone and gives the new ones theirs. From here on this table is the one in use.
+    /// Doesn't throw: there are as many handles as a setup can have buses.
+    /// </summary>
+    /// <param name="before">The table this one was made with.</param>
+    internal void HandOut(BusTable? before)
+    {
+        for (int slot = 0; slot < before?._setups.Length; slot++)
+        {
+            string name = before._setups[slot].Name;
+            if (!_buses.ContainsKey(name))
+            {
+                _handles.Free(before._buses[name].Value);
+            }
+        }
+
+        for (int slot = 0; slot < _setups.Length; slot++)
+        {
+            string name = _setups[slot].Name;
+            if (CameFrom[slot] < 0)
+            {
+                _buses[name] = new AudioBus(_handles.Allocate());
+            }
+
+            _slots[_buses[name].Value.Index] = slot;
         }
 
         Master = _buses["master"];
         _forClips = _buses["sfx"];
     }
-
-    /// <summary>Gets the bus that feeds the output.</summary>
-    internal AudioBus Master { get; }
 
     /// <summary>
     /// Gets the setup with every change of <see cref="SetEffect"/>: the given one until there is any. Then it is a new one, in
@@ -84,7 +138,7 @@ internal sealed class BusTable
     /// <summary>Gets the slot of a bus.</summary>
     /// <param name="bus">The bus.</param>
     /// <exception cref="StaleHandleException">The handle names no bus of the table; <c>default</c> never does.</exception>
-    internal int SlotOf(AudioBus bus) => _handles.IsValid(bus.Value) ? (int)bus.Value.Index : throw new StaleHandleException(bus.Value);
+    internal int SlotOf(AudioBus bus) => _handles.IsValid(bus.Value) ? _slots[bus.Value.Index] : throw new StaleHandleException(bus.Value);
 
     /// <summary>Gets the kind the owner last asked for in a slot of a bus, whether or not the mixer has got to it.</summary>
     /// <param name="bus">The bus's slot.</param>

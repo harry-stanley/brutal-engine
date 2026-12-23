@@ -48,7 +48,8 @@ namespace BrutalEngine.Audio.Mixing;
 /// <para>
 /// Each voice adds up on its bus, and the buses on the way to <c>master</c> and the output (<see cref="BusGraph"/>). There a
 /// sample that is NaN or infinite becomes 0, and every other one is clamped to -1 to 1. A change of a bus's effect applies to
-/// the whole of the block that takes it.
+/// the whole of the block that takes it, and so does a new graph: its voices go on, those of a bus it hasn't got on
+/// <c>master</c>.
 /// </para>
 /// <para>
 /// Threading: <see cref="Render"/> runs on the audio thread, one call at a time, and is the command ring's one consumer.
@@ -80,7 +81,7 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     private readonly VoiceTable _table;
     private readonly SourceTable _sources;
     private readonly EffectTable _effects;
-    private readonly BusGraph _buses;
+    private BusGraph _buses;
     private readonly INativeAllocator _allocator;
     private readonly int _sampleRate;
     private readonly int _shortestFade;
@@ -94,8 +95,8 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// <param name="commands">The ring the commands come from; borrowed.</param>
     /// <param name="table">Where the mixer reports on the voices; borrowed.</param>
     /// <param name="sources">What the voices play; borrowed.</param>
-    /// <param name="effects">Where new effects of the buses come from and replaced ones go; borrowed.</param>
-    /// <param name="buses">The buses they play on; borrowed.</param>
+    /// <param name="effects">Where new effects and graphs come from and replaced ones go; borrowed.</param>
+    /// <param name="buses">The buses they play on, until the mixer takes a new graph. The mixer doesn't dispose either.</param>
     /// <param name="sampleRate">The output's frames per second, by which the lengths of fades are counted.</param>
     /// <param name="allocator">Where the mixer's memory comes from; it must outlive the mixer.</param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
@@ -136,6 +137,9 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
     /// thread only.
     /// </summary>
     internal long LateStarts { get; private set; }
+
+    /// <summary>Gets the graph in use. Audio thread; the owner thread only when no call of <see cref="Render"/> can come.</summary>
+    internal BusGraph Buses => _buses;
 
     /// <summary>Gets the number of samples of the output that were NaN or infinite and became 0. Audio thread only.</summary>
     internal long NonFiniteSamples { get; private set; }
@@ -201,6 +205,12 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
                 continue;
             }
 
+            if (command.Kind == AudioCommandKind.ReplaceGraph)
+            {
+                ReplaceGraph((int)command.Parameters[AudioCommand.EffectWord]);
+                continue;
+            }
+
             // A voice can finish before a command for it arrives, and its slot can have a new voice by then.
             ref MixVoice voice = ref Voices[(int)command.Voice.Index];
             if (command.Kind == AudioCommandKind.Play)
@@ -252,6 +262,27 @@ internal sealed unsafe class Mixer : IAudioRenderer, IDisposable
         // The replaced effect goes where the new one was, and only then may the owner thread look there.
         int place = (int)command.Parameters[AudioCommand.EffectWord];
         _buses.Replace(bus, slot, ref _effects[place]);
+        _effects.Finish(place);
+    }
+
+    // Between two blocks no bus has any sound yet, so nothing but the voices, the gains and the effects has to move. The new
+    // graph takes them from the one before, which is in the place by then: only after that may the owner thread look there.
+    private void ReplaceGraph(int place)
+    {
+        ref BusGraph? graph = ref _effects.GraphAt(place);
+        Debug.Assert(graph is not null, "The owner thread puts the graph in its place before it queues the command.");
+        (_buses, graph) = (graph, _buses);
+        _buses.TakeOver(graph);
+        foreach (ref MixVoice voice in Voices)
+        {
+            voice.Bus = voice.Voice.IsNull ? 0 : _buses.SlotOf(voice.Bus);
+        }
+
+        foreach (ref MixVoice voice in FadeSlots[.._fading])
+        {
+            voice.Bus = _buses.SlotOf(voice.Bus);
+        }
+
         _effects.Finish(place);
     }
 

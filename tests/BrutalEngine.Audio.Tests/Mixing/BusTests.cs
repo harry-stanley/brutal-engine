@@ -321,7 +321,7 @@ public sealed class BusTests
         AudioMixerSetup setup = Setup([.. declared.Split(' ').Select(bus => bus.Split('>')).Select(
             bus => new AudioBusSetup { Name = bus[0], Parent = bus.Length > 1 ? bus[1] : null })]);
         ResolvedBus[] resolved = setup.Resolve().Value;
-        using BusGraph graph = new(resolved, new HeapAllocator());
+        using BusGraph graph = Graph(setup);
 
         Assert.Equal(expected.Split(' '), graph.Order.ToArray().Select(slot => resolved[slot].Bus.Name));
     }
@@ -354,8 +354,7 @@ public sealed class BusTests
     public void SilentBus_IsClearedForTheNextBlock()
     {
         // What a silent bus and its child mixed in one block must not be there in the next, although nobody hears either.
-        ResolvedBus[] buses = Setup(new() { Name = "cave", Mute = true }, new() { Name = "drops", Parent = "cave" }).Resolve().Value;
-        using BusGraph graph = new(buses, new HeapAllocator());
+        using BusGraph graph = Graph(Setup(new() { Name = "cave", Mute = true }, new() { Name = "drops", Parent = "cave" }));
         graph.Open(0).Fill(float.NaN);
         graph.Open(1).Fill(float.NaN);
         float[] output = new float[BlockFrames * 2];
@@ -458,6 +457,12 @@ public sealed class BusTests
 
             return way;
         }
+    }
+
+    private static BusGraph Graph(AudioMixerSetup setup)
+    {
+        ResolvedBus[] buses = setup.Resolve().Value;
+        return new(buses, new BusTable(setup, buses, null), new HeapAllocator(), _ => null);
     }
 
     private static AudioMixerSetup Setup(params AudioBusSetup[] buses) => new() { Buses = buses };

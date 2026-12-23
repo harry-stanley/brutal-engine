@@ -80,12 +80,11 @@ public sealed class AudioEngine : IAudioEngine
     private readonly CommandStaging _staging;
     private readonly VoiceTable _voices;
     private readonly SourceTable _sources;
-    private readonly BusTable _buses;
     private readonly EffectTable _effects;
     private readonly Func<AudioEffectSettings, BusEffect?> _makeEffect;
-    private readonly BusGraph _graph;
     private readonly Mixer _mixer;
     private readonly HandleAllocator _scopes;
+    private readonly BusTable _buses;
     private AudioTime _time;
     private bool _disposed;
 
@@ -107,22 +106,24 @@ public sealed class AudioEngine : IAudioEngine
         _streamEvents = new ManagedRing<StreamEventEntry>(streamSlots);
         _scopes = new HandleAllocator(options.MaxScopes, options.MaxScopes);
         _sources = new SourceTable((SourcesPerVoice * options.MaxVoices) + Mixer.FadeSlotsFor(options.MaxVoices));
-        _buses = new BusTable(options.Setup, buses);
+        _buses = new BusTable(options.Setup, buses, null);
+        _buses.HandOut(null);
         _effects = new EffectTable();
         _makeEffect = effects ?? (settings => BusEffect.Create(settings, _outputFormat.SampleRate, allocator));
         _voices = new VoiceTable(options.MaxVoices, allocator);
+        BusGraph? graph = null;
         try
         {
             _commands = new NativeRing<AudioCommand>(options.CommandCapacity, allocator);
             int eventSlots = (int)BitOperations.RoundUpToPowerOf2((uint)((EventSlotsPerVoice * options.MaxVoices) + ExtraEventSlots));
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, log);
-            _graph = new BusGraph(buses, allocator, _makeEffect);
-            _mixer = new Mixer(_commands, _voices, _sources, _effects, _graph, _outputFormat.SampleRate, allocator);
+            graph = new BusGraph(buses, _buses, allocator, _makeEffect);
+            _mixer = new Mixer(_commands, _voices, _sources, _effects, graph, _outputFormat.SampleRate, allocator);
         }
         catch
         {
-            _graph?.Dispose();
+            graph?.Dispose();
             _staging?.Dispose();
             _events?.Dispose();
             _commands?.Dispose();
@@ -391,7 +392,7 @@ public sealed class AudioEngine : IAudioEngine
         {
             if (!_effects.HasFreePlace)
             {
-                return new EngineError(ErrorKind.Unavailable, $"{EffectTable.Places} effect changes are waiting for the mixer");
+                return NoFreePlace();
             }
 
             // What can fail comes first, so a call that throws leaves no effect and no command behind.
@@ -429,11 +430,11 @@ public sealed class AudioEngine : IAudioEngine
         _disposed = true;
 
         // Section 9's order: the device, the stream worker and sources first once they exist, then the voices' clips, then
-        // the effects: those in the buses' slots, then the replaced ones and those the mixer never took. The engine's native
-        // memory is freed last. The backend and a given allocator are borrowed and stay as they are, and the engine's own
-        // HeapAllocator is stateless, so it holds nothing more to release.
+        // the effects: those of the graph the mixer uses by now, then the replaced ones and those it never took, with their
+        // graphs. The engine's native memory is freed last. The backend and a given allocator are borrowed and stay as they
+        // are, and the engine's own HeapAllocator is stateless, so it holds nothing more to release.
         _sources.Dispose();
-        _graph.Dispose();
+        _mixer.Buses.Dispose();
         _effects.Dispose();
         _voices.Dispose();
         _mixer.Dispose();
@@ -544,6 +545,9 @@ public sealed class AudioEngine : IAudioEngine
                 paramName, value, string.Create(CultureInfo.InvariantCulture, $"The value must be from {min} to {max}."));
         }
     }
+
+    private static EngineError NoFreePlace() =>
+        new(ErrorKind.Unavailable, $"{EffectTable.Places} effect changes are waiting for the mixer");
 
     // The mixer is done with a voice's clip before it reports the voice finished, so in this order one call sees both.
     private void Collect()

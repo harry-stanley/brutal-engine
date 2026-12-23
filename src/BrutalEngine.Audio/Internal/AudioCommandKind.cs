@@ -38,4 +38,7 @@ internal enum AudioCommandKind
     /// words.
     /// </summary>
     ReplaceEffect = 8,
+
+    /// <summary>Exchanges all buses with those in a place of the <see cref="EffectTable"/>: the effect word.</summary>
+    ReplaceGraph = 9,
 }

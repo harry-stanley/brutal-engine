@@ -24,9 +24,14 @@ namespace BrutalEngine.Audio.Mixing;
 /// <c>master</c>, or has a soloed one on its own way there. A muted bus is silent whatever is soloed.
 /// </para>
 /// <para>
-/// Threading: the owner thread makes the graph with the effects of its setup, and disposes it with the effects that are in the
-/// slots by then, once the mixer can't use them any more. Everything else runs on the audio thread, which puts other effects
-/// into the slots and never disposes one: the owner thread does that with those it takes out (<see cref="EffectTable"/>).
+/// A graph takes over from the one before it between two blocks (<see cref="TakeOver"/>). A bus that both have goes on: its
+/// gains ramp to the new ones over a block, and an effect that has the same kind in the same slot moves to the new graph.
+/// </para>
+/// <para>
+/// Threading: the owner thread makes the graph with the effects of its setup that don't come from the graph before, and
+/// disposes it with the effects that are in the slots by then, once the mixer can't use them any more. Everything else runs on
+/// the audio thread, which puts other effects into the slots and never disposes one: the owner thread does that with those it
+/// takes out (<see cref="EffectTable"/>).
 /// </para>
 /// <para>
 /// Memory: one 64-byte aligned block from the allocator: a block of samples and a <see cref="MixBus"/> per bus, and the
@@ -42,22 +47,29 @@ internal sealed unsafe class BusGraph : IDisposable
 
     // MaxEffects places for each bus, one bus after the other; null for a slot in which nothing runs.
     private readonly BusEffect?[] _effects;
+
+    // The slot each bus has in the graph before, or -1; and the settings of the effects that come from there, None elsewhere.
+    private readonly int[] _cameFrom;
+    private readonly AudioEffectSettings[] _kept;
     private float* _memory;
 
     /// <summary>Makes the graph of a checked setup.</summary>
     /// <param name="buses">The buses, at most 64. A bus's index is its slot.</param>
+    /// <param name="table">The same buses, with what they take over from the graph before.</param>
     /// <param name="allocator">Where the memory comes from; it must outlive the graph.</param>
     /// <param name="effects">
     /// Makes the effect for the settings of a slot, which the graph then configures and owns, or returns
-    /// <see langword="null"/> for a kind that doesn't run; <see langword="null"/> itself when no kind does. Whatever it throws,
-    /// the graph frees all it has made so far.
+    /// <see langword="null"/> for a kind that doesn't run. It isn't asked for an effect that comes from the graph before.
+    /// Whatever it throws, the graph frees all it has made so far.
     /// </param>
     /// <exception cref="OutOfMemoryException">The allocator failed.</exception>
-    internal BusGraph(ReadOnlySpan<ResolvedBus> buses, INativeAllocator allocator, Func<AudioEffectSettings, BusEffect?>? effects = null)
+    internal BusGraph(ReadOnlySpan<ResolvedBus> buses, BusTable table, INativeAllocator allocator, Func<AudioEffectSettings, BusEffect?> effects)
     {
         _allocator = allocator;
         _count = buses.Length;
         _effects = new BusEffect?[_count * AudioMixerSetup.MaxEffects];
+        _cameFrom = table.CameFrom;
+        _kept = table.Kept;
 
         // Sound: the size is one block of samples, one record and one place in the order per bus, and Allocate never returns
         // null. Every record and place is written below, and a block of samples is cleared before it's read.
@@ -72,7 +84,7 @@ internal sealed unsafe class BusGraph : IDisposable
             int parent = buses[i].ParentIndex;
             AudioBusSetup bus = buses[i].Bus;
             (float left, float right) = Mixer.Balance(bus.Pan);
-            Buses[i] = new MixBus { Parent = parent, Left = bus.Volume * left, Right = bus.Volume * right, IsSilent = bus.Mute };
+            Buses[i] = new MixBus { Parent = parent, Left = new(bus.Volume * left), Right = new(bus.Volume * right), IsSilent = bus.Mute };
             if (parent >= 0)
             {
                 waitsFor[parent]++;
@@ -95,10 +107,7 @@ internal sealed unsafe class BusGraph : IDisposable
 
         try
         {
-            if (effects is not null)
-            {
-                AddEffects(buses, effects);
-            }
+            AddEffects(buses, effects);
         }
         catch
         {
@@ -118,6 +127,56 @@ internal sealed unsafe class BusGraph : IDisposable
     private Span<MixBus> Buses => new(_memory + (_count * Mixer.BlockSamples), _count);
 
     private Span<float> Samples => new(_memory, _count * Mixer.BlockSamples);
+
+    /// <summary>
+    /// Takes over from the graph before, between two blocks: its gains, from which this graph's ramp, and the effects that go
+    /// on, which are then only here. They get their new settings, and forget the past if their bus feeds another one now.
+    /// </summary>
+    /// <param name="before">The graph the mixer has used so far, with the buses this one's table was made from.</param>
+    internal void TakeOver(BusGraph before)
+    {
+        for (int slot = 0; slot < _count; slot++)
+        {
+            int old = _cameFrom[slot];
+            if (old < 0)
+            {
+                continue;
+            }
+
+            ref MixBus bus = ref Buses[slot];
+            ref MixBus was = ref before.Buses[old];
+            bus.Left = was.Left.To(bus.Left.Current, Mixer.BlockFrames);
+            bus.Right = was.Right.To(bus.Right.Current, Mixer.BlockFrames);
+            bool feedsAnother = bus.Parent >= 0 && _cameFrom[bus.Parent] != was.Parent;
+            for (int i = 0; i < AudioMixerSetup.MaxEffects; i++)
+            {
+                ref readonly AudioEffectSettings settings = ref _kept[(slot * AudioMixerSetup.MaxEffects) + i];
+                ref BusEffect? place = ref before.EffectsOf(old)[i];
+                if (settings.Kind != AudioEffectKind.None && place is { } effect)
+                {
+                    // Moved, not copied: the graph before is disposed with what is left in it.
+                    place = null;
+                    EffectsOf(slot)[i] = effect;
+                    bus.HasEffects = true;
+                    if (feedsAnother)
+                    {
+                        effect.Reset();
+                    }
+
+                    effect.Configure(in settings);
+                }
+            }
+        }
+    }
+
+    /// <summary>Finds the slot of a bus of the graph before, for the voices on it.</summary>
+    /// <param name="old">The slot it has there.</param>
+    /// <returns>Its slot here, or that of <c>master</c> when this graph hasn't got it.</returns>
+    internal int SlotOf(int old)
+    {
+        int slot = _cameFrom.AsSpan().IndexOf(old);
+        return slot >= 0 ? slot : Order[^1];
+    }
 
     /// <summary>Gets a bus's samples in the block at hand, to add to. They are 0 before the first addition.</summary>
     /// <param name="slot">The bus's slot.</param>
@@ -176,24 +235,27 @@ internal sealed unsafe class BusGraph : IDisposable
                 }
             }
 
+            // A ramp lasts this one block, whether or not the bus sounds in it.
+            (GainRamp left, GainRamp right) = (bus.Left, bus.Right);
+            bus.Left.Advance(Mixer.BlockFrames);
+            bus.Right.Advance(Mixer.BlockFrames);
             if (!bus.HasSound)
             {
                 continue;
             }
 
             bus.HasSound = false;
-            if (bus.IsSilent)
+            if (bus.IsSilent && left.FramesLeft == 0)
             {
                 continue;
             }
 
             ReadOnlySpan<float> samples = SamplesOf(slot);
             Span<float> fed = bus.Parent < 0 ? output : Open(bus.Parent);
-            (float left, float right) = (bus.Left, bus.Right);
-            for (int i = 0; i < samples.Length; i += 2)
+            for (int i = 0; i < Mixer.BlockFrames; i++)
             {
-                fed[i] += samples[i] * left;
-                fed[i + 1] += samples[i + 1] * right;
+                fed[i * 2] += samples[i * 2] * left.At(i);
+                fed[(i * 2) + 1] += samples[(i * 2) + 1] * right.At(i);
             }
         }
     }
@@ -219,7 +281,8 @@ internal sealed unsafe class BusGraph : IDisposable
             IReadOnlyList<AudioEffectSettings> settings = buses[slot].Bus.Effects;
             for (int i = 0; i < settings.Count; i++)
             {
-                if (effects(settings[i]) is { } effect)
+                bool isKept = _kept[(slot * AudioMixerSetup.MaxEffects) + i].Kind != AudioEffectKind.None;
+                if (!isKept && effects(settings[i]) is { } effect)
                 {
                     // Kept first, so that Dispose finds it when its configuration fails.
                     EffectsOf(slot)[i] = effect;
@@ -247,9 +310,14 @@ internal sealed unsafe class BusGraph : IDisposable
             any |= buses[i].Bus.Solo;
         }
 
-        for (int i = 0; any && i < _count; i++)
+        for (int i = 0; i < _count; i++)
         {
-            Buses[i].IsSilent |= !audible[i];
+            ref MixBus bus = ref Buses[i];
+            bus.IsSilent |= any && !audible[i];
+            if (bus.IsSilent)
+            {
+                (bus.Left, bus.Right) = (new(0f), new(0f));
+            }
         }
     }
 

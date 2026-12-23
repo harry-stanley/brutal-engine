@@ -7,15 +7,18 @@ internal struct MixBus
     /// <summary>The slot of the bus it feeds; -1 for <c>master</c>, which feeds the output.</summary>
     internal int Parent;
 
-    /// <summary>What the samples of its left side are multiplied by on their way there: the volume times the balance.</summary>
-    internal float Left;
+    /// <summary>
+    /// What the samples of its left side are multiplied by on their way there: the volume times the balance, or 0 for a silent
+    /// bus. It ramps over the block in which the bus's graph takes over from another one.
+    /// </summary>
+    internal GainRamp Left;
 
     /// <summary>The same for its right side.</summary>
-    internal float Right;
+    internal GainRamp Right;
 
     /// <summary>
-    /// Whether nothing of it gets there, because it is muted or not audible beside the soloed buses. The buses that feed it go
-    /// on all the same.
+    /// Whether nothing of it gets there once the ramp is over, because it is muted or not audible beside the soloed buses. The
+    /// buses that feed it go on all the same.
     /// </summary>
     internal bool IsSilent;
 

@@ -120,7 +120,7 @@ internal sealed class EngineRig : IDisposable
     public ref MixVoice RecordOf(AudioVoice voice) => ref Voices(Engine.Mixer)[(int)voice.Value.Index];
 
     /// <summary>The mixer's own record of a bus.</summary>
-    public ref MixBus BusOf(AudioBus bus) => ref Buses(Graph(Engine))[(int)bus.Value.Index];
+    public ref MixBus BusOf(AudioBus bus) => ref Buses(Engine.Mixer.Buses)[Table(Engine).SlotOf(bus)];
 
     /// <summary>The place in its clip that a voice plays next, in 32.32 fixed point.</summary>
     public ulong PlaceOf(AudioVoice voice) => RecordOf(voice).Cursor.Position;
@@ -212,8 +212,8 @@ internal sealed class EngineRig : IDisposable
     private static extern Span<MixVoice> Voices(Mixer mixer);
 
     // A bus that is left out of a silent block sounds like one that isn't: these bind to private members by name at run time.
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_graph")]
-    private static extern ref BusGraph Graph(AudioEngine engine);
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_buses")]
+    private static extern ref BusTable Table(AudioEngine engine);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Buses")]
     private static extern Span<MixBus> Buses(BusGraph graph);

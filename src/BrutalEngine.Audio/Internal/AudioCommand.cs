@@ -12,9 +12,9 @@ namespace BrutalEngine.Audio.Internal;
 /// </summary>
 /// <remarks>
 /// The fields follow the note: what the command does, the voice it targets, the frame it takes effect at and eight
-/// parameter words. Each parameter of a voice has its own word whatever the kind; the kinds that change an effect target no
+/// parameter words. Each parameter of a voice has its own word whatever the kind; the kinds that change effects and buses target no
 /// voice, and their parameters take the same words again. A word the kind doesn't use is 0. What a voice plays and a new
-/// effect don't fit here: they're in the <see cref="SourceTable"/> and the <see cref="EffectTable"/>, at the place the source
+/// effect or graph don't fit here: they're in the <see cref="SourceTable"/> and the <see cref="EffectTable"/>, at the place the source
 /// or the effect word names. A value copied by the rings; holds no managed reference.
 /// </remarks>
 [StructLayout(LayoutKind.Sequential, Size = SizeInBytes)]
@@ -53,7 +53,7 @@ internal struct AudioCommand
     /// <summary>The word that holds the kind of the settings, an <see cref="AudioEffectKind"/>.</summary>
     internal const int EffectKindWord = 5;
 
-    /// <summary>The word that holds the place of a new effect in the <see cref="EffectTable"/>.</summary>
+    /// <summary>The word that holds the place of a new effect or graph in the <see cref="EffectTable"/>.</summary>
     internal const int EffectWord = 0;
 
     /// <summary>The word that holds the bus of an effect, by its slot in the setup.</summary>
