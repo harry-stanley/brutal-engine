@@ -11,6 +11,9 @@ namespace BrutalEngine.Audio.Tests.Mixing;
 /// </summary>
 internal sealed class GameEffect(string name, List<(string Call, int Thread)> calls, string? throwsIn = null) : IAudioEffect
 {
+    /// <summary>What it throws; without one, a <see cref="NotSupportedException"/> that names it and the method.</summary>
+    public Exception? Failure { get; init; }
+
     /// <summary>How often it was disposed.</summary>
     public int Disposals { get; private set; }
 
@@ -44,7 +47,7 @@ internal sealed class GameEffect(string name, List<(string Call, int Thread)> ca
         calls.Add(($"{name} {call}", Environment.CurrentManagedThreadId));
         if (throws)
         {
-            throw new NotSupportedException($"{name} can't {call}.");
+            throw Failure ?? new NotSupportedException($"{name} can't {call}.");
         }
     }
 }

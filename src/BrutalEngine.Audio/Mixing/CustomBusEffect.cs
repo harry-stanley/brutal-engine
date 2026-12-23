@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using BrutalEngine.Audio.Effects;
+using BrutalEngine.Audio.Internal;
 using BrutalEngine.Core.Logging;
 
 namespace BrutalEngine.Audio.Mixing;
@@ -51,7 +52,7 @@ internal sealed class CustomBusEffect : BusEffect
         {
             // The audio thread never writes it again.
             _failure = null;
-            _log.Error($"{_place} threw, so the slot passes sound through until the next ApplySetup: {exception}");
+            _log.Error($"{_place} threw, so the slot passes sound through until the next ApplySetup: {ExceptionText.Full(exception)}");
         }
     }
 
@@ -105,7 +106,7 @@ internal sealed class CustomBusEffect : BusEffect
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            _log.Error($"{_place} threw when it was disposed: {exception}");
+            _log.Error($"{_place} threw when it was disposed: {ExceptionText.Full(exception)}");
         }
     }
 }

@@ -188,6 +188,70 @@ public sealed class CustomEffectTests
             rig.Log.Select(line => line.Split('\n')[0].TrimEnd('\r')));
     }
 
+    [Theory]
+    [InlineData("throws")]
+    [InlineData("null")]
+    [InlineData("empty")]
+    public void UnreadableException_IsLoggedByItsType(string text)
+    {
+        // The second effect throws in its second block. The update that logs it is also the one that disposes the first effect,
+        // which the engine must let go of all the same.
+        using EngineRig rig = new();
+        WeakReference first = Apply(rig);
+        rig.Engine.Update();
+        _ = rig.Render(256);
+        GameEffect second = new("echo", [], "Process") { Failure = new UnreadableException(text) };
+        Assert.True(rig.Apply(Music(default, _echo), Factory("echo", () => second)).IsSuccess);
+        rig.Engine.Update();
+        _ = rig.Render(512);
+
+        rig.Engine.Update();
+
+        Assert.Equal([$"{Threw(1)}, so the slot passes sound through until the next ApplySetup: {typeof(UnreadableException)}"], rig.Log);
+        AssertCollected(first);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference Apply(EngineRig rig)
+        {
+            Bitcrush effect = new();
+            Assert.True(rig.Apply(Music(_echo), Factory("echo", () => effect)).IsSuccess);
+            return new(effect);
+        }
+    }
+
+    [Theory]
+    [InlineData("Process", "Dispose")]
+    [InlineData("Dispose", "Update")]
+    [InlineData("Dispose", "Dispose")]
+    public void UnreadableException_EverythingIsFreed(string method, string when)
+    {
+        // An effect of the game and a limiter come behind the one that throws. The rig checks that all native memory is freed.
+        List<GameEffect> made = [];
+        Dictionary<string, Func<IAudioEffect>> factories = Factory(
+            "echo", () => Keep(made, new GameEffect("echo", [], method) { Failure = new UnreadableException("throws") }));
+        factories.Add("crush", () => Keep(made, new GameEffect("crush", [])));
+        EngineRig rig = new();
+        using (rig)
+        {
+            _ = PlayOnMusic(rig, Ones(4_000));
+            Assert.True(rig.Apply(Music(_echo, AudioEffectSettings.Custom("crush"), At(AudioEffectKind.Limiter, 1)), factories).IsSuccess);
+            rig.Engine.Update();
+            _ = rig.Render(512);
+            if (when == "Update")
+            {
+                Assert.True(rig.Apply(Music()).IsSuccess);
+                rig.Engine.Update();
+                _ = rig.Render(256);
+                rig.Engine.Update();
+                Assert.Equal([1, 1], made.Select(effect => effect.Disposals));
+            }
+        }
+
+        Assert.Equal([1, 1], made.Select(effect => effect.Disposals));
+        string what = method == "Process" ? ", so the slot passes sound through until the next ApplySetup" : " when it was disposed";
+        Assert.Equal([$"{Threw(0)}{what}: {typeof(UnreadableException)}"], rig.Log);
+    }
+
     [Fact]
     public void SwapsBeforeARender_DisposeEachOnce()
     {
@@ -261,17 +325,6 @@ public sealed class CustomEffectTests
             _ = rig.Render(256);
             rig.Engine.Update();
         }
-
-        static void AssertCollected(WeakReference reference)
-        {
-            for (int i = 0; i < 10 && reference.IsAlive; i++)
-            {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-            }
-
-            Assert.False(reference.IsAlive);
-        }
     }
 
     [Fact]
@@ -303,10 +356,23 @@ public sealed class CustomEffectTests
 
     private static Dictionary<string, Func<IAudioEffect>> Factory(string name, Func<IAudioEffect> make) => new() { [name] = make };
 
+    private static string Threw(int slot) => $"Error Audio: The custom effect 'echo' in slot {slot} of bus 'music' threw";
+
     private static GameEffect Keep(List<GameEffect> made, GameEffect effect)
     {
         made.Add(effect);
         return effect;
+    }
+
+    private static void AssertCollected(WeakReference reference)
+    {
+        for (int i = 0; i < 10 && reference.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.False(reference.IsAlive);
     }
 
     private static float[] RenderElsewhere(EngineRig rig, int frames)
