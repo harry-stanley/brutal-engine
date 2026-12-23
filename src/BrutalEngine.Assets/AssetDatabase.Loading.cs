@@ -77,7 +77,8 @@ public sealed partial class AssetDatabase
     /// <para>
     /// The dependencies are loaded in id order, depth first. An asset holds one reference to each of its own until it's
     /// unloaded. When a load fails or throws, the dependencies that it did load stay without a reference, so the next
-    /// <see cref="ProcessCompletions"/> unloads them, unless another load needs them before.
+    /// <see cref="ProcessCompletions"/> unloads them, unless another load needs them before. When one of them was lost with
+    /// the graphics device during this call, the next call gives its error too, until that unload.
     /// </para>
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
@@ -137,7 +138,7 @@ public sealed partial class AssetDatabase
     /// </param>
     /// <returns>
     /// Whether the asset is loaded (<see cref="AssetState.Loaded"/>). A loaded asset keeps its object until its handle is
-    /// stale, or until its graphics device is lost (<see cref="AssetDatabaseOptions.Graphics"/>).
+    /// stale, or until its graphics device is recovered after a loss (<see cref="AssetDatabaseOptions.Graphics"/>).
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -207,6 +208,13 @@ public sealed partial class AssetDatabase
         DependencyWalk.Plan? plan = null;
         try
         {
+            // A worker has its load, so it was looked up. The walk would fail it when something it depends on was lost since, and
+            // the load would come back to an asset that has failed.
+            if (TryGetRecord(id, out AssetRecord? known) && known.Load is not null)
+            {
+                return LoadOneNow(id);
+            }
+
             plan = FindLoads(id, isLookup: false);
             if (plan.Problem is not null)
             {

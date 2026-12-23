@@ -272,12 +272,12 @@ public sealed class DatabaseDeviceTests
 
         AssertFailed(database, dependant, $"dependency {DeviceRig.Id(1)} failed: {Lost}");
 
-        // Only a loader that a worker had called already was called, and what it made is lost too. Asset 2 isn't needed any more.
+        // Only a loader that a worker had called already was called, and what it made is given back. Asset 2 isn't needed any more.
         int[] called = stage switch { "waiting" => [2], "called" => [3], _ => [] };
         (int, AssetReleaseReason)[] released = stage switch
         {
             "waiting" => [(2, AssetReleaseReason.Unloaded)],
-            "called" => [(3, AssetReleaseReason.DeviceLost)],
+            "called" => [(3, AssetReleaseReason.Replaced)],
             _ => [],
         };
         Assert.Equal(called, heroes.Calls.Select(call => Number(call.Id.ToString())));
@@ -286,6 +286,55 @@ public sealed class DatabaseDeviceTests
         // It holds nothing any more.
         Assert.Equal(1, database.GetReferenceCount(texture));
         Assert.Empty(rig.AssetErrors);
+    }
+
+    // A worker has the load of an asset when the texture it depends on is lost, and LoadNow asks for the asset before the load has
+    // come back. It waits for the load, so nothing comes back for an asset that has failed.
+    [Theory]
+    [InlineData(AssetLoadThread.Worker)]
+    [InlineData(AssetLoadThread.OwnerThread)]
+    public void DeviceLost_LoadNowOfWhatAWorkerHas_Fails(AssetLoadThread thread)
+    {
+        bool isCalled = thread == AssetLoadThread.Worker;
+        using DeviceRig rig = new(workers: 1);
+        using LoadGate gate = new();
+        AssetDatabase database = rig.Database;
+        TestLoader heroes = new("hero") { TraitsToGive = new() { Thread = thread } };
+        heroes.OnLoad = (in AssetLoadContext _) =>
+        {
+            gate.Hold();
+            return null;
+        };
+        database.RegisterLoader(rig.Loader);
+        database.RegisterLoader(heroes);
+        rig.Mount(Entry(1, "TXTR"), Entry(2, "hero", 1));
+        AssetHandle<TextureAsset> texture = database.LoadNow<TextureAsset>(DeviceRig.Id(1)).Value;
+        AssetHandle<Hero> hero = database.Load<Hero>(DeviceRig.Id(2)).Value;
+        database.ProcessCompletions();
+        if (isCalled)
+        {
+            gate.WaitUntilHeld();
+        }
+        else
+        {
+            LoadGate.WaitUntil(() => database.Workers!.ArrivedCount == 1);
+        }
+
+        rig.LoseDevice();
+        rig.Recover();
+        Thread opener = gate.OpenOnceThisThreadWaits();
+        EngineError error = database.LoadNow<Hero>(DeviceRig.Id(2)).Error;
+        opener.Join();
+        LoadGate.WaitUntil(
+            () => database.TryGetRecord(DeviceRig.Id(2), out AssetRecord? record) && record.Load is null,
+            database.ProcessCompletions);
+
+        string message = $"dependency {DeviceRig.Id(1)} failed: {Lost}";
+        Assert.Equal((ErrorKind.Unavailable, message), (error.Kind, error.Message));
+        AssertFailed(database, hero, message);
+        Assert.Equal(isCalled ? 1 : 0, heroes.CallCount);
+        Assert.Equal(isCalled ? [(2, AssetReleaseReason.Replaced)] : [], Released(heroes));
+        Assert.Equal(1, database.GetReferenceCount(texture));
     }
 
     // Asset 3 is stored in a way its loader can't take, and depends on the texture 1 and on asset 2, which a worker has. Its own
@@ -419,27 +468,60 @@ public sealed class DatabaseDeviceTests
         Assert.Equal(2, rig.LiveObjects);
     }
 
-    // The loader finds the loss, and makes its object all the same, from the texture that went with the device.
+    // The loader finds the loss, and makes its object all the same, from asset 2, the texture that went with the device. The object
+    // has a texture of its own on the recovered device, which has to be destroyed.
     [Fact]
     public void RecoveredInsideALoad_ObjectOfALostTexture()
+    {
+        using DeviceRig rig = new();
+        TextureHandle own = default;
+        TestLoader meshes = Register(rig, "mesh", isOnDevice: true, (_, reason) =>
+        {
+            if (reason == AssetReleaseReason.Replaced)
+            {
+                rig.Device.Destroy(own);
+            }
+        });
+        rig.Mount(Entry(1, "BLOB"), Entry(2, "TXTR"), Entry(3, "mesh", 1, 2));
+        rig.Device.DeviceLost += (_, _) => rig.Recover();
+        meshes.OnCall = () =>
+        {
+            meshes.OnCall = null;
+            rig.LoseDevice();
+            Assert.Throws<InvalidOperationException>(rig.Database.ProcessCompletions);
+            own = rig.Device.CreateTexture(
+                new TextureDescription { Format = TextureFormat.R8Unorm, Width = 1, Height = 1, Usage = TextureUsage.Sampled }).Value;
+        };
+
+        EngineError error = rig.Database.LoadNow<Hero>(DeviceRig.Id(3)).Error;
+
+        Assert.Equal((ErrorKind.Unavailable, $"dependency {DeviceRig.Id(2)} failed: {Lost}"), (error.Kind, error.Message));
+        Assert.Equal([(3, AssetReleaseReason.Replaced)], Released(meshes));
+        Assert.Equal(0, rig.LiveObjects);
+        rig.Database.ProcessCompletions();
+        Assert.True(rig.Database.LoadNow<Hero>(DeviceRig.Id(3)).IsSuccess);
+    }
+
+    // The loader finds the loss, and can't make its object then. The asset has the lost texture's error all the same.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecoveredInsideALoad_OwnError(bool throws)
     {
         using DeviceRig rig = new();
         TestLoader heroes = Register(rig, "hero", isOnDevice: false);
         rig.Mount(Entry(1, "TXTR"), Entry(2, "hero", 1));
         rig.Device.DeviceLost += (_, _) => rig.Recover();
-        heroes.OnCall = () =>
+        heroes.OnLoad = (in AssetLoadContext _) =>
         {
-            heroes.OnCall = null;
             rig.LoseDevice();
-            Assert.Throws<InvalidOperationException>(rig.Database.ProcessCompletions);
+            return throws ? throw new TimeoutException("no texture") : new EngineError(ErrorKind.InvalidData, "no texture");
         };
 
         EngineError error = rig.Database.LoadNow<Hero>(DeviceRig.Id(2)).Error;
 
         Assert.Equal((ErrorKind.Unavailable, $"dependency {DeviceRig.Id(1)} failed: {Lost}"), (error.Kind, error.Message));
-        Assert.Equal([(2, AssetReleaseReason.DeviceLost)], Released(heroes));
-        rig.Database.ProcessCompletions();
-        Assert.True(rig.Database.LoadNow<Hero>(DeviceRig.Id(2)).IsSuccess);
+        Assert.Equal(throws ? 1 : 0, rig.AssetErrors.Count());
     }
 
     // Three meshes, and the last loaded is released first. The release of the second finds the loss, so only one is still there

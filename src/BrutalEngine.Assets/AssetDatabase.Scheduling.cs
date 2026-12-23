@@ -328,17 +328,18 @@ public sealed partial class AssetDatabase
             ExceptionDispatchInfo.Throw(load.Exception);
         }
 
+        // The loader's own call can have found the device lost, or a worker was given an object that was lost after that.
+        // Before the asset's own error, which can come of just that.
+        if (HasLostDependency(record))
+        {
+            FailLost(record, load);
+            return;
+        }
+
         if (load.Error is EngineError error)
         {
             BeforeFailure?.Invoke();
             Fail(record, new AssetFailure(error));
-            return;
-        }
-
-        // The loader's own call can have found the device lost, or a worker was given an object that was lost after that.
-        if (HasLostDependency(record))
-        {
-            FailLost(record, load);
             return;
         }
 

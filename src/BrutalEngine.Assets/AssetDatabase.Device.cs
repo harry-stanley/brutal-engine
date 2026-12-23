@@ -57,7 +57,7 @@ public sealed partial class AssetDatabase
             {
                 try
                 {
-                    ReleaseLost(record);
+                    ReleaseLost(record, AssetReleaseReason.DeviceLost);
                 }
 #pragma warning disable CA1031 // The other objects are gone too, and their assets have to fail: the first exception, which is one of the log's, is thrown once they have.
                 catch (Exception exception)
@@ -80,14 +80,15 @@ public sealed partial class AssetDatabase
     }
 
     // Fails an asset whose load is done with, because something it depends on was lost meanwhile. The object, if there is one,
-    // was made from what is lost, so it isn't handed out. Its asset has failed also when the log call throws.
+    // was made from what is lost, so it isn't handed out. It isn't lost itself: a loader that calls the device has made it on
+    // the recovered one, and has to destroy it there. Its asset has failed also when the log call throws.
     private void FailLost(AssetRecord record, AssetLoad load)
     {
         AssetFailure failure = FailureOfDependant(record);
         Keep(record, load);
         try
         {
-            ReleaseLost(record);
+            ReleaseLost(record, AssetReleaseReason.Replaced);
         }
         finally
         {
@@ -96,11 +97,11 @@ public sealed partial class AssetDatabase
     }
 
     // Gives an object back that can't be used any more. The record has none afterwards, also when the log call throws.
-    private void ReleaseLost(AssetRecord record)
+    private void ReleaseLost(AssetRecord record, AssetReleaseReason reason)
     {
         try
         {
-            ReleaseObject(record, AssetReleaseReason.DeviceLost);
+            ReleaseObject(record, reason);
         }
         finally
         {

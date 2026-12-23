@@ -1,4 +1,5 @@
 using BrutalEngine.Core;
+using BrutalEngine.Graphics;
 
 namespace BrutalEngine.Assets;
 
@@ -38,5 +39,11 @@ public readonly record struct AssetLoaderTraits
     /// released with <see cref="AssetReleaseReason.DeviceLost"/>, and their assets have failed with
     /// <see cref="ErrorKind.Unavailable"/>. Nothing is loaded again by itself.
     /// </summary>
+    /// <remarks>
+    /// A device call that a loader makes can find the loss, and the device can be recovered inside that call, by a handler of
+    /// <see cref="GraphicsDevice.DeviceLost"/>. What the loader made on the device before is gone then. So when such a call
+    /// fails with <see cref="ErrorKind.Unavailable"/>, the loader returns the error, or an object that holds nothing from
+    /// before that call.
+    /// </remarks>
     public bool RecreateOnDeviceLoss { get; init; }
 }

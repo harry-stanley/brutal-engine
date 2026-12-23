@@ -84,7 +84,7 @@ public sealed partial class AssetDatabase
     /// <returns>
     /// The state. Only <see cref="LoadNow"/> and <see cref="ProcessCompletions"/> change it, from
     /// <see cref="AssetState.Loading"/> to one of the others. That is final, except that a loaded asset has failed once its
-    /// graphics device is lost (<see cref="AssetDatabaseOptions.Graphics"/>).
+    /// graphics device is recovered after a loss (<see cref="AssetDatabaseOptions.Graphics"/>).
     /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
