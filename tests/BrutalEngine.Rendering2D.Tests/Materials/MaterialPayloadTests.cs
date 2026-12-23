@@ -240,7 +240,10 @@ public sealed class MaterialPayloadTests
         string names = string.Join(", ", table.Select(p => p.Name));
 
         Assert.Equal(table.Select(Parameter), BuiltInParameters.Of(kind).ToArray());
-        Assert.Empty(Read(Payload([])).Value.Parameters);
+        MaterialPayloadContent none = Read(Payload([])).Value;
+        Assert.Equal((kind, default(AssetId), "", Filter.Linear), (none.Kind, none.Shader, none.EntryPoint, none.Filter));
+        Assert.Empty(none.Parameters);
+        Assert.Empty(none.Textures);
         Assert.Equal(table.Reverse().Select(Parameter), Read(Payload([.. table.Reverse()])).Value.Parameters);
         foreach ((string Name, byte Type, float Min, float Max) declared in table)
         {
@@ -348,7 +351,7 @@ public sealed class MaterialPayloadTests
             Result<MaterialPayloadContent> read = MaterialPayload.Read(payload, dependencies);
 
             bool same = read.TryGetValue(out MaterialPayloadContent? content)
-                ? failure is null && content.Parameters.SequenceEqual(parameters) && content.Textures.SequenceEqual(textures)
+                ? failure is null && content.Parameters.SequenceEqual(parameters) && content.Textures.SequenceEqual(textures) && SameHeader(content, payload)
                 : failure is not null && read.Error.Kind == ErrorKind.InvalidData
                     && read.Error.Message.StartsWith("material payload: " + failure, StringComparison.Ordinal);
             if (!same)
@@ -421,6 +424,11 @@ public sealed class MaterialPayloadTests
 
         return p;
     }
+
+    private static bool SameHeader(MaterialPayloadContent content, byte[] p) =>
+        ((byte)content.Kind, (byte)content.Blend, (byte)content.Filter) == (p[2], p[3], p[4])
+        && content.Shader == (p[2] == 0 ? AssetId.Parse(Shader) : default)
+        && content.EntryPoint == Encoding.Latin1.GetString(p, 32 + (32 * p[5]) + (24 * p[6]), p[24]);
 
     private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
 
