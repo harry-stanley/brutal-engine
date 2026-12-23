@@ -6,6 +6,8 @@ using System.Threading;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Engine;
+using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Memory;
 using Xunit;
 using static BrutalEngine.Audio.Tests.Mixing.MixerTests;
 using static BrutalEngine.Audio.Tests.Mixing.SetBusEffectTests;
@@ -81,6 +83,19 @@ public sealed class CustomEffectTests
                 "Warning Audio: Bus 'ui' has the custom effect 'echo' in slot 0, but there is no factory for it, so the slot passes sound through.",
             ],
             rig.Log);
+    }
+
+    [Fact]
+    public void WarningThatIsNotWritten_LeaksNothing()
+    {
+        // The logger lets a sink's OutOfMemoryException through, so Create throws it. The limiter holds native memory as well.
+        using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
+        TrackingAllocator memory = new(new HeapAllocator(), "engine");
+        AudioEngineOptions options = new() { Logger = logger, Allocator = memory, Setup = Music(At(AudioEffectKind.Limiter, 1), _echo) };
+
+        _ = Assert.Throws<InsufficientMemoryException>(() => AudioEngine.Create(null, options));
+
+        memory.ThrowIfLeaks();
     }
 
     [Fact]
@@ -382,5 +397,14 @@ public sealed class CustomEffectTests
         audio.Start();
         Assert.True(audio.Join(TimeSpan.FromSeconds(30)), "The other thread didn't finish.");
         return samples;
+    }
+
+    private sealed class FullSink : ILogSink
+    {
+        public void Write(scoped in LogEntry entry) => throw new InsufficientMemoryException("The sink has no room left.");
+
+        public void Flush()
+        {
+        }
     }
 }

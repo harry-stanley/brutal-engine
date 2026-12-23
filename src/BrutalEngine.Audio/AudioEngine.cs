@@ -127,6 +127,9 @@ public sealed class AudioEngine : IAudioEngine
             _events = new NativeRing<AudioEventEntry>(eventSlots, allocator);
             _staging = new CommandStaging(options.CommandCapacity, allocator, _log);
             graph = new BusGraph(buses, _buses, allocator, (bus, slot) => _makeEffect(bus.Effects[slot]));
+
+            // Throws when a sink of the logger runs out of memory. It comes before the mixer, which isn't freed below.
+            WarnOfMissingFactories(buses, graph);
             _mixer = new Mixer(_commands, _voices, _sources, _effects, graph, _outputFormat.SampleRate, allocator);
         }
         catch
@@ -138,8 +141,6 @@ public sealed class AudioEngine : IAudioEngine
             _voices.Dispose();
             throw;
         }
-
-        WarnOfMissingFactories(buses, graph);
     }
 
     /// <summary>Gets the backend the engine was created with.</summary>
