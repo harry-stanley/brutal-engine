@@ -159,14 +159,17 @@ public sealed class StreamWorkerThreadTests
         }
     }
 
-    [Fact]
-    public void RandomStream_ArrivesComplete()
+    // The time between two passes, and how many frames this thread waits for before it takes some. With the worker's own 10 ms
+    // the rings are mostly empty; without a pause and with a reader that waits they are nearly full all the time.
+    [Theory]
+    [InlineData(10, 1, 400_000)]
+    [InlineData(0, 12_000, 2_000_000)]
+    public void RandomStream_ArrivesComplete(int passMilliseconds, int awaited, int frames)
     {
-        // The worker's own clock fills two rings, and this thread takes pieces of random sizes as they come. Sample i is i + 1.
-        const int Frames = 400_000;
-        using StreamRig rig = new(runs: true);
+        // The worker fills two rings, and this thread takes pieces of random sizes. Sample i is i + 1.
+        using StreamRig rig = new(runs: true, passMilliseconds);
         StreamRing[] rings =
-            [rig.Add(0, new ScriptedSource("a", null, Frames, channels: 1)), rig.Add(1, new ScriptedSource("b", null, Frames + 123, channels: 2))];
+            [rig.Add(0, new ScriptedSource("a", null, frames, channels: 1)), rig.Add(1, new ScriptedSource("b", null, frames + 123, channels: 2))];
         float[] piece = new float[5_000 * 2];
         long[] seen = [0, 0];
         bool[] hasEnded = [false, false];
@@ -182,7 +185,7 @@ public sealed class StreamWorkerThreadTests
             {
                 StreamState state = rings[i].Look(out int there);
                 hasEnded[i] = state == StreamState.Ended && there == 0;
-                if (there == 0)
+                if (there == 0 || (state == StreamState.Running && there < awaited))
                 {
                     continue;
                 }
@@ -207,6 +210,6 @@ public sealed class StreamWorkerThreadTests
         }
 
         Assert.Equal(0, wrong);
-        Assert.Equal([Frames, (Frames + 123) * 2], seen);
+        Assert.Equal([frames, (frames + 123) * 2], seen);
     }
 }
