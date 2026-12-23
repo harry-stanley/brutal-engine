@@ -50,14 +50,21 @@ public sealed class EffectChangeTests
     [InlineData(AudioEffectKind.HighPass, 48_000)]
     public void FilterSweep_MatchesReference(AudioEffectKind kind, int sampleRate)
     {
-        // Settings from their whole ranges, new ones for three blocks of four. Before each block the filter first gets others,
-        // which must not count.
+        // Settings from their whole ranges. Of four blocks, one gets two new ones, one only a new Q, one only a new cutoff, and one
+        // the same again. Before each block the filter first gets others, which must not count.
         const int Blocks = 200;
         Random random = new(950);
         List<FilterSettings> settings = [Any()];
         while (settings.Count < Blocks)
         {
-            settings.Add(settings.Count % 4 == 3 ? settings[^1] : Any());
+            FilterSettings next = Any();
+            settings.Add((settings.Count % 4) switch
+            {
+                0 => next,
+                1 => next with { CutoffHz = settings[^1].CutoffHz },
+                2 => next with { Q = settings[^1].Q },
+                _ => settings[^1],
+            });
         }
 
         float[] input = [.. BiquadEffectTests.Noise(Blocks).Select(sample => sample * 0.5f)];
@@ -185,6 +192,22 @@ public sealed class EffectChangeTests
         }
 
         Assert.All(after[Mixer.BlockSamples..], sample => Assert.InRange(sample, ceiling - 1e-6f, ceiling));
+    }
+
+    [Fact]
+    public void RisingCeiling_HoldsInEachFrame()
+    {
+        // Up to the change the sound is quiet, so the gain is 1, and behind it at full scale. No frame may use the new ceiling
+        // before the ramp has reached it.
+        float[] input = [.. Enumerable.Range(0, 2 * Mixer.BlockSamples).Select(i => i < Mixer.BlockSamples ? 0.1f : 1f)];
+        double start = (float)Math.Pow(10, -12 / 20.0);
+
+        float[] after = PlayChange(AudioEffectSettings.Limiter(new(-12f, 10f)), AudioEffectSettings.Limiter(new(0f, 10f)), input, change: 1);
+
+        for (int i = 0; i < Mixer.BlockSamples; i++)
+        {
+            Assert.InRange(after[i], 0f, (float)(start + ((1 - start) * ((i / 2) + 1) / Mixer.BlockFrames)));
+        }
     }
 
     [Theory]
