@@ -8,8 +8,8 @@ namespace BrutalEngine.Input;
 /// <summary>
 /// Reads the JSON form of an input map (docs/design/input.md, section 9) into a definition, for
 /// <see cref="InputMap.FromJson"/>. The first problem is thrown as a <see cref="JsonException"/> with its JSON path, by
-/// the serializer or by the mapping, and <see cref="Read"/> turns it into the error. Allocates; not used in a frame.
-/// Stateless and thread-safe.
+/// the serializer or by the mapping, and <see cref="Read"/> turns it into the error. The members that
+/// <see cref="UserBindingsJson"/> uses too are internal. Allocates; not used in a frame. Stateless and thread-safe.
 /// </summary>
 internal static class InputMapJson
 {
@@ -48,7 +48,9 @@ internal static class InputMapJson
         }
         catch (JsonException exception)
         {
-            return Error(ErrorKind.InvalidData, Describe(exception));
+            return Error(
+                ErrorKind.InvalidData,
+                Describe(exception, "an unknown or repeated property, or a value of the wrong type", InputMessageText.MaxQuotedChars));
         }
     }
 
@@ -57,10 +59,20 @@ internal static class InputMapJson
     {
         InputMapVersionDocument map = JsonSerializer.Deserialize(utf8Json, InputMapJsonContext.Default.InputMapVersionDocument)
             ?? throw Problem("", "null, expected an object");
-        if (map.Version.ValueKind != JsonValueKind.Number || !map.Version.TryGetInt32(out int version) || version < FormatVersion)
+        return Version(map.Version, FormatVersion);
+    }
+
+    /// <summary>Reads the <c>version</c> of a file.</summary>
+    /// <param name="value">The value, of any JSON type or missing.</param>
+    /// <param name="current">The version this engine writes, the only one it reads.</param>
+    /// <returns>The version, <paramref name="current"/> or a higher one.</returns>
+    /// <exception cref="JsonException">It is missing, lower or not an <see cref="int"/>.</exception>
+    internal static int Version(JsonElement value, int current)
+    {
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int version) || version < current)
         {
-            string missing = map.Version.ValueKind == JsonValueKind.Undefined ? "missing, " : "";
-            throw Problem("version", Invariant($"{missing}expected {FormatVersion}"));
+            string missing = value.ValueKind == JsonValueKind.Undefined ? "missing, " : "";
+            throw Problem("version", Invariant($"{missing}expected {current}"));
         }
 
         return version;
@@ -184,7 +196,10 @@ internal static class InputMapJson
         _ => throw Problem(path, expected == JsonValueKind.Number ? "expected a number" : "expected true or false"),
     };
 
-    private static T[] Map<TDocument, T>(TDocument[] documents, string path, Func<TDocument, string, T> map)
+    /// <summary>Maps each item of a list, giving <paramref name="map"/> the item and its path.</summary>
+    /// <returns>The mapped items, in a new array.</returns>
+    /// <exception cref="JsonException">An item is <see langword="null"/>, or <paramref name="map"/> throws one.</exception>
+    internal static T[] Map<TDocument, T>(TDocument[] documents, string path, Func<TDocument, string, T> map)
     {
         var items = new T[documents.Length];
         for (int i = 0; i < items.Length; i++)
@@ -197,29 +212,35 @@ internal static class InputMapJson
         return items;
     }
 
-    private static string Required(string? value, string path) => value ?? throw Problem(path, "missing");
+    /// <summary>The value of a property that has to be there, or a thrown <see cref="Problem"/> when the file leaves it out.</summary>
+    internal static string Required(string? value, string path) => value ?? throw Problem(path, "missing");
 
     private static JsonException UnknownName(string? name, string path, string expected) =>
         Problem(path, name is null ? "missing, expected " + expected : $"'{InputMessageText.Quote(name)}', expected {expected}");
 
-    // A problem the serializer can't see. Without a position: the documents don't keep any.
-    private static JsonException Problem(string path, string problem) => new(problem, path, null, null);
+    /// <summary>A problem the serializer can't see. Without a position: the documents don't keep any.</summary>
+    internal static JsonException Problem(string path, string problem) => new(problem, path, null, null);
 
-    // The serializer's own messages name .NET types and quote the file at any length, so only their path and position are
-    // kept. It wraps the JSON reader's exception, itself a JsonException, when the input isn't JSON or nests too deep.
-    private static string Describe(JsonException exception)
+    /// <summary>The message of a failure: its path, the problem and, from the serializer, the position.</summary>
+    /// <param name="exception">What the serializer threw, or a <see cref="Problem"/>.</param>
+    /// <param name="shape">What the serializer refuses in well-formed JSON.</param>
+    /// <param name="maxQuotedChars">The most characters of the path to keep.</param>
+    /// <returns>The message, without the name of the format before it.</returns>
+    internal static string Describe(JsonException exception, string shape, int maxQuotedChars)
     {
+        // The serializer's own messages name .NET types and quote the file at any length, so only their path and position
+        // are kept. It wraps the JSON reader's exception, itself a JsonException, when the input isn't JSON or nests too deep.
         string path = exception.Path is ['$', .. string inRoot] ? inRoot.TrimStart('.') : exception.Path ?? "";
         string problem = exception switch
         {
             { LineNumber: null } => exception.Message,
             { InnerException: JsonException } => Invariant($"malformed JSON, or nested deeper than {MaxDepth} levels"),
-            _ => "an unknown or repeated property, or a value of the wrong type",
+            _ => shape,
         };
         string position = exception.LineNumber is { } line
             ? Invariant($" (line {line + 1}, column {exception.BytePositionInLine + 1})")
             : "";
-        return (path.Length == 0 ? "" : InputMessageText.Quote(path) + ": ") + problem + position;
+        return (path.Length == 0 ? "" : InputMessageText.Quote(path, maxQuotedChars) + ": ") + problem + position;
     }
 
     private static EngineError Error(ErrorKind kind, string message) => new(kind, "input map JSON: " + message);

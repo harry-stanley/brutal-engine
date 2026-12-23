@@ -19,8 +19,10 @@ internal static class InputMapRules
     /// <summary>The most actions a map has, across all its contexts.</summary>
     public const int MaxActions = 4096;
 
+    /// <summary>The rule <see cref="IsName"/> checks, as an error message states it.</summary>
+    internal const string NameGrammar = "[a-z0-9][a-z0-9._-]{0,63}";
+
     private const int MaxNameLength = 64;
-    private const string NameGrammar = "[a-z0-9][a-z0-9._-]{0,63}";
 
     /// <summary>Checks a copied definition.</summary>
     /// <param name="map">The definition, with no null in it.</param>
@@ -93,8 +95,10 @@ internal static class InputMapRules
         return null;
     }
 
-    // [a-z0-9][a-z0-9._-]{0,63}, checked by hand: no Regex, so nothing is compiled or cached.
-    private static bool IsName(string name)
+    /// <summary>Whether a text is the name of a map, a context or an action: <see cref="NameGrammar"/>. Doesn't allocate.</summary>
+    /// <param name="name">The text.</param>
+    /// <returns><see langword="true"/> when it is one.</returns>
+    internal static bool IsName(string name) // checked by hand: no Regex, so nothing is compiled or cached
     {
         if (name.Length is 0 or > MaxNameLength || !IsLetterOrDigit(name[0]))
         {
