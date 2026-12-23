@@ -442,6 +442,7 @@ public sealed class MaterialPayloadTests
     [InlineData("half a texture name", "Texture0 Name byte 1 is 0xef, expected ASCII letters, digits and underscores")]
     [InlineData("default texture", "Texture0 NameLength 0, expected 1 to 64")]
     [InlineData("texture name and path", "Texture0 NameLength 0, expected 1 to 64")]
+    [InlineData("path and no id", "Texture0 Path is set, expected only a name and an id")]
     [InlineData("path and view", "Texture0 Path is set, expected only a name and an id")]
     [InlineData("view and no id", "Texture0 View is set, expected only a name and an id")]
     public void Write_RefusesWhatNoPayloadHolds(string row, string message)
@@ -475,6 +476,7 @@ public sealed class MaterialPayloadTests
             "half a texture name" => valid with { Textures = [texture with { Name = Half }] },
             "default texture" => valid with { Textures = [default] },
             "texture name and path" => valid with { Textures = [new() { Path = "noise.png" }] },
+            "path and no id" => valid with { Textures = [new() { Name = "noise", Path = "noise.png" }] },
             "path and view" => valid with { Textures = [texture with { Path = "noise.png", View = view }] },
             "view and no id" => valid with { Textures = [new() { Name = "noise", View = view }] },
             _ => throw new ArgumentOutOfRangeException(nameof(row), row, null),
