@@ -65,6 +65,11 @@ public sealed partial class AssetDatabase
         TakeReference(record);
         if (record.State == AssetState.Loading && record.Request.List is null)
         {
+            if (!record.IsLookedUp)
+            {
+                record.Priority = priority;
+            }
+
             _queue.Add(record, priority);
         }
 

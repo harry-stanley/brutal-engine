@@ -263,7 +263,7 @@ public sealed class SchedulerTests : IDisposable
 
     private AssetDatabase Create(TestLoader loader)
     {
-        AssetDatabase database = AssetDatabase.Create(new() { Logger = _logger }).Value;
+        AssetDatabase database = InlineDatabase.Create(new() { Logger = _logger });
         database.RegisterLoader(loader);
         return database;
     }

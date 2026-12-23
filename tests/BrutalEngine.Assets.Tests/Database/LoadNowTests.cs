@@ -377,7 +377,7 @@ public sealed class LoadNowTests : IDisposable
     public void StreamLoader_LogFails_EndsItsSource()
     {
         using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
-        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
         database.RegisterLoader(_streaming);
         database.MountPack(Open(Entry(1, "strm", [1]))).ThrowIfFailed();
         _streaming.OnCall = () => throw new TimeoutException("not ready");
@@ -572,7 +572,7 @@ public sealed class LoadNowTests : IDisposable
     private AssetDatabase Create(long? maxAssetBytes = null)
     {
         AssetDatabaseOptions options = new() { Logger = _logger };
-        return AssetDatabase.Create(maxAssetBytes is long bytes ? options with { MaxAssetBytes = bytes } : options).Value;
+        return InlineDatabase.Create(maxAssetBytes is long bytes ? options with { MaxAssetBytes = bytes } : options);
     }
 
     // Opens a pack of the entries over game.bepack, which the test disposes, and mounts it.

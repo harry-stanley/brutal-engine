@@ -107,6 +107,23 @@ public sealed class AssetDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void Create_WorkerCountRange()
+    {
+        Assert.Equal(1, new AssetDatabaseOptions { Logger = _logger }.WorkerCount);
+        foreach (int count in (int[])[-1, 9])
+        {
+            ArgumentOutOfRangeException refused = Assert.Throws<ArgumentOutOfRangeException>(
+                () => AssetDatabase.Create(new() { Logger = _logger, WorkerCount = count }));
+            Assert.Equal(("options", count), (refused.ParamName, refused.ActualValue));
+            Assert.StartsWith("AssetDatabaseOptions.WorkerCount must be from 0 to 8.", refused.Message, StringComparison.Ordinal);
+        }
+
+        // WorkerTests has 1 and 8.
+        using AssetDatabase none = AssetDatabase.Create(new() { Logger = _logger, WorkerCount = 0 }).Value;
+        Assert.Null(none.Workers);
+    }
+
+    [Fact]
     public void RegisterLoader_Accepts()
     {
         using AssetDatabase database = Create();
@@ -395,7 +412,7 @@ public sealed class AssetDatabaseTests : IDisposable
     {
         FullSink full = new();
         using Logger logger = new(new LoggerOptions { Sinks = [full] });
-        AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
         TestLoader loader = new("hero")
         {
             TraitsToGive = new() { Content = AssetContentMode.Stream },
@@ -658,7 +675,7 @@ public sealed class AssetDatabaseTests : IDisposable
     private static AssetPack Open(string name, params PackEntry[] entries) =>
         AssetPack.Open(new MemoryStream(PackWriter.Write(entries)), name).Value;
 
-    private AssetDatabase Create() => AssetDatabase.Create(new() { Logger = _logger }).Value;
+    private AssetDatabase Create() => InlineDatabase.Create(new() { Logger = _logger });
 
     private AssetDatabase CreateWithPack()
     {

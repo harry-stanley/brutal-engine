@@ -140,12 +140,28 @@ public sealed partial class AssetDatabase
         _loaderRuns = true;
         try
         {
-            RunQueue();
+            if (Workers is null)
+            {
+                RunQueue();
+            }
+            else
+            {
+                TakeResults(Workers);
+                LookUpQueue();
+                HandOver();
+            }
 
             // No loader can change the list while it is walked.
             while (_pending.First is LinkedListNode<AssetRecord> first)
             {
                 AssetRecord record = first.Value;
+                if (record.Load is AssetLoad load && !Workers!.TryDrop(load))
+                {
+                    // A worker has it. It comes back on this list with its result.
+                    _pending.Remove(first);
+                    continue;
+                }
+
                 try
                 {
                     ReleaseObject(record, AssetReleaseReason.Unloaded);
@@ -154,11 +170,9 @@ public sealed partial class AssetDatabase
                 {
                     // Also when an exception gets out: a load would otherwise give out the released object.
                     Forget(record);
-                    foreach (AssetRecord dependency in record.Dependencies)
-                    {
-                        // One that has no reference left goes to the end of this list.
-                        LetGo(dependency);
-                    }
+
+                    // One that has no reference left goes to the end of this list.
+                    LetGoOfDependencies(record);
                 }
             }
         }
@@ -249,6 +263,17 @@ public sealed partial class AssetDatabase
     // depends on.
     private void ReleaseAll()
     {
+        if (Workers is not null)
+        {
+            // What was never published depends on what was, so it counts as loaded last. An exception that came with a load
+            // goes with it.
+            Workers.Stop();
+            while (Workers.TryTakeArrived(out AssetLoad? load))
+            {
+                Keep(_assets[load.Id], load);
+            }
+        }
+
         ExceptionDispatchInfo? first = null;
         foreach (AssetRecord record in _assets.Values.OrderByDescending(record => record.LoadNumber))
         {

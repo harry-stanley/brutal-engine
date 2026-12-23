@@ -36,7 +36,7 @@ public sealed class LoadQueueTests : IDisposable
     {
         _logger = new(new LoggerOptions { Sinks = [_sink] });
         _heroes.OnLoad = (in AssetLoadContext context) => _failing.Contains(Number(context.Id)) ? _broken : null;
-        _database = AssetDatabase.Create(new() { Logger = _logger, MaxAssetBytes = 4 }).Value;
+        _database = InlineDatabase.Create(new() { Logger = _logger, MaxAssetBytes = 4 });
         _database.RegisterLoader(_heroes);
     }
 
@@ -498,7 +498,7 @@ public sealed class LoadQueueTests : IDisposable
     public void ExceptionInARun_LeavesTheRestQueued(string cause, bool now)
     {
         using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
-        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
         database.RegisterLoader(_heroes);
 
         // Only asset 2 has content, so only its load reads.
@@ -532,7 +532,7 @@ public sealed class LoadQueueTests : IDisposable
     public void ExceptionInADependency_FailsBoth()
     {
         using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
-        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
         database.RegisterLoader(_heroes);
         database.MountPack(Open(new MemoryStream(PackWriter.Write(ReadPack("1:2,3 2: 3: 4:3"))))).ThrowIfFailed();
         AssetHandle<Hero>[] heroes = [database.Load<Hero>(Id(1)).Value, database.Load<Hero>(Id(4)).Value];
@@ -555,7 +555,7 @@ public sealed class LoadQueueTests : IDisposable
     public void LoadNow_ExceptionInADependency_FailsTheQueuedAsset()
     {
         using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
-        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
         database.RegisterLoader(_heroes);
         database.MountPack(Open(new MemoryStream(PackWriter.Write(ReadPack("1:2 2:"))))).ThrowIfFailed();
         AssetHandle<Hero> hero = database.Load<Hero>(Id(1)).Value;
@@ -576,7 +576,7 @@ public sealed class LoadQueueTests : IDisposable
     public void RequestPassedOverBeforeAnException_IsQueuedAgain()
     {
         using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
-        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
         database.RegisterLoader(_heroes);
         database.MountPack(Open(new MemoryStream(PackWriter.Write(ReadPack("1: 2:"))))).ThrowIfFailed();
         AssetHandle<Hero> hero = database.Load<Hero>(Id(1)).Value;

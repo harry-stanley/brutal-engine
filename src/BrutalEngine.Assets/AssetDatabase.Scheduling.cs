@@ -12,20 +12,31 @@ namespace BrutalEngine.Assets;
 /// </content>
 public sealed partial class AssetDatabase
 {
-    // What can run, by its place: the requests in the order of their lookups, and the assets of one in that of the walk.
-    private readonly PriorityQueue<AssetRecord, long> _ready = new();
+    // What can run, by its turn: by priority, then the requests in the order of their lookups, and the assets of one in that
+    // of the walk. It can also have assets that LoadNow loaded meanwhile, or that are gone.
+    private readonly PriorityQueue<AssetRecord, (int Priority, long Place)> _ready = new();
 
-    // What fails because of another asset, by its place too, so each one comes after what it depends on. Used by Fail alone.
+    // What fails because of another asset, by its place, so each one comes after what it depends on.
     private readonly PriorityQueue<AssetRecord, long> _failing = new();
 
-    // The assets of the request that runs, in the order of the walk. The request is the last one.
+    // The assets of the request that was looked up last, in the order of the walk. The request is the last one.
     private readonly List<AssetRecord> _needed = [];
+
+    // While the results that have arrived are taken. What waits for a failed asset fails after the last of them, so of
+    // several failed ones the lowest id counts, whichever arrived first.
+    private bool _takesResults;
 
     // For an asset whose failure can't be made. It exists beforehand, so it takes no memory then.
     private readonly AssetFailure _unmade = new(new EngineError(
         ErrorKind.Unspecified, "it failed to load, and then the text of its error couldn't be made, as when memory runs out"));
 
-    private long _nextPlace;
+    private long _nextPlace = 1;
+
+    /// <summary>
+    /// The worker threads; <see langword="null"/> with a <see cref="AssetDatabaseOptions.WorkerCount"/> of 0, when the owner
+    /// thread runs everything.
+    /// </summary>
+    internal AssetWorkers? Workers { get; }
 
     /// <summary>Called before the failure of an asset is made. Tests throw from it, as if memory had run out.</summary>
     internal Action? BeforeFailure { get; set; }
@@ -54,14 +65,8 @@ public sealed partial class AssetDatabase
             LookUp(request);
             while (request.State == AssetState.Loading && _ready.TryDequeue(out AssetRecord? next, out _))
             {
-                LoadOne(next);
+                Start(next, workers: null);
             }
-        }
-        catch (Exception exception) when (request.State == AssetState.Loading)
-        {
-            // The lookup threw. The request isn't queued any more, so nothing would ever load it.
-            Fail(request, FailureOf(request.Id, exception));
-            throw;
         }
         finally
         {
@@ -74,44 +79,146 @@ public sealed partial class AssetDatabase
                     LetGoOfDependencies(rest);
                 }
             }
-
-            _needed.Clear();
         }
     }
 
-    private void LookUp(AssetRecord request)
+    // Takes the results that have arrived. One that arrives during this waits for the next call, so this always ends.
+    private void TakeResults(AssetWorkers workers)
     {
-        DependencyWalk.Plan plan = FindLoads(request.Id);
-        if (plan.Problem is not null)
+        _takesResults = true;
+        try
         {
-            Fail(request, plan.Problem);
-            return;
-        }
-
-        foreach (AssetId id in plan.Assets)
-        {
-            AssetRecord record = TryGetRecord(id, out AssetRecord? known) ? known : Add(id);
-            _needed.Add(record);
-            Wait(record);
-            if (record.WaitsFor == 0)
+            for (int count = workers.ArrivedCount; count > 0 && workers.TryTakeArrived(out AssetLoad? load); count--)
             {
-                _ready.Enqueue(record, record.Place);
+                // An asset keeps its record while a worker has its load, so this is the one that the load was made for.
+                TakeResult(_assets[load.Id], load, isWanted: false);
             }
         }
-
-        // So that neither queue can run out of memory once something runs.
-        _ready.EnsureCapacity(_needed.Count);
-        _failing.EnsureCapacity(_needed.Count);
+        finally
+        {
+            _takesResults = false;
+            FailWaiting();
+        }
     }
 
-    // Finds what to load for an asset that is neither loaded nor failed, or why it can't be loaded.
-    private DependencyWalk.Plan FindLoads(AssetId id)
+    // Takes a load that has come back. Its asset is loaded or has failed afterwards, also when this throws. Only one without
+    // references whose loader runs here isn't: its loader isn't called, unless LoadNow wants the asset.
+    private void TakeResult(AssetRecord record, AssetLoad load, bool isWanted)
+    {
+        record.Load = null;
+        if (record.References == 0 && record.Pending.List is null)
+        {
+            // It was taken off the list because a worker had its load.
+            _pending.AddLast(record.Pending);
+        }
+
+        try
+        {
+            if (isWanted || record.References > 0)
+            {
+                load.CallLoader();
+            }
+
+            if (!load.IsOpen)
+            {
+                Publish(record, load);
+            }
+        }
+        catch (Exception exception)
+        {
+            Fail(record, FailureOf(record.Id, exception));
+            throw;
+        }
+    }
+
+    // Looks up everything that is queued.
+    private void LookUpQueue()
+    {
+        while (_queue.First is AssetRecord next)
+        {
+            LoadQueue.Remove(next);
+            if (next.IsLookedUp)
+            {
+                // For another request; or it was released and loaded again, and what it waited for may have come meanwhile.
+                HandOver(next);
+            }
+            else if (next.References > 0)
+            {
+                LookUp(next);
+            }
+        }
+    }
+
+    // Hands what can run over to the workers.
+    private void HandOver()
+    {
+        while (_ready.TryDequeue(out AssetRecord? next, out _))
+        {
+            HandOver(next);
+        }
+    }
+
+    private void HandOver(AssetRecord record)
+    {
+        // Without references, it's never read: the next unloads drop it.
+        if (record.IsLookedUp && record.State == AssetState.Loading && record.WaitsFor == 0 && record.Load is null && record.References > 0)
+        {
+            Start(record, Workers);
+        }
+    }
+
+    // Looks up a request: finds everything it needs that isn't loaded, and what of that can run. When this throws, the
+    // request has failed, and the others are as they were.
+    private void LookUp(AssetRecord request)
+    {
+        _needed.Clear();
+        try
+        {
+            DependencyWalk.Plan plan = FindLoads(request.Id, isLookup: true);
+            if (plan.Problem is not null)
+            {
+                Fail(request, plan.Problem);
+                return;
+            }
+
+            foreach (AssetId id in plan.Assets)
+            {
+                AssetRecord record = TryGetRecord(id, out AssetRecord? known) ? known : Add(id);
+                _needed.Add(record);
+                Wait(record);
+                record.Priority = request.Priority;
+                if (record.WaitsFor == 0)
+                {
+                    _ready.Enqueue(record, record.Turn);
+                }
+            }
+
+            // So that neither queue can run out of memory when results are taken.
+            _ready.EnsureCapacity(_ready.Count + _records.Count);
+            _failing.EnsureCapacity(_records.Count);
+        }
+        catch (Exception exception)
+        {
+            // The request isn't queued any more, so nothing would ever load it.
+            foreach (AssetRecord record in _needed)
+            {
+                LetGoOfDependencies(record);
+            }
+
+            Fail(request, FailureOf(request.Id, exception));
+            throw;
+        }
+    }
+
+    // Finds what to load for an asset that is neither loaded nor failed, or why it can't be loaded. A lookup leaves out what
+    // was looked up before.
+    private DependencyWalk.Plan FindLoads(AssetId id, bool isLookup)
     {
         // Nothing is loaded for an asset whose own content is certain to be refused.
         CatalogueEntry source = _catalogue[id];
         return CheckContent(id, source, _loaders[source.Kind]).TryGetError(out EngineError refused)
             ? new DependencyWalk.Plan([], []) { Problem = new AssetFailure(refused) }
-            : DependencyWalk.Find(id, new Catalogue(this));
+            : DependencyWalk.Find(id, new Catalogue(this, isLookup));
     }
 
     // Makes an asset hold its dependencies, and wait for those that aren't loaded. When this throws, it does neither.
@@ -156,14 +263,15 @@ public sealed partial class AssetDatabase
             LetGo(dependency);
         }
 
+        record.Place = 0;
         record.WaitsFor = 0;
         record.Waits = [];
         record.Dependencies = [];
     }
 
-    // Loads an asset that holds its dependencies and waits for none. It is loaded or has failed afterwards, also when this
-    // throws.
-    private void LoadOne(AssetRecord record)
+    // Loads an asset that holds its dependencies and waits for none, or hands it over to the workers, if there are any given.
+    // Without them it is loaded or has failed afterwards. When this throws, it has failed.
+    private void Start(AssetRecord record, AssetWorkers? workers)
     {
         try
         {
@@ -175,6 +283,13 @@ public sealed partial class AssetDatabase
             }
 
             AssetLoad load = new(source.Pack, source.Index, record.Loader, new LoadedDependencies(record.Dependencies), _log);
+            if (workers is not null)
+            {
+                workers.Post(load, record.Turn);
+                record.Load = load;
+                return;
+            }
+
             load.Read();
             load.CallLoader();
             Publish(record, load);
@@ -202,9 +317,7 @@ public sealed partial class AssetDatabase
         }
 
         // Nothing from here on can throw, so the object can't be lost.
-        record.Content = load.Content;
-        record.LoadNumber = _loadNumber++;
-        record.Asset = load.Asset;
+        Keep(record, load);
         record.Waits = [];
         LoadQueue.Remove(record);
         foreach (AssetRecord waiter in record.Waiters)
@@ -212,11 +325,18 @@ public sealed partial class AssetDatabase
             waiter.WaitsFor--;
             if (waiter.WaitsFor == 0)
             {
-                _ready.Enqueue(waiter, waiter.Place);
+                _ready.Enqueue(waiter, waiter.Turn);
             }
         }
 
         record.Waiters.Clear();
+    }
+
+    private void Keep(AssetRecord record, AssetLoad load)
+    {
+        record.Content = load.Content;
+        record.LoadNumber = _loadNumber++;
+        record.Asset = load.Asset;
     }
 
     // Makes an asset a failed one, for good, and with it all that wait for it, directly or not. Does nothing for one that is
@@ -229,6 +349,14 @@ public sealed partial class AssetDatabase
         }
 
         FailAlone(record, failure);
+        if (!_takesResults)
+        {
+            FailWaiting();
+        }
+    }
+
+    private void FailWaiting()
+    {
         while (_failing.TryDequeue(out AssetRecord? waiter, out _))
         {
             FailAlone(waiter, FailureOfDependant(waiter));

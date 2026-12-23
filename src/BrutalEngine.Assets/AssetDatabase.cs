@@ -81,6 +81,9 @@ public sealed partial class AssetDatabase : IDisposable
         _log = options.Logger.CreateCategory("Assets");
         _maxAssetBytes = options.MaxAssetBytes;
         RegisterLoader(new BytesLoader());
+
+        // Last, so that nothing after it can fail and leave threads behind.
+        Workers = options.WorkerCount == 0 ? null : new AssetWorkers(options.WorkerCount, static thread => thread.Start());
     }
 
     /// <summary>Creates a database. The calling thread owns it.</summary>

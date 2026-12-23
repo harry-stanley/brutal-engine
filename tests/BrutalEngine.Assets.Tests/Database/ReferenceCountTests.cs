@@ -492,7 +492,7 @@ public sealed class ReferenceCountTests : IDisposable
     public void LogFailsWhileUnloading_TheAssetIsGone()
     {
         using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
-        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+        using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
         bool thrown = false;
         TestLoader loader = Streaming(
             hero =>
@@ -727,7 +727,7 @@ public sealed class ReferenceCountTests : IDisposable
 
     private AssetDatabase Create(TestLoader loader)
     {
-        AssetDatabase database = AssetDatabase.Create(new() { Logger = _logger }).Value;
+        AssetDatabase database = InlineDatabase.Create(new() { Logger = _logger });
         database.RegisterLoader(loader);
         return database;
     }

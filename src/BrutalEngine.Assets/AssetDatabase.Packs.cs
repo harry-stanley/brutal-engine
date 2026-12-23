@@ -93,6 +93,7 @@ public sealed partial class AssetDatabase
         {
             string state = held.State switch
             {
+                _ when held.References == 0 && held.Load is not null => "has no references left, but a worker may still have it: call ProcessCompletions until it is unloaded.",
                 _ when held.References == 0 => "has no references left but isn't unloaded: call ProcessCompletions first.",
                 AssetState.Loading => "is still loading.",
                 AssetState.Failed => "has failed to load, but still has references.",

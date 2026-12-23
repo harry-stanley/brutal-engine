@@ -61,7 +61,7 @@ public sealed class DependencyModelTests
                 loader.OnLoad = (in AssetLoadContext context) => failing.Contains(Number(context.Id.ToString())) ? new EngineError(ErrorKind.Io, "no disk") : null;
                 using AssetPack odd = Open(graph, 1);
                 using AssetPack even = Open(graph, 0);
-                using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger }).Value;
+                using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
                 database.RegisterLoader(loader);
                 database.MountPack(odd).ThrowIfFailed();
                 database.MountPack(even).ThrowIfFailed();

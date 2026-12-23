@@ -96,7 +96,14 @@ public sealed partial class AssetDatabase
             _loaderRuns = true;
             try
             {
-                if (RunNow(id) is AssetFailure failed)
+                AssetFailure? failed = RunNow(id);
+                if (Workers is not null)
+                {
+                    // What waited for an asset that is loaded now.
+                    HandOver();
+                }
+
+                if (failed is not null)
                 {
                     return failed.Error;
                 }
@@ -196,7 +203,7 @@ public sealed partial class AssetDatabase
         DependencyWalk.Plan? plan = null;
         try
         {
-            plan = FindLoads(id);
+            plan = FindLoads(id, isLookup: false);
             if (plan.Problem is not null)
             {
                 return FailNow(id, plan.Problem);
@@ -222,15 +229,30 @@ public sealed partial class AssetDatabase
         }
     }
 
-    // Loads an asset whose dependencies are loaded.
+    // Loads an asset whose dependencies are loaded, or takes its load back from the workers.
     private AssetFailure? LoadOneNow(AssetId id)
     {
         bool isNew = !TryGetRecord(id, out AssetRecord? record);
         record ??= Add(id);
         try
         {
-            Wait(record);
-            LoadOne(record);
+            if (record.Load is AssetLoad load)
+            {
+                if (Workers!.TakeBack(load))
+                {
+                    load.Read();
+                }
+
+                TakeResult(record, load, isWanted: true);
+                return record.Failure;
+            }
+
+            if (!record.IsLookedUp)
+            {
+                Wait(record);
+            }
+
+            Start(record, workers: null);
             return record.Failure;
         }
         finally
@@ -338,10 +360,12 @@ public sealed partial class AssetDatabase
                 nameof(handle));
     }
 
-    // What the walk over dependencies asks about assets.
-    private sealed class Catalogue(AssetDatabase database) : DependencyWalk.ICatalogue
+    // What the walk over dependencies asks about assets. A lookup doesn't go into an asset that was looked up before: what
+    // that one needs was found then.
+    private sealed class Catalogue(AssetDatabase database, bool isLookup) : DependencyWalk.ICatalogue
     {
-        public bool IsLoaded(AssetId id) => database.TryGetRecord(id, out AssetRecord? record) && record.State == AssetState.Loaded;
+        public bool IsLoaded(AssetId id) =>
+            database.TryGetRecord(id, out AssetRecord? record) && (record.State == AssetState.Loaded || (isLookup && record.IsLookedUp));
 
         public bool TryGetFailure(AssetId id, [NotNullWhen(true)] out AssetFailure? failure)
         {

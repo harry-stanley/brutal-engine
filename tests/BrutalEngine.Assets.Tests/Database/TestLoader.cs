@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
 
@@ -18,7 +19,8 @@ internal delegate Result<Hero>? LoadScript(in AssetLoadContext context);
 
 /// <summary>
 /// A loader the rows script: what its getters give on the first read and on later ones, what every member does first, and
-/// what <see cref="Load"/> returns. It counts the reads and its disposals, and logs the loads and releases.
+/// what <see cref="Load"/> returns. It counts the reads and its disposals, and logs the loads and releases. Several threads
+/// may call <see cref="Load"/> at once, but the lists are read when none does.
 /// </summary>
 internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
 {
@@ -56,6 +58,21 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
     /// <summary>Every load, the failed ones included, in order.</summary>
     public List<LoadCall> Calls { get; } = [];
 
+    /// <summary>The thread of each of <see cref="Calls"/>.</summary>
+    public List<Thread> Threads { get; } = [];
+
+    /// <summary>How many <see cref="Calls"/> there are, also while other threads load.</summary>
+    public int CallCount
+    {
+        get
+        {
+            lock (Calls)
+            {
+                return Calls.Count;
+            }
+        }
+    }
+
     /// <summary>The content source of every load that had one, in order.</summary>
     public List<AssetContentSource> Sources { get; } = [];
 
@@ -87,17 +104,22 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Result<Hero> Load(in AssetLoadContext context)
     {
-        Calls.Add(new(
+        LoadCall call = new(
             context.Id,
             context.Kind,
             context.Name,
             Convert.ToHexString(context.Data),
             context.Content is not null,
             context.Dependencies.Length,
-            context.CancellationToken.IsCancellationRequested));
-        if (context.Content is AssetContentSource source)
+            context.CancellationToken.IsCancellationRequested);
+        lock (Calls)
         {
-            Sources.Add(source);
+            Calls.Add(call);
+            Threads.Add(Thread.CurrentThread);
+            if (context.Content is AssetContentSource source)
+            {
+                Sources.Add(source);
+            }
         }
 
         OnCall?.Invoke();
@@ -117,7 +139,11 @@ internal sealed class TestLoader(string? kind) : IAssetLoader<Hero>, IDisposable
         }
 
         Hero hero = new(context.Name);
-        Loaded.Add(hero);
+        lock (Calls)
+        {
+            Loaded.Add(hero);
+        }
+
         return hero;
     }
 
