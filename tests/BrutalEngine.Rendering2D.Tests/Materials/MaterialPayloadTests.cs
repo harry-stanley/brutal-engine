@@ -197,6 +197,34 @@ public sealed class MaterialPayloadTests
         }
     }
 
+    // A name of the greatest length, that far behind the other names. The bytes beside it aren't its own.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(300)]
+    [InlineData(70_000)]
+    public void Read_LongName_IsCheckedWhole(int gap)
+    {
+        const string Longest = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789__";
+        byte[] names = [.. Enumerable.Repeat((byte)0xFF, gap), .. Encoding.ASCII.GetBytes(Longest), 0xFF];
+        foreach ((string entry, int record) in new[] { ("Parameter1", 64), ("Texture1", 120) })
+        {
+            byte[] payload = [.. Pairs.Build(), .. names];
+            MaterialPayloadBuilder.Replace(payload, 28, 4, (uint)(21 + names.Length));
+            MaterialPayloadBuilder.Replace(payload, record, 4, (uint)(21 + gap));
+            MaterialPayloadBuilder.Replace(payload, record + 4, 1, 64);
+
+            MaterialPayloadContent content = Read(payload).Value;
+
+            Assert.Equal(Longest, entry == "Texture1" ? content.Textures[1].Name : content.Parameters[1].Name);
+            for (int place = 0; place < 64; place++)
+            {
+                byte[] broken = [.. payload];
+                broken[144 + 21 + gap + place] = 0x80;
+                AssertFails($"{entry} Name byte {place} is 0x80, expected ASCII letters, digits and underscores", broken);
+            }
+        }
+    }
+
     [Fact]
     public void Read_NameOutsideAscii_Fails()
     {
