@@ -260,8 +260,9 @@ public static class SourceImport
             }
             catch (ArgumentException exception)
             {
-                // The runtime adds the name of WithSettings' parameter to the message.
-                string why = exception.Message.Replace($" (Parameter '{exception.ParamName}')", string.Empty, StringComparison.Ordinal);
+                // The runtime adds the name of WithSettings' parameter at the end of the message.
+                string end = $" (Parameter '{exception.ParamName}')";
+                string why = exception.Message.EndsWith(end, StringComparison.Ordinal) ? exception.Message[..^end.Length] : exception.Message;
                 return new EngineError(
                     ErrorKind.Unspecified,
                     $"{request.MetaPath}: the importer '{sidecar.Importer}' gave settings that a sidecar can't have: {why}");

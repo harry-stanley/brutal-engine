@@ -393,8 +393,8 @@ public sealed class ImportContext
     /// <summary>Hands over one cooked asset that the import made.</summary>
     /// <param name="output">
     /// The output. Its name is one that <see cref="GetOutputId"/> takes, but need not have been asked for: a new one gets its
-    /// id here. The list of dependencies is copied, and the ids in it are checked once the importer has returned. The data isn't copied: don't
-    /// change its memory afterwards.
+    /// id here. The list of dependencies is copied, and the ids in it are checked once the importer has returned. The data
+    /// isn't copied: don't change its memory afterwards.
     /// </param>
     /// <exception cref="ArgumentException">
     /// A mistake of the importer: the name is <see langword="null"/> or not a valid one, or an output with it has been

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -431,6 +432,7 @@ public sealed class SourceImportTests
     [InlineData("newer settings", ErrorKind.Unsupported, "res://sprites/hero.png.meta: settingsVersion 4 is newer than the 3 of the importer 'double'", "BEC1006", 0, 0)]
     [InlineData("failed normalisation", ErrorKind.InvalidData, "res://sprites/hero.png: size is wrong", null, 0, 0)]
     [InlineData("invalid normalisation", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: settings must be an object, found an array (line 1, column 1)", null, 0, 0)]
+    [InlineData("repeated setting", ErrorKind.Unspecified, "res://sprites/hero.png.meta: the importer 'double' gave settings that a sidecar can't have: a (Parameter 'settings') b appears more than once (line 1, column 62)", null, 0, 0)]
     [InlineData("failed import", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
     [InlineData("failed import, named", ErrorKind.Unsupported, "layer 2 of 'res://sprites/hero.png' is broken", "BEC2001", 0, 0)]
     [InlineData("failed import, long output", ErrorKind.Unsupported, "res://sprites/hero.png: no layers", "BEC2001", 0, 0)]
@@ -486,6 +488,7 @@ public sealed class SourceImportTests
             {
                 "failed normalisation" => new EngineError(ErrorKind.InvalidData, "size is wrong"),
                 "invalid normalisation" => (ReadOnlyMemory<byte>)"[]"u8.ToArray(),
+                "repeated setting" => (ReadOnlyMemory<byte>)"""{"a (Parameter 'settings') b":1,"a (Parameter 'settings') b":2}"""u8.ToArray(),
                 _ => new Result<ReadOnlyMemory<byte>>(Encoding.UTF8.GetBytes(settings.GetRawText())),
             });
 
@@ -555,6 +558,33 @@ public sealed class SourceImportTests
         Assert.Equal((0, 0), (_normalized, _imported));
         Assert.Equal([MetaPath], result.Reads.Select(r => r.Path.ToString()));
         Assert.Equal(_entries[..1], result.Meta!.Assets);
+    }
+
+    [Fact]
+    public void CancelledWhileNormalizingFails_TheImportersFailureCounts()
+    {
+        using CancellationTokenSource source = new();
+
+        SourceImportResult result = Run(
+            Double,
+            request => request with { CancellationToken = source.Token },
+            normalize: (_, _) =>
+            {
+                source.Cancel();
+                return new EngineError(ErrorKind.InvalidData, "size is wrong");
+            });
+
+        Assert.Equal(new EngineError(ErrorKind.InvalidData, $"{SourcePath}: size is wrong"), result.Error);
+        Assert.Equal((1, 0), (_normalized, _imported));
+    }
+
+    [Fact]
+    public void CancelledToken_AnEarlierStepsFailureCounts()
+    {
+        SourceImportResult result = Run(Double, request => request with { CancellationToken = new CancellationToken(canceled: true), Registry = Registry() });
+
+        Assert.Equal(ErrorKind.Unsupported, result.Error?.Kind);
+        Assert.Equal("BEC1004", Assert.Single(result.Diagnostics).Code);
     }
 
     [Theory]
@@ -629,7 +659,7 @@ public sealed class SourceImportTests
                     for (int round = 0; round < 25; round++)
                     {
                         Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(30)));
-                        results.Enqueue(Text(SourceImport.Run(request)));
+                        results.Enqueue(Hash(Text(SourceImport.Run(request))));
                     }
                 }
                 catch (Exception exception)
@@ -643,8 +673,12 @@ public sealed class SourceImportTests
 
         Assert.Empty(failures);
         Assert.Equal(200, results.Count);
-        Assert.Single(results.Distinct());
-        Assert.Contains("idle", results.First(), StringComparison.Ordinal);
+        string alone = Text(SourceImport.Run(request));
+        Assert.Contains("idle", alone, StringComparison.Ordinal);
+        Assert.Equal([Hash(alone)], results.Distinct());
+
+        // A text has 400,000 characters.
+        static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
         static string Text(SourceImportResult result) => string.Join('\n',
         [
