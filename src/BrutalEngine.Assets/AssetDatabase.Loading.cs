@@ -62,12 +62,13 @@ public sealed partial class AssetDatabase
     /// through its loader once the asset has no references left (<see cref="ProcessCompletions"/>), or when the database is
     /// disposed. The loader runs inside this call, whatever its <see cref="AssetLoaderTraits.Thread"/>. This is for start-up
     /// and loading screens: it blocks while it reads, and allocates. An exception that <see cref="AssetPack.ReadContent"/>
-    /// throws, from the pack's own stream, reaches the caller; nothing is kept then. So does one from the log call for a
-    /// loader's exception, as when a log sink runs out of memory.
+    /// throws, from the pack's own stream, reaches the caller. So does one from the log call for a loader's exception, as
+    /// when a log sink runs out of memory.
     /// </para>
     /// <para>
-    /// Nothing is kept of an asset that fails here, so the next call tries again. Only one that has a handle already, from
-    /// <see cref="Load"/>, has failed then: its state is <see cref="AssetState.Failed"/>, for whoever has the handle.
+    /// Nothing is kept of an asset that fails or throws here, so the next call tries again. Only one that has a handle
+    /// already, from <see cref="Load"/>, has failed then: its state is <see cref="AssetState.Failed"/>, for whoever has the
+    /// handle.
     /// </para>
     /// <para>
     /// The dependencies are loaded in id order, depth first. An asset holds one reference to each of its own until it's
@@ -192,13 +193,22 @@ public sealed partial class AssetDatabase
     // one, so that the next asset that needs it doesn't run its loader again. Otherwise nothing is kept of it.
     private Result Run(AssetId id, bool keepsFailures)
     {
-        Result result = LoadWithDependencies(id, keepsFailures);
-        if (result.TryGetError(out EngineError error) && TryGetRecord(id, out AssetRecord? record))
+        try
         {
-            Fail(record, error);
-        }
+            Result result = LoadWithDependencies(id, keepsFailures);
+            if (result.TryGetError(out EngineError error))
+            {
+                Fail(id, error);
+            }
 
-        return result;
+            return result;
+        }
+        catch (Exception exception)
+        {
+            // An asset that stayed queued would throw again in every frame, and the ones after it would never load.
+            Fail(id, Thrown(id, exception));
+            throw;
+        }
     }
 
     private Result LoadWithDependencies(AssetId id, bool keepsFailures)
@@ -224,9 +234,16 @@ public sealed partial class AssetDatabase
             {
                 if (LoadContent(record, _catalogue[next]).TryGetError(out EngineError error))
                 {
-                    Fail(record, error);
+                    Fail(next, error);
                     return plan.Fail(next, error);
                 }
+            }
+            catch (Exception exception)
+            {
+                EngineError error = Thrown(next, exception);
+                Fail(next, error);
+                Fail(id, plan.Fail(next, error));
+                throw;
             }
             finally
             {
@@ -240,11 +257,18 @@ public sealed partial class AssetDatabase
         return Result.Success;
     }
 
-    private static void Fail(AssetRecord record, EngineError error)
+    // Gives an asset that is still loading its error, which is final. Does nothing for one without a record.
+    private void Fail(AssetId id, EngineError error)
     {
-        record.Error = error;
-        LoadQueue.Remove(record);
+        if (TryGetRecord(id, out AssetRecord? record) && record.State == AssetState.Loading)
+        {
+            record.Error = error;
+            LoadQueue.Remove(record);
+        }
     }
+
+    private static EngineError Thrown(AssetId id, Exception exception) =>
+        new(ErrorKind.Unspecified, $"asset {id}: loading it threw: {ExceptionText.Message(exception)}");
 
     // What can be told of an asset's content without reading it.
     private Result CheckContent(AssetId id, in CatalogueEntry source, LoaderSlot loader)

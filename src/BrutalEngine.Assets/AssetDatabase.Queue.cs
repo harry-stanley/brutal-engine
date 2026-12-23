@@ -91,7 +91,10 @@ public sealed partial class AssetDatabase
     /// <summary>Gets why an asset failed to load. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
-    /// <returns>One of the errors that <see cref="LoadNow"/> lists, from the fourth on.</returns>
+    /// <returns>
+    /// One of the errors that <see cref="LoadNow"/> lists, from the fourth on; or <see cref="ErrorKind.Unspecified"/> with
+    /// the text of an exception that got out of the load (<see cref="ProcessCompletions"/>).
+    /// </returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
     /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
