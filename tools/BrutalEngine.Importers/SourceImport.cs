@@ -295,9 +295,13 @@ public static class SourceImport
 
             using var settings = JsonDocument.Parse(sidecar.Settings);
             Result<ReadOnlyMemory<byte>> normalized;
+            ReadOnlyMemory<byte> canonical;
             try
             {
                 normalized = registered.Importer.NormalizeSettings(settings.RootElement, sidecar.SettingsVersion);
+
+                // The memory is the importer's own, so reading it can throw too.
+                canonical = normalized.TryGetValue(out ReadOnlyMemory<byte> given) ? given.ToArray() : default;
             }
 #pragma warning disable CA1031 // As around Import.
             catch (Exception exception)
@@ -306,9 +310,9 @@ public static class SourceImport
                 return Thrown(exception, sidecar.Importer);
             }
 
-            if (!normalized.TryGetValue(out ReadOnlyMemory<byte> canonical))
+            if (normalized.TryGetError(out EngineError refused))
             {
-                return Named(source, normalized.Error);
+                return Named(source, refused);
             }
 
             try

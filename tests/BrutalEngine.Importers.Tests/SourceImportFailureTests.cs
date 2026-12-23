@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -304,6 +305,16 @@ public sealed class SourceImportFailureTests
         Assert.Equal(method == "import" ? [reported] : [], result.Diagnostics.SkipLast(1));
         Assert.Equal(("BEC0002", message, SourcePath), Describe(result.Diagnostics[^1]));
         Assert.Equal(0, _files.OpenStreams);
+    }
+
+    /// <summary>The settings are in memory of the importer, and reading it can throw as well.</summary>
+    [Fact]
+    public void SettingsThatCantBeRead_FailTheRun()
+    {
+        SourceImportResult result = Run(AddMain, normalize: _ => (ReadOnlyMemory<byte>)new LostMemory().Create());
+
+        AssertFailed(result, ErrorKind.Unspecified, $"{SourcePath}: the importer 'broken' threw System.TimeoutException: lost");
+        Assert.Equal(("BEC0002", "the importer 'broken' threw System.TimeoutException: lost", SourcePath), Describe(Assert.Single(result.Diagnostics)));
     }
 
     [Fact]
@@ -867,6 +878,24 @@ public sealed class SourceImportFailureTests
     private sealed class OddException(Func<string> message) : Exception
     {
         public override string Message => message();
+    }
+
+    /// <summary>Memory that throws when it is read, as that of a disposed buffer can.</summary>
+    private sealed class LostMemory : MemoryManager<byte>
+    {
+        public Memory<byte> Create() => CreateMemory(2);
+
+        public override Span<byte> GetSpan() => throw new TimeoutException("lost");
+
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        public override void Unpin()
+        {
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+        }
     }
 
     /// <summary>The entries of a directory that can't be read, as those of a file system that reads them late.</summary>
