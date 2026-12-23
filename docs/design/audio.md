@@ -594,7 +594,7 @@ audio.Update();
 |--------|-------|-------------------|--------|
 | `AudioEngine` | its creator (the Runtime) | owner thread, after every module and the asset database | native: voices, fade slots, bus buffers, rings, effect state, stream rings and encoded blocks, from `AudioEngineOptions.Allocator` |
 | `IAudioBackend` | its creator; borrowed by the engine | owner thread, after the engine | SDL's and SDL_mixer's own |
-| `IAudioDevice` | the engine | the engine (device change, `Dispose`) | the scratch buffer, from the engine's allocator |
+| `IAudioDevice` | the engine | the engine (device change, `Dispose`) | the scratch buffer, the backend's own memory |
 | `AudioClip` | its creator (Assets' loader) | any thread; PCM freed at the last reference (section 1) | native, from the allocator given to `Load` or `Create` |
 | `IAudioStreamSource` | the engine after `Play`; the creator before | the stream worker after the voice ends | the source's own; the engine's for `OpenStream` |
 | `IAudioEffect` | the engine after `ApplySetup` or `SetBusEffect` | owner thread, after the audio thread retires it | the effect's own (allocate in `Prepare`) |

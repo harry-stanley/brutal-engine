@@ -357,12 +357,15 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         SdlAudioDevice? device = null;
         bool stillHeld = false;
         bool left = false;
+
+        // Read here, because SDL's thread has no test context.
+        CancellationToken cancelled = TestContext.Current.CancellationToken;
         TestRenderer renderer = new(_ =>
         {
             if (!entered.IsSet)
             {
                 entered.Set();
-                bool opened = gate.Wait(TimeSpan.FromSeconds(30));
+                bool opened = gate.Wait(TimeSpan.FromSeconds(30), cancelled);
 
                 // By now the owner thread is in Dispose: what this call still uses must be there.
                 stillHeld = opened && HandleOf(device!).IsAllocated && _allocator.LiveAllocationCount == 1;
@@ -371,7 +374,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         });
         device = (SdlAudioDevice)Create("dummy").OpenDevice(default, renderer).Value;
         device.Start();
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(30), cancelled));
 
         // Opens the gate when Dispose has come back too early, or else after a time in which it would have.
         Thread opener = new(() =>
@@ -384,6 +387,7 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         bool leftBefore = Volatile.Read(ref left);
         disposed.Set();
         Assert.True(opener.Join(TimeSpan.FromSeconds(30)));
+        cancelled.ThrowIfCancellationRequested();
 
         Assert.True(leftBefore, "Dispose returned while the renderer was still running.");
         Assert.True(stillHeld, "Dispose freed the handle or the memory while the renderer was still running.");
