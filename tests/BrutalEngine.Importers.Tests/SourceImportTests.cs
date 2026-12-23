@@ -392,7 +392,7 @@ public sealed class SourceImportTests
         Assert.Equal(kind is null, result.Reads.Any(r => r.Path == source && !r.Sha256.IsEmpty));
     }
 
-    /// <summary>Calls that don't promise the source's bytes, or are for another file, can fail: the run still reads it.</summary>
+    /// <summary>Calls that don't promise the source's bytes can fail for its path: the run still reads it.</summary>
     [Fact]
     public void FailuresOfOtherCalls_DontCount()
     {
@@ -407,7 +407,6 @@ public sealed class SourceImportTests
                 Assert.True(context.ResolveAsset(VfsPath.Parse("res://a")).IsFailure);
                 _files.OpenError = null;
                 Assert.True(context.ListDirectory(context.SourcePath).IsFailure);
-                Assert.True(context.ReadFile(VfsPath.Parse("res://other.bin")).IsFailure);
                 return AddMain(context);
             },
             request => request with { MetaPath = VfsPath.Parse("res://a.meta.meta"), Limits = new ImportLimits { MaxReadFiles = 1 } });

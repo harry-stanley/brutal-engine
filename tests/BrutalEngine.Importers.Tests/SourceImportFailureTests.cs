@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Importers.Meta;
@@ -178,8 +179,9 @@ public sealed class SourceImportFailureTests
     [InlineData(1, ErrorKind.InvalidData, "res://sprites/hero.png: layer 2 is broken")]
     [InlineData(2, ErrorKind.InvalidData, "res://sprites/hero.png: output 'idle' is too long: it has 9 bytes, over the MaxOutputBytes of 8")]
     [InlineData(3, ErrorKind.Io, "res://sprites/hero.png: a cable is loose")]
-    [InlineData(4, ErrorKind.InvalidData, "res://sprites/hero.png: the main output is missing: the importer returned success without adding it")]
-    [InlineData(5, ErrorKind.InvalidData, "res://sprites/hero.png.meta: The sidecar can't be written: ")]
+    [InlineData(4, ErrorKind.Unavailable, "res://sprites/hero.png: res://other.bin: another program has it")]
+    [InlineData(5, ErrorKind.InvalidData, "res://sprites/hero.png: the main output is missing: the importer returned success without adding it")]
+    [InlineData(6, ErrorKind.InvalidData, "res://sprites/hero.png.meta: The sidecar can't be written: ")]
     public void SeveralFailures_InOrder(int first, ErrorKind kind, string message)
     {
         // The settings fit a sidecar only as they are written here.
@@ -196,8 +198,10 @@ public sealed class SourceImportFailureTests
                 context.AddOutput(Output(_idle, []) with { Data = new byte[first <= 2 ? 9 : 8] });
                 _files.OpenError = first <= 3 ? new EngineError(ErrorKind.Io, "a cable is loose") : null;
                 Assert.Equal(first > 3, context.ReadSource().IsSuccess);
+                _files.OpenError = first <= 4 ? new EngineError(ErrorKind.Unavailable, "another program has it") : null;
+                _ = context.ReadFile(VfsPath.Parse("res://other.bin"));
                 _files.OpenError = null;
-                if (first > 4)
+                if (first > 5)
                 {
                     context.AddOutput(Output(_main, []));
                 }
@@ -212,6 +216,125 @@ public sealed class SourceImportFailureTests
         Assert.StartsWith(message, error.Message, StringComparison.Ordinal);
         Assert.Empty(result.Outputs);
     }
+
+    /// <summary>
+    /// The importer is told a failure when it asks for something other than its source, and returns success. That fails the
+    /// run unless the path is recorded at the end, or can't be read by any import.
+    /// </summary>
+    [Theory]
+    [InlineData("ReadFile", "I/O error", ErrorKind.Io, "res://deep/a.bin: a cable is loose")]
+    [InlineData("ReadFile", "in use", ErrorKind.Unavailable, "res://deep/a.bin: another program has it")]
+    [InlineData("ReadFile", "cancelled", ErrorKind.Cancelled, "'res://deep/a.bin' wasn't read: the import was cancelled")]
+    [InlineData("ReadFile", "no reads left", ErrorKind.InvalidData, "'res://deep/a.bin' can't be read: the import has made the 1 reads that MaxReadFiles allows")]
+    [InlineData("ResolveAsset", "I/O error", ErrorKind.Io, "res://deep/a.bin.meta: a cable is loose")]
+    [InlineData("ResolveAsset", "in use", ErrorKind.Unavailable, "res://deep/a.bin.meta: another program has it")]
+    [InlineData("ResolveAsset", "cancelled", ErrorKind.Cancelled, "'res://deep/a.bin.meta' wasn't read: the import was cancelled")]
+    [InlineData("ResolveAsset", "no reads left", ErrorKind.InvalidData, "'res://deep/a.bin.meta' can't be read: the import has made the 1 reads that MaxReadFiles allows")]
+    [InlineData("ListDirectory", "I/O error", ErrorKind.Io, "res://deep: a cable is loose")]
+    [InlineData("ListDirectory", "in use", ErrorKind.Unavailable, "res://deep: another program has it")]
+    [InlineData("ListDirectory", "cancelled", ErrorKind.Cancelled, "'res://deep' wasn't read: the import was cancelled")]
+    [InlineData("ListDirectory", "no reads left", ErrorKind.InvalidData, "'res://deep' can't be read: the import has made the 1 reads that MaxReadFiles allows")]
+    [InlineData("ReadFile", "missing", null, null)]
+    [InlineData("ResolveAsset", "missing", null, null)]
+    [InlineData("ListDirectory", "missing", null, null)]
+    [InlineData("ReadFile", "too long", null, null)]
+    [InlineData("ResolveAsset", "too long", null, null)]
+    [InlineData("ReadFile", "I/O error once", null, null)]
+    [InlineData("ResolveAsset", "I/O error once", null, null)]
+    [InlineData("ListDirectory", "I/O error once", null, null)]
+    [InlineData("ReadFile", "cancelled after it was read", null, null)]
+    [InlineData("ReadFile", "another scheme", null, null)]
+    [InlineData("ResolveAsset", "another scheme", null, null)]
+    [InlineData("ListDirectory", "another scheme", null, null)]
+    [InlineData("ReadFile", "another scheme, cancelled", null, null)]
+    [InlineData("ResolveAsset", "no possible sidecar", null, null)]
+    [InlineData("ResolveAsset", "no possible sidecar, cancelled", null, null)]
+    public void DroppedFailures_FailTheRun(string call, string reason, ErrorKind? kind, string? message)
+    {
+        using CancellationTokenSource cancellation = new();
+        Write("res://deep/a.bin", new byte[reason == "too long" ? 9 : 8]);
+        Write("res://deep/a.bin.meta", reason == "too long" ? new byte[(1024 * 1024) + 1] : _mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value);
+        string path = reason.Split(',')[0] switch
+        {
+            "missing" => "res://deep/none",
+            "another scheme" => "user://deep/a.bin",
+            "no possible sidecar" => "res://",
+            _ => call == "ListDirectory" ? "res://deep" : "res://deep/a.bin",
+        };
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                Assert.True(context.ReadSource().IsSuccess);
+                Assert.True(reason is not ("no reads left" or "cancelled after it was read") || Call(context, "ReadFile", reason == "no reads left" ? SourcePath : path));
+                if (reason.Contains("cancelled", StringComparison.Ordinal))
+                {
+                    cancellation.Cancel();
+                }
+
+                EngineError? error = reason.StartsWith("I/O error", StringComparison.Ordinal) ? new EngineError(ErrorKind.Io, "a cable is loose", 5)
+                    : reason == "in use" ? new EngineError(ErrorKind.Unavailable, "another program has it", 5)
+                    : null;
+                _files.OpenError = error;
+                _files.Listed = error is { } unlisted ? _ => unlisted : null;
+                Assert.False(Call(context, call, path));
+                _files.OpenError = null;
+                _files.Listed = null;
+                Assert.True(reason != "I/O error once" || Call(context, call, path));
+                return AddMain(context);
+            },
+            request => request with
+            {
+                CancellationToken = cancellation.Token,
+                Limits = new ImportLimits { MaxReadFiles = reason == "no reads left" ? 1 : 8, MaxReadBytes = 11 },
+            });
+
+        if (kind is { } expected)
+        {
+            AssertFailed(result, expected, $"{SourcePath}: {message}", reason is "I/O error" or "in use" ? 5 : 0);
+        }
+        else
+        {
+            Assert.Null(result.Error);
+            Assert.Single(result.Outputs);
+        }
+    }
+
+    /// <summary>Of several dropped failures, the first whose path has no record at the end counts.</summary>
+    [Theory]
+    [InlineData(3, "res://b: number 2")]
+    [InlineData(4, "'res://c' can't be read: the import has made the 4 reads that MaxReadFiles allows")]
+    public void DroppedFailures_TheFirstWithoutARecordCounts(int maxReadFiles, string message)
+    {
+        Write("res://a", [1]);
+        Write("res://b", [2]);
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                _files.OpenError = new EngineError(ErrorKind.Io, "number 1");
+                Assert.False(Call(context, "ReadFile", "res://a"));
+                _files.OpenError = new EngineError(ErrorKind.Io, "number 2");
+                Assert.False(Call(context, "ReadFile", "res://b"));
+                _files.OpenError = null;
+                Assert.True(Call(context, "ReadFile", "res://a"));
+                Assert.Equal(maxReadFiles == 4, Call(context, "ReadFile", "res://b"));
+                Assert.False(Call(context, "ListDirectory", "res://c"));
+                Assert.False(Call(context, "ReadFile", "res://d"));
+                return AddMain(context);
+            },
+            request => request with { Limits = new ImportLimits { MaxReadFiles = maxReadFiles } });
+
+        AssertFailed(result, maxReadFiles == 4 ? ErrorKind.InvalidData : ErrorKind.Io, $"{SourcePath}: {message}");
+    }
+
+    /// <summary>Whether one of the three calls for something other than the source succeeds.</summary>
+    private static bool Call(ImportContext context, string call, string path) => call switch
+    {
+        "ReadFile" => context.ReadFile(VfsPath.Parse(path)).IsSuccess,
+        "ResolveAsset" => context.ResolveAsset(VfsPath.Parse(path)).IsSuccess,
+        _ => context.ListDirectory(VfsPath.Parse(path)).IsSuccess,
+    };
 
     private static (string Code, string Message, string? File) Describe(ImportDiagnostic diagnostic)
     {
@@ -228,9 +351,9 @@ public sealed class SourceImportFailureTests
     }
 
     /// <summary>A failed run gives no outputs, and leaves the sidecar as it was read.</summary>
-    private void AssertFailed(SourceImportResult result, ErrorKind kind, string message)
+    private void AssertFailed(SourceImportResult result, ErrorKind kind, string message, int nativeCode = 0)
     {
-        Assert.Equal(new EngineError(kind, message), result.Error);
+        Assert.Equal(new EngineError(kind, message, nativeCode), result.Error);
         Assert.Empty(result.Outputs);
         Assert.False(result.MetaChanged);
         Assert.Equal(_mounts.ReadAllBytes(VfsPath.Parse(MetaPath)).Value, result.Meta!.ToJson());

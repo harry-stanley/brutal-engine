@@ -57,6 +57,10 @@ public static class SourceImport
     /// importer returned success: its outputs were made without the source.
     /// </description></item>
     /// <item><description>
+    /// Have a record of everything else that the importer asked for. If there is none for a path that it was told a failure
+    /// for, the first such failure is the run's, as <see cref="ImportContext.ReadFile"/> describes.
+    /// </description></item>
+    /// <item><description>
     /// Check the outputs together: <see cref="ErrorKind.InvalidData"/> for the first of these rules that they break, and an
     /// error diagnostic for every one. The main output was added (<c>BEC0004</c>). Each output has the kind that the sidecar
     /// lists it with (<c>BEC1007</c>). None depends on the default id or on itself, or lists a dependency twice
@@ -199,9 +203,16 @@ public static class SourceImport
             _diagnostics.AddRange(context.Outputs.Diagnostics);
             EngineError? failure = imported.TryGetError(out EngineError failed) ? failed
                 : context.Outputs.FirstError is { } reported ? new EngineError(ErrorKind.InvalidData, reported.Message)
-                : context.Outputs.Failure ?? (context.RequireSource().TryGetError(out EngineError unread) ? unread : null);
+                : context.Outputs.Failure ?? FindUnread(context);
             return failure is { } error ? Named(source, error) : Finish(current, context.Outputs);
         }
+
+        /// <summary>Finds what the outputs were made without although the importer asked for it, the source first.</summary>
+        /// <returns>Why it couldn't be read, or <see langword="null"/>.</returns>
+        private static EngineError? FindUnread(ImportContext context) =>
+            context.RequireSource().TryGetError(out EngineError unread) ? unread
+            : context.FindUnread() is { } other ? Named(other.Path, other.Failure)
+            : null;
 
         /// <summary>Reads, records and parses the sidecar.</summary>
         /// <returns>Success, with the sidecar in <see cref="_sidecar"/>; or why there is none.</returns>
