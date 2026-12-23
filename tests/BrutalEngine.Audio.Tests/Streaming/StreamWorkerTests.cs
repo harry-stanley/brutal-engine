@@ -109,18 +109,21 @@ public sealed class StreamWorkerTests
     {
         List<string> calls = [];
         int channels = what switch { "0 channels" => 0, "3 channels" => 3, _ => 2 };
-        ScriptedSource source = new("a", calls, 100_000, channels, what switch { "7,999 Hz" => 7_999, "192,001 Hz" => 192_001, _ => 48_000 })
+
+        // Three channels would be written behind the ring's memory if they were taken, so there are only a few of their frames.
+        int length = channels == 3 ? 100 : 100_000;
+        ScriptedSource source = new("a", calls, length, channels, what switch { "7,999 Hz" => 7_999, "192,001 Hz" => 192_001, _ => 48_000 })
         {
             OnStart = () => what switch
             {
-                "start fails" => new EngineError(ErrorKind.Io, "no file"),
+                "start fails" => new EngineError(ErrorKind.Io, "no file", nativeCode: 7),
                 "start throws" => throw new NotSupportedException("start broke"),
                 _ => Result.Success,
             },
             OnFormat = () => _ = what == "format throws" ? throw new NotSupportedException("format broke") : 0,
             OnRead = (before, given) => before == 0 ? new Result<int>(given) : what switch
             {
-                "read fails" => new EngineError(ErrorKind.Io, "disk gone"),
+                "read fails" => new EngineError(ErrorKind.Io, "disk gone", nativeCode: 7),
                 "read throws" => throw new NotSupportedException("read broke"),
                 "read has no result" => default(Result<int>),
                 "-1 frames" => -1,
@@ -149,15 +152,17 @@ public sealed class StreamWorkerTests
         Assert.Equal((StreamState.Failed, good), (ring.Look(out int frames), frames));
         Assert.True(rig.Failures.TryRead(out StreamEventEntry failure));
         Assert.Equal((StreamRig.VoiceOf(0), kind), (failure.Voice, failure.Error.Kind));
+        Assert.Equal(kind == ErrorKind.Io ? 7 : 0, failure.Error.NativeCode);
         Assert.Contains(message, failure.Error.Message, StringComparison.Ordinal);
         Assert.True(message.Length > 0 || failure.Error.Message.Length == 0);
         Assert.Equal(Enumerable.Range(1, good * 2).Select(i => (float)i), StreamRig.Take(ring, 16_384));
 
-        // It is reported once, and only the disposal follows. The other stream goes on.
+        // It is reported once, stays failed, and only the disposal follows. The other stream goes on.
         int count = calls.Count;
         _ = StreamRig.Take(other, 5_000);
         rig.Worker.RunOnce();
         Assert.False(rig.Failures.TryRead(out _));
+        Assert.Equal((StreamState.Failed, 0), (ring.Look(out frames), frames));
         Assert.Equal(count, calls.Count);
         Assert.Equal((StreamState.Running, 15_480), (other.Look(out frames), frames));
         rig.Worker.Release(0);
@@ -214,17 +219,21 @@ public sealed class StreamWorkerTests
     public void NonFiniteSamples_BecomeZero()
     {
         float[] given = [float.NaN, 1f, 2f, float.PositiveInfinity, float.NegativeInfinity, 3f, float.MaxValue, float.MinValue, float.Epsilon, float.NaN];
+        float[] expected = [0f, 1f, 2f, 0f, 0f, 3f, float.MaxValue, float.MinValue, float.Epsilon, 0f];
         using StreamRig rig = new();
-        StreamRing ring = rig.Add(0, new ScriptedSource("a", null, 5) { Sample = i => given[i] });
+
+        // Two full reads and a short one.
+        StreamRing ring = rig.Add(0, new ScriptedSource("a", null, 10_000) { Sample = i => given[i % 10] });
 
         rig.Worker.RunOnce();
 
-        Assert.Equal([0f, 1f, 2f, 0f, 0f, 3f, float.MaxValue, float.MinValue, float.Epsilon, 0f], StreamRig.Take(ring, 16_384));
+        Assert.Equal(Enumerable.Range(0, 20_000).Select(i => expected[i % 10]), StreamRig.Take(ring, 16_384));
     }
 
     // When the source is let go, and the number of its calls, the disposal included.
     [Theory]
     [InlineData("before its start", 1)]
+    [InlineData("during its start", 3)]
     [InlineData("while it runs", 7)]
     [InlineData("twice", 7)]
     [InlineData("during a read", 4)]
@@ -237,7 +246,15 @@ public sealed class StreamWorkerTests
         using StreamRig rig = new();
         ScriptedSource source = new("a", calls, when == "after its end" ? 10 : 100_000)
         {
-            OnStart = () => when == "after a failed start" ? new EngineError(ErrorKind.Io, "no file") : Result.Success,
+            OnStart = () =>
+            {
+                if (when == "during its start")
+                {
+                    rig.Worker.Release(0);
+                }
+
+                return when == "after a failed start" ? new EngineError(ErrorKind.Io, "no file") : Result.Success;
+            },
             OnRead = (before, given) =>
             {
                 if (when == "during a read")
@@ -256,7 +273,7 @@ public sealed class StreamWorkerTests
             rig.Worker.RunOnce();
         }
 
-        if (when is not ("with the worker" or "during a read"))
+        if (when is not ("with the worker" or "during a read" or "during its start"))
         {
             rig.Worker.Release(0);
             if (when == "twice")
@@ -400,6 +417,33 @@ public sealed class StreamWorkerTests
             }
 
             return frames;
+        }
+    }
+
+    [Fact]
+    public void StartEndAndDisposal_DoNotAllocate()
+    {
+        using StreamRig rig = new();
+
+        // The first round warms up the exact calls.
+        _ = Run();
+        Assert.Equal(0, Run());
+
+        long Run()
+        {
+            StreamRing[] rings = [.. Enumerable.Range(0, 4).Select(slot => rig.Add(slot, new ScriptedSource("a", null, slot * 3_000)))];
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            rig.Worker.RunOnce();
+            for (int slot = 0; slot < 4; slot++)
+            {
+                rig.Worker.Release(slot);
+            }
+
+            rig.Worker.RunOnce();
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.All(rings, ring => Assert.Equal(StreamState.Ended, ring.Look(out _)));
+            Assert.All(Enumerable.Range(0, 4), slot => Assert.True(rig.Worker.IsReleased(slot)));
+            return allocated;
         }
     }
 

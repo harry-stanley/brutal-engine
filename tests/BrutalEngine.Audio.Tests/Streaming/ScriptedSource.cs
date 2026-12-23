@@ -35,8 +35,8 @@ internal sealed class ScriptedSource(string name, List<string>? calls, long fram
     /// <summary>How often it was disposed.</summary>
     public int Disposals { get; private set; }
 
-    /// <summary>The threads its members were called on.</summary>
-    public HashSet<int> Threads { get; } = [];
+    /// <summary>The threads its members were called on. Has room from the start, so that a call allocates nothing.</summary>
+    public HashSet<int> Threads { get; } = new(4);
 
     public AudioFormat Format
     {
