@@ -25,9 +25,13 @@ namespace BrutalEngine.Input;
 /// </para>
 /// <para>
 /// Give every batch of events the platform pumps to <see cref="BeginFrame"/>, one per frame. Then read the actions through
-/// <see cref="Frame"/>, and the raw state with <see cref="IsKeyDown"/> and <see cref="Mouse"/>. Presses, motion and wheel
-/// amounts count from the input window (<see cref="InputOptions.Window"/>) while it has the focus. The service assumes
-/// that it has the focus at first, and after <see cref="MarkBatchesSkipped"/>.
+/// <see cref="Frame"/>, and the raw state with <see cref="IsKeyDown"/> and <see cref="Mouse"/>. Presses, motion, wheel
+/// amounts and text count from the input window (<see cref="InputOptions.Window"/>) while it has the focus. The service
+/// assumes that it has the focus at first, and after <see cref="MarkBatchesSkipped"/>.
+/// </para>
+/// <para>
+/// While a context for text is on top of the stack, a chat box for example, <see cref="Text"/> has what was typed in the
+/// frame. <see cref="WantsTextInput"/> says when the window should ask the OS for it.
 /// </para>
 /// <para>
 /// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>
@@ -80,6 +84,9 @@ public sealed partial class InputService
     /// <see cref="InputOptions.InitialContexts"/> has more than 16 names, or one that is <see langword="null"/>, isn't a
     /// context of the map or is there twice. The message names the first of them.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="InputOptions.TextCapacityBytes"/> is below 1,024 or above 1,048,576.
+    /// </exception>
     public InputService(InputOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -89,6 +96,7 @@ public sealed partial class InputService
         _mapContexts = _contexts.Add(_map);
         _stack.AddRange(initialContexts.Select(place => _mapContexts[place]));
         _devices = new InputDevices(options.Window);
+        _text = new FrameText(options.TextCapacityBytes);
         _evaluator = CreateEvaluator();
         _frame = new InputView(this, InputViewKind.Frame);
         _fixed = new InputView(this, InputViewKind.FixedStep);
@@ -167,7 +175,7 @@ public sealed partial class InputService
 
     /// <summary>
     /// Starts a frame: applies one pump's events, in their order, to the state of the keyboard and the mouse and to the
-    /// button actions in <see cref="Frame"/>, then works out its axis actions.
+    /// button actions in <see cref="Frame"/>, then works out its axis actions. Takes the pump's text into <see cref="Text"/>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -182,7 +190,7 @@ public sealed partial class InputService
     /// </para>
     /// <para>
     /// When the input window loses the focus, gets it back or is restored, everything held is released at that place in
-    /// the order. While it doesn't have the focus, presses, motion and wheel amounts are ignored.
+    /// the order. While it doesn't have the focus, presses, motion, wheel amounts and text are ignored.
     /// </para>
     /// <para>Allocates nothing, whatever the size of the batch.</para>
     /// </remarks>
@@ -192,15 +200,16 @@ public sealed partial class InputService
     /// <param name="frameDelta">The time since the last frame, zero or more. Checked, and not used yet.</param>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="frameDelta"/> is negative. No event was applied, <see cref="Frame"/> reads as before, the frame
-    /// doesn't count, and a skip noted by <see cref="MarkBatchesSkipped"/> still stands.
+    /// <paramref name="frameDelta"/> is negative. No event was applied, <see cref="Frame"/> and <see cref="Text"/> read as
+    /// before, the frame doesn't count, and a skip noted by <see cref="MarkBatchesSkipped"/> still stands.
     /// </exception>
     public void BeginFrame(PlatformEventBatch events, TimeSpan frameDelta)
     {
         _owner.ThrowIfNotCurrentThread("InputService.BeginFrame");
         ArgumentOutOfRangeException.ThrowIfLessThan(frameDelta, TimeSpan.Zero);
         _evaluator.BeginFrame();
-        ActionListener listener = new(_evaluator);
+        _text.Clear();
+        ActionListener listener = new(_evaluator, IsTextOnTop ? _text : null);
         _devices.Apply(events, ref listener);
         _evaluator.EndFrame(_devices.Motion, _devices.Wheel, _devices.Mouse.Position);
         _frameCount++;
@@ -248,7 +257,8 @@ public sealed partial class InputService
     /// </para>
     /// <para>
     /// <see cref="Frame"/> and <see cref="Fixed"/> change at once, to an interval without events: no edges, no motion and no
-    /// wheel amounts. What no fixed step has had yet is forgotten, and so is a part of a wheel notch. The mouse's position is
+    /// wheel amounts, and <see cref="Text"/> is empty. What no fixed step has had yet is forgotten, and so is a part of a wheel
+    /// notch. The mouse's position is
     /// kept, and an axis bound to it reads it. The context stack is the current one: after a <see cref="PopContext"/>, the
     /// context's actions read idle at once and make no release edge.
     /// </para>
@@ -262,6 +272,7 @@ public sealed partial class InputService
     {
         _owner.ThrowIfNotCurrentThread("InputService.Rebase");
         _evaluator.Rebase(_devices.Mouse.Position);
+        _text.Clear();
     }
 
     /// <summary>
@@ -317,7 +328,7 @@ public sealed partial class InputService
     /// <para>
     /// The actions then start over as with <see cref="Rebase"/>, even when the map is the current one. So a new map never
     /// triggers an action by itself: a key or mouse button that is down drives no action until it has been released and
-    /// pressed again, and what no fixed step has had yet is forgotten.
+    /// pressed again, what no fixed step has had yet is forgotten, and <see cref="Text"/> is empty.
     /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
@@ -338,6 +349,7 @@ public sealed partial class InputService
         _map = map;
         KeepContextsOfMap();
         _evaluator = CreateEvaluator();
+        _text.Clear();
     }
 
     /// <summary>Looks up a button action by name.</summary>
@@ -493,7 +505,7 @@ public sealed partial class InputService
         return new ActionId(slot, _token, actual);
     }
 
-    private readonly struct ActionListener(ActionEvaluator evaluator) : IControlListener
+    private readonly struct ActionListener(ActionEvaluator evaluator, FrameText? text) : IControlListener
     {
         public void KeyChanged(Scancode scancode, Keycode keycode, bool isDown) =>
             evaluator.ChangeKey(scancode, keycode, isDown);
@@ -503,5 +515,7 @@ public sealed partial class InputService
         public void KeyRepeated(Scancode scancode, Keycode keycode) => evaluator.RepeatKey(scancode, keycode);
 
         public void WheelTurned(Vector2 amounts) => evaluator.TurnWheel(amounts);
+
+        public void TextEntered(ReadOnlySpan<byte> utf8) => text?.Append(utf8);
     }
 }

@@ -6,7 +6,8 @@ using BrutalEngine.Platform;
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// The settings of an <see cref="InputService"/>: the map and the contexts it starts with, and the window it reads.
+/// The settings of an <see cref="InputService"/>: the map and the contexts it starts with, the window it reads, and how much
+/// text a frame has.
 /// </summary>
 /// <remarks>
 /// An immutable record, safe to use from any thread while no thread changes the list in <see cref="InitialContexts"/>.
@@ -19,7 +20,7 @@ public sealed record InputOptions
     public required InputMap Map { get; init; }
 
     /// <summary>
-    /// The input window: key and button presses, motion and wheel amounts count only from this window, or from an event
+    /// The input window: key and button presses, motion, wheel amounts and text count only from this window, or from an event
     /// that names no window, and only while this window has the focus.
     /// </summary>
     /// <value>Default, <c>default(WindowId)</c>, makes every window the input window.</value>
@@ -33,9 +34,16 @@ public sealed record InputOptions
     /// </value>
     public IReadOnlyList<string>? InitialContexts { get; init; }
 
+    /// <summary>The most bytes that <see cref="InputService.Text"/> has in one frame. A character takes 1 to 4.</summary>
+    /// <value>Default, 8192. From 1,024 to 1,048,576. The service allocates them once, when it is created.</value>
+    public int TextCapacityBytes { get; init; } = 8192;
+
     /// <summary>Checks the options. Safe to call from any thread.</summary>
     /// <returns>The place in the map of each context in the stack at the start, the bottom first.</returns>
     /// <exception cref="ArgumentNullException"><see cref="Map"/> is <see langword="null"/>. The message names it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="TextCapacityBytes"/> is out of its range. The message names it and the range.
+    /// </exception>
     /// <exception cref="ArgumentException">
     /// <see cref="InitialContexts"/> has more than 16 names, or one that is <see langword="null"/>, unknown or there twice.
     /// The message names the first of them.
@@ -46,6 +54,12 @@ public sealed record InputOptions
         if (Map is null)
         {
             throw new ArgumentNullException(Parameter, "InputOptions.Map must not be null.");
+        }
+
+        if (TextCapacityBytes is < 1024 or > 1_048_576)
+        {
+            throw new ArgumentOutOfRangeException(
+                Parameter, TextCapacityBytes, "InputOptions.TextCapacityBytes must be from 1,024 to 1,048,576.");
         }
 
         if (InitialContexts is null)

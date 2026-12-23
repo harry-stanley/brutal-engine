@@ -1,16 +1,17 @@
+using System;
 using System.Numerics;
 using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// Told about each key and mouse button that goes down or up while a batch is applied, about the repeats of held keys, and
-/// about the wheel.
+/// Told about each key and mouse button that goes down or up while a batch is applied, about the repeats of held keys, about
+/// the wheel, and about text.
 /// </summary>
 /// <remarks>
 /// <para>
-/// What an implementation may rely on: there is one call per change, repeat or turn, made at its place in the order of the
-/// events. A control that changes several times in a batch gets a call each time, so its calls for a change alternate
+/// What an implementation may rely on: there is one call per change, repeat, turn or text, made at its place in the order of
+/// the events. A control that changes several times in a batch gets a call each time, so its calls for a change alternate
 /// between down and up. Any other event makes no call. At each call <see cref="InputDevices"/> already has what the call is
 /// about and nothing later, so reading it gives the state right after the event.
 /// </para>
@@ -43,4 +44,8 @@ internal interface IControlListener
     /// <summary>The wheel turned. <see cref="InputDevices.Wheel"/> already has the amounts.</summary>
     /// <param name="amounts">The amounts of this event alone, both finite. Either can be 0.</param>
     public void WheelTurned(Vector2 amounts);
+
+    /// <summary>Text was typed, which changes nothing in <see cref="InputDevices"/>.</summary>
+    /// <param name="utf8">The text of this event alone. Valid during the call.</param>
+    public void TextEntered(ReadOnlySpan<byte> utf8);
 }
