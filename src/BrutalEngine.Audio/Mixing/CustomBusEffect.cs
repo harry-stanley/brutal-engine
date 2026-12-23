@@ -17,7 +17,8 @@ namespace BrutalEngine.Audio.Mixing;
 /// </para>
 /// <para>
 /// Threading: as every <see cref="BusEffect"/>. The audio thread publishes the exception with one release write, at most once,
-/// and the owner thread logs it in <see cref="Report"/>.
+/// and the owner thread logs it in <see cref="Report"/>. What the disposal throws waits for that too: the log can throw, and
+/// must not keep the other effects and the native memory from being freed.
 /// </para>
 /// </remarks>
 internal sealed class CustomBusEffect : BusEffect
@@ -28,6 +29,7 @@ internal sealed class CustomBusEffect : BusEffect
     private bool _needsReset = true;
     private bool _isBypassed;
     private Exception? _failure;
+    private Exception? _disposalFailure;
 
     /// <summary>Takes over an effect.</summary>
     /// <param name="effect">The game's effect, which is disposed with this one. The caller prepares it before its first block.</param>
@@ -45,14 +47,24 @@ internal sealed class CustomBusEffect : BusEffect
     /// <summary>Gets whether it was disposed. Owner thread.</summary>
     internal bool IsDisposed { get; private set; }
 
-    /// <summary>Logs what the effect threw on the audio thread, once. Owner thread. Allocates nothing if there is nothing.</summary>
+    /// <summary>
+    /// Logs what the effect threw on the audio thread and in its disposal, each once. Owner thread. Allocates nothing if there is
+    /// nothing. When the log throws, because a sink of it has no memory left, the next call logs what is left.
+    /// </summary>
     internal void Report()
     {
         if (Volatile.Read(ref _failure) is { } exception)
         {
+            _log.Error($"{_place} threw, so the slot passes sound through until the next ApplySetup: {ExceptionText.Full(exception)}");
+
             // The audio thread never writes it again.
             _failure = null;
-            _log.Error($"{_place} threw, so the slot passes sound through until the next ApplySetup: {ExceptionText.Full(exception)}");
+        }
+
+        if (_disposalFailure is { } thrown)
+        {
+            _log.Error($"{_place} threw when it was disposed: {ExceptionText.Full(thrown)}");
+            _disposalFailure = null;
         }
     }
 
@@ -102,11 +114,11 @@ internal sealed class CustomBusEffect : BusEffect
         {
             _effect.Dispose();
         }
-#pragma warning disable CA1031 // One effect's bug must not keep the others and the native memory from being freed (docs/design/audio.md section 9): any exception is logged instead.
+#pragma warning disable CA1031 // One effect's bug must not keep the others and the native memory from being freed (docs/design/audio.md section 9): any exception is logged later instead.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            _log.Error($"{_place} threw when it was disposed: {ExceptionText.Full(exception)}");
+            _disposalFailure = exception;
         }
     }
 }

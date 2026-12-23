@@ -253,8 +253,8 @@ public sealed class AudioEngine : IAudioEngine
 
         Collect();
         _effects.CollectDone();
-        ReportCustomEffects();
         _time = _mixer.NextFrame;
+        ReportCustomEffects();
     }
 
     /// <inheritdoc />
@@ -468,6 +468,9 @@ public sealed class AudioEngine : IAudioEngine
     /// <exception cref="InvalidOperationException">
     /// Called by a factory of a custom effect or by its <see cref="IAudioEffect.Prepare"/>; nothing is freed then.
     /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// A custom effect threw, and a sink of the logger had no memory left for that. Everything is freed all the same.
+    /// </exception>
     public void Dispose()
     {
         _owner.ThrowIfNotCurrentThread("AudioEngine.Dispose");
@@ -486,12 +489,12 @@ public sealed class AudioEngine : IAudioEngine
         _sources.Dispose();
         _mixer.Buses.Dispose();
         _effects.Dispose();
-        ReportCustomEffects();
         _voices.Dispose();
         _mixer.Dispose();
         _staging.Dispose();
         _events.Dispose();
         _commands.Dispose();
+        ReportCustomEffects();
     }
 
     /// <summary>Gets the options the engine was created with.</summary>
@@ -664,7 +667,8 @@ public sealed class AudioEngine : IAudioEngine
     }
 
     // Comes after what is replaced was disposed, so that the engine lets go of a game's object in the same update. What an
-    // effect threw in its last block can be read by then.
+    // effect threw in its last block can be read by then. It is the last thing an update and the engine's disposal do, because it
+    // throws when a sink of the logger runs out of memory; the next update then reports what is left.
     private void ReportCustomEffects()
     {
         foreach (CustomBusEffect effect in _customEffects)

@@ -102,7 +102,8 @@ public interface IAudioEngine : IDisposable
     /// <exception cref="OutOfMemoryException">
     /// The stops of disposed clips were more than the queue holds, and it couldn't grow. The calls made before are handed to
     /// the mixer all the same. The next update stops the voices that are left, and until then the finished voices keep
-    /// their slots and clips, and <see cref="Time"/> stays as it was.
+    /// their slots and clips, and <see cref="Time"/> stays as it was. Or a custom effect threw, and a sink of the logger had no
+    /// memory left for that: the update is done all the same, and the next one logs it.
     /// </exception>
     public void Update();
 

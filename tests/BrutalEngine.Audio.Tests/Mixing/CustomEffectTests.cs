@@ -292,7 +292,7 @@ public sealed class CustomEffectTests
                 "Error Audio: The custom effect 'echo' in slot 0 of bus 'music' threw when it was disposed: System.NotSupportedException: echo can't Dispose.",
                 "Error Audio: The custom effect 'echo' in slot 3 of bus 'music' threw when it was disposed: System.NotSupportedException: echo can't Dispose.",
             ],
-            rig.Log.Select(line => line.Split('\n')[0].TrimEnd('\r')));
+            rig.Log.Select(FirstLine));
     }
 
     [Theory]
@@ -357,6 +357,86 @@ public sealed class CustomEffectTests
         Assert.Equal([1, 1], made.Select(effect => effect.Disposals));
         string what = method == "Process" ? ", so the slot passes sound through until the next ApplySetup" : " when it was disposed";
         Assert.Equal([$"{Threw(0)}{what}: {typeof(UnreadableException)}"], rig.Log);
+    }
+
+    [Theory]
+    [InlineData("Update")]
+    [InlineData("ApplySetup")]
+    [InlineData("Dispose")]
+    public void DisposeAndLogThrow_OthersAreDisposed(string when)
+    {
+        // The effects in slots 0 and 3 throw when they are disposed, and the log has no room for it. The limiter between them has
+        // native memory, and so have the buses.
+        List<GameEffect> made = [];
+        Dictionary<string, Func<IAudioEffect>> factories = Factory("echo", () => Keep(made, new GameEffect("echo", [], "Dispose")));
+        factories.Add("crush", () => Keep(made, new GameEffect("crush", [])));
+        factories.Add("bad", () => throw new NotSupportedException("The factory can't."));
+        AudioMixerSetup setup = Music(_echo, At(AudioEffectKind.Limiter, 1), AudioEffectSettings.Custom("crush"), _echo);
+        using EngineRig rig = new();
+        int blocks = rig.EngineMemory.LiveAllocationCount;
+        if (when == "ApplySetup")
+        {
+            rig.LogIsFull = true;
+            _ = Assert.Throws<NotSupportedException>(
+                () => rig.Apply(new() { Buses = [.. setup.Buses, new() { Name = "ui", Effects = [AudioEffectSettings.Custom("bad")] }] }, factories));
+        }
+        else
+        {
+            Assert.True(rig.Apply(setup, factories).IsSuccess);
+            rig.Engine.Update();
+            _ = rig.Render(256);
+            if (when == "Update")
+            {
+                Assert.True(rig.Apply(Music()).IsSuccess);
+                rig.Engine.Update();
+                _ = rig.Render(256);
+            }
+
+            rig.LogIsFull = true;
+            _ = Assert.Throws<InsufficientMemoryException>(when == "Update" ? rig.Engine.Update : rig.Engine.Dispose);
+        }
+
+        Assert.Equal([1, 1, 1], made.Select(effect => effect.Disposals));
+        Assert.Equal(when == "Dispose" ? 0 : blocks, rig.EngineMemory.LiveAllocationCount);
+        if (when != "Dispose")
+        {
+            // All but the lines is done, and the next update with room for them writes them, once.
+            Assert.Equal(new AudioTime(when == "Update" ? 512 : 0), rig.Engine.Time);
+            rig.LogIsFull = false;
+            rig.Engine.Update();
+            rig.Engine.Update();
+            Assert.Equal(
+                [
+                    $"{Threw(0)} when it was disposed: System.NotSupportedException: echo can't Dispose.",
+                    $"{Threw(3)} when it was disposed: System.NotSupportedException: echo can't Dispose.",
+                ],
+                rig.Log.Select(FirstLine));
+        }
+    }
+
+    [Fact]
+    public void ThrowsInABlockAndInDispose_LogsBoth()
+    {
+        // The log has no room when the update first reports the block.
+        EngineRig rig = new();
+        using (rig)
+        {
+            Dictionary<string, Func<IAudioEffect>> factories = Factory(
+                "echo", () => new GameEffect("echo", [], "Process") { InDispose = () => throw new NotSupportedException("echo can't Dispose.") });
+            Assert.True(rig.Apply(Music(_echo), factories).IsSuccess);
+            rig.Engine.Update();
+            _ = rig.Render(512);
+            rig.LogIsFull = true;
+            _ = Assert.Throws<InsufficientMemoryException>(rig.Engine.Update);
+            rig.LogIsFull = false;
+        }
+
+        Assert.Equal(
+            [
+                $"{Threw(0)}, so the slot passes sound through until the next ApplySetup: System.NotSupportedException: echo can't Process 512.",
+                $"{Threw(0)} when it was disposed: System.NotSupportedException: echo can't Dispose.",
+            ],
+            rig.Log.Select(FirstLine));
     }
 
     [Fact]
@@ -464,6 +544,8 @@ public sealed class CustomEffectTests
     private static Dictionary<string, Func<IAudioEffect>> Factory(string name, Func<IAudioEffect> make) => new() { [name] = make };
 
     private static string Threw(int slot) => $"Error Audio: The custom effect 'echo' in slot {slot} of bus 'music' threw";
+
+    private static string FirstLine(string entry) => entry.Split('\n')[0].TrimEnd('\r');
 
     private static GameEffect Keep(List<GameEffect> made, GameEffect effect)
     {
