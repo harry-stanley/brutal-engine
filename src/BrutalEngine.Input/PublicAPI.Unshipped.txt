@@ -19,6 +19,17 @@ BrutalEngine.Input.Axis2DAction.Id.get -> BrutalEngine.Input.ActionId
 BrutalEngine.Input.AxisComponent
 BrutalEngine.Input.AxisComponent.X = 0 -> BrutalEngine.Input.AxisComponent
 BrutalEngine.Input.AxisComponent.Y = 1 -> BrutalEngine.Input.AxisComponent
+BrutalEngine.Input.BindingSlot
+BrutalEngine.Input.BindingSlot.Action.get -> BrutalEngine.Input.ActionId
+BrutalEngine.Input.BindingSlot.Action.init -> void
+BrutalEngine.Input.BindingSlot.Binding.get -> int
+BrutalEngine.Input.BindingSlot.Binding.init -> void
+BrutalEngine.Input.BindingSlot.BindingSlot() -> void
+BrutalEngine.Input.BindingSlot.BindingSlot(BrutalEngine.Input.ActionId Action, int Binding, BrutalEngine.Input.CompositePart Part) -> void
+BrutalEngine.Input.BindingSlot.Deconstruct(out BrutalEngine.Input.ActionId Action, out int Binding, out BrutalEngine.Input.CompositePart Part) -> void
+BrutalEngine.Input.BindingSlot.Equals(BrutalEngine.Input.BindingSlot other) -> bool
+BrutalEngine.Input.BindingSlot.Part.get -> BrutalEngine.Input.CompositePart
+BrutalEngine.Input.BindingSlot.Part.init -> void
 BrutalEngine.Input.ButtonAction
 BrutalEngine.Input.ButtonAction.ButtonAction() -> void
 BrutalEngine.Input.ButtonAction.Equals(BrutalEngine.Input.ButtonAction other) -> bool
@@ -168,6 +179,7 @@ BrutalEngine.Input.InputService.PopContext(BrutalEngine.Input.InputContextId exp
 BrutalEngine.Input.InputService.PushContext(BrutalEngine.Input.InputContextId context) -> void
 BrutalEngine.Input.InputService.Rebase() -> void
 BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
+BrutalEngine.Input.InputService.StartRebind(BrutalEngine.Input.RebindRequest! request) -> BrutalEngine.Input.RebindOperation!
 BrutalEngine.Input.InputService.Text.get -> System.ReadOnlySpan<byte>
 BrutalEngine.Input.InputService.TruncatedTextCount.get -> long
 BrutalEngine.Input.InputService.TryGetAction(string! name, out BrutalEngine.Input.ActionId action) -> bool
@@ -201,9 +213,34 @@ BrutalEngine.Input.ProcessorKind.Invert = 3 -> BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.ProcessorKind.None = 0 -> BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.ProcessorKind.Normalize = 4 -> BrutalEngine.Input.ProcessorKind
 BrutalEngine.Input.ProcessorKind.Scale = 2 -> BrutalEngine.Input.ProcessorKind
+BrutalEngine.Input.RebindKeyMode
+BrutalEngine.Input.RebindKeyMode.Keycode = 1 -> BrutalEngine.Input.RebindKeyMode
+BrutalEngine.Input.RebindKeyMode.Scancode = 0 -> BrutalEngine.Input.RebindKeyMode
+BrutalEngine.Input.RebindOperation
+BrutalEngine.Input.RebindOperation.Cancel() -> void
+BrutalEngine.Input.RebindOperation.Control.get -> BrutalEngine.Input.InputControl
+BrutalEngine.Input.RebindOperation.Request.get -> BrutalEngine.Input.RebindRequest!
+BrutalEngine.Input.RebindOperation.State.get -> BrutalEngine.Input.RebindState
+BrutalEngine.Input.RebindRequest
+BrutalEngine.Input.RebindRequest.<Clone>$() -> BrutalEngine.Input.RebindRequest!
+BrutalEngine.Input.RebindRequest.CancelControls.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputControl>!
+BrutalEngine.Input.RebindRequest.CancelControls.init -> void
+BrutalEngine.Input.RebindRequest.Equals(BrutalEngine.Input.RebindRequest? other) -> bool
+BrutalEngine.Input.RebindRequest.ExcludedControls.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.InputControl>!
+BrutalEngine.Input.RebindRequest.ExcludedControls.init -> void
+BrutalEngine.Input.RebindRequest.KeyMode.get -> BrutalEngine.Input.RebindKeyMode
+BrutalEngine.Input.RebindRequest.KeyMode.init -> void
+BrutalEngine.Input.RebindRequest.RebindRequest() -> void
+BrutalEngine.Input.RebindRequest.Slot.get -> BrutalEngine.Input.BindingSlot
+BrutalEngine.Input.RebindRequest.Slot.init -> void
+BrutalEngine.Input.RebindState
+BrutalEngine.Input.RebindState.Cancelled = 2 -> BrutalEngine.Input.RebindState
+BrutalEngine.Input.RebindState.Completed = 1 -> BrutalEngine.Input.RebindState
+BrutalEngine.Input.RebindState.Listening = 0 -> BrutalEngine.Input.RebindState
 override BrutalEngine.Input.ActionId.GetHashCode() -> int
 override BrutalEngine.Input.Axis1DAction.GetHashCode() -> int
 override BrutalEngine.Input.Axis2DAction.GetHashCode() -> int
+override BrutalEngine.Input.BindingSlot.GetHashCode() -> int
 override BrutalEngine.Input.ButtonAction.GetHashCode() -> int
 override BrutalEngine.Input.CompositeControl.GetHashCode() -> int
 override BrutalEngine.Input.InputActionDefinition.Equals(object? obj) -> bool
@@ -226,12 +263,17 @@ override BrutalEngine.Input.InputOptions.GetHashCode() -> int
 override BrutalEngine.Input.InputOptions.ToString() -> string!
 override BrutalEngine.Input.InputProcessor.GetHashCode() -> int
 override BrutalEngine.Input.MouseSnapshot.GetHashCode() -> int
+override BrutalEngine.Input.RebindRequest.Equals(object? obj) -> bool
+override BrutalEngine.Input.RebindRequest.GetHashCode() -> int
+override BrutalEngine.Input.RebindRequest.ToString() -> string!
 static BrutalEngine.Input.ActionId.operator !=(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.ActionId.operator ==(BrutalEngine.Input.ActionId left, BrutalEngine.Input.ActionId right) -> bool
 static BrutalEngine.Input.Axis1DAction.operator !=(BrutalEngine.Input.Axis1DAction left, BrutalEngine.Input.Axis1DAction right) -> bool
 static BrutalEngine.Input.Axis1DAction.operator ==(BrutalEngine.Input.Axis1DAction left, BrutalEngine.Input.Axis1DAction right) -> bool
 static BrutalEngine.Input.Axis2DAction.operator !=(BrutalEngine.Input.Axis2DAction left, BrutalEngine.Input.Axis2DAction right) -> bool
 static BrutalEngine.Input.Axis2DAction.operator ==(BrutalEngine.Input.Axis2DAction left, BrutalEngine.Input.Axis2DAction right) -> bool
+static BrutalEngine.Input.BindingSlot.operator !=(BrutalEngine.Input.BindingSlot left, BrutalEngine.Input.BindingSlot right) -> bool
+static BrutalEngine.Input.BindingSlot.operator ==(BrutalEngine.Input.BindingSlot left, BrutalEngine.Input.BindingSlot right) -> bool
 static BrutalEngine.Input.ButtonAction.operator !=(BrutalEngine.Input.ButtonAction left, BrutalEngine.Input.ButtonAction right) -> bool
 static BrutalEngine.Input.ButtonAction.operator ==(BrutalEngine.Input.ButtonAction left, BrutalEngine.Input.ButtonAction right) -> bool
 static BrutalEngine.Input.CompositeControl.operator !=(BrutalEngine.Input.CompositeControl left, BrutalEngine.Input.CompositeControl right) -> bool
@@ -268,12 +310,16 @@ static BrutalEngine.Input.InputProcessor.operator !=(BrutalEngine.Input.InputPro
 static BrutalEngine.Input.InputProcessor.operator ==(BrutalEngine.Input.InputProcessor left, BrutalEngine.Input.InputProcessor right) -> bool
 static BrutalEngine.Input.MouseSnapshot.operator !=(BrutalEngine.Input.MouseSnapshot left, BrutalEngine.Input.MouseSnapshot right) -> bool
 static BrutalEngine.Input.MouseSnapshot.operator ==(BrutalEngine.Input.MouseSnapshot left, BrutalEngine.Input.MouseSnapshot right) -> bool
+static BrutalEngine.Input.RebindRequest.operator !=(BrutalEngine.Input.RebindRequest? left, BrutalEngine.Input.RebindRequest? right) -> bool
+static BrutalEngine.Input.RebindRequest.operator ==(BrutalEngine.Input.RebindRequest? left, BrutalEngine.Input.RebindRequest? right) -> bool
 ~override BrutalEngine.Input.ActionId.Equals(object obj) -> bool
 ~override BrutalEngine.Input.ActionId.ToString() -> string
 ~override BrutalEngine.Input.Axis1DAction.Equals(object obj) -> bool
 ~override BrutalEngine.Input.Axis1DAction.ToString() -> string
 ~override BrutalEngine.Input.Axis2DAction.Equals(object obj) -> bool
 ~override BrutalEngine.Input.Axis2DAction.ToString() -> string
+~override BrutalEngine.Input.BindingSlot.Equals(object obj) -> bool
+~override BrutalEngine.Input.BindingSlot.ToString() -> string
 ~override BrutalEngine.Input.ButtonAction.Equals(object obj) -> bool
 ~override BrutalEngine.Input.ButtonAction.ToString() -> string
 ~override BrutalEngine.Input.CompositeControl.Equals(object obj) -> bool
