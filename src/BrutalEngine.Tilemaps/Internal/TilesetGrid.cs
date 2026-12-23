@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Graphics;
@@ -21,27 +22,35 @@ internal readonly record struct TilesetGrid(int Columns, int TileCount)
     private const int MaxTexels = 4_096;
     private const int MaxTileCount = 65_536;
     private const int MaxOffset = 65_536;
+    private const int MaxFrames = 1_024;
+    private const int MaxDurationMs = 86_400_000;
 
     /// <summary>Checks a tileset's options and works out its grid.</summary>
     /// <param name="options">The options. Nothing of them is kept or changed.</param>
     /// <returns>The grid, with <see cref="TilesetOptions.Columns"/> and <see cref="TilesetOptions.TileCount"/> filled in.</returns>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// A number is outside its range, whatever the texture's size is.
+    /// A number is outside its range, whatever the texture's size is. For the tile of a definition or of a frame, the range
+    /// is that of the tileset's tiles.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// The name is <see langword="null"/>, empty or too long; the texture is <see langword="null"/> or has another format;
-    /// or the grid doesn't fit the texture, or has more than 65,536 tiles and no count is given.
+    /// the grid doesn't fit the texture, or has more than 65,536 tiles and no count is given; the list of definitions, one
+    /// of them, its class or its list of frames is <see langword="null"/>; or two definitions describe the same tile.
     /// </exception>
     /// <remarks>
     /// <para>
-    /// The members are checked in the order in which <see cref="TilesetOptions"/> declares them, and the first mistake
-    /// is thrown. That the grid has room for one tile is checked before <see cref="TilesetOptions.Columns"/>. The message
-    /// names the tileset and the member.
+    /// The members are checked in the order in which <see cref="TilesetOptions"/> declares them, the definitions one after
+    /// the other and each in the order of <see cref="TileDefinition"/>, and the first mistake is thrown. That the grid has
+    /// room for one tile is checked before <see cref="TilesetOptions.Columns"/>. The message names the tileset, the member
+    /// and, in <see cref="TilesetOptions.Tiles"/>, its index.
     /// </para>
     /// <para>
-    /// <see cref="TilesetOptions.TextureHandle"/> and <see cref="TilesetOptions.Tiles"/> aren't read.
+    /// <see cref="TilesetOptions.TextureHandle"/>, <see cref="TileDefinition.Collision"/> and
+    /// <see cref="TileDefinition.Properties"/> aren't read. Each list is read once: its count, then its items by index up
+    /// to that count. What a list throws comes out as it is. A caller that keeps the definitions copies the lists first and
+    /// has the copies checked, because a list can hold something else when it's read again.
     /// </para>
-    /// <para>Any thread. Allocates only for an exception.</para>
+    /// <para>Any thread. Allocates to find tiles that are described twice, and for an exception.</para>
     /// </remarks>
     internal static TilesetGrid Resolve(TilesetOptions options)
     {
@@ -72,6 +81,7 @@ internal readonly record struct TilesetGrid(int Columns, int TileCount)
         TilesetGrid grid = Cut(options, options.Texture);
         CheckRange(options, nameof(options.OffsetX), options.OffsetX, -MaxOffset, MaxOffset);
         CheckRange(options, nameof(options.OffsetY), options.OffsetY, -MaxOffset, MaxOffset);
+        CheckDefinitions(options, grid.TileCount);
         return grid;
     }
 
@@ -123,6 +133,72 @@ internal readonly record struct TilesetGrid(int Columns, int TileCount)
     // The texel at which the last of a number of tiles ends on an axis.
     private static long EndOf(TilesetOptions options, long tiles, long tile) =>
         options.Margin + (tiles * (tile + options.Spacing)) - options.Spacing;
+
+    private static void CheckDefinitions(TilesetOptions options, int tileCount)
+    {
+        if (options.Tiles is null)
+        {
+            throw Invalid(options, $"Tiles is null, expected a list, empty for no definitions");
+        }
+
+        // The index of the definition of each tile described so far. A tile named twice ends the loop, so it never has more
+        // entries than the tileset has tiles, however long the list is.
+        Dictionary<int, int> described = [];
+        int count = options.Tiles.Count;
+        for (int i = 0; i < count; i++)
+        {
+            TileDefinition definition = options.Tiles[i];
+            if (definition is null)
+            {
+                throw Invalid(options, $"Tiles[{i}] is null");
+            }
+
+            if (definition.Tile < 0 || definition.Tile >= tileCount)
+            {
+                throw OutOfRange(options, $"Tiles[{i}].Tile is {definition.Tile}, expected 0 to {tileCount - 1}");
+            }
+
+            if (!described.TryAdd(definition.Tile, i))
+            {
+                throw Invalid(options, $"Tiles[{i}].Tile is {definition.Tile}, which Tiles[{described[definition.Tile]}] describes already");
+            }
+
+            if (definition.Class is null)
+            {
+                throw Invalid(options, $"Tiles[{i}].Class is null, expected a text, empty for no class");
+            }
+
+            CheckFrames(options, i, definition.Frames, tileCount);
+        }
+    }
+
+    private static void CheckFrames(TilesetOptions options, int definition, IReadOnlyList<TileFrame> frames, int tileCount)
+    {
+        if (frames is null)
+        {
+            throw Invalid(options, $"Tiles[{definition}].Frames is null, expected a list, empty for a tile that isn't animated");
+        }
+
+        int count = frames.Count;
+        if (count > MaxFrames)
+        {
+            throw OutOfRange(options, $"Tiles[{definition}].Frames has {count} frames, expected at most {MaxFrames}");
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            TileFrame frame = frames[i];
+            if (frame.Tile < 0 || frame.Tile >= tileCount)
+            {
+                throw OutOfRange(options, $"Tiles[{definition}].Frames[{i}].Tile is {frame.Tile}, expected 0 to {tileCount - 1}");
+            }
+
+            if (frame.DurationMs is < 1 or > MaxDurationMs)
+            {
+                throw OutOfRange(options, $"Tiles[{definition}].Frames[{i}].DurationMs is {frame.DurationMs}, expected 1 to {MaxDurationMs}");
+            }
+        }
+    }
 
     private static void CheckRange(TilesetOptions options, string member, int value, int lowest, int highest)
     {

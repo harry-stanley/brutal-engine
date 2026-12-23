@@ -1,4 +1,6 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using BrutalEngine.Graphics;
@@ -10,8 +12,17 @@ namespace BrutalEngine.Tilemaps.Tests;
 /// <summary>The grid that a tileset's options give, and the options it refuses (docs/design/tilemaps.md section 2).</summary>
 public sealed class TilesetGridTests
 {
-    // Tiled's own example, 8 x 4 tiles.
-    private static readonly TilesetOptions _sheet = Sheet(137, 69, 16, 16, 1, 1);
+    // Tiled's own example, 8 x 4 tiles. The definitions hold the lowest and the highest tile and duration.
+    private static readonly TilesetOptions _sheet = Sheet(137, 69, 16, 16, 1, 1) with
+    {
+        Tiles =
+        [
+            new TileDefinition { Tile = 0 },
+            new TileDefinition { Tile = 31, Class = "Lava" },
+            new TileDefinition { Tile = 5, Frames = [new TileFrame(31, 1), new TileFrame(0, 86_400_000), new TileFrame(5, 100)] },
+            new TileDefinition { Tile = 7 },
+        ],
+    };
 
     // One mistake each, in the order in which they are looked for.
     private static readonly Mistake[] _mistakes =
@@ -42,6 +53,31 @@ public sealed class TilesetGridTests
             "TileCount is 33, so the last of 5 rows ends at texel 85, but the texture is 69 texels high"),
         new("offset x", static o => o with { OffsetX = 65_537 }, "OffsetX is 65537, expected -65536 to 65536", OutOfRange: true),
         new("offset y", static o => o with { OffsetY = 65_537 }, "OffsetY is 65537, expected -65536 to 65536", OutOfRange: true),
+        new("no list", static o => o with { Tiles = null! }, "Tiles is null, expected a list, empty for no definitions"),
+        new("no definition", static o => Define(o, 2, static _ => null!), "Tiles[2] is null"),
+        new("tile below", static o => Define(o, 2, static d => d with { Tile = -1 }), "Tiles[2].Tile is -1, expected 0 to 31", OutOfRange: true),
+        new("tile above", static o => Define(o, 2, static d => d with { Tile = 32 }), "Tiles[2].Tile is 32, expected 0 to 31", OutOfRange: true),
+        new("tile described twice", static o => Define(o, 2, static d => d with { Tile = 31 }), "Tiles[2].Tile is 31, which Tiles[1] describes already"),
+        new("no class", static o => Define(o, 2, static d => d with { Class = null! }), "Tiles[2].Class is null, expected a text, empty for no class"),
+        new(
+            "no frame list",
+            static o => Define(o, 2, static d => d with { Frames = null! }),
+            "Tiles[2].Frames is null, expected a list, empty for a tile that isn't animated"),
+        new(
+            "a frame too many",
+            static o => Define(o, 2, static d => d with { Frames = [.. Enumerable.Repeat(new TileFrame(32, 0), 1_025)] }),
+            "Tiles[2].Frames has 1025 frames, expected at most 1024",
+            OutOfRange: true),
+        new("frame tile below", static o => Frame(o, 1, static f => f with { Tile = -1 }), "Tiles[2].Frames[1].Tile is -1, expected 0 to 31", OutOfRange: true),
+        new("frame tile above", static o => Frame(o, 1, static f => f with { Tile = 32 }), "Tiles[2].Frames[1].Tile is 32, expected 0 to 31", OutOfRange: true),
+        new("frame too short", static o => Frame(o, 1, static f => f with { DurationMs = 0 }), "Tiles[2].Frames[1].DurationMs is 0, expected 1 to 86400000", OutOfRange: true),
+        new(
+            "frame too long",
+            static o => Frame(o, 1, static f => f with { DurationMs = 86_400_001 }),
+            "Tiles[2].Frames[1].DurationMs is 86400001, expected 1 to 86400000",
+            OutOfRange: true),
+        new("later frame", static o => Frame(o, 2, static f => f with { Tile = 40 }), "Tiles[2].Frames[2].Tile is 40, expected 0 to 31", OutOfRange: true),
+        new("later definition", static o => Define(o, 3, static d => d with { Tile = 40 }), "Tiles[3].Tile is 40, expected 0 to 31", OutOfRange: true),
     ];
 
     public static TheoryData<string> Mistakes => new(_mistakes.Select(static mistake => mistake.Name));
@@ -96,7 +132,7 @@ public sealed class TilesetGridTests
     [InlineData(3, 10, 3, 10)]
     public void Resolve_GivenNumbers(int givenColumns, int givenCount, int columns, int tileCount)
     {
-        TilesetOptions options = _sheet with { Columns = givenColumns, TileCount = givenCount };
+        TilesetOptions options = _sheet with { Columns = givenColumns, TileCount = givenCount, Tiles = [] };
 
         Assert.Equal(new TilesetGrid(columns, tileCount), TilesetGrid.Resolve(options));
     }
@@ -157,7 +193,7 @@ public sealed class TilesetGridTests
     [MemberData(nameof(Mistakes))]
     public void SeveralMistakes_TheFirstIsThrown(string first)
     {
-        // The last one is made first, so that one that replaces a value comes on top of the later ones.
+        // The last one is made first, so that one that replaces a whole list, or a value, comes on top of the later ones.
         TilesetOptions options = _sheet;
         int index = Array.FindIndex(_mistakes, candidate => candidate.Name == first);
         for (int i = _mistakes.Length - 1; i >= index; i--)
@@ -218,6 +254,36 @@ public sealed class TilesetGridTests
         }
     }
 
+    [Fact]
+    public void Frames_AtMost1024()
+    {
+        TilesetOptions options = Define(_sheet, 2, static d => d with { Frames = [.. Enumerable.Repeat(new TileFrame(5, 1), 1_024)] });
+
+        Assert.Equal(new TilesetGrid(8, 32), TilesetGrid.Resolve(options));
+    }
+
+    [Fact]
+    public void Lists_AreReadOnce()
+    {
+        ReadList<TileFrame> frames = new([new TileFrame(1, 100), new TileFrame(2, 100)]);
+        ReadList<TileDefinition> tiles = new([new TileDefinition { Tile = 3, Frames = frames }, new TileDefinition { Tile = 4 }]);
+
+        Assert.Equal(new TilesetGrid(8, 32), TilesetGrid.Resolve(_sheet with { Tiles = tiles }));
+        Assert.Equal(["Count", "0", "1"], frames.Reads);
+        Assert.Equal(["Count", "0", "1"], tiles.Reads);
+    }
+
+    [Fact]
+    public void ListThatThrows_ComesOutAsItIs()
+    {
+        // Both lists say that they have an item more than they do, as one that shrinks in between.
+        ReadList<TileFrame> frames = new([new TileFrame(1, 100)], extra: 1);
+        ReadList<TileDefinition> tiles = new([new TileDefinition { Tile = 3 }], extra: 1);
+
+        _ = Assert.Throws<IndexOutOfRangeException>(() => TilesetGrid.Resolve(_sheet with { Tiles = [new TileDefinition { Tile = 3, Frames = frames }] }));
+        _ = Assert.Throws<IndexOutOfRangeException>(() => TilesetGrid.Resolve(_sheet with { Tiles = tiles }));
+    }
+
     private static TilesetOptions Sheet(int width, int height, int tileWidth, int tileHeight, int margin, int spacing) => new()
     {
         Name = "ground",
@@ -238,6 +304,14 @@ public sealed class TilesetGridTests
         nameof(TilesetOptions.OffsetY) => options with { OffsetY = value },
         _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Not a member with a range."),
     };
+
+    // The options with one definition changed.
+    private static TilesetOptions Define(TilesetOptions options, int index, Func<TileDefinition, TileDefinition> change) =>
+        options with { Tiles = [.. options.Tiles.Select((definition, i) => i == index ? change(definition) : definition)] };
+
+    // The options with one frame of the third definition changed.
+    private static TilesetOptions Frame(TilesetOptions options, int index, Func<TileFrame, TileFrame> change) =>
+        Define(options, 2, definition => definition with { Frames = [.. definition.Frames.Select((frame, i) => i == index ? change(frame) : frame)] });
 
     private static void AssertThrows(TilesetOptions options, Mistake mistake)
     {
@@ -277,4 +351,32 @@ public sealed class TilesetGridTests
 
     // A mistake to make in the sheet's options, and what is said about it. OutOfRange: it's a number outside its range.
     private sealed record Mistake(string Name, Func<TilesetOptions, TilesetOptions> Make, string Problem, bool OutOfRange = false);
+
+    // Notes what is read of it.
+    private sealed class ReadList<T>(T[] items, int extra = 0) : IReadOnlyList<T>
+    {
+        public List<string> Reads { get; } = [];
+
+        public int Count
+        {
+            get
+            {
+                Reads.Add("Count");
+                return items.Length + extra;
+            }
+        }
+
+        public T this[int index]
+        {
+            get
+            {
+                Reads.Add(index.ToString(CultureInfo.InvariantCulture));
+                return items[index];
+            }
+        }
+
+        public IEnumerator<T> GetEnumerator() => throw new NotSupportedException("Read by index.");
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 }
