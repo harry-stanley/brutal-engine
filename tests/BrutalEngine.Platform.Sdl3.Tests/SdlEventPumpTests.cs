@@ -800,7 +800,7 @@ public sealed unsafe class SdlEventPumpTests
         PlatformEventBatch batch = pump.Pump();
 
         Assert.Equal(["Added 0", "Remapped 1", "Removed 2"], gamepads.Calls);
-        Assert.Empty(batch.Events.ToArray());
+        Assert.Equal(PlatformEventKind.GamepadButtonUp, Assert.Single(batch.Events.ToArray()).Kind);
     }
 
     // A display event pumped and not acknowledged, then a wait for a non-display event: the pump that hands out the
@@ -942,7 +942,7 @@ public sealed unsafe class SdlEventPumpTests
         Assert.Equal(0, allocated);
 
         // Every mapped type adds one event per round; the ignored types add none.
-        Assert.Equal(1001L * 29 * 1000, checksum);
+        Assert.Equal(1001L * 32 * 1000, checksum);
         Assert.Equal(0, pump.RefreshFailureCount);
         Assert.Equal(0, pump.Buffer.DeferredPumpCount);
     }
@@ -1078,12 +1078,14 @@ public sealed unsafe class SdlEventPumpTests
             PlatformEventKind.WindowDisplayChanged or PlatformEventKind.DisplayAdded or PlatformEventKind.DisplayRemoved
                 or PlatformEventKind.DisplayCurrentModeChanged => platformEvent.Display.Value,
             PlatformEventKind.WindowDisplayScaleChanged or PlatformEventKind.DisplayContentScaleChanged => platformEvent.Scale,
+            PlatformEventKind.GamepadButtonDown or PlatformEventKind.GamepadButtonUp => (float)platformEvent.GamepadButton.Button,
+            PlatformEventKind.GamepadAxisMotion => platformEvent.GamepadAxis.Value,
             _ => platformEvent.Timestamp,
         };
         return float.IsNaN(value) ? 1 : 0;
     }
 
-    // One SDL event of every type the translator maps (29), then two it ignores, for a live window and display.
+    // One SDL event of every type the translator maps (32), then two it ignores, for a live window and display.
     private static SdlEvent[] EveryKind(uint windowId, uint displayId)
     {
         SdlEventType[] windowTypes =
@@ -1119,7 +1121,10 @@ public sealed unsafe class SdlEventPumpTests
         events.Add(new SdlEvent { button = new SdlMouseButtonEvent { type = SdlEventType.MouseButtonDown, windowID = windowId, button = 1, clicks = 1, down = 1 } });
         events.Add(new SdlEvent { button = new SdlMouseButtonEvent { type = SdlEventType.MouseButtonUp, windowID = windowId, button = 1, clicks = 1 } });
         events.Add(new SdlEvent { wheel = new SdlMouseWheelEvent { type = SdlEventType.MouseWheel, windowID = windowId, y = 1f, direction = SdlMouseWheelDirection.Flipped } });
-        events.Add(new SdlEvent { type = SdlEventType.GamepadAxisMotion });
+        events.Add(new SdlEvent { gbutton = new SdlGamepadButtonEvent { type = SdlEventType.GamepadButtonDown, which = 1, button = 3, down = 1 } });
+        events.Add(new SdlEvent { gbutton = new SdlGamepadButtonEvent { type = SdlEventType.GamepadButtonUp, which = 1, button = 3 } });
+        events.Add(new SdlEvent { gaxis = new SdlGamepadAxisEvent { type = SdlEventType.GamepadAxisMotion, which = 1, axis = 5, value = 9000 } });
+        events.Add(new SdlEvent { type = SdlEventType.GamepadTouchpadDown });
         events.Add(new SdlEvent { type = SdlEventType.DropFile });
         return [.. events];
     }

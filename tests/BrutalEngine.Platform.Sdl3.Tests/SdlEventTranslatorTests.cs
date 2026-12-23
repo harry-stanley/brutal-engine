@@ -12,6 +12,7 @@ public sealed unsafe class SdlEventTranslatorTests
     // Literal inputs every row shares: distinct values, so a payload read from the wrong field shows.
     private const uint WindowIdValue = 7;
     private const uint DisplayIdValue = 5;
+    private const uint GamepadIdValue = 11;
     private const int Data1 = 640;
     private const int Data2 = 480;
     private const long Timestamp = 123_456_789;
@@ -21,6 +22,17 @@ public sealed unsafe class SdlEventTranslatorTests
 
     // "héllo" and its NUL, on the pinned heap so SDL events can point at it for the test run.
     private static readonly byte[] _hello = Pinned("h\u00E9llo\0"u8);
+
+    // The buttons in the order of SDL's numbers, 0 to 25 (Brutal.Sdl/Generated/Enums/SdlGamepadButton.gen.cs:11-36).
+    private static readonly GamepadButton[] _sdlGamepadButtons =
+    [
+        GamepadButton.South, GamepadButton.East, GamepadButton.West, GamepadButton.North, GamepadButton.Back,
+        GamepadButton.Guide, GamepadButton.Start, GamepadButton.LeftStick, GamepadButton.RightStick,
+        GamepadButton.LeftShoulder, GamepadButton.RightShoulder, GamepadButton.DpadUp, GamepadButton.DpadDown,
+        GamepadButton.DpadLeft, GamepadButton.DpadRight, GamepadButton.Misc1, GamepadButton.RightPaddle1,
+        GamepadButton.LeftPaddle1, GamepadButton.RightPaddle2, GamepadButton.LeftPaddle2, GamepadButton.Touchpad,
+        GamepadButton.Misc2, GamepadButton.Misc3, GamepadButton.Misc4, GamepadButton.Misc5, GamepadButton.Misc6,
+    ];
 
     // One row per SDL quit, window and display type the engine maps, with the kind written from the design's table
     // (docs/design/platform.md, "The event struct"), not from the code under test.
@@ -54,6 +66,9 @@ public sealed unsafe class SdlEventTranslatorTests
     [InlineData(SdlEventType.MouseButtonDown, PlatformEventKind.MouseButtonDown)]
     [InlineData(SdlEventType.MouseButtonUp, PlatformEventKind.MouseButtonUp)]
     [InlineData(SdlEventType.MouseWheel, PlatformEventKind.MouseWheel)]
+    [InlineData(SdlEventType.GamepadButtonDown, PlatformEventKind.GamepadButtonDown)]
+    [InlineData(SdlEventType.GamepadButtonUp, PlatformEventKind.GamepadButtonUp)]
+    [InlineData(SdlEventType.GamepadAxisMotion, PlatformEventKind.GamepadAxisMotion)]
     public void Translate_Table(SdlEventType type, PlatformEventKind kind)
     {
         PlatformEventBuffer buffer = NewBuffer();
@@ -132,10 +147,11 @@ public sealed unsafe class SdlEventTranslatorTests
     [InlineData(SdlEventType.MouseRemoved, WindowIdValue)]
     [InlineData(SdlEventType.JoystickAxisMotion, WindowIdValue)]
     [InlineData(SdlEventType.JoystickAdded, WindowIdValue)]
-    [InlineData(SdlEventType.GamepadAxisMotion, WindowIdValue)]
-    [InlineData(SdlEventType.GamepadButtonDown, WindowIdValue)]
     [InlineData(SdlEventType.GamepadAdded, WindowIdValue)]
+    [InlineData(SdlEventType.GamepadRemoved, WindowIdValue)]
+    [InlineData(SdlEventType.GamepadRemapped, WindowIdValue)]
     [InlineData(SdlEventType.GamepadTouchpadDown, WindowIdValue)]
+    [InlineData(SdlEventType.GamepadSensorUpdate, WindowIdValue)]
     [InlineData(SdlEventType.FingerDown, WindowIdValue)]
     [InlineData(SdlEventType.FingerMotion, WindowIdValue)]
     [InlineData(SdlEventType.PinchBegin, WindowIdValue)]
@@ -345,6 +361,73 @@ public sealed unsafe class SdlEventTranslatorTests
         Assert.Equal(new MouseMotionData(1f, 2f, 3f, 4f, expected), actual.MouseMotion);
     }
 
+    public static TheoryData<byte, GamepadButton> GamepadButtonNumbers
+    {
+        get
+        {
+            TheoryData<byte, GamepadButton> rows = [];
+            for (int i = 0; i < _sdlGamepadButtons.Length; i++)
+            {
+                rows.Add((byte)i, _sdlGamepadButtons[i]);
+            }
+
+            return rows;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(GamepadButtonNumbers))]
+    public void GamepadButtons_Translate(byte button, GamepadButton expected)
+    {
+        GamepadButtonData data = new(new GamepadId(GamepadIdValue), expected);
+
+        Assert.Equal(
+            PlatformEvent.CreateGamepadButton(new(PlatformEventKind.GamepadButtonDown, default, Timestamp), data),
+            TranslateOne(GamepadButtonEvent(SdlEventType.GamepadButtonDown, button)));
+        Assert.Equal(
+            PlatformEvent.CreateGamepadButton(new(PlatformEventKind.GamepadButtonUp, default, Timestamp), data),
+            TranslateOne(GamepadButtonEvent(SdlEventType.GamepadButtonUp, button)));
+    }
+
+    // Both ends, the values beside them and beside the middle, on every axis; a trigger has no negative side.
+    [Theory]
+    [InlineData((short)-32768, -1f, 0f)]
+    [InlineData((short)-32767, -1f, 0f)]
+    [InlineData((short)-1, -1f / 32767f, 0f)]
+    [InlineData((short)0, 0f, 0f)]
+    [InlineData((short)1, 1f / 32767f, 1f / 32767f)]
+    [InlineData((short)32767, 1f, 1f)]
+    public void GamepadAxes_Normalise(short value, float stick, float trigger)
+    {
+        GamepadAxis[] sticks = [GamepadAxis.LeftX, GamepadAxis.LeftY, GamepadAxis.RightX, GamepadAxis.RightY];
+        for (byte axis = 0; axis < 6; axis++)
+        {
+            // SDL's axes 4 and 5 are the triggers.
+            GamepadAxisData expected = axis < 4
+                ? new(new GamepadId(GamepadIdValue), sticks[axis], stick)
+                : new(new GamepadId(GamepadIdValue), axis == 4 ? GamepadAxis.LeftTrigger : GamepadAxis.RightTrigger, trigger);
+
+            PlatformEvent actual = TranslateOne(GamepadAxisEvent(axis, value));
+
+            Assert.Equal(PlatformEvent.CreateGamepadAxis(new(PlatformEventKind.GamepadAxisMotion, default, Timestamp), expected), actual);
+        }
+    }
+
+    // The first number behind SDL's last button and axis, and the highest one.
+    [Theory]
+    [InlineData((byte)26, (byte)6)]
+    [InlineData((byte)255, (byte)255)]
+    public void GamepadButtonOrAxis_WithoutAMember_AddsNothing(byte button, byte axis)
+    {
+        PlatformEventBuffer buffer = NewBuffer();
+        FakeScales scales = default;
+
+        Assert.False(SdlEventTranslator.TryAdd(GamepadButtonEvent(SdlEventType.GamepadButtonDown, button), buffer, Timestamp, ref scales));
+        Assert.False(SdlEventTranslator.TryAdd(GamepadButtonEvent(SdlEventType.GamepadButtonUp, button), buffer, Timestamp, ref scales));
+        Assert.False(SdlEventTranslator.TryAdd(GamepadAxisEvent(axis, 32767), buffer, Timestamp, ref scales));
+        Assert.Equal(0, buffer.Count);
+    }
+
     [Fact]
     public void TryAdd_NullBuffer_Throws()
     {
@@ -401,7 +484,8 @@ public sealed unsafe class SdlEventTranslatorTests
             SdlEventType.DisplayRemoved, SdlEventType.DisplayCurrentModeChanged, SdlEventType.DisplayContentScaleChanged,
             SdlEventType.KeyDown, SdlEventType.KeyUp, SdlEventType.TextInput, SdlEventType.MouseMotion,
             SdlEventType.MouseButtonDown, SdlEventType.MouseButtonUp, SdlEventType.MouseWheel,
-            SdlEventType.GamepadAxisMotion, SdlEventType.DropFile,
+            SdlEventType.GamepadButtonDown, SdlEventType.GamepadButtonUp, SdlEventType.GamepadAxisMotion,
+            SdlEventType.GamepadTouchpadDown, SdlEventType.DropFile,
         ];
         var events = new SdlEvent[types.Length];
         for (int i = 0; i < types.Length; i++)
@@ -553,6 +637,21 @@ public sealed unsafe class SdlEventTranslatorTests
             integer_y = (int)y,
         };
 
+    private static SdlEvent GamepadButtonEvent(SdlEventType type, byte button) =>
+        new()
+        {
+            gbutton = new SdlGamepadButtonEvent
+            {
+                type = type,
+                which = GamepadIdValue,
+                button = button,
+                down = type == SdlEventType.GamepadButtonDown ? (byte)1 : (byte)0,
+            },
+        };
+
+    private static SdlEvent GamepadAxisEvent(byte axis, short value) =>
+        new() { gaxis = new SdlGamepadAxisEvent { type = SdlEventType.GamepadAxisMotion, which = GamepadIdValue, axis = axis, value = value } };
+
     private static PlatformEvent TranslateOne(SdlEvent sdlEvent)
     {
         PlatformEventBuffer buffer = NewBuffer();
@@ -634,6 +733,14 @@ public sealed unsafe class SdlEventTranslatorTests
         {
             sdlEvent.wheel = WheelEvent(SdlMouseWheelDirection.Normal, 0.5f, -2f, windowId);
         }
+        else if (type is SdlEventType.GamepadButtonDown or SdlEventType.GamepadButtonUp)
+        {
+            sdlEvent = GamepadButtonEvent(type, 11);
+        }
+        else if (type == SdlEventType.GamepadAxisMotion)
+        {
+            sdlEvent = GamepadAxisEvent(3, -32768);
+        }
         else if (type == SdlEventType.WindowDisplayChanged)
         {
             // SDL sends the new display's id in data1 (SDL_video.c, SDL_CheckWindowDisplayChanged).
@@ -671,6 +778,10 @@ public sealed unsafe class SdlEventTranslatorTests
             PlatformEventKind.MouseButtonDown or PlatformEventKind.MouseButtonUp =>
                 PlatformEvent.CreateMouseButton(window, new MouseButtonData(MouseButton.Right, 2, 10.5f, 20.25f)),
             PlatformEventKind.MouseWheel => PlatformEvent.CreateMouseWheel(window, new MouseWheelData(0.5f, -2f, 10.5f, 20.25f)),
+            PlatformEventKind.GamepadButtonDown or PlatformEventKind.GamepadButtonUp =>
+                PlatformEvent.CreateGamepadButton(platform, new GamepadButtonData(new GamepadId(GamepadIdValue), GamepadButton.DpadUp)),
+            PlatformEventKind.GamepadAxisMotion =>
+                PlatformEvent.CreateGamepadAxis(platform, new GamepadAxisData(new GamepadId(GamepadIdValue), GamepadAxis.RightY, -1f)),
             _ => PlatformEvent.Create(window),
         };
     }

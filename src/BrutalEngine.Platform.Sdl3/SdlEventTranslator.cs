@@ -12,15 +12,16 @@ namespace BrutalEngine.Platform.Sdl3;
 /// <remarks>
 /// <para>
 /// Each SDL type the engine uses maps to exactly one <see cref="PlatformEventKind"/>. Every other SDL type is ignored
-/// and adds nothing: gamepads, joysticks, touch, pen, drops, IME editing, audio and camera devices, keyboard and mouse
-/// hot-plug, the window and display types without a kind, user events and types SDL may add later. Nothing here throws
+/// and adds nothing: gamepad devices, touchpads and sensors, joysticks, touch, pen, drops, IME editing, audio and camera
+/// devices, keyboard and mouse hot-plug, the window and display types without a kind, user events and types SDL may add
+/// later. Nothing here throws
 /// for any SDL event: a window event SDL reports without a window (id 0), which no <c>Window*</c> kind can carry, is
 /// ignored, and so is a scale event whose scale can't be read.
 /// </para>
 /// <para>
 /// <b>Header:</b> the timestamp is the caller's, from the platform clock at translation, never SDL's own event time.
 /// The window is SDL's window id for the <c>Window*</c> kinds, and default for
-/// <see cref="PlatformEventKind.QuitRequested"/> and the <c>Display*</c> kinds.
+/// <see cref="PlatformEventKind.QuitRequested"/>, the <c>Display*</c> kinds and the <c>Gamepad*</c> kinds.
 /// </para>
 /// <para>
 /// <b>Payloads:</b> <c>WindowResized</c> and <c>WindowPixelSizeChanged</c> carry SDL's <c>data1</c> by <c>data2</c>
@@ -52,12 +53,21 @@ namespace BrutalEngine.Platform.Sdl3;
 /// is never negated.
 /// </para>
 /// <para>
+/// <b>Gamepads:</b> button and axis events carry SDL's joystick id. The button and the axis are cast, because the
+/// engine's values are SDL's; a number without a member (a button above 25, an axis above 5) is ignored. An axis value
+/// is SDL's divided by 32,767: a stick's is cut to -1 to 1, so SDL's lowest value, -32,768, is exactly -1, and a
+/// trigger's to 0 to 1. The direction stays SDL's: right and down are positive.
+/// </para>
+/// <para>
 /// <b>Threads:</b> call on the thread that pumps the buffer, which owns it; with <see cref="SdlScaleSource"/>, the
 /// thread that started SDL video. Stateless. <b>Allocation:</b> none.
 /// </para>
 /// </remarks>
 internal static class SdlEventTranslator
 {
+    // SDL's highest axis value (SDL_JOYSTICK_AXIS_MAX); the lowest is one further from 0.
+    private const float MaxAxisValue = 32767f;
+
     /// <summary>
     /// Reads the current scales that SDL's scale events refer to but don't carry.
     /// </summary>
@@ -140,6 +150,13 @@ internal static class SdlEventTranslator
             case SdlEventType.MouseWheel:
                 AddWheel(sdlEvent.wheel, buffer, timestamp);
                 return true;
+
+            case SdlEventType.GamepadButtonDown:
+            case SdlEventType.GamepadButtonUp:
+                return AddGamepadButton(sdlEvent.gbutton, buffer, timestamp);
+
+            case SdlEventType.GamepadAxisMotion:
+                return AddGamepadAxis(sdlEvent.gaxis, buffer, timestamp);
 
             default:
                 return sdlEvent.type is >= SdlEventType.WindowFirst and <= SdlEventType.WindowLast
@@ -292,6 +309,34 @@ internal static class SdlEventTranslator
         MouseWheelData wheel = new(e.x * sign, e.y * sign, e.mouse_x, e.mouse_y);
         PlatformEventHeader header = new(PlatformEventKind.MouseWheel, new WindowId(e.windowID), timestamp);
         buffer.Add(PlatformEvent.CreateMouseWheel(header, wheel));
+    }
+
+    private static bool AddGamepadButton(in SdlGamepadButtonEvent e, PlatformEventBuffer buffer, long timestamp)
+    {
+        if (e.button > (byte)GamepadButton.Misc6)
+        {
+            return false;
+        }
+
+        PlatformEventKind kind = e.type == SdlEventType.GamepadButtonDown
+            ? PlatformEventKind.GamepadButtonDown
+            : PlatformEventKind.GamepadButtonUp;
+        GamepadButtonData button = new(new GamepadId(e.which), (GamepadButton)e.button);
+        buffer.Add(PlatformEvent.CreateGamepadButton(new(kind, default, timestamp), button));
+        return true;
+    }
+
+    private static bool AddGamepadAxis(in SdlGamepadAxisEvent e, PlatformEventBuffer buffer, long timestamp)
+    {
+        if (e.axis > (byte)GamepadAxis.RightTrigger)
+        {
+            return false;
+        }
+
+        float lowest = e.axis >= (byte)GamepadAxis.LeftTrigger ? 0f : -1f;
+        GamepadAxisData axis = new(new GamepadId(e.which), (GamepadAxis)e.axis, Math.Clamp(e.value / MaxAxisValue, lowest, 1f));
+        buffer.Add(PlatformEvent.CreateGamepadAxis(new(PlatformEventKind.GamepadAxisMotion, default, timestamp), axis));
+        return true;
     }
 
     /// <summary>
