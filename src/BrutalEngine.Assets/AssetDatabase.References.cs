@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Core;
 
@@ -242,9 +243,19 @@ public sealed partial class AssetDatabase
     // depends on.
     private void ReleaseAll()
     {
+        ExceptionDispatchInfo? first = null;
         foreach (AssetRecord record in _assets.Values.OrderByDescending(record => record.LoadNumber))
         {
-            ReleaseObject(record, AssetReleaseReason.DatabaseDisposed);
+            try
+            {
+                ReleaseObject(record, AssetReleaseReason.DatabaseDisposed);
+            }
+#pragma warning disable CA1031 // A disposed database can't be disposed again, so the other objects would never be released: the first exception is thrown once they are.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                first ??= ExceptionDispatchInfo.Capture(exception);
+            }
         }
 
         // A disposed database that is still referenced keeps no object alive.
@@ -252,5 +263,6 @@ public sealed partial class AssetDatabase
         _assets.Clear();
         _pending.Clear();
         _queue.Clear();
+        first?.Throw();
     }
 }

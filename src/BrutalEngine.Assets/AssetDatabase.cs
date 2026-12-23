@@ -158,9 +158,11 @@ public sealed partial class AssetDatabase : IDisposable
     /// </summary>
     /// <remarks>
     /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/> is logged as an error, and the other objects are
-    /// still released. The database counts as disposed from the start of this call, so a <c>Release</c> that uses it gets
-    /// the <see cref="ObjectDisposedException"/>, or nothing from a call to <see cref="Dispose"/>. The content source of an
-    /// object (<see cref="AssetLoadContext.Content"/>) ends right after its release, so a <c>Release</c> can still read it.
+    /// still released. They are too when the log call throws, as it does when a log sink runs out of memory; the first such
+    /// exception reaches the caller once every object is released. The database counts as disposed from the start of this
+    /// call, so a <c>Release</c> that uses it gets the <see cref="ObjectDisposedException"/>, or nothing from a call to
+    /// <see cref="Dispose"/>. The content source of an object (<see cref="AssetLoadContext.Content"/>) ends right after its
+    /// release, so a <c>Release</c> can still read it.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="InvalidOperationException">Called by a loader, while the database is calling it.</exception>

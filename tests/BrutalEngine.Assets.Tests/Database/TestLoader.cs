@@ -147,7 +147,16 @@ internal sealed class TextlessException(string? message, string? text) : Excepti
 /// <summary>A log sink that runs out of memory, which is the exception a log call lets through to its caller.</summary>
 internal sealed class FullSink : ILogSink
 {
-    public void Write(scoped in LogEntry entry) => throw new InsufficientMemoryException();
+    /// <summary>What it threw, in order.</summary>
+    public List<Exception> Thrown { get; } = [];
+
+    // A row looks for this method in a stack, as for TestLoader.Load.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void Write(scoped in LogEntry entry)
+    {
+        Thrown.Add(new InsufficientMemoryException());
+        throw Thrown[^1];
+    }
 
     public void Flush()
     {
