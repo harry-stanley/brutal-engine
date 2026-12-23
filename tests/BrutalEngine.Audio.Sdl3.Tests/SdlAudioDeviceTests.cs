@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -13,7 +14,8 @@ using Xunit;
 namespace BrutalEngine.Audio.Sdl3.Tests;
 
 /// <summary>
-/// The playback device on SDL's <c>dummy</c> driver, which plays nothing and calls back as fast as it can here.
+/// The playback device on SDL's <c>dummy</c> driver, which plays nothing and calls back as fast as it can here, and on its
+/// <c>disk</c> driver, which writes to a file.
 /// </summary>
 [Collection(SdlNativeTests.Name)]
 public sealed unsafe class SdlAudioDeviceTests : IDisposable
@@ -322,6 +324,66 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
         Assert.Equal(0, after - before);
     }
 
+    // 1,000 frames aren't a whole number of blocks, so what one call leaves over has to come first in the next.
+    [Fact]
+    public void DiskDriver_WritesWhatWasRendered()
+    {
+        long rendered = 0;
+        TestRenderer renderer = new(destination => WriteRamp(destination, ref rendered));
+
+        float[] file = PlayToFile(renderer, _ => renderer.WaitForCalls(40));
+
+        // The silence is what SDL wrote before Start.
+        int start = Array.FindIndex(file, sample => sample != 0f);
+        Assert.True(start >= 0 && file.Length - start >= 20 * 1024 * 2, $"{file.Length} samples, sound from {start} on");
+        for (int i = start; i < file.Length; i++)
+        {
+            Assert.True(file[i] == Ramp(i - start), $"Sample {i - start} of the ramp is {file[i]}.");
+        }
+    }
+
+    // The renderer isn't called again, the process lives, and what it had written before is still played.
+    [Fact]
+    public void ThrowingRenderer_PlaysSilenceFromThenOn()
+    {
+        long rendered = 0;
+        TestRenderer renderer = null!;
+        renderer = new TestRenderer(destination =>
+        {
+            WriteRamp(destination, ref rendered);
+            if (renderer.Calls == 3)
+            {
+                throw new InvalidOperationException("renderer failure");
+            }
+        });
+
+        float[] file = PlayToFile(renderer, path =>
+        {
+            renderer.WaitForCalls(3);
+            long length = new FileInfo(path).Length;
+            TestRenderer.WaitUntil(() => new FileInfo(path).Length >= length + (1 << 18), "256 KiB more in the file");
+        });
+
+        Assert.Equal(3, renderer.Calls);
+        int start = Array.FindIndex(file, sample => sample != 0f);
+        Assert.True(start >= 0);
+        for (int i = start; i < file.Length; i++)
+        {
+            float expected = i - start < 2 * 1024 * 2 ? Ramp(i - start) : 0f;
+            Assert.True(file[i] == expected, $"Sample {i - start} is {file[i]}, not {expected}.");
+        }
+    }
+
+    private static float Ramp(long sample) => ((sample % 32_767) + 1) / 65_536f;
+
+    private static void WriteRamp(Span<float> destination, ref long rendered)
+    {
+        for (int i = 0; i < destination.Length; i++)
+        {
+            destination[i] = Ramp(rendered++);
+        }
+    }
+
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_self")]
     private static extern ref GCHandle HandleOf(SdlAudioDevice device);
 
@@ -348,10 +410,33 @@ public sealed unsafe class SdlAudioDeviceTests : IDisposable
 
     private static void SetHint(string name, string value) => Assert.NotEqual(0, Sdl.PInvoke.SetHint(name, value));
 
+    // Plays through the disk driver until the test has what it needs, and returns what the closed file holds.
+    private float[] PlayToFile(TestRenderer renderer, Action<string> wait)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"brutalengine-audio-{Guid.NewGuid():N}.raw");
+        try
+        {
+            IAudioBackend backend = Create("disk", period: 1000);
+            SetHint(Sdl.Constants.HintAudioDiskOutputFile, path);
+            using (IAudioDevice device = backend.OpenDevice(new(null, 48_000, null), renderer).Value)
+            {
+                device.Start();
+                wait(path);
+            }
+
+            return MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(path)).ToArray();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     // The period is SDL's hint: a short one also makes SDL close the device quickly, because it lets two periods play out.
     private IAudioBackend Create(string driver, int? period = 256)
     {
         SetHint(Sdl.Constants.HintAudioDummyTimescale, "0");
+        SetHint(Sdl.Constants.HintAudioDiskTimescale, "0.1");
         if (period is { } frames)
         {
             SetHint(Sdl.Constants.HintAudioDeviceSampleFrames, FormattableString.Invariant($"{frames}"));
