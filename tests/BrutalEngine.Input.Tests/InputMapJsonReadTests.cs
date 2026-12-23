@@ -173,6 +173,45 @@ public sealed class InputMapJsonReadTests
     }
 
     [Theory]
+    [InlineData("contexts")]
+    [InlineData("actions")]
+    [InlineData("action processors")]
+    [InlineData("bindings")]
+    [InlineData("parts")]
+    [InlineData("modifiers")]
+    [InlineData("binding processors")]
+    public void Lists_AreReadOnly(string list)
+    {
+        InputMapDefinition map = AssertRead(EveryKind).Definition;
+        IReadOnlyList<InputActionDefinition> actions = map.Contexts[0].Actions;
+
+        switch (list)
+        {
+            case "contexts":
+                AssertReadOnly(map.Contexts);
+                break;
+            case "actions":
+                AssertReadOnly(actions);
+                break;
+            case "action processors":
+                AssertReadOnly(actions[1].Processors);
+                break;
+            case "bindings":
+                AssertReadOnly(actions[1].Bindings);
+                break;
+            case "parts":
+                AssertReadOnly(actions[1].Bindings[0].Parts);
+                break;
+            case "modifiers":
+                AssertReadOnly(actions[0].Bindings[1].Modifiers);
+                break;
+            default:
+                AssertReadOnly(actions[1].Bindings[1].Processors);
+                break;
+        }
+    }
+
+    [Theory]
     [InlineData("1", null)]
     [InlineData("2", "version 2 is newer than 1, the newest this engine reads")]
     [InlineData("2147483647", "version 2147483647 is newer than 1, the newest this engine reads")]
@@ -618,6 +657,17 @@ public sealed class InputMapJsonReadTests
         Assert.True(result.IsFailure, $"The map was read, expected {Shape} at '{path}'.");
         Assert.StartsWith($"input map JSON: {(path.Length == 0 ? "" : path + ": ")}{Shape} (line 1, column ", result.Error.Message, StringComparison.Ordinal);
         Assert.Equal(ErrorKind.InvalidData, result.Error.Kind);
+    }
+
+    // Writes the second item over the first through IList<T>. An array would take it, though it reports that it's read-only.
+    internal static void AssertReadOnly<T>(IReadOnlyList<T> list)
+    {
+        (T first, T second) = (list[0], list[1]);
+        Assert.NotEqual(first, second);
+
+        Assert.Throws<NotSupportedException>(() => ((IList<T>)list)[0] = second);
+
+        Assert.Equal(first, list[0]);
     }
 
     // Record equality with the lists taken out, and then the lists item by item.
