@@ -394,6 +394,46 @@ public sealed class SourceImportFailureTests
         }
     }
 
+    /// <summary>What <c>Task.Wait</c> throws for a cancelled task is a cancellation, unless something else went wrong too.</summary>
+    [Theory]
+    [InlineData("cancelled", true, ErrorKind.Cancelled)]
+    [InlineData("cancelled, nested", true, ErrorKind.Cancelled)]
+    [InlineData("cancelled, and a timeout", true, ErrorKind.Unspecified)]
+    [InlineData("cancelled, and a nested timeout", true, ErrorKind.Unspecified)]
+    [InlineData("nothing", true, ErrorKind.Unspecified)]
+    [InlineData("cancelled", false, ErrorKind.Unspecified)]
+    public void CancellationInAnAggregate(string inner, bool isCancelled, ErrorKind kind)
+    {
+        using CancellationTokenSource source = new();
+        System.Threading.Tasks.TaskCanceledException cancelled = new("a task was cancelled");
+        TimeoutException timeout = new("too slow");
+        AggregateException exception = inner switch
+        {
+            "cancelled" => new AggregateException("waiting failed", cancelled),
+            "cancelled, nested" => new AggregateException("waiting failed", cancelled, new AggregateException(new OperationCanceledException("stop"))),
+            "cancelled, and a timeout" => new AggregateException("waiting failed", cancelled, timeout),
+            "cancelled, and a nested timeout" => new AggregateException("waiting failed", cancelled, new AggregateException(timeout)),
+            _ => new AggregateException("waiting failed"),
+        };
+
+        SourceImportResult result = Run(
+            _ =>
+            {
+                if (isCancelled)
+                {
+                    source.Cancel();
+                }
+
+                throw exception;
+            },
+            request => request with { CancellationToken = source.Token });
+
+        Assert.Equal(kind, result.Error?.Kind);
+        (string code, string message, _) = Describe(Assert.Single(result.Diagnostics));
+        Assert.Equal(kind == ErrorKind.Cancelled ? "BEC0004" : "BEC0002", code);
+        Assert.Contains(kind == ErrorKind.Cancelled ? "the import was cancelled" : "threw System.AggregateException: waiting failed", message, StringComparison.Ordinal);
+    }
+
     /// <summary>An importer that keeps its context can't use it after the run, whether it returned or threw.</summary>
     [Theory]
     [InlineData("ReadSource")]

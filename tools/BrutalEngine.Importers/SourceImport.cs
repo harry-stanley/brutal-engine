@@ -79,7 +79,8 @@ public static class SourceImport
     /// An exception from either call into the importer fails the run too: <see cref="ErrorKind.OutOfMemory"/> for an
     /// <see cref="OutOfMemoryException"/> and <see cref="ErrorKind.Unspecified"/> for any other, with a <c>BEC0002</c>. Both
     /// name the exception's type and have the first 1,024 characters of its message, control characters escaped. An
-    /// <see cref="OperationCanceledException"/> is <see cref="ErrorKind.Cancelled"/> while the request's token is cancelled.
+    /// <see cref="OperationCanceledException"/> is <see cref="ErrorKind.Cancelled"/> while the request's token is cancelled,
+    /// and so is an <see cref="AggregateException"/> that has nothing else in it, as <c>Task.Wait</c> throws it.
     /// Every failed run has an error among its <see cref="SourceImportResult.Diagnostics"/>. When nobody reported one, it is
     /// made from the run's error: a <c>BEC1001</c> when there is no sidecar, and a <c>BEC0004</c> otherwise.
     /// Before each of the two calls into the importer, a cancelled <see cref="SourceImportRequest.CancellationToken"/> is
@@ -398,7 +399,7 @@ public static class SourceImport
         /// <summary>Gives an exception of the importer as the failure of the run, and reports it unless it is a cancellation.</summary>
         private EngineError Thrown(Exception exception, string importer)
         {
-            if (exception is OperationCanceledException && request.CancellationToken.IsCancellationRequested)
+            if (request.CancellationToken.IsCancellationRequested && IsCancellation(exception))
             {
                 return Cancelled();
             }
@@ -408,6 +409,11 @@ public static class SourceImport
             _diagnostics.Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC0002", Message = message, File = source });
             return new EngineError(exception is OutOfMemoryException ? ErrorKind.OutOfMemory : ErrorKind.Unspecified, $"{source}: {message}");
         }
+
+        /// <summary>Whether an exception says that something was cancelled, and nothing else.</summary>
+        private static bool IsCancellation(Exception exception) => exception is OperationCanceledException
+            || (exception is AggregateException { InnerExceptions.Count: > 0 } several
+                && several.Flatten().InnerExceptions.All(e => e is OperationCanceledException));
 
         /// <summary>Gives the start of an exception's message, on one line.</summary>
         /// <returns>
