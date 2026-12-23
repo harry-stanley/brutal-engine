@@ -7,6 +7,7 @@ using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Graphics;
 
 namespace BrutalEngine.Assets;
 
@@ -73,7 +74,7 @@ public sealed partial class AssetDatabase : IDisposable
     private readonly Dictionary<AssetKind, LoaderSlot> _loaders = [];
     private readonly LogCategory _log;
     private readonly long _maxAssetBytes;
-    private readonly bool _hasGraphics;
+    private readonly GraphicsDevice? _graphics;
     private bool _disposed;
 
     // While LoadNow or ProcessCompletions can be calling a loader.
@@ -83,7 +84,7 @@ public sealed partial class AssetDatabase : IDisposable
     {
         _log = options.Logger.CreateCategory("Assets");
         _maxAssetBytes = options.MaxAssetBytes;
-        _hasGraphics = options.Graphics is not null;
+        _graphics = options.Graphics;
         RegisterLoader(new BytesLoader());
 
         // Last, so that nothing after it can fail and leave threads behind.
@@ -91,7 +92,7 @@ public sealed partial class AssetDatabase : IDisposable
     }
 
     /// <summary>Creates a database. The calling thread owns it.</summary>
-    /// <param name="options">The settings. Read here and not kept, except for the logger.</param>
+    /// <param name="options">The settings. Read here and not kept, except for the logger and the device.</param>
     /// <returns>The new database, which the caller disposes. No option makes it fail yet.</returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or its <see cref="AssetDatabaseOptions.Logger"/> is <see langword="null"/>.
@@ -129,7 +130,8 @@ public sealed partial class AssetDatabase : IDisposable
     /// <exception cref="InvalidOperationException">
     /// The kind already has a loader; the message names the kind and the types of both loaders. Or the loader's traits set
     /// <see cref="AssetLoaderTraits.RecreateOnDeviceLoss"/>, which needs a graphics device, and the database was created
-    /// without <see cref="AssetDatabaseOptions.Graphics"/>. Or another loader called this, while the database is calling it.
+    /// without <see cref="AssetDatabaseOptions.Graphics"/>. Or it is a <see cref="TextureLoader"/> for another device than
+    /// that one. Or another loader called this, while the database is calling it.
     /// </exception>
     public void RegisterLoader<T>(IAssetLoader<T> loader)
         where T : class
@@ -149,10 +151,16 @@ public sealed partial class AssetDatabase : IDisposable
                 $"Asset loader {loader.GetType()} can't be registered for kind {kind}: a kind has one loader, and {registered.LoaderType} is registered already.");
         }
 
-        if (traits.RecreateOnDeviceLoss && !_hasGraphics)
+        if (traits.RecreateOnDeviceLoss && _graphics is null)
         {
             throw new InvalidOperationException(
                 $"Asset loader {loader.GetType()} can't be registered for kind {kind}: its traits set RecreateOnDeviceLoss, which needs a graphics device, and this database has none (AssetDatabaseOptions.Graphics).");
+        }
+
+        if (loader is TextureLoader textures && textures.Device != _graphics)
+        {
+            throw new InvalidOperationException(
+                $"Asset loader {loader.GetType()} can't be registered for kind {kind}: it makes its textures on another graphics device than this database has (AssetDatabaseOptions.Graphics).");
         }
 
         _loaders.Add(kind, new LoaderSlot<T>(loader, traits));

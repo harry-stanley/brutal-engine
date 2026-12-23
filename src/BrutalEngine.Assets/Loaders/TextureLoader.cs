@@ -20,13 +20,19 @@ public sealed class TextureLoader : IAssetLoader<TextureAsset>
     private readonly GraphicsDevice _device;
 
     /// <summary>Creates a loader that makes textures on a device. Any thread.</summary>
-    /// <param name="device">The device of the database that the loader is registered with. It isn't called here.</param>
+    /// <param name="device">
+    /// The device of the database that the loader is registered with: <see cref="AssetDatabase.RegisterLoader"/> refuses the
+    /// loader when the database has another one. It isn't called here.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="device"/> is <see langword="null"/>.</exception>
     public TextureLoader(GraphicsDevice device)
     {
         ArgumentNullException.ThrowIfNull(device);
         _device = device;
     }
+
+    /// <summary>The device it makes textures on.</summary>
+    internal GraphicsDevice Device => _device;
 
     /// <summary><see cref="AssetKind.Texture"/>, code <c>TXTR</c>.</summary>
     public AssetKind Kind => AssetKind.Texture;

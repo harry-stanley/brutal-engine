@@ -1,5 +1,6 @@
 using System;
 using BrutalEngine.Assets.Internal;
+using BrutalEngine.Assets.Tests.Loaders;
 using BrutalEngine.Core.Logging;
 using BrutalEngine.Graphics;
 using BrutalEngine.TestUtilities;
@@ -36,5 +37,18 @@ public sealed class DatabaseDeviceTests
         // The device is the caller's: it still works after the database is disposed.
         Assert.Equal(FrameStatus.Ready, device.BeginFrame(out CommandList commands));
         Assert.Equal(FrameStatus.Ready, device.SubmitFrame(commands));
+    }
+
+    [Fact]
+    public void RegisterLoader_ForeignDevice_Throws()
+    {
+        using DeviceRig rig = new();
+        using DeviceRig other = new();
+
+        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => rig.Database.RegisterLoader(other.Loader));
+
+        Assert.Contains("on another graphics device than this database has (AssetDatabaseOptions.Graphics)", refused.Message, StringComparison.Ordinal);
+        Assert.False(rig.Database.TryGetLoader(AssetKind.Texture, out _));
+        rig.Database.RegisterLoader(rig.Loader);
     }
 }
