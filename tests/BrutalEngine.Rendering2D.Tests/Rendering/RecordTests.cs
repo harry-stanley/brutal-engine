@@ -1,0 +1,334 @@
+using System;
+using System.Linq;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using BrutalEngine.Core;
+using BrutalEngine.Graphics;
+using BrutalEngine.Rendering2D.Internal.Planning;
+using Xunit;
+
+namespace BrutalEngine.Rendering2D.Tests.Rendering;
+
+/// <summary><see cref="Renderer2D.Prepare"/> and <see cref="Renderer2D.Record"/> on the fake device: what a frame draws.</summary>
+public sealed class RecordTests
+{
+    // A 320 x 200 target and a camera at (10, 20) with 160 x 200 reference units and zoom 2. Worked out by hand: the drawn
+    // rectangle, then the clip coordinates of a world point (x, y), as x * ScaleX + MoveX and y * ScaleY + MoveY.
+    [Theory]
+    [InlineData(CameraScaling.Screen, 0, 320, 0.0125f, -1.125f, -0.02f, 1.4f, TextureFormat.Bgra8UnormSrgb, Filter.Nearest)]
+    [InlineData(CameraScaling.HdLetterbox, 80, 160, 0.025f, -0.25f, -0.02f, 0.4f, TextureFormat.Rgba8UnormSrgb, Filter.Linear)]
+    [InlineData(CameraScaling.HdCrop, 0, 320, 0.025f, -0.25f, -0.04f, 0.8f, TextureFormat.Bgra8UnormSrgb, Filter.Linear)]
+    [InlineData(CameraScaling.HdExpand, 0, 320, 0.0125f, -0.125f, -0.02f, 0.4f, TextureFormat.Rgba8UnormSrgb, Filter.Nearest)]
+    public void View_SetsPassAndCamera(
+        CameraScaling scaling, int left, int width, float scaleX, float moveX, float scaleY, float moveY, TextureFormat format, Filter filter)
+    {
+        using RendererRig rig = new();
+        rig.Options = rig.Options with { SpriteFilter = filter };
+        rig.Script.SwapchainInfo = _ => new SwapchainInfo(320, 200, format, PresentMode.Fifo, 3, true);
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        Sprite2D sprite = RendererRig.At(0f, rig.Renderer.WhiteTexture) with { Transform = Matrix3x2.CreateTranslation(10f, 20f) };
+        ColorValue clear = new(0.25f, 0.5f, 0.75f, 0.5f);
+        DebugLabel label = rig.Device.CreateDebugLabel("World view");
+
+        RecordedFrame drawn = rig.Draw(RendererRig.View(swapchain, rig.NewPacket(sprite)) with
+        {
+            Camera = new Camera2D { Scaling = scaling, Position = new Vector2(10f, 20f), Zoom = 2f, ReferenceSize = new Vector2(160f, 200f) },
+            Clear = clear,
+            Label = label,
+        });
+
+        Assert.True(drawn.Result.IsSuccess, drawn.Result.ToString());
+        RecordedPass pass = Assert.Single(drawn.Passes);
+        Assert.Equal(rig.Backend.LastDevice!.Objects.GetId(rig.Images[0].Image.View), pass.Target.View);
+        Assert.Equal((LoadOp.Clear, StoreOp.Store, clear, label), (pass.Target.Load, pass.Target.Store, pass.Target.ClearColor, pass.Label));
+        RecordedDraw draw = Assert.Single(pass.Draws);
+        Assert.Equal((new Viewport(left, 0, width, 200), new ScissorRect(left, 0, width, 200)), (draw.Viewport, draw.Scissor));
+        Assert.Equal((Matrix3x2.Identity, new ColorValue(1, 1, 1, 1)), (draw.Push.Model, draw.Push.Color));
+        Matrix3x2 clip = draw.Push.WorldToClip;
+        float[] expected = [scaleX, 0f, 0f, scaleY, moveX, moveY];
+        Assert.All(new[] { clip.M11, clip.M12, clip.M21, clip.M22, clip.M31, clip.M32 }, (value, i) => Assert.Equal(expected[i], value, 1e-6f));
+        Assert.Equal((new ColorTargetState(format, BlendState.PremultipliedAlpha), filter), (draw.Pipeline, draw.Filter));
+        Assert.Equal((1, 0), (rig.Renderer.RecordedViews, rig.Renderer.SkippedViews));
+    }
+
+    [Fact]
+    public void Batches_BecomeDraws()
+    {
+        using RendererRig rig = new();
+        SwapchainHandle first = rig.NewSwapchain();
+        SwapchainHandle second = rig.NewSwapchain(100, 100);
+        (TextureViewHandle white, TextureViewHandle other) = (rig.Renderer.WhiteTexture, rig.NewTexture().View);
+
+        // Drawn by their order values: white, white, other, white. The one at x = 200 is outside the second view.
+        Sprite2D[] sprites =
+        [
+            RendererRig.At(200f, white) with { Order = 4, Color = 0xFF0000FF, MaterialData = 7 },
+            RendererRig.At(20f, white) with { Order = 2, Uv = new Rect2D(0.25f, 0.5f, 0.5f, 0.25f) },
+            RendererRig.At(30f, other) with { Order = 3, Flags = SpriteFlags.FlipX },
+            RendererRig.At(10f, white) with { Order = 1 },
+        ];
+        FramePacket2D packet = rig.NewPacket(sprites);
+        for (int frame = 1; frame <= 3; frame++)
+        {
+            RecordedFrame drawn = rig.Draw(RendererRig.View(first, packet), RendererRig.View(second, packet));
+
+            Assert.True(drawn.Result.IsSuccess, drawn.Result.ToString());
+            Assert.Equal(2, drawn.Passes.Length);
+            AssertDraws(drawn.Passes[0], (white, 0, 2, [3, 1]), (other, 2, 1, [2]), (white, 3, 1, [0]));
+            AssertDraws(drawn.Passes[1], (white, 0, 2, [3, 1]), (other, 2, 1, [2]));
+
+            // One group for each texture, for both views together. The next frame makes its own.
+            Assert.Equal(2 * frame, rig.Recorder.BindGroups.Count);
+            Assert.Equal(2, drawn.Passes.SelectMany(pass => pass.Draws).Select(draw => draw.BindGroup).Distinct().Count());
+        }
+
+        void AssertDraws(RecordedPass pass, params (TextureViewHandle Texture, int First, int Count, int[] Entries)[] expected)
+        {
+            Assert.Equal(expected.Select(draw => (draw.Texture, new DrawArguments(6, draw.Count, 0, draw.First))), pass.Draws.Select(draw => (draw.Texture, draw.Arguments)));
+            Assert.Equal(
+                expected.SelectMany(draw => draw.Entries).Select(entry => SpriteInstance.Create(sprites[entry], 0)),
+                pass.Draws.SelectMany(draw => draw.Instances));
+        }
+    }
+
+    [Fact]
+    public void NothingToDraw_StillClears()
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        FramePacket2D empty = rig.NewPacket();
+        RenderView2D view = RendererRig.View(swapchain, empty);
+
+        // No view at all, then: a clear, neither a clear nor a sprite, and an area that rounds to no pixel.
+        Assert.Empty(rig.Draw().Passes);
+        RecordedFrame drawn = rig.Draw(
+            view with { Clear = new ColorValue(1, 0, 0, 1) }, view, view with { Viewport = new Rect2D(0f, 0f, 0.001f, 1f) });
+
+        Assert.True(drawn.Result.IsSuccess);
+        Assert.Equal([LoadOp.Clear, LoadOp.Load], drawn.Passes.Select(pass => pass.Target.Load));
+        Assert.All(drawn.Passes, pass => Assert.Empty(pass.Draws));
+        Assert.Empty(rig.Recorder.BindGroups);
+        Assert.Equal((3, 0), (rig.Renderer.RecordedViews, rig.Renderer.SkippedViews));
+    }
+
+    [Fact]
+    public void MissingImage_SkipsTheView()
+    {
+        using RendererRig rig = new();
+        SwapchainHandle[] swapchains = [rig.NewSwapchain(), rig.NewSwapchain(), rig.NewSwapchain()];
+        rig.Renderer.Prepare([.. swapchains.Select((swapchain, i) => RendererRig.View(swapchain, rig.NewPacket(RendererRig.At(i, rig.Renderer.WhiteTexture))))]);
+        rig.Swapchains.Remove(swapchains[1]);
+
+        RecordedFrame drawn = rig.Record();
+
+        Assert.True(drawn.Result.IsSuccess);
+        Assert.Equal([0f, 2f], drawn.Passes.Select(pass => pass.Draws.Single().Instances.Single().Row2.X));
+        Assert.Equal((2, 1), (rig.Renderer.RecordedViews, rig.Renderer.SkippedViews));
+    }
+
+    [Theory]
+    [InlineData("no Prepare", "there is no plan")]
+    [InlineData("twice", "there is no plan")]
+    [InlineData("changed packet", "the packet 'World' was changed")]
+    [InlineData("disposed packet", "FramePacket2D")]
+    [InlineData("another size", "views[0]: its image is 300 x 201 pixels, and Prepare planned it for 300 x 200")]
+    public void WrongOrderOfCalls_Throws(string mistake, string message)
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        SwapchainHandle other = rig.NewSwapchain(300);
+        FramePacket2D good = rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture));
+        FramePacket2D changed = rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture));
+        if (mistake != "no Prepare")
+        {
+            // The view of the changed packet is given first and drawn last.
+            rig.Renderer.Prepare([RendererRig.View(other, changed) with { Order = 1 }, RendererRig.View(swapchain, good)]);
+        }
+
+        SwapchainFrame2D[]? images = null;
+        switch (mistake)
+        {
+            case "twice":
+                Assert.Equal(2, rig.Record().Passes.Length);
+                break;
+            case "changed packet":
+                changed.Clear();
+                break;
+            case "disposed packet":
+                changed.Dispose();
+                break;
+            case "another size":
+                images = [new(swapchain, rig.NewTexture(TextureUsage.ColorTarget, 320, 200)), new(other, rig.NewTexture(TextureUsage.ColorTarget, 300, 201))];
+                break;
+            default:
+                break;
+        }
+
+        InvalidOperationException e = Assert.ThrowsAny<InvalidOperationException>(() => rig.Record(images));
+
+        Assert.Equal(mistake == "disposed packet", e is ObjectDisposedException);
+        Assert.Contains(message, e.Message, StringComparison.Ordinal);
+
+        // Checked before the first pass, apart from the size, which is checked before the view's own.
+        Assert.Equal(mistake == "another size" ? 1 : 0, rig.LastPasses().Length);
+
+        // It took the plan with it, and the next frame draws.
+        Assert.Contains("there is no plan", Assert.Throws<InvalidOperationException>(() => rig.Record()).Message, StringComparison.Ordinal);
+        Assert.Single(Assert.Single(rig.Draw(RendererRig.View(swapchain, good)).Passes).Draws);
+    }
+
+    [Fact]
+    public void Prepare_Again_ReplacesThePlan()
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        FramePacket2D dropped = rig.NewPacket(RendererRig.At(1f, rig.Renderer.WhiteTexture));
+        rig.Renderer.Prepare([RendererRig.View(swapchain, dropped), RendererRig.View(swapchain, dropped)]);
+
+        // The first packet is no longer planned, so changing it is fine. The sort mode is the one of the second call.
+        rig.Renderer.SetLayerSort(default, LayerSortMode.YSort);
+        FramePacket2D packet = rig.NewPacket(Low(5f), Low(3f), Low(4f));
+        rig.Renderer.Prepare([RendererRig.View(swapchain, packet)]);
+        dropped.Clear();
+        rig.Renderer.SetLayerSort(default, LayerSortMode.Batched);
+
+        RecordedPass pass = Assert.Single(rig.Record().Passes);
+        Assert.Equal([3f, 4f, 5f], Assert.Single(pass.Draws).Instances.Select(instance => instance.Row2.Y));
+
+        Sprite2D Low(float y) => RendererRig.At(0f, rig.Renderer.WhiteTexture) with { Transform = Matrix3x2.CreateTranslation(0f, y) };
+    }
+
+    [Theory]
+    [InlineData("unorm", typeof(InvalidOperationException), "views[1]: sprites can't be drawn into a swapchain of the format Bgra8Unorm. Create it with SwapchainFormat.Srgb.")]
+    [InlineData("pixel perfect", typeof(NotSupportedException), "views[1]: the renderer can't draw CameraScaling.PixelPerfect yet.")]
+    [InlineData("part", typeof(NotSupportedException), "views[1]: the renderer can't draw a Clear with a Viewport yet.")]
+    [InlineData("no target", typeof(ArgumentException), "views[1]: it has no target.")]
+    // The targets and modes of all views come before the packet of the first, in the order given.
+    [InlineData("several", typeof(NotSupportedException), "views[1]: the renderer can't draw CameraScaling.PixelPerfect yet.")]
+    [InlineData("stale target", typeof(StaleHandleException), "Handle(9:9) is stale")]
+    [InlineData("too many", typeof(InvalidOperationException), "Renderer2DOptions.MaxViews is 32")]
+    [InlineData("too many sprites", typeof(InvalidOperationException), "Renderer2DOptions.MaxInstancesPerFrame, which is 1000")]
+    public void Prepare_Refuses(string fault, Type exception, string message)
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        RenderView2D view = RendererRig.View(swapchain, rig.NewPacket(RendererRig.At(0f, rig.Renderer.WhiteTexture)));
+        rig.Renderer.Prepare([view]);
+        RenderView2D pixelPerfect = view with { Camera = new Camera2D { Scaling = CameraScaling.PixelPerfect, Zoom = 1f, ReferenceSize = new Vector2(320f, 200f), PixelsPerUnit = 1f } };
+        RenderView2D unorm = view with { Target = RenderTarget2D.Swapchain(rig.NewSwapchain(format: SwapchainFormat.Unorm)) };
+        RenderView2D[] views = fault switch
+        {
+            "unorm" => [view, unorm],
+            "pixel perfect" => [view, pixelPerfect],
+            "part" => [view, view with { Clear = default(ColorValue), Viewport = new Rect2D(0f, 0f, 0.5f, 1f) }],
+            "no target" => [view, view with { Target = default }],
+            "several" => [view with { Packet = null! }, pixelPerfect, unorm],
+            "stale target" => [view, view with { Target = RenderTarget2D.Swapchain(Unsafe.BitCast<ulong, SwapchainHandle>(0x9_0000_0009)) }],
+            "too many" => [.. Enumerable.Repeat(view, 33)],
+            _ => [view, view with { Packet = rig.NewPacket([.. Enumerable.Repeat(view.Packet.Sprites[0], 1_000)]) }],
+        };
+
+        Exception e = Assert.ThrowsAny<Exception>(() => rig.Renderer.Prepare(views));
+
+        Assert.Equal(exception, e.GetType());
+        Assert.Contains(message, e.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => rig.Record());
+        Assert.Empty(rig.LastPasses());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Record_LetsGoOfThePackets(bool throws)
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+
+        WeakReference packet = PrepareAPacket();
+        Collect();
+        Assert.True(packet.IsAlive);
+
+        if (throws)
+        {
+            DisposePacket();
+            Assert.Throws<ObjectDisposedException>(() => rig.Record());
+        }
+        else
+        {
+            Assert.True(rig.Record().Result.IsSuccess);
+            DisposePacket();
+        }
+
+        Collect();
+        Assert.False(packet.IsAlive);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        WeakReference PrepareAPacket()
+        {
+            FramePacket2D made = new(new FramePacket2DOptions { Allocator = rig.RendererMemory });
+            rig.Renderer.Prepare([RendererRig.View(swapchain, made)]);
+            return new WeakReference(made);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void DisposePacket() => ((FramePacket2D)packet.Target!).Dispose();
+
+        static void Collect()
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+    }
+
+    [Fact]
+    public void SteadyFrames_DoNotAllocate()
+    {
+        using RendererRig rig = new();
+        rig.Options = rig.Options with { MaxInstancesPerFrame = 10_000 };
+        Renderer2D renderer = rig.Renderer;
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        TextureViewHandle[] textures = [renderer.WhiteTexture, rig.NewTexture().View];
+
+        // 5,000 sprites in each of two views, in 50 batches. The packet is filled again each frame.
+        Sprite2D[] sprites = [.. Enumerable.Range(0, 5_000).Select(i => RendererRig.At(i % 300, textures[i / 100 % 2]) with { Order = (short)(i / 100) })];
+        FramePacket2D packet = rig.NewPacket(sprites);
+        RenderView2D view = RendererRig.View(swapchain, packet);
+        RenderView2D[] views = [view with { Clear = new ColorValue(0, 0, 0, 1) }, view with { Camera = Camera2D.Default with { Position = new Vector2(1f, 1f) } }];
+        (rig.Script.RecordCalls, rig.Script.RecordPlans) = (false, false);
+
+        // One frame for each of the device's frame slots.
+        _ = Frames(new GraphicsDeviceOptions { Logger = rig.Options.Logger }.FramesInFlight);
+        GC.Collect();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        int drawn = Frames(1_000);
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Equal(2_000, drawn);
+        (rig.Script.RecordCalls, rig.Script.RecordPlans) = (true, true);
+        RecordedPass[] passes = rig.Draw(views).Passes;
+        Assert.Equal([(50, 5_000), (50, 5_000)], passes.Select(pass => (pass.Draws.Count, pass.Draws.Sum(draw => draw.Arguments.InstanceCount))));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        int Frames(int count)
+        {
+            int recorded = 0;
+            for (int frame = 0; frame < count; frame++)
+            {
+                packet.Clear();
+                sprites.CopyTo(packet.Append(sprites.Length));
+                renderer.Prepare(views);
+                _ = rig.Device.BeginFrame(out CommandList commands);
+                _ = commands.AcquireSwapchainImage(swapchain, out SwapchainImage image);
+                SwapchainFrame2D target = new(swapchain, image);
+                Result result = renderer.Record(commands, new ReadOnlySpan<SwapchainFrame2D>(in target));
+                _ = rig.Device.SubmitFrame(commands);
+                recorded += result.IsSuccess ? renderer.RecordedViews : 0;
+            }
+
+            return recorded;
+        }
+    }
+}

@@ -91,6 +91,16 @@ internal sealed unsafe class FramePlan : IDisposable
         }
     }
 
+    /// <summary>Returns which of the views given to <see cref="Plan"/> is drawn at a place.</summary>
+    /// <param name="place">Its place in drawing order, from 0 to <see cref="Count"/> - 1.</param>
+    /// <returns>The view's index in the span.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="place"/> has no view.</exception>
+    public int IndexOf(int place)
+    {
+        _ = this[place];
+        return _places[place];
+    }
+
     /// <summary>Plans a frame's views in place of the last plan.</summary>
     /// <param name="views">
     /// The views. They are drawn by <see cref="RenderView2D.Order"/>, equal ones in the order they are given in.

@@ -16,7 +16,7 @@ public sealed class Renderer2DTests
 {
     // The members that throw after Dispose, by the name the thread and disposal rows call them with. The undefined mode
     // shows that the thread and disposal checks run before the argument check.
-    public static TheoryData<string> MembersButDispose => ["Device", "WhiteTexture", "GetLayerSort", "SetLayerSort", "SetLayerSort(undefined)"];
+    public static TheoryData<string> MembersButDispose => ["Device", "WhiteTexture", "GetLayerSort", "SetLayerSort", "SetLayerSort(undefined)", "Prepare", "Record"];
 
     public static TheoryData<string> Members => ["Create", "Dispose", .. MembersButDispose.Select(row => row.Data)];
 
@@ -151,8 +151,8 @@ public sealed class Renderer2DTests
         // The documented 28 bytes per sprite, without the fixed part.
         Assert.Equal(999 * 28, LiveBytes(1_000) - LiveBytes(1));
 
-        // And the documented 300 or so managed bytes per view, with its place in the drawing order.
-        Assert.InRange(Unsafe.SizeOf<PlannedView>() + sizeof(int), 280, 320);
+        // And the documented 300 or so managed bytes per view, with its place in the drawing order and its target's size.
+        Assert.InRange(Unsafe.SizeOf<PlannedView>() + sizeof(int) + Unsafe.SizeOf<TargetSize>(), 280, 320);
 
         long LiveBytes(int sprites)
         {
@@ -384,6 +384,12 @@ public sealed class Renderer2DTests
                 break;
             case "SetLayerSort(undefined)":
                 renderer.SetLayerSort(default, (LayerSortMode)3);
+                break;
+            case "Prepare":
+                renderer.Prepare(new RenderView2D[1]);
+                break;
+            case "Record":
+                _ = renderer.Record(default, []);
                 break;
             case "Dispose":
                 renderer.Dispose();

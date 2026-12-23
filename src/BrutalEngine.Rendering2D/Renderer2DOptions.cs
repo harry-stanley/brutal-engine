@@ -48,7 +48,6 @@ public sealed record Renderer2DOptions
 
     /// <summary>How the built-in sprite material samples its textures.</summary>
     /// <value><see cref="Filter.Nearest"/> by default; must be a defined value.</value>
-    /// <remarks>Checked, but not used yet: the renderer doesn't draw.</remarks>
     public Filter SpriteFilter { get; init; } = Filter.Nearest;
 
     /// <summary>Throws if an option is missing or outside its documented range; returns normally otherwise.</summary>
