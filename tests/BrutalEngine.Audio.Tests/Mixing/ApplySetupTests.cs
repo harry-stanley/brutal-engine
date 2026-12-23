@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using BrutalEngine.Audio.Effects;
 using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Engine;
@@ -237,6 +239,242 @@ public sealed class ApplySetupTests
         rig.Engine.Update();
         Assert.Equal(made, effects.Count);
         Assert.Equal(Enumerable.Repeat(1, made - 1).Append(0), effects.Select(effect => effect.Disposals));
+    }
+
+    [Theory]
+    [InlineData("invalid", 0)]
+    [InlineData("null", 0)]
+    [InlineData("full table", 0)]
+    [InlineData("memory", 0)]
+    [InlineData("memory", 1)]
+    [InlineData("memory", 2)]
+    [InlineData("full queue", 0)]
+    [InlineData("full queue", 1)]
+    [InlineData("full queue", 3)]
+    public void Failure_KeepsTheOldSetup(string failure, int failAfter)
+    {
+        // The new setup has a block for its buses and one for each of two limiters. A full queue has to grow before them. The
+        // cave isn't in the new setup, so its handle would be stale if anything had changed.
+        float[] noise = ResamplerTests.Noise(8 * Mixer.BlockSamples);
+        AudioEffectSettings held = At(AudioEffectKind.LowPass, 1);
+        using BusEffect alone = Make(held);
+        using EngineRig rig = new(commandCapacity: failure == "full queue" ? 256 : 1_024, setup: Setup(new() { Name = "music", Effects = [held] }, new() { Name = "cave" }));
+        AudioBus music = PlayOnMusic(rig, noise);
+        AudioBus cave = rig.Engine.GetBus("cave");
+        rig.Engine.Update();
+        Assert.Equal(BiquadEffectTests.Play(alone, BlocksOf(noise, 0, 2)), rig.Render(2 * Frames));
+        for (int i = 0; i < (failure == "full table" ? 512 : failure == "full queue" ? 256 : 0); i++)
+        {
+            AudioEffectSettings other = i % 2 == 0 ? At(AudioEffectKind.HighPass, 1) : default;
+            Assert.True(rig.Engine.SetBusEffect(rig.Engine.GetBus("ui"), 0, failure == "full table" ? other : default).IsSuccess);
+            Assert.True(failure != "full queue" || rig.Engine.SetBusEffect(music, 0, held).IsSuccess);
+        }
+
+        AudioMixerSetup given = rig.Engine.Setup;
+        int blocks = rig.EngineMemory.LiveAllocationCount;
+        int staged = rig.Engine.StagedCommands;
+        AudioBusSetup limited = new() { Name = "new", Volume = failure == "invalid" ? 5f : 1f, Effects = [At(AudioEffectKind.Limiter, 1), At(AudioEffectKind.Limiter, 2)] };
+        rig.Allocator.FailAfter = failure is "memory" or "full queue" ? failAfter : -1;
+
+        Result result = default;
+        Exception? thrown = Record.Exception(() => result = rig.Engine.ApplySetup(failure == "null" ? null! : Setup(limited), null));
+
+        Assert.StartsWith(
+            failure switch
+            {
+                "invalid" => "InvalidData: mixer setup: bus 0 'new': Volume is 5, expected 0 to 4",
+                "null" => "ArgumentNullException",
+                "full table" => "Unavailable: 512 effect changes are waiting for the mixer",
+                _ => "InsufficientMemoryException",
+            },
+            thrown is null ? $"{result.Error.Kind}: {result.Error.Message}" : thrown.GetType().Name,
+            StringComparison.Ordinal);
+        Assert.Same(given, rig.Engine.Setup);
+        Assert.Equal((blocks, staged), (rig.EngineMemory.LiveAllocationCount, rig.Engine.StagedCommands));
+        Assert.Equal((music, cave), (rig.Engine.GetBus("music"), rig.Engine.GetBus("cave")));
+        Assert.True(rig.Engine.SetBusEffect(cave, 0, default).IsSuccess);
+        Assert.False(rig.Engine.TryGetBus("new", out _));
+        AssertOldEffectGoesOn(rig, alone, noise);
+    }
+
+    [Fact]
+    public void SeveralSwaps_DisposeEachOnce()
+    {
+        // All setups have the limiter. The filters come and go, the last of them on a bus that only the last setup has.
+        List<TestEffect> made = [];
+        AudioEffectSettings low = At(AudioEffectKind.LowPass, 1);
+        AudioEffectSettings high = At(AudioEffectKind.HighPass, 1);
+        using EngineRig rig = new(setup: Limited(1, low), effects: Maker(made));
+        AudioBus music = PlayOnMusic(rig, Ones(4_000));
+        foreach (AudioMixerSetup setup in (AudioMixerSetup[])[Limited(2, high), Limited(3, low), Limited(4, default, new AudioBusSetup { Name = "cave", Effects = [low] })])
+        {
+            Assert.True(rig.Apply(setup).IsSuccess);
+        }
+
+        rig.Engine.Update();
+        Assert.All(made, effect => Assert.Equal(0, effect.Disposals));
+        _ = rig.Render(Frames);
+        Assert.All(made, effect => Assert.Equal(0, effect.Disposals));
+        rig.Engine.Update();
+
+        // In the order they were made: the first limiter and filter, and a filter for each swap.
+        Assert.Equal([0, 1, 1, 1, 0], made.Select(effect => effect.Disposals));
+        Assert.Equal([1, 0, 0, 0, 1], made.Select(effect => effect.Blocks));
+        Assert.Equal(At(AudioEffectKind.Limiter, 4), made[0].Settings);
+        Assert.Equal(music, rig.Engine.GetBus("music"));
+
+        static AudioMixerSetup Limited(int step, AudioEffectSettings filter, params AudioBusSetup[] more) =>
+            Setup([new() { Name = "music", Effects = [At(AudioEffectKind.Limiter, step), filter] }, .. more]);
+    }
+
+    [Theory]
+    [InlineData("staged")]
+    [InlineData("published")]
+    [InlineData("mixed")]
+    public void Dispose_WithAWaitingSwap(string swap)
+    {
+        // The first effect goes on in the new setup, so it is in only one of the graphs whenever the engine is disposed.
+        List<TestEffect> made = [];
+        using KeepingAllocator memory = new(reuse: false);
+        using (EngineRig rig = new(setup: Music(At(AudioEffectKind.LowPass, 1), At(AudioEffectKind.Limiter, 1)), effects: Maker(made, memory)))
+        {
+            Assert.True(rig.Apply(Music(At(AudioEffectKind.LowPass, 2), At(AudioEffectKind.HighPass, 1))).IsSuccess);
+            if (swap != "staged")
+            {
+                rig.Engine.Update();
+            }
+
+            if (swap == "mixed")
+            {
+                _ = rig.Render(Frames);
+            }
+
+            Assert.Equal([0, 0, 0], made.Select(effect => effect.Disposals));
+        }
+
+        Assert.Equal([1, 1, 1], made.Select(effect => effect.Disposals));
+        Assert.Equal(0, memory.Live);
+    }
+
+    [Fact]
+    public void FailedSwap_IsNotDone()
+    {
+        // The compressor goes on in the new setup, but throws when it gets its settings there. The graph before is in the
+        // table's place then, where an update would free its memory if the swap counted as done.
+        List<TestEffect> made = [];
+        using (EngineRig rig = new(setup: Music(At(AudioEffectKind.Compressor, 1)), effects: Maker(made)))
+        {
+            Assert.True(rig.Apply(Music(At(AudioEffectKind.Compressor, 2), At(AudioEffectKind.LowPass, 1))).IsSuccess);
+            made[0].ReadsAFilter = true;
+            int blocks = rig.EngineMemory.LiveAllocationCount;
+            rig.Engine.Update();
+
+            _ = Assert.Throws<InvalidOperationException>(() => rig.Render(Frames));
+
+            rig.Engine.Update();
+            Assert.Equal(blocks, rig.EngineMemory.LiveAllocationCount);
+            Assert.Equal([0, 0], made.Select(effect => effect.Disposals));
+        }
+
+        Assert.Equal([1, 1], made.Select(effect => effect.Disposals));
+    }
+
+    [Fact]
+    public void TwoThreads_KeepPlaying()
+    {
+        // The other thread renders and never waits, until this one has applied 3,000 setups, or 3 seconds have passed on a busy
+        // machine. Only 512 changes can wait, so with 700 many were taken while both threads ran.
+        const int Enough = 3_000;
+        const int Least = 700;
+        List<TestEffect> made = [];
+        using KeepingAllocator memory = new(reuse: false);
+        using (EngineRig rig = new(headroom: 1f, effects: Real(made, memory)))
+        {
+            AudioClip clip = rig.Clip(ClipPayloadWriter.Float32(2, ResamplerTests.Noise(1_000)));
+            List<AudioVoice> voices = [];
+            float highest = 0f;
+            Exception? failure = null;
+            bool done = false;
+            Thread audio = new(() =>
+            {
+                try
+                {
+                    float[] block = new float[Mixer.BlockSamples];
+                    while (!Volatile.Read(ref done))
+                    {
+                        rig.RenderInto(block);
+                        highest = Math.Max(highest, block.Max(Math.Abs));
+                    }
+                }
+                catch (Exception e)
+                {
+                    failure = e;
+                }
+            });
+            audio.Start();
+            int applied = 0;
+            try
+            {
+                Random random = new(851);
+                var watch = Stopwatch.StartNew();
+                while (applied < Enough && watch.Elapsed < TimeSpan.FromSeconds(3) && audio.IsAlive)
+                {
+                    AudioMixerSetup setup = RandomSetup(random);
+                    if (rig.Engine.ApplySetup(setup, null).TryGetError(out EngineError error))
+                    {
+                        Assert.Equal(ErrorKind.Unavailable, error.Kind);
+                        _ = Thread.Yield();
+                    }
+                    else
+                    {
+                        applied++;
+                        if (voices.Count < 16)
+                        {
+                            voices.Add(rig.Engine.Play(clip, new AudioPlayOptions { Bus = rig.Engine.GetBus(setup.Buses[0].Name), Loops = -1 }));
+                        }
+                    }
+
+                    rig.Engine.Update();
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref done, true);
+                Assert.True(audio.Join(TimeSpan.FromSeconds(60)), "The other thread didn't finish.");
+            }
+
+            Assert.Null(failure);
+            Assert.True(applied >= Least, $"Only {applied} setups were applied.");
+            Assert.InRange(highest, 0.01f, 1f);
+            while (rig.Engine.StagedCommands > 0)
+            {
+                _ = rig.Render(Frames);
+                rig.Engine.Update();
+            }
+
+            _ = rig.Render(Frames);
+            Assert.All(voices, voice => Assert.Equal(AudioVoiceState.Playing, rig.Engine.GetState(voice)));
+        }
+
+        Assert.All(made, effect => Assert.Equal(1, effect.Disposals));
+        Assert.Equal(0, memory.Live);
+        Assert.Equal([Environment.CurrentManagedThreadId], memory.FreeingThreads);
+
+        static AudioMixerSetup RandomSetup(Random random)
+        {
+            // Some of eight names in a random order, each below one that comes before it, with up to four effects.
+            string[] names = [.. ((string[])["music", "ui", "b0", "b1", "b2", "b3", "b4", "b5"]).OrderBy(_ => random.Next()).Take(random.Next(1, 9))];
+            return Setup([.. names.Select((name, i) => new AudioBusSetup
+            {
+                Name = name,
+                Parent = i == 0 || random.Next(2) == 0 ? null : names[random.Next(i)],
+                Volume = random.NextSingle(),
+                Pan = random.NextSingle() - 0.5f,
+                Mute = random.Next(8) == 0,
+                Solo = random.Next(16) == 0,
+                Effects = [.. Enumerable.Range(0, random.Next(5)).Select(_ => random.Next(5) is int kind && kind == 0 ? default : At(Kinds[kind - 1], random.Next(16)))],
+            })]);
+        }
     }
 
     private static AudioMixerSetup Setup(params AudioBusSetup[] buses) => new() { Buses = buses };

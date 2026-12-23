@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using BrutalEngine.Audio.Effects;
+using BrutalEngine.Audio.Mixing;
 using BrutalEngine.Audio.Tests.Engine;
 using BrutalEngine.Core.Logging;
 using CsCheck;
@@ -553,7 +554,8 @@ public sealed class MixerTests
         // muted or soloed, but not master, which is heard. Each has an effect in every slot: one of the test's, which only
         // counts its blocks, or each kind of the engine's own. Those play fewer blocks, because so many take their time, and
         // the clips are loud, so that each has work to do. The longest cycle below is that of the stop times, 300 blocks: the
-        // first row is there for it.
+        // first row is there for it. The same setup is applied twice, before the window and behind it. The call allocates, but
+        // the block that takes the new buses doesn't, nor do those after it.
         var low = AudioEffectSettings.LowPass(new(900f, 0.7071f));
         var high = AudioEffectSettings.HighPass(new(90f, 0.7071f));
         var compressor = AudioEffectSettings.Compressor(new(-30f, 4f, 10f, 100f, 0f));
@@ -591,16 +593,33 @@ public sealed class MixerTests
 
         // Warm up the exact calls first, so first-use runtime work isn't counted.
         int plays = RunBlocks(20);
+        _ = Swap();
         long before = GC.GetAllocatedBytesForCurrentThread();
         plays += RunBlocks(count);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        allocated += Swap();
+        before = GC.GetAllocatedBytesForCurrentThread();
+        plays += RunBlocks(20);
+        allocated += GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(0, allocated);
         Assert.Equal(64, rig.Engine.LiveVoices);
-        Assert.Equal(own ? 0 : 256, effects.Count(effect => effect.Blocks == count + 20));
+        Assert.Equal(own ? 0 : 256, effects.Count(effect => effect.Blocks == count + 1));
         Assert.True(plays > 5 * count, $"Only {plays} voices played.");
         Assert.True(changed > 5 * count, $"Only {changed} changes of a live voice.");
         Assert.True(rig.Engine.Mixer.LateStarts > count, $"Only {rig.Engine.Mixer.LateStarts} voices started late.");
+
+        long Swap()
+        {
+            BusGraph graph = rig.Engine.Mixer.Buses;
+            Assert.True(rig.Apply(setup).IsSuccess);
+            rig.Engine.Update();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            rig.RenderInto(block);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.NotSame(graph, rig.Engine.Mixer.Buses);
+            return allocated;
+        }
 
         int RunBlocks(int blocks)
         {
