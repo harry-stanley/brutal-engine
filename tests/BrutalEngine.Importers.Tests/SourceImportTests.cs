@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -475,6 +476,63 @@ public sealed class SourceImportTests
         Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(_ => throw thrown)));
         Assert.Same(thrown, Assert.Throws<TimeoutException>(() => Run(Double, normalize: (_, _) => throw thrown)));
         Assert.Equal(0, _files.OpenStreams);
+    }
+
+    [Fact]
+    public void ParallelRuns_AreIdentical()
+    {
+        InMemoryFileSystem files = new();
+        Assert.True(files.WriteAllBytes("hero.png", [.. Enumerable.Range(0, 100_000).Select(i => (byte)i)]).IsSuccess);
+        Assert.True(files.WriteAllBytes("hero.png.meta", Sidecar("""{ "b": [1, 2], "a": "x" }""", entries: _entries)).IsSuccess);
+        VirtualFileSystem mounts = new();
+        mounts.Mount("res", files);
+        TestImporter importer = new("double", ".png")
+        {
+            Normalizing = (settings, _) => new(Encoding.UTF8.GetBytes(settings.GetRawText())),
+            Importing = context =>
+            {
+                context.AddOutput(new ImportOutput("idle", AssetKind.Texture, Encoding.UTF8.GetBytes(context.Settings.GetRawText()), [context.Id]));
+                return Double(context);
+            },
+        };
+        SourceImportRequest request = new() { Files = mounts, MetaPath = VfsPath.Parse("res://hero.png.meta"), Registry = Registry(importer) };
+        ConcurrentQueue<string> results = [];
+        ConcurrentQueue<Exception> failures = [];
+        using Barrier start = new(8);
+
+        Thread[] threads =
+        [
+            .. Enumerable.Range(0, 8).Select(_ => new Thread(() =>
+            {
+                try
+                {
+                    for (int round = 0; round < 25; round++)
+                    {
+                        Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(30)));
+                        results.Enqueue(Text(SourceImport.Run(request)));
+                    }
+                }
+                catch (Exception exception)
+                {
+                    failures.Enqueue(exception);
+                }
+            })),
+        ];
+        Assert.All(threads, thread => thread.Start());
+        Assert.All(threads, thread => Assert.True(thread.Join(TimeSpan.FromSeconds(60))));
+
+        Assert.Empty(failures);
+        Assert.Equal(200, results.Count);
+        Assert.Single(results.Distinct());
+        Assert.Contains("idle", results.First(), StringComparison.Ordinal);
+
+        static string Text(SourceImportResult result) => string.Join('\n',
+        [
+            $"{result.Error} {result.MetaChanged} {result.Diagnostics.Count}",
+            Encoding.UTF8.GetString(result.Meta!.ToJson()),
+            .. result.Outputs.Select(o => $"{o.Name} {o.Kind} {string.Join(',', o.Dependencies)} {Convert.ToHexString(o.Data.Span)}"),
+            .. result.Reads.Select(r => $"{Describe(r)}"),
+        ]);
     }
 
     [Theory]
