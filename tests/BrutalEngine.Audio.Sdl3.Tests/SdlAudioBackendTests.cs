@@ -7,6 +7,7 @@ using Brutal.SdlApi.Mixer;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Core;
 using BrutalEngine.Core.Logging;
+using BrutalEngine.Core.Memory;
 using Xunit;
 
 namespace BrutalEngine.Audio.Sdl3.Tests;
@@ -247,7 +248,7 @@ public sealed class SdlAudioBackendTests : IDisposable
                 byte failed = Sdl.PInvoke.SetEnvironmentVariable(0, "BRUTALENGINE_TEST", "1", 1);
                 text = Sdl.PInvoke.GetError();
                 return failed;
-            });
+            }, new HeapAllocator());
 
             using IAudioBackend? leaked = result.GetValueOrDefault(null!);
             Assert.False(string.IsNullOrEmpty(text));
@@ -314,7 +315,7 @@ public sealed class SdlAudioBackendTests : IDisposable
             // MIX_Init is the first native call; failing it also keeps a regression from leaving a backend behind.
             calls++;
             return 0;
-        }));
+        }, new HeapAllocator()));
 
         Assert.IsType(expected, thrown);
         Assert.Equal(0, calls);

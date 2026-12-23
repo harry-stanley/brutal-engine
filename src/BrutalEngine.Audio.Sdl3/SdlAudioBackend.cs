@@ -2,6 +2,7 @@ using System;
 using Brutal.SdlApi.Mixer;
 using BrutalEngine.Audio.Backend;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
 
 namespace BrutalEngine.Audio.Sdl3;
 
@@ -60,13 +61,13 @@ public static class SdlAudioBackend
     /// <exception cref="Exception">
     /// Whatever the logger's clock throws while a message is logged, propagated after the steps done are undone.
     /// </exception>
-    public static Result<IAudioBackend> Create(SdlAudioBackendOptions options) => CreateCore(options, SdlMixer.PInvoke.Init);
+    public static Result<IAudioBackend> Create(SdlAudioBackendOptions options) => CreateCore(options, SdlMixer.PInvoke.Init, new HeapAllocator());
 
-    // The tests' seam: initMixer stands in for MIX_Init, the first native call.
-    internal static Result<IAudioBackend> CreateCore(SdlAudioBackendOptions options, Func<byte> initMixer)
+    // The tests' seam: initMixer stands in for MIX_Init, the first native call, and allocator for the device's memory.
+    internal static Result<IAudioBackend> CreateCore(SdlAudioBackendOptions options, Func<byte> initMixer, INativeAllocator allocator)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
-        return SdlAudioSession.Start(options, initMixer);
+        return SdlAudioSession.Start(options, initMixer, allocator);
     }
 }
