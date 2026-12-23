@@ -445,7 +445,7 @@ public interface IAudioStreamSource : IDisposable   // the stream worker calls e
 {
     AudioFormat Format { get; }                      // valid after a successful Start: 1 or 2 channels, 8,000..192,000 Hz
     Result Start(in AudioStreamStart start);         // once, before the first Read; may block and allocate
-    Result<int> Read(Span<float> destination);      // interleaved frames; fewer than requested only at the end
+    Result<int> Read(Span<float> destination);      // 1 to 4,096 whole interleaved frames; fewer than fit only at the end
 }
 
 public readonly record struct AudioStreamStart(long StartFrame, int Loops, long LoopStartFrame);   // LoopStartFrame -1: the source's own
@@ -469,7 +469,7 @@ public readonly record struct AudioStreamStart(long StartFrame, int Loops, long 
 
 **`OpenStream(Stream)`** returns an engine-owned source at once and touches the stream only on the worker: its `Start` reads the header and the encoded bytes into one native block from the engine's allocator, disposes the `Stream`, checks the header against `Start`'s frames, and calls the backend's `CreateDecoder` with the block. Reading the whole encoded file (a few MB for minutes of Vorbis) means the decoder never waits for I/O, and it is the in-memory path ADR-0017 measured (`SDL_IOFromConstMem`). The block is freed after the decoder's `Dispose`.
 
-**Rings and the worker's schedule.** Each streaming voice gets a ring of 16,384 frames at the source's rate and channel count (128 KiB for stereo; 341 ms at 48 kHz), allocated by the owner thread at `Play`. The worker wakes every 10 ms, or at once when `Play` or a stop signals it, and for each stream in turn: runs `Start` if needed, then reads into the ring in chunks of at most 4,096 frames while at least 1,024 frames are free. A stream voice becomes audible once its ring holds 4,096 frames or its source has ended, which delays its start (a late start, counted); `StartPaused` lets the game buffer first and start it sample-accurately later. A paused stream's ring stays full and the worker stops reading it.
+**Rings and the worker's schedule.** Each streaming voice gets a ring of 16,384 frames at the source's rate (341 ms at 48 kHz), allocated by the owner thread at `Play`. It always has room for two channels (128 KiB), because a source knows its format only after `Start`, which runs on the worker; a mono stream uses half of it. The worker publishes frames first and then the state of the stream, and the audio thread takes the state first, so a stream that has ended and has nothing left to read is really over. The worker wakes every 10 ms, or at once when `Play` or a stop signals it, and for each stream in turn: runs `Start` if needed, then reads into the ring in chunks of at most 4,096 frames while at least 1,024 frames are free. A stream voice becomes audible once its ring holds 4,096 frames or its source has ended, which delays its start (a late start, counted); `StartPaused` lets the game buffer first and start it sample-accurately later. A paused stream's ring stays full and the worker stops reading it.
 
 **Underruns:** when the ring holds fewer frames than a block needs, the audio thread plays what it has, then silence for the rest of the block, counts `StreamUnderruns`, and raises one `StreamUnderrun` event per run of starved blocks. It never waits for the worker.
 
