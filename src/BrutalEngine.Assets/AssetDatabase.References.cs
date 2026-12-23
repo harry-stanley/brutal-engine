@@ -109,9 +109,9 @@ public sealed partial class AssetDatabase
     /// The loads run inside this call, on the calling thread, whatever the loaders' <see cref="AssetLoaderTraits.Thread"/>:
     /// the assets of a higher priority first, each after what it depends on. One call completes them all, so every asset is
     /// <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> afterwards. One that lost its last reference while
-    /// it was queued isn't read: its handle is freed with the unloads. An exception that gets out of a load, from the pack's
-    /// own stream or from a log call, reaches the caller: that asset has failed then, and the next call goes on with the
-    /// ones after it and with the unloads.
+    /// it was queued isn't read, unless another queued one depends on it: its handle is freed with the unloads. An exception
+    /// that gets out of a load, from the pack's own stream or from a log call, reaches the caller: that asset has failed
+    /// then, and so has the queued one that needed it. The next call goes on with the ones after that and with the unloads.
     /// </para>
     /// <para>
     /// Unloading an asset releases its object through its loader, with <see cref="AssetReleaseReason.Unloaded"/>, then ends
