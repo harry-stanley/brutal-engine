@@ -352,6 +352,7 @@ public sealed class SourceImportFailureTests
     [InlineData("cancelled", false)]
     [InlineData("failure", false)]
     [InlineData("reported error", false)]
+    [InlineData("reported error, then import", true)]
     [InlineData("refused settings", false)]
     [InlineData("success", false)]
     public void Exception_IsHandedOut(string what, bool isHandedOut)
@@ -372,14 +373,14 @@ public sealed class SourceImportFailureTests
                     source.Cancel();
                 }
 
-                if (what == "reported error")
+                if (what.StartsWith("reported error", StringComparison.Ordinal))
                 {
                     context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC2001", Message = "layer 2 is broken" });
                 }
 
                 return what switch
                 {
-                    "import" or "memory" or "cancelled" or "cancelled by itself" => throw exception,
+                    "import" or "memory" or "cancelled" or "cancelled by itself" or "reported error, then import" => throw exception,
                     "failure" => new EngineError(ErrorKind.Unsupported, "no layers"),
                     _ => AddMain(context),
                 };
@@ -507,6 +508,33 @@ public sealed class SourceImportFailureTests
         (string code, string message, _) = Describe(Assert.Single(result.Diagnostics));
         Assert.Equal(kind == ErrorKind.Cancelled ? "BEC0004" : "BEC0002", code);
         Assert.Contains(kind == ErrorKind.Cancelled ? "the import was cancelled" : "threw System.AggregateException: waiting failed", message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The message of an aggregate that the importer declared is its code too, and says nothing about a cancellation.</summary>
+    [Theory]
+    [InlineData("nothing", ErrorKind.Unspecified)]
+    [InlineData("cancelled", ErrorKind.Cancelled)]
+    [InlineData("a timeout", ErrorKind.Unspecified)]
+    public void AggregateWhoseMessageThrows(string inner, ErrorKind kind)
+    {
+        using CancellationTokenSource source = new();
+        SilentAggregate exception = inner switch
+        {
+            "cancelled" => new(new OperationCanceledException("stop")),
+            "a timeout" => new(new TimeoutException("too slow")),
+            _ => new(),
+        };
+
+        SourceImportResult result = Run(
+            _ =>
+            {
+                source.Cancel();
+                throw exception;
+            },
+            request => request with { CancellationToken = source.Token });
+
+        Assert.Equal(kind, result.Error?.Kind);
+        Assert.Same(kind == ErrorKind.Cancelled ? null : exception, result.Exception);
     }
 
     /// <summary>An importer that keeps its context can't use it after the run, whether it returned or threw.</summary>
@@ -1061,6 +1089,11 @@ public sealed class SourceImportFailureTests
     private sealed class OddException(Func<string> message) : Exception
     {
         public override string Message => message();
+    }
+
+    private sealed class SilentAggregate(params Exception[] inner) : AggregateException(inner)
+    {
+        public override string Message => throw new TimeoutException("the message throws");
     }
 
     /// <summary>Memory that throws when it is read, as that of a disposed buffer can.</summary>

@@ -417,8 +417,13 @@ public static class SourceImport
         }
 
         /// <summary>Whether an exception says that something was cancelled, and nothing else.</summary>
+        /// <remarks>
+        /// <see cref="AggregateException.Flatten"/> reads the message of a derived type, which is the importer's code and can
+        /// throw, so a plain one is flattened.
+        /// </remarks>
         private static bool IsCancellation(Exception exception) => exception is OperationCanceledException
-            || (exception is AggregateException several && several.Flatten().InnerExceptions is { Count: > 0 } all
+            || (exception is AggregateException several
+                && new AggregateException(several.InnerExceptions).Flatten().InnerExceptions is { Count: > 0 } all
                 && all.All(e => e is OperationCanceledException));
 
         /// <summary>Gives the start of an exception's message, on one line.</summary>
