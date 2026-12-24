@@ -1,4 +1,9 @@
 using System;
+using System.Globalization;
+using System.Linq;
+using System.Numerics;
+using BrutalEngine.Core;
+using BrutalEngine.Tilemaps.Payload;
 using Xunit;
 
 namespace BrutalEngine.Tilemaps.Tests.Payload;
@@ -7,6 +12,7 @@ namespace BrutalEngine.Tilemaps.Tests.Payload;
 public sealed class TilemapHeaderTests
 {
     private const string Id = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+    private const ErrorKind Invalid = ErrorKind.InvalidData;
 
     // The worked example's bytes up to 0x012f, copied from the note. After them all are zero up to 0x111f, and then come
     // the texts.
@@ -30,6 +36,8 @@ public sealed class TilemapHeaderTests
         "00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00" +
         "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" +
         "00 00 00 00 01 00 01 02 00 00 00 00 00 00 00 00";
+
+    private static readonly string[] _payloads = ["example", "empty map", "world", "level"];
 
     [Fact]
     public void Builder_MakesTheNotesExample()
@@ -74,6 +82,151 @@ public sealed class TilemapHeaderTests
         string expected = bytes.Replace(" ", "", StringComparison.Ordinal);
 
         Assert.Equal(expected, Convert.ToHexStringLower(Payload(name).AsSpan(offset, expected.Length / 2)));
+    }
+
+    [Theory]
+    [InlineData("example", 4_395)]
+    [InlineData("empty map", 112)]
+    [InlineData("world", 1_226)]
+    [InlineData("level", 17_081)]
+    public void Read_ValidPayload(string name, int length)
+    {
+        byte[] payload = Payload(name);
+        Assert.Equal(length, payload.Length);
+
+        TilemapHeader header = TilemapHeader.Read(payload).Value;
+
+        (bool, int, int, uint, float, float, string) expected = name switch
+        {
+            "example" => (false, 16, 16, 0, 0f, 0f, ""),
+            "empty map" => (false, 1, 1, 0xFFFF_FFFF, -0f, 0f, ""),
+            "world" => (true, 1, 4_096, 0x1122_3344, 1.5f, -2.25f, ""),
+            _ => (false, 4_096, 1, 0, float.MaxValue, float.MinValue, Id),
+        };
+        Vector2 origin = header.ParallaxOrigin;
+        string source = header.TilesetSource.IsNone ? "" : header.TilesetSource.ToString();
+        Assert.Equal(
+            expected,
+            (header.IsWorld, header.TileWidth, header.TileHeight, header.BackgroundColor, origin.X, origin.Y, source));
+        Assert.Equal(float.IsNegative(expected.Item5), float.IsNegative(origin.X));
+    }
+
+    // Each row changes one field: its offset, its size and its new value.
+    [Theory]
+    [InlineData("example", new uint[] { 0, 2, 0 }, Invalid, "Version 0, expected 1")]
+    [InlineData("example", new uint[] { 0, 2, 2 }, ErrorKind.Unsupported, "Version 2, newer than this engine reads (1)")]
+    [InlineData("example", new uint[] { 0, 2, 257 }, ErrorKind.Unsupported, "Version 257, newer than this engine reads (1)")]
+    [InlineData("example", new uint[] { 2, 2, 2 }, Invalid, "Flags 0x0002, expected 0 or 1 (an LDtk world)")]
+    [InlineData("world", new uint[] { 2, 2, 0x8001 }, Invalid, "Flags 0x8001, expected 0 or 1 (an LDtk world)")]
+    [InlineData("example", new uint[] { 4, 1, 1 }, ErrorKind.Unsupported, "Orientation 1, expected 0: only orthogonal maps can be read")]
+    [InlineData("example", new uint[] { 4, 1, 3 }, ErrorKind.Unsupported, "Orientation 3, expected 0: only orthogonal maps can be read")]
+    [InlineData("example", new uint[] { 4, 1, 4 }, Invalid, "Orientation 4, expected 0 (orthogonal)")]
+    [InlineData("example", new uint[] { 4, 1, 255 }, Invalid, "Orientation 255, expected 0 (orthogonal)")]
+    [InlineData("example", new uint[] { 5, 1, 1 }, Invalid, "StaggerAxis 1, expected 0")]
+    [InlineData("example", new uint[] { 5, 1, 0x80 }, Invalid, "StaggerAxis 128, expected 0")]
+    [InlineData("example", new uint[] { 6, 1, 1 }, Invalid, "StaggerIndex 1, expected 0")]
+    [InlineData("example", new uint[] { 6, 1, 0x80 }, Invalid, "StaggerIndex 128, expected 0")]
+    [InlineData("example", new uint[] { 7, 1, 4 }, Invalid, "ChunkShift 4, expected 5 (chunks of 32 x 32 cells)")]
+    [InlineData("example", new uint[] { 7, 1, 6 }, Invalid, "ChunkShift 6, expected 5 (chunks of 32 x 32 cells)")]
+    [InlineData("example", new uint[] { 8, 2, 0 }, Invalid, "TileWidth 0, expected 1 to 4096")]
+    [InlineData("example", new uint[] { 8, 2, 4_097 }, Invalid, "TileWidth 4097, expected 1 to 4096")]
+    [InlineData("example", new uint[] { 10, 2, 0 }, Invalid, "TileHeight 0, expected 1 to 4096")]
+    [InlineData("example", new uint[] { 10, 2, 4_097 }, Invalid, "TileHeight 4097, expected 1 to 4096")]
+    [InlineData("example", new uint[] { 12, 2, 1 }, Invalid, "HexSideLength 1, expected 0")]
+    [InlineData("example", new uint[] { 12, 2, 0x8000 }, Invalid, "HexSideLength 32768, expected 0")]
+    [InlineData("example", new uint[] { 14, 2, 1 }, Invalid, "Reserved at 14 is 0x0001, expected 0")]
+    [InlineData("example", new uint[] { 14, 2, 0x8000 }, Invalid, "Reserved at 14 is 0x8000, expected 0")]
+    [InlineData("example", new uint[] { 20, 4, 0x7FC0_0000 }, Invalid, "ParallaxOriginX NaN, expected a finite number")]
+    [InlineData("example", new uint[] { 20, 4, 0x7F80_0000 }, Invalid, "ParallaxOriginX Infinity, expected a finite number")]
+    [InlineData("example", new uint[] { 20, 4, 0xFF80_0000 }, Invalid, "ParallaxOriginX -Infinity, expected a finite number")]
+    [InlineData("example", new uint[] { 24, 4, 0x7FC0_0000 }, Invalid, "ParallaxOriginY NaN, expected a finite number")]
+    [InlineData("example", new uint[] { 24, 4, 0x7F80_0000 }, Invalid, "ParallaxOriginY Infinity, expected a finite number")]
+    [InlineData("example", new uint[] { 24, 4, 0xFF80_0000 }, Invalid, "ParallaxOriginY -Infinity, expected a finite number")]
+    [InlineData("example", new uint[] { 28, 4, 1 }, Invalid, "Reserved at 28 is 0x00000001, expected 0")]
+    [InlineData("example", new uint[] { 28, 4, 0x8000_0000 }, Invalid, "Reserved at 28 is 0x80000000, expected 0")]
+    [InlineData("example", new uint[] { 104, 4, 1 }, Invalid, "Reserved at 104 is 0x0000000000000001, expected 0")]
+    [InlineData("example", new uint[] { 108, 4, 0x8000_0000 }, Invalid, "Reserved at 104 is 0x8000000000000000, expected 0")]
+    public void Read_BrokenField_Fails(string name, uint[] changes, ErrorKind kind, string message) =>
+        AssertFails(kind, message, Broken(name, changes));
+
+    // Each check with the one after it, both broken; -1 keeps the length.
+    [Theory]
+    [InlineData("example", 111, new uint[] { 0, 2, 0 }, Invalid, "length 111, shorter than the 112-byte header")]
+    [InlineData("example", -1, new uint[] { 0, 2, 0, 2, 2, 2 }, Invalid, "Version 0, expected 1")]
+    [InlineData("example", -1, new uint[] { 0, 2, 2, 2, 2, 2 }, ErrorKind.Unsupported, "Version 2, newer than this engine reads (1)")]
+    [InlineData("example", -1, new uint[] { 2, 2, 2, 4, 1, 1 }, Invalid, "Flags 0x0002, expected 0 or 1 (an LDtk world)")]
+    [InlineData("example", -1, new uint[] { 2, 2, 2, 4, 1, 4 }, Invalid, "Flags 0x0002, expected 0 or 1 (an LDtk world)")]
+    [InlineData("example", -1, new uint[] { 4, 1, 1, 5, 1, 1 }, ErrorKind.Unsupported, "Orientation 1, expected 0: only orthogonal maps can be read")]
+    [InlineData("example", -1, new uint[] { 4, 1, 4, 5, 1, 1 }, Invalid, "Orientation 4, expected 0 (orthogonal)")]
+    [InlineData("example", -1, new uint[] { 5, 1, 1, 6, 1, 1 }, Invalid, "StaggerAxis 1, expected 0")]
+    [InlineData("example", -1, new uint[] { 6, 1, 1, 7, 1, 4 }, Invalid, "StaggerIndex 1, expected 0")]
+    [InlineData("example", -1, new uint[] { 7, 1, 4, 8, 2, 0 }, Invalid, "ChunkShift 4, expected 5 (chunks of 32 x 32 cells)")]
+    [InlineData("example", -1, new uint[] { 8, 2, 0, 10, 2, 0 }, Invalid, "TileWidth 0, expected 1 to 4096")]
+    [InlineData("example", -1, new uint[] { 10, 2, 0, 12, 2, 1 }, Invalid, "TileHeight 0, expected 1 to 4096")]
+    [InlineData("example", -1, new uint[] { 12, 2, 1, 14, 2, 1 }, Invalid, "HexSideLength 1, expected 0")]
+    [InlineData("example", -1, new uint[] { 14, 2, 1, 20, 4, 0x7FC0_0000 }, Invalid, "Reserved at 14 is 0x0001, expected 0")]
+    [InlineData("example", -1, new uint[] { 20, 4, 0x7FC0_0000, 24, 4, 0x7FC0_0000 }, Invalid, "ParallaxOriginX NaN, expected a finite number")]
+    [InlineData("example", -1, new uint[] { 24, 4, 0x7FC0_0000, 28, 4, 1 }, Invalid, "ParallaxOriginY NaN, expected a finite number")]
+    [InlineData("example", -1, new uint[] { 28, 4, 1, 104, 4, 1 }, Invalid, "Reserved at 28 is 0x00000001, expected 0")]
+    public void Read_ReportsTheFirstFailure(string name, int length, uint[] changes, ErrorKind kind, string message) =>
+        AssertFails(kind, message, Broken(name, changes, length));
+
+    [Fact]
+    public void Read_WrongLength_Fails()
+    {
+        for (int length = 0; length < 112; length++)
+        {
+            AssertFails(Invalid, $"length {length}, shorter than the 112-byte header", Broken("example", [], length));
+        }
+    }
+
+    [Fact]
+    public void Read_InAnotherCulture_GivesTheSameMessage()
+    {
+        CultureInfo before = CultureInfo.CurrentCulture;
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeInfinitySymbol = "minus infinity";
+        CultureInfo.CurrentCulture = culture;
+        try
+        {
+            AssertFails(Invalid, "ParallaxOriginX -Infinity, expected a finite number", Broken("example", [20, 4, 0xFF80_0000]));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    [Fact]
+    public void Read_DoesNotAllocate()
+    {
+        byte[][] payloads = [.. _payloads.Select(Payload)];
+
+        // Warm up, so first-use runtime work stays out of the window.
+        int sum = ReadAll(payloads);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (int i = 0; i < 1_000; i++)
+        {
+            sum += ReadAll(payloads);
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+
+        // The tile widths: 16, 1, 1 and 4,096.
+        Assert.Equal(1_001 * 4_114, sum);
+
+        static int ReadAll(byte[][] payloads)
+        {
+            int sum = 0;
+            foreach (byte[] payload in payloads)
+            {
+                sum += TilemapHeader.Read(payload).Value.TileWidth;
+            }
+
+            return sum;
+        }
     }
 
     private static byte[] Payload(string name) => name switch
@@ -178,4 +331,29 @@ public sealed class TilemapHeaderTests
             },
         ],
     };
+
+    // The changes are an offset, a size and a value each. A length cuts the payload or adds zeros; -1 keeps it.
+    private static byte[] Broken(string name, uint[] changes, int length = -1)
+    {
+        byte[] payload = Payload(name);
+        for (int i = 0; i < changes.Length; i += 3)
+        {
+            TilemapPayloadBuilder.Replace(payload, (int)changes[i], (int)changes[i + 1], changes[i + 2]);
+        }
+
+        if (length >= 0)
+        {
+            Array.Resize(ref payload, length);
+        }
+
+        return payload;
+    }
+
+    private static void AssertFails(ErrorKind kind, string message, byte[] payload)
+    {
+        Result<TilemapHeader> read = TilemapHeader.Read(payload);
+
+        Assert.True(read.IsFailure, read.ToString());
+        Assert.Equal((kind, "map payload: " + message), (read.Error.Kind, read.Error.Message));
+    }
 }
