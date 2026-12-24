@@ -475,9 +475,9 @@ public sealed class ImportContext
     /// <remarks>
     /// The first 1,000 diagnostics of an import are kept, in the order they are reported in, those of
     /// <see cref="GetOutputId"/> included. The ones after them are only counted, because a crafted source could cause one for
-    /// every byte. The first error is kept however late it comes. It also fails the import: with
-    /// <see cref="ErrorKind.InvalidData"/> and its message, unless the importer returns a failure of its own. An importer
-    /// that can't go on returns one.
+    /// every byte. The first warning and the first error are kept however late they come, behind the 1,000 if need be. The
+    /// first error also fails the import: with <see cref="ErrorKind.InvalidData"/> and its message, unless the importer
+    /// returns a failure of its own. An importer that can't go on returns one.
     /// </remarks>
     public void Report(ImportDiagnostic diagnostic)
     {

@@ -222,34 +222,51 @@ public sealed class SourceImportFailureTests
         Assert.Single(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
     }
 
+    /// <summary>An importer reports many infos, from a certain one on warnings, and perhaps one error among them.</summary>
     [Theory]
-    [InlineData(1002, null)]
-    [InlineData(1001, "no layers")]
-    public void DroppedDiagnostics_AreCounted(int count, string? failure)
+    [InlineData(1002, 1, 0, null, 2)]
+    [InlineData(1001, 1, 0, "no layers", 1)]
+    [InlineData(1001, 1001, 0, null, 0)]
+    [InlineData(1004, 1003, 0, null, 3)]
+    [InlineData(1005, 1002, 1004, null, 3)]
+    [InlineData(1005, 1004, 1002, null, 3)]
+    [InlineData(1003, 1000, 0, null, 3)]
+    public void DroppedDiagnostics_AreCounted(int count, int firstWarning, int error, string? failure, int dropped)
     {
         SourceImportResult result = Run(context =>
         {
             for (int i = 1; i <= count; i++)
             {
-                context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = $"number {i}" });
+                DiagnosticSeverity severity = i == error ? DiagnosticSeverity.Error : i >= firstWarning ? DiagnosticSeverity.Warning : DiagnosticSeverity.Info;
+                context.Report(new ImportDiagnostic { Severity = severity, Code = "BEC2001", Message = $"number {i}" });
             }
 
             return failure is null ? AddMain(context) : new EngineError(ErrorKind.Unsupported, failure);
         });
 
+        // The first 1,000, and in their places behind them the first warning and the first error.
+        int[] kept = [.. Enumerable.Range(1, count).Where(i => i <= 1000 || i == firstWarning || i == error)];
+        Assert.Equal(dropped, count - kept.Length);
+        Assert.Equal(kept.Select(i => $"number {i}"), result.Diagnostics.Take(kept.Length).Select(d => d.Message));
+        Assert.Equal(failure is null && error == 0, result.Error is null);
+
         // The count is the last line, also behind the error that the run adds.
-        Assert.Equal(failure is null, result.Error is null);
-        Assert.Equal(Enumerable.Range(1, 1000).Select(i => $"number {i}"), result.Diagnostics.Take(1000).Select(d => d.Message));
-        Assert.Equal(failure is null ? [] : [("BEC0004", failure, SourcePath)], result.Diagnostics.Skip(1000).SkipLast(1).Select(Describe));
+        ImportDiagnostic[] own = [.. result.Diagnostics.Skip(kept.Length)];
+        Assert.Equal(failure is null ? [] : [("BEC0004", failure, SourcePath)], own.SkipLast(dropped == 0 ? 0 : 1).Select(Describe));
+        if (dropped == 0)
+        {
+            return;
+        }
+
         Assert.Equal(
             new ImportDiagnostic
             {
                 Severity = DiagnosticSeverity.Info,
                 Code = "BEC0004",
-                Message = $"not listed: {count - 1000} more that the import reported",
+                Message = $"not listed: {dropped} more that the import reported",
                 File = VfsPath.Parse(SourcePath),
             },
-            result.Diagnostics[^1]);
+            own[^1]);
     }
 
     [Fact]
@@ -325,11 +342,68 @@ public sealed class SourceImportFailureTests
         Assert.Equal(0, _files.OpenStreams);
     }
 
+    /// <summary>The result has the object that the importer threw, for a <c>BEC0002</c> and for nothing else.</summary>
+    [Theory]
+    [InlineData("normalize", true)]
+    [InlineData("settings", true)]
+    [InlineData("import", true)]
+    [InlineData("memory", true)]
+    [InlineData("cancelled by itself", true)]
+    [InlineData("cancelled", false)]
+    [InlineData("failure", false)]
+    [InlineData("reported error", false)]
+    [InlineData("reported error, then import", true)]
+    [InlineData("refused settings", false)]
+    [InlineData("success", false)]
+    public void Exception_IsHandedOut(string what, bool isHandedOut)
+    {
+        using CancellationTokenSource source = new();
+        Exception exception = what switch
+        {
+            "memory" => new InsufficientMemoryException("too big"),
+            "cancelled" or "cancelled by itself" => new OperationCanceledException("stop"),
+            _ => new TimeoutException("too slow"),
+        };
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                if (what == "cancelled")
+                {
+                    source.Cancel();
+                }
+
+                if (what.StartsWith("reported error", StringComparison.Ordinal))
+                {
+                    context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC2001", Message = "layer 2 is broken" });
+                }
+
+                return what switch
+                {
+                    "import" or "memory" or "cancelled" or "cancelled by itself" or "reported error, then import" => throw exception,
+                    "failure" => new EngineError(ErrorKind.Unsupported, "no layers"),
+                    _ => AddMain(context),
+                };
+            },
+            request => request with { CancellationToken = source.Token },
+            normalize: _ => what switch
+            {
+                "normalize" => throw exception,
+                "settings" => (ReadOnlyMemory<byte>)new LostMemory(exception).Create(),
+                "refused settings" => (ReadOnlyMemory<byte>)"[]"u8.ToArray(),
+                _ => new Result<ReadOnlyMemory<byte>>("{}"u8.ToArray()),
+            });
+
+        Assert.Equal(what == "success", result.Error is null);
+        Assert.Equal(isHandedOut, result.Diagnostics.Any(d => d.Code == "BEC0002"));
+        Assert.Same(isHandedOut ? exception : null, result.Exception);
+    }
+
     /// <summary>The settings are in memory of the importer, and reading it can throw as well.</summary>
     [Fact]
     public void SettingsThatCantBeRead_FailTheRun()
     {
-        SourceImportResult result = Run(AddMain, normalize: _ => (ReadOnlyMemory<byte>)new LostMemory().Create());
+        SourceImportResult result = Run(AddMain, normalize: _ => (ReadOnlyMemory<byte>)new LostMemory(new TimeoutException("lost")).Create());
 
         AssertFailed(result, ErrorKind.Unspecified, $"{SourcePath}: the importer 'broken' threw System.TimeoutException: lost");
         Assert.Equal(("BEC0002", "the importer 'broken' threw System.TimeoutException: lost", SourcePath), Describe(Assert.Single(result.Diagnostics)));
@@ -401,6 +475,7 @@ public sealed class SourceImportFailureTests
     [InlineData("cancelled, and a timeout", true, ErrorKind.Unspecified)]
     [InlineData("cancelled, and a nested timeout", true, ErrorKind.Unspecified)]
     [InlineData("nothing", true, ErrorKind.Unspecified)]
+    [InlineData("nothing, nested", true, ErrorKind.Unspecified)]
     [InlineData("cancelled", false, ErrorKind.Unspecified)]
     public void CancellationInAnAggregate(string inner, bool isCancelled, ErrorKind kind)
     {
@@ -413,6 +488,7 @@ public sealed class SourceImportFailureTests
             "cancelled, nested" => new AggregateException("waiting failed", cancelled, new AggregateException(new OperationCanceledException("stop"))),
             "cancelled, and a timeout" => new AggregateException("waiting failed", cancelled, timeout),
             "cancelled, and a nested timeout" => new AggregateException("waiting failed", cancelled, new AggregateException(timeout)),
+            "nothing, nested" => new AggregateException("waiting failed", new AggregateException()),
             _ => new AggregateException("waiting failed"),
         };
 
@@ -432,6 +508,33 @@ public sealed class SourceImportFailureTests
         (string code, string message, _) = Describe(Assert.Single(result.Diagnostics));
         Assert.Equal(kind == ErrorKind.Cancelled ? "BEC0004" : "BEC0002", code);
         Assert.Contains(kind == ErrorKind.Cancelled ? "the import was cancelled" : "threw System.AggregateException: waiting failed", message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The message of an aggregate that the importer declared is its code too, and says nothing about a cancellation.</summary>
+    [Theory]
+    [InlineData("nothing", ErrorKind.Unspecified)]
+    [InlineData("cancelled", ErrorKind.Cancelled)]
+    [InlineData("a timeout", ErrorKind.Unspecified)]
+    public void AggregateWhoseMessageThrows(string inner, ErrorKind kind)
+    {
+        using CancellationTokenSource source = new();
+        SilentAggregate exception = inner switch
+        {
+            "cancelled" => new(new OperationCanceledException("stop")),
+            "a timeout" => new(new TimeoutException("too slow")),
+            _ => new(),
+        };
+
+        SourceImportResult result = Run(
+            _ =>
+            {
+                source.Cancel();
+                throw exception;
+            },
+            request => request with { CancellationToken = source.Token });
+
+        Assert.Equal(kind, result.Error?.Kind);
+        Assert.Same(kind == ErrorKind.Cancelled ? null : exception, result.Exception);
     }
 
     /// <summary>An importer that keeps its context can't use it after the run, whether it returned or threw.</summary>
@@ -474,8 +577,10 @@ public sealed class SourceImportFailureTests
     }
 
     /// <summary>A thread that the importer left behind is in the middle of a call when the importer returns.</summary>
-    [Fact]
-    public void CallInProgress_IsFinishedFirst()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1000)]
+    public void CallInProgress_IsFinishedFirst(int earlier)
     {
         using ManualResetEventSlim entered = new();
         using ManualResetEventSlim released = new();
@@ -486,6 +591,11 @@ public sealed class SourceImportFailureTests
         Thread? leftBehind = null;
         Thread run = new(() => result = Run(context =>
         {
+            for (int i = 0; i < earlier; i++)
+            {
+                context.Report(late with { Message = "an earlier one" });
+            }
+
             // The context copies the dependencies during the call. Another call can be made inside it, on the same thread.
             ImportOutput output = Output(_main, []) with { Dependencies = new BlockingList(entered, released, () => context.Report(late)) };
             leftBehind = new Thread(() => refused = Record.Exception(() => context.AddOutput(output)));
@@ -505,7 +615,10 @@ public sealed class SourceImportFailureTests
         Assert.Null(result.Error);
         Assert.Null(refused);
         Assert.Equal([string.Empty], result.Outputs.Select(o => o.Name));
-        Assert.Equal(late, Assert.Single(result.Diagnostics));
+
+        // Behind 1,000 others it is only counted.
+        ImportDiagnostic last = Assert.Single(result.Diagnostics.Skip(earlier));
+        Assert.Equal(earlier == 0 ? late : last with { Message = "not listed: 1 more that the import reported" }, last);
     }
 
     /// <summary>
@@ -978,12 +1091,17 @@ public sealed class SourceImportFailureTests
         public override string Message => message();
     }
 
+    private sealed class SilentAggregate(params Exception[] inner) : AggregateException(inner)
+    {
+        public override string Message => throw new TimeoutException("the message throws");
+    }
+
     /// <summary>Memory that throws when it is read, as that of a disposed buffer can.</summary>
-    private sealed class LostMemory : MemoryManager<byte>
+    private sealed class LostMemory(Exception exception) : MemoryManager<byte>
     {
         public Memory<byte> Create() => CreateMemory(2);
 
-        public override Span<byte> GetSpan() => throw new TimeoutException("lost");
+        public override Span<byte> GetSpan() => throw exception;
 
         public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
 

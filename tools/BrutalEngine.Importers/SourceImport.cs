@@ -49,6 +49,7 @@ public static class SourceImport
     /// <item><description>
     /// <see cref="IImporter.NormalizeSettings"/>: the importer's own failure. <see cref="ErrorKind.Unspecified"/> when it
     /// succeeds with settings that <see cref="AssetMeta.WithSettings"/> refuses, which is a mistake of the importer.
+    /// Reading the settings that it returned counts as part of that call, because their memory is the importer's.
     /// </description></item>
     /// <item><description>
     /// <see cref="IImporter.Import"/>: the importer's own failure; or else the first error that was reported, as
@@ -78,9 +79,10 @@ public static class SourceImport
     /// </list>
     /// An exception from either call into the importer fails the run too: <see cref="ErrorKind.OutOfMemory"/> for an
     /// <see cref="OutOfMemoryException"/> and <see cref="ErrorKind.Unspecified"/> for any other, with a <c>BEC0002</c>. Both
-    /// name the exception's type and have the first 1,024 characters of its message, control characters escaped. An
-    /// <see cref="OperationCanceledException"/> is <see cref="ErrorKind.Cancelled"/> while the request's token is cancelled,
-    /// and so is an <see cref="AggregateException"/> that has nothing else in it, as <c>Task.Wait</c> throws it.
+    /// name the exception's type and have the first 1,024 characters of its message, control characters escaped;
+    /// <see cref="SourceImportResult.Exception"/> is the exception itself. An <see cref="OperationCanceledException"/> is
+    /// <see cref="ErrorKind.Cancelled"/> while the request's token is cancelled, and so is an
+    /// <see cref="AggregateException"/> that has nothing else in it, as <c>Task.Wait</c> throws it.
     /// Every failed run has an error among its <see cref="SourceImportResult.Diagnostics"/>. When nobody reported one, it is
     /// made from the run's error: a <c>BEC1001</c> when there is no sidecar, and a <c>BEC0004</c> otherwise.
     /// Before each of the two calls into the importer, a cancelled <see cref="SourceImportRequest.CancellationToken"/> is
@@ -105,8 +107,8 @@ public static class SourceImport
     /// </para>
     /// <para>
     /// Any other exception reaches the caller, and there is no result: one that the file system throws while the run itself
-    /// reads the sidecar or the source, or one of <see cref="IImporter.Info"/>. What no code can catch, such as a stack
-    /// overflow in an importer, ends the process.
+    /// reads the sidecar or the source. What no code can catch, such as a stack overflow in an importer, ends the process.
+    /// <see cref="IImporter.Info"/> isn't read: the registry has what the importer declared when it was added.
     /// </para>
     /// </remarks>
     public static SourceImportResult Run(SourceImportRequest request) => new Import(request, SourceOf(request)).Run();
@@ -152,6 +154,9 @@ public static class SourceImport
         // How much was reported that isn't among those.
         private int _dropped;
 
+        // What the importer threw, unless it was a cancellation.
+        private Exception? _exception;
+
         // The sidecar as it was read, and the file's bytes.
         private AssetMeta? _sidecar;
         private ReadOnlyMemory<byte> _sidecarBytes;
@@ -175,7 +180,7 @@ public static class SourceImport
             SourceImportResult result = run.TryGetValue(out SourceImportResult? made)
                 ? made
                 : new SourceImportResult { Error = run.Error, Meta = _sidecar, Outputs = [], Reads = [], Diagnostics = [] };
-            return result with { Reads = _reads.ToList(), Diagnostics = [.. _diagnostics] };
+            return result with { Exception = _exception, Reads = _reads.ToList(), Diagnostics = [.. _diagnostics] };
         }
 
         private Result<SourceImportResult> RunSteps()
@@ -188,7 +193,7 @@ public static class SourceImport
             AssetMeta sidecar = _sidecar!;
             if (request.Registry.FindById(sidecar.Importer) is not { } registered)
             {
-                string known = string.Join(", ", request.Registry.Importers.Select(i => $"'{i.Info.Id}'"));
+                string known = string.Join(", ", request.Registry.Ids.Select(id => $"'{id}'"));
                 return Refuse(
                     ErrorKind.Unsupported,
                     "BEC1004",
@@ -404,6 +409,7 @@ public static class SourceImport
                 return Cancelled();
             }
 
+            _exception = exception;
             string text = TextOf(exception);
             string message = $"the importer '{importer}' threw {exception.GetType()}{(text.Length == 0 ? string.Empty : ": ")}{text}";
             _diagnostics.Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC0002", Message = message, File = source });
@@ -411,9 +417,14 @@ public static class SourceImport
         }
 
         /// <summary>Whether an exception says that something was cancelled, and nothing else.</summary>
+        /// <remarks>
+        /// <see cref="AggregateException.Flatten"/> reads the message of a derived type, which is the importer's code and can
+        /// throw, so a plain one is flattened.
+        /// </remarks>
         private static bool IsCancellation(Exception exception) => exception is OperationCanceledException
-            || (exception is AggregateException { InnerExceptions.Count: > 0 } several
-                && several.Flatten().InnerExceptions.All(e => e is OperationCanceledException));
+            || (exception is AggregateException several
+                && new AggregateException(several.InnerExceptions).Flatten().InnerExceptions is { Count: > 0 } all
+                && all.All(e => e is OperationCanceledException));
 
         /// <summary>Gives the start of an exception's message, on one line.</summary>
         /// <returns>

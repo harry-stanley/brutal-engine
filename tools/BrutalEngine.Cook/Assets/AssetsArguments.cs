@@ -74,16 +74,27 @@ internal static class AssetsArguments
     /// </returns>
     public static string Quote(string argument)
     {
-        // Not cut between the two halves of a character.
-        int length = Math.Min(argument.Length, MaxQuoted);
-        length -= length < argument.Length && char.IsHighSurrogate(argument[length - 1]) ? 1 : 0;
+        ReadOnlySpan<char> shown = Start(argument, MaxQuoted);
         StringBuilder quoted = new("'");
-        foreach (char c in argument.AsSpan(0, length))
+        foreach (char c in shown)
         {
-            bool isUnsafe = char.IsControl(c) || c is '\u2028' or '\u2029' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
-            _ = isUnsafe ? quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}") : quoted.Append(c);
+            _ = IsUnsafe(c) ? quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}") : quoted.Append(c);
         }
 
-        return quoted.Append(length < argument.Length ? "...'" : "'").ToString();
+        return quoted.Append(shown.Length < argument.Length ? "...'" : "'").ToString();
     }
+
+    /// <summary>Gives the start of a text, not cut between the two halves of a character.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="maxLength">The most characters to give, at least 1.</param>
+    /// <returns>The whole text when it isn't longer.</returns>
+    public static ReadOnlySpan<char> Start(string text, int maxLength)
+    {
+        int length = Math.Min(text.Length, maxLength);
+        return text.AsSpan(0, length - (length < text.Length && char.IsHighSurrogate(text[length - 1]) ? 1 : 0));
+    }
+
+    /// <summary>Whether a character could break a line or reorder its text, as <see cref="Quote"/> lists them.</summary>
+    public static bool IsUnsafe(char c) =>
+        char.IsControl(c) || c is '\u2028' or '\u2029' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
 }

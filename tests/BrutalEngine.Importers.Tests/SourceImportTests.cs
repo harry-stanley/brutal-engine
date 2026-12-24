@@ -553,6 +553,30 @@ public sealed class SourceImportTests
         Assert.Equal(text.StartsWith($"{file}: ", StringComparison.Ordinal) ? text[(file.Length + 2)..] : text, own.Message);
     }
 
+    /// <summary>The ids are what the importers declared when they were added, in ordinal order, whatever they would say now.</summary>
+    [Fact]
+    public void UnknownImporter_AsksNobody()
+    {
+        TestImporter[] importers = [Once("zeta"), Once("alpha"), Once("alpha-2")];
+        ImporterRegistry registry = Registry(importers);
+
+        SourceImportResult result = Run(Double, request => request with { Registry = registry });
+
+        Assert.Equal("the importer 'double' isn't registered; registered are 'alpha', 'alpha-2', 'zeta'", Assert.Single(result.Diagnostics).Message);
+        Assert.All(importers, importer => Assert.Equal(1, importer.InfoReads));
+
+        static TestImporter Once(string id)
+        {
+            bool isRead = false;
+            return new TestImporter(() =>
+            {
+                Assert.False(isRead, "The declaration is read once, when the importer is added.");
+                isRead = true;
+                return TestImporter.Declare(id, [$".{id}"]);
+            });
+        }
+    }
+
     [Fact]
     public void OwnDiagnostics_AreNeverDropped()
     {

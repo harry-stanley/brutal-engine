@@ -8,8 +8,8 @@ namespace BrutalEngine.Importers;
 /// (docs/design/asset-pipeline.md, sections 2 and 6). Each importer has further limits for its own format.
 /// </summary>
 /// <remarks>
-/// An object initialiser checks nothing: a value outside its range is refused when an import's
-/// <see cref="ImportContext"/> is created. Immutable and safe to use from any thread.
+/// An object initialiser checks nothing: <see cref="SourceImport.Run"/> refuses a value outside its range, before it reads
+/// anything. Immutable and safe to use from any thread.
 /// </remarks>
 public sealed record ImportLimits
 {
