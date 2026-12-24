@@ -147,8 +147,10 @@ BrutalEngine.Tilemaps.TileTransform.FlipY = 2 -> BrutalEngine.Tilemaps.TileTrans
 BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.Tileset
 BrutalEngine.Tilemaps.Tileset.Columns.get -> int
+BrutalEngine.Tilemaps.Tileset.GetDefinition(int tile) -> BrutalEngine.Tilemaps.TileDefinition?
 BrutalEngine.Tilemaps.Tileset.GetTexels(int tile) -> BrutalEngine.Rendering2D.TexelRect
 BrutalEngine.Tilemaps.Tileset.GetUv(int tile) -> BrutalEngine.Rendering2D.Rect2D
+BrutalEngine.Tilemaps.Tileset.IsAnimated(int tile) -> bool
 BrutalEngine.Tilemaps.Tileset.Margin.get -> int
 BrutalEngine.Tilemaps.Tileset.Name.get -> string!
 BrutalEngine.Tilemaps.Tileset.OffsetX.get -> int

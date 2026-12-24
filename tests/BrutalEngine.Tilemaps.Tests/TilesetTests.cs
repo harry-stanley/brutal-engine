@@ -15,7 +15,8 @@ using Xunit;
 namespace BrutalEngine.Tilemaps.Tests;
 
 /// <summary>
-/// A tileset's numbers and where its tiles lie (docs/design/tilemaps.md section 2). <c>TilesetGridTests</c> has the grid.
+/// A tileset's numbers and where its tiles lie (docs/design/tilemaps.md section 2). <c>TilesetGridTests</c> has the grid,
+/// <c>TilesetDefinitionTests</c> what a tileset knows about single tiles.
 /// </summary>
 public sealed class TilesetTests
 {
@@ -162,20 +163,35 @@ public sealed class TilesetTests
             CultureInfo.InvariantCulture,
             $"tileset 'a\\u000A{new string('g', 62)}...': tile is {tile}, expected 0 to 10 (the tileset has 11 tiles) (Parameter 'tile')");
 
-        var tileset = Tileset.Create(options);
-        foreach (Action lookup in (Action[])[() => _ = tileset.GetTexels(tile), () => _ = tileset.GetUv(tile)])
+        foreach (Tileset tileset in (Tileset[])[Tileset.Create(options), Tileset.Create(options with { Tiles = [new TileDefinition { Tile = 1 }] })])
         {
-            ArgumentOutOfRangeException thrown = ThrowsInAnotherCulture(lookup);
+            Action[] lookups =
+            [
+                () => _ = tileset.GetTexels(tile),
+                () => _ = tileset.GetUv(tile),
+                () => _ = tileset.GetDefinition(tile),
+                () => _ = tileset.IsAnimated(tile),
+            ];
+            foreach (Action lookup in lookups)
+            {
+                ArgumentOutOfRangeException thrown = ThrowsInAnotherCulture(lookup);
 
-            Assert.Equal("tile", thrown.ParamName);
-            Assert.Equal(message, thrown.Message);
+                Assert.Equal("tile", thrown.ParamName);
+                Assert.Equal(message, thrown.Message);
+            }
         }
     }
 
     [Fact]
     public void Lookups_DoNotAllocate()
     {
-        Tileset[] tilesets = [Tileset.Create(_sheet)];
+        // No definition, some, and one for each of 65,536 tiles: each of the three finds a definition in another way.
+        Tileset[] tilesets =
+        [
+            Tileset.Create(_sheet),
+            Tileset.Create(_sheet with { Tiles = [new TileDefinition { Tile = 1 }, new TileDefinition { Tile = 2, Frames = [new TileFrame(3, 100)] }] }),
+            Tileset.Create(Sheet(256, 256, 1, 1, 0, 0) with { Tiles = [.. Enumerable.Range(0, 65_536).Select(static tile => new TileDefinition { Tile = tile })] }),
+        ];
 
         // Warmed up first, so first-use runtime work stays out of the window.
         _ = Exercise(tilesets, 4);
@@ -191,8 +207,10 @@ public sealed class TilesetTests
     public void Lookups_FromSeveralThreads()
     {
         // The threads read tilesets that nobody has read before, and know from another one what to expect.
-        Reading[] expected = ReadAll(Tileset.Create(_sheet));
-        Tileset[] tilesets = [.. Enumerable.Range(0, 200).Select(_ => Tileset.Create(_sheet))];
+        TilesetOptions options = _sheet with { Tiles = [new TileDefinition { Tile = 7, Frames = [new TileFrame(3, 100)] }, new TileDefinition { Tile = 2 }] };
+        Reading[] expected = ReadAll(Tileset.Create(options));
+        Assert.Equal((7, true), (expected[7].Defined, expected[7].Animated));
+        Tileset[] tilesets = [.. Enumerable.Range(0, 200).Select(_ => Tileset.Create(options))];
         using Barrier start = new(ThreadCount);
         ConcurrentQueue<string> failures = [];
         CancellationToken cancellation = TestContext.Current.CancellationToken;
@@ -294,6 +312,7 @@ public sealed class TilesetTests
             {
                 int tile = i % 12;
                 checksum += tileset.GetTexels(tile).X + tileset.GetUv(tile).MaxY;
+                checksum += (tileset.GetDefinition(tile)?.Tile ?? 0) + (tileset.IsAnimated(tile) ? 1 : 0);
             }
         }
 
@@ -301,8 +320,11 @@ public sealed class TilesetTests
     }
 
     private static Reading[] ReadAll(Tileset tileset) =>
-        [.. Enumerable.Range(0, tileset.TileCount).Select(tile => new Reading(tileset.GetTexels(tile), tileset.GetUv(tile)))];
+    [
+        .. Enumerable.Range(0, tileset.TileCount).Select(
+            tile => new Reading(tileset.GetTexels(tile), tileset.GetUv(tile), tileset.GetDefinition(tile)?.Tile, tileset.IsAnimated(tile))),
+    ];
 
-    // What the lookups say about one tile.
-    private readonly record struct Reading(TexelRect Texels, Rect2D Uv);
+    // What the four lookups say about one tile.
+    private readonly record struct Reading(TexelRect Texels, Rect2D Uv, int? Defined, bool Animated);
 }

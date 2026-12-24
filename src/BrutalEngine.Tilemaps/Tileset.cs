@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
 using BrutalEngine.Assets;
@@ -9,12 +11,13 @@ using BrutalEngine.Tilemaps.Internal;
 namespace BrutalEngine.Tilemaps;
 
 /// <summary>
-/// A texture cut into tiles by a grid (docs/design/tilemaps.md section 2).
+/// A texture cut into tiles by a grid, and what is known about single tiles beyond their image
+/// (docs/design/tilemaps.md section 2).
 /// </summary>
 /// <remarks>
 /// <para>
 /// A tile is named by its id in the tileset, 0 to <see cref="TileCount"/> - 1, counted row by row from the texture's
-/// top-left corner. A lookup takes the same time however many tiles there are.
+/// top-left corner. A lookup takes the same time however many tiles and definitions there are.
 /// </para>
 /// <para>
 /// A tileset never changes, so any number of threads may read it at once. Only <see cref="Create"/> allocates, and the
@@ -23,7 +26,14 @@ namespace BrutalEngine.Tilemaps;
 /// </remarks>
 public sealed class Tileset
 {
-    // The options have passed every check.
+    private readonly TileDefinition[] _definitions;
+
+    // For each tile 0, or the place of its definition in _definitions plus 1. At most one of the two exists, and none
+    // without a definition. The wide one is for 65,536 definitions, whose last place plus 1 doesn't fit in 16 bits.
+    private readonly ushort[]? _index;
+    private readonly int[]? _wideIndex;
+
+    // The options are the checked copy that Create makes.
     private Tileset(TilesetOptions options, TilesetGrid grid)
     {
         Name = options.Name;
@@ -39,6 +49,24 @@ public sealed class Tileset
         Spacing = options.Spacing;
         OffsetX = options.OffsetX;
         OffsetY = options.OffsetY;
+
+        _definitions = [.. options.Tiles];
+        if (_definitions.Length > ushort.MaxValue)
+        {
+            _wideIndex = new int[TileCount];
+            for (int i = 0; i < _definitions.Length; i++)
+            {
+                _wideIndex[_definitions[i].Tile] = i + 1;
+            }
+        }
+        else if (_definitions.Length > 0)
+        {
+            _index = new ushort[TileCount];
+            for (int i = 0; i < _definitions.Length; i++)
+            {
+                _index[_definitions[i].Tile] = (ushort)(i + 1);
+            }
+        }
     }
 
     /// <summary>Gets the tileset's name, for lookups and messages.</summary>
@@ -106,29 +134,35 @@ public sealed class Tileset
 
     /// <summary>Makes a tileset.</summary>
     /// <param name="options">What to make it from. The limits are documented with the members.</param>
-    /// <returns>The tileset. It doesn't keep the options or their list of definitions.</returns>
+    /// <returns>The tileset. It has copies of the lists, so a later change to one of them doesn't reach it.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A number in the options is outside its range.</exception>
     /// <exception cref="ArgumentException">
     /// The name is <see langword="null"/>, empty or too long; the texture is <see langword="null"/> or has another format;
     /// the grid doesn't fit the texture, or has more than 65,536 tiles and no count is given; the list of definitions, one
-    /// of them, its class or its list of frames is <see langword="null"/>; or two definitions describe the same tile.
+    /// of them, its class or one of its lists is <see langword="null"/>; or two definitions describe the same tile.
     /// </exception>
     /// <remarks>
     /// <para>
-    /// The options are checked member by member in the order in which <see cref="TilesetOptions"/> and
-    /// <see cref="TileDefinition"/> declare them, one definition after the other. The first mistake is thrown, with a message
-    /// that names the tileset, the member, and which definition it is. The collision shapes and the properties aren't
-    /// checked. An exception that a list throws comes out as it is.
+    /// The definitions and their lists are copied first. Each list is read once, its count and then its items by index, and
+    /// an exception that a list throws comes out as it is. Then the copies are checked, member by member in the order in
+    /// which <see cref="TilesetOptions"/> and <see cref="TileDefinition"/> declare them, one definition after the other.
+    /// The first mistake is thrown, with a message that names the tileset, the member, and which definition it is. The
+    /// collision shapes and the properties themselves aren't checked.
     /// </para>
     /// <para>
-    /// Any thread, while no other one changes the lists. Allocates.
+    /// Any thread, while no other one changes the lists. Allocates. The tileset keeps the copies and, if there is a
+    /// definition, an index with 2 bytes for each tile, or 4 with more than 65,535 definitions: 128 KB for a single
+    /// definition in a tileset of 65,536 tiles.
     /// </para>
     /// </remarks>
     public static Tileset Create(TilesetOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return new Tileset(options, TilesetGrid.Resolve(options));
+
+        // Not the other way round: a list can hold something else when it's read again after the checks.
+        TilesetOptions copy = options with { Tiles = Copy(options.Tiles, CopyLists)! };
+        return new Tileset(copy, TilesetGrid.Resolve(copy));
     }
 
     /// <summary>Gets where a tile lies in its texture, in texels.</summary>
@@ -167,6 +201,59 @@ public sealed class Tileset
         return Rect2D.FromMinMax(
             new Vector2(Edge(texels.X, TextureWidth), Edge(texels.Y, TextureHeight)),
             new Vector2(Edge(texels.X + texels.Width, TextureWidth), Edge(texels.Y + texels.Height, TextureHeight)));
+    }
+
+    /// <summary>Gets what is known about a tile beyond its image.</summary>
+    /// <param name="tile">The tile's id, 0 to <see cref="TileCount"/> - 1.</param>
+    /// <returns>
+    /// The tile's definition, the same object on every call, or <see langword="null"/> for a tile without one. It is a copy
+    /// of the one in the options, and its lists can't be written to, through a cast either.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException">The tileset doesn't have the tile. The message names both.</exception>
+    public TileDefinition? GetDefinition(int tile)
+    {
+        CheckTile(tile);
+        int place = _index?[tile] ?? _wideIndex?[tile] ?? 0;
+        return place == 0 ? null : _definitions[place - 1];
+    }
+
+    /// <summary>Tests whether a tile is animated.</summary>
+    /// <param name="tile">The tile's id, 0 to <see cref="TileCount"/> - 1.</param>
+    /// <returns>
+    /// <see langword="true"/> when the tile's definition has at least one frame. A tile that is only shown by another tile's
+    /// frames isn't animated.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException">The tileset doesn't have the tile. The message names both.</exception>
+    public bool IsAnimated(int tile) =>
+        // The cast takes the list as Copy makes it. Its count through the interface would allocate once under NativeAOT, at
+        // the first call.
+        GetDefinition(tile) is { } definition && ((ImmutableArray<TileFrame>)definition.Frames).Length > 0;
+
+    // A definition or a list that is null stays null, for TilesetGrid.Resolve to refuse.
+    private static TileDefinition CopyLists(TileDefinition definition) => definition is null
+        ? null!
+        : definition with
+        {
+            Frames = Copy(definition.Frames, static frame => frame)!,
+            Collision = Copy(definition.Collision, static shape => shape)!,
+        };
+
+    // As an IReadOnlyList<T>, an immutable array is one that no cast can write to.
+    private static ImmutableArray<T>? Copy<T>(IReadOnlyList<T>? list, Func<T, T> copyItem)
+    {
+        if (list is null)
+        {
+            return null;
+        }
+
+        int count = list.Count;
+        ImmutableArray<T>.Builder copy = ImmutableArray.CreateBuilder<T>(count);
+        for (int i = 0; i < count; i++)
+        {
+            copy.Add(copyItem(list[i]));
+        }
+
+        return copy.MoveToImmutable();
     }
 
     private static float Edge(int texel, int size) => (float)((double)texel / size);

@@ -20,8 +20,8 @@ namespace BrutalEngine.Tilemaps;
 /// </para>
 /// <para>
 /// An immutable record. <see cref="Tiles"/> is kept as given, not copied, so don't change the list after giving it to the
-/// options. Equality compares every member, but the texture and the list by reference: two lists with equal items are
-/// different.
+/// options; a tileset made from them has a copy. Equality compares every member, but the texture and the list by reference:
+/// two lists with equal items are different.
 /// </para>
 /// <para>
 /// Safe to read from any thread while no thread changes the list. Creating the options, with a <see langword="with"/>
@@ -88,8 +88,8 @@ public sealed record TilesetOptions
     /// <summary>Gets what the tileset knows about single tiles, beyond their image.</summary>
     /// <value>
     /// At most one definition for each tile, in any order; empty, the default, when there is nothing to say about any. No
-    /// definition is <see langword="null"/>, and neither is its class or its list of frames. It names a tile the tileset
-    /// has, and so does each of its frames, of which there are at most 1,024, each 1 to 86,400,000 ms long.
+    /// definition is <see langword="null"/>, and neither is its class or one of its lists. It names a tile the tileset has,
+    /// and so does each of its frames, of which there are at most 1,024, each 1 to 86,400,000 ms long.
     /// </value>
     public IReadOnlyList<TileDefinition> Tiles { get; init; } = [];
 }

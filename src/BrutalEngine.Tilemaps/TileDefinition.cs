@@ -8,10 +8,12 @@ namespace BrutalEngine.Tilemaps;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Nothing is checked here: <c>Tileset.Create</c> will check a definition's values when a tileset is created with it.
+/// Nothing is checked here: <see cref="Tileset.Create"/> checks a definition when it makes a tileset with it, all but the
+/// shapes in <see cref="Collision"/> and the <see cref="Properties"/>.
 /// </para>
 /// <para>
-/// An immutable record. The lists are kept as given, not copied, so don't change a list after giving it to a definition.
+/// An immutable record. The lists are kept as given, not copied, so don't change a list after giving it to a definition. A
+/// tileset has definitions of its own, whose lists are copies.
 /// Equality is the compiler's record equality, which compares the lists by reference, not by their items, and
 /// <see cref="Properties"/> as the view itself: equal when both have the same property table, start and count. So two
 /// definitions without properties can be unequal, when their empty views differ in table or start.
