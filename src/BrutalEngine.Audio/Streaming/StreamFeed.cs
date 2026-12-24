@@ -120,23 +120,22 @@ internal sealed class StreamFeed
         }
     }
 
-    // Not between the two halves of a character.
+    // Never throws, because nothing behind it would keep the exception from ending the thread, and with it the process.
     private static string MessageOf(Exception exception)
     {
-        string text;
         try
         {
-            text = exception.Message is { Length: > 0 } message ? message : exception.GetType().ToString();
+            // Not cut between the two halves of a character.
+            string text = exception.Message is { Length: > 0 } message ? message : exception.GetType().ToString();
+            return text.Length <= MaxMessageLength ? text
+                : text[..(char.IsHighSurrogate(text[MaxMessageLength - 1]) ? MaxMessageLength - 1 : MaxMessageLength)];
         }
-#pragma warning disable CA1031 // The message is the game's code too, and any exception from it would hide the one it describes.
+#pragma warning disable CA1031 // The message is the game's code too, and there may be no memory left for any text but a fixed one.
         catch (Exception)
 #pragma warning restore CA1031
         {
-            text = exception.GetType().ToString();
+            return "The stream's source threw an exception whose message can't be read.";
         }
-
-        return text.Length <= MaxMessageLength ? text
-            : text[..(char.IsHighSurrogate(text[MaxMessageLength - 1]) ? MaxMessageLength - 1 : MaxMessageLength)];
     }
 
     private void Start()

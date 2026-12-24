@@ -81,6 +81,28 @@ public sealed class StreamWorkerThreadTests
     }
 
     [Fact]
+    public void InterruptFromASource_OnlyEndsAWait()
+    {
+        using StreamRig rig = new(runs: true, passMilliseconds: Timeout.Infinite);
+        ScriptedSource source = new("a", null, 10)
+        {
+            OnRead = (before, given) =>
+            {
+                Thread.CurrentThread.Interrupt();
+                return given;
+            },
+        };
+        StreamRing[] rings = [rig.Add(0, source), rig.Add(1, new ScriptedSource("b", null, 10))];
+        Assert.True(SpinWait.SpinUntil(() => rings[0].Look(out _) == StreamState.Ended, _limit));
+
+        // The thread goes on: it still disposes the source and reads another one.
+        rig.Worker.Release(0);
+        Assert.True(SpinWait.SpinUntil(() => rig.Worker.IsReleased(0) && rings[1].Look(out _) == StreamState.Ended, _limit));
+        _ = DisposeSoon(rig);
+        Assert.Equal(1, source.Disposals);
+    }
+
+    [Fact]
     public void Calls_WakeTheThread()
     {
         // Without a call that asks for one, no pass ever comes.

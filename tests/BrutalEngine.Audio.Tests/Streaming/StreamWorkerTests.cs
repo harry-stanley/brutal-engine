@@ -211,14 +211,15 @@ public sealed class StreamWorkerTests
         Assert.Equal((2, 1), (rig.Failures.Count, rig.Failures.DroppedCount));
     }
 
-    // The text of the exception, and how much of it the error has; -1 for the name of its type.
+    // The text of the exception, and how much of it the error has; -1 for the name of its type, -2 for a fixed text, which
+    // takes no memory.
     [Theory]
     [InlineData("5,000 characters", 1_024)]
     [InlineData("1,024 characters", 1_024)]
     [InlineData("two halves around 1,024", 1_023)]
     [InlineData("empty", -1)]
     [InlineData("null", -1)]
-    [InlineData("throws", -1)]
+    [InlineData("throws", -2)]
     public void ExceptionMessage_IsCut(string what, int length)
     {
         string? text = what switch
@@ -237,9 +238,13 @@ public sealed class StreamWorkerTests
 
         Assert.Equal(StreamState.Failed, ring.Look(out _));
         Assert.True(rig.Failures.TryRead(out StreamEventEntry failure));
-        Assert.Equal(
-            new EngineError(ErrorKind.Unspecified, length < 0 ? typeof(MessageException).ToString() : text![..length]),
-            failure.Error);
+        string expected = length switch
+        {
+            -2 => "The stream's source threw an exception whose message can't be read.",
+            -1 => typeof(MessageException).ToString(),
+            _ => text![..length],
+        };
+        Assert.Equal(new EngineError(ErrorKind.Unspecified, expected), failure.Error);
     }
 
     [Fact]

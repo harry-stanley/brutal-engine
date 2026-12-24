@@ -157,6 +157,18 @@ internal sealed class StreamWorker : IDisposable
         _wake.Dispose();
     }
 
+    private void Wait()
+    {
+        try
+        {
+            _ = _wake.WaitOne(_passMilliseconds);
+        }
+        catch (ThreadInterruptedException)
+        {
+            // A source has interrupted the thread that it was called on. That ends this wait and nothing else.
+        }
+    }
+
     private void Run()
     {
         for (bool isLast = false; !isLast;)
@@ -165,7 +177,7 @@ internal sealed class StreamWorker : IDisposable
             RunOnce();
             if (!isLast)
             {
-                _ = _wake.WaitOne(_passMilliseconds);
+                Wait();
             }
         }
     }
