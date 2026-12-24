@@ -1,18 +1,30 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using BrutalEngine.Core;
 using Xunit;
 
 namespace BrutalEngine.Tilemaps.Tests;
 
 /// <summary>
-/// A tile map: what it keeps of its options, and its tilesets (docs/design/tilemaps.md section 3).
+/// A tile map: what it keeps of its options, its tilesets, its end and its thread (docs/design/tilemaps.md section 3).
 /// <c>TilemapOptionsTests</c> has the options that it refuses.
 /// </summary>
 public sealed class TilemapTests
 {
     // 4 x 2 tiles.
     private static readonly TilesetOptions _sheet = TilesetTests.Sheet(64, 48, 16, 24, 0, 0);
+
+    // Every public member, by the name that a WrongThreadException gives. A wrong argument shows that the thread and the
+    // disposal are checked before it.
+    public static TheoryData<string> Members =>
+    [
+        "Name", "TileWidth", "TileHeight", "ChunkSize", "PixelsPerUnit", "TilesetCount", "GetTileset", "GetTileset(-1)",
+        "ReplaceTileset", "ReplaceTileset(-1)", "ReplaceTileset(null)", "ReplaceTileset(other)", "Dispose",
+    ];
 
     [Theory]
     [InlineData(0)]
@@ -132,6 +144,81 @@ public sealed class TilemapTests
         Assert.Same(other, map.GetTileset(1));
     }
 
+    [Theory]
+    [MemberData(nameof(Members))]
+    public void Disposed_Members(string member)
+    {
+        var tileset = Tileset.Create(_sheet);
+        Tilemap map = Map([tileset]);
+        map.Dispose();
+
+        // A second Dispose does nothing, and the map stays disposed.
+        for (int i = 0; i < 2; i++)
+        {
+            if (member == "Dispose")
+            {
+                Call(map, member);
+            }
+
+            ObjectDisposedException thrown = Assert.Throws<ObjectDisposedException>(() => Call(map, member == "Dispose" ? "Name" : member));
+            Assert.Equal(typeof(Tilemap).FullName, thrown.ObjectName);
+        }
+
+        // The tileset works, in another map too.
+        Assert.Equal(16, tileset.GetTexels(7).Width);
+        Assert.Same(tileset, Map([tileset]).GetTileset(0));
+    }
+
+    [Theory]
+    [MemberData(nameof(Members))]
+    public void WrongThread_Throws(string member)
+    {
+        Tilemap map = Map([Tileset.Create(_sheet)]);
+
+        AssertWrongThread();
+        Assert.Equal(1, map.TilesetCount);
+
+        // The thread is checked before the disposal.
+        map.Dispose();
+        AssertWrongThread();
+
+        void AssertWrongThread()
+        {
+            WrongThreadException thrown = Assert.IsType<WrongThreadException>(RunOnOtherThread(() => Call(map, member)));
+            Assert.Equal("Tilemap." + member.Split('(')[0], thrown.ApiName);
+            Assert.Equal(Environment.CurrentManagedThreadId, thrown.ExpectedThreadId);
+        }
+    }
+
+    [Fact]
+    public void Members_AreEveryPublicMember()
+    {
+        string[] declared = [.. typeof(Tilemap)
+            .GetMembers(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly)
+            .Where(static member => member is PropertyInfo or MethodInfo { IsSpecialName: false })
+            .Select(static member => member.Name)
+            .Order(StringComparer.Ordinal)];
+
+        Assert.Equal(declared, Members.Select(static row => row.Data).Where(static name => !name.EndsWith(')')).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void SteadyCalls_DoNotAllocate()
+    {
+        Tileset[] tilesets = [Tileset.Create(_sheet), Tileset.Create(_sheet)];
+        Tilemap map = Map(tilesets);
+
+        // Warmed up first, so first-use runtime work stays out of the window.
+        _ = Exercise(map, tilesets, 4);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        float checksum = Exercise(map, tilesets, 1_000);
+        map.Dispose();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.NotEqual(0, checksum);
+    }
+
     // The name breaks a line, which a message must not.
     private static Tilemap Map(Tileset[] tilesets) => new(new TilemapOptions
     {
@@ -140,6 +227,42 @@ public sealed class TilemapTests
         Tilesets = tilesets,
         Storage = new TilemapStorage { Name = "a\nb" },
     });
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static float Exercise(Tilemap map, Tileset[] tilesets, int rounds)
+    {
+        float checksum = 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            map.ReplaceTileset(i & 1, tilesets[(i >> 1) & 1]);
+            checksum += map.Name.Length + map.TileWidth + map.TileHeight + map.ChunkSize + map.PixelsPerUnit;
+            checksum += map.TilesetCount + map.GetTileset(i & 1).TileCount;
+        }
+
+        return checksum;
+    }
+
+    private static void Call(Tilemap map, string member)
+    {
+        Action call = member switch
+        {
+            "Name" => () => _ = map.Name,
+            "TileWidth" => () => _ = map.TileWidth,
+            "TileHeight" => () => _ = map.TileHeight,
+            "ChunkSize" => () => _ = map.ChunkSize,
+            "PixelsPerUnit" => () => _ = map.PixelsPerUnit,
+            "TilesetCount" => () => _ = map.TilesetCount,
+            "GetTileset" => () => _ = map.GetTileset(0),
+            "GetTileset(-1)" => () => _ = map.GetTileset(-1),
+            "ReplaceTileset" => () => map.ReplaceTileset(0, Tileset.Create(_sheet)),
+            "ReplaceTileset(-1)" => () => map.ReplaceTileset(-1, Tileset.Create(_sheet)),
+            "ReplaceTileset(null)" => () => map.ReplaceTileset(0, null!),
+            "ReplaceTileset(other)" => () => map.ReplaceTileset(0, Tileset.Create(_sheet with { TileCount = 1 })),
+            "Dispose" => map.Dispose,
+            _ => throw new ArgumentOutOfRangeException(nameof(member), member, null),
+        };
+        call();
+    }
 
     // A culture that writes numbers its own way: a message must not depend on it.
     private static T ThrowsInAnotherCulture<T>(Action call)
@@ -157,5 +280,15 @@ public sealed class TilemapTests
         {
             CultureInfo.CurrentCulture = current;
         }
+    }
+
+    // Runs an action on a new thread and returns what it threw, or null.
+    private static Exception? RunOnOtherThread(Action action)
+    {
+        Exception? failure = null;
+        Thread thread = new(() => failure = Record.Exception(action));
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)));
+        return failure;
     }
 }

@@ -147,6 +147,7 @@ BrutalEngine.Tilemaps.TileTransform.FlipY = 2 -> BrutalEngine.Tilemaps.TileTrans
 BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.Tilemap
 BrutalEngine.Tilemaps.Tilemap.ChunkSize.get -> int
+BrutalEngine.Tilemaps.Tilemap.Dispose() -> void
 BrutalEngine.Tilemaps.Tilemap.GetTileset(int index) -> BrutalEngine.Tilemaps.Tileset!
 BrutalEngine.Tilemaps.Tilemap.Name.get -> string!
 BrutalEngine.Tilemaps.Tilemap.PixelsPerUnit.get -> float

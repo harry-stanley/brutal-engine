@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BrutalEngine.Core;
 
 namespace BrutalEngine.Tilemaps;
 
@@ -8,20 +9,29 @@ namespace BrutalEngine.Tilemaps;
 /// themselves come with the layers.
 /// </summary>
 /// <remarks>
-/// A map owns neither its tilesets nor their textures: other maps can use the same ones. Use a map on one thread at a time.
-/// Only the constructor allocates, and a member that throws.
+/// <para>
+/// A map belongs to the thread that made it. Every member throws <see cref="WrongThreadException"/> on any other thread,
+/// <see cref="Dispose"/> included, and checks that first. After <see cref="Dispose"/> every other member throws
+/// <see cref="ObjectDisposedException"/>, whatever its arguments are.
+/// </para>
+/// <para>
+/// A map owns neither its tilesets nor their textures: other maps can use the same ones, and they stay as they are when the
+/// map is disposed. Only the constructor allocates, and a member that throws.
+/// </para>
 /// </remarks>
-public sealed class Tilemap
+public sealed class Tilemap : IDisposable
 {
     private const int MaxTileSize = 4_096;
     private const int MaxTilesets = 256;
 
+    private readonly ThreadAffinity _owner;
     private readonly TilemapStorage _storage;
     private readonly Tileset[] _tilesets;
     private readonly int _tileWidth;
     private readonly int _tileHeight;
+    private bool _disposed;
 
-    /// <summary>Makes a map.</summary>
+    /// <summary>Makes a map that belongs to the calling thread.</summary>
     /// <param name="options">What to make it from. The limits are documented with the members.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -52,6 +62,7 @@ public sealed class Tilemap
 
         options.Storage.Validate(options.TileWidth, options.TileHeight, nameof(options));
 
+        _owner = ThreadAffinity.CurrentThread();
         _storage = options.Storage;
         _tilesets = tilesets;
         _tileWidth = options.TileWidth;
@@ -60,37 +71,94 @@ public sealed class Tilemap
 
     /// <summary>Gets the map's name, for messages.</summary>
     /// <value>1 to 64 characters.</value>
-    public string Name => _storage.Name;
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    public string Name
+    {
+        get
+        {
+            ThrowIfUnusable("Tilemap.Name");
+            return _storage.Name;
+        }
+    }
 
     /// <summary>Gets how wide a cell is, in texels.</summary>
     /// <value>1 to 4,096.</value>
-    public int TileWidth => _tileWidth;
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    public int TileWidth
+    {
+        get
+        {
+            ThrowIfUnusable("Tilemap.TileWidth");
+            return _tileWidth;
+        }
+    }
 
     /// <summary>Gets how high a cell is, in texels.</summary>
     /// <value>1 to 4,096.</value>
-    public int TileHeight => _tileHeight;
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    public int TileHeight
+    {
+        get
+        {
+            ThrowIfUnusable("Tilemap.TileHeight");
+            return _tileHeight;
+        }
+    }
 
     /// <summary>Gets how many cells a chunk has on each side.</summary>
     /// <value>8, 16, 32 or 64. The chunks, square blocks of cells, come with the layers.</value>
-    public int ChunkSize => _storage.ChunkSize;
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    public int ChunkSize
+    {
+        get
+        {
+            ThrowIfUnusable("Tilemap.ChunkSize");
+            return _storage.ChunkSize;
+        }
+    }
 
     /// <summary>Gets how many texels make one world unit.</summary>
     /// <value>
     /// A finite number above 0. <see cref="TileWidth"/> and <see cref="TileHeight"/> divided by it, a cell's size in world
     /// units, are finite and above 0 too.
     /// </value>
-    public float PixelsPerUnit => _storage.PixelsPerUnit;
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    public float PixelsPerUnit
+    {
+        get
+        {
+            ThrowIfUnusable("Tilemap.PixelsPerUnit");
+            return _storage.PixelsPerUnit;
+        }
+    }
 
     /// <summary>Gets how many tilesets the map has. The number never changes.</summary>
     /// <value>0 to 256.</value>
-    public int TilesetCount => _tilesets.Length;
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
+    public int TilesetCount
+    {
+        get
+        {
+            ThrowIfUnusable("Tilemap.TilesetCount");
+            return _tilesets.Length;
+        }
+    }
 
     /// <summary>Gets a tileset.</summary>
     /// <param name="index">The tileset's index, from 0 and below <see cref="TilesetCount"/>.</param>
     /// <returns>The tileset itself, not a copy: the one from the options, or the last one that replaced it.</returns>
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative or not below <see cref="TilesetCount"/>.</exception>
     public Tileset GetTileset(int index)
     {
+        ThrowIfUnusable("Tilemap.GetTileset");
         CheckIndex(index);
         return _tilesets[index];
     }
@@ -105,6 +173,8 @@ public sealed class Tilemap
     /// <see cref="Tileset.TileHeight"/> are those of the old one. Everything else may differ, such as its name, its texture,
     /// its margin and its definitions. It can be the old one itself.
     /// </param>
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    /// <exception cref="ObjectDisposedException">The map is disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative or not below <see cref="TilesetCount"/>.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="tileset"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
@@ -114,6 +184,7 @@ public sealed class Tilemap
     /// <remarks>When this throws, the map keeps the old tileset.</remarks>
     public void ReplaceTileset(int index, Tileset tileset)
     {
+        ThrowIfUnusable("Tilemap.ReplaceTileset");
         CheckIndex(index);
         ArgumentNullException.ThrowIfNull(tileset);
         Tileset old = _tilesets[index];
@@ -121,6 +192,17 @@ public sealed class Tilemap
         CheckSame(nameof(tileset.TileWidth), tileset.TileWidth, old.TileWidth, index, tileset);
         CheckSame(nameof(tileset.TileHeight), tileset.TileHeight, old.TileHeight, index, tileset);
         _tilesets[index] = tileset;
+    }
+
+    /// <summary>
+    /// Ends the map; calling it again does nothing. The tilesets and their textures stay as they are. There is nothing to
+    /// free yet: a map gets memory of its own with the layers.
+    /// </summary>
+    /// <exception cref="WrongThreadException">The calling thread isn't the one that made the map.</exception>
+    public void Dispose()
+    {
+        _owner.ThrowIfNotCurrentThread("Tilemap.Dispose");
+        _disposed = true;
     }
 
     private static void CheckTileSize(TilemapOptions options, string member, int texels)
@@ -177,5 +259,11 @@ public sealed class Tilemap
                     $"tileset '{TileLayerOptions.Shown(tileset.Name)}' has the {member} {given}, but tileset {index}, '{TileLayerOptions.Shown(_tilesets[index].Name)}', has {expected}; both have to be equal to replace it"),
                 nameof(tileset));
         }
+    }
+
+    private void ThrowIfUnusable(string apiName)
+    {
+        _owner.ThrowIfNotCurrentThread(apiName);
+        ObjectDisposedException.ThrowIf(_disposed, this);
     }
 }
