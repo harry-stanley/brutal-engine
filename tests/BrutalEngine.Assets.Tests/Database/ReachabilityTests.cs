@@ -82,6 +82,44 @@ public sealed class ReachabilityTests : IDisposable
         AssertCollected(count: 2);
     }
 
+    // The worker holds 3 all the while, so it doesn't come to the turn of 2, which LoadNow took back.
+    [Fact]
+    public void UnloadedAfterLoadNowTookALoadBack_IsCollected()
+    {
+        _heroes.OnLoad = id => (id == Id(3) ? _gate : null)?.Hold();
+        _ = _database.Load<Hero>(Id(3)).Value;
+        _database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        AssetHandle<Hero> hero = _database.Load<Hero>(Id(2)).Value;
+        _database.ProcessCompletions();
+        Assert.Equal(hero, _database.LoadNow<Hero>(Id(2)).Value);
+
+        _database.Release(hero);
+        _database.Release(hero);
+        _database.ProcessCompletions();
+
+        AssertCollected(count: 1);
+    }
+
+    // The worker holds 3 all the while, so 1 is dropped unread. Its load was to be given the object of 2.
+    [Fact]
+    public void UnloadedWithADroppedLoad_IsCollected()
+    {
+        _heroes.OnLoad = id => (id == Id(3) ? _gate : null)?.Hold();
+        AssetHandle<Hero> dependency = _database.LoadNow<Hero>(Id(2)).Value;
+        _ = _database.Load<Hero>(Id(3)).Value;
+        _database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        AssetHandle<Hero> dropped = _database.Load<Hero>(Id(1)).Value;
+        _database.ProcessCompletions();
+
+        _database.Release(dropped);
+        _database.Release(dependency);
+        _database.ProcessCompletions();
+
+        AssertCollected(count: 1);
+    }
+
     [Fact]
     public void Disposed_IsCollected()
     {

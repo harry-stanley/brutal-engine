@@ -123,6 +123,7 @@ public sealed class AssetWorkersTests : IDisposable
         workers.Raise(loads[3], (0, 3, 3));
         Assert.True(workers.TakeBack(loads[3]));
         workers.Raise(loads[0], (0, -1, 0));
+        Assert.Equal(AssetLoadStage.Started, loads[0].Stage);
         gate.Open();
         LoadGate.WaitUntil(() => workers.ArrivedCount == 4);
 
