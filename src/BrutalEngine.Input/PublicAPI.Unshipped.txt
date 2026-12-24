@@ -236,6 +236,7 @@ BrutalEngine.Input.RebindKeyMode.Keycode = 1 -> BrutalEngine.Input.RebindKeyMode
 BrutalEngine.Input.RebindKeyMode.Scancode = 0 -> BrutalEngine.Input.RebindKeyMode
 BrutalEngine.Input.RebindOperation
 BrutalEngine.Input.RebindOperation.Cancel() -> void
+BrutalEngine.Input.RebindOperation.Conflicts.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.BindingSlot>!
 BrutalEngine.Input.RebindOperation.Control.get -> BrutalEngine.Input.InputControl
 BrutalEngine.Input.RebindOperation.Request.get -> BrutalEngine.Input.RebindRequest!
 BrutalEngine.Input.RebindOperation.State.get -> BrutalEngine.Input.RebindState

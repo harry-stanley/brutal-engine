@@ -64,7 +64,8 @@ namespace BrutalEngine.Input;
 /// <para>
 /// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/>, <see cref="SetBinding"/>, <see cref="ResetBinding"/> and
 /// <see cref="ResetBindings"/> allocate, so they don't belong in a frame of gameplay. No other member allocates, except when
-/// it throws. The service holds no native resource, so there is nothing to dispose.
+/// it throws, and <see cref="BeginFrame"/> when a rebind completes with conflicts. The service holds no native resource, so
+/// there is nothing to dispose.
 /// </para>
 /// </remarks>
 public sealed partial class InputService
@@ -210,7 +211,10 @@ public sealed partial class InputService
     /// When the input window loses the focus, gets it back or is restored, everything held is released at that place in
     /// the order. While it doesn't have the focus, presses, motion, wheel amounts and text are ignored.
     /// </para>
-    /// <para>Allocates nothing, whatever the size of the batch.</para>
+    /// <para>
+    /// Allocates nothing, whatever the size of the batch. Only a press that completes an operation of <see cref="StartRebind"/>
+    /// does, when it has <see cref="RebindOperation.Conflicts"/> to list.
+    /// </para>
     /// </remarks>
     /// <param name="events">
     /// The events of one pump. Read here and not kept, so the platform can pump again after this returns.

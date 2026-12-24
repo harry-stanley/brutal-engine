@@ -12,7 +12,8 @@ namespace BrutalEngine.Input;
 /// <remarks>
 /// <para>
 /// It listens until the player presses something, or until it is cancelled. <see cref="InputService.StartRebind"/> has the
-/// rules. The operation reports the control and changes no binding: <see cref="InputService.SetBinding"/> does.
+/// rules. The operation reports the control, and which other slots have it, and changes no binding:
+/// <see cref="InputService.SetBinding"/> does.
 /// </para>
 /// <para>
 /// A service has one operation at a time. <see cref="InputService.SetMap"/> cancels it, and so does the next
@@ -30,6 +31,7 @@ public sealed class RebindOperation
     private readonly IReadOnlyList<InputControl> _modifiers;
     private RebindState _state;
     private InputControl _control;
+    private IReadOnlyList<BindingSlot> _conflicts = [];
 
     /// <summary>Creates an operation that listens. Doesn't check the thread.</summary>
     /// <param name="service">The service it belongs to.</param>
@@ -81,14 +83,40 @@ public sealed class RebindOperation
     }
 
     /// <summary>
-    /// Ends the operation: a listening one stops listening, and a completed one forgets its control. Does nothing when it is
-    /// cancelled already.
+    /// The conflicts: the other slots that have <see cref="Control"/> when the operation becomes
+    /// <see cref="RebindState.Completed"/>, in the context of the slot's action. Those of the action itself are among them. Empty
+    /// in every other state.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// They are in the order of the map: by action, then by binding, those that the player added last, then by part.
+    /// </para>
+    /// <para>
+    /// Only the controls count, and not the modifiers: S alone and S with Ctrl are a conflict, and one press can trigger both.
+    /// Nor does a control count that is a modifier somewhere. A key by its scancode and one by its keycode are never a conflict,
+    /// also when it is the same key now, because that changes with the keyboard layout.
+    /// </para>
+    /// <para>A list of its own, which nothing can write to and which later changes of the bindings leave as it is.</para>
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the service's owner thread.</exception>
+    public IReadOnlyList<BindingSlot> Conflicts
+    {
+        get
+        {
+            _service.ThrowIfNotOwnerThread("RebindOperation.Conflicts");
+            return _conflicts;
+        }
+    }
+
+    /// <summary>
+    /// Ends the operation: a listening one stops listening, and a completed one forgets its control and the conflicts. Does
+    /// nothing when it is cancelled already.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the service's owner thread.</exception>
     public void Cancel()
     {
         _service.ThrowIfNotOwnerThread("RebindOperation.Cancel");
-        End(RebindState.Cancelled, default);
+        End(RebindState.Cancelled, default, []);
     }
 
     /// <summary>Takes a new press of a key. Doesn't check the thread, like the others below.</summary>
@@ -123,11 +151,11 @@ public sealed class RebindOperation
 
         if (Has(_request.CancelControls, control, otherName))
         {
-            End(RebindState.Cancelled, default);
+            End(RebindState.Cancelled, default, []);
         }
         else if (control != default && !Has(_modifiers, control, otherName) && !Has(_request.ExcludedControls, control, otherName))
         {
-            End(RebindState.Completed, control);
+            End(RebindState.Completed, control, _service.ConflictsOf(_request.Slot, control));
         }
     }
 
@@ -153,12 +181,13 @@ public sealed class RebindOperation
         }
     }
 
-    private void End(RebindState state, InputControl control)
+    private void End(RebindState state, InputControl control, IReadOnlyList<BindingSlot> conflicts)
     {
         // One that is over never reaches the service, where another one can be listening by now.
         bool wasListening = _state == RebindState.Listening;
         _state = state;
         _control = control;
+        _conflicts = conflicts;
         if (wasListening)
         {
             _service.StopListening();

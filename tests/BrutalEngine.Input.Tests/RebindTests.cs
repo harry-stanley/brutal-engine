@@ -290,6 +290,7 @@ public sealed partial class RebindTests
     [InlineData("Request")]
     [InlineData("State")]
     [InlineData("Control")]
+    [InlineData("Conflicts")]
     [InlineData("Cancel")]
     public void Members_OtherThread_Throw(string member)
     {
@@ -301,6 +302,7 @@ public sealed partial class RebindTests
             "Request" => operation.Request,
             "State" => operation.State,
             "Control" => (object)operation.Control,
+            "Conflicts" => operation.Conflicts,
             _ => Cancel(operation),
         }));
         thread.Start();

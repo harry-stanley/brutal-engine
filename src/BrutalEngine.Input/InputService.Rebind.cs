@@ -98,6 +98,40 @@ public sealed partial class InputService
     }
 
     /// <summary>
+    /// The other slots that have a control, in the context of a slot's action and in the order of the bindings in use. Allocates
+    /// only when there are any, because the press that completes an operation asks for them. Doesn't check the thread.
+    /// </summary>
+    /// <param name="slot">The slot, of an action that the current map has. It can name a binding that isn't there.</param>
+    /// <param name="control">The control, not <c>default</c>.</param>
+    /// <returns>The slots, in a list that nothing can write to.</returns>
+    internal IReadOnlyList<BindingSlot> ConflictsOf(BindingSlot slot, InputControl control)
+    {
+        List<BindingSlot>? conflicts = null;
+        IReadOnlyList<InputActionDefinition> actions = ActionsBeside(_actions.NameOf(slot.Action.Slot));
+        for (int a = 0; a < actions.Count; a++)
+        {
+            _ = _actions.TryFind(actions[a].Name, out ushort action, out ActionKind kind);
+            for (int b = 0; b < actions[a].Bindings.Count; b++)
+            {
+                // A simple binding is one slot, without a part.
+                InputBinding binding = actions[a].Bindings[b];
+                bool isSimple = binding.Composite == CompositeKind.None;
+                for (int p = 0; p < (isSimple ? 1 : binding.Parts.Count); p++)
+                {
+                    CompositeControl part = isSimple ? new(CompositePart.None, binding.Control) : binding.Parts[p];
+                    BindingSlot other = new(new(action, _token, kind), b, part.Part);
+                    if (part.Control == control && other != slot)
+                    {
+                        (conflicts ??= []).Add(other);
+                    }
+                }
+            }
+        }
+
+        return conflicts is null ? [] : [.. conflicts];
+    }
+
+    /// <summary>
     /// Gives the actions their controls back when the operation has stopped listening, also between two events of a batch. Only
     /// what moves after this reaches an axis. Doesn't check the thread.
     /// </summary>
@@ -105,5 +139,23 @@ public sealed partial class InputService
     {
         _devices.ClearAmounts();
         GiveStackTo(_evaluator);
+    }
+
+    // The actions of the context that has an action, with the bindings in use. Allocates nothing.
+    private IReadOnlyList<InputActionDefinition> ActionsBeside(string name)
+    {
+        for (int c = 0; c < Bindings.Contexts.Count; c++)
+        {
+            IReadOnlyList<InputActionDefinition> actions = Bindings.Contexts[c].Actions;
+            for (int a = 0; a < actions.Count; a++)
+            {
+                if (actions[a].Name == name)
+                {
+                    return actions;
+                }
+            }
+        }
+
+        return [];
     }
 }
