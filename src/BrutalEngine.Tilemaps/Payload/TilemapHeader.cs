@@ -2,22 +2,25 @@ using System;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Tilemaps.Payload;
 
 /// <summary>
-/// The checked fields of a cooked map payload's fixed part, kind <c>TMAP</c> version 1 (docs/design/tilemaps.md,
-/// section 7), but for its counts and the map's properties.
+/// The checked fixed part of a cooked map payload, kind <c>TMAP</c> version 1 (docs/design/tilemaps.md, section 7). The
+/// tables follow it, in the order of <see cref="TilemapTable"/>.
 /// </summary>
 /// <remarks>
-/// The payload is little-endian, whatever the machine is. The payload's length, its counts and its tables aren't checked
-/// here, nor whether the tileset source is one of the asset's dependencies. Immutable; any thread may use it.
+/// The payload is little-endian, whatever the machine is. A header from <see cref="Read"/> fits its payload: every table
+/// is inside it, and nothing is after them. What the tables hold isn't checked here, nor whether the tileset source is
+/// one of the asset's dependencies. Immutable; any thread may use it. No member allocates, except <see cref="Read"/> for a
+/// failure's message.
 /// </remarks>
 internal readonly struct TilemapHeader
 {
-    /// <summary>The size of the fixed part in bytes.</summary>
+    /// <summary>The size of the fixed part in bytes, and so the offset of the first table.</summary>
     internal const int Size = 112;
 
     // The offsets of the fields; Version is at 0.
@@ -35,6 +38,9 @@ internal readonly struct TilemapHeader
     private const int ParallaxOriginYOffset = 24;
     private const int ReservedIntOffset = 28;
     private const int TilesetSourceOffset = 32;
+    private const int CountsOffset = 48;
+    private const int MapPropertyFirstOffset = 96;
+    private const int MapPropertyCountOffset = 100;
     private const int ReservedLongOffset = 104;
 
     private const int SupportedVersion = 1;
@@ -42,8 +48,18 @@ internal readonly struct TilemapHeader
     private const int LastReservedOrientation = 3;
     private const int ChunkShift = 5;
     private const int MaxTileSize = 4_096;
+    private const int TableCount = 12;
 
-    /// <summary>Whether the payload is an LDtk world.</summary>
+    private readonly TableValues _counts;
+    private readonly TableValues _offsets;
+
+    private TilemapHeader(in TableValues counts, in TableValues offsets)
+    {
+        _counts = counts;
+        _offsets = offsets;
+    }
+
+    /// <summary>Whether the payload is an LDtk world, which has levels and no chunks.</summary>
     public bool IsWorld { get; init; }
 
     /// <summary>The width of the grid's cells in texels, 1 to 4,096.</summary>
@@ -61,7 +77,36 @@ internal readonly struct TilemapHeader
     /// <summary>The world whose tilesets an LDtk level uses; none for a map with its own tilesets.</summary>
     public AssetId TilesetSource { get; init; }
 
-    /// <summary>Checks the fields of a payload's fixed part and reads them.</summary>
+    /// <summary>The map's first property in <see cref="TilemapTable.Properties"/>; 0 when it has none.</summary>
+    public int MapPropertyFirst { get; init; }
+
+    /// <summary>The number of the map's properties.</summary>
+    public int MapPropertyCount { get; init; }
+
+    private static ReadOnlySpan<int> RecordSizes => [80, 40, 32, 12, 8, 80, 4_112, 64, 64, 8, 32, 1];
+
+    private static ReadOnlySpan<uint> MaxCounts =>
+        [256, 1_048_576, 4_096, 1_048_576, 1_048_576, 4_096, 262_144, 4_096, 2_097_152, 16_777_216, 4_194_304, 67_108_864];
+
+    /// <summary>The number of records in a table; for <see cref="TilemapTable.Strings"/>, of bytes.</summary>
+    /// <param name="table">The table.</param>
+    /// <returns>The number, inside the table's range.</returns>
+    /// <exception cref="IndexOutOfRangeException"><paramref name="table"/> isn't a table, which is the caller's mistake.</exception>
+    public int Count(TilemapTable table) => _counts[(int)table];
+
+    /// <summary>Where a table starts, from the payload's start.</summary>
+    /// <param name="table">The table.</param>
+    /// <returns>The offset in bytes. An empty table's is that of the next one, or the payload's length.</returns>
+    /// <exception cref="IndexOutOfRangeException"><paramref name="table"/> isn't a table, which is the caller's mistake.</exception>
+    public int Offset(TilemapTable table) => _offsets[(int)table];
+
+    /// <summary>The size of a table's records in bytes; for <see cref="TilemapTable.Strings"/>, 1.</summary>
+    /// <param name="table">The table.</param>
+    /// <returns>The size.</returns>
+    /// <exception cref="IndexOutOfRangeException"><paramref name="table"/> isn't a table, which is the caller's mistake.</exception>
+    internal static int RecordSize(TilemapTable table) => RecordSizes[(int)table];
+
+    /// <summary>Checks the fixed part of a whole payload and its length, and reads it.</summary>
     /// <param name="payload">The whole payload.</param>
     /// <returns>
     /// The header, or the first failed check's error. Its message names the field, its value and what is allowed. The
@@ -76,10 +121,18 @@ internal readonly struct TilemapHeader
     /// side length and the reserved field at 14 are 0.
     /// </item>
     /// <item>The parallax origin's X, then its Y, is finite, and the reserved fields at 28 and 104 are 0.</item>
+    /// <item>Each table's count, in their order, is inside its range.</item>
+    /// <item>
+    /// A world has no chunks, then no tileset source; a level, which is a map with a tileset source, has no tilesets; and
+    /// a map that isn't a world has no levels.
+    /// </item>
+    /// <item>The payload is exactly the fixed part and the tables.</item>
+    /// <item>The map's properties are inside their table, and their first is 0 when there are none.</item>
     /// </list>
     /// </returns>
     /// <remarks>
-    /// Success allocates nothing; a failure allocates its message, which quotes no text from the payload, only numbers.
+    /// Success allocates nothing; a failure allocates its message, which quotes no text from the payload, only numbers and
+    /// the tileset source's id.
     /// </remarks>
     internal static Result<TilemapHeader> Read(ReadOnlySpan<byte> payload)
     {
@@ -182,17 +235,92 @@ internal readonly struct TilemapHeader
             return Fail(ErrorKind.InvalidData, $"Reserved at {ReservedLongOffset} is 0x{reservedLong:x16}, expected 0");
         }
 
-        return new TilemapHeader
+        // The ranges keep the sum below 2^31; it's 64-bit as a margin in case one is widened. The offsets of an accepted
+        // payload fit an int either way, because the sum is its length.
+        TableValues counts = default;
+        TableValues offsets = default;
+        long length = Size;
+        for (int i = 0; i < TableCount; i++)
         {
-            IsWorld = (flags & WorldFlag) != 0,
+            uint count = BinaryPrimitives.ReadUInt32LittleEndian(payload[(CountsOffset + (sizeof(uint) * i))..]);
+            if (count > MaxCounts[i])
+            {
+                var table = (TilemapTable)i;
+                string field = table == TilemapTable.Strings ? "StringBytes" : table.ToString();
+                return Fail(ErrorKind.InvalidData, $"{field} {count}, expected 0 to {MaxCounts[i]}");
+            }
+
+            counts[i] = (int)count;
+            offsets[i] = (int)length;
+            length += (long)RecordSizes[i] * count;
+        }
+
+        bool isWorld = (flags & WorldFlag) != 0;
+        int chunks = counts[(int)TilemapTable.Chunks];
+        if (isWorld && chunks != 0)
+        {
+            return Fail(ErrorKind.InvalidData, $"Chunks {chunks}, expected 0 for a world");
+        }
+
+        var source = AssetId.ReadBytes(payload[TilesetSourceOffset..]);
+        if (isWorld && !source.IsNone)
+        {
+            return Fail(ErrorKind.InvalidData, $"TilesetSource {source}, expected none for a world");
+        }
+
+        int tilesets = counts[(int)TilemapTable.Tilesets];
+        if (!source.IsNone && tilesets != 0)
+        {
+            return Fail(ErrorKind.InvalidData, $"Tilesets {tilesets}, expected 0 for a level, which uses its world's");
+        }
+
+        int levels = counts[(int)TilemapTable.Levels];
+        if (!isWorld && levels != 0)
+        {
+            return Fail(ErrorKind.InvalidData, $"Levels {levels}, expected 0 for a map that isn't a world");
+        }
+
+        if (payload.Length != length)
+        {
+            return Fail(ErrorKind.InvalidData, $"length {payload.Length}, expected {length} for the header's counts");
+        }
+
+        // 64-bit, because the end of a range of two 32-bit numbers can wrap to a small one.
+        uint propertyFirst = BinaryPrimitives.ReadUInt32LittleEndian(payload[MapPropertyFirstOffset..]);
+        uint propertyCount = BinaryPrimitives.ReadUInt32LittleEndian(payload[MapPropertyCountOffset..]);
+        int properties = counts[(int)TilemapTable.Properties];
+        if ((long)propertyFirst + propertyCount > properties)
+        {
+            return Fail(
+                ErrorKind.InvalidData,
+                $"MapPropertyFirst {propertyFirst} and MapPropertyCount {propertyCount}, expected a range of the {properties} Properties");
+        }
+
+        if (propertyCount == 0 && propertyFirst != 0)
+        {
+            return Fail(ErrorKind.InvalidData, $"MapPropertyFirst {propertyFirst}, expected 0 when MapPropertyCount is 0");
+        }
+
+        return new TilemapHeader(counts, offsets)
+        {
+            IsWorld = isWorld,
             TileWidth = tileWidth,
             TileHeight = tileHeight,
             BackgroundColor = BinaryPrimitives.ReadUInt32LittleEndian(payload[BackgroundColorOffset..]),
             ParallaxOrigin = new Vector2(originX, originY),
-            TilesetSource = AssetId.ReadBytes(payload[TilesetSourceOffset..]),
+            TilesetSource = source,
+            MapPropertyFirst = (int)propertyFirst,
+            MapPropertyCount = (int)propertyCount,
         };
     }
 
     private static EngineError Fail(ErrorKind kind, FormattableString detail) =>
         new(kind, string.Concat("map payload: ", detail.ToString(CultureInfo.InvariantCulture)));
+
+    /// <summary>A number for each table, by its <see cref="TilemapTable"/> value.</summary>
+    [InlineArray(TableCount)]
+    private struct TableValues
+    {
+        private int _first;
+    }
 }
