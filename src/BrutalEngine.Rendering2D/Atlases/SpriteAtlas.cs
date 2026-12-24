@@ -1,14 +1,16 @@
 using System;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.CompilerServices;
+using BrutalEngine.Assets;
 using BrutalEngine.Assets.Loaders;
 
 namespace BrutalEngine.Rendering2D.Atlases;
 
 /// <summary>
-/// Many sprites packed into a few textures, its pages (docs/design/rendering2d.md, section 5, "Atlases and sprite
-/// regions").
+/// Many sprites packed into a few textures, its pages. A game finds a sprite's region by the key of its name or by the
+/// asset id of its image (docs/design/rendering2d.md, section 5, "Atlases and sprite regions").
 /// </summary>
 /// <remarks>
 /// <para>
@@ -35,6 +37,12 @@ public sealed class SpriteAtlas
     private readonly SpriteTag[] _tags;
     private readonly string[] _tagNames;
 
+    // What the two lookups search: the values, ascending, and at the same place of a second array the region of each.
+    private readonly uint[] _keys;
+    private readonly int[] _keyRegions;
+    private readonly AssetId[] _members;
+    private readonly int[] _memberRegions;
+
     /// <summary>Makes an atlas of checked data.</summary>
     /// <param name="pages">The pages. This and the other arrays belong to the atlas from now on.</param>
     /// <param name="regions">
@@ -45,8 +53,8 @@ public sealed class SpriteAtlas
     /// <param name="tags">The tags.</param>
     /// <param name="tagNames">The name of each tag, in the order of the tags.</param>
     /// <remarks>
-    /// Nothing is checked: whoever reads a cooked atlas has done that. Only the numbers of names are asserted in a debug
-    /// build.
+    /// Nothing is checked: whoever reads a cooked atlas has done that. Only the numbers of names, and that no key or member
+    /// id is there twice, are asserted in a debug build.
     /// </remarks>
     internal SpriteAtlas(TextureAsset[] pages, SpriteRegion[] regions, string[] regionNames, SpriteTag[] tags, string[] tagNames)
     {
@@ -56,6 +64,14 @@ public sealed class SpriteAtlas
         _regionNames = regionNames;
         _tags = tags;
         _tagNames = tagNames;
+
+        _keyRegions = [.. Enumerable.Range(0, regions.Length)];
+        _keys = Array.ConvertAll(regions, region => region.Key.Value);
+        _memberRegions = Array.FindAll(_keyRegions, i => regions[i].Kind == SpriteRegionKind.Member);
+        _members = Array.ConvertAll(_memberRegions, i => regions[i].Member);
+        Array.Sort(_keys, _keyRegions);
+        Array.Sort(_members, _memberRegions);
+        Debug.Assert(AllDiffer(_keys) && AllDiffer(_members), "No key and no member id may be there twice.");
     }
 
     /// <summary>Gets the number of pages.</summary>
@@ -97,6 +113,52 @@ public sealed class SpriteAtlas
     /// <returns>The name, the same string on every call.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative or not below <see cref="TagCount"/>.</exception>
     public string GetTagName(int index) => Item(_tagNames, index, nameof(TagCount));
+
+    /// <summary>Finds a region by the key of its name.</summary>
+    /// <param name="key">The key: <see cref="SpriteRegionKey.FromName"/> of the name.</param>
+    /// <param name="index">Receives the region's index, or -1 when no region has the key.</param>
+    /// <returns><see langword="true"/> when a region has the key.</returns>
+    /// <remarks>
+    /// A binary search. The keys of an atlas all differ, but a name that isn't in it can have the key of another region:
+    /// <see cref="GetRegionName"/> tells.
+    /// </remarks>
+    public bool TryFindRegion(SpriteRegionKey key, out int index) => TryFind(_keys, _keyRegions, key.Value, out index);
+
+    /// <summary>Finds the region that was made from an image, by the image's own asset id.</summary>
+    /// <param name="member">The id, a region's <see cref="SpriteRegion.Member"/>.</param>
+    /// <param name="index">Receives the region's index, or -1 when no region was made from the image.</param>
+    /// <returns>
+    /// <see langword="true"/> when a region of the kind <see cref="SpriteRegionKind.Member"/> has the id. Always
+    /// <see langword="false"/> for the none id (<see cref="AssetId.IsNone"/>), because frames and slices have no id.
+    /// </returns>
+    /// <remarks>A binary search.</remarks>
+    public bool TryFindMember(AssetId member, out int index)
+    {
+        index = -1;
+        return !member.IsNone && TryFind(_members, _memberRegions, member, out index);
+    }
+
+    /// <summary>Whether no value of an ascending list is there twice.</summary>
+    internal static bool AllDiffer<T>(ReadOnlySpan<T> ascending)
+        where T : IEquatable<T>
+    {
+        for (int i = 1; i < ascending.Length; i++)
+        {
+            if (ascending[i].Equals(ascending[i - 1]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryFind<T>(T[] ascending, int[] regions, T value, out int index)
+    {
+        int place = Array.BinarySearch(ascending, value);
+        index = place < 0 ? -1 : regions[place];
+        return place >= 0;
+    }
 
     // An entry of a table. The exception for an index outside it names the caller's parameter and the table's count.
     private static ref readonly T Item<T>(

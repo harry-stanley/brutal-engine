@@ -8,6 +8,8 @@ BrutalEngine.Rendering2D.Atlases.SpriteAtlas.GetTagName(int index) -> string!
 BrutalEngine.Rendering2D.Atlases.SpriteAtlas.PageCount.get -> int
 BrutalEngine.Rendering2D.Atlases.SpriteAtlas.RegionCount.get -> int
 BrutalEngine.Rendering2D.Atlases.SpriteAtlas.TagCount.get -> int
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.TryFindMember(BrutalEngine.Assets.AssetId member, out int index) -> bool
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.TryFindRegion(BrutalEngine.Rendering2D.Atlases.SpriteRegionKey key, out int index) -> bool
 BrutalEngine.Rendering2D.Atlases.SpriteRegion
 BrutalEngine.Rendering2D.Atlases.SpriteRegion.DurationMs.get -> int
 BrutalEngine.Rendering2D.Atlases.SpriteRegion.DurationMs.init -> void

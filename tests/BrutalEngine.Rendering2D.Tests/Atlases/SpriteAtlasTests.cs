@@ -1,8 +1,11 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using BrutalEngine.Assets;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Graphics;
@@ -13,6 +16,11 @@ namespace BrutalEngine.Rendering2D.Tests.Atlases;
 
 public sealed class SpriteAtlasTests
 {
+    // The most regions a cooked atlas can have.
+    private const int MostRegions = 65_535;
+
+    private static readonly Lazy<SpriteAtlas> _large = new(() => OfMembers(MostRegions));
+
     // The tables of a small atlas: 2 pages, 4 regions of every kind and 3 tags, no two entries of a table alike.
     private readonly TextureAsset[] _pages = [Page(1), Page(2)];
     private readonly SpriteRegion[] _regions =
@@ -100,6 +108,125 @@ public sealed class SpriteAtlasTests
         }
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(MostRegions)]
+    public void Lookups_FindEveryRegion(int count)
+    {
+        SpriteAtlas atlas = count == MostRegions ? _large.Value : OfMembers(count);
+
+        Assert.Equal(count, atlas.RegionCount);
+        for (int i = 0; i < count; i++)
+        {
+            AssertFound(atlas, i);
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(MostRegions)]
+    public void Lookups_Miss(int count)
+    {
+        SpriteAtlas atlas = count == MostRegions ? _large.Value : OfMembers(count);
+
+        // Beside every key and id of the atlas, one it hasn't got; and before the first and after the last of them.
+        for (int i = 0; i < count; i++)
+        {
+            AssertNoRegion(atlas, Key(i, known: false));
+            AssertNoMember(atlas, Member(i, known: false));
+        }
+
+        AssertNoRegion(atlas, default);
+        AssertNoRegion(atlas, new SpriteRegionKey(uint.MaxValue - 1));
+        AssertNoMember(atlas, default);
+        AssertNoMember(atlas, AssetId.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"));
+    }
+
+    [Fact]
+    public void TryFindMember_OnlyMembersHaveIds()
+    {
+        // No cooked atlas is like this one: a frame and a slice with an id, and a member without. The ids stay out all the
+        // same, and nothing is found for none.
+        SpriteRegion[] regions =
+        [
+            new() { Key = Key(0), Kind = SpriteRegionKind.Frame, Member = Member(0) },
+            new() { Key = Key(1), Kind = SpriteRegionKind.Member },
+            new() { Key = Key(2), Kind = SpriteRegionKind.Slice, Member = Member(2) },
+            new() { Key = Key(3), Kind = SpriteRegionKind.Member, Member = Member(3) },
+        ];
+        SpriteAtlas atlas = new(_pages, regions, _regionNames, _tags, _tagNames);
+
+        AssertNoMember(atlas, Member(0));
+        AssertNoMember(atlas, default);
+        AssertNoMember(atlas, Member(2));
+        AssertFound(atlas, 3);
+
+        // An Aseprite atlas has no members at all.
+        AssertNoMember(new SpriteAtlas(_pages, regions[..1], ["walk 0"], [], []), Member(0));
+    }
+
+    [Fact]
+    public void TryFindRegion_AnotherNameWithTheSameKey()
+    {
+        // The two words have the same FNV-1a hash, and only one of them is in the atlas.
+        SpriteAtlas atlas = Small();
+
+        Assert.True(atlas.TryFindRegion(SpriteRegionKey.FromName("costarring"), out int index));
+        Assert.Equal("liquid", atlas.GetRegionName(index));
+    }
+
+    [Fact]
+    public void Lookups_FromSeveralThreads()
+    {
+        const int Threads = 8;
+        const int Regions = 5_000;
+
+        // An atlas that nothing has looked into yet, so that work put off to the first lookup would show.
+        SpriteAtlas atlas = OfMembers(Regions);
+        ConcurrentQueue<Exception> failures = new();
+        using Barrier start = new(Threads);
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Thread[] threads = [.. Enumerable.Range(0, Threads).Select(t => new Thread(() =>
+        {
+            Exception? failure = Record.Exception(() =>
+            {
+                Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(30), token));
+
+                // Each thread looks for the same regions in another order.
+                for (int i = 0; i < Regions; i++)
+                {
+                    AssertFound(atlas, (i + (t * (Regions / Threads))) % Regions);
+                }
+            });
+            if (failure is not null)
+            {
+                failures.Enqueue(failure);
+            }
+        }))];
+
+        foreach (Thread thread in threads)
+        {
+            thread.Start();
+        }
+
+        Assert.All(threads, thread => Assert.True(thread.Join(TimeSpan.FromSeconds(60))));
+        Assert.Empty(failures);
+    }
+
+    [Theory]
+    [InlineData(new uint[] { }, true)]
+    [InlineData(new uint[] { 7 }, true)]
+    [InlineData(new uint[] { 0, 1, 2 }, true)]
+    [InlineData(new uint[] { 1, 1, 2 }, false)]
+    [InlineData(new uint[] { 1, 2, 2 }, false)]
+    public void AllDiffer_ComparesNeighbours(uint[] ascending, bool expected)
+    {
+        // What a debug build asserts of the keys and the member ids.
+        Assert.Equal(expected, SpriteAtlas.AllDiffer<uint>(ascending));
+    }
+
     [Fact]
     public void Members_DoNotAllocate()
     {
@@ -118,7 +245,7 @@ public sealed class SpriteAtlasTests
         Assert.NotEqual(0f, checksum);
     }
 
-    // Calls every member and folds each result into the checksum.
+    // Calls every member that doesn't throw, with a hit and a miss of each lookup, and folds each result into the checksum.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static float Exercise(SpriteAtlas atlas, int rounds)
     {
@@ -128,6 +255,11 @@ public sealed class SpriteAtlasTests
             checksum += atlas.PageCount + atlas.RegionCount + atlas.TagCount;
             checksum += atlas.GetPage(i % 2).Width + atlas.GetRegionName(i % 4).Length + atlas.GetTagName(i % 3).Length;
             checksum += atlas.GetRegion(i % 4).DurationMs + atlas.GetTag(i % 3).ToRegion;
+            checksum += (atlas.TryFindRegion(new SpriteRegionKey(0x1B3B5C59), out int region) ? 1 : 0) + region;
+            checksum += (atlas.TryFindRegion(new SpriteRegionKey((uint)i), out region) ? 1 : 0) + region;
+            checksum += (atlas.TryFindMember(Member(0), out int member) ? 1 : 0) + member;
+            checksum += (atlas.TryFindMember(Member(i, known: false), out member) ? 1 : 0) + member;
+            checksum += (atlas.TryFindMember(default, out member) ? 1 : 0) + member;
         }
 
         return checksum;
@@ -142,12 +274,56 @@ public sealed class SpriteAtlasTests
         _ => atlas.GetTagName(index),
     };
 
-    // The member ids of the regions all differ, and those of every third region share their upper half.
-    private static AssetId Member(int region)
+    // Compares without an Assert call for each region, which would take most of the time of 65,535.
+    private static void AssertFound(SpriteAtlas atlas, int region)
+    {
+        bool byKey = atlas.TryFindRegion(Key(region), out int keyRegion);
+        bool byMember = atlas.TryFindMember(Member(region), out int memberRegion);
+        if (!byKey || keyRegion != region || !byMember || memberRegion != region)
+        {
+            Assert.Fail($"Region {region}: by key {byKey}, {keyRegion}; by member id {byMember}, {memberRegion}.");
+        }
+    }
+
+    private static void AssertNoRegion(SpriteAtlas atlas, SpriteRegionKey key)
+    {
+        if (atlas.TryFindRegion(key, out int region) || region != -1)
+        {
+            Assert.Fail($"{key} gives region {region}.");
+        }
+    }
+
+    private static void AssertNoMember(SpriteAtlas atlas, AssetId member)
+    {
+        if (atlas.TryFindMember(member, out int region) || region != -1)
+        {
+            Assert.Fail($"{member} gives region {region}.");
+        }
+    }
+
+    // An atlas of member regions whose keys and ids are in neither the regions' order nor each other's; with two regions,
+    // both orders are the reverse.
+    private static SpriteAtlas OfMembers(int count)
+    {
+        var regions = new SpriteRegion[count];
+        for (int i = 0; i < count; i++)
+        {
+            regions[i] = new SpriteRegion { Key = Key(i), Member = Member(i) };
+        }
+
+        return new SpriteAtlas([Page(1)], regions, new string[count], [], []);
+    }
+
+    // The keys of the atlas's regions are odd and all differ; the even number below each is the key of none.
+    private static SpriteRegionKey Key(int region, bool known = true) =>
+        new(unchecked(((uint)~region * 0x9E37_79B1) << 1) | (known ? 1u : 0u));
+
+    // Likewise the member ids. The ids of every third region share their upper half.
+    private static AssetId Member(int region, bool known = true)
     {
         Span<byte> bytes = stackalloc byte[16];
         BinaryPrimitives.WriteInt32BigEndian(bytes, 2 - (region % 3));
-        BinaryPrimitives.WriteUInt32BigEndian(bytes[12..], unchecked(((uint)~region * 0x85EB_CA6B) << 1) | 1u);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes[12..], unchecked(((uint)~region * 0x85EB_CA6B) << 1) | (known ? 1u : 0u));
         return AssetId.ReadBytes(bytes);
     }
 
