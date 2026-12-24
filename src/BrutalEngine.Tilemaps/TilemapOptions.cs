@@ -8,13 +8,13 @@ namespace BrutalEngine.Tilemaps;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The options hold any value: setting a member checks nothing, and nothing takes the options yet. The limits given with
-/// the members are the ones a map will hold them to.
+/// The options hold any value: setting a member checks nothing. The constructor of <see cref="Tilemap"/> holds them to the
+/// limits given with the members.
 /// </para>
 /// <para>
 /// An immutable record. <see cref="Tilesets"/> is kept as given, not copied, so don't change the list after giving it to the
-/// options. Equality compares every member, but the list by reference: two lists with the same tilesets are different. Safe
-/// to read from any thread while no thread changes the list.
+/// options; a map made from them has a copy. Equality compares every member, but the list by reference: two lists with the
+/// same tilesets are different. Safe to read from any thread while no thread changes the list.
 /// </para>
 /// </remarks>
 public sealed record TilemapOptions

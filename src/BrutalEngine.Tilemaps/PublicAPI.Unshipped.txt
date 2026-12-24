@@ -145,6 +145,15 @@ BrutalEngine.Tilemaps.TileTransform.Diagonal = 4 -> BrutalEngine.Tilemaps.TileTr
 BrutalEngine.Tilemaps.TileTransform.FlipX = 1 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.FlipY = 2 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransform
+BrutalEngine.Tilemaps.Tilemap
+BrutalEngine.Tilemaps.Tilemap.ChunkSize.get -> int
+BrutalEngine.Tilemaps.Tilemap.GetTileset(int index) -> BrutalEngine.Tilemaps.Tileset!
+BrutalEngine.Tilemaps.Tilemap.Name.get -> string!
+BrutalEngine.Tilemaps.Tilemap.PixelsPerUnit.get -> float
+BrutalEngine.Tilemaps.Tilemap.TileHeight.get -> int
+BrutalEngine.Tilemaps.Tilemap.TileWidth.get -> int
+BrutalEngine.Tilemaps.Tilemap.Tilemap(BrutalEngine.Tilemaps.TilemapOptions! options) -> void
+BrutalEngine.Tilemaps.Tilemap.TilesetCount.get -> int
 BrutalEngine.Tilemaps.TilemapOptions
 BrutalEngine.Tilemaps.TilemapOptions.<Clone>$() -> BrutalEngine.Tilemaps.TilemapOptions!
 BrutalEngine.Tilemaps.TilemapOptions.Equals(BrutalEngine.Tilemaps.TilemapOptions? other) -> bool
