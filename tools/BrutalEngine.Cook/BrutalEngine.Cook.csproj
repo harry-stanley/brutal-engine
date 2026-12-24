@@ -12,4 +12,9 @@
   <ItemGroup>
     <PackageReference Include="Ahwoo.Brutal.Slang" />
   </ItemGroup>
+
+  <!-- The asset verbs: sidecars, importers and their diagnostics (docs/design/asset-pipeline.md). -->
+  <ItemGroup>
+    <ProjectReference Include="../BrutalEngine.Importers/BrutalEngine.Importers.csproj" />
+  </ItemGroup>
 </Project>
