@@ -55,8 +55,8 @@ public sealed class TextDiagnosticTests
     [Fact]
     public void Diagnostic_IsOneLine()
     {
-        const string Unsafe = "\u0085\u2028\u2029\u202A\u202E\u2066\u2069";
-        const string Escaped = @"\u0085\u2028\u2029\u202A\u202E\u2066\u2069";
+        const string Unsafe = "\u0085\u2028\u2029\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069";
+        const string Escaped = @"\u0085\u2028\u2029\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069";
         PrinterRig rig = new(isJson: false, "a\nb" + Unsafe);
 
         rig.Printer.Print(PrinterRig.Problem(DiagnosticSeverity.Error, "x\r\n\0\u001B\u007Fé'\"\\\U0001F600" + Unsafe, $"res://ü{Unsafe}.png"));
