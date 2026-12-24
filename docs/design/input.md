@@ -219,7 +219,7 @@ public sealed record InputOptions
     public IReadOnlyList<string>? InitialContexts { get; init; }   // bottom first; null: the map's first context
     public int Players { get; init; } = 1;                 // 1..8 (section 6)
     public int TextCapacityBytes { get; init; } = 8192;    // committed text kept per frame, 1024..1048576
-    public Logger? Logger { get; init; }                   // category "Input": user-binding and replay warnings
+    public Logger? Logger { get; init; }                   // category "Input": changes SetMap drops, user-binding and replay warnings
     public IPlatform? Platform { get; init; }              // for rumble only (section 6); null: rumble is Unavailable
     public GamepadAssignment GamepadAssignment { get; init; } = GamepadAssignment.FirstFreePlayer;
     public bool GamepadsWhileUnfocused { get; init; }      // section 6
@@ -452,6 +452,8 @@ The completing press is consumed: it is ignored until released, so it doesn't fi
 **What a slot takes.** Only its control changes; the binding keeps its modifiers and processors. A slot takes what section 1's rules allow in the map's own binding there, or in a simple one when the binding is appended, but for two things: none of the binding's own modifiers, and in a part of a `Vector2` only the sort of control, delta or level, that the map has in it. So each change can be judged alone, and any mix of changes and defaults is a valid binding. An action has the map's bindings and then the appended ones, up to the highest index: one in between that nobody has set is a gap, which counts and has no control. `Button` and `Axis1D` actions can get one, an `Axis2D` can't. At most 4,096 slots can be changed, as many as a file holds.
 
 **What is held at a change.** A slot whose control becomes another one starts over, and nothing else does. It ignores the presses made before the change, and an action that only the old control held has its release edge in the next frame. Another slot with the same control still reads those presses, so the evaluator numbers them, and each part of a binding has the number of the last one it ignores. For a keycode, a later press of another key counts. What no fixed step has had yet and a part of a wheel notch are kept. The visibility of section 4 is worked out again, and a held control that the contexts below get back that way is ignored there until released, as after a `PopContext`.
+
+**Resets and another map.** `ResetBinding` takes back the change of one slot and `ResetBindings` every change, and what is held then follows the same rules. An appended binding goes with its change. It stays as a gap while a changed one comes after it, so that this one keeps its index. `SetMap` puts the changes on the new map by action name, index and part, and there each one has to fit as if it were made now. One without a part past the new map's bindings is appended, after a gap if needed. A change is dropped for good when the new map lacks its action or part, when the slot can't take the control, or when it lies past the bindings of an `Axis2D`. One `Information` line has the first 8 dropped changes and the number of the others. It is the last step, after the new map is in use, because a log call can throw.
 
 **The user-bindings file**, `user://input/<map name>.json` by default:
 
@@ -820,6 +822,8 @@ Input's earlier issues don't reference Assets, so they don't wait for it.
 | Rumble without a pad, platform or support | `NotFound`, `Unavailable`, `Unsupported` |
 | A map naming a custom processor the service doesn't have | Valid: `Warning` logged once per name at construction or `SetMap`; the processor passes values through unchanged |
 | An exception from a game's `IInputProcessor` | Propagates out of `BeginFrame` or `Rebase`: a bug in game code, under the host's crash rule |
+| A change of the player's that doesn't fit the map given to `SetMap` | Dropped for good, `Information` logged: one line for all of them |
+| A map that would take the service past 65,536 different action names, or context names, over its life | `InvalidOperationException` from `SetMap`, service unchanged |
 | Wrong thread | `WrongThreadException` |
 | Default or foreign ids; unknown names; a name reused with another kind in `SetMap`; invalid arguments (a NaN or out-of-range custom control) | `ArgumentException`, `ArgumentOutOfRangeException`, `InvalidOperationException` (`SetMap`) |
 | More than 256 `SetCustomControl` calls between two `BeginFrame`s | `InvalidOperationException` |

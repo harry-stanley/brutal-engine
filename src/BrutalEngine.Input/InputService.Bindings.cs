@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Input;
@@ -6,6 +7,9 @@ namespace BrutalEngine.Input;
 // The player's changes to the map's bindings.
 public sealed partial class InputService
 {
+    // The most dropped changes that a log line names.
+    private const int MaxNamedChanges = 8;
+
     // Each slot once, in the order of their first change. Like the bindings in use, it is replaced and never written to.
     private BindingOverride[] _overrides = [];
 
@@ -21,8 +25,8 @@ public sealed partial class InputService
     /// <remarks>
     /// <para>
     /// Only the control changes. The binding keeps its modifiers and its processors, and the other parts of a composite their
-    /// controls. <see cref="Map"/> doesn't change: the service keeps the change beside it, and <see cref="SetMap"/> forgets all
-    /// changes.
+    /// controls. <see cref="Map"/> doesn't change: the service keeps the change beside it, and <see cref="SetMap"/> puts it on
+    /// the new map if it fits there.
     /// </para>
     /// <para>
     /// The slot's <see cref="BindingSlot.Binding"/> can be the number of bindings that the action has, those added before
@@ -74,12 +78,9 @@ public sealed partial class InputService
     public void SetBinding(BindingSlot slot, InputControl control)
     {
         _owner.ThrowIfNotCurrentThread("InputService.SetBinding");
-        string name = _actions.NameOf(SlotOf(slot.Action, nameof(slot)));
-        ThrowIf(SlotProblem(name, slot), nameof(slot));
+        (string name, int index) = FindChange(slot);
         BindingOverride change = new(name, slot.Binding, slot.Part, control);
         ThrowIf(BindingOverrides.ControlProblem(ActionTable.Find(_map.Definition, name)!, change), nameof(control));
-
-        int index = Array.FindIndex(_overrides, known => known with { Control = control } == change);
         if (index < 0 && _overrides.Length == UserBindingsJson.MaxOverrides)
         {
             throw new InvalidOperationException("Can't change another slot: 4,096 are changed already, the most that a player's bindings have.");
@@ -88,6 +89,55 @@ public sealed partial class InputService
         BindingOverride[] overrides = index < 0 ? [.. _overrides, change] : [.. _overrides];
         overrides[index < 0 ? ^1 : index] = change;
         UseOverrides(overrides);
+    }
+
+    /// <summary>Takes back what <see cref="SetBinding"/> changed in a slot: it has the map's control again.</summary>
+    /// <remarks>
+    /// <para>
+    /// A binding that was added has no control in the map, so it goes. When others were added after it, it stays without a
+    /// control and still counts, so that those keep their index. Behind the map's own bindings an action has the added ones up
+    /// to the last that is still changed: when that goes, those without a change right before it go too, and the next one to
+    /// add (<see cref="BindingSlot.Binding"/>) has a lower index. An added binding that <see cref="SetBinding"/> left without a
+    /// control is a changed one.
+    /// </para>
+    /// <para>
+    /// A slot that gets another control this way starts over as with <see cref="SetBinding"/>, and nothing else does. A slot
+    /// that nobody has changed stays as it is. An operation of <see cref="StartRebind"/> goes on, whether it listens or has
+    /// completed. Allocates.
+    /// </para>
+    /// </remarks>
+    /// <param name="slot">A slot of an action of the current map. The one that would add a binding does nothing.</param>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ArgumentException">
+    /// The slot's action id is default, or another service gave it out. The current map lacks the action, or the action has no
+    /// such slot. The message says which. Nothing has changed.
+    /// </exception>
+    public void ResetBinding(BindingSlot slot)
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.ResetBinding");
+        (_, int index) = FindChange(slot);
+        if (index >= 0)
+        {
+            UseOverrides([.. _overrides[..index], .. _overrides[(index + 1)..]]);
+        }
+    }
+
+    /// <summary>
+    /// Takes back all that <see cref="SetBinding"/> changed: every slot has the map's control again, and the bindings that were
+    /// added are gone.
+    /// </summary>
+    /// <remarks>
+    /// The slots that get another control this way start over as with <see cref="SetBinding"/>, and nothing else does. An
+    /// operation of <see cref="StartRebind"/> goes on, whether it listens or has completed. Allocates.
+    /// </remarks>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    public void ResetBindings()
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.ResetBindings");
+        if (_overrides.Length > 0)
+        {
+            UseOverrides([]);
+        }
     }
 
     /// <summary>
@@ -112,6 +162,23 @@ public sealed partial class InputService
         {
             throw new ArgumentException($"{FormattableString.Invariant(problem)}.", paramName);
         }
+    }
+
+    // The names come from the maps before this one.
+    private void LogDropped(BindingOverride[] dropped)
+    {
+        string names = string.Join(", ", dropped.Take(MaxNamedChanges).Select(change =>
+            $"'{InputMessageText.Quote(change.Action)}' binding {change.Binding}{(change.Part == CompositePart.None ? "" : $" part {change.Part}")}"));
+        string more = dropped.Length > MaxNamedChanges ? $" and {dropped.Length - MaxNamedChanges} more" : "";
+        _log.Information($"Dropped the changed bindings that input map '{_map.Name}' can't take: {names}{more}.");
+    }
+
+    // The name of a slot's action, and where the slot's change is among the others: negative without one.
+    private (string Action, int Index) FindChange(BindingSlot slot)
+    {
+        string name = _actions.NameOf(SlotOf(slot.Action, nameof(slot)));
+        ThrowIf(SlotProblem(name, slot), nameof(slot));
+        return (name, Array.FindIndex(_overrides, change => change == new BindingOverride(name, slot.Binding, slot.Part, change.Control)));
     }
 
     private FormattableString? SlotProblem(string name, BindingSlot slot)

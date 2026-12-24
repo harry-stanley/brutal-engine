@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Platform;
 using Xunit;
 
@@ -51,6 +52,21 @@ public sealed partial class InputServiceTests
         Assert.Equal("options", noOptions.ParamName);
         Assert.Equal("options", noMap.ParamName);
         Assert.Contains("InputOptions.Map must not be null", noMap.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Constructor_LoggerWithoutRoomOrDisposed_Throws()
+    {
+        Logger logger = new(new() { Sinks = [] });
+        InputOptions options = new() { Map = Map("player", _onFoot), Logger = logger };
+        for (int i = 0; i < 1024; i++)
+        {
+            _ = logger.CreateCategory($"c{i}");
+        }
+
+        _ = Assert.Throws<InvalidOperationException>(() => new InputService(options));
+        logger.Dispose();
+        _ = Assert.Throws<ObjectDisposedException>(() => new InputService(options));
     }
 
     [Theory]
@@ -287,6 +303,8 @@ public sealed partial class InputServiceTests
             "get_TruncatedTextCount()" => service.TruncatedTextCount,
             "StartRebind(RebindRequest)" => service.StartRebind(valid ? new() { Slot = new(ids[0], 0, CompositePart.None) } : null!),
             "SetBinding(BindingSlot,InputControl)" => SetBinding(service, new(button.Id, 0, CompositePart.None)),
+            "ResetBinding(BindingSlot)" => Run(() => service.ResetBinding(new(button.Id, 0, CompositePart.None))),
+            "ResetBindings()" => Run(service.ResetBindings),
             "GetContextAt(Int32)" => service.GetContextAt(valid ? 0 : -1),
             "get_Kind()" => view.Kind,
             "IsPressed(ButtonAction)" => view.IsPressed(button),
@@ -303,6 +321,12 @@ public sealed partial class InputServiceTests
     private static object? PushContext(InputService service, InputContextId context)
     {
         service.PushContext(context);
+        return null;
+    }
+
+    private static object? Run(Action call)
+    {
+        call();
         return null;
     }
 

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Platform;
 using Xunit;
 
@@ -17,9 +18,14 @@ namespace BrutalEngine.Input.Tests;
 /// release and <c>~W</c> for a repeat, with the keycode the event reports after a slash: <c>+W/w</c>. <c>move=3,4</c> is the
 /// mouse's motion, <c>wheel=0,1</c> a turn of the wheel, and <c>+mouse:Left</c> a press of a mouse button.
 /// </summary>
-internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialContexts = null)
+internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialContexts = null, ILogSink? sink = null)
 {
-    public InputService Service { get; } = new(new() { Map = map, InitialContexts = initialContexts });
+    public InputService Service { get; } = new(new()
+    {
+        Map = map,
+        InitialContexts = initialContexts,
+        Logger = sink is null ? null : new(new() { Sinks = [sink] }),
+    });
 
     /// <summary>The operation of the last <c>listen</c>. Null before the first.</summary>
     public RebindOperation? Rebind { get; private set; }
@@ -140,6 +146,7 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
     /// <c>held +1 | idle</c>. A call is <c>step</c>, <c>rebase</c>, <c>push menu</c>, <c>pop menu</c>, or a frame's events.
     /// <c>listen jump key:W</c> starts a rebind of the action's first binding that ignores the controls after it, and
     /// <c>cancel</c> cancels that. <c>set move 0 Up key:W</c> binds a slot to a control, and <c>none</c> unbinds it.
+    /// <c>reset move 0 Up</c> takes that back, and <c>reset</c> alone every change. <c>map game: jump key:W</c> sets another map.
     /// </summary>
     public void AssertBothViews(string action, params string[] callsAndReads)
     {
@@ -177,6 +184,15 @@ internal sealed class ButtonRig(InputMap map, IReadOnlyList<string>? initialCont
             case "set":
                 BindingSlot slot = RebindTests.Slot(Service, string.Join(' ', words[1..^1]));
                 Service.SetBinding(slot, words[^1] == "none" ? default : Control(words[^1]));
+                break;
+            case "reset" when words.Length == 1:
+                Service.ResetBindings();
+                break;
+            case "reset":
+                Service.ResetBinding(RebindTests.Slot(Service, string.Join(' ', words[1..])));
+                break;
+            case "map":
+                Service.SetMap(Parse(call[4..]));
                 break;
             default:
                 Frame(call);

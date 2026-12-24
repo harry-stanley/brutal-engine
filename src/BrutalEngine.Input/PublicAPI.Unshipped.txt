@@ -155,6 +155,8 @@ BrutalEngine.Input.InputOptions.Equals(BrutalEngine.Input.InputOptions? other) -
 BrutalEngine.Input.InputOptions.InitialContexts.get -> System.Collections.Generic.IReadOnlyList<string!>?
 BrutalEngine.Input.InputOptions.InitialContexts.init -> void
 BrutalEngine.Input.InputOptions.InputOptions() -> void
+BrutalEngine.Input.InputOptions.Logger.get -> BrutalEngine.Core.Logging.Logger?
+BrutalEngine.Input.InputOptions.Logger.init -> void
 BrutalEngine.Input.InputOptions.Map.get -> BrutalEngine.Input.InputMap!
 BrutalEngine.Input.InputOptions.Map.init -> void
 BrutalEngine.Input.InputOptions.TextCapacityBytes.get -> int
@@ -191,6 +193,8 @@ BrutalEngine.Input.InputService.Mouse.get -> BrutalEngine.Input.MouseSnapshot
 BrutalEngine.Input.InputService.PopContext(BrutalEngine.Input.InputContextId expectedTop) -> void
 BrutalEngine.Input.InputService.PushContext(BrutalEngine.Input.InputContextId context) -> void
 BrutalEngine.Input.InputService.Rebase() -> void
+BrutalEngine.Input.InputService.ResetBinding(BrutalEngine.Input.BindingSlot slot) -> void
+BrutalEngine.Input.InputService.ResetBindings() -> void
 BrutalEngine.Input.InputService.SetBinding(BrutalEngine.Input.BindingSlot slot, BrutalEngine.Input.InputControl control) -> void
 BrutalEngine.Input.InputService.SetMap(BrutalEngine.Input.InputMap! map) -> void
 BrutalEngine.Input.InputService.StartRebind(BrutalEngine.Input.RebindRequest! request) -> BrutalEngine.Input.RebindOperation!
