@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -34,10 +33,22 @@ public sealed class DependencyModelTests
     private const int LoadNormal = 6;
     private const int LoadHigh = 7;
 
+    private const int WaitForWorkers = 8;
+    private const int ReleaseAll = 9;
+    private const int ChangeOfMind = 10;
+
+    // What the row with workers also counts: a call that cancels, and a loader that has two calls for one asset at once.
+    private const string Cancels = "ProcessCompletions that cancels";
+    private const string TwoAtOnce = "two calls for one asset";
+
     private static readonly int[] _calls =
     [
         LoadNow, LoadNow, LoadLow, LoadNormal, LoadNormal, LoadHigh, AddReference, Release, Release, Release, Release, ProcessCompletions, ToggleFailure,
     ];
+
+    // With workers, the game also asks for an asset and gives it up again once a worker has it, in several steps.
+    private static readonly int[] _callsWithWorkers = [.. _calls, ChangeOfMind, ChangeOfMind];
+    private static readonly int[] _changeOfMind = [LoadNormal, ProcessCompletions, WaitForWorkers, ReleaseAll, ProcessCompletions];
 
     // For each asset, what it depends on and whether its kind has a loader. An asset depends mostly on higher ones, so
     // that most graphs have no cycle, and seldom on the missing one.
@@ -97,8 +108,9 @@ public sealed class DependencyModelTests
     }
 
     // What a call finds depends on how far the workers are, but what is left once everything is processed doesn't, so the
-    // model without workers has the answers. Which loaders fail is fixed for each graph: an asset that a worker has stays a
-    // call longer, and could outlive a change of that.
+    // model without workers has the answers. Which loaders fail is fixed for each graph: a load that is on its way can end
+    // after a change of that. Some assets take their loader many steps of the game, so that they can be released meanwhile. Of
+    // these, the ones with an odd number stop when they are cancelled, and the others make an object anyway.
     [Theory]
     [InlineData(0)]
     [InlineData(2)]
@@ -106,27 +118,50 @@ public sealed class DependencyModelTests
     public void RandomGraphs_SameWithWorkers(int workers)
     {
         Dictionary<string, int> reached = [];
-        Gen.Select(_graph, Gen.Int[0, 5].Array[Assets], Gen.Bool, Gen.Select(Gen.Int[0, _calls.Length - 1], Gen.Int[1, Assets]).Array[1, 80]).Sample(
-            (graph, chances, onOwner, steps) =>
+        Gen.Select(_graph, Gen.Int[0, 5].Array[Assets], Gen.Int[0, 2].Array[Assets], Gen.Bool, Gen.Select(Gen.Int[0, _callsWithWorkers.Length - 1], Gen.Int[1, Assets]).Array[1, 80]).Sample(
+            (graph, chances, speeds, onOwner, steps) =>
             {
                 HashSet<int> failing = [.. Enumerable.Range(1, Assets).Where(number => chances[number - 1] == 0)];
-                ConcurrentDictionary<int, bool> alive = [];
-                int[] called = new int[Assets + 1];
+                List<(int Number, CancellationToken Token)> called = [];
+                int[] running = new int[Assets + 1];
+                int twice = 0;
+                int slow = 0;
+                int step = 0;
+
+                // The assets that a call waits for, whose loaders can't take their time.
+                bool[] awaited = new bool[Assets + 1];
+                Array.Fill(awaited, workers == 0 || onOwner);
                 using Logger logger = new(new LoggerOptions { Sinks = [] });
                 TestLoader loader = new("hero")
                 {
                     TraitsToGive = new() { Thread = onOwner ? AssetLoadThread.OwnerThread : AssetLoadThread.Worker },
-                    OnRelease = (hero, _) => alive.TryRemove(Number(hero.Name), out bool _),
                 };
                 loader.OnLoad = (in AssetLoadContext context) =>
                 {
                     int number = Number(context.Id.ToString());
-                    Interlocked.Increment(ref called[number]);
+                    CancellationToken token = context.CancellationToken;
+                    lock (called)
+                    {
+                        called.Add((number, token));
+                    }
 
-                    // The exception fails the asset, which the comparison notices.
-                    return failing.Contains(number) ? new EngineError(ErrorKind.Io, "no disk")
-                        : alive.TryAdd(number, true) ? null
-                        : throw new InvalidOperationException("It has an object already.");
+                    if (speeds[number - 1] == 0)
+                    {
+                        Interlocked.Add(ref twice, Interlocked.Increment(ref running[number]) - 1);
+                        Interlocked.Increment(ref slow);
+                        int start = Volatile.Read(ref step);
+                        Assert.True(SpinWait.SpinUntil(
+                            () => (number % 2 == 1 && token.IsCancellationRequested) || Volatile.Read(ref awaited[number]) || Volatile.Read(ref step) - start > 30,
+                            TimeSpan.FromSeconds(60)));
+                        Interlocked.Decrement(ref slow);
+                        Interlocked.Decrement(ref running[number]);
+                        if (number % 2 == 1)
+                        {
+                            token.ThrowIfCancellationRequested();
+                        }
+                    }
+
+                    return failing.Contains(number) ? new EngineError(ErrorKind.Io, "no disk") : null;
                 };
                 using AssetPack odd = Open(graph, 1);
                 using AssetPack even = Open(graph, 0);
@@ -139,23 +174,41 @@ public sealed class DependencyModelTests
                 Dictionary<int, (AssetHandle<Hero> Handle, int Calls)> starts = [];
                 Dictionary<int, (AssetHandle<Hero> Handle, AssetPriority Priority)> asked = [];
 
-                foreach ((int index, int number) in steps)
+                foreach ((int call, int number) in steps.SelectMany(next => _callsWithWorkers[next.Item1] == ChangeOfMind
+                    ? _changeOfMind.Select(call => (call, next.Item2)) : [(_callsWithWorkers[next.Item1], next.Item2)]))
                 {
-                    int call = _calls[index];
-                    if (call == ToggleFailure)
+                    Volatile.Write(ref step, step + 1);
+                    if (call == WaitForWorkers)
                     {
-                        CompareSettled(database, loader, model, stays);
+                        // Until each worker has a loader that takes its time, or there is nothing left to start.
+                        LoadGate.WaitUntil(() => Volatile.Read(ref slow) == workers || Enumerable.Range(1, Assets).All(
+                            other => !database.TryGetRecord(Id(other), out Internal.AssetRecord? record) || record.Load?.Stage != Internal.AssetLoadStage.Queued));
                         continue;
                     }
 
-                    int[] before = [.. called];
+                    foreach (int needed in call == LoadNow ? Needed(graph, number) : call == ToggleFailure ? [.. Enumerable.Range(1, Assets)] : [])
+                    {
+                        Volatile.Write(ref awaited[needed], true);
+                    }
+
+                    if (call == ToggleFailure)
+                    {
+                        CompareSettled(database, loader, model, stays);
+                        Array.Fill(awaited, workers == 0 || onOwner);
+                        continue;
+                    }
+
+                    int[] before = CallsByAsset(called);
                     string outcome = StepWithWorkers(database, model, call, number, asked);
                     reached[outcome] = reached.GetValueOrDefault(outcome) + 1;
-                    AssertCalledOnce(database, before, called, starts);
+                    AssertCalledOnce(database, before, CallsByAsset(called), starts);
                     AssertRanks(database, call == ProcessCompletions ? asked : []);
+                    Array.Fill(awaited, workers == 0 || onOwner);
                 }
 
+                Array.Fill(awaited, true);
                 CompareSettled(database, loader, model, stays);
+                reached[TwoAtOnce] = reached.GetValueOrDefault(TwoAtOnce) + twice;
 
                 // What the workers have of these is released with the rest.
                 foreach (int number in Enumerable.Range(1, Assets))
@@ -163,23 +216,25 @@ public sealed class DependencyModelTests
                     _ = database.Load<Hero>(Id(number));
                 }
 
+                Array.Fill(awaited, workers == 0 || onOwner);
                 database.ProcessCompletions();
+                Array.ForEach([2, 4, 6, 8], number => Volatile.Write(ref awaited[number], true));
                 database.Dispose();
-                Assert.Empty(alive);
                 Assert.Equal(loader.Loaded.Count, loader.Released.Count);
                 Assert.True(loader.Released.Select(released => released.Asset).ToHashSet(ReferenceEqualityComparer.Instance).SetEquals(loader.Loaded));
             },
             iter: 1_000,
             threads: 1);
 
-        // Every kind of call is reached. With half as many graphs, the rarest, a LoadNow of one that waits, came up at least 6
-        // times in each of 120 runs that were counted.
+        // Every kind of call is reached. In 18 runs that were counted, alone and beside busy loops, the rarest came up at least 21
+        // times. Cancels and TwoAtOnce did over 200 and over 90 times.
         string[] expected =
         [
             "LoadNow of one on its way", "LoadNow of one that waits", "Release of one on its way", "Release of one that waits",
             "Raise of one on its way", "Raise of one that waits",
         ];
         Assert.All(expected, outcome => Assert.Equal(workers > 0, reached.GetValueOrDefault(outcome) > 0));
+        Assert.Equal((workers > 0, workers > 1), (reached.GetValueOrDefault(Cancels) > 0, reached.GetValueOrDefault(TwoAtOnce) > 0));
     }
 
     // Makes the same call of both, and names what the database had of the asset. The game only uses its own references.
@@ -209,18 +264,23 @@ public sealed class DependencyModelTests
                 return $"{(isRaise ? "Raise" : "Load")} of {before}";
 
             case ProcessCompletions:
+                int cancelled = database.CancelledCount;
                 database.ProcessCompletions();
                 model.ProcessCompletions();
-                return "ProcessCompletions";
+                return database.CancelledCount > cancelled ? Cancels : "ProcessCompletions";
 
             case AddReference when entry?.Own > 0:
                 database.AddReference(new AssetHandle<Hero>(record!.Handle));
                 entry.Own++;
                 return $"AddReference of {before}";
 
-            case Release when entry?.Own > 0:
-                database.Release(new AssetHandle<Hero>(record!.Handle));
-                entry.Own--;
+            case Release or ReleaseAll when entry?.Own > 0:
+                for (int left = call == Release ? 1 : entry.Own; left > 0; left--)
+                {
+                    database.Release(new AssetHandle<Hero>(record!.Handle));
+                    entry.Own--;
+                }
+
                 model.WaitWithoutReference(number);
                 if (entry.Own == 0)
                 {
@@ -233,6 +293,33 @@ public sealed class DependencyModelTests
             default:
                 return "nothing to use";
         }
+    }
+
+    // An asset and everything it depends on, directly or not.
+    private static List<int> Needed(Node[] graph, int number)
+    {
+        List<int> needed = [number];
+        for (int i = 0; i < needed.Count; i++)
+        {
+            needed.AddRange(graph[needed[i] - 1].Dependencies.Where(dependency => dependency <= Assets && !needed.Contains(dependency)));
+        }
+
+        return needed;
+    }
+
+    // How often the loader was called for each asset, without the calls for a load that is cancelled by now.
+    private static int[] CallsByAsset(List<(int Number, CancellationToken Token)> called)
+    {
+        int[] calls = new int[Assets + 1];
+        lock (called)
+        {
+            foreach ((int number, CancellationToken token) in called)
+            {
+                calls[number] += token.IsCancellationRequested ? 0 : 1;
+            }
+        }
+
+        return calls;
     }
 
     // Since an asset came in, its loader was called at most once, also when that failed. Only for a single call of the
@@ -254,7 +341,7 @@ public sealed class DependencyModelTests
                 starts[number] = start;
             }
 
-            int calls = Volatile.Read(ref called[number]) - start.Calls;
+            int calls = called[number] - start.Calls;
             Assert.True(calls <= 1, $"The loader of asset {number} was called {calls} times in one stay.");
         }
     }
@@ -284,20 +371,23 @@ public sealed class DependencyModelTests
     }
 
     // Processes until nothing is queued, on its way or without references, and compares what is left. An asset that stayed
-    // since the last time had no other call of its loader.
+    // since the last time had no other call of its loader, and the objects that aren't released are those of the loaded assets.
     private static void CompareSettled(
         AssetDatabase database, TestLoader loader, Model model, Dictionary<int, (AssetHandle<Hero> Handle, int Calls)> stays)
     {
         int[] numbers = [.. Enumerable.Range(1, Assets)];
         model.ProcessCompletions();
         LoadGate.WaitUntil(
-            () => numbers.All(number => !database.TryGetRecord(Id(number), out Internal.AssetRecord? record) || (record.State != AssetState.Loading && record.References > 0)),
+            () => database.CancelledCount == 0 && numbers.All(number => !database.TryGetRecord(Id(number), out Internal.AssetRecord? record) || (record.State != AssetState.Loading && record.References > 0)),
             database.ProcessCompletions);
+        HashSet<object> released = loader.Released.Select(released => released.Asset).ToHashSet<object>(ReferenceEqualityComparer.Instance);
         foreach (int number in numbers)
         {
+            Hero? made = loader.Loaded.SingleOrDefault(loaded => Number(loaded.Name) == number && !released.Contains(loaded));
             Assert.Equal(model.Entries.TryGetValue(number, out Entry? entry), database.TryGetRecord(Id(number), out Internal.AssetRecord? record));
             if (entry is null)
             {
+                Assert.Null(made);
                 stays.Remove(number);
                 continue;
             }
@@ -305,7 +395,7 @@ public sealed class DependencyModelTests
             AssetHandle<Hero> handle = new(record!.Handle);
             Assert.Equal((entry.State, entry.Count, entry.Held), (database.GetState(handle), database.GetReferenceCount(handle), record.HeldReferences));
             Assert.Equal(entry.State == AssetState.Loaded, database.TryGet(handle, out Hero? hero));
-            Assert.Same(hero is null ? null : loader.Loaded.FindLast(loaded => Number(loaded.Name) == number), hero);
+            Assert.Same(made, hero);
             int calls = loader.Calls.Count(made => made.Id == Id(number));
             Assert.Equal(stays.TryGetValue(number, out (AssetHandle<Hero> Handle, int Calls) stay) && stay.Handle == handle ? stay.Calls : calls, calls);
             stays[number] = (handle, calls);

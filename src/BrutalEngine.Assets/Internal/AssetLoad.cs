@@ -62,7 +62,8 @@ internal sealed class AssetLoad(AssetPack pack, int index, LoaderSlot loader, Lo
     internal AssetId Id { get; } = pack.GetEntry(index).Id;
 
     /// <summary>
-    /// What the load is made for, which only the owner thread uses. <see langword="null"/> for a load without a database.
+    /// What the load is made for, which only the owner thread uses: once it's cancelled, the database finds that asset by its
+    /// id no more, or a later one. <see langword="null"/> for a load without a database.
     /// </summary>
     internal AssetRecord? Record { get; init; }
 

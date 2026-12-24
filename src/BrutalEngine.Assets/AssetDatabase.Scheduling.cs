@@ -93,7 +93,14 @@ public sealed partial class AssetDatabase
         {
             for (int count = workers.ArrivedCount; count > 0 && workers.TryTakeArrived(out AssetLoad? load); count--)
             {
-                TakeResult(load.Record!, load, isWanted: false);
+                if (load.IsCancelled)
+                {
+                    TakeCancelled(load.Record!, load);
+                }
+                else
+                {
+                    TakeResult(load.Record!, load, isWanted: false);
+                }
             }
         }
         finally
@@ -108,12 +115,6 @@ public sealed partial class AssetDatabase
     private void TakeResult(AssetRecord record, AssetLoad load, bool isWanted)
     {
         record.Load = null;
-        if (record.References == 0 && record.Pending.List is null)
-        {
-            // It was taken off the list because a worker had its load.
-            _pending.AddLast(record.Pending);
-        }
-
         try
         {
             // The loader would be given what is lost.

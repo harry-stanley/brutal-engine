@@ -288,6 +288,58 @@ public sealed class DatabaseDeviceTests
         Assert.Empty(rig.AssetErrors);
     }
 
+    // Asset 2 is cancelled while a worker has it, and the texture 1 that it depends on is lost before that or after it. To its
+    // loader, it's an asset that nobody wants any more, not one that is out of date.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DeviceLost_CancelledDependant_IsUnloaded(bool isLostFirst)
+    {
+        using DeviceRig rig = new(workers: 1);
+        using LoadGate gate = new();
+        AssetDatabase database = rig.Database;
+        TestLoader heroes = new("hero")
+        {
+            OnLoad = (in AssetLoadContext _) =>
+            {
+                gate.Hold();
+                return null;
+            },
+        };
+        database.RegisterLoader(rig.Loader);
+        database.RegisterLoader(heroes);
+        rig.Mount(Entry(1, "TXTR"), Entry(2, "hero", 1));
+        AssetHandle<TextureAsset> texture = database.LoadNow<TextureAsset>(DeviceRig.Id(1)).Value;
+        AssetHandle<Hero> hero = database.Load<Hero>(DeviceRig.Id(2)).Value;
+        database.ProcessCompletions();
+        gate.WaitUntilHeld();
+        database.Release(hero);
+        if (isLostFirst)
+        {
+            rig.LoseDevice();
+            rig.Recover();
+        }
+
+        database.ProcessCompletions();
+        Assert.Equal(1, database.CancelledCount);
+        if (!isLostFirst)
+        {
+            rig.LoseDevice();
+            rig.Recover();
+        }
+
+        database.Release(texture);
+        database.ProcessCompletions();
+        AssertFailed(database, texture, Lost);
+        Assert.Equal(1, database.GetReferenceCount(texture));
+        gate.Open();
+        LoadGate.WaitUntil(() => database.CancelledCount == 0, database.ProcessCompletions);
+
+        Assert.Equal([(2, AssetReleaseReason.Unloaded)], Released(heroes));
+        Assert.Throws<StaleHandleException>(() => database.GetState(texture));
+        Assert.Empty(rig.AssetErrors);
+    }
+
     // A worker has the load of an asset when the texture it depends on is lost, and LoadNow asks for the asset before the load has
     // come back. It waits for the load, so nothing comes back for an asset that has failed.
     [Theory]

@@ -64,6 +64,9 @@ internal sealed class AssetWorkers
     /// <summary>How many results have arrived and weren't taken yet. Takes no lock.</summary>
     internal int ArrivedCount => _arrivedCount;
 
+    /// <summary>Called by a worker that has started a load, before its first step. Tests hold the worker there.</summary>
+    internal Action? BeforeLoad { get; set; }
+
     /// <summary>Hands a load over. When this throws, it hasn't.</summary>
     /// <param name="load">A load of which no step has run.</param>
     /// <param name="turn">Its turn: the lowest one runs first.</param>
@@ -218,6 +221,8 @@ internal sealed class AssetWorkers
         {
             return false;
         }
+
+        BeforeLoad?.Invoke();
 
         // Never throws, so nothing ends this thread but Stop.
         load.RunOnWorker();

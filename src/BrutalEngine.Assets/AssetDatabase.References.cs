@@ -17,6 +17,13 @@ public sealed partial class AssetDatabase
     // giving the last reference back, and taking a revived asset out again, neither allocates nor searches.
     private readonly LinkedList<AssetRecord> _pending = new();
 
+    // The assets that are gone although their load isn't, because a worker had it when they were to be unloaded. Each is in
+    // here with the node it had in _pending, so it gets in without memory.
+    private readonly LinkedList<AssetRecord> _cancelled = new();
+
+    /// <summary>How many loads were cancelled and haven't come back yet.</summary>
+    internal int CancelledCount => _cancelled.Count;
+
     /// <summary>Adds a reference to an asset, for one more user of its handle. Allocates nothing.</summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
@@ -49,16 +56,15 @@ public sealed partial class AssetDatabase
 
     /// <summary>
     /// Gives one reference to an asset back. An asset without references is unloaded by the next
-    /// <see cref="ProcessCompletions"/>, unless a worker has it. Allocates nothing.
+    /// <see cref="ProcessCompletions"/>, also when it hasn't loaded yet. Allocates nothing.
     /// </summary>
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <remarks>
     /// Until that call the asset's handle still works, and a load of the asset brings it back: it returns the same handle,
     /// and the asset isn't unloaded. An asset whose load hasn't started by that call isn't read any more, unless another one
-    /// depends on it; until then, a free worker can still start it. One that waits for its dependencies is never read. One
-    /// that a worker has keeps its handle until the call that takes the result, which unloads it, and can be brought back
-    /// until then too.
+    /// depends on it; until then, a free worker can still start it. One that waits for its dependencies is never read. When a
+    /// worker has it, that call cancels the load.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
@@ -87,7 +93,7 @@ public sealed partial class AssetDatabase
     /// <summary>
     /// Gets how many references an asset has: its loads and the references added to it, less the ones given back, and one
     /// for each asset that depends on it, from the moment that one's load is looked up until it's unloaded or its load
-    /// has failed.
+    /// has failed. A cancelled load holds its references until <see cref="ProcessCompletions"/> takes its result.
     /// With an <see cref="AssetDatabaseOptions.WorkerCount"/> of 0, an asset that waits gives its references back when what it
     /// was looked up for fails, and takes them again in its own turn if it's queued itself. With workers, one that nothing
     /// refers to any more gives them back once it no longer has to wait. Allocates nothing.
@@ -131,13 +137,20 @@ public sealed partial class AssetDatabase
     /// </para>
     /// <para>
     /// An asset without references isn't read when no worker has started it by this call, unless another one depends on it:
-    /// its handle is freed with the unloads. One that a worker has is unloaded by the call that takes its result, and a
-    /// loader that runs on the owner thread isn't called for it.
+    /// its handle is freed with the unloads. When a worker has it, or its result has just arrived, its handle is freed too,
+    /// and its load is cancelled (<see cref="AssetLoadContext.CancellationToken"/>).
+    /// </para>
+    /// <para>
+    /// Nothing comes of a cancelled load. The call that takes its result logs no error for it, calls no loader but to release
+    /// an object that was made all the same, with <see cref="AssetReleaseReason.Unloaded"/>, and then gives back the load's
+    /// references to the assets it depends on. Until then these stay loaded, and its pack can't be unmounted. A load of the
+    /// asset after it was cancelled is a new one, with another handle, and can run at the same time as the old one.
     /// </para>
     /// <para>
     /// An exception that gets out of a load, from the pack's own stream or from a log call, reaches the caller of the call
     /// that takes the result, whether the asset still has references or not: that asset has failed then, and so has
-    /// everything that waits for it. The next call goes on with the ones after that and with the unloads.
+    /// everything that waits for it. The next call goes on with the ones after that and with the unloads. One that came with a
+    /// cancelled load reaches that caller too, and has nothing to do with a newer load of the same asset.
     /// </para>
     /// <para>
     /// Unloading an asset releases its object through its loader, with <see cref="AssetReleaseReason.Unloaded"/>, then ends
@@ -150,9 +163,10 @@ public sealed partial class AssetDatabase
     /// call, after the ones that waited already.
     /// </para>
     /// <para>
-    /// An exception from a loader's <c>Release</c> is logged as an error. Its asset is unloaded all the same, and so are the
-    /// ones after it. When the log call throws too, as it does when a log sink runs out of memory, that exception reaches
-    /// the caller: the asset is still unloaded, and the next call unloads the ones after it.
+    /// An exception from a loader's <c>Release</c>, or from what a loader has registered with a token that is cancelled here,
+    /// is logged as an error. Its asset is unloaded all the same, and so are the ones after it. When the log call throws too,
+    /// as it does when a log sink runs out of memory, that exception reaches the caller: the asset is still unloaded, and the
+    /// next call unloads the ones after it.
     /// </para>
     /// <para>With no result, nothing queued and nothing to unload, this allocates nothing, however much is on its way.</para>
     /// </remarks>
@@ -182,8 +196,10 @@ public sealed partial class AssetDatabase
                 AssetRecord record = first.Value;
                 if (record.Load is AssetLoad load && !Workers!.TryDrop(load))
                 {
-                    // A worker has it. It comes back on this list with its result.
-                    _pending.Remove(first);
+                    // A worker has it, or has just handed it back. TakeCancelled does the rest.
+                    Forget(record);
+                    _cancelled.AddLast(first);
+                    Cancel(record, load);
                     continue;
                 }
 
@@ -221,6 +237,28 @@ public sealed partial class AssetDatabase
             // Each by itself, because the text of one can throw, and the others would go with it.
             string texts = string.Join(Environment.NewLine, thrown.InnerExceptions.Select(ExceptionText.Full));
             _log.Error($"Asset {record.Id}: what its loader {record.Loader.LoaderType} registered with the cancellation token threw; the load is cancelled all the same: {texts}");
+        }
+    }
+
+    // Ends a cancelled load that has come back. Its asset is gone, so there is nothing to publish, whatever came of it.
+    private void TakeCancelled(AssetRecord record, AssetLoad load)
+    {
+        _cancelled.Remove(record.Pending);
+        try
+        {
+            if (load.Exception is not null)
+            {
+                ExceptionDispatchInfo.Throw(load.Exception);
+            }
+
+            Keep(record, load);
+            ReleaseObject(record, AssetReleaseReason.Unloaded);
+        }
+        finally
+        {
+            // Only now, because the loader could read them until it returned.
+            LetGoOfDependencies(record);
+            load.Cancellation!.Dispose();
         }
     }
 
@@ -326,7 +364,7 @@ public sealed partial class AssetDatabase
             }
         }
 
-        foreach (AssetRecord record in _assets.Values.OrderByDescending(record => record.LoadNumber))
+        foreach (AssetRecord record in _assets.Values.Concat(_cancelled).OrderByDescending(record => record.LoadNumber))
         {
             Try(() => ReleaseObject(record, AssetReleaseReason.DatabaseDisposed));
         }
@@ -335,6 +373,7 @@ public sealed partial class AssetDatabase
         _records.Clear();
         _assets.Clear();
         _pending.Clear();
+        _cancelled.Clear();
         _queue.Clear();
         _ready.Clear();
         first?.Throw();
