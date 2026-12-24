@@ -99,6 +99,7 @@ public sealed partial class BindingOverrideTests
 
     // Past the bindings of the new map, with one between that has no control and counts.
     [InlineData("", "jump key:Space or key:Up or key:Down", "jump", "set jump 2 key:W", "idle", "map game: jump key:Space", "idle", "+Up +Down", "idle", "+W", "held +1", "-W", "idle -", "set jump 3 key:J", "idle -", "+J", "held +1")]
+    [InlineData("", "jump " + RebindApplyTests.Sixteen, "jump", "set jump 15 key:W", "idle", "map game: jump key:Space", "idle", "+W", "held +1")]
     [InlineData("", "turn mouse-wheel:Y or key:T", "turn", "set turn 1 mouse-delta:X", "0", "map game: turn mouse-wheel:Y", "0", "move=3,4", "3")]
 
     // An added binding, where the new map has one of its own. That comes back with a reset.

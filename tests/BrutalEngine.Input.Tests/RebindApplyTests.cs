@@ -15,7 +15,7 @@ public sealed class RebindApplyTests
         + "move axis2d=key:Up,key:Down,key:Left,key:Right; look key:Lalt vector2=mouse-delta:X,mouse-delta:Y;"
         + "point vector2=mouse-position:X,mouse-position:Y; throttle mouse-wheel:Y";
 
-    private const string Sixteen = "key:F1 or key:F2 or key:F3 or key:F4 or key:F5 or key:F6 or key:F7 or key:F8 or key:F9 or key:F10"
+    internal const string Sixteen = "key:F1 or key:F2 or key:F3 or key:F4 or key:F5 or key:F6 or key:F7 or key:F8 or key:F9 or key:F10"
         + " or key:F11 or key:F12 or key:B or key:C or key:E or key:F";
 
     // A map, an action, then calls with what the action reads after each.
