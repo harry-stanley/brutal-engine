@@ -5,9 +5,10 @@ namespace BrutalEngine.Rendering2D.Materials;
 
 /// <summary>A resource that a 2D shader binds (docs/design/rendering2d-materials.md, section 1).</summary>
 /// <remarks>
-/// This type checks nothing and stores every value as given. <c>default(ShaderBinding2D)</c> has an empty name, and 0 in
-/// every other property. Equality compares every property, the names case-sensitively. An immutable value: every member is
-/// safe to call from any thread. No member allocates except the compiler-generated <c>ToString</c>.
+/// This type checks nothing and stores every value as given, but a <see langword="null"/> name counts as empty.
+/// <c>default(ShaderBinding2D)</c> has an empty name, and 0 in every other property. Equality compares every
+/// property, the names case-sensitively. An immutable value: every member is safe to call from any thread. No member
+/// allocates except the compiler-generated <c>ToString</c>.
 /// </remarks>
 public readonly record struct ShaderBinding2D
 {
