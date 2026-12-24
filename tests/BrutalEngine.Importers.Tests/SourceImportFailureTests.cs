@@ -222,34 +222,51 @@ public sealed class SourceImportFailureTests
         Assert.Single(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
     }
 
+    /// <summary>An importer reports many infos, from a certain one on warnings, and perhaps one error among them.</summary>
     [Theory]
-    [InlineData(1002, null)]
-    [InlineData(1001, "no layers")]
-    public void DroppedDiagnostics_AreCounted(int count, string? failure)
+    [InlineData(1002, 1, 0, null, 2)]
+    [InlineData(1001, 1, 0, "no layers", 1)]
+    [InlineData(1001, 1001, 0, null, 0)]
+    [InlineData(1004, 1003, 0, null, 3)]
+    [InlineData(1005, 1002, 1004, null, 3)]
+    [InlineData(1005, 1004, 1002, null, 3)]
+    [InlineData(1003, 1000, 0, null, 3)]
+    public void DroppedDiagnostics_AreCounted(int count, int firstWarning, int error, string? failure, int dropped)
     {
         SourceImportResult result = Run(context =>
         {
             for (int i = 1; i <= count; i++)
             {
-                context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Warning, Code = "BEC2001", Message = $"number {i}" });
+                DiagnosticSeverity severity = i == error ? DiagnosticSeverity.Error : i >= firstWarning ? DiagnosticSeverity.Warning : DiagnosticSeverity.Info;
+                context.Report(new ImportDiagnostic { Severity = severity, Code = "BEC2001", Message = $"number {i}" });
             }
 
             return failure is null ? AddMain(context) : new EngineError(ErrorKind.Unsupported, failure);
         });
 
+        // The first 1,000, and in their places behind them the first warning and the first error.
+        int[] kept = [.. Enumerable.Range(1, count).Where(i => i <= 1000 || i == firstWarning || i == error)];
+        Assert.Equal(dropped, count - kept.Length);
+        Assert.Equal(kept.Select(i => $"number {i}"), result.Diagnostics.Take(kept.Length).Select(d => d.Message));
+        Assert.Equal(failure is null && error == 0, result.Error is null);
+
         // The count is the last line, also behind the error that the run adds.
-        Assert.Equal(failure is null, result.Error is null);
-        Assert.Equal(Enumerable.Range(1, 1000).Select(i => $"number {i}"), result.Diagnostics.Take(1000).Select(d => d.Message));
-        Assert.Equal(failure is null ? [] : [("BEC0004", failure, SourcePath)], result.Diagnostics.Skip(1000).SkipLast(1).Select(Describe));
+        ImportDiagnostic[] own = [.. result.Diagnostics.Skip(kept.Length)];
+        Assert.Equal(failure is null ? [] : [("BEC0004", failure, SourcePath)], own.SkipLast(dropped == 0 ? 0 : 1).Select(Describe));
+        if (dropped == 0)
+        {
+            return;
+        }
+
         Assert.Equal(
             new ImportDiagnostic
             {
                 Severity = DiagnosticSeverity.Info,
                 Code = "BEC0004",
-                Message = $"not listed: {count - 1000} more that the import reported",
+                Message = $"not listed: {dropped} more that the import reported",
                 File = VfsPath.Parse(SourcePath),
             },
-            result.Diagnostics[^1]);
+            own[^1]);
     }
 
     [Fact]

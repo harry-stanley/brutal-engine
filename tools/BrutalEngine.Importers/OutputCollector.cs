@@ -27,6 +27,8 @@ internal sealed class OutputCollector
     private readonly SortedDictionary<string, ImportOutput> _outputs = new(StringComparer.Ordinal);
     private readonly List<ImportDiagnostic> _diagnostics = [];
 
+    private bool _hasWarning;
+
     /// <summary>Creates the collector of one import.</summary>
     /// <param name="sidecar">The assets in the source's sidecar, as <see cref="AssetMeta.Assets"/> has them. Not copied.</param>
     /// <param name="mainKind">The importer's <see cref="ImporterInfo.MainKind"/>.</param>
@@ -49,8 +51,8 @@ internal sealed class OutputCollector
     public EngineError? Failure { get; private set; }
 
     /// <summary>
-    /// Gets what was reported first, in that order: at most <see cref="MaxDiagnostics"/>, and the first error behind them
-    /// when it came later.
+    /// Gets what was reported first, in that order: at most <see cref="MaxDiagnostics"/>, and behind them the first warning
+    /// and the first error when they came later.
     /// </summary>
     /// <value>Their messages aren't checked, as <see cref="ImportContext.Report"/> says.</value>
     public IReadOnlyList<ImportDiagnostic> Diagnostics => _diagnostics;
@@ -146,10 +148,13 @@ internal sealed class OutputCollector
             throw new ArgumentException($"The diagnostic's {mistake}.", nameof(diagnostic));
         }
 
-        // An import that fails because of an error shows it, however much was reported before it.
+        // An import that fails because of an error shows it, however much was reported before it. So does one with a
+        // warning, for a run in which warnings count as errors.
         bool isFirstError = FirstError is null && diagnostic.Severity == DiagnosticSeverity.Error;
+        bool isFirstWarning = !_hasWarning && diagnostic.Severity == DiagnosticSeverity.Warning;
         FirstError = isFirstError ? diagnostic : FirstError;
-        if (isFirstError || _diagnostics.Count < MaxDiagnostics)
+        _hasWarning |= isFirstWarning;
+        if (isFirstError || isFirstWarning || _diagnostics.Count < MaxDiagnostics)
         {
             _diagnostics.Add(diagnostic);
         }

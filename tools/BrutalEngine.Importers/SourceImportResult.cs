@@ -65,9 +65,9 @@ public sealed record SourceImportResult
     /// <value>
     /// In the order they were reported, also after a failure, which always has an error among them. That can be another one
     /// than <see cref="Error"/>, because an importer can report one problem and return another, so show both. Of what the
-    /// importer reported, the first 1,000, and behind them the first error if it came later; a last <c>BEC0004</c> says how
-    /// many more there were. The importer's messages aren't checked: they can have line breaks and control characters and be
-    /// of any length, so escape and cut them before you print them.
+    /// importer reported, the first 1,000, and behind them the first warning and the first error if they came later; a last
+    /// <c>BEC0004</c> says how many more there were. The importer's messages aren't checked: they can have line breaks and
+    /// control characters and be of any length, so escape and cut them before you print them.
     /// </value>
     public required IReadOnlyList<ImportDiagnostic> Diagnostics { get; init; }
 }
