@@ -83,12 +83,12 @@ public sealed partial class RebindTests
     [Fact]
     public void Values_MatchTheNote()
     {
-        // Written from docs/design/input.md section 5, without the values that later changes add:
+        // Written from docs/design/input.md section 5:
         // public enum RebindKeyMode : byte { Scancode = 0, Keycode }
-        // public enum RebindState : byte { Listening = 0, Completed, Cancelled }
+        // public enum RebindState : byte { Listening = 0, Completed, Cancelled, Applied }
         Assert.Equal([("Scancode", 0), ("Keycode", 1)], Enum.GetValues<RebindKeyMode>().Select(mode => (mode.ToString(), (int)mode)));
         Assert.Equal(
-            [("Listening", 0), ("Completed", 1), ("Cancelled", 2)],
+            [("Listening", 0), ("Completed", 1), ("Cancelled", 2), ("Applied", 3)],
             Enum.GetValues<RebindState>().Select(state => (state.ToString(), (int)state)));
         Assert.Equal(
             (typeof(byte), typeof(byte)), (Enum.GetUnderlyingType(typeof(RebindKeyMode)), Enum.GetUnderlyingType(typeof(RebindState))));
@@ -292,6 +292,7 @@ public sealed partial class RebindTests
     [InlineData("Control")]
     [InlineData("Conflicts")]
     [InlineData("Cancel")]
+    [InlineData("Apply")]
     public void Members_OtherThread_Throw(string member)
     {
         InputService service = new ButtonRig(_map).Service;
@@ -303,7 +304,8 @@ public sealed partial class RebindTests
             "State" => operation.State,
             "Control" => (object)operation.Control,
             "Conflicts" => operation.Conflicts,
-            _ => Cancel(operation),
+            "Cancel" => Run(operation.Cancel),
+            _ => Run(() => operation.Apply((RebindResolution)99)),
         }));
         thread.Start();
 
@@ -312,9 +314,9 @@ public sealed partial class RebindTests
         Assert.Equal(RebindState.Listening, operation.State);
     }
 
-    private static object? Cancel(RebindOperation operation)
+    private static object? Run(Action call)
     {
-        operation.Cancel();
+        call();
         return null;
     }
 

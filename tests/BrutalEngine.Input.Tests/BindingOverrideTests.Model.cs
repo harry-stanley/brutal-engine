@@ -18,8 +18,8 @@ public sealed partial class BindingOverrideTests
         Parse("game: steer mouse-position:X or axis1d=key:A,key:D; move vector2=mouse-wheel:X,mouse-wheel:Y or axis2d=key:W,key:S,key:A,key:D"),
     ];
 
-    // Changes, resets and other maps. The model has the changes by slot, puts them on the map's own bindings, and has the rules
-    // for a slot and its control in its own words.
+    // Changes, rebinds, resets and other maps. The model has the changes by slot, puts them on the map's own bindings, and has the
+    // rules for a slot and its control in its own words.
     [Fact]
     public void RandomChanges_MatchModel()
     {
@@ -29,9 +29,9 @@ public sealed partial class BindingOverrideTests
             "move 0", "move 0 Up", "move 0 X", "move 1 Up", "move 1 X", "move 1 Y", "move 2",
         ];
         string[] controls = ["key:W", "key:Lctrl", "mouse:Left", "mouse-wheel:Y", "mouse-delta:X", "mouse-position:Y", "none"];
-        (int refused, int kept, int added, int gaps, int dropped) = (0, 0, 0, 0, 0);
+        (int refused, int kept, int added, int gaps, int dropped, int swapped) = (0, 0, 0, 0, 0, 0);
 
-        Gen.Select(Gen.Int[0, 11], Gen.Int[0, slots.Length - 1], Gen.Int[0, controls.Length - 1], Gen.Int[0, _maps.Length - 1]).Array[1, 30].Sample(calls =>
+        Gen.Select(Gen.Int[0, 17], Gen.Int[0, slots.Length - 1], Gen.Int[0, controls.Length - 1], Gen.Int[0, _maps.Length - 1]).Array[1, 30].Sample(calls =>
         {
             RecordingSink sink = new();
             ButtonRig rig = new(_maps[0], sink: sink);
@@ -67,6 +67,10 @@ public sealed partial class BindingOverrideTests
                         _ = Assert.Throws<ArgumentException>(() => rig.Call($"reset {slots[slot]}"));
                     }
                 }
+                else if (kind >= 12)
+                {
+                    Rebind(key, slots[slot], control < 5 ? "key:W" : "key:Lctrl", (RebindResolution)(kind % 3));
+                }
                 else if (kind == 9 && control == 0)
                 {
                     rig.Call("reset");
@@ -90,6 +94,39 @@ public sealed partial class BindingOverrideTests
                 gaps += map.Count(action => Enumerable.Range(action.Bindings.Count, CountOf(action) - action.Bindings.Count).Any(i => !changes.ContainsKey((action.Name, i, "None"))));
             }
 
+            void Rebind((string Action, int Binding, string Part) key, string slot, string pressed, RebindResolution resolution)
+            {
+                if (!Has(key) || !IsForAPress(key))
+                {
+                    _ = Assert.Throws<ArgumentException>(() => rig.Call($"listen {slot}"));
+                    return;
+                }
+
+                rig.Call($"listen {slot}");
+                rig.Call(pressed == "key:W" ? "+W -W" : "+Lctrl -Lctrl");
+                if (!Takes(key, pressed))
+                {
+                    Assert.Equal(RebindState.Listening, rig.Rebind!.State);
+                    rig.Call("cancel");
+                    return;
+                }
+
+                (string Action, int Binding, string Part)[] others = [.. InUse().Where(other => other != key && ControlIn(other) == pressed)];
+                string before = InUse().Contains(key) ? ControlIn(key) : "none";
+                rig.Rebind!.Apply(resolution);
+                changes[key] = pressed;
+                foreach ((int i, (string Action, int Binding, string Part) other) in others.Index())
+                {
+                    // Only the first can get a control, the one from before. That can be the one it has already.
+                    string next = resolution == RebindResolution.Swap && i == 0 && Takes(other, before) ? before : "none";
+                    if (resolution != RebindResolution.KeepConflicts && next != pressed)
+                    {
+                        changes[other] = next;
+                        swapped += next != "none" ? 1 : 0;
+                    }
+                }
+            }
+
             InputActionDefinition? Own(string action) => map.FirstOrDefault(own => own.Name == action);
 
             int CountOf(InputActionDefinition action) =>
@@ -98,6 +135,17 @@ public sealed partial class BindingOverrideTests
             // A binding in use or the next one to add, and a part of it.
             bool Has((string Action, int Binding, string Part) slot) =>
                 Own(slot.Action) is { } own && slot.Binding < CountOf(own) + (own.Kind == ActionKind.Axis2D ? 0 : 1) && PartsOf(own, slot.Binding).Any(part => part.Name == slot.Part);
+
+            // The map has a control there that reads as a button, or it is a new binding of a button.
+            bool IsForAPress((string Action, int Binding, string Part) slot) =>
+                Own(slot.Action)!.Kind == ActionKind.Button
+                || (slot.Binding < Own(slot.Action)!.Bindings.Count && SortOf(PartsOf(Own(slot.Action)!, slot.Binding).First(part => part.Name == slot.Part).Control) == "button");
+
+            IEnumerable<(string Action, int Binding, string Part)> InUse() =>
+                map.SelectMany(action => Enumerable.Range(0, CountOf(action)).SelectMany(i => PartsOf(action, i).Select(part => (action.Name, i, part.Name))));
+
+            string ControlIn((string Action, int Binding, string Part) slot) =>
+                changes.GetValueOrDefault(slot, PartsOf(Own(slot.Action)!, slot.Binding).First(part => part.Name == slot.Part).Control);
 
             // Whether a change fits the map, at any index.
             bool Takes((string Action, int Binding, string Part) slot, string control)
@@ -116,8 +164,8 @@ public sealed partial class BindingOverrideTests
         }, iter: 2000, threads: 1);
 
         Assert.True(
-            Math.Min(Math.Min(refused, kept), Math.Min(Math.Min(added, gaps), dropped)) > 500,
-            $"{refused} refused, {kept} kept by a map, {added} of them past its bindings, {gaps} gaps, {dropped} dropped");
+            ((int[])[refused, kept, added, gaps, dropped]).Min() > 500 && swapped > 100,
+            $"{refused} refused, {kept} kept by a map, {added} of them past its bindings, {gaps} gaps, {dropped} dropped, {swapped} swapped");
     }
 
     private static InputActionDefinition[] ActionsOf(InputMapDefinition map) => [.. map.Contexts.SelectMany(context => context.Actions)];

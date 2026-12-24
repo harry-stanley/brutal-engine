@@ -236,7 +236,7 @@ public sealed partial class BindingOverrideTests
         ButtonRig rig = new(Parse("game: ~jump key:Space or key:Up; zoom mouse-wheel:X+; steer axis1d=key:A,key:D; turn mouse-wheel:Y"));
         InputService service = rig.Service;
         InputBatch[] batches = [Keys("+W/w +E/w ~E/w wheel=1,2 move=3,4 +mouse:Left"), Keys("-E/w ~W/w -W/w -mouse:Left +J"), Keys("-J")];
-        foreach (string call in (string[])["set jump 0 keycode:w", "set jump 1 none", "set jump 2 mouse:Left", "set zoom 0 mouse-wheel:Y+", "set steer 0 Positive key:J", "set turn 0 mouse-delta:X",
+        foreach (string call in (string[])["listen-keycode jump", "+W/w -W/w", "apply swap", "set jump 1 none", "set jump 2 mouse:Left", "set zoom 0 mouse-wheel:Y+", "set steer 0 Positive key:J", "set turn 0 mouse-delta:X",
             "set steer 0 Negative key:J", "reset steer 0 Negative", "set jump 3 key:J", "set jump 4 key:J", "reset jump 3", "reset jump 4"])
         {
             rig.Call(call);

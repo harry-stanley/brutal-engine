@@ -18,4 +18,7 @@ public enum RebindState : byte
 
     /// <summary>It is over without a control (value 2). It stays so.</summary>
     Cancelled = 2,
+
+    /// <summary><see cref="RebindOperation.Apply"/> has given the control to the slot (value 3). It stays so.</summary>
+    Applied = 3,
 }

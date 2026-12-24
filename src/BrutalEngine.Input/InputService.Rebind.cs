@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Input;
@@ -53,7 +54,8 @@ public sealed partial class InputService
     /// text (<see cref="InputContextDefinition.TextEntry"/>) is on top of the stack: the key that is pressed can type there.
     /// </para>
     /// <para>
-    /// A service has one operation at a time. One that has completed is cancelled when the next one starts.
+    /// The operation changes no binding until <see cref="RebindOperation.Apply"/>. A service has one at a time: one that has
+    /// completed and isn't applied is cancelled when the next one starts.
     /// </para>
     /// <para>
     /// Only a control that reads as a button can be pressed: a key, a mouse button or a step of the wheel. So the slot has to
@@ -129,6 +131,47 @@ public sealed partial class InputService
         }
 
         return conflicts is null ? [] : [.. conflicts];
+    }
+
+    /// <summary>
+    /// Gives a slot a control, and deals with the other slots that have it. All of them change or, after an exception, none.
+    /// Doesn't check the thread.
+    /// </summary>
+    /// <param name="slot">
+    /// A slot of the current map, or one that a binding would add: also one behind bindings that are missing, up to index 15.
+    /// </param>
+    /// <param name="control">A control that it can take.</param>
+    /// <param name="resolution">What happens to the others.</param>
+    /// <returns>The others, as <see cref="ConflictsOf"/> finds them before the change.</returns>
+    /// <exception cref="InvalidOperationException">More than 4,096 slots would be changed.</exception>
+    internal IReadOnlyList<BindingSlot> ApplyRebind(BindingSlot slot, InputControl control, RebindResolution resolution)
+    {
+        IReadOnlyList<BindingSlot> conflicts = ConflictsOf(slot, control);
+        List<BindingOverride> changes = [ChangeOf(slot, control)];
+        if (resolution != RebindResolution.KeepConflicts)
+        {
+            changes.AddRange(conflicts.Select(conflict => ChangeOf(conflict, default)));
+        }
+
+        if (resolution == RebindResolution.Swap && conflicts.Count > 0)
+        {
+            IReadOnlyList<InputBinding> bindings = ActionTable.Find(Bindings, changes[0].Action)!.Bindings;
+            InputControl before = slot.Binding < bindings.Count ? BindingOverrides.ControlOf(bindings[slot.Binding], slot.Part) : default;
+            BindingOverride first = changes[1] with { Control = before };
+            if (before == control)
+            {
+                changes.RemoveAt(1); // it keeps what it has, so the player hasn't changed it
+            }
+            else if (BindingOverrides.ControlProblem(ActionTable.Find(_map.Definition, first.Action)!, first) is null)
+            {
+                changes[1] = first;
+            }
+        }
+
+        UseOverrides(With(changes));
+        return conflicts;
+
+        BindingOverride ChangeOf(BindingSlot slot, InputControl control) => new(_actions.NameOf(slot.Action.Slot), slot.Binding, slot.Part, control);
     }
 
     /// <summary>

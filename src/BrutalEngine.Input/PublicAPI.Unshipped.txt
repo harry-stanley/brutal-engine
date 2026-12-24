@@ -235,6 +235,7 @@ BrutalEngine.Input.RebindKeyMode
 BrutalEngine.Input.RebindKeyMode.Keycode = 1 -> BrutalEngine.Input.RebindKeyMode
 BrutalEngine.Input.RebindKeyMode.Scancode = 0 -> BrutalEngine.Input.RebindKeyMode
 BrutalEngine.Input.RebindOperation
+BrutalEngine.Input.RebindOperation.Apply(BrutalEngine.Input.RebindResolution resolution) -> void
 BrutalEngine.Input.RebindOperation.Cancel() -> void
 BrutalEngine.Input.RebindOperation.Conflicts.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.BindingSlot>!
 BrutalEngine.Input.RebindOperation.Control.get -> BrutalEngine.Input.InputControl
@@ -252,7 +253,12 @@ BrutalEngine.Input.RebindRequest.KeyMode.init -> void
 BrutalEngine.Input.RebindRequest.RebindRequest() -> void
 BrutalEngine.Input.RebindRequest.Slot.get -> BrutalEngine.Input.BindingSlot
 BrutalEngine.Input.RebindRequest.Slot.init -> void
+BrutalEngine.Input.RebindResolution
+BrutalEngine.Input.RebindResolution.KeepConflicts = 0 -> BrutalEngine.Input.RebindResolution
+BrutalEngine.Input.RebindResolution.Swap = 2 -> BrutalEngine.Input.RebindResolution
+BrutalEngine.Input.RebindResolution.UnbindConflicts = 1 -> BrutalEngine.Input.RebindResolution
 BrutalEngine.Input.RebindState
+BrutalEngine.Input.RebindState.Applied = 3 -> BrutalEngine.Input.RebindState
 BrutalEngine.Input.RebindState.Cancelled = 2 -> BrutalEngine.Input.RebindState
 BrutalEngine.Input.RebindState.Completed = 1 -> BrutalEngine.Input.RebindState
 BrutalEngine.Input.RebindState.Listening = 0 -> BrutalEngine.Input.RebindState
