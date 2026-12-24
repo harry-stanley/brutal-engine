@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 using CsCheck;
@@ -143,6 +144,30 @@ public sealed class AssetPackReadTests
         using AssetPack pack = Open(PackWith(entry));
 
         AssertFails(pack, ErrorKind.InvalidData, "game.bepack: " + message);
+    }
+
+    // The token is cancelled when the stored bytes have been read. An uncompressed entry is complete then.
+    [Theory]
+    [InlineData(ReaderCompression.None, null)]
+    [InlineData(ReaderCompression.Deflate, "game.bepack: entry 1 wasn't decompressed, because that was cancelled")]
+    [InlineData(ReaderCompression.Brotli, "game.bepack: entry 1 wasn't decompressed, because that was cancelled")]
+    public void ReadUnlessCancelled_DoesNotDecompress(ReaderCompression compression, string? message)
+    {
+        using CancellationTokenSource source = new();
+        using TrackingStream stream = new(PackWith(Repeated(40), compression));
+        using AssetPack pack = AssetPack.Open(stream, PackName).Value;
+        byte[] content = new byte[40];
+        Assert.True(pack.ReadUnlessCancelled(1, content, source.Token).IsSuccess);
+        Assert.Equal(Repeated(40), content);
+        Array.Clear(content);
+        stream.AfterRead = _ => source.Cancel();
+
+        Result result = pack.ReadUnlessCancelled(1, content, source.Token);
+
+        Assert.Equal(message is null, result.IsSuccess);
+        _ = result.TryGetError(out EngineError error);
+        Assert.Equal(message is null ? default : new EngineError(ErrorKind.Cancelled, message), error);
+        Assert.Equal(message is null ? Repeated(40) : new byte[40], content);
     }
 
     [Theory]

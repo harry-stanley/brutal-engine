@@ -80,7 +80,19 @@ public sealed partial class AssetPack
     /// <exception cref="ObjectDisposedException">
     /// The pack is disposed, also when that happens while the read waits for the lock or between two of its chunks.
     /// </exception>
-    public Result ReadContent(int index, Span<byte> destination)
+    public Result ReadContent(int index, Span<byte> destination) => ReadUnlessCancelled(index, destination, CancellationToken.None);
+
+    /// <summary>
+    /// Reads an entry's content as <see cref="ReadContent"/> does, but doesn't decompress it any more when a token is
+    /// cancelled by then.
+    /// </summary>
+    /// <param name="index">As for <see cref="ReadContent"/>.</param>
+    /// <param name="destination">As for <see cref="ReadContent"/>.</param>
+    /// <param name="cancellationToken">
+    /// Looked at once, between reading and decompressing, so not at all for an uncompressed entry.
+    /// </param>
+    /// <returns>As for <see cref="ReadContent"/>, or <see cref="ErrorKind.Cancelled"/>.</returns>
+    internal Result ReadUnlessCancelled(int index, Span<byte> destination, CancellationToken cancellationToken)
     {
         AssetPackEntry entry = GetEntry(index);
         if (destination.Length != entry.Length)
@@ -102,7 +114,9 @@ public sealed partial class AssetPack
         // Open checked that StoredLength is at most Array.MaxLength.
         byte[] stored = GC.AllocateUninitializedArray<byte>((int)entry.StoredLength);
         Result read = ReadStored(index, stored);
-        return read.IsSuccess ? Decompress(index, entry.Compression, stored, destination) : read;
+        return read.IsFailure ? read
+            : cancellationToken.IsCancellationRequested ? Fail(ErrorKind.Cancelled, Name, $"entry {index} wasn't decompressed, because that was cancelled")
+            : Decompress(index, entry.Compression, stored, destination);
     }
 
     /// <summary>
