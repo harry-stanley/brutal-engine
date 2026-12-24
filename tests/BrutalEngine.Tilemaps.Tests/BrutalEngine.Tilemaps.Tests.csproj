@@ -13,5 +13,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/BrutalEngine.Tilemaps/BrutalEngine.Tilemaps.csproj" />
+    <ProjectReference Include="../TestUtilities/TestUtilities.csproj" />
   </ItemGroup>
 </Project>

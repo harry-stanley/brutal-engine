@@ -47,8 +47,9 @@ public sealed record TileDefinition
     public IReadOnlyList<TileObject> Collision { get; init; } = [];
 
     /// <summary>
-    /// The tile's custom properties, sorted by name. None, the default, for a tile without any. Only cooked tilesets have
-    /// properties, because only the tilemap loader makes <see cref="TileProperties"/>.
+    /// The tile's custom properties, sorted by name. None, the default, for a tile without any. In practice the tilemap
+    /// loader fills it, for cooked tilesets: code can set it too, but only the loader makes <see cref="TileProperties"/>
+    /// that hold any.
     /// </summary>
     public TileProperties Properties { get; init; }
 }
