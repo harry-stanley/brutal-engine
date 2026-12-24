@@ -165,17 +165,24 @@ internal sealed class AssetWorkers
     }
 
     /// <summary>
-    /// Ends the threads, each after the load it has, and waits for that. The loads that weren't started never run. What has
-    /// arrived can still be taken.
+    /// Keeps the threads from starting another load, without waiting for them. The loads they have still come back.
     /// </summary>
-    internal void Stop()
+    internal void StopStarting()
     {
         lock (_gate)
         {
             _stops = true;
             Monitor.PulseAll(_gate);
         }
+    }
 
+    /// <summary>
+    /// Ends the threads, each after the load it has, and waits for that. The loads that weren't started never run. What has
+    /// arrived can still be taken.
+    /// </summary>
+    internal void Stop()
+    {
+        StopStarting();
         _threads.ForEach(thread => thread.Join());
         _queue.Clear();
     }

@@ -118,12 +118,28 @@ public readonly ref struct AssetLoadContext
     public ReadOnlySpan<AssetId> Dependencies => _resolver is null ? throw NotCreated() : _dependencies;
 
     /// <summary>
-    /// Cancelled when the load's result is no longer wanted: the asset's last reference was released, or the database
-    /// disposed. A loader with long work checks it and stops early with <see cref="ErrorKind.Cancelled"/>; an object it
-    /// returns anyway is released unused.
+    /// Cancelled when the load's result is no longer wanted: so far, when the database is being disposed. A loader with long
+    /// work checks it between its steps and stops early, with <see cref="ErrorKind.Cancelled"/> or an
+    /// <see cref="OperationCanceledException"/>; an object it returns anyway is released unused.
     /// </summary>
     /// <exception cref="InvalidOperationException">This is <c>default(AssetLoadContext)</c>.</exception>
-    /// <remarks>The database doesn't cancel it yet: a result that nobody wants is released when it arrives.</remarks>
+    /// <remarks>
+    /// <para>
+    /// Once it's cancelled, nobody gets to see what comes of the load. Any error is dropped, and so is an
+    /// <see cref="OperationCanceledException"/>, whichever token it names. Another exception is a bug in the loader, and is
+    /// logged as one.
+    /// </para>
+    /// <para>
+    /// What a loader registers with the token runs on the database's owner thread, inside <see cref="AssetDatabase.Dispose"/>,
+    /// while the loader may still be at work on its own. It can't use the database, and an exception from it is logged. A
+    /// loader disposes such a registration before it returns: the token can be cancelled after that too, as long as the result
+    /// isn't taken. It doesn't use the token itself after the call.
+    /// </para>
+    /// <para>
+    /// Nothing can cancel a load while its loader runs on the owner thread. For a load that was never handed over to a worker,
+    /// the token is <see cref="CancellationToken.None"/>.
+    /// </para>
+    /// </remarks>
     public CancellationToken CancellationToken => _resolver is null ? throw NotCreated() : _cancellationToken;
 
     /// <summary>

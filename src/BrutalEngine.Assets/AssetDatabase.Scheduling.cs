@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
+using System.Threading;
 using BrutalEngine.Assets.Internal;
 using BrutalEngine.Core;
 
@@ -137,6 +138,10 @@ public sealed partial class AssetDatabase
         {
             Fail(record, FailureOf(record.Id, exception));
             throw;
+        }
+        finally
+        {
+            load.Cancellation!.Dispose();
         }
     }
 
@@ -370,7 +375,10 @@ public sealed partial class AssetDatabase
                 return;
             }
 
-            AssetLoad load = new(source.Pack, source.Index, record.Loader, new LoadedDependencies(record.Dependencies), _log);
+            AssetLoad load = new(source.Pack, source.Index, record.Loader, new LoadedDependencies(record.Dependencies), _log)
+            {
+                Cancellation = workers is null ? null : new CancellationTokenSource(),
+            };
             if (workers is not null)
             {
                 workers.Post(load, record.Turn);

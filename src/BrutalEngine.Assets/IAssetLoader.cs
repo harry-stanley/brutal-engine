@@ -58,7 +58,9 @@ public interface IAssetLoader<T>
     /// </returns>
     /// <remarks>
     /// Bad content is a failed result, not an exception. An exception is a bug in the loader: the database fails the
-    /// asset with <see cref="ErrorKind.Unspecified"/> and the exception's message, and logs its stack.
+    /// asset with <see cref="ErrorKind.Unspecified"/> and the exception's message, and logs its stack. Only an
+    /// <see cref="System.OperationCanceledException"/> is as good as <see cref="ErrorKind.Cancelled"/>, once the
+    /// <see cref="AssetLoadContext.CancellationToken"/> is cancelled.
     /// </remarks>
     public Result<T> Load(in AssetLoadContext context);
 

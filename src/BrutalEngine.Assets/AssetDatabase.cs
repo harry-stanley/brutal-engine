@@ -46,7 +46,8 @@ namespace BrutalEngine.Assets;
 /// <see cref="IAssetLoader{T}.Release"/> on its owner thread, the members that change it throw <see cref="InvalidOperationException"/>:
 /// <see cref="Load"/>, <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>,
 /// <see cref="ProcessCompletions"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/> and
-/// <see cref="Dispose"/>. The others work. In a <c>Release</c> that <see cref="Dispose"/> calls, no member works.
+/// <see cref="Dispose"/>. The others work. In a <c>Release</c> that <see cref="Dispose"/> calls, no member works. All this also
+/// goes for what a loader has registered with its <see cref="AssetLoadContext.CancellationToken"/>.
 /// </para>
 /// <para>
 /// An exception from a loader's <c>Load</c> or <c>Release</c> is a bug in the loader. It never reaches the game: the
@@ -182,16 +183,18 @@ public sealed partial class AssetDatabase : IDisposable
     /// <summary>
     /// Ends the database: releases every loaded object through its loader, with
     /// <see cref="AssetReleaseReason.DatabaseDisposed"/>, the last loaded first, so each before what it depends on. What no
-    /// worker has started isn't loaded any more. Every other member then throws <see cref="ObjectDisposedException"/>. It disposes no
-    /// loader and no pack. Calling it again does nothing.
+    /// worker has started isn't loaded any more, and what one has started is cancelled. Every other member then throws
+    /// <see cref="ObjectDisposedException"/>. It disposes no loader and no pack. Calling it again does nothing.
     /// </summary>
     /// <remarks>
-    /// This waits for the loads that workers have started, and then for the threads to end. The objects of these loads are
-    /// released too, before the ones they depend on; an error or an exception that came of one is dropped.
+    /// This cancels the loads that workers have started (<see cref="AssetLoadContext.CancellationToken"/>), and then waits for
+    /// them and for the threads to end, so it takes as long as a loader that doesn't look at its token. The objects of these
+    /// loads are released too, before the ones they depend on; an error or an exception that came of one is dropped.
     /// <para/>
-    /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/> is logged as an error, and the other objects are
-    /// still released. They are too when the log call throws, as it does when a log sink runs out of memory; the first such
-    /// exception reaches the caller once every object is released. The database counts as disposed from the start of this
+    /// An exception from a loader's <see cref="IAssetLoader{T}.Release"/>, or from what a loader has registered with its token,
+    /// is logged as an error, and the other loads are still cancelled and the other objects released. They are too when the
+    /// log call throws, as it does when a log sink runs out of memory; the first such exception reaches the caller once every
+    /// object is released. The database counts as disposed from the start of this
     /// call, so a <c>Release</c> that uses it gets the <see cref="ObjectDisposedException"/>, or nothing from a call to
     /// <see cref="Dispose"/>. The content source of an object (<see cref="AssetLoadContext.Content"/>) ends right after its
     /// release, so a <c>Release</c> can still read it.
