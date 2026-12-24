@@ -78,9 +78,10 @@ public static class SourceImport
     /// </list>
     /// An exception from either call into the importer fails the run too: <see cref="ErrorKind.OutOfMemory"/> for an
     /// <see cref="OutOfMemoryException"/> and <see cref="ErrorKind.Unspecified"/> for any other, with a <c>BEC0002</c>. Both
-    /// name the exception's type and have the first 1,024 characters of its message, control characters escaped. An
-    /// <see cref="OperationCanceledException"/> is <see cref="ErrorKind.Cancelled"/> while the request's token is cancelled,
-    /// and so is an <see cref="AggregateException"/> that has nothing else in it, as <c>Task.Wait</c> throws it.
+    /// name the exception's type and have the first 1,024 characters of its message, control characters escaped;
+    /// <see cref="SourceImportResult.Exception"/> is the exception itself. An <see cref="OperationCanceledException"/> is
+    /// <see cref="ErrorKind.Cancelled"/> while the request's token is cancelled, and so is an
+    /// <see cref="AggregateException"/> that has nothing else in it, as <c>Task.Wait</c> throws it.
     /// Every failed run has an error among its <see cref="SourceImportResult.Diagnostics"/>. When nobody reported one, it is
     /// made from the run's error: a <c>BEC1001</c> when there is no sidecar, and a <c>BEC0004</c> otherwise.
     /// Before each of the two calls into the importer, a cancelled <see cref="SourceImportRequest.CancellationToken"/> is
@@ -152,6 +153,9 @@ public static class SourceImport
         // How much was reported that isn't among those.
         private int _dropped;
 
+        // What the importer threw, unless it was a cancellation.
+        private Exception? _exception;
+
         // The sidecar as it was read, and the file's bytes.
         private AssetMeta? _sidecar;
         private ReadOnlyMemory<byte> _sidecarBytes;
@@ -175,7 +179,7 @@ public static class SourceImport
             SourceImportResult result = run.TryGetValue(out SourceImportResult? made)
                 ? made
                 : new SourceImportResult { Error = run.Error, Meta = _sidecar, Outputs = [], Reads = [], Diagnostics = [] };
-            return result with { Reads = _reads.ToList(), Diagnostics = [.. _diagnostics] };
+            return result with { Exception = _exception, Reads = _reads.ToList(), Diagnostics = [.. _diagnostics] };
         }
 
         private Result<SourceImportResult> RunSteps()
@@ -404,6 +408,7 @@ public static class SourceImport
                 return Cancelled();
             }
 
+            _exception = exception;
             string text = TextOf(exception);
             string message = $"the importer '{importer}' threw {exception.GetType()}{(text.Length == 0 ? string.Empty : ": ")}{text}";
             _diagnostics.Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC0002", Message = message, File = source });

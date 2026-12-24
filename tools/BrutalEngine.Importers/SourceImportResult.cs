@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using BrutalEngine.Core;
 using BrutalEngine.Importers.Meta;
@@ -7,7 +8,9 @@ namespace BrutalEngine.Importers;
 /// <summary>What <see cref="SourceImport.Run"/> made of a source, or why it couldn't.</summary>
 /// <remarks>
 /// As <see cref="SourceImport.Run"/> returns it, immutable and safe to use from any thread, as long as nothing changes the
-/// memory of the outputs. Equality is compiler-generated: the lists compare by reference, not by content.
+/// memory of the outputs. Equality is compiler-generated: the lists and the exception compare by reference, not by
+/// content. <see cref="object.ToString"/> is compiler-generated too, and has the text of the <see cref="Exception"/>, which
+/// is the importer's own code and can throw.
 /// </remarks>
 public sealed record SourceImportResult
 {
@@ -17,6 +20,15 @@ public sealed record SourceImportResult
     /// the messages of the <see cref="Diagnostics"/> before you print it.
     /// </value>
     public EngineError? Error { get; init; }
+
+    /// <summary>Gets what the importer threw, for its stack.</summary>
+    /// <value>
+    /// The exception behind a <c>BEC0002</c> among the <see cref="Diagnostics"/>; <see langword="null"/> after every other
+    /// failure, a cancelled run included, and after a success. It can keep the importer's assembly in memory, so a program
+    /// that unloads importers has to let go of the result first. Its message and its text are the importer's code, and
+    /// reading them can throw.
+    /// </value>
+    public Exception? Exception { get; init; }
 
     /// <summary>Gets the sidecar as it should be.</summary>
     /// <value>

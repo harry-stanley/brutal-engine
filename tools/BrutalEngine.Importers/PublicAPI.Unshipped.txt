@@ -165,6 +165,8 @@ BrutalEngine.Importers.SourceImportResult.Diagnostics.init -> void
 BrutalEngine.Importers.SourceImportResult.Equals(BrutalEngine.Importers.SourceImportResult? other) -> bool
 BrutalEngine.Importers.SourceImportResult.Error.get -> BrutalEngine.Core.EngineError?
 BrutalEngine.Importers.SourceImportResult.Error.init -> void
+BrutalEngine.Importers.SourceImportResult.Exception.get -> System.Exception?
+BrutalEngine.Importers.SourceImportResult.Exception.init -> void
 BrutalEngine.Importers.SourceImportResult.Meta.get -> BrutalEngine.Importers.Meta.AssetMeta?
 BrutalEngine.Importers.SourceImportResult.Meta.init -> void
 BrutalEngine.Importers.SourceImportResult.MetaChanged.get -> bool

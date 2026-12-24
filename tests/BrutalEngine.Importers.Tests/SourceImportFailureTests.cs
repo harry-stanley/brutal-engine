@@ -325,11 +325,67 @@ public sealed class SourceImportFailureTests
         Assert.Equal(0, _files.OpenStreams);
     }
 
+    /// <summary>The result has the object that the importer threw, for a <c>BEC0002</c> and for nothing else.</summary>
+    [Theory]
+    [InlineData("normalize", true)]
+    [InlineData("settings", true)]
+    [InlineData("import", true)]
+    [InlineData("memory", true)]
+    [InlineData("cancelled by itself", true)]
+    [InlineData("cancelled", false)]
+    [InlineData("failure", false)]
+    [InlineData("reported error", false)]
+    [InlineData("refused settings", false)]
+    [InlineData("success", false)]
+    public void Exception_IsHandedOut(string what, bool isHandedOut)
+    {
+        using CancellationTokenSource source = new();
+        Exception exception = what switch
+        {
+            "memory" => new InsufficientMemoryException("too big"),
+            "cancelled" or "cancelled by itself" => new OperationCanceledException("stop"),
+            _ => new TimeoutException("too slow"),
+        };
+
+        SourceImportResult result = Run(
+            context =>
+            {
+                if (what == "cancelled")
+                {
+                    source.Cancel();
+                }
+
+                if (what == "reported error")
+                {
+                    context.Report(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = "BEC2001", Message = "layer 2 is broken" });
+                }
+
+                return what switch
+                {
+                    "import" or "memory" or "cancelled" or "cancelled by itself" => throw exception,
+                    "failure" => new EngineError(ErrorKind.Unsupported, "no layers"),
+                    _ => AddMain(context),
+                };
+            },
+            request => request with { CancellationToken = source.Token },
+            normalize: _ => what switch
+            {
+                "normalize" => throw exception,
+                "settings" => (ReadOnlyMemory<byte>)new LostMemory(exception).Create(),
+                "refused settings" => (ReadOnlyMemory<byte>)"[]"u8.ToArray(),
+                _ => new Result<ReadOnlyMemory<byte>>("{}"u8.ToArray()),
+            });
+
+        Assert.Equal(what == "success", result.Error is null);
+        Assert.Equal(isHandedOut, result.Diagnostics.Any(d => d.Code == "BEC0002"));
+        Assert.Same(isHandedOut ? exception : null, result.Exception);
+    }
+
     /// <summary>The settings are in memory of the importer, and reading it can throw as well.</summary>
     [Fact]
     public void SettingsThatCantBeRead_FailTheRun()
     {
-        SourceImportResult result = Run(AddMain, normalize: _ => (ReadOnlyMemory<byte>)new LostMemory().Create());
+        SourceImportResult result = Run(AddMain, normalize: _ => (ReadOnlyMemory<byte>)new LostMemory(new TimeoutException("lost")).Create());
 
         AssertFailed(result, ErrorKind.Unspecified, $"{SourcePath}: the importer 'broken' threw System.TimeoutException: lost");
         Assert.Equal(("BEC0002", "the importer 'broken' threw System.TimeoutException: lost", SourcePath), Describe(Assert.Single(result.Diagnostics)));
@@ -979,11 +1035,11 @@ public sealed class SourceImportFailureTests
     }
 
     /// <summary>Memory that throws when it is read, as that of a disposed buffer can.</summary>
-    private sealed class LostMemory : MemoryManager<byte>
+    private sealed class LostMemory(Exception exception) : MemoryManager<byte>
     {
         public Memory<byte> Create() => CreateMemory(2);
 
-        public override Span<byte> GetSpan() => throw new TimeoutException("lost");
+        public override Span<byte> GetSpan() => throw exception;
 
         public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
 
