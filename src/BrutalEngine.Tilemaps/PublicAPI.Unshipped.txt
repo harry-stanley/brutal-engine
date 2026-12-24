@@ -145,6 +145,24 @@ BrutalEngine.Tilemaps.TileTransform.Diagonal = 4 -> BrutalEngine.Tilemaps.TileTr
 BrutalEngine.Tilemaps.TileTransform.FlipX = 1 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.FlipY = 2 -> BrutalEngine.Tilemaps.TileTransform
 BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransform
+BrutalEngine.Tilemaps.Tileset
+BrutalEngine.Tilemaps.Tileset.Columns.get -> int
+BrutalEngine.Tilemaps.Tileset.GetDefinition(int tile) -> BrutalEngine.Tilemaps.TileDefinition?
+BrutalEngine.Tilemaps.Tileset.GetTexels(int tile) -> BrutalEngine.Rendering2D.TexelRect
+BrutalEngine.Tilemaps.Tileset.GetUv(int tile) -> BrutalEngine.Rendering2D.Rect2D
+BrutalEngine.Tilemaps.Tileset.IsAnimated(int tile) -> bool
+BrutalEngine.Tilemaps.Tileset.Margin.get -> int
+BrutalEngine.Tilemaps.Tileset.Name.get -> string!
+BrutalEngine.Tilemaps.Tileset.OffsetX.get -> int
+BrutalEngine.Tilemaps.Tileset.OffsetY.get -> int
+BrutalEngine.Tilemaps.Tileset.Spacing.get -> int
+BrutalEngine.Tilemaps.Tileset.Texture.get -> BrutalEngine.Assets.Loaders.TextureAsset?
+BrutalEngine.Tilemaps.Tileset.TextureHandle.get -> BrutalEngine.Assets.AssetHandle<BrutalEngine.Assets.Loaders.TextureAsset!>
+BrutalEngine.Tilemaps.Tileset.TextureHeight.get -> int
+BrutalEngine.Tilemaps.Tileset.TextureWidth.get -> int
+BrutalEngine.Tilemaps.Tileset.TileCount.get -> int
+BrutalEngine.Tilemaps.Tileset.TileHeight.get -> int
+BrutalEngine.Tilemaps.Tileset.TileWidth.get -> int
 BrutalEngine.Tilemaps.TilesetOptions
 BrutalEngine.Tilemaps.TilesetOptions.<Clone>$() -> BrutalEngine.Tilemaps.TilesetOptions!
 BrutalEngine.Tilemaps.TilesetOptions.Columns.get -> int
@@ -206,6 +224,7 @@ static BrutalEngine.Tilemaps.TileLayerStyle.operator !=(BrutalEngine.Tilemaps.Ti
 static BrutalEngine.Tilemaps.TileLayerStyle.operator ==(BrutalEngine.Tilemaps.TileLayerStyle left, BrutalEngine.Tilemaps.TileLayerStyle right) -> bool
 static BrutalEngine.Tilemaps.TileRect.operator !=(BrutalEngine.Tilemaps.TileRect left, BrutalEngine.Tilemaps.TileRect right) -> bool
 static BrutalEngine.Tilemaps.TileRect.operator ==(BrutalEngine.Tilemaps.TileRect left, BrutalEngine.Tilemaps.TileRect right) -> bool
+static BrutalEngine.Tilemaps.Tileset.Create(BrutalEngine.Tilemaps.TilesetOptions! options) -> BrutalEngine.Tilemaps.Tileset!
 static BrutalEngine.Tilemaps.TilesetOptions.operator !=(BrutalEngine.Tilemaps.TilesetOptions? left, BrutalEngine.Tilemaps.TilesetOptions? right) -> bool
 static BrutalEngine.Tilemaps.TilesetOptions.operator ==(BrutalEngine.Tilemaps.TilesetOptions? left, BrutalEngine.Tilemaps.TilesetOptions? right) -> bool
 ~override BrutalEngine.Tilemaps.TileCoord.Equals(object obj) -> bool

@@ -35,7 +35,7 @@ internal readonly record struct TilesetGrid(int Columns, int TileCount)
     /// <exception cref="ArgumentException">
     /// The name is <see langword="null"/>, empty or too long; the texture is <see langword="null"/> or has another format;
     /// the grid doesn't fit the texture, or has more than 65,536 tiles and no count is given; the list of definitions, one
-    /// of them, its class or its list of frames is <see langword="null"/>; or two definitions describe the same tile.
+    /// of them, its class or one of its lists is <see langword="null"/>; or two definitions describe the same tile.
     /// </exception>
     /// <remarks>
     /// <para>
@@ -45,10 +45,10 @@ internal readonly record struct TilesetGrid(int Columns, int TileCount)
     /// and, in <see cref="TilesetOptions.Tiles"/>, its index.
     /// </para>
     /// <para>
-    /// <see cref="TilesetOptions.TextureHandle"/>, <see cref="TileDefinition.Collision"/> and
-    /// <see cref="TileDefinition.Properties"/> aren't read. Each list is read once: its count, then its items by index up
-    /// to that count. What a list throws comes out as it is. A caller that keeps the definitions copies the lists first and
-    /// has the copies checked, because a list can hold something else when it's read again.
+    /// <see cref="TilesetOptions.TextureHandle"/>, <see cref="TileDefinition.Properties"/> and the shapes in
+    /// <see cref="TileDefinition.Collision"/> aren't read. Each other list is read once: its count, then its items by index
+    /// up to that count. What a list throws comes out as it is. A caller that keeps the definitions copies the lists first
+    /// and has the copies checked, because a list can hold something else when it's read again.
     /// </para>
     /// <para>Any thread. Allocates to find tiles that are described twice, and for an exception.</para>
     /// </remarks>
@@ -169,6 +169,10 @@ internal readonly record struct TilesetGrid(int Columns, int TileCount)
             }
 
             CheckFrames(options, i, definition.Frames, tileCount);
+            if (definition.Collision is null)
+            {
+                throw Invalid(options, $"Tiles[{i}].Collision is null, expected a list, empty for a tile without shapes");
+            }
         }
     }
 
