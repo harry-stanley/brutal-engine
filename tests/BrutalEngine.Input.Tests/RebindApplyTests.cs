@@ -86,6 +86,11 @@ public sealed class RebindApplyTests
     [InlineData("game: jump key:Space; run keycode:w", "jump", "+W/w", "idle", "set jump 0 keycode:w", "idle", "+E/w", "held +1", "-W/w", "held", "-E/w", "idle -")]
     [InlineData("game: jump key:Space; run keycode:w", "run", "+W/w", "held +1", "set jump 0 keycode:w", "held +1", "+E/w", "held", "-E/w", "held", "-W/w", "idle -")]
 
+    // The newest press that is still held counts, whichever key it is: of two at another slot's change, and of two that are left
+    // of three.
+    [InlineData("game: jump key:Space; run key:R", "jump", "+W/w", "idle", "set jump 0 keycode:w", "idle", "+E/w", "held +1", "set run 0 key:L", "held +1", "", "held", "-E/w", "idle -")]
+    [InlineData("game: jump key:Space", "jump", "+W/w", "idle", "set jump 0 keycode:w", "idle", "+E/w", "held +1", "+R/w", "held", "-R/w", "held", "-E/w", "idle -")]
+
     // Modifiers and the other parts go on.
     [InlineData("game: save key:Lctrl key:S", "save", "+Lctrl", "idle", "set save 0 key:K", "idle", "+K", "held +1")]
     [InlineData("game: steer axis1d=key:A,key:D", "steer", "+D +J", "1", "set steer 0 Negative key:J", "1", "", "1", "-J +J", "0")]
@@ -102,6 +107,11 @@ public sealed class RebindApplyTests
     [InlineData("game: jump key:Space | menu: ok key:Return", "jump", "push menu", "idle", "+Space", "held +1", "set ok 0 key:Space", "held +1", "", "idle -", "-Space +Space", "idle")]
     [InlineData("game: jump key:Space | menu: ok key:W; no key:N", "ok", "+W", "idle", "push menu", "idle", "set no 0 key:M", "idle", "", "idle", "-W +W", "held +1")]
     [InlineData("game: jump key:Space | menu: ok keycode:w; no key:N", "ok", "+W/w", "idle", "push menu", "idle", "set no 0 key:M", "idle", "+E/w", "held +1", "-E/w", "idle -")]
+
+    // What an action passes through stays with the game, and what a modal or a text context takes doesn't go back to it.
+    [InlineData("game: jump key:Space | menu: ^ok key:Return", "jump", "push menu", "idle", "set ok 0 key:Space", "idle", "+Space", "held +1")]
+    [InlineData("game: jump key:Space | menu modal: ok key:Space", "jump", "push menu", "idle", "set ok 0 key:Return", "idle", "+Space", "idle")]
+    [InlineData("game: jump key:Space | menu text: ok key:Space", "jump", "push menu", "idle", "set ok 0 key:Return", "idle", "+Space", "idle")]
     public void HeldControls_StartOver(string contexts, string action, params string[] callsAndReads) =>
         new ButtonRig(Parse(contexts)).AssertFrames(action, callsAndReads);
 
