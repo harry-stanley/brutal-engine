@@ -286,6 +286,7 @@ public sealed partial class InputServiceTests
             "get_Text()" => service.Text.Length,
             "get_TruncatedTextCount()" => service.TruncatedTextCount,
             "StartRebind(RebindRequest)" => service.StartRebind(valid ? new() { Slot = new(ids[0], 0, CompositePart.None) } : null!),
+            "SetBinding(BindingSlot,InputControl)" => SetBinding(service, new(button.Id, 0, CompositePart.None)),
             "GetContextAt(Int32)" => service.GetContextAt(valid ? 0 : -1),
             "get_Kind()" => view.Kind,
             "IsPressed(ButtonAction)" => view.IsPressed(button),
@@ -302,6 +303,12 @@ public sealed partial class InputServiceTests
     private static object? PushContext(InputService service, InputContextId context)
     {
         service.PushContext(context);
+        return null;
+    }
+
+    private static object? SetBinding(InputService service, BindingSlot slot)
+    {
+        service.SetBinding(slot, InputControl.ForKey(Scancode.W));
         return null;
     }
 

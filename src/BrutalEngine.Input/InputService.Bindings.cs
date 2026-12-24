@@ -1,0 +1,128 @@
+using System;
+using BrutalEngine.Core;
+
+namespace BrutalEngine.Input;
+
+// The player's changes to the map's bindings.
+public sealed partial class InputService
+{
+    // Each slot once, in the order of their first change. Like the bindings in use, it is replaced and never written to.
+    private BindingOverride[] _overrides = [];
+
+    /// <summary>
+    /// The bindings in use: the current map's with the player's changes on top. Unlike in a map, a slot can be without a control.
+    /// </summary>
+    internal InputMapDefinition Bindings { get; private set; }
+
+    /// <summary>
+    /// Gives a slot another control: what a settings menu calls with the <see cref="RebindOperation.Control"/> that the player
+    /// pressed, or with one picked from a list.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Only the control changes. The binding keeps its modifiers and its processors, and the other parts of a composite their
+    /// controls. <see cref="Map"/> doesn't change: the service keeps the change beside it, and <see cref="SetMap"/> forgets all
+    /// changes.
+    /// </para>
+    /// <para>
+    /// The slot's <see cref="BindingSlot.Binding"/> can be the number of bindings that the action has, those added before
+    /// included. That adds a simple binding after the last one, 16 in all at most, to a <see cref="ActionKind.Button"/> or an
+    /// <see cref="ActionKind.Axis1D"/> action. An <see cref="ActionKind.Axis2D"/> action takes only composites, so it can't get
+    /// one.
+    /// </para>
+    /// <para>
+    /// The slot takes the controls that the rules of an input map (<see cref="InputMap.Create"/>) allow there, mouse motion
+    /// included, but not one of the binding's own modifiers. A part of a <see cref="CompositeKind.Vector2"/> takes only the sort
+    /// of control that the map has in it: an amount (<see cref="InputControl.IsDelta"/>) or the mouse's position.
+    /// </para>
+    /// <para>
+    /// A slot that gets another control starts over, and nothing else does. A key or mouse button that is down at the call does
+    /// nothing in this slot until it has been released and pressed again, and goes on in the others. The slot no longer reads its
+    /// old control: a button that only this held has its release edge in the next <see cref="BeginFrame"/>. Until then
+    /// <see cref="Frame"/> keeps what it read, while a <see cref="BeginFixedStep"/> before it already works out the axes with the
+    /// new control. The presses and releases that no step has had yet still reach the next one.
+    /// </para>
+    /// <para>
+    /// Motion and wheel amounts belong to the mouse and not to a slot. So in the next fixed step the slot reads all that no
+    /// step has had yet through its new control, those from before the call too, and none through the old one.
+    /// </para>
+    /// <para>
+    /// The slot's context now takes the new control away from the contexts below it, unless the action has
+    /// <see cref="InputActionDefinition.PassThrough"/>. It no longer takes the old one, unless another slot of it does, or it
+    /// takes that anyway: a key with <see cref="InputContextDefinition.TextEntry"/>, everything with
+    /// <see cref="InputContextDefinition.BlocksLowerContexts"/> (see <see cref="PushContext"/>). A key or mouse button that the
+    /// ones below get back while it is down does nothing there until it has been released and pressed again.
+    /// </para>
+    /// <para>
+    /// An operation of <see cref="StartRebind"/> goes on, whether it listens or has completed. Allocates.
+    /// </para>
+    /// </remarks>
+    /// <param name="slot">A slot of an action of the current map.</param>
+    /// <param name="control">
+    /// The control, or <c>default(InputControl)</c> to leave the slot without one. It can be bound in other slots too.
+    /// </param>
+    /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
+    /// <exception cref="ArgumentException">
+    /// The slot's action id is default, or another service gave it out. The current map lacks the action, or the action has no
+    /// such slot. Or the slot can't take <paramref name="control"/>, which is checked last. The message says which. Nothing has
+    /// changed.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The service has 4,096 changed slots, the most that a player's bindings have, and this would be one more. Nothing has
+    /// changed.
+    /// </exception>
+    public void SetBinding(BindingSlot slot, InputControl control)
+    {
+        _owner.ThrowIfNotCurrentThread("InputService.SetBinding");
+        string name = _actions.NameOf(SlotOf(slot.Action, nameof(slot)));
+        ThrowIf(SlotProblem(name, slot), nameof(slot));
+        BindingOverride change = new(name, slot.Binding, slot.Part, control);
+        ThrowIf(BindingOverrides.ControlProblem(ActionTable.Find(_map.Definition, name)!, change), nameof(control));
+
+        int index = Array.FindIndex(_overrides, known => known with { Control = control } == change);
+        if (index < 0 && _overrides.Length == UserBindingsJson.MaxOverrides)
+        {
+            throw new InvalidOperationException("Can't change another slot: 4,096 are changed already, the most that a player's bindings have.");
+        }
+
+        BindingOverride[] overrides = index < 0 ? [.. _overrides, change] : [.. _overrides];
+        overrides[index < 0 ? ^1 : index] = change;
+        UseOverrides(overrides);
+    }
+
+    /// <summary>
+    /// Replaces the changes to the current map's bindings. Everything is built first, so an exception leaves the old ones.
+    /// Doesn't check the thread.
+    /// </summary>
+    /// <param name="overrides">The changes, each slot once, checked. Kept, not copied.</param>
+    internal void UseOverrides(BindingOverride[] overrides)
+    {
+        InputMapDefinition bindings = BindingOverrides.PutOn(_map.Definition, overrides);
+        ActionEvaluator evaluator = new(bindings, _actions);
+        evaluator.ContinueFrom(_evaluator, _devices);
+        GiveStackTo(evaluator);
+        _evaluator = evaluator;
+        _overrides = overrides;
+        Bindings = bindings;
+    }
+
+    private static void ThrowIf(FormattableString? problem, string paramName)
+    {
+        if (problem is not null)
+        {
+            throw new ArgumentException($"{FormattableString.Invariant(problem)}.", paramName);
+        }
+    }
+
+    private FormattableString? SlotProblem(string name, BindingSlot slot)
+    {
+        if (ActionTable.Find(Bindings, name) is not { } action)
+        {
+            return $"Slot names action '{name}', which input map '{_map.Name}' lacks";
+        }
+
+        int count = action.Bindings.Count;
+        int last = action.Kind == ActionKind.Axis2D ? count - 1 : Math.Min(count, InputActionRules.MaxBindings - 1);
+        return BindingOverrides.SlotProblem(action, slot, last);
+    }
+}
