@@ -56,6 +56,10 @@ public sealed partial class RebindTests
         { "look", ["move=3,4", "3 4 | 0 0", "listen jump", "3 4 | 0 0", "move=5,6 +J", "0 0 | 0 0", "step", "0 0 | 3 4"] },
         { "look", ["move=3,4", "3 4 | 0 0", "listen jump", "3 4 | 0 0", "step", "3 4 | 0 0", "+J", "0 0 | 0 0", "step", "0 0 | 0 0"] },
 
+        // Presses and releases from before the start reach it too, also while it listens.
+        { "jump", ["+Space", "held +1 | idle", "listen jump key:Space", "held +1 | idle", "", "idle - | idle", "+J", "idle | idle", "step", "idle | idle +1 -"] },
+        { "jump", ["+Space -Space", "idle +1 - | idle", "listen jump", "idle +1 - | idle", "", "idle | idle", "step", "idle | idle +1 -", "step", "idle | idle"] },
+
         // The position is where the mouse is, 10 times the motion here.
         { "pan", ["move=1,0", "10 | 0", "listen jump", "10 | 0", "move=3,0", "0 | 0", "step", "0 | 0", "+J", "30 | 0", "step", "30 | 30"] },
     };
@@ -122,6 +126,7 @@ public sealed partial class RebindTests
     [InlineData("jump", "+Escape +Space", "held +1", "held")]
     [InlineData("letter", "+Space +K/k", "held +1", "held")]
     [InlineData("next", "wheel=0,1 wheel=0,2", "idle +2 -", "idle")]
+    [InlineData("next", "wheel=1,1", "idle", "idle")]
     [InlineData("turn", "+J +E", "1", "1")]
     public void LaterPress_SameBatch_ReachesActions(string action, string batch, string reads, string later)
     {
@@ -271,6 +276,7 @@ public sealed partial class RebindTests
         rig.Service.SetMap(_game);
 
         Assert.Equal(RebindState.Cancelled, rig.Rebind!.State);
+        Assert.Equal(("10", "10"), (rig["pan"], rig.Fixed("pan")));
         rig.AssertBothViews("jump", "", "idle | idle", "-Space +Space", "held +1 | idle");
     }
 

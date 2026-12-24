@@ -21,7 +21,7 @@ public sealed partial class InputService
     /// <see cref="RebindRequest.CancelControls"/> cancels it, one of <see cref="RebindRequest.ExcludedControls"/> is ignored,
     /// and any other control completes it. A press is a key or mouse button that goes down, or a whole notch of the wheel, to
     /// which a part from before the call counts. What is down at the call has to be released first. Key repeats, motion and
-    /// keys that have no control in <see cref="RebindRequest.KeyMode"/> are ignored.
+    /// keys that have no control in <see cref="RebindRequest.KeyMode"/> are ignored, but such a key can still cancel.
     /// </para>
     /// <para>
     /// A modifier of the slot's own binding is ignored like an excluded control, a key by its scancode and by its keycode alike.
@@ -34,8 +34,14 @@ public sealed partial class InputService
     /// popped meanwhile counts afterwards.
     /// </para>
     /// <para>
+    /// <see cref="Fixed"/> keeps what it read until the next <see cref="BeginFixedStep"/>. When that comes before the next
+    /// frame, the axes read 0 in it, but a button that was pressed still reads as pressed. Presses and releases from before the
+    /// call that no step has had still reach the next one, also while the operation listens.
+    /// </para>
+    /// <para>
     /// When it ends, a key or mouse button that is down does nothing in any context until it has been released and pressed
-    /// again. So the press that ends it triggers no action. What comes after that press in the same batch counts.
+    /// again. So the press that ends it triggers no action. What comes after that press in the same batch counts. An event that
+    /// turns the wheel on both axes is one press: the notch on X comes first, and that on Y triggers nothing either.
     /// </para>
     /// <para>
     /// Motion and wheel amounts from the time it listens reach no axis, not in a later step either, and the notch that ends it

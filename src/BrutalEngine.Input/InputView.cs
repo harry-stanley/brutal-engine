@@ -76,6 +76,10 @@ namespace BrutalEngine.Input;
 /// Only the axes in <see cref="InputService.Fixed"/> show it from the next step on, also when that comes before the frame.
 /// </para>
 /// <para>
+/// While an operation of <see cref="InputService.StartRebind"/> listens, every action reads idle, although
+/// <see cref="InputService.IsContextActive"/> is <see langword="true"/> for the contexts in the stack.
+/// </para>
+/// <para>
 /// A context in the stack hides controls from the ones below it, whether its own actions are pressed or not: those that its
 /// actions bind, as a control or a part but not as a modifier. An action with
 /// <see cref="InputActionDefinition.PassThrough"/> hides none. A context with
