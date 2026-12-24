@@ -106,8 +106,8 @@ public static class SourceImport
     /// </para>
     /// <para>
     /// Any other exception reaches the caller, and there is no result: one that the file system throws while the run itself
-    /// reads the sidecar or the source, or one of <see cref="IImporter.Info"/>. What no code can catch, such as a stack
-    /// overflow in an importer, ends the process.
+    /// reads the sidecar or the source. What no code can catch, such as a stack overflow in an importer, ends the process.
+    /// <see cref="IImporter.Info"/> isn't read: the registry has what the importer declared when it was added.
     /// </para>
     /// </remarks>
     public static SourceImportResult Run(SourceImportRequest request) => new Import(request, SourceOf(request)).Run();
@@ -192,7 +192,7 @@ public static class SourceImport
             AssetMeta sidecar = _sidecar!;
             if (request.Registry.FindById(sidecar.Importer) is not { } registered)
             {
-                string known = string.Join(", ", request.Registry.Importers.Select(i => $"'{i.Info.Id}'"));
+                string known = string.Join(", ", request.Registry.Ids.Select(id => $"'{id}'"));
                 return Refuse(
                     ErrorKind.Unsupported,
                     "BEC1004",

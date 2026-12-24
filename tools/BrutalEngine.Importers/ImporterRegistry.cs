@@ -51,6 +51,10 @@ public sealed class ImporterRegistry
     /// <exception cref="InvalidOperationException">The registry isn't frozen.</exception>
     public IReadOnlyList<IImporter> Importers => _importers ?? throw NotFrozen();
 
+    /// <summary>Gets the ids of the importers, as they declared them when they were added.</summary>
+    /// <value>A new list in ordinal order, made without a call to any importer.</value>
+    internal IReadOnlyList<string> Ids => [.. _byId.Keys.Order(StringComparer.Ordinal)];
+
     /// <summary>Adds an importer, which claims its id and all its extensions for itself.</summary>
     /// <param name="importer">
     /// The importer. Its <see cref="IImporter.Info"/> is read once, here, and the registry keeps a copy, the extensions
