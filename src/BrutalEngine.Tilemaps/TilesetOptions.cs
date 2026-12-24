@@ -15,8 +15,8 @@ namespace BrutalEngine.Tilemaps;
 /// <see cref="Spacing"/> after the one before. Texels right of the last whole tile and below it belong to no tile.
 /// </para>
 /// <para>
-/// The options hold any value: setting a member checks nothing, and nothing takes the options yet. The limits given with
-/// the members are the ones a tileset will hold them to.
+/// The options hold any value: setting a member checks nothing. <see cref="Tileset.Create"/> holds them to the limits given
+/// with the members.
 /// </para>
 /// <para>
 /// An immutable record. <see cref="Tiles"/> is kept as given, not copied, so don't change the list after giving it to the
@@ -43,10 +43,10 @@ public sealed record TilesetOptions
 
     /// <summary>Gets the asset database's handle of <see cref="Texture"/>, for a texture that was loaded as an asset.</summary>
     /// <value>
-    /// The handle, through which a tileset will find the texture again after a reload; or the null handle, the default, for
-    /// a texture the game made itself, which the tileset will keep. That the handle and <see cref="Texture"/> are the same
-    /// texture can't be checked. A mismatch is the caller's mistake: the grid is then checked against one texture and used
-    /// on the other.
+    /// The handle, which a tileset keeps instead of <see cref="Texture"/>, because a reload replaces the object but not the
+    /// handle; or the null handle, the default, for a texture the game made itself, which the tileset keeps. That the handle
+    /// and <see cref="Texture"/> are the same texture can't be checked. A mismatch is the caller's mistake: the grid is then
+    /// checked against one texture and used on the other.
     /// </value>
     public AssetHandle<TextureAsset> TextureHandle { get; init; }
 
