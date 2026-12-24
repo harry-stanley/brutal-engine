@@ -688,17 +688,20 @@ public sealed class WorkerTests : IDisposable
     public void Stress_EveryObjectReleasedOnce()
     {
         const int Count = 2_000;
+
+        // Assets above Count, which nothing depends on. Their loaders return only once they are cancelled.
+        const int Held = 10;
         Random random = new(840);
         int[][] graph =
         [
             [],
             .. Enumerable.Range(1, Count).Select(number => Enumerable.Range(0, random.Next(4))
                 .Select(_ => (number * 2) + random.Next(50)).Where(dependency => dependency <= Count).Distinct().Order().ToArray()),
+            .. Enumerable.Repeat<int[]>([], Held),
         ];
         var objects = new ConcurrentDictionary<Hero, StressObject>(ReferenceEqualityComparer.Instance);
-        var latest = new StressObject?[Count + 1];
+        var latest = new StressObject?[Count + Held + 1];
         ConcurrentQueue<string> problems = [];
-        int cancelled = 0;
         int step = 0;
         bool ownerWaits = false;
         TestLoader loader = new("hero")
@@ -715,7 +718,7 @@ public sealed class WorkerTests : IDisposable
                 Array.ForEach(released.MadeFrom, dependency => Interlocked.Decrement(ref dependency.Users));
             },
         };
-        Create(string.Join(' ', Enumerable.Range(1, Count).Select(number => $"{number}:{string.Join(',', graph[number])}")), workers: 8, loader: loader);
+        Create(string.Join(' ', Enumerable.Range(1, Count + Held).Select(number => $"{number}:{string.Join(',', graph[number])}")), workers: 8, loader: loader);
         _failing.UnionWith(Enumerable.Range(1, Count).Where(number => number % 97 == 0));
         _throwing.UnionWith(Enumerable.Range(1, Count).Where(number => number % 89 == 0));
         LoadScript script = loader.OnLoad!;
@@ -723,14 +726,14 @@ public sealed class WorkerTests : IDisposable
         {
             int number = Number(context.Id.ToString());
             CancellationToken token = context.CancellationToken;
-            if (number % 7 == 0)
+            if (number > Count || number % 7 == 0)
             {
-                // Until the owner has gone some steps further, cancels this, or waits for it.
+                // Until the owner cancels this, or for one that isn't held, waits for it or has gone some steps further.
                 int start = Volatile.Read(ref step);
                 Assert.True(SpinWait.SpinUntil(
-                    () => token.IsCancellationRequested || Volatile.Read(ref ownerWaits) || Volatile.Read(ref step) - start > 60,
+                    () => token.IsCancellationRequested || (number <= Count && (Volatile.Read(ref ownerWaits) || Volatile.Read(ref step) - start > 60)),
                     TimeSpan.FromSeconds(60)));
-                if (number % 14 == 0)
+                if (number % 2 == 0)
                 {
                     token.ThrowIfCancellationRequested();
                 }
@@ -772,13 +775,16 @@ public sealed class WorkerTests : IDisposable
         for (int i = 0; i < 20_000; i++)
         {
             Volatile.Write(ref step, i);
+            if (i % 100 == 0)
+            {
+                CancelOne(Count + 1 + (i / 100 % Held));
+            }
+
             int number = random.Next(1, Count + 1);
             switch (random.Next(20))
             {
                 case 0:
-                    int before = Database.CancelledCount;
                     Database.ProcessCompletions();
-                    cancelled += Math.Max(0, Database.CancelledCount - before);
                     break;
 
                 case 1:
@@ -817,8 +823,23 @@ public sealed class WorkerTests : IDisposable
         Assert.Equal(loader.Loaded.Count, loader.Released.Count);
         Assert.True(loader.Released.Select(released => released.Asset).ToHashSet(ReferenceEqualityComparer.Instance).SetEquals(loader.Loaded));
         Assert.Empty(objects);
-        Assert.True(cancelled > 100, $"{cancelled} loads were cancelled.");
         Assert.All((AssetReleaseReason[])[AssetReleaseReason.Unloaded, AssetReleaseReason.DatabaseDisposed], reason => Assert.True(loader.Released.Count(released => released.Reason == reason) > 100));
+
+        // However slow the workers are: it waits until one of them has the load, while the other loaders don't take their time.
+        void CancelOne(int number)
+        {
+            AssetHandle<Hero> held = Load(number, AssetPriority.High);
+            Database.ProcessCompletions();
+            Assert.True(Database.TryGetRecord(Id(number), out Internal.AssetRecord? record));
+            Internal.AssetLoad load = record.Load!;
+            Volatile.Write(ref ownerWaits, true);
+            LoadGate.WaitUntil(() => load.Stage == Internal.AssetLoadStage.Started);
+            Volatile.Write(ref ownerWaits, false);
+
+            Database.Release(held);
+            Database.ProcessCompletions();
+            Assert.True(load.IsCancelled);
+        }
     }
 
     [Theory]
