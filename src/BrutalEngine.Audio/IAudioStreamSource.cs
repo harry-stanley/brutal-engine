@@ -30,8 +30,8 @@ namespace BrutalEngine.Audio;
 /// </para>
 /// <para>
 /// <b>Exceptions:</b> one from <see cref="Start"/>, <see cref="Format"/> or <see cref="Read"/> ends the sound like a failure of
-/// the kind <see cref="ErrorKind.Unspecified"/> with the exception's message. One from <see cref="IDisposable.Dispose"/> is
-/// logged and changes nothing.
+/// the kind <see cref="ErrorKind.Unspecified"/> with the exception's message, cut at 1,024 characters. One from
+/// <see cref="IDisposable.Dispose"/> is logged and changes nothing.
 /// </para>
 /// </remarks>
 public interface IAudioStreamSource : IDisposable
@@ -54,7 +54,7 @@ public interface IAudioStreamSource : IDisposable
     /// <summary>Gives the next frames, from the first one that <see cref="Start"/> was given.</summary>
     /// <param name="destination">
     /// Where they go: room for 1 to 4,096 whole frames of interleaved 32-bit float samples, in the source's
-    /// <see cref="Format"/>. What is in it before is unspecified.
+    /// <see cref="Format"/>. What is in it before is unspecified. A sample that isn't finite is taken as 0.
     /// </param>
     /// <returns>
     /// How many frames, not samples, were written from the start of <paramref name="destination"/>. Fewer than fit, 0 included,

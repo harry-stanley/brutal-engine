@@ -70,11 +70,36 @@ public sealed class StreamWorkerTests
         Assert.Equal(Enumerable.Range(1, frames * channels).Select(i => (float)i), samples);
         Assert.Equal(new AudioFormat(48_000, channels), ring.Format);
 
-        // Nothing is called behind the end.
+        // Nothing is called or published behind the end.
         int count = calls.Count;
         rig.Worker.RunOnce();
         Assert.Equal(count, calls.Count);
+        Assert.Equal((StreamState.Ended, 0), (ring.Look(out there), there));
         Assert.False(rig.Failures.TryRead(out _));
+    }
+
+    // How many frames come behind the first 17,408, and what the last pass asks for. Its piece of 3,072 frames is as short as
+    // that because the ring's memory ends there.
+    [Theory]
+    [InlineData(1_000_000, false, 16_384, new[] { 4_096, 4_096, 4_096, 3_072, 1_024 })]
+    [InlineData(15_360, true, 15_360, new[] { 4_096, 4_096, 4_096, 3_072, 1_024 })]
+    [InlineData(15_359, true, 15_359, new[] { 4_096, 4_096, 4_096, 3_072 })]
+    public void ShortPiece_EndsAStreamOnlyWhenItIsntFilled(int frames, bool ends, int given, int[] asked)
+    {
+        List<string> calls = [];
+        using StreamRig rig = new();
+        StreamRing ring = rig.Add(0, new ScriptedSource("a", calls, 17_408 + frames));
+        rig.Worker.RunOnce();
+        _ = StreamRig.Take(ring, 1_024);
+        rig.Worker.RunOnce();
+        _ = StreamRig.Take(ring, 16_384);
+        calls.Clear();
+
+        rig.Worker.RunOnce();
+
+        Assert.Equal(asked.Select(piece => $"a Read {piece}"), calls);
+        Assert.Equal((ends ? StreamState.Ended : StreamState.Running, given), (ring.Look(out int there), there));
+        Assert.Equal(Enumerable.Range((17_408 * 2) + 1, given * 2).Select(i => (float)i), StreamRig.Take(ring, 16_384));
     }
 
     [Theory]
@@ -156,8 +181,9 @@ public sealed class StreamWorkerTests
         Assert.Contains(message, failure.Error.Message, StringComparison.Ordinal);
         Assert.True(message.Length > 0 || failure.Error.Message.Length == 0);
         Assert.Equal(Enumerable.Range(1, good * 2).Select(i => (float)i), StreamRig.Take(ring, 16_384));
+        Assert.Equal(good > 0, calls.Contains("a Read 4096"));
 
-        // It is reported once, stays failed, and only the disposal follows. The other stream goes on.
+        // It is reported once, stays failed, the ring stays as it is, and only the disposal follows. The other stream goes on.
         int count = calls.Count;
         _ = StreamRig.Take(other, 5_000);
         rig.Worker.RunOnce();
@@ -169,6 +195,7 @@ public sealed class StreamWorkerTests
         rig.Worker.RunOnce();
         Assert.Equal((1, "a Dispose"), (source.Disposals, calls[^1]));
         Assert.Equal(count + 1, calls.Count);
+        Assert.Equal((StreamState.Failed, 0), (ring.Look(out frames), frames));
     }
 
     [Fact]
@@ -184,14 +211,15 @@ public sealed class StreamWorkerTests
         Assert.Equal((2, 1), (rig.Failures.Count, rig.Failures.DroppedCount));
     }
 
-    // The text of the exception, and how much of it the error has; -1 for the name of its type.
+    // The text of the exception, and how much of it the error has; -1 for the name of its type, -2 for a fixed text, which
+    // takes no memory.
     [Theory]
     [InlineData("5,000 characters", 1_024)]
     [InlineData("1,024 characters", 1_024)]
     [InlineData("two halves around 1,024", 1_023)]
     [InlineData("empty", -1)]
     [InlineData("null", -1)]
-    [InlineData("throws", -1)]
+    [InlineData("throws", -2)]
     public void ExceptionMessage_IsCut(string what, int length)
     {
         string? text = what switch
@@ -210,9 +238,13 @@ public sealed class StreamWorkerTests
 
         Assert.Equal(StreamState.Failed, ring.Look(out _));
         Assert.True(rig.Failures.TryRead(out StreamEventEntry failure));
-        Assert.Equal(
-            new EngineError(ErrorKind.Unspecified, length < 0 ? typeof(MessageException).ToString() : text![..length]),
-            failure.Error);
+        string expected = length switch
+        {
+            -2 => "The stream's source threw an exception whose message can't be read.",
+            -1 => typeof(MessageException).ToString(),
+            _ => text![..length],
+        };
+        Assert.Equal(new EngineError(ErrorKind.Unspecified, expected), failure.Error);
     }
 
     [Fact]
@@ -384,6 +416,39 @@ public sealed class StreamWorkerTests
         calls.Clear();
         rig.Worker.RunOnce();
         Assert.Equal(["a Read 3071", "a Read 4096", "a Read 4096", "a Read 4096", "a Read 1025"], calls);
+    }
+
+    [Fact]
+    public void ThreadThatCantStart_LeavesTheSource()
+    {
+        int starts = 0;
+        using StreamRig rig = new(startThread: _ => starts += starts == 0 ? throw new InsufficientMemoryException($"No thread, {++starts}.") : 1);
+        List<string> calls = [];
+        ScriptedSource source = new("a", calls, 10);
+
+        _ = Assert.Throws<InsufficientMemoryException>(() => rig.Add(0, source));
+
+        rig.Worker.RunOnce();
+        Assert.Empty(calls);
+        Assert.True(rig.Worker.IsReleased(0));
+
+        // The next one tries again, and all streams have one thread.
+        StreamRing ring = rig.Add(0, source);
+        _ = rig.Add(1, new ScriptedSource("b", null, 10));
+        rig.Worker.RunOnce();
+        Assert.Equal((2, StreamState.Ended), (starts, ring.Look(out _)));
+    }
+
+    [Fact]
+    public void WithoutAStream_NoThreadStarts()
+    {
+        int starts = 0;
+        using (StreamRig rig = new(startThread: _ => starts++))
+        {
+            rig.Worker.Release(0);
+        }
+
+        Assert.Equal(0, starts);
     }
 
     [Fact]
