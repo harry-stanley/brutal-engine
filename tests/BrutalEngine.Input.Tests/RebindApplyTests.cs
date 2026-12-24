@@ -280,8 +280,8 @@ public sealed class RebindApplyTests
 
         AssertRefused("jump 3", "Slot names binding 3, expected 0 to 2 for action 'jump'");
         AssertRefused("throttle 0", "Slot holds 'mouse-wheel:Y' in the map");
-        AssertRefused("throttle 1", "Slot names a new binding of action 'throttle' of kind Axis1D");
-        AssertRefused("throttle 2", "Slot names a new binding of action 'throttle' of kind Axis1D");
+        AssertRefused("throttle 1", "Slot names a binding of action 'throttle' of kind Axis1D that the map doesn't have");
+        AssertRefused("throttle 2", "Slot names a binding of action 'throttle' of kind Axis1D that the map doesn't have");
         AssertRefused("throttle 3", "Slot names binding 3, expected 0 to 0 for action 'throttle'");
 
         void AssertRefused(string slot, string message) => Assert.Contains(

@@ -102,7 +102,7 @@ public sealed record RebindRequest
         int count = action.Bindings.Count;
         if (Slot.Binding >= own.Count && Slot.Binding <= count && action.Kind != ActionKind.Button)
         {
-            return $"Slot names a new binding of action '{name}' of kind {action.Kind}, and only a Button action can get one this way";
+            return $"Slot names a binding of action '{name}' of kind {action.Kind} that the map doesn't have, and only a Button action can get one this way";
         }
 
         int last = action.Kind == ActionKind.Button ? Math.Min(count, InputActionRules.MaxBindings - 1) : own.Count - 1;
