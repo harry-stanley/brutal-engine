@@ -46,9 +46,9 @@ public sealed partial class InputService
     /// </para>
     /// <para>
     /// Only a control that reads as a button can be pressed: a key, a mouse button or a step of the wheel. So the slot has to
-    /// hold one in the current map, whatever <see cref="SetBinding"/> has put there, or be a new binding of a
-    /// <see cref="ActionKind.Button"/> action. A slot that holds a mouse axis is refused, and so is a new binding of an axis
-    /// action. Allocates.
+    /// hold one in the current map, whatever <see cref="SetBinding"/> has put there, or be a binding of a
+    /// <see cref="ActionKind.Button"/> action that the map doesn't have: a new one, or one that <see cref="SetBinding"/> added.
+    /// A slot that holds a mouse axis in the map is refused, and so is such a binding of an axis action. Allocates.
     /// </para>
     /// </remarks>
     /// <param name="request">The slot, and how to listen. Copied, its lists too.</param>

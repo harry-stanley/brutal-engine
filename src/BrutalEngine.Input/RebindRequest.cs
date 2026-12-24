@@ -13,9 +13,9 @@ public sealed record RebindRequest
 {
     /// <summary>The slot that gets the control.</summary>
     /// <value>
-    /// Required. A slot of an action of the current map, which holds a key, a mouse button or a wheel step there, or a new
-    /// binding of a <see cref="ActionKind.Button"/> action: <see cref="BindingSlot.Binding"/> is the action's number of
-    /// bindings then, those the player added included, 15 at most.
+    /// Required. A slot of an action of the current map, which holds a key, a mouse button or a wheel step there, or a binding
+    /// of a <see cref="ActionKind.Button"/> action that the map doesn't have: one that the player added, or a new one, whose
+    /// <see cref="BindingSlot.Binding"/> is the action's number of bindings, those added included, and 15 at most.
     /// </value>
     public required BindingSlot Slot { get; init; }
 

@@ -40,12 +40,18 @@ public sealed partial class InputService
     /// nothing in this slot until it has been released and pressed again, and goes on in the others. The slot no longer reads its
     /// old control: a button that only this held has its release edge in the next <see cref="BeginFrame"/>. Until then
     /// <see cref="Frame"/> keeps what it read, while a <see cref="BeginFixedStep"/> before it already works out the axes with the
-    /// new control. The presses, releases and amounts that no step has had yet still reach the next one.
+    /// new control. The presses and releases that no step has had yet still reach the next one.
     /// </para>
     /// <para>
-    /// The slot's context now takes the new control away from the contexts below it, and no longer the old one, if no other
-    /// action of it binds that (see <see cref="PushContext"/>). A key or mouse button that the ones below get back while it is
-    /// down does nothing there until it has been released and pressed again.
+    /// Motion and wheel amounts belong to the mouse and not to a slot. So in the next fixed step the slot reads all that no
+    /// step has had yet through its new control, those from before the call too, and none through the old one.
+    /// </para>
+    /// <para>
+    /// The slot's context now takes the new control away from the contexts below it, unless the action has
+    /// <see cref="InputActionDefinition.PassThrough"/>. It no longer takes the old one, unless another slot of it does, or it
+    /// takes that anyway: a key with <see cref="InputContextDefinition.TextEntry"/>, everything with
+    /// <see cref="InputContextDefinition.BlocksLowerContexts"/> (see <see cref="PushContext"/>). A key or mouse button that the
+    /// ones below get back while it is down does nothing there until it has been released and pressed again.
     /// </para>
     /// <para>
     /// An operation of <see cref="StartRebind"/> goes on, whether it listens or has completed. Allocates.
