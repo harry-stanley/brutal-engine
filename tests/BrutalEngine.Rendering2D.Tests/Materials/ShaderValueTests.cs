@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Reflection;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Materials;
 using Xunit;
@@ -65,6 +67,21 @@ public sealed class ShaderValueTests
             _ => other,
         };
         AssertCompares(changed.Length == 0, Binding("noise"), other);
+    }
+
+    // Both comparisons are written by hand: a new property needs a row in the theory of its type.
+    [Theory]
+    [InlineData(typeof(ShaderEntryPoint2D), nameof(EntryPoint_DefaultAndEquality))]
+    [InlineData(typeof(ShaderBinding2D), nameof(Binding_DefaultAndEquality))]
+    public void EqualityRows_CoverEveryProperty(Type type, string theory)
+    {
+        string[] rows = [.. typeof(ShaderValueTests).GetMethod(theory)!
+            .GetCustomAttributes<InlineDataAttribute>()
+            .Select(row => (string)row.Data[0]!)
+            .Where(name => name is not ("" or "default"))
+            .Order(StringComparer.Ordinal)];
+
+        Assert.Equal(type.GetProperties(BindingFlags.Instance | BindingFlags.Public).Select(property => property.Name).Order(StringComparer.Ordinal), rows);
     }
 
     [Fact]
