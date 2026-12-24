@@ -1,8 +1,12 @@
 using System;
+using System.Linq;
 using System.Numerics;
+using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Rendering2D.Atlases.Internal;
+using CsCheck;
 using Xunit;
+using Xunit.Sdk;
 
 namespace BrutalEngine.Rendering2D.Tests.Atlases;
 
@@ -13,6 +17,7 @@ public sealed class AtlasHeaderTests
     private const string PageB = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
     private const string PageC = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5e";
     private const ErrorKind Invalid = ErrorKind.InvalidData;
+    private const ulong Seed = 0x5EED_0996;
 
     // The worked example's 124 bytes, copied from the note.
     private const string NoteExample =
@@ -24,6 +29,27 @@ public sealed class AtlasHeaderTests
         "10 00 10 00 00 00 00 41 00 00 80 41 00 00 00 00" +
         "00 00 00 00 00 00 00 00 3e 2a 91 c4 7b 0d 4f 52" +
         "8a 61 b0 93 d4 17 e8 25 68 65 72 6f";
+
+    // The checks of the header and then of the pages, in their order, from 1 on: the error's kind and what its message
+    // has in it.
+    private static readonly (ErrorKind Kind, string Part)[] _checks =
+    [
+        default,
+        (Invalid, "atlas payload: length "),
+        (Invalid, "atlas payload: Version "),
+        (ErrorKind.Unsupported, "atlas payload: Version "),
+        (Invalid, "atlas payload: Flags "),
+        (Invalid, "atlas payload: PageCount "),
+        (Invalid, "atlas payload: RegionCount "),
+        (Invalid, "atlas payload: TagCount "),
+        (Invalid, "atlas payload: length "),
+        (Invalid, "atlas payload: Reserved at "),
+        (Invalid, "): Texture is none"),
+        (Invalid, "): Texture isn't one of "),
+        (Invalid, "): Texture is page "),
+        (Invalid, "): Width "),
+        (Invalid, "): Height "),
+    ];
 
     /// <summary>A length of the example, a number of string bytes or null to keep it, and the message.</summary>
     public static TheoryData<int, uint?, string> WrongLengths
@@ -138,6 +164,47 @@ public sealed class AtlasHeaderTests
             "length 32, expected 4299228639 (32 + 24 x 64 pages + 64 x 65535 regions + 16 x 4096 tags + 4294967295 string bytes)",
             Sized(64, 65_535, 4_096, 0xFFFF_FFFF, 32));
 
+    // Both readers, the pages' behind every header that is accepted.
+    [Fact]
+    public void AnyBytes_NeverThrow()
+    {
+        byte[][] valid = [new AtlasPayloadBuilder().Build(), Rich().Build()];
+        AssetId[] dependencies = [.. new[] { PageA, PageB, PageC }.Select(AssetId.Parse)];
+        int[] reached = new int[_checks.Length];
+        for (uint stream = 0; stream < 40_000; stream++)
+        {
+            PCG pcg = new(stream, Seed);
+            byte[] payload = stream % 10 == 0 ? Random(pcg) : Damaged(valid[Next(pcg, valid.Length)], pcg);
+            int check = FirstFailure(payload);
+            reached[check]++;
+
+            Result<AtlasHeader> header = AtlasHeader.Read(payload);
+            Result<AtlasPage[]> read = header.IsSuccess ? AtlasPage.ReadAll(payload, header.Value, dependencies) : header.Error;
+
+            bool same = check == 0
+                ? read.TryGetValue(out AtlasPage[]? pages) && PagesFit(pages, header.Value, payload)
+                : read.TryGetError(out EngineError error) && error.Kind == _checks[check].Kind && error.Message.Contains(_checks[check].Part, StringComparison.Ordinal);
+            if (!same)
+            {
+                throw new XunitException($"PCG stream {stream} (seed 0x{Seed:X}): expected check {check}, got {header}, {read} for {Convert.ToHexStringLower(payload)}");
+            }
+        }
+
+        // Valid payloads and every check, each a number of times.
+        string reach = string.Join(", ", reached);
+        TestContext.Current.TestOutputHelper?.WriteLine(reach);
+        Assert.True(reached[0] >= 1_000 && reached.Min() >= 20, reach);
+
+        static bool PagesFit(AtlasPage[] pages, in AtlasHeader header, byte[] payload) =>
+            header.StringBytes >= 0
+            && header.StringOffset + header.StringBytes == payload.Length
+            && pages.Length == payload[4]
+            && pages.Index().All(page =>
+                page.Item.Texture.ToString().Replace("-", "", StringComparison.Ordinal) == Convert.ToHexStringLower(payload.AsSpan(32 + (24 * page.Index), 16))
+                && page.Item.Width == U32(payload, 48 + (24 * page.Index))
+                && page.Item.Height == U32(payload, 52 + (24 * page.Index)));
+    }
+
     [Fact]
     public void Read_DoesNotAllocate()
     {
@@ -228,5 +295,103 @@ public sealed class AtlasHeaderTests
 
         Assert.True(read.IsFailure, read.ToString());
         Assert.Equal((kind, "atlas payload: " + message), (read.Error.Kind, read.Error.Message));
+    }
+
+    private static byte[] Random(PCG pcg)
+    {
+        byte[] payload = new byte[Next(pcg, 200)];
+        for (int i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)Next(pcg, 256);
+        }
+
+        return payload;
+    }
+
+    // One or two changes: a byte of the header or the pages, most of them small, a whole field, or a page's id, which
+    // becomes none or another page's; one time in eight the length too.
+    private static byte[] Damaged(byte[] valid, PCG pcg)
+    {
+        uint[] special = [0, 1, uint.MaxValue, 16_384, 16_385];
+        byte[] payload = [.. valid];
+        int end = 32 + (24 * payload[4]);
+        for (int i = Next(pcg, 2); i >= 0; i--)
+        {
+            switch (Next(pcg, 4))
+            {
+                case 0:
+                    payload[Next(pcg, end)] = (byte)Next(pcg, Next(pcg, 2) == 0 ? 4 : 256);
+                    break;
+                case 1:
+                    AtlasPayloadBuilder.Replace(payload, 4 * Next(pcg, end / 4), 4, special[Next(pcg, special.Length)]);
+                    break;
+                case 2:
+                    payload.AsSpan(32 + (24 * Next(pcg, valid[4])), 16).Clear();
+                    break;
+                default:
+                    valid.AsSpan(32 + (24 * Next(pcg, valid[4])), 16).CopyTo(payload.AsSpan(32 + (24 * Next(pcg, valid[4]))));
+                    break;
+            }
+        }
+
+        if (Next(pcg, 8) == 0)
+        {
+            Array.Resize(ref payload, Next(pcg, payload.Length + 4));
+        }
+
+        return payload;
+    }
+
+    private static int Next(PCG pcg, int count) => Gen.Int[0, count - 1].Generate(pcg, null, out _);
+
+    private static long U32(byte[] p, int offset) => p[offset] + (256L * p[offset + 1]) + (65_536L * p[offset + 2]) + (16_777_216L * p[offset + 3]);
+
+    // A second reader, from the note's table and order: the place in _checks of the first one that fails, or 0.
+    private static int FirstFailure(byte[] p)
+    {
+        if (p.Length < 32)
+        {
+            return 1;
+        }
+
+        long pages = U32(p, 4);
+        long regions = U32(p, 8);
+        long tags = U32(p, 12);
+        bool[] failed =
+        [
+            p[0] == 0 && p[1] == 0,
+            p[0] > 1 || p[1] != 0,
+            p[2] != 0 || p[3] != 0,
+            pages is < 1 or > 64,
+            regions is < 1 or > 65_535,
+            tags > 4_096,
+            p.Length != 32 + (24 * pages) + (64 * regions) + (16 * tags) + U32(p, 16),
+            p[20..32].Any(b => b != 0),
+        ];
+        int first = Array.IndexOf(failed, true);
+        if (first >= 0)
+        {
+            return first + 2;
+        }
+
+        string[] ids = [.. Enumerable.Range(0, (int)pages).Select(i => new Guid(p.AsSpan(32 + (24 * i), 16), bigEndian: true).ToString())];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            bool[] broken =
+            [
+                ids[i] == AtlasPayloadBuilder.NoId,
+                ids[i] is not (PageA or PageB or PageC),
+                Array.IndexOf(ids, ids[i]) < i,
+                U32(p, 48 + (24 * i)) is < 1 or > 16_384,
+                U32(p, 52 + (24 * i)) is < 1 or > 16_384,
+            ];
+            first = Array.IndexOf(broken, true);
+            if (first >= 0)
+            {
+                return first + 10;
+            }
+        }
+
+        return 0;
     }
 }
