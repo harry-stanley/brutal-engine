@@ -77,6 +77,7 @@ public sealed class TilesetGridTests
             "Tiles[2].Frames[1].DurationMs is 86400001, expected 1 to 86400000",
             OutOfRange: true),
         new("later frame", static o => Frame(o, 2, static f => f with { Tile = 40 }), "Tiles[2].Frames[2].Tile is 40, expected 0 to 31", OutOfRange: true),
+        new("later definition of a described tile", static o => Define(o, 3, static d => d with { Tile = 31 }), "Tiles[3].Tile is 31, which Tiles[1] describes already"),
         new("later definition", static o => Define(o, 3, static d => d with { Tile = 40 }), "Tiles[3].Tile is 40, expected 0 to 31", OutOfRange: true),
     ];
 
@@ -148,6 +149,41 @@ public sealed class TilesetGridTests
     }
 
     [Fact]
+    public void TilesNotSquare_EachEdgeFromItsOwnSize()
+    {
+        // Room for 4 x 3 tiles: 4 columns end at 82, 5 at 103; 3 rows end at 85, 4 at 114.
+        TilesetOptions options = Sheet(100, 90, 16, 24, 3, 5);
+
+        AssertThrows<ArgumentException>(options with { Columns = 5 }, "Columns is 5, so the last column ends at texel 103, but the texture is 100 texels wide");
+        AssertThrows<ArgumentException>(options with { TileCount = 13 }, "TileCount is 13, so the last of 4 rows ends at texel 114, but the texture is 90 texels high");
+    }
+
+    [Fact]
+    public void LastRowNotFull_OnlyItsTilesCanBeNamed()
+    {
+        // The texture has room for tile 31, but the tileset ends before it.
+        AssertThrows<ArgumentOutOfRangeException>(_sheet with { TileCount = 31 }, "Tiles[1].Tile is 31, expected 0 to 30");
+        AssertThrows<ArgumentOutOfRangeException>(
+            _sheet with { TileCount = 31, Tiles = [new TileDefinition { Tile = 30, Frames = [new TileFrame(30, 1), new TileFrame(31, 1)] }] },
+            "Tiles[0].Frames[1].Tile is 31, expected 0 to 30");
+    }
+
+    [Fact]
+    public void EveryOtherFormat_Throws()
+    {
+        foreach (TextureFormat format in Enum.GetValues<TextureFormat>())
+        {
+            // A texture as an asset never has the format Undefined.
+            if (format is not (TextureFormat.Undefined or TextureFormat.Rgba8UnormSrgb))
+            {
+                AssertThrows<ArgumentException>(
+                    _sheet with { Texture = TestTextures.Create(137, 69, format) },
+                    Invariant($"Texture has the format {format}, expected Rgba8UnormSrgb"));
+            }
+        }
+    }
+
+    [Fact]
     public void TooManyTiles_NeedACount()
     {
         // 256 x 256 = 65,536 tiles of one texel, and a column more.
@@ -157,6 +193,10 @@ public sealed class TilesetGridTests
         AssertThrows<ArgumentException>(tooMany, "TileCount is 0 for every tile that fits, but 65792 fit; give a count of 1 to 65536");
         Assert.Equal(new TilesetGrid(257, 65_536), TilesetGrid.Resolve(tooMany with { TileCount = 65_536 }));
         Assert.Equal(new TilesetGrid(255, 65_280), TilesetGrid.Resolve(tooMany with { Columns = 255 }));
+
+        // Looked for after the columns and before the offsets.
+        AssertThrows<ArgumentException>(tooMany with { Columns = 258 }, "Columns is 258, so the last column ends at texel 258, but the texture is 257 texels wide");
+        AssertThrows<ArgumentException>(tooMany with { OffsetX = 65_537 }, "TileCount is 0 for every tile that fits, but 65792 fit; give a count of 1 to 65536");
     }
 
     [Fact]
