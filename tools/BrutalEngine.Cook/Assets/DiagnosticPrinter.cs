@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.IO;
 using BrutalEngine.Importers;
 using BrutalEngine.Platform.Vfs;
 
@@ -17,6 +18,14 @@ internal abstract class DiagnosticPrinter(bool warningsAsErrors)
 {
     /// <summary>The code of a diagnostic that has none.</summary>
     private const string NoCode = "BEC0004";
+
+    /// <summary>Creates a printer. Nothing is written yet.</summary>
+    /// <param name="options">What is printed, and how.</param>
+    /// <param name="stdout">Gets the lines of <see cref="DiagnosticsFormat.Json"/>, and nothing otherwise. Not disposed.</param>
+    /// <param name="stderr">Gets the lines of <see cref="DiagnosticsFormat.Text"/>, and nothing otherwise. Not disposed.</param>
+    /// <returns>The printer.</returns>
+    public static DiagnosticPrinter Create(in DiagnosticPrinterOptions options, TextWriter stdout, TextWriter stderr) =>
+        options.Format == DiagnosticsFormat.Json ? new JsonDiagnosticPrinter(options, stdout) : new TextDiagnosticPrinter(options, stderr);
 
     /// <summary>Gets how many errors there were, warnings included when they count as errors.</summary>
     /// <value>Each call of <see cref="Print"/> raises this, <see cref="Warnings"/> or, for an info, neither.</value>

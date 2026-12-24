@@ -1,8 +1,12 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
+using System.Text.Json;
 using BrutalEngine.Cook.Assets;
 using BrutalEngine.Importers;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Cook.Tests.Assets;
@@ -16,6 +20,8 @@ public sealed class DiagnosticPrinterTests
     [InlineData(false, true, false, "info,warning,summary")]
     [InlineData(false, false, true, "warning,stack,timing,summary")]
     [InlineData(false, true, true, "info,stack,warning,stack,timing,summary")]
+    [InlineData(true, false, false, "info,warning,summary")]
+    [InlineData(true, true, true, "info,warning,summary")]
     public void Verbose(bool isJson, bool infos, bool details, string expected)
     {
         PrinterRig rig = new(isJson, infos: infos, details: details);
@@ -41,6 +47,8 @@ public sealed class DiagnosticPrinterTests
     [Theory]
     [InlineData(false, false, "warning", 1, 2)]
     [InlineData(false, true, "error", 3, 0)]
+    [InlineData(true, false, "warning", 1, 2)]
+    [InlineData(true, true, "error", 3, 0)]
     public void WarningsAsErrors(bool isJson, bool warningsAsErrors, string word, int errors, int warnings)
     {
         PrinterRig rig = new(isJson, warningsAsErrors: warningsAsErrors);
@@ -62,7 +70,7 @@ public sealed class DiagnosticPrinterTests
     [InlineData(1200, 870, 3, 867, 2, 3, "cooked 1200 assets from 870 sources (3 imported, 867 from the cache): 2 errors, 3 warnings")]
     public void Summary(int assets, int sources, int imported, int fromCache, int errors, int warnings, string expected)
     {
-        foreach (bool isJson in (bool[])[false])
+        foreach (bool isJson in (bool[])[false, true])
         {
             PrinterRig rig = new(isJson, infos: false);
             foreach (DiagnosticSeverity severity in (DiagnosticSeverity[])[.. Enumerable.Repeat(DiagnosticSeverity.Error, errors), .. Enumerable.Repeat(DiagnosticSeverity.Warning, warnings), DiagnosticSeverity.Info])
@@ -109,8 +117,11 @@ public sealed class DiagnosticPrinterTests
 
     [Theory]
     [InlineData(false, "default", "brutal-cook: error BEC0004:  (offset 0)")]
+    [InlineData(true, "default", """{"severity":"error","code":"BEC0004","offset":0,"message":""}""")]
     [InlineData(false, "severity -1", "brutal-cook: error BEC1002: broken")]
+    [InlineData(true, "severity 3", """{"severity":"error","code":"BEC1002","message":"broken"}""")]
     [InlineData(false, "code", @"brutal-cook: error B\u000AC: broken")]
+    [InlineData(true, "code", """{"severity":"error","code":"B\nC","message":"broken"}""")]
     public void OddInput(bool isJson, string what, string expected)
     {
         CookDiagnostic good = PrinterRig.Problem(DiagnosticSeverity.Error);
@@ -126,6 +137,66 @@ public sealed class DiagnosticPrinterTests
         Assert.Equal([expected], rig.Lines);
         Assert.Equal((1, 0), (rig.Printer.Errors, rig.Printer.Warnings));
     }
+
+    /// <summary>A closed pipe. The line is lost and counted, and the summary says so when there is still somewhere to write.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WriterThatThrows_IsNotCaught(bool isJson)
+    {
+        using ClosedPipe pipe = new() { IsClosed = true };
+        DiagnosticPrinterOptions options = new(isJson ? DiagnosticsFormat.Json : DiagnosticsFormat.Text, "assets", WarningsAsErrors: false, Infos: true, Details: true);
+        var printer = DiagnosticPrinter.Create(options, pipe, pipe);
+
+        _ = Assert.Throws<IOException>(() => printer.Print(PrinterRig.Problem(DiagnosticSeverity.Warning)));
+        _ = Assert.Throws<IOException>(() => printer.Print(PrinterRig.Problem(DiagnosticSeverity.Error)));
+        Assert.Equal((1, 1), (printer.Errors, printer.Warnings));
+        pipe.IsClosed = false;
+        printer.PrintSummary(default);
+
+        Assert.Contains(": 1 error, 1 warning", pipe.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>With everything on, each line is one object, and nothing else is written. The rig checks the other writer.</summary>
+    [Fact]
+    public void JsonOwnsStdout()
+    {
+        PrinterRig rig = new(isJson: true, infos: true, details: true);
+
+        rig.Printer.Print(PrinterRig.Problem(DiagnosticSeverity.Error, "a\nb", "res://a.png", exception: new TimeoutException("too slow")));
+        rig.Printer.PrintTiming("import", TimeSpan.FromSeconds(1));
+        rig.Printer.Print(PrinterRig.Problem(DiagnosticSeverity.Info));
+        rig.Printer.PrintSummary(new CookSummary(1, 1, 1, 0));
+
+        Assert.Equal(3, rig.Lines.Length);
+        Assert.All(rig.Lines, line =>
+        {
+            using var document = JsonDocument.Parse(line);
+            Assert.Equal(JsonValueKind.Object, document.RootElement.ValueKind);
+        });
+    }
+
+    /// <summary>Whatever a message holds, text shows it on one line, and JSON as ASCII that reads back but for halves of pairs.</summary>
+    [Fact]
+    public void AnyMessage_IsOneLine() =>
+        Gen.OneOf(Gen.Char, Gen.Char['\0', '~'], Gen.Char['\u007F', '\u00A0'], Gen.Char['\u2020', '\u2070'], Gen.Char['\uD7F0', '\uE010']).Array[0, 30].Sample(characters =>
+        {
+            string message = new(characters);
+            PrinterRig text = new(isJson: false);
+            PrinterRig json = new(isJson: true);
+
+            text.Printer.Print(PrinterRig.Problem(DiagnosticSeverity.Error, message));
+            json.Printer.Print(PrinterRig.Problem(DiagnosticSeverity.Error, message));
+
+            Assert.DoesNotContain(
+                Assert.Single(text.Lines).EnumerateRunes(),
+                r => Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+                    || (r == Rune.ReplacementChar && !message.Contains('\uFFFD', StringComparison.Ordinal)));
+            string line = Assert.Single(json.Lines);
+            Assert.All(line, c => Assert.InRange(c, ' ', '~'));
+            using var document = JsonDocument.Parse(line);
+            Assert.Equal(Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(message)), document.RootElement.GetProperty("message"u8).GetString());
+        });
 
     /// <summary>Under a culture that writes a minus sign of its own.</summary>
     [Theory]
@@ -177,6 +248,21 @@ public sealed class DiagnosticPrinterTests
         {
             TextReads++;
             return text()!;
+        }
+    }
+
+    private sealed class ClosedPipe : StringWriter
+    {
+        public bool IsClosed { get; set; }
+
+        public override void Write(string? value)
+        {
+            if (IsClosed)
+            {
+                throw new IOException("the pipe is closed");
+            }
+
+            base.Write(value);
         }
     }
 }

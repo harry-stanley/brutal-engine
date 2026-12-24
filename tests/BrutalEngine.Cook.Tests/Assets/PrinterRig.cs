@@ -16,8 +16,9 @@ internal sealed class PrinterRig(bool isJson, string folder = "assets", bool war
     private readonly StringBuilder _stderr = new();
     private DiagnosticPrinter? _printer;
 
-    public DiagnosticPrinter Printer => _printer ??= new TextDiagnosticPrinter(
+    public DiagnosticPrinter Printer => _printer ??= DiagnosticPrinter.Create(
         new DiagnosticPrinterOptions(isJson ? DiagnosticsFormat.Json : DiagnosticsFormat.Text, folder, warningsAsErrors, infos, details),
+        new StringWriter(_stdout) { NewLine = "\r\n" },
         new StringWriter(_stderr) { NewLine = "\r\n" });
 
     /// <summary>Everything that was written, without the line ends. JSON's is always one character; the other writer has nothing.</summary>
