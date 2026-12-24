@@ -372,6 +372,49 @@ public sealed class DatabaseDeviceTests
         AssertFailed(database, top, $"dependency {DeviceRig.Id(3)} failed: dependency {DeviceRig.Id(1)} failed: {Lost}");
     }
 
+    // The worker holds asset 4, so the others wait for it.
+    [Fact]
+    public void DeviceLost_RaisedAsset_KeepsItsPriority()
+    {
+        using DeviceRig rig = new(workers: 1);
+        using LoadGate gate = new();
+        TestLoader heroes = new("hero")
+        {
+            OnLoad = (in AssetLoadContext context) =>
+            {
+                if (Number(context.Id.ToString()) == 4)
+                {
+                    gate.Hold();
+                }
+
+                return null;
+            },
+        };
+        rig.Database.RegisterLoader(rig.Loader);
+        rig.Database.RegisterLoader(heroes);
+        rig.Mount(Entry(1, "TXTR"), Entry(2, "hero"), Entry(3, "hero"), Entry(4, "hero"));
+        Assert.True(rig.Database.LoadNow<TextureAsset>(DeviceRig.Id(1)).IsSuccess);
+        Request(4, AssetPriority.Normal);
+        gate.WaitUntilHeld();
+        Request(2, AssetPriority.Normal);
+        Request(3, AssetPriority.Low);
+        Request(3, AssetPriority.High);
+
+        rig.LoseDevice();
+        rig.Recover();
+        rig.Database.ProcessCompletions();
+        gate.Open();
+        LoadGate.WaitUntil(() => heroes.CallCount == 3);
+
+        Assert.Equal([4, 3, 2], heroes.Calls.Select(call => Number(call.Id.ToString())));
+
+        void Request(int number, AssetPriority priority)
+        {
+            Assert.True(rig.Database.Load<Hero>(DeviceRig.Id(number), priority).IsSuccess);
+            rig.Database.ProcessCompletions();
+        }
+    }
+
     [Fact]
     public void DeviceLost_LoadedDependant_Stays()
     {

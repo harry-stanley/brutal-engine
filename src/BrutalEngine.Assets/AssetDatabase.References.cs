@@ -117,7 +117,8 @@ public sealed partial class AssetDatabase
     /// the owner thread (<see cref="AssetLoadThread.OwnerThread"/>) is called here, with the bytes that a worker has read. An
     /// asset is <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> once its result is taken. When it has
     /// failed, so has everything that waits for it. Then the assets whose dependencies are loaded now, and those queued since
-    /// the last call, are handed over: the ones of a higher priority first, each after what it depends on.
+    /// the last call, are handed over: the ones of a higher priority first, each after what it depends on. A load since the
+    /// last call also raises what was handed over before and hasn't been started (<see cref="Load"/>).
     /// </para>
     /// <para>
     /// When a request fails, an asset that was looked up for it and still waits lets go of its own dependencies if nothing

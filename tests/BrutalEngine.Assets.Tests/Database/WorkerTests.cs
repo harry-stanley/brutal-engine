@@ -129,14 +129,14 @@ public sealed class WorkerTests : IDisposable
         _ = Load(6, AssetPriority.High);
         AssetHandle<Hero> last = Load(7, AssetPriority.Low);
 
-        // A second load of asset 2 doesn't raise it.
+        // A second load of asset 2 raises it, and its first one came before those of 4 and 6.
         _ = Load(2, AssetPriority.High);
         Database.ProcessCompletions();
 
         _gate.Open();
         ProcessUntil(() => Database.GetState(last) == AssetState.Loaded);
 
-        Assert.Equal([1, 4, 6, 3, 5, 2, 7], Calls());
+        Assert.Equal([1, 2, 4, 6, 3, 5, 7], Calls());
     }
 
     // Asset 3 is loaded for 2, at High, so it overtakes 6, which was handed over before. When it has arrived, the worker
@@ -165,6 +165,32 @@ public sealed class WorkerTests : IDisposable
         ProcessUntil(() => Database.GetState(last) == AssetState.Loaded);
 
         Assert.Equal([1, 3, 6, 5, 2, 4], Calls());
+    }
+
+    // Asset 2 waits for 3 when it is raised. When it can run, the worker holds 4, and 5 waits for the worker.
+    [Fact]
+    public void RaisedWhileItWaits_RunsSooner()
+    {
+        Create("1: 2:3 3: 4: 5:");
+        _held.Add(1);
+        _heldLater.Add(4);
+        _ = Load(1);
+        AssetHandle<Hero> hero = Load(2, AssetPriority.Low);
+        Database.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        _ = Load(4);
+        AssetHandle<Hero> last = Load(5);
+        Database.ProcessCompletions();
+
+        Assert.Equal(hero, Load(2, AssetPriority.High));
+        Database.ProcessCompletions();
+        _gate.Open();
+        _second.WaitUntilHeld();
+        Database.ProcessCompletions();
+        _second.Open();
+        ProcessUntil(() => Database.GetState(last) == AssetState.Loaded);
+
+        Assert.Equal([1, 3, 4, 2, 5], Calls());
     }
 
     // The worker holds asset 1, which is asked for itself or for asset 2.

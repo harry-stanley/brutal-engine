@@ -12,15 +12,19 @@ namespace BrutalEngine.Assets;
 /// </content>
 public sealed partial class AssetDatabase
 {
-    // What can run, by its turn: by priority, then the requests in the order of their lookups, and the assets of one in that
-    // of the walk. It can also have assets that LoadNow loaded meanwhile, or that are gone.
-    private readonly PriorityQueue<AssetRecord, (int Priority, long Place)> _ready = new();
+    // What can run, by its turn: by priority, then the requests in the order in which they were made, and the assets of one in
+    // that of the walk. It can also have assets that LoadNow loaded meanwhile, or that are gone, and has one that was raised
+    // twice.
+    private readonly PriorityQueue<AssetRecord, (int Priority, long Number, long Place)> _ready = new();
 
     // What fails because of another asset, by its place, so each one comes after what it depends on.
     private readonly PriorityQueue<AssetRecord, long> _failing = new();
 
     // The assets of the request that was looked up last, in the order of the walk. The request is the last one.
     private readonly List<AssetRecord> _needed = [];
+
+    // What Raise has raised so far.
+    private readonly List<AssetRecord> _raised = [];
 
     // While the results that have arrived are taken. What waits for a failed asset fails after the last of them, so of
     // several failed ones the lowest id counts, whichever arrived first.
@@ -45,24 +49,22 @@ public sealed partial class AssetDatabase
     // of it.
     private void RunQueue()
     {
-        while (_queue.First is AssetRecord next)
+        while (_queue.TryTake(out AssetRecord? next, out (int Priority, long Number) rank))
         {
-            LoadQueue.Remove(next);
-
             // One that the game has released is on the pending list, unless a later request depends on it and loads it.
             if (next.References > 0)
             {
-                RunRequest(next);
+                RunRequest(next, rank);
             }
         }
     }
 
     // Loads a queued asset after everything it needs. It is loaded or has failed afterwards, also when this throws.
-    private void RunRequest(AssetRecord request)
+    private void RunRequest(AssetRecord request, (int Priority, long Number) rank)
     {
         try
         {
-            LookUp(request);
+            LookUp(request, rank);
             while (request.State == AssetState.Loading && _ready.TryDequeue(out AssetRecord? next, out _))
             {
                 Start(next, workers: null);
@@ -141,15 +143,72 @@ public sealed partial class AssetDatabase
     // Looks up everything that is queued.
     private void LookUpQueue()
     {
-        while (_queue.First is AssetRecord next)
+        while (_queue.TryTake(out AssetRecord? next, out (int Priority, long Number) rank))
         {
-            LoadQueue.Remove(next);
-
-            // One that was looked up already waits, is on its way, or is in _ready and has its turn there.
-            if (!next.IsLookedUp && next.References > 0)
+            if (next.References == 0)
             {
-                LookUp(next);
+                continue;
             }
+
+            if (next.IsLookedUp)
+            {
+                // It waits, is on its way, or is in _ready. This is a later load of it, or it was looked up for another request.
+                Raise(next, rank);
+            }
+            else
+            {
+                LookUp(next, rank);
+            }
+        }
+    }
+
+    // Counts one more request for an asset that was looked up before: the asset and everything it waits for get the request's
+    // priority and number, where these are better than their own. An asset for which neither is ends the walk there: whatever it
+    // waits for has them too, because nothing is ever behind what needs it. So each asset is visited once.
+    private void Raise(AssetRecord record, (int Priority, long Number) rank)
+    {
+        if (!IsBehind(record, rank))
+        {
+            return;
+        }
+
+        // First, because a raise that stopped half way would leave assets behind what needs them. Each asset gets one more entry
+        // in one of the two queues, and in _ready those that still wait have their own to come.
+        _raised.EnsureCapacity(_records.Count);
+        _ready.EnsureCapacity(_ready.Count + (2 * _records.Count));
+        Workers?.ReserveRaises(_records.Count);
+
+        RaiseAlone(record, rank);
+        for (int i = 0; i < _raised.Count; i++)
+        {
+            foreach (AssetRecord dependency in _raised[i].Dependencies)
+            {
+                if (IsBehind(dependency, rank))
+                {
+                    RaiseAlone(dependency, rank);
+                }
+            }
+        }
+
+        _raised.Clear();
+    }
+
+    private static bool IsBehind(AssetRecord record, (int Priority, long Number) rank) =>
+        record.State == AssetState.Loading && (rank.Priority < record.Rank.Priority || rank.Number < record.Rank.Number);
+
+    private void RaiseAlone(AssetRecord record, (int Priority, long Number) rank)
+    {
+        record.Rank = (Math.Min(rank.Priority, record.Rank.Priority), Math.Min(rank.Number, record.Rank.Number));
+        _raised.Add(record);
+
+        // Its older entry is passed over later: the asset has a load by then, or the load was started.
+        if (record.Load is AssetLoad load)
+        {
+            Workers!.Raise(load, record.Turn);
+        }
+        else if (record.WaitsFor == 0)
+        {
+            _ready.Enqueue(record, record.Turn);
         }
     }
 
@@ -180,8 +239,8 @@ public sealed partial class AssetDatabase
     }
 
     // Looks up a request: finds everything it needs that isn't loaded, and what of that can run. When this throws, the
-    // request has failed, and the others are as they were.
-    private void LookUp(AssetRecord request)
+    // request has failed, and the others are as they were, or raised.
+    private void LookUp(AssetRecord request, (int Priority, long Number) rank)
     {
         _needed.Clear();
         try
@@ -194,7 +253,8 @@ public sealed partial class AssetDatabase
             }
 
             // First, so that neither queue can run out of memory when results are taken, also when this throws further on. Until
-            // the next lookup, each asset that waits already or is looked up here gets into each queue at most once.
+            // the next lookup, each asset that waits already or is looked up here gets into each queue at most once. Raise makes
+            // the room for what it adds.
             _ready.EnsureCapacity(_ready.Count + _records.Count + plan.Assets.Count);
             _failing.EnsureCapacity(_records.Count + plan.Assets.Count);
             foreach (AssetId id in plan.Assets)
@@ -202,10 +262,19 @@ public sealed partial class AssetDatabase
                 AssetRecord record = TryGetRecord(id, out AssetRecord? known) ? known : Add(id);
                 _needed.Add(record);
                 Wait(record);
-                record.Priority = request.Priority;
+                record.Rank = rank;
                 if (record.WaitsFor == 0)
                 {
                     _ready.Enqueue(record, record.Turn);
+                }
+            }
+
+            // What was looked up before, for another request, isn't in the plan.
+            foreach (AssetRecord record in _needed)
+            {
+                foreach (AssetRecord dependency in record.Dependencies)
+                {
+                    Raise(dependency, rank);
                 }
             }
         }

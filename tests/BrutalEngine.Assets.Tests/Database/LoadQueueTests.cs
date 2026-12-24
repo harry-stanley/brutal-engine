@@ -30,7 +30,9 @@ public sealed class LoadQueueTests : IDisposable
     private readonly List<AssetPack> _packs = [];
     private readonly TestLoader _heroes = new("hero");
     private readonly HashSet<int> _failing = [];
+    private readonly LoadGate _gate = new();
     private readonly AssetDatabase _database;
+    private AssetDatabase? _threaded;
 
     public LoadQueueTests()
     {
@@ -40,11 +42,15 @@ public sealed class LoadQueueTests : IDisposable
         _database.RegisterLoader(_heroes);
     }
 
+    // The gate first: a loader that is still held would keep the Dispose of its database waiting.
     public void Dispose()
     {
+        _gate.Open();
+        _threaded?.Dispose();
         _database.Dispose();
         _packs.ForEach(pack => pack.Dispose());
         _logger.Dispose();
+        _gate.Dispose();
     }
 
     [Fact]
@@ -110,10 +116,131 @@ public sealed class LoadQueueTests : IDisposable
         Mount("1: 2: 3: 4: 5: 6:");
 
         // The last one asks for an asset that is queued already, which keeps its place.
-        LoadAll("5L 2N 6H 1L 4H 3N 1H");
+        LoadAll("5L 2N 6H 1L 4H 3N 6L");
         _database.ProcessCompletions();
 
         Assert.Equal([6, 4, 2, 3, 5, 1], Calls());
+    }
+
+    // The last loads ask for assets that are queued already.
+    [Theory]
+    [InlineData("the last one", "1N 2N 3N 3H", "3 1 2")]
+    [InlineData("among the others of the priority", "5L 2N 6H 1L 4H 3N 1H", "6 1 4 2 3 5")]
+    [InlineData("two, in the other order", "1L 2N 3N 2H 1H", "1 2 3")]
+    [InlineData("in two steps", "1L 2N 3H 1N 1H", "1 3 2")]
+    [InlineData("to the same priority", "1N 2N 3N 3N", "1 2 3")]
+    [InlineData("to a lower one", "1N 2N 1L", "1 2")]
+    [InlineData("and then to a lower one", "1N 2N 3N 3H 3L", "3 1 2")]
+    [InlineData("one released before", "1N 2N 3N 3- 3H", "3 1 2")]
+    [InlineData("one released after", "1N 2N 3N 3H 3-", "3 1 2")]
+    public void HigherLoad_RaisesTheRequest(string raise, string requests, string expected)
+    {
+        _ = raise;
+        Mount("1: 2: 3: 4: 5: 6:");
+
+        LoadAll(requests);
+        _database.ProcessCompletions();
+
+        Assert.Equal(expected, string.Join(' ', Calls()));
+    }
+
+    [Fact]
+    public void LoadThatThrows_RaisesNothing()
+    {
+        Mount("1: 2:");
+        LoadAll("1N 2N");
+        Assert.True(_database.TryGetRecord(Id(2), out Internal.AssetRecord? full));
+        full.References = int.MaxValue;
+
+        Assert.Throws<InvalidOperationException>(() => _database.Load<Hero>(Id(2), AssetPriority.High));
+
+        full.References = 1;
+        _database.ProcessCompletions();
+        Assert.Equal([1, 2], Calls());
+    }
+
+    // The worker has asset 9 all the while, so what is handed over waits for it. Each step ends with a ProcessCompletions. The
+    // calls are those of what was handed over: what depends on one of these can only run after the next ProcessCompletions.
+    [Theory]
+    [InlineData("handed over", "1: 2:", "1N 2N | 2H", "2 1")]
+    [InlineData("handed over, in two steps", "1: 2: 3:", "1H 2N 3L | 3N | 3H", "1 3 2")]
+    [InlineData("two, whose lookup was the other way round", "1: 2: 3:", "1L 2N 3N | 2H 1H", "1 2 3")]
+    [InlineData("a dependency", "1:2 2: 3:", "1L 3N | 1H", "2 3")]
+    [InlineData("two levels down", "1:2 2:3 3: 4:", "1L 4N | 1H", "3 4")]
+    [InlineData("a shared dependency", "1:2,3 2:4 3:4 4: 5:", "1L 5N | 1H", "4 5")]
+    [InlineData("beside one that has started", "1:2,9 2: 3:", "1L 3N | 1H", "2 3")]
+    [InlineData("for a later request", "1:3 2:3 3: 4:", "1L 4N | 2H", "3 4")]
+    [InlineData("for a later request, through another asset", "1:3 2:1 3: 4:", "1L 4N | 2H", "3 4")]
+    [InlineData("for a later request, two levels down", "1:3 2:1 3:5 4: 5:", "1L 4N | 2H", "5 4")]
+    [InlineData("for a later request that brings another asset", "1:3 2:5 3: 4: 5:3", "1L 4N | 2H", "3 4")]
+    [InlineData("for a later request, as its second dependency", "1:5 2:3,5 3: 4: 5:", "1L 4N | 2H", "5 3 4")]
+    [InlineData("the number of an earlier request", "1:3 2:3 3: 4:", "1L 4N 2N", "3 4")]
+    [InlineData("the number of its own request", "1: 2: 3:1", "1L 2H 3H", "1 2")]
+    [InlineData("the priority of its own request", "1: 2: 3:1", "3L 2N 1H", "1 2")]
+    [InlineData("not to a lower one", "1:2 2: 3:", "1N 3N | 1L", "2 3")]
+    [InlineData("not lowered by a release", "1:2 2: 3:", "2L 1L 3N | 1H | 1- 1-", "2 3")]
+    [InlineData("released before it counts", "1:2 2: 3:", "2L 1L 3N | 1H 1- 1-", "3 2")]
+    public void Raise_ReachesDependencies(string raise, string assets, string steps, string expected)
+    {
+        _ = raise;
+        AssetDatabase database = HoldAWorker(9, ReadPack(assets + " 9:"));
+
+        foreach (string requests in steps.Split(" | "))
+        {
+            LoadAll(requests, database);
+            database.ProcessCompletions();
+        }
+
+        int count = expected.Split(' ').Length;
+        _gate.Open();
+        LoadGate.WaitUntil(() => database.Workers!.ArrivedCount == count + 1);
+        Assert.Equal(expected, string.Join(' ', Calls().Skip(1)));
+    }
+
+    // Assets 1 to n in rows, of which each asset depends on all of the next row: a chain, and one with two ways at each step,
+    // which a walk that visits an asset once for each way to it never comes to the end of.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Raise_DeepChain(int width)
+    {
+        const int Count = 100_000;
+        AssetDatabase database = HoldAWorker(Count + 2,
+        [
+            .. Enumerable.Range(1, Count).Select(number => Entry(
+                number, "hero", [.. Enumerable.Range((((number - 1) / width) + 1) * width + 1, width).Where(next => next <= Count)])),
+            Entry(Count + 1, "hero"),
+            Entry(Count + 2, "hero"),
+        ]);
+        _ = database.Load<Hero>(Id(1), AssetPriority.Low).Value;
+        _ = database.Load<Hero>(Id(Count + 1)).Value;
+        database.ProcessCompletions();
+
+        _ = database.Load<Hero>(Id(1), AssetPriority.High).Value;
+        database.ProcessCompletions();
+
+        _gate.Open();
+        LoadGate.WaitUntil(() => database.Workers!.ArrivedCount == width + 2);
+        Assert.Equal([Count + 2, .. Enumerable.Range(Count - width + 1, width), Count + 1], Calls());
+    }
+
+    // Assets 3 and 5 can run at once, and their content is refused then. Asset 3 is looked up for 6, and then for 1 too, whose
+    // request comes before that of 4. So it is handed over before 5, and 6 fails before 4.
+    [Fact]
+    public void RaisedInTheSameCall_IsHandedOverSooner()
+    {
+        AssetDatabase database = HoldAWorker(9,
+        [
+            .. ReadPack("1:3 3: 4:5 5: 6:3 9:").Select(entry => entry with { Content = new byte[Number(AssetId.Parse(entry.Id)) is 3 or 5 ? 5 : 1] }),
+        ]);
+        AssetHandle<Hero>[] heroes = LoadAll("1L 4N 6N", database);
+        List<string> seen = [];
+        database.BeforeFailure = () => seen.Add(string.Join(' ', heroes.Select(database.GetState)));
+
+        database.ProcessCompletions();
+
+        // Before the failures of 1 and 6, in the order of their lookups, and of 4.
+        Assert.Equal(["Loading Loading Loading", "Loading Loading Failed", "Failed Loading Failed"], seen);
     }
 
     [Theory]
@@ -571,26 +698,30 @@ public sealed class LoadQueueTests : IDisposable
         Assert.False(database.TryGetRecord(Id(2), out _));
     }
 
-    // Asset 1 is released, so its turn passes without a load. Then asset 2 throws, before the unloads could free asset 1.
+    // Asset 1 is raised and released, so its turn passes without a load. Then asset 2 throws, before the unloads could free
+    // asset 1. What the queue still has of the first request of 1 doesn't count for the second one, which is at Low.
     [Fact]
     public void RequestPassedOverBeforeAnException_IsQueuedAgain()
     {
         using Logger logger = new(new LoggerOptions { Sinks = [new FullSink()] });
         using AssetDatabase database = InlineDatabase.Create(new() { Logger = logger });
         database.RegisterLoader(_heroes);
-        database.MountPack(Open(new MemoryStream(PackWriter.Write(ReadPack("1: 2:"))))).ThrowIfFailed();
+        database.MountPack(Open(new MemoryStream(PackWriter.Write(ReadPack("1: 2: 3:"))))).ThrowIfFailed();
         AssetHandle<Hero> hero = database.Load<Hero>(Id(1)).Value;
-        _ = database.Load<Hero>(Id(2)).Value;
+        _ = database.Load<Hero>(Id(1), AssetPriority.High).Value;
+        _ = database.Load<Hero>(Id(2), AssetPriority.High).Value;
+        database.Release(hero);
         database.Release(hero);
         _heroes.OnLoad = (in AssetLoadContext context) => Number(context.Id) == 2 ? throw new TimeoutException("not ready") : null;
         Assert.IsType<InsufficientMemoryException>(Record.Exception(database.ProcessCompletions));
         Assert.Equal((AssetState.Loading, 0), (database.GetState(hero), database.GetReferenceCount(hero)));
 
-        Assert.Equal(hero, database.Load<Hero>(Id(1)).Value);
+        Assert.Equal(hero, database.Load<Hero>(Id(1), AssetPriority.Low).Value);
+        _ = database.Load<Hero>(Id(3)).Value;
         database.ProcessCompletions();
 
         Assert.Equal((AssetState.Loaded, 1), (database.GetState(hero), database.GetReferenceCount(hero)));
-        Assert.Equal([2, 1], Calls());
+        Assert.Equal([2, 3, 1], Calls());
     }
 
     [Fact]
@@ -690,13 +821,45 @@ public sealed class LoadQueueTests : IDisposable
     private AssetHandle<Hero> Load(int number, AssetPriority priority = AssetPriority.Normal) =>
         _database.Load<Hero>(Id(number), priority).Value;
 
-    // "5L 2N 6H": asset 5 at Low, then 2 at Normal, then 6 at High.
-    private AssetHandle<Hero>[] LoadAll(string requests) =>
-    [
-        .. requests.Split(' ').Select(request => Load(
-            int.Parse(request[..^1], CultureInfo.InvariantCulture),
-            request[^1] switch { 'L' => AssetPriority.Low, 'H' => AssetPriority.High, _ => AssetPriority.Normal })),
-    ];
+    // "5L 2N 6H 5-": asset 5 at Low, then 2 at Normal, then 6 at High, and then a release of asset 5. The handles in this order.
+    private AssetHandle<Hero>[] LoadAll(string requests, AssetDatabase? database = null)
+    {
+        database ??= _database;
+        return [.. requests.Split(' ').Select(request =>
+        {
+            AssetId id = Id(int.Parse(request[..^1], CultureInfo.InvariantCulture));
+            if (request[^1] != '-')
+            {
+                return database.Load<Hero>(id, request[^1] switch { 'L' => AssetPriority.Low, 'H' => AssetPriority.High, _ => AssetPriority.Normal }).Value;
+            }
+
+            Assert.True(database.TryGetRecord(id, out Internal.AssetRecord? record));
+            AssetHandle<Hero> released = new(record.Handle);
+            database.Release(released);
+            return released;
+        })];
+    }
+
+    // A database with one worker, which has that asset until the gate opens.
+    private AssetDatabase HoldAWorker(int number, PackEntry[] entries)
+    {
+        _heroes.OnLoad = (in AssetLoadContext context) =>
+        {
+            if (Number(context.Id) == number)
+            {
+                _gate.Hold();
+            }
+
+            return null;
+        };
+        _threaded = AssetDatabase.Create(new() { Logger = _logger, MaxAssetBytes = 4 }).Value;
+        _threaded.RegisterLoader(_heroes);
+        _threaded.MountPack(Open(new MemoryStream(PackWriter.Write(entries)))).ThrowIfFailed();
+        _ = _threaded.Load<Hero>(Id(number)).Value;
+        _threaded.ProcessCompletions();
+        _gate.WaitUntilHeld();
+        return _threaded;
+    }
 
     // The assets whose loader was called so far, in order.
     private IEnumerable<int> Calls() => _heroes.Calls.Select(call => Number(call.Id));
