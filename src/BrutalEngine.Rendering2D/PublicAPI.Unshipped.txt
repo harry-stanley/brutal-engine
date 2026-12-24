@@ -1,4 +1,13 @@
 #nullable enable
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.GetPage(int index) -> BrutalEngine.Assets.Loaders.TextureAsset!
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.GetRegion(int index) -> BrutalEngine.Rendering2D.Atlases.SpriteRegion
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.GetRegionName(int index) -> string!
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.GetTag(int index) -> BrutalEngine.Rendering2D.Atlases.SpriteTag
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.GetTagName(int index) -> string!
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.PageCount.get -> int
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.RegionCount.get -> int
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.TagCount.get -> int
 BrutalEngine.Rendering2D.Atlases.SpriteRegion
 BrutalEngine.Rendering2D.Atlases.SpriteRegion.DurationMs.get -> int
 BrutalEngine.Rendering2D.Atlases.SpriteRegion.DurationMs.init -> void
