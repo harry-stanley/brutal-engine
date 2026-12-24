@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
@@ -10,6 +11,9 @@ using BrutalEngine.Assets;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Atlases;
+using BrutalEngine.Rendering2D.Internal.Planning;
+using BrutalEngine.Rendering2D.Tests.Planning;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Rendering2D.Tests.Atlases;
@@ -79,6 +83,7 @@ public sealed class SpriteAtlasTests
     [InlineData("GetRegionName", "index", "RegionCount", 4)]
     [InlineData("GetTag", "index", "TagCount", 3)]
     [InlineData("GetTagName", "index", "TagCount", 3)]
+    [InlineData("CreateSprite", "region", "RegionCount", 4)]
     [InlineData("GetTag", "index", "TagCount", 0)]
     public void IndexOutOfRange_Throws(string member, string parameter, string table, int count)
     {
@@ -228,6 +233,176 @@ public sealed class SpriteAtlasTests
     }
 
     [Fact]
+    public void CreateSprite_WorkedExample()
+    {
+        // The atlas of the design note's example: one page of 16 x 16 texels and one region, trimmed from 16 x 16 to 12 x 14.
+        SpriteAtlas atlas = new([Page(1)], [Hero(page: 0)], ["hero"], [], []);
+
+        Sprite2D sprite = atlas.CreateSprite(0, 1f, Matrix3x2.Identity);
+
+        Assert.Equal(new Rect2D(-6f, -15f, 12f, 14f), sprite.Quad);
+        Assert.Equal(new Rect2D(0.125f, 0.0625f, 0.75f, 0.875f), sprite.Uv);
+        Assert.Equal(atlas.GetPage(0).View, sprite.Texture);
+        Assert.Equal(Matrix3x2.Identity, sprite.Transform);
+        Assert.Equal(0xFFFFFFFF, sprite.Color);
+        Assert.Equal((SpriteFlags.None, default(RenderLayer), (short)0), (sprite.Flags, sprite.Layer, sprite.Order));
+        Assert.Equal((default(MaterialHandle), 0u, 0ul), (sprite.Material, sprite.MaterialData, sprite.PickId));
+    }
+
+    [Fact]
+    public void CreateSprite_RoundsOnce()
+    {
+        // Region 2 is on the second page, its frame is larger than what trimming left, and its pivot is no whole number.
+        // Expected: the nearest floats to (40 - 0.1f) / 7, (7 + 4.1f) / 7, 11 / 7 and 13 / 7, from exact fractions. A float
+        // in between, for the difference or for 1 / 7, gives a neighbour of them.
+        Matrix3x2 transform = new(1f, 2f, 3f, 4f, 5f, 6f);
+
+        Sprite2D sprite = Small().CreateSprite(2, 7f, transform);
+
+        Assert.Equal(new Rect2D(5.6999998f, 1.5857142f, 1.5714285f, 1.8571428f), sprite.Quad);
+        Assert.Equal(_regions[2].Uv, sprite.Uv);
+        Assert.Equal(_pages[1].View, sprite.Texture);
+        Assert.Equal(transform, sprite.Transform);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 5)]
+    [InlineData(5, 0)]
+    public void CreateSprite_EmptyRegion(int width, int height)
+    {
+        SpriteRegion trimmed = Hero(page: 0) with { Texels = new TexelRect(2, 1, width, height) };
+        SpriteRegion atItsPivot = trimmed with { Key = Key(1), Member = Member(1), Pivot = new Vector2(2f, 1f) };
+        SpriteAtlas atlas = new(_pages, [trimmed, atItsPivot], ["hero", "dot"], [], []);
+
+        Sprite2D sprite = atlas.CreateSprite(0, 2f, Matrix3x2.Identity);
+
+        // It is placed as any other region is: at the origin when its pivot is its own corner.
+        Assert.Equal(new Rect2D(-3f, -7.5f, width / 2f, height / 2f), sprite.Quad);
+        Assert.Equal(new Rect2D(0f, 0f, width / 2f, height / 2f), atlas.CreateSprite(1, 2f, Matrix3x2.Identity).Quad);
+        Assert.True(sprite.Quad.IsEmpty);
+        Assert.Empty(Kept(sprite));
+    }
+
+    [Fact]
+    public void CreateSprite_TrimmingKeepsThePlace()
+    {
+        // Pivots in eighths of a texel, also outside the frame, and scales that are powers of 2: a float holds every number
+        // here exactly, so that the two places can be compared as they are.
+        var axes = Gen.Select(
+            Gen.Int[1, 16_384],
+            Gen.Int[0, 16_383],
+            Gen.Int[0, 16_384],
+            Gen.Int[-65_536, 131_072],
+            (frame, start, size, pivot) =>
+                (Frame: frame, Offset: start % frame, Size: size % (frame - (start % frame) + 1), Pivot: pivot / 8f));
+        Gen<float> scales = Gen.Int[-4, 8].Select(exponent => MathF.ScaleB(1f, exponent));
+
+        Gen.Select(axes, axes, scales).Sample((x, y, pixelsPerUnit) =>
+        {
+            SpriteRegion untrimmed = new()
+            {
+                Texels = new TexelRect(0, 0, x.Frame, y.Frame),
+                SourceWidth = x.Frame,
+                SourceHeight = y.Frame,
+                Pivot = new Vector2(x.Pivot, y.Pivot),
+            };
+            SpriteRegion trimmed = untrimmed with
+            {
+                Key = Key(1),
+                Member = Member(1),
+                Texels = new TexelRect(0, 0, x.Size, y.Size),
+                OffsetX = x.Offset,
+                OffsetY = y.Offset,
+            };
+            SpriteAtlas atlas = new(_pages, [untrimmed, trimmed], ["untrimmed", "trimmed"], [], []);
+
+            Rect2D whole = atlas.CreateSprite(0, pixelsPerUnit, Matrix3x2.Identity).Quad;
+            Rect2D part = atlas.CreateSprite(1, pixelsPerUnit, Matrix3x2.Identity).Quad;
+
+            // The pivot is the origin, and the part starts and ends at its own texels of the whole.
+            float texel = 1f / pixelsPerUnit;
+            Assert.Equal(new Rect2D(-x.Pivot * texel, -y.Pivot * texel, x.Frame * texel, y.Frame * texel), whole);
+            Assert.Equal((whole.X + (x.Offset * texel), whole.Y + (y.Offset * texel)), (part.X, part.Y));
+            Assert.Equal((whole.X + ((x.Offset + x.Size) * texel), whole.Y + ((y.Offset + y.Size) * texel)), (part.MaxX, part.MaxY));
+        });
+    }
+
+    [Theory]
+    [InlineData(0f, false)]
+    [InlineData(-float.Epsilon, false)]
+    [InlineData(-1f, false)]
+    [InlineData(float.NaN, false)]
+    [InlineData(float.PositiveInfinity, false)]
+    [InlineData(float.NegativeInfinity, false)]
+    [InlineData(float.Epsilon, true)]
+    [InlineData(float.MaxValue, true)]
+    public void PixelsPerUnit_Limits(float pixelsPerUnit, bool allowed)
+    {
+        SpriteAtlas atlas = Small();
+        if (allowed)
+        {
+            // The largest scale gives a tiny sprite, which the planner keeps, and the smallest one an endless sprite, which
+            // it culls.
+            Sprite2D sprite = atlas.CreateSprite(1, pixelsPerUnit, Matrix3x2.Identity);
+            Assert.True(sprite.Quad is { X: < 0f, Y: < 0f, Width: > 0f, Height: > 0f });
+            Assert.Equal(pixelsPerUnit == float.MaxValue ? 1 : 0, Kept(sprite).Length);
+            return;
+        }
+
+        ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(
+            () => atlas.CreateSprite(1, pixelsPerUnit, Matrix3x2.Identity));
+        Assert.Equal(("pixelsPerUnit", pixelsPerUnit), (thrown.ParamName, thrown.ActualValue));
+        Assert.StartsWith("The pixels per unit must be finite and above 0.", thrown.Message, StringComparison.Ordinal);
+
+        // The region is checked first.
+        Assert.Throws<ArgumentOutOfRangeException>("region", () => atlas.CreateSprite(4, pixelsPerUnit, Matrix3x2.Identity));
+    }
+
+    [Theory]
+    [InlineData(float.Epsilon)]
+    [InlineData(3e-38f)] // 8 texels fit a float, 12 don't
+    public void CreateSprite_QuadOverflows_Culled(float pixelsPerUnit)
+    {
+        // An axis of the region: its pivot is 8, so it starts before, at or after the pivot, with texels and without. The last
+        // one's two edges are finite at 3e-38, 5 and 8 texels from the pivot and the near edge, but not the sum of them.
+        (int Offset, int Size)[] axes = [(2, 12), (8, 12), (9, 12), (2, 0), (8, 0), (9, 0), (13, 8)];
+        Matrix3x2[] transforms = [Matrix3x2.Identity, Matrix3x2.CreateRotation(0.5f), Matrix3x2.CreateScale(1e-30f, -1e-30f), default];
+        SpriteRegion[] regions =
+        [
+            .. from x in axes
+               from y in axes
+               select Hero(page: 0) with
+               {
+                   Texels = new TexelRect(0, 0, x.Size, y.Size),
+                   OffsetX = x.Offset,
+                   OffsetY = y.Offset,
+                   Pivot = new Vector2(8f),
+               },
+        ];
+        List<Sprite2D> sprites = [];
+        Assert.All(regions, region =>
+        {
+            SpriteAtlas atlas = new(_pages, [region], ["hero"], [], []);
+            foreach (Matrix3x2 transform in transforms)
+            {
+                Sprite2D sprite = atlas.CreateSprite(0, pixelsPerUnit, transform);
+                Rect2D quad = sprite.Quad;
+                Assert.DoesNotContain(float.NaN, new[] { quad.X, quad.Y, quad.Width, quad.Height });
+                sprites.Add(sprite);
+                sprites.Add(sprite with { Flags = SpriteFlags.FlipX });
+                sprites.Add(sprite with { Flags = SpriteFlags.FlipX | SpriteFlags.FlipY });
+            }
+
+            // At a usual scale the planner keeps it, unless it is empty.
+            Assert.Equal(region.Texels.IsEmpty ? 0 : 1, Kept(atlas.CreateSprite(0, 1f, Matrix3x2.Identity)).Length);
+        });
+
+        Assert.Equal(49 * 4 * 3, sprites.Count);
+        Assert.Empty(Kept([.. sprites]));
+    }
+
+    [Fact]
     public void Members_DoNotAllocate()
     {
         SpriteAtlas atlas = Small();
@@ -260,6 +435,7 @@ public sealed class SpriteAtlasTests
             checksum += (atlas.TryFindMember(Member(0), out int member) ? 1 : 0) + member;
             checksum += (atlas.TryFindMember(Member(i, known: false), out member) ? 1 : 0) + member;
             checksum += (atlas.TryFindMember(default, out member) ? 1 : 0) + member;
+            checksum += atlas.CreateSprite(i % 4, 16f, Matrix3x2.Identity).Quad.X;
         }
 
         return checksum;
@@ -271,7 +447,8 @@ public sealed class SpriteAtlasTests
         "GetRegion" => atlas.GetRegion(index),
         "GetRegionName" => atlas.GetRegionName(index),
         "GetTag" => atlas.GetTag(index),
-        _ => atlas.GetTagName(index),
+        "GetTagName" => atlas.GetTagName(index),
+        _ => atlas.CreateSprite(index, 1f, Matrix3x2.Identity),
     };
 
     // Compares without an Assert call for each region, which would take most of the time of 65,535.
@@ -348,6 +525,13 @@ public sealed class SpriteAtlasTests
         SourceHeight = 16,
         Pivot = new Vector2(8f, 16f),
     };
+
+    // The sprites that a view of 2,000 by 2,000 units around the origin keeps.
+    private static uint[] Kept(params Sprite2D[] sprites)
+    {
+        using SpritePlanScratch scratch = new(new PlanningAllocator(), 1);
+        return SpritePlanner.Cull(sprites, new Rect2D(-1_000f, -1_000f, 2_000f, 2_000f), 0, scratch).ToArray();
+    }
 
     private SpriteAtlas Small() => new(_pages, _regions, _regionNames, _tags, _tagNames);
 }

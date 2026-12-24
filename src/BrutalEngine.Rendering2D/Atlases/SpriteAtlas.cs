@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Assets;
 using BrutalEngine.Assets.Loaders;
@@ -10,7 +11,8 @@ namespace BrutalEngine.Rendering2D.Atlases;
 
 /// <summary>
 /// Many sprites packed into a few textures, its pages. A game finds a sprite's region by the key of its name or by the
-/// asset id of its image (docs/design/rendering2d.md, section 5, "Atlases and sprite regions").
+/// asset id of its image, and gets a <see cref="Sprite2D"/> of it that is ready to draw (docs/design/rendering2d.md,
+/// section 5, "Atlases and sprite regions").
 /// </summary>
 /// <remarks>
 /// <para>
@@ -136,6 +138,60 @@ public sealed class SpriteAtlas
     {
         index = -1;
         return !member.IsNone && TryFind(_members, _memberRegions, member, out index);
+    }
+
+    /// <summary>Makes a sprite of a region: the region's texels, placed by its pivot.</summary>
+    /// <param name="region">The region's index, from 0 and below <see cref="RegionCount"/>.</param>
+    /// <param name="pixelsPerUnit">How many texels are one world unit long; finite and above 0.</param>
+    /// <param name="transform">The sprite's transform, which puts the pivot into the world. It is copied as it is.</param>
+    /// <returns>
+    /// <para>
+    /// A sprite with the view of the region's page as its <see cref="Sprite2D.Texture"/>, the region's
+    /// <see cref="SpriteRegion.Uv"/>, a white <see cref="Sprite2D.Color"/> and the given transform. What isn't named here
+    /// has its default.
+    /// </para>
+    /// <para>
+    /// Its <see cref="Sprite2D.Quad"/> starts at (<c>OffsetX - Pivot.X</c>, <c>OffsetY - Pivot.Y</c>) and has the size of
+    /// the region's <see cref="SpriteRegion.Texels"/>, all divided by <paramref name="pixelsPerUnit"/>. So the texels that
+    /// trimming has left are drawn where they are in the untrimmed image. Each of the four numbers is worked out as a
+    /// <see cref="double"/> and then rounded to a <see cref="float"/>, once.
+    /// </para>
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="region"/> is negative or not below <see cref="RegionCount"/>, which is checked first, or
+    /// <paramref name="pixelsPerUnit"/> is 0, negative, infinite or NaN.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// The quad of an empty region has no size, so it draws nothing.
+    /// </para>
+    /// <para>
+    /// With a <paramref name="pixelsPerUnit"/> so small that the quad reaches past the largest <see cref="float"/>, the
+    /// numbers past it are infinite, and the renderer leaves the sprite out. None is NaN as long as the region's pivot is
+    /// finite, which isn't checked here.
+    /// </para>
+    /// </remarks>
+    public Sprite2D CreateSprite(int region, float pixelsPerUnit, in Matrix3x2 transform)
+    {
+        ref readonly SpriteRegion source = ref Item(_regions, region, nameof(RegionCount));
+        if (!float.IsFinite(pixelsPerUnit) || pixelsPerUnit <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pixelsPerUnit), pixelsPerUnit, "The pixels per unit must be finite and above 0.");
+        }
+
+        double scale = pixelsPerUnit;
+        return new Sprite2D
+        {
+            Transform = transform,
+            Texture = _pages[source.Page].View,
+            Uv = source.Uv,
+            Quad = new Rect2D(
+                (float)((source.OffsetX - (double)source.Pivot.X) / scale),
+                (float)((source.OffsetY - (double)source.Pivot.Y) / scale),
+                (float)(source.Texels.Width / scale),
+                (float)(source.Texels.Height / scale)),
+            Color = 0xFFFFFFFF,
+        };
     }
 
     /// <summary>Whether no value of an ascending list is there twice.</summary>

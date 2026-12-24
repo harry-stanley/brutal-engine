@@ -1,5 +1,6 @@
 #nullable enable
 BrutalEngine.Rendering2D.Atlases.SpriteAtlas
+BrutalEngine.Rendering2D.Atlases.SpriteAtlas.CreateSprite(int region, float pixelsPerUnit, in System.Numerics.Matrix3x2 transform) -> BrutalEngine.Rendering2D.Sprite2D
 BrutalEngine.Rendering2D.Atlases.SpriteAtlas.GetPage(int index) -> BrutalEngine.Assets.Loaders.TextureAsset!
 BrutalEngine.Rendering2D.Atlases.SpriteAtlas.GetRegion(int index) -> BrutalEngine.Rendering2D.Atlases.SpriteRegion
 BrutalEngine.Rendering2D.Atlases.SpriteAtlas.GetRegionName(int index) -> string!
