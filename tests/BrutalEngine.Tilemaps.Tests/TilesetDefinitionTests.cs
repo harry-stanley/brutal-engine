@@ -211,6 +211,18 @@ public sealed class TilesetDefinitionTests
         Assert.InRange(Allocated(one), 131_072, 141_072);
     }
 
+    [Fact]
+    public void Create_Index_FourBytesOnlyAbove65535Definitions()
+    {
+        TileDefinition[] definitions = [.. Enumerable.Range(0, 65_536).Select(static tile => new TileDefinition { Tile = tile })];
+        TilesetOptions all = TilesetTests.Sheet(256, 256, 1, 1, 0, 0) with { Tiles = definitions };
+        TilesetOptions allButOne = all with { Tiles = definitions[..65_535] };
+        _ = Allocated(all) + Allocated(allButOne);
+
+        // The last definition brings its own copy, and two more bytes for each of the 65,536 tiles.
+        Assert.InRange(Allocated(all) - Allocated(allButOne), 131_072, 141_072);
+    }
+
     private static long Allocated(TilesetOptions options)
     {
         long before = GC.GetAllocatedBytesForCurrentThread();

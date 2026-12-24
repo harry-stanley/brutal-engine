@@ -182,6 +182,19 @@ public sealed class TilesetTests
         }
     }
 
+    // This many definitions have an index of their own kind.
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(65_536)]
+    public void GetDefinition_OutOfRange_ADefinitionForEachTile_Throws(int tile)
+    {
+        var tileset = Tileset.Create(Sheet(256, 256, 1, 1, 0, 0) with { Tiles = [.. Enumerable.Range(0, 65_536).Select(static id => new TileDefinition { Tile = id })] });
+
+        ArgumentOutOfRangeException thrown = ThrowsInAnotherCulture(() => _ = tileset.GetDefinition(tile));
+
+        Assert.Equal("tile", thrown.ParamName);
+    }
+
     [Fact]
     public void Lookups_DoNotAllocate()
     {
