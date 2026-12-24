@@ -28,19 +28,16 @@ public sealed class StreamWorkerThreadTests
         using StreamRig rig = new(runs: true, passMilliseconds: Timeout.Infinite);
         _ = rig.Add(0, new ScriptedSource("first", calls, 10));
         _ = rig.Add(1, held);
-        bool hasReturned = false;
-        Thread disposer = new(() =>
-        {
-            rig.Worker.Dispose();
-            Volatile.Write(ref hasReturned, true);
-        });
+        Thread disposer = new(rig.Worker.Dispose) { IsBackground = true };
         try
         {
             Assert.True(entered.Wait(_limit, token), "The read didn't come.");
             _ = rig.Add(2, new ScriptedSource("late", calls, 100_000));
             disposer.Start();
             Assert.True(SpinWait.SpinUntil(() => (disposer.ThreadState & (System.Threading.ThreadState.WaitSleepJoin | System.Threading.ThreadState.Stopped)) != 0, _limit));
-            Assert.False(Volatile.Read(ref hasReturned));
+
+            // It has no limit, or none as short as this at least.
+            Assert.False(disposer.Join(TimeSpan.FromMilliseconds(500)), "Dispose returned during the read.");
             Assert.Equal(0, held.Disposals);
         }
         finally
@@ -79,7 +76,7 @@ public sealed class StreamWorkerThreadTests
         }
 
         Assert.True(SpinWait.SpinUntil(() => rig.Worker.IsReleased(0), _limit), "The source wasn't disposed.");
-        rig.Worker.Dispose();
+        _ = DisposeSoon(rig);
         Assert.Equal(["a Start 0 0 0", "a Format", "a Read 4096", "a Dispose"], calls);
     }
 
@@ -110,38 +107,40 @@ public sealed class StreamWorkerThreadTests
         rig.Worker.Release(0);
         AssertSoon(() => rig.Worker.IsReleased(0));
         AssertSoon(Ended(rig.Add(0, second)));
-        Thread disposer = new(rig.Worker.Dispose) { IsBackground = true };
-        disposer.Start();
-        Assert.True(disposer.Join(_limit), "Dispose didn't return.");
+        int disposer = DisposeSoon(rig);
 
         // One thread makes every call, the disposals too, and it's neither of this test's.
         Assert.Equal((1, "BrutalEngine.Audio streams, True, AboveNormal"), (starts, description));
         Assert.Equal((1, 1), (first.Disposals, second.Disposals));
         int caller = Assert.Single(first.Threads.Union(second.Threads));
         Assert.NotEqual(Environment.CurrentManagedThreadId, caller);
-        Assert.NotEqual(disposer.ManagedThreadId, caller);
+        Assert.NotEqual(disposer, caller);
 
         static Func<bool> Ended(StreamRing ring) => () => ring.Look(out _) == StreamState.Ended;
 
         static void AssertSoon(Func<bool> condition) => Assert.True(SpinWait.SpinUntil(condition, _limit), "The thread didn't wake.");
     }
 
-    [Fact]
-    public void DisposeRightAfterAdd_DisposesTheSource()
+    // The time between two passes. The stop can come at any point of the thread's first pass, and before it; or of any later
+    // one, when these come without a pause and the stream has ended.
+    [Theory]
+    [InlineData(10, 2)]
+    [InlineData(0, 1)]
+    public void DisposeRightAfterAdd_DisposesTheSource(int passMilliseconds, int streams)
     {
-        // The stop can come at any point of the thread's first pass, and before it. Two seconds are enough on a busy machine.
+        // Two seconds are enough on a busy machine.
         int rounds = 0;
         var watch = Stopwatch.StartNew();
         for (; rounds < 1_000 && watch.Elapsed < TimeSpan.FromSeconds(2); rounds++)
         {
-            ScriptedSource[] sources = [new("a", null, 0), new("b", null, 0)];
-            using (StreamRig rig = new(runs: true))
+            ScriptedSource[] sources = [.. Enumerable.Range(0, streams).Select(_ => new ScriptedSource("a", null, 0))];
+            using (StreamRig rig = new(runs: true, passMilliseconds))
             {
-                _ = rig.Add(0, sources[0]);
-                _ = rig.Add(1, sources[1]);
+                StreamRing[] rings = [.. sources.Select((source, slot) => rig.Add(slot, source))];
+                Assert.True(passMilliseconds > 0 || SpinWait.SpinUntil(() => rings.All(ring => ring.Look(out _) == StreamState.Ended), _limit));
             }
 
-            Assert.Equal([1, 1], sources.Select(source => source.Disposals));
+            Assert.All(sources, source => Assert.Equal(1, source.Disposals));
         }
 
         Assert.True(rounds > 0);
@@ -167,6 +166,7 @@ public sealed class StreamWorkerThreadTests
             _ = rig.Failures.TryRead(out _);
         }
 
+        _ = DisposeSoon(rig);
         Assert.Equal(0, missing);
         Assert.True(rounds > 0);
 
@@ -236,6 +236,15 @@ public sealed class StreamWorkerThreadTests
 
         Assert.Equal(0, wrong);
         Assert.Equal([frames, (frames + 123) * 2], seen);
+    }
+
+    // On another thread, whose id it returns, so a thread that doesn't wake for its end fails the row and doesn't hang the run.
+    private static int DisposeSoon(StreamRig rig)
+    {
+        Thread disposer = new(rig.Worker.Dispose) { IsBackground = true };
+        disposer.Start();
+        Assert.True(disposer.Join(_limit), "Dispose didn't return.");
+        return disposer.ManagedThreadId;
     }
 
     // A source "a" whose reads don't return before the gate is open.
