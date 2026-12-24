@@ -3,6 +3,7 @@ using System.Linq;
 using System.Numerics;
 using System.Threading;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input;
@@ -36,7 +37,8 @@ namespace BrutalEngine.Input;
 /// <para>
 /// A settings menu calls <see cref="StartRebind"/> to learn which control the player presses next, and gives it to
 /// <see cref="SetBinding"/>. Until the press every action reads idle. <see cref="ResetBinding"/> and
-/// <see cref="ResetBindings"/> bring the map's controls back.
+/// <see cref="ResetBindings"/> bring the map's controls back. <see cref="SetMap"/> keeps what the player changed, as far as it
+/// fits the new map.
 /// </para>
 /// <para>
 /// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>
@@ -73,6 +75,7 @@ public sealed partial class InputService
     private readonly ThreadAffinity _owner = ThreadAffinity.CurrentThread();
     private readonly ActionTable _actions = new();
     private readonly uint _token = NextToken(ref _lastToken);
+    private readonly LogCategory _log;
     private readonly InputDevices _devices;
     private readonly InputView _frame;
     private readonly InputView _fixed;
@@ -82,7 +85,7 @@ public sealed partial class InputService
     private long _fixedStepCount;
 
     /// <summary>Creates a service with a map. The calling thread owns the service.</summary>
-    /// <param name="options">The settings. Read here and not kept.</param>
+    /// <param name="options">The settings. Read here and not kept, except for the logger.</param>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="options"/> or its <see cref="InputOptions.Map"/> is <see langword="null"/>.
     /// </exception>
@@ -93,10 +96,15 @@ public sealed partial class InputService
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="InputOptions.TextCapacityBytes"/> is below 1,024 or above 1,048,576.
     /// </exception>
+    /// <exception cref="ObjectDisposedException"><see cref="InputOptions.Logger"/> is disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="InputOptions.Logger"/> has no <c>Input</c> category yet and no room for one more.
+    /// </exception>
     public InputService(InputOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         int[] initialContexts = options.Validate();
+        _log = options.Logger?.CreateCategory("Input") ?? default;
         _map = options.Map;
         Bindings = _map.Definition;
         _actions.Add(_map);
@@ -334,8 +342,8 @@ public sealed partial class InputService
     /// <remarks>
     /// <para>
     /// An action name the service has had keeps its id, and a new one gets the next id. Context names do the same. The whole
-    /// map is checked before anything changes, so after an exception the service has the map, the names, the ids and the
-    /// context stack it had, and its actions read as before. Allocates.
+    /// map is checked before anything changes, so after one of the exceptions below the service has the map, the player's
+    /// changes, the names, the ids and the context stack it had, and its actions read as before. Allocates.
     /// </para>
     /// <para>
     /// The context stack keeps its order and loses the contexts that the new map lacks. A stack that loses all it had becomes
@@ -347,8 +355,18 @@ public sealed partial class InputService
     /// pressed again, what no fixed step has had yet is forgotten, and <see cref="Text"/> is empty.
     /// </para>
     /// <para>
-    /// What <see cref="SetBinding"/> has changed is forgotten, also when the map is the current one. The last operation of
-    /// <see cref="StartRebind"/> is cancelled, whether it listens or has completed.
+    /// What <see cref="SetBinding"/> has changed stays. A change belongs to the action's name, the index of the binding and the
+    /// part, so it replaces whatever control the new map has there, and stays a change when that is the same one. Past the new
+    /// map's bindings it is an added binding, after ones without a control where some are missing in between.
+    /// </para>
+    /// <para>
+    /// A change that doesn't fit is dropped, and doesn't come back with a later map: the new map lacks the action or the part,
+    /// the action can't get a binding there, or the slot can't take the control. One <see cref="LogLevel.Information"/> line
+    /// names the first 8 of them, in the order in which their slots were first changed, and says how many more there are. The
+    /// line is written last, so if <see cref="InputOptions.Logger"/> throws, the new map is in use all the same.
+    /// </para>
+    /// <para>
+    /// The last operation of <see cref="StartRebind"/> is cancelled, whether it listens or has completed.
     /// </para>
     /// </remarks>
     /// <param name="map">The new map. Kept, not copied: a map is immutable, and services can share one.</param>
@@ -364,15 +382,23 @@ public sealed partial class InputService
         _owner.ThrowIfNotCurrentThread("InputService.SetMap");
         ArgumentNullException.ThrowIfNull(map);
         _contexts.ThrowIfRefused(map);
+        (BindingOverride[] kept, BindingOverride[] dropped) = BindingOverrides.Split(map.Definition, _overrides);
+        InputMapDefinition bindings = BindingOverrides.PutOn(map.Definition, kept);
         _actions.Add(map);
         _rebind?.Cancel();
         _mapContexts = _contexts.Add(map);
         _map = map;
         KeepContextsOfMap();
-        _overrides = [];
-        Bindings = map.Definition;
+        _overrides = kept;
+        Bindings = bindings;
         _evaluator = CreateEvaluator();
         _text.Clear();
+
+        // Last, because a sink can throw.
+        if (dropped.Length > 0)
+        {
+            LogDropped(dropped);
+        }
     }
 
     /// <summary>Looks up a button action by name.</summary>

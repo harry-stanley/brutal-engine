@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Input;
@@ -6,6 +7,9 @@ namespace BrutalEngine.Input;
 // The player's changes to the map's bindings.
 public sealed partial class InputService
 {
+    // The most dropped changes that a log line names.
+    private const int MaxNamedChanges = 8;
+
     // Each slot once, in the order of their first change. Like the bindings in use, it is replaced and never written to.
     private BindingOverride[] _overrides = [];
 
@@ -21,8 +25,8 @@ public sealed partial class InputService
     /// <remarks>
     /// <para>
     /// Only the control changes. The binding keeps its modifiers and its processors, and the other parts of a composite their
-    /// controls. <see cref="Map"/> doesn't change: the service keeps the change beside it, and <see cref="SetMap"/> forgets all
-    /// changes.
+    /// controls. <see cref="Map"/> doesn't change: the service keeps the change beside it, and <see cref="SetMap"/> puts it on
+    /// the new map if it fits there.
     /// </para>
     /// <para>
     /// The slot's <see cref="BindingSlot.Binding"/> can be the number of bindings that the action has, those added before
@@ -124,8 +128,7 @@ public sealed partial class InputService
     /// </summary>
     /// <remarks>
     /// The slots that get another control this way start over as with <see cref="SetBinding"/>, and nothing else does. An
-    /// operation of <see cref="StartRebind"/> goes on, whether it listens or has completed. Allocates, unless nothing is
-    /// changed.
+    /// operation of <see cref="StartRebind"/> goes on, whether it listens or has completed. Allocates.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public void ResetBindings()
@@ -159,6 +162,15 @@ public sealed partial class InputService
         {
             throw new ArgumentException($"{FormattableString.Invariant(problem)}.", paramName);
         }
+    }
+
+    // A name comes from a map or a player's file.
+    private void LogDropped(BindingOverride[] dropped)
+    {
+        string names = string.Join(", ", dropped.Take(MaxNamedChanges).Select(change =>
+            $"'{InputMessageText.Quote(change.Action)}' binding {change.Binding}{(change.Part == CompositePart.None ? "" : $" part {change.Part}")}"));
+        string more = dropped.Length > MaxNamedChanges ? $" and {dropped.Length - MaxNamedChanges} more" : "";
+        _log.Information($"Dropped the changed bindings that input map '{_map.Name}' can't take: {names}{more}.");
     }
 
     // The name of a slot's action, and where the slot's change is among the others: negative without one.

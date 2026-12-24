@@ -155,6 +155,8 @@ BrutalEngine.Input.InputOptions.Equals(BrutalEngine.Input.InputOptions? other) -
 BrutalEngine.Input.InputOptions.InitialContexts.get -> System.Collections.Generic.IReadOnlyList<string!>?
 BrutalEngine.Input.InputOptions.InitialContexts.init -> void
 BrutalEngine.Input.InputOptions.InputOptions() -> void
+BrutalEngine.Input.InputOptions.Logger.get -> BrutalEngine.Core.Logging.Logger?
+BrutalEngine.Input.InputOptions.Logger.init -> void
 BrutalEngine.Input.InputOptions.Map.get -> BrutalEngine.Input.InputMap!
 BrutalEngine.Input.InputOptions.Map.init -> void
 BrutalEngine.Input.InputOptions.TextCapacityBytes.get -> int

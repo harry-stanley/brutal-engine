@@ -34,6 +34,26 @@ internal static class BindingOverrides
         };
     }
 
+    /// <summary>
+    /// Splits changes by whether they fit a map. A change past the last binding of an action fits when a simple binding does: it
+    /// adds one there, after any that are missing in between.
+    /// </summary>
+    /// <param name="map">The map's definition.</param>
+    /// <param name="overrides">The changes, each with an index that an action's binding can have.</param>
+    /// <returns>Those that fit, which <see cref="PutOn(InputMapDefinition, BindingOverride[])"/> takes, and the others. Both keep their order.</returns>
+    public static (BindingOverride[] Fitting, BindingOverride[] Others) Split(InputMapDefinition map, BindingOverride[] overrides)
+    {
+        var actions = ActionTable.ActionsOf(map).ToDictionary(action => action.Name, StringComparer.Ordinal);
+        ILookup<bool, BindingOverride> changes = overrides.ToLookup(change =>
+            actions.TryGetValue(change.Action, out InputActionDefinition? action)
+            && SlotProblem(action, new(default, change.Binding, change.Part), LastIndex(action)) is null
+            && ControlProblem(action, change) is null);
+        return ([.. changes[true]], [.. changes[false]]);
+
+        static int LastIndex(InputActionDefinition action) =>
+            action.Kind == ActionKind.Axis2D ? action.Bindings.Count - 1 : InputActionRules.MaxBindings - 1;
+    }
+
     /// <summary>Says why an action has no such slot.</summary>
     /// <param name="action">The action, with the bindings in use.</param>
     /// <param name="slot">The slot. Its action isn't read.</param>

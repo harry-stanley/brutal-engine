@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BrutalEngine.Core.Logging;
 using BrutalEngine.Platform;
 
 namespace BrutalEngine.Input;
 
 /// <summary>
-/// The settings of an <see cref="InputService"/>: the map and the contexts it starts with, the window it reads, and how much
-/// text a frame has.
+/// The settings of an <see cref="InputService"/>: the map and the contexts it starts with, the window it reads, how much text
+/// a frame has, and where it logs.
 /// </summary>
 /// <remarks>
 /// An immutable record, safe to use from any thread while no thread changes the list in <see cref="InitialContexts"/>.
@@ -37,6 +38,13 @@ public sealed record InputOptions
     /// <summary>The most bytes that <see cref="InputService.Text"/> has in one frame. A character takes 1 to 4.</summary>
     /// <value>Default, 8192. From 1,024 to 1,048,576. The service allocates them once, when it is created.</value>
     public int TextCapacityBytes { get; init; } = 8192;
+
+    /// <summary>
+    /// The logger the service writes to, under the category <c>Input</c>: which of the player's changes
+    /// <see cref="InputService.SetMap"/> has dropped. Not owned.
+    /// </summary>
+    /// <value>Default, <see langword="null"/>: nothing is logged.</value>
+    public Logger? Logger { get; init; }
 
     /// <summary>Checks the options. Safe to call from any thread.</summary>
     /// <returns>The place in the map of each context in the stack at the start, the bottom first.</returns>

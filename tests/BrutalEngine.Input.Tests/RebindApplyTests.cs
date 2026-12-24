@@ -244,7 +244,7 @@ public sealed class RebindApplyTests
     }
 
     [Fact]
-    public void Map_StaysAsItIs_AndSetMapForgetsTheChanges()
+    public void Map_StaysAsItIs()
     {
         InputMap map = Parse("game: jump key:Space");
         byte[] json = map.ToJson();
@@ -256,11 +256,9 @@ public sealed class RebindApplyTests
         Assert.Equal(json, map.ToJson());
 
         rig.Service.SetMap(map);
-        rig.AssertFrames("jump", "+W +J", "idle", "+Space", "held +1", "-W -J -Space", "idle -", "", "idle");
 
-        // Nor do they come back with a later change.
-        rig.Call("set jump 1 key:R");
-        rig.AssertFrames("jump", "+W +J", "idle", "+R", "held +1");
+        Assert.Same(map, rig.Service.Map);
+        Assert.Equal(json, map.ToJson());
     }
 
     // What a rebind takes for a new binding goes with the bindings in use, and whether it can listen with the map's control.
