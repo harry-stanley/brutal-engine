@@ -93,8 +93,7 @@ public sealed partial class AssetDatabase
         {
             for (int count = workers.ArrivedCount; count > 0 && workers.TryTakeArrived(out AssetLoad? load); count--)
             {
-                // An asset keeps its record while a worker has its load, so this is the one that the load was made for.
-                TakeResult(_assets[load.Id], load, isWanted: false);
+                TakeResult(load.Record!, load, isWanted: false);
             }
         }
         finally
@@ -377,6 +376,7 @@ public sealed partial class AssetDatabase
 
             AssetLoad load = new(source.Pack, source.Index, record.Loader, new LoadedDependencies(record.Dependencies), _log)
             {
+                Record = record,
                 Cancellation = workers is null ? null : new CancellationTokenSource(),
             };
             if (workers is not null)

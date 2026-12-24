@@ -321,7 +321,7 @@ public sealed partial class AssetDatabase
             Workers.Stop();
             while (Workers.TryTakeArrived(out AssetLoad? load))
             {
-                Keep(_assets[load.Id], load);
+                Keep(load.Record!, load);
                 load.Cancellation!.Dispose();
             }
         }
