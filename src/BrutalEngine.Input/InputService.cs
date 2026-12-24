@@ -362,8 +362,9 @@ public sealed partial class InputService
     /// <para>
     /// A change that doesn't fit is dropped, and doesn't come back with a later map: the new map lacks the action or the part,
     /// the action can't get a binding there, or the slot can't take the control. One <see cref="LogLevel.Information"/> line
-    /// names the first 8 of them, in the order in which their slots were first changed, and says how many more there are. The
-    /// line is written last, so if <see cref="InputOptions.Logger"/> throws, the new map is in use all the same.
+    /// names the first 8 of them and says how many more there are. They are in the order of the changes, and a slot that is
+    /// changed again keeps its place until it is reset. The line is written last, so if <see cref="InputOptions.Logger"/>
+    /// throws, the new map is in use all the same.
     /// </para>
     /// <para>
     /// The last operation of <see cref="StartRebind"/> is cancelled, whether it listens or has completed.

@@ -95,9 +95,9 @@ public sealed partial class InputService
     /// <remarks>
     /// <para>
     /// A binding that was added has no control in the map, so it goes. When others were added after it, it stays without a
-    /// control and still counts, so that those keep their index. An action has bindings up to the last one that is still
-    /// changed: when that goes, those without a control right before it go too, and the next one to add
-    /// (<see cref="BindingSlot.Binding"/>) has a lower index. An added binding that <see cref="SetBinding"/> left without a
+    /// control and still counts, so that those keep their index. Behind the map's own bindings an action has the added ones up
+    /// to the last that is still changed: when that goes, those without a change right before it go too, and the next one to
+    /// add (<see cref="BindingSlot.Binding"/>) has a lower index. An added binding that <see cref="SetBinding"/> left without a
     /// control is a changed one.
     /// </para>
     /// <para>
@@ -164,7 +164,7 @@ public sealed partial class InputService
         }
     }
 
-    // A name comes from a map or a player's file.
+    // The names come from the maps before this one.
     private void LogDropped(BindingOverride[] dropped)
     {
         string names = string.Join(", ", dropped.Take(MaxNamedChanges).Select(change =>
