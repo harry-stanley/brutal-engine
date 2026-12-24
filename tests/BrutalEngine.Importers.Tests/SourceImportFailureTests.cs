@@ -474,6 +474,7 @@ public sealed class SourceImportFailureTests
     [InlineData("cancelled, and a timeout", true, ErrorKind.Unspecified)]
     [InlineData("cancelled, and a nested timeout", true, ErrorKind.Unspecified)]
     [InlineData("nothing", true, ErrorKind.Unspecified)]
+    [InlineData("nothing, nested", true, ErrorKind.Unspecified)]
     [InlineData("cancelled", false, ErrorKind.Unspecified)]
     public void CancellationInAnAggregate(string inner, bool isCancelled, ErrorKind kind)
     {
@@ -486,6 +487,7 @@ public sealed class SourceImportFailureTests
             "cancelled, nested" => new AggregateException("waiting failed", cancelled, new AggregateException(new OperationCanceledException("stop"))),
             "cancelled, and a timeout" => new AggregateException("waiting failed", cancelled, timeout),
             "cancelled, and a nested timeout" => new AggregateException("waiting failed", cancelled, new AggregateException(timeout)),
+            "nothing, nested" => new AggregateException("waiting failed", new AggregateException()),
             _ => new AggregateException("waiting failed"),
         };
 
@@ -547,8 +549,10 @@ public sealed class SourceImportFailureTests
     }
 
     /// <summary>A thread that the importer left behind is in the middle of a call when the importer returns.</summary>
-    [Fact]
-    public void CallInProgress_IsFinishedFirst()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1000)]
+    public void CallInProgress_IsFinishedFirst(int earlier)
     {
         using ManualResetEventSlim entered = new();
         using ManualResetEventSlim released = new();
@@ -559,6 +563,11 @@ public sealed class SourceImportFailureTests
         Thread? leftBehind = null;
         Thread run = new(() => result = Run(context =>
         {
+            for (int i = 0; i < earlier; i++)
+            {
+                context.Report(late with { Message = "an earlier one" });
+            }
+
             // The context copies the dependencies during the call. Another call can be made inside it, on the same thread.
             ImportOutput output = Output(_main, []) with { Dependencies = new BlockingList(entered, released, () => context.Report(late)) };
             leftBehind = new Thread(() => refused = Record.Exception(() => context.AddOutput(output)));
@@ -578,7 +587,10 @@ public sealed class SourceImportFailureTests
         Assert.Null(result.Error);
         Assert.Null(refused);
         Assert.Equal([string.Empty], result.Outputs.Select(o => o.Name));
-        Assert.Equal(late, Assert.Single(result.Diagnostics));
+
+        // Behind 1,000 others it is only counted.
+        ImportDiagnostic last = Assert.Single(result.Diagnostics.Skip(earlier));
+        Assert.Equal(earlier == 0 ? late : last with { Message = "not listed: 1 more that the import reported" }, last);
     }
 
     /// <summary>

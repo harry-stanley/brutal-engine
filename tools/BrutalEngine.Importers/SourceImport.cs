@@ -49,6 +49,7 @@ public static class SourceImport
     /// <item><description>
     /// <see cref="IImporter.NormalizeSettings"/>: the importer's own failure. <see cref="ErrorKind.Unspecified"/> when it
     /// succeeds with settings that <see cref="AssetMeta.WithSettings"/> refuses, which is a mistake of the importer.
+    /// Reading the settings that it returned counts as part of that call, because their memory is the importer's.
     /// </description></item>
     /// <item><description>
     /// <see cref="IImporter.Import"/>: the importer's own failure; or else the first error that was reported, as
@@ -417,8 +418,8 @@ public static class SourceImport
 
         /// <summary>Whether an exception says that something was cancelled, and nothing else.</summary>
         private static bool IsCancellation(Exception exception) => exception is OperationCanceledException
-            || (exception is AggregateException { InnerExceptions.Count: > 0 } several
-                && several.Flatten().InnerExceptions.All(e => e is OperationCanceledException));
+            || (exception is AggregateException several && several.Flatten().InnerExceptions is { Count: > 0 } all
+                && all.All(e => e is OperationCanceledException));
 
         /// <summary>Gives the start of an exception's message, on one line.</summary>
         /// <returns>
