@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Numerics;
 using BrutalEngine.Assets;
 using BrutalEngine.Assets.Loaders;
 using BrutalEngine.Rendering2D;
@@ -61,11 +62,11 @@ public sealed class Tileset
     public TextureAsset? Texture { get; }
 
     /// <summary>Gets the texture's width in texels, as it was when the tileset was made.</summary>
-    /// <value>1 or more. The grid was checked against it.</value>
+    /// <value>1 or more. The grid was checked against it, and <see cref="GetUv"/> divides by it.</value>
     public int TextureWidth { get; }
 
     /// <summary>Gets the texture's height in texels, as it was when the tileset was made.</summary>
-    /// <value>1 or more. The grid was checked against it.</value>
+    /// <value>1 or more. The grid was checked against it, and <see cref="GetUv"/> divides by it.</value>
     public int TextureHeight { get; }
 
     /// <summary>Gets how wide a tile is, in texels.</summary>
@@ -143,6 +144,32 @@ public sealed class Tileset
             TileWidth,
             TileHeight);
     }
+
+    /// <summary>Gets where a tile lies in its texture, in texture coordinates: 0 to 1 on both axes, y-down.</summary>
+    /// <param name="tile">The tile's id, 0 to <see cref="TileCount"/> - 1.</param>
+    /// <returns>
+    /// The rectangle of <see cref="GetTexels"/>, divided by <see cref="TextureWidth"/> and <see cref="TextureHeight"/>.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException">The tileset doesn't have the tile. The message names both.</exception>
+    /// <remarks>
+    /// <para>
+    /// Each of the four edges is the exact quotient, rounded once to the nearest <see cref="float"/>, so two tiles that touch
+    /// have the same edge between them. The rectangle keeps the differences of these edges, its width and height, and
+    /// <see cref="Rect2D.MaxX"/> and <see cref="Rect2D.MaxY"/> add them again. That sum can be one step of
+    /// <see cref="float"/> beside the next tile's <see cref="Rect2D.X"/> or <see cref="Rect2D.Y"/>. It's equal in a texture
+    /// whose size is a power of two, and exactly 1 for a tile that ends at the texture's edge.
+    /// </para>
+    /// <para>This is so for sizes up to 16,777,216 texels, which is far more than graphics devices allow.</para>
+    /// </remarks>
+    public Rect2D GetUv(int tile)
+    {
+        TexelRect texels = GetTexels(tile);
+        return Rect2D.FromMinMax(
+            new Vector2(Edge(texels.X, TextureWidth), Edge(texels.Y, TextureHeight)),
+            new Vector2(Edge(texels.X + texels.Width, TextureWidth), Edge(texels.Y + texels.Height, TextureHeight)));
+    }
+
+    private static float Edge(int texel, int size) => (float)((double)texel / size);
 
     private void CheckTile(int tile)
     {

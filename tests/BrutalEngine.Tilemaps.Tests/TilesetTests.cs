@@ -71,6 +71,34 @@ public sealed class TilesetTests
         Assert.Equal(new TexelRect(x, y, 16, 24), Tileset.Create(_sheet).GetTexels(tile));
     }
 
+    // Worked out with fractions: the start and the end divided by the size, each rounded to a float, and their difference.
+    [Theory]
+    [InlineData(100, 16, 3, 5, 1, 0.24f, 0.16000001f)] // 24 to 40
+    [InlineData(100, 16, 3, 5, 3, 0.66f, 0.15999997f)] // 66 to 82
+    [InlineData(44, 8, 1, 0, 0, 0.022727273f, 0.18181819f)] // 1 to 9
+    [InlineData(44, 8, 1, 0, 1, 0.20454545f, 0.18181817f)] // 9 to 17
+    [InlineData(16_777_219, 4_093, 0, 0, 1, 0.00024396177f, 0.00024396177f)] // a size that a float doesn't hold
+    [InlineData(16_777_219, 4_093, 0, 0, 3, 0.0007318853f, 0.00024396175f)]
+    public void GetUv_RoundsEachEdgeOnce(int size, int tileSize, int margin, int spacing, int tile, float start, float length)
+    {
+        // One row of tiles and one column.
+        Rect2D across = Tileset.Create(Sheet(size, margin + tileSize, tileSize, tileSize, margin, spacing)).GetUv(tile);
+        Rect2D down = Tileset.Create(Sheet(margin + tileSize, size, tileSize, tileSize, margin, spacing)).GetUv(tile);
+
+        Assert.Equal((start, length), (across.X, across.Width));
+        Assert.Equal((start, length), (down.Y, down.Height));
+    }
+
+    [Fact]
+    public void GetUv_FarEdge_CanBeOneStepBesideTheNeighbour()
+    {
+        // The two tiles touch at texel 9 of 44.
+        var tileset = Tileset.Create(Sheet(44, 44, 8, 8, 1, 0));
+
+        Assert.Equal((0.20454547f, 0.20454545f), (tileset.GetUv(0).MaxX, tileset.GetUv(1).X));
+        Assert.Equal((0.20454547f, 0.20454545f), (tileset.GetUv(0).MaxY, tileset.GetUv(tileset.Columns).Y));
+    }
+
     [Fact]
     public void RandomGrids_CoverWithoutOverlap()
     {
@@ -95,8 +123,30 @@ public sealed class TilesetTests
                     Assert.False(covered[texel], "Two tiles share a texel.");
                     covered[texel] = true;
                 }
+
+                AssertUv(tileset, tile, texels);
             }
         });
+    }
+
+    [Fact]
+    public void ExactFit_EndsAtOne()
+    {
+        for (int tile = 1; tile <= 24; tile++)
+        {
+            for (int tiles = 1; tiles <= 24; tiles++)
+            {
+                for (int gap = 0; gap <= 1; gap++)
+                {
+                    // As a margin and as spacing. The tiles are one texel higher than wide.
+                    var tileset = Tileset.Create(Sheet(tiles * (tile + gap), tiles * (tile + 1 + gap), tile, tile + 1, gap, gap));
+                    Rect2D last = tileset.GetUv(tileset.TileCount - 1);
+
+                    Assert.Equal(tiles * tiles, tileset.TileCount);
+                    Assert.Equal((1f, 1f), (last.MaxX, last.MaxY));
+                }
+            }
+        }
     }
 
     // The texture has room for tile 11, but the tileset ends before it.
@@ -113,10 +163,13 @@ public sealed class TilesetTests
             $"tileset 'a\\u000A{new string('g', 62)}...': tile is {tile}, expected 0 to 10 (the tileset has 11 tiles) (Parameter 'tile')");
 
         var tileset = Tileset.Create(options);
-        ArgumentOutOfRangeException thrown = ThrowsInAnotherCulture(() => _ = tileset.GetTexels(tile));
+        foreach (Action lookup in (Action[])[() => _ = tileset.GetTexels(tile), () => _ = tileset.GetUv(tile)])
+        {
+            ArgumentOutOfRangeException thrown = ThrowsInAnotherCulture(lookup);
 
-        Assert.Equal("tile", thrown.ParamName);
-        Assert.Equal(message, thrown.Message);
+            Assert.Equal("tile", thrown.ParamName);
+            Assert.Equal(message, thrown.Message);
+        }
     }
 
     [Fact]
@@ -138,7 +191,7 @@ public sealed class TilesetTests
     public void Lookups_FromSeveralThreads()
     {
         // The threads read tilesets that nobody has read before, and know from another one what to expect.
-        TexelRect[] expected = ReadAll(Tileset.Create(_sheet));
+        Reading[] expected = ReadAll(Tileset.Create(_sheet));
         Tileset[] tilesets = [.. Enumerable.Range(0, 200).Select(_ => Tileset.Create(_sheet))];
         using Barrier start = new(ThreadCount);
         ConcurrentQueue<string> failures = [];
@@ -186,6 +239,35 @@ public sealed class TilesetTests
         return axis.PowerOfTwo ? (int)BitOperations.RoundUpToPowerOf2((uint)texels) : texels;
     }
 
+    private static void AssertUv(Tileset tileset, int tile, TexelRect texels)
+    {
+        // A float holds these numbers exactly, so dividing floats gives the correctly rounded quotient.
+        float left = (float)texels.X / tileset.TextureWidth;
+        float top = (float)texels.Y / tileset.TextureHeight;
+        float right = (float)(texels.X + texels.Width) / tileset.TextureWidth;
+        float bottom = (float)(texels.Y + texels.Height) / tileset.TextureHeight;
+        Rect2D uv = tileset.GetUv(tile);
+        Assert.Equal(new Rect2D(left, top, right - left, bottom - top), uv);
+
+        int below = tile + tileset.Columns;
+        if (tileset.Spacing == 0 && (tile + 1) % tileset.Columns != 0 && tile + 1 < tileset.TileCount)
+        {
+            AssertTouch(uv.MaxX, tileset.GetUv(tile + 1).X, tileset.TextureWidth);
+        }
+
+        if (tileset.Spacing == 0 && below < tileset.TileCount)
+        {
+            AssertTouch(uv.MaxY, tileset.GetUv(below).Y, tileset.TextureHeight);
+        }
+    }
+
+    // At most one step of float apart, and equal in a texture whose size is a power of two.
+    private static void AssertTouch(float edge, float neighbour, int size)
+    {
+        bool exact = BitOperations.IsPow2(size);
+        Assert.InRange(edge, exact ? neighbour : MathF.BitDecrement(neighbour), exact ? neighbour : MathF.BitIncrement(neighbour));
+    }
+
     // A culture that writes numbers its own way: a message must not depend on it.
     private static ArgumentOutOfRangeException ThrowsInAnotherCulture(Action lookup)
     {
@@ -211,12 +293,16 @@ public sealed class TilesetTests
             foreach (Tileset tileset in tilesets)
             {
                 int tile = i % 12;
-                checksum += tileset.GetTexels(tile).X;
+                checksum += tileset.GetTexels(tile).X + tileset.GetUv(tile).MaxY;
             }
         }
 
         return checksum;
     }
 
-    private static TexelRect[] ReadAll(Tileset tileset) => [.. Enumerable.Range(0, tileset.TileCount).Select(tileset.GetTexels)];
+    private static Reading[] ReadAll(Tileset tileset) =>
+        [.. Enumerable.Range(0, tileset.TileCount).Select(tile => new Reading(tileset.GetTexels(tile), tileset.GetUv(tile)))];
+
+    // What the lookups say about one tile.
+    private readonly record struct Reading(TexelRect Texels, Rect2D Uv);
 }

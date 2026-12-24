@@ -148,6 +148,7 @@ BrutalEngine.Tilemaps.TileTransform.None = 0 -> BrutalEngine.Tilemaps.TileTransf
 BrutalEngine.Tilemaps.Tileset
 BrutalEngine.Tilemaps.Tileset.Columns.get -> int
 BrutalEngine.Tilemaps.Tileset.GetTexels(int tile) -> BrutalEngine.Rendering2D.TexelRect
+BrutalEngine.Tilemaps.Tileset.GetUv(int tile) -> BrutalEngine.Rendering2D.Rect2D
 BrutalEngine.Tilemaps.Tileset.Margin.get -> int
 BrutalEngine.Tilemaps.Tileset.Name.get -> string!
 BrutalEngine.Tilemaps.Tileset.OffsetX.get -> int
