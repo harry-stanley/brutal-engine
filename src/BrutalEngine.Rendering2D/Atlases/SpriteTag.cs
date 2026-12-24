@@ -7,7 +7,11 @@ namespace BrutalEngine.Rendering2D.Atlases;
 /// <param name="FromRegion">The index of the tag's first region in its atlas.</param>
 /// <param name="ToRegion">The index of the tag's last region in its atlas, which is part of the tag.</param>
 /// <param name="Direction">The order in which the regions play.</param>
-/// <param name="Repeat">How many times the animation plays; 0 repeats it for ever.</param>
+/// <param name="Repeat">
+/// How many times the animation plays; 0 repeats it for ever. A ping-pong counts each direction as one time, as Aseprite
+/// does: with <see cref="SpriteTagDirection.PingPong"/>, 1 plays from the first region to the last and stops there, and 2
+/// plays there and back.
+/// </param>
 /// <remarks>
 /// <para>
 /// This type checks nothing and stores every value as given: checking a tag is left to the atlas reader, the code that

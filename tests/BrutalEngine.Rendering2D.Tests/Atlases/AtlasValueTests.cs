@@ -143,7 +143,7 @@ public sealed class AtlasValueTests
             checksum += (region.Equals(other) ? 1 : 0) + (region == other ? 1 : 0) + (region != other ? 1 : 0);
             checksum += (region.Equals(boxedRegion) ? 1 : 0) + (region.GetHashCode() & 0xFF);
 
-            SpriteTag tag = new(i, 5, SpriteTagDirection.PingPong, 3);
+            SpriteTag tag = default(SpriteTag) with { FromRegion = i, ToRegion = 5, Direction = SpriteTagDirection.PingPong, Repeat = 3 };
             SpriteTag otherTag = new(2, 5, SpriteTagDirection.PingPong, 3);
             (int from, int to, SpriteTagDirection direction, int repeat) = tag;
             checksum += from + to + (int)direction + repeat;
