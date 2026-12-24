@@ -35,7 +35,8 @@ public sealed record RebindRequest
 
     /// <summary>
     /// The controls that the operation ignores, for example those that the game keeps for itself. They match a key as in
-    /// <see cref="CancelControls"/>, and a control in both lists cancels.
+    /// <see cref="CancelControls"/>, and a control in both lists cancels. The modifiers of the slot's own binding are ignored
+    /// without being here.
     /// </summary>
     /// <value>Default, empty. Only controls that read as a button (<see cref="InputControl.IsButtonLike"/>).</value>
     public IReadOnlyList<InputControl> ExcludedControls { get; init; } = [];

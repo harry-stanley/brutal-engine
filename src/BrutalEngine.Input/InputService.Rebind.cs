@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BrutalEngine.Core;
 
 namespace BrutalEngine.Input;
@@ -21,6 +22,10 @@ public sealed partial class InputService
     /// and any other control completes it. A press is a key or mouse button that goes down, or a whole notch of the wheel, to
     /// which a part from before the call counts. What is down at the call has to be released first. Key repeats, motion and
     /// keys that have no control in <see cref="RebindRequest.KeyMode"/> are ignored.
+    /// </para>
+    /// <para>
+    /// A modifier of the slot's own binding is ignored like an excluded control, a key by its scancode and by its keycode alike.
+    /// So for a binding on Ctrl and S the player can press the new key with Ctrl or without it.
     /// </para>
     /// <para>
     /// While it listens every action reads idle, as if the context stack were empty: <see cref="Frame"/> keeps what it read
@@ -78,7 +83,8 @@ public sealed partial class InputService
         }
 
         // First the new one: without the memory for it, one that has completed keeps its control.
-        RebindOperation next = new(this, copy);
+        IReadOnlyList<InputBinding> bindings = ActionTable.Find(Bindings, action)!.Bindings;
+        RebindOperation next = new(this, copy, copy.Slot.Binding < bindings.Count ? bindings[copy.Slot.Binding].Modifiers : []);
         _rebind?.Cancel();
         _rebind = next;
         GiveStackTo(_evaluator);

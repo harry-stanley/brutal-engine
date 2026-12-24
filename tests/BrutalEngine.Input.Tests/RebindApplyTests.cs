@@ -8,7 +8,7 @@ using static BrutalEngine.Input.Tests.ButtonRig;
 
 namespace BrutalEngine.Input.Tests;
 
-public sealed class RebindApplyTests
+public sealed partial class RebindApplyTests
 {
     // "full" has the 16 bindings an action can have, "pair" two with a modifier in the second.
     private const string Actions = "game: jump key:Space; full " + Sixteen + "; pair key:Q or key:Lctrl key:S; steer axis1d=key:A,key:D;"

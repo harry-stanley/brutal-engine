@@ -27,16 +27,19 @@ public sealed class RebindOperation
 {
     private readonly InputService _service;
     private readonly RebindRequest _request;
+    private readonly IReadOnlyList<InputControl> _modifiers;
     private RebindState _state;
     private InputControl _control;
 
     /// <summary>Creates an operation that listens. Doesn't check the thread.</summary>
     /// <param name="service">The service it belongs to.</param>
     /// <param name="request">The request, checked, with lists of its own.</param>
-    internal RebindOperation(InputService service, RebindRequest request)
+    /// <param name="modifiers">The modifiers of the slot's binding, which it can't have as its control. Kept, not copied.</param>
+    internal RebindOperation(InputService service, RebindRequest request, IReadOnlyList<InputControl> modifiers)
     {
         _service = service;
         _request = request;
+        _modifiers = modifiers;
     }
 
     /// <summary>
@@ -122,7 +125,7 @@ public sealed class RebindOperation
         {
             End(RebindState.Cancelled, default);
         }
-        else if (control != default && !Has(_request.ExcludedControls, control, otherName))
+        else if (control != default && !Has(_modifiers, control, otherName) && !Has(_request.ExcludedControls, control, otherName))
         {
             End(RebindState.Completed, control);
         }
