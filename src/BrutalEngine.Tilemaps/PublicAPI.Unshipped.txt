@@ -150,6 +150,7 @@ BrutalEngine.Tilemaps.Tilemap.ChunkSize.get -> int
 BrutalEngine.Tilemaps.Tilemap.GetTileset(int index) -> BrutalEngine.Tilemaps.Tileset!
 BrutalEngine.Tilemaps.Tilemap.Name.get -> string!
 BrutalEngine.Tilemaps.Tilemap.PixelsPerUnit.get -> float
+BrutalEngine.Tilemaps.Tilemap.ReplaceTileset(int index, BrutalEngine.Tilemaps.Tileset! tileset) -> void
 BrutalEngine.Tilemaps.Tilemap.TileHeight.get -> int
 BrutalEngine.Tilemaps.Tilemap.TileWidth.get -> int
 BrutalEngine.Tilemaps.Tilemap.Tilemap(BrutalEngine.Tilemaps.TilemapOptions! options) -> void

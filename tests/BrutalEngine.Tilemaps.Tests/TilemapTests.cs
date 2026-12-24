@@ -72,10 +72,64 @@ public sealed class TilemapTests
             CultureInfo.InvariantCulture,
             $"tilemap 'a\\u000Ab': index is {index}, expected at least 0 and below TilesetCount, which is {count} (Parameter 'index')");
 
-        ArgumentOutOfRangeException thrown = ThrowsInAnotherCulture<ArgumentOutOfRangeException>(() => _ = map.GetTileset(index));
+        // The index is checked before the tileset.
+        foreach (Action call in (Action[])[() => _ = map.GetTileset(index), () => map.ReplaceTileset(index, null!)])
+        {
+            ArgumentOutOfRangeException thrown = ThrowsInAnotherCulture<ArgumentOutOfRangeException>(call);
 
-        Assert.Equal("index", thrown.ParamName);
-        Assert.Equal(message, thrown.Message);
+            Assert.Equal("index", thrown.ParamName);
+            Assert.Equal(message, thrown.Message);
+        }
+    }
+
+    // Tiles of 16 x 24 texels, 8 of them, and another tileset with one, two or three differences.
+    [Theory]
+    [InlineData(7, 16, 24, "TileCount 7", 8)]
+    [InlineData(8, 15, 24, "TileWidth 15", 16)]
+    [InlineData(8, 16, 23, "TileHeight 23", 24)]
+    [InlineData(7, 15, 23, "TileCount 7", 8)]
+    [InlineData(8, 15, 23, "TileWidth 15", 16)]
+    public void ReplaceTileset_NeedsTheSameShape(int count, int width, int height, string difference, int expected)
+    {
+        Tileset[] given = [Tileset.Create(_sheet), Tileset.Create(_sheet with { Name = "old\n" }), Tileset.Create(_sheet)];
+        Tilemap map = Map(given);
+        var other = Tileset.Create(_sheet with { Name = "new" + new string('g', 62), TileCount = count, TileWidth = width, TileHeight = height });
+
+        ArgumentException thrown = ThrowsInAnotherCulture<ArgumentException>(() => map.ReplaceTileset(1, other));
+
+        Assert.Equal("tileset", thrown.ParamName);
+        Assert.Equal(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"tilemap 'a\\u000Ab': tileset 'new{new string('g', 61)}...' has the {difference}, but tileset 1, 'old\\u000A', has {expected}; both have to be equal to replace it (Parameter 'tileset')"),
+            thrown.Message);
+        Assert.Equal(given, Enumerable.Range(0, 3).Select(map.GetTileset));
+    }
+
+    [Fact]
+    public void ReplaceTileset_PutsItInPlace()
+    {
+        Tileset[] given = [Tileset.Create(_sheet), Tileset.Create(_sheet), Tileset.Create(_sheet)];
+        Tilemap map = Map(given);
+
+        // As many tiles of the same size, and everything else is another.
+        var other = Tileset.Create(TilesetTests.Sheet(200, 100, 16, 24, 1, 2) with
+        {
+            Name = "snow",
+            Columns = 3,
+            TileCount = 8,
+            OffsetX = 1,
+            OffsetY = 2,
+            Tiles = [new TileDefinition { Tile = 1 }],
+        });
+        map.ReplaceTileset(1, other);
+        map.ReplaceTileset(2, given[2]);
+
+        Assert.Equal([given[0], other, given[2]], Enumerable.Range(0, 3).Select(map.GetTileset));
+
+        // Null isn't a tileset, and changes nothing.
+        Assert.Equal("tileset", Assert.Throws<ArgumentNullException>(() => map.ReplaceTileset(1, null!)).ParamName);
+        Assert.Same(other, map.GetTileset(1));
     }
 
     // The name breaks a line, which a message must not.

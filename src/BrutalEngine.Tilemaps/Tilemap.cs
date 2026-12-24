@@ -87,12 +87,40 @@ public sealed class Tilemap
 
     /// <summary>Gets a tileset.</summary>
     /// <param name="index">The tileset's index, from 0 and below <see cref="TilesetCount"/>.</param>
-    /// <returns>The tileset itself, not a copy.</returns>
+    /// <returns>The tileset itself, not a copy: the one from the options, or the last one that replaced it.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative or not below <see cref="TilesetCount"/>.</exception>
     public Tileset GetTileset(int index)
     {
         CheckIndex(index);
         return _tilesets[index];
+    }
+
+    /// <summary>
+    /// Puts another tileset in the place of one, for example after its texture was made again. Every tile keeps its id and
+    /// its size.
+    /// </summary>
+    /// <param name="index">The index of the tileset to replace, from 0 and below <see cref="TilesetCount"/>.</param>
+    /// <param name="tileset">
+    /// The new tileset. Its <see cref="Tileset.TileCount"/>, <see cref="Tileset.TileWidth"/> and
+    /// <see cref="Tileset.TileHeight"/> are those of the old one. Everything else may differ, such as its name, its texture,
+    /// its margin and its definitions. It can be the old one itself.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative or not below <see cref="TilesetCount"/>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="tileset"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// The new tileset has another number of tiles, or tiles of another size. The message names both tilesets and the first
+    /// difference, in the order count, width, height.
+    /// </exception>
+    /// <remarks>When this throws, the map keeps the old tileset.</remarks>
+    public void ReplaceTileset(int index, Tileset tileset)
+    {
+        CheckIndex(index);
+        ArgumentNullException.ThrowIfNull(tileset);
+        Tileset old = _tilesets[index];
+        CheckSame(nameof(tileset.TileCount), tileset.TileCount, old.TileCount, index, tileset);
+        CheckSame(nameof(tileset.TileWidth), tileset.TileWidth, old.TileWidth, index, tileset);
+        CheckSame(nameof(tileset.TileHeight), tileset.TileHeight, old.TileHeight, index, tileset);
+        _tilesets[index] = tileset;
     }
 
     private static void CheckTileSize(TilemapOptions options, string member, int texels)
@@ -136,6 +164,18 @@ public sealed class Tilemap
             throw new ArgumentOutOfRangeException(
                 nameof(index),
                 TilemapStorage.Message(_storage, $"index is {index}, expected at least 0 and below TilesetCount, which is {_tilesets.Length}"));
+        }
+    }
+
+    private void CheckSame(string member, int given, int expected, int index, Tileset tileset)
+    {
+        if (given != expected)
+        {
+            throw new ArgumentException(
+                TilemapStorage.Message(
+                    _storage,
+                    $"tileset '{TileLayerOptions.Shown(tileset.Name)}' has the {member} {given}, but tileset {index}, '{TileLayerOptions.Shown(_tilesets[index].Name)}', has {expected}; both have to be equal to replace it"),
+                nameof(tileset));
         }
     }
 }
