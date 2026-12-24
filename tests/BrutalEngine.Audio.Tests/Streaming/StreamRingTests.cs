@@ -65,7 +65,8 @@ public sealed class StreamRingTests : IDisposable
                 cutRooms += room.Length < Math.Min(asked, free) * channels ? 1 : 0;
                 for (int i = 0; i < room.Length; i++)
                 {
-                    room[i] = (written * channels) + i;
+                    long sample = (written * channels) + i;
+                    room[i] = sample;
                 }
 
                 // Nothing is seen before it is published.
@@ -87,7 +88,9 @@ public sealed class StreamRingTests : IDisposable
                 int wrong = 0;
                 for (int i = 0; i < destination.Length; i++)
                 {
-                    wrong += destination[i] == (i < frames * channels ? (read * channels) + i : -1f) ? 0 : 1;
+                    long sample = (read * channels) + i;
+                    float expected = i < frames * channels ? sample : -1f;
+                    wrong += destination[i].Equals(expected) ? 0 : 1;
                 }
 
                 Assert.Equal(0, wrong);
