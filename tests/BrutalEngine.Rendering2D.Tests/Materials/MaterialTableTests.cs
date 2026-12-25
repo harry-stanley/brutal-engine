@@ -49,6 +49,19 @@ public sealed class MaterialTableTests
             Enumerable.Range(0, 4).Select(_ => table.Add("x")));
     }
 
+    [Fact]
+    public void Add_ManyFreed_TakesEachSlotOnce()
+    {
+        // More than 255 free slots, so both bytes of an index count.
+        MaterialTable<string> table = new(4096);
+        MaterialHandle[] handles = [.. Enumerable.Range(0, 300).Select(_ => table.Add("first"))];
+        Assert.All(handles, handle => Assert.True(table.Remove(handle)));
+
+        Assert.Equal(
+            Enumerable.Range(1, 300).Select(i => new MaterialHandle((ushort)(301 - i), 2)),
+            Enumerable.Range(0, 300).Select(_ => table.Add("second")));
+    }
+
     // In a table of 64 slots with the entry (1:2), whose slot had one before it, and the free slot 2, next used as (2:2).
     [Theory]
     [InlineData(0, 0)]
@@ -56,6 +69,7 @@ public sealed class MaterialTableTests
     [InlineData(1, 0)]
     [InlineData(1, 1)]
     [InlineData(1, 3)]
+    [InlineData(1, 258)]
     [InlineData(2, 1)]
     [InlineData(2, 2)]
     [InlineData(3, 0)]
@@ -213,8 +227,13 @@ public sealed class MaterialTableTests
             // Up to 100 entries, so some tables grow, with one to four generations a slot.
             PCG pcg = new(stream, Seed);
             int maxMaterials = 1 + Next(pcg, 100);
-            MaterialTable<string> table = new(maxMaterials, (ushort)(ushort.MaxValue - Next(pcg, 4)));
+            ushort first = (ushort)(ushort.MaxValue - Next(pcg, 4));
+            MaterialTable<string> table = new(maxMaterials, first);
             Dictionary<MaterialHandle, string> model = [];
+
+            // The free slots as their next handles, the one freed last on top, and the lowest index never used.
+            Stack<MaterialHandle> free = [];
+            ushort unused = 1;
             List<MaterialHandle> given = [];
             HashSet<MaterialHandle> distinct = [default];
             for (int step = 0; step < 400; step++)
@@ -229,7 +248,9 @@ public sealed class MaterialTableTests
                         continue;
                     }
 
+                    MaterialHandle expected = free.Count > 0 ? free.Pop() : new MaterialHandle(unused++, first);
                     MaterialHandle handle = table.Add(at);
+                    Assert.True(expected == handle, $"{at}: {handle}, expected {expected}");
                     Assert.True(distinct.Add(handle), $"{at}: {handle} was given before.");
                     reused += given.Exists(other => other.Index == handle.Index) ? 1 : 0;
                     given.Add(handle);
@@ -242,6 +263,10 @@ public sealed class MaterialTableTests
                     bool isLive = model.Remove(handle);
                     Assert.True(isLive == table.Remove(handle), $"{at}: {handle}");
                     retired += isLive && handle.Generation == ushort.MaxValue ? 1 : 0;
+                    if (isLive && handle.Generation != ushort.MaxValue)
+                    {
+                        free.Push(new MaterialHandle(handle.Index, (ushort)(handle.Generation + 1)));
+                    }
                 }
 
                 Assert.True(model.Count == table.Count, at);
