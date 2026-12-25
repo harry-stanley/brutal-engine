@@ -186,6 +186,10 @@ BrutalEngine.Input.InputRecording.FrameCount.get -> long
 BrutalEngine.Input.InputRecording.MapHash.get -> System.ReadOnlySpan<byte>
 BrutalEngine.Input.InputRecording.ToBytes() -> byte[]!
 BrutalEngine.Input.InputReplayer
+BrutalEngine.Input.InputReplayer.Dispose() -> void
+BrutalEngine.Input.InputReplayer.FrameIndex.get -> long
+BrutalEngine.Input.InputReplayer.IsFinished.get -> bool
+BrutalEngine.Input.InputReplayer.NextFrame() -> BrutalEngine.Input.ReplayFrame
 BrutalEngine.Input.InputService
 BrutalEngine.Input.InputService.ApplyUserBindings(BrutalEngine.Input.UserBindings! bindings) -> BrutalEngine.Input.UserBindingsReport!
 BrutalEngine.Input.InputService.BeginFixedStep() -> void
@@ -282,6 +286,11 @@ BrutalEngine.Input.RebindState.Applied = 3 -> BrutalEngine.Input.RebindState
 BrutalEngine.Input.RebindState.Cancelled = 2 -> BrutalEngine.Input.RebindState
 BrutalEngine.Input.RebindState.Completed = 1 -> BrutalEngine.Input.RebindState
 BrutalEngine.Input.RebindState.Listening = 0 -> BrutalEngine.Input.RebindState
+BrutalEngine.Input.ReplayFrame
+BrutalEngine.Input.ReplayFrame.Events.get -> BrutalEngine.Platform.PlatformEventBatch
+BrutalEngine.Input.ReplayFrame.FixedSteps.get -> int
+BrutalEngine.Input.ReplayFrame.FrameDelta.get -> System.TimeSpan
+BrutalEngine.Input.ReplayFrame.ReplayFrame() -> void
 BrutalEngine.Input.UserBindings
 BrutalEngine.Input.UserBindings.MapName.get -> string!
 BrutalEngine.Input.UserBindings.Overrides.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Input.BindingOverride>!

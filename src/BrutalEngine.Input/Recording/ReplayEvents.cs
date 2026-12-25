@@ -45,7 +45,7 @@ internal sealed class ReplayEvents
     /// <summary>Makes the batch of a frame.</summary>
     /// <param name="frame">The frame, one of the recording that this was made for.</param>
     /// <returns>The batch, which is valid until the next call.</returns>
-    internal PlatformEventBatch BatchOf(in RecordingFrames frame)
+    internal PlatformEventBatch BatchOf(scoped in RecordingFrames frame)
     {
         _buffer.Clear();
         for (int at = 0; at < frame.Events.Length; at += RecordingFormat.EventSize)

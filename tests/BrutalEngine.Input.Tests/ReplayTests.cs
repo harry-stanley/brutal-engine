@@ -178,12 +178,10 @@ public sealed partial class ReplayTests
         InputRecording recording = recorder.ToRecording();
         ButtonRig rig = Rig(new(window));
         InputReplayer replayer = InputReplayer.Create(rig.Service, recording).Value;
-        RecordingFrames walked = recording.Frames;
         for (int i = 0; i < frames.Length; i++)
         {
-            Assert.True(walked.MoveNext());
-            PlatformEventBatch batch = replayer.Events.BatchOf(in walked);
-            rig.Service.BeginFrame(batch, walked.FrameDelta);
+            PlatformEventBatch batch = replayer.NextFrame().Events;
+            rig.Service.BeginFrame(batch, TimeSpan.Zero);
 
             Assert.Equal((frames[i], reads[i]), (frames[i], ReadsOf(rig)));
 
@@ -290,12 +288,14 @@ public sealed partial class ReplayTests
         }).ToRecording().ToBytes()).Value;
     }
 
+    private static string Invariant(MouseSnapshot mouse) => FormattableString.Invariant($"{mouse.Position} {mouse.Buttons} {mouse.IsInWindow}");
+
     // What a game reads: both views of every action, the raw state, the text and the stack.
     private static string ReadsOf(ButtonRig rig) => string.Join(
         " | ",
         [
             .. _actions.Select(action => $"{action} {rig[action]} / {rig.Fixed(action)}"),
-            rig.Stack, rig.Service.Mouse, string.Join(' ', Enumerable.Range(1, 511).Select(key => (Scancode)key).Where(rig.Service.IsKeyDown)),
+            rig.Stack, Invariant(rig.Service.Mouse), string.Join(' ', Enumerable.Range(1, 511).Select(key => (Scancode)key).Where(rig.Service.IsKeyDown)),
             Encoding.UTF8.GetString(rig.Service.Text), rig.Service.WantsTextInput,
         ]);
 }

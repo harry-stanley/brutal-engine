@@ -7,7 +7,7 @@ namespace BrutalEngine.Input.Recording;
 /// Walks the frames of an <see cref="InputRecording"/>, the first one first. The bytes have been checked or come from the
 /// writer, so it checks nothing. Allocates nothing. Its properties are those of the frame that the last
 /// <see cref="MoveNext"/> went to, and mean nothing before the first call and after one that returned
-/// <see langword="false"/>.
+/// <see langword="false"/>, except for <see cref="BytesLeft"/>.
 /// </summary>
 internal ref struct RecordingFrames
 {
@@ -22,6 +22,18 @@ internal ref struct RecordingFrames
         int startSize = BinaryPrimitives.ReadInt32LittleEndian(recording[RecordingFormat.StartSizeOffset..]);
         _rest = recording[(RecordingFormat.HeaderSize + startSize)..^RecordingFormat.HashSize];
     }
+
+    /// <summary>Goes on where another walk of the same recording was.</summary>
+    /// <param name="recording">The bytes of the recording.</param>
+    /// <param name="bytesLeft">The other one's <see cref="BytesLeft"/>.</param>
+    internal RecordingFrames(ReadOnlySpan<byte> recording, int bytesLeft)
+    {
+        ReadOnlySpan<byte> frames = recording[..^RecordingFormat.HashSize];
+        _rest = frames[^bytesLeft..];
+    }
+
+    /// <summary>The size of the frames that <see cref="MoveNext"/> hasn't gone to yet.</summary>
+    internal readonly int BytesLeft => _rest.Length;
 
     /// <summary>The frame's events, 40 bytes each, as the format's table has them.</summary>
     internal ReadOnlySpan<byte> Events { get; private set; }

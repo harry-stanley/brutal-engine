@@ -9,6 +9,9 @@ namespace BrutalEngine.Input;
 // Starting from the state of a recording.
 public sealed partial class InputService
 {
+    // The one that replays now. The service doesn't keep it once its last frame is given out, so that its buffer can go too.
+    private InputReplayer? _replayer;
+
     /// <summary>
     /// Takes the state that a recording starts with, as <see cref="InputReplayer.Create"/> documents it. Doesn't check the thread.
     /// </summary>
@@ -59,7 +62,7 @@ public sealed partial class InputService
         BindingOverride[] overrides = [.. changes.Overrides];
         InputMapDefinition bindings = BindingOverrides.PutOn(_map.Definition, overrides);
         ActionEvaluator evaluator = new(bindings, _actions);
-        InputReplayer replayer = new(new ReplayEvents(recording.Frames, _devices.Window));
+        InputReplayer replayer = new(this, recording, new ReplayEvents(recording.Frames, _devices.Window));
 
         _overrides = overrides;
         _keptEntries = [];
@@ -70,7 +73,23 @@ public sealed partial class InputService
         GiveStackTo(evaluator);
         _evaluator = evaluator;
         Rebase();
+        _replayer = recording.FrameCount > 0 ? replayer : null;
         return replayer;
+    }
+
+    /// <summary>Whether a replayer is the one that replays now. Doesn't check the thread.</summary>
+    /// <param name="replayer">The replayer.</param>
+    /// <returns><see langword="false"/> once another one or another map has ended it, and after <see cref="EndReplay"/>.</returns>
+    internal bool IsReplayedBy(InputReplayer replayer) => _replayer == replayer;
+
+    /// <summary>Ends a replay, unless it has ended already. Doesn't check the thread.</summary>
+    /// <param name="replayer">The replayer.</param>
+    internal void EndReplay(InputReplayer replayer)
+    {
+        if (_replayer == replayer)
+        {
+            _replayer = null;
+        }
     }
 
     private static EngineError Refuse(FormattableString problem, ErrorKind kind = ErrorKind.InvalidData) =>
