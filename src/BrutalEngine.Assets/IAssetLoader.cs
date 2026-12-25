@@ -11,11 +11,11 @@ namespace BrutalEngine.Assets;
 /// <remarks>
 /// <para>
 /// A loader is registered with the asset database (<see cref="AssetDatabase.RegisterLoader"/>), which calls it to load the
-/// assets of its kind (<see cref="AssetDatabase.Load"/>). On the database's owner thread, a loader may read that database
-/// from <see cref="Load"/> and <see cref="Release"/>, but not change it: the members that do throw
-/// <see cref="System.InvalidOperationException"/> there. On a worker thread it can't call it at all: every member throws
-/// <see cref="Core.WrongThreadException"/>. A <see cref="Release"/> that the disposal of the database calls can't read it
-/// either.
+/// assets of its kind (<see cref="AssetDatabase.Load{T}(AssetId, AssetPriority)"/>). On the database's owner thread, a
+/// loader may read that database from <see cref="Load"/> and <see cref="Release"/>, but not change it: the members that do
+/// throw <see cref="System.InvalidOperationException"/> there. On a worker thread it can't call it at all: every member
+/// throws <see cref="Core.WrongThreadException"/>. A <see cref="Release"/> that the disposal of the database calls can't
+/// read it either.
 /// </para>
 /// <para>
 /// <b>Threads.</b> <see cref="Load"/> runs where <see cref="AssetLoaderTraits.Thread"/> says. With

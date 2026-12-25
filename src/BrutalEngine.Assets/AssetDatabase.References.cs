@@ -28,12 +28,12 @@ public sealed partial class AssetDatabase
     /// <typeparam name="T">The type of the asset's object.</typeparam>
     /// <param name="handle">A handle from this database.</param>
     /// <remarks>
-    /// Each reference, from here, <see cref="Load"/> or <see cref="LoadNow"/>, is given back with one call of
-    /// <see cref="Release"/>. This can't bring back an asset that has no references left; a load does.
+    /// Each reference, from here, <see cref="Load{T}(AssetId, AssetPriority)"/> or <see cref="LoadNow"/>, is given back
+    /// with one call of <see cref="Release"/>. This can't bring back an asset that has no references left; a load does.
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet{T}(AssetHandle{T}, out T)"/>.</exception>
     /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// The asset has no references left, so the caller kept its handle past the last <see cref="Release"/>; or it has
@@ -71,7 +71,7 @@ public sealed partial class AssetDatabase
     /// </remarks>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet{T}(AssetHandle{T}, out T)"/>.</exception>
     /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// The asset has no references left, or only those of assets that depend on it, so this is one call too many; or a
@@ -97,7 +97,7 @@ public sealed partial class AssetDatabase
     /// <returns>The count; 0 for an asset that is about to be unloaded (<see cref="Release"/>).</returns>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     /// <exception cref="ObjectDisposedException">The database is disposed.</exception>
-    /// <exception cref="ArgumentException">As for <see cref="TryGet"/>.</exception>
+    /// <exception cref="ArgumentException">As for <see cref="TryGet{T}(AssetHandle{T}, out T)"/>.</exception>
     /// <exception cref="StaleHandleException">No asset of this database has <paramref name="handle"/>.</exception>
     public int GetReferenceCount<T>(AssetHandle<T> handle)
         where T : class
@@ -107,9 +107,10 @@ public sealed partial class AssetDatabase
     }
 
     /// <summary>
-    /// Takes the results that have arrived from the worker threads, hands them what is queued (<see cref="Load"/>), and then
-    /// unloads the assets that have no references left, in the order in which they lost their last one. Call it once a
-    /// frame, at a point where nothing uses the object of an asset it has released.
+    /// Takes the results that have arrived from the worker threads, hands them what is queued
+    /// (<see cref="Load{T}(AssetId, AssetPriority)"/>), and then unloads the assets that have no references left, in the
+    /// order in which they lost their last one. Call it once a frame, at a point where nothing uses the object of an asset
+    /// it has released.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -119,7 +120,8 @@ public sealed partial class AssetDatabase
     /// asset is <see cref="AssetState.Loaded"/> or <see cref="AssetState.Failed"/> once its result is taken. When it has
     /// failed, so has everything that waits for it. Then the assets whose dependencies are loaded now, and those queued since
     /// the last call, are handed over: the ones of a higher priority first, each after what it depends on. A load since the
-    /// last call also raises what was handed over before and hasn't been started (<see cref="Load"/>).
+    /// last call also raises what was handed over before and hasn't been started
+    /// (<see cref="Load{T}(AssetId, AssetPriority)"/>).
     /// </para>
     /// <para>
     /// When a request fails, an asset that was looked up for it and still waits lets go of its own dependencies if nothing

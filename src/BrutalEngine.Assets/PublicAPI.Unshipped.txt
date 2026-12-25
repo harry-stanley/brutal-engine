@@ -16,6 +16,7 @@ BrutalEngine.Assets.AssetDatabase.GetId<T>(BrutalEngine.Assets.AssetHandle<T!> h
 BrutalEngine.Assets.AssetDatabase.GetReferenceCount<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> int
 BrutalEngine.Assets.AssetDatabase.GetState<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> BrutalEngine.Assets.AssetState
 BrutalEngine.Assets.AssetDatabase.Load<T>(BrutalEngine.Assets.AssetId id, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
+BrutalEngine.Assets.AssetDatabase.Load<T>(BrutalEngine.Assets.AssetRef<T!> reference, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.LoadNow<T>(BrutalEngine.Assets.AssetId id) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetDatabase.MountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> BrutalEngine.Core.Result
 BrutalEngine.Assets.AssetDatabase.ProcessCompletions() -> void
@@ -23,6 +24,7 @@ BrutalEngine.Assets.AssetDatabase.RegisterLoader<T>(BrutalEngine.Assets.IAssetLo
 BrutalEngine.Assets.AssetDatabase.Release<T>(BrutalEngine.Assets.AssetHandle<T!> handle) -> void
 BrutalEngine.Assets.AssetDatabase.Statistics.get -> BrutalEngine.Assets.AssetStatistics
 BrutalEngine.Assets.AssetDatabase.TryGet<T>(BrutalEngine.Assets.AssetHandle<T!> handle, out T? asset) -> bool
+BrutalEngine.Assets.AssetDatabase.TryGet<T>(BrutalEngine.Assets.AssetRef<T!> reference, out T? asset) -> bool
 BrutalEngine.Assets.AssetDatabase.TryGetKind(BrutalEngine.Assets.AssetId id, out BrutalEngine.Assets.AssetKind kind) -> bool
 BrutalEngine.Assets.AssetDatabase.UnmountPack(BrutalEngine.Assets.Packs.AssetPack! pack) -> void
 BrutalEngine.Assets.AssetDatabaseOptions
@@ -45,6 +47,7 @@ BrutalEngine.Assets.AssetGroup.Dispose() -> void
 BrutalEngine.Assets.AssetGroup.FailedCount.get -> int
 BrutalEngine.Assets.AssetGroup.IsComplete.get -> bool
 BrutalEngine.Assets.AssetGroup.Load<T>(BrutalEngine.Assets.AssetId id, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
+BrutalEngine.Assets.AssetGroup.Load<T>(BrutalEngine.Assets.AssetRef<T!> reference, BrutalEngine.Assets.AssetPriority priority = BrutalEngine.Assets.AssetPriority.Normal) -> BrutalEngine.Core.Result<BrutalEngine.Assets.AssetHandle<T!>>
 BrutalEngine.Assets.AssetGroup.LoadedCount.get -> int
 BrutalEngine.Assets.AssetGroup.Name.get -> string!
 BrutalEngine.Assets.AssetHandle<T>
@@ -105,6 +108,12 @@ BrutalEngine.Assets.AssetPriority
 BrutalEngine.Assets.AssetPriority.High = 1 -> BrutalEngine.Assets.AssetPriority
 BrutalEngine.Assets.AssetPriority.Low = -1 -> BrutalEngine.Assets.AssetPriority
 BrutalEngine.Assets.AssetPriority.Normal = 0 -> BrutalEngine.Assets.AssetPriority
+BrutalEngine.Assets.AssetRef<T>
+BrutalEngine.Assets.AssetRef<T>.AssetRef() -> void
+BrutalEngine.Assets.AssetRef<T>.AssetRef(BrutalEngine.Assets.AssetId id) -> void
+BrutalEngine.Assets.AssetRef<T>.Equals(BrutalEngine.Assets.AssetRef<T!> other) -> bool
+BrutalEngine.Assets.AssetRef<T>.Id.get -> BrutalEngine.Assets.AssetId
+BrutalEngine.Assets.AssetRef<T>.IsNone.get -> bool
 BrutalEngine.Assets.AssetReleaseReason
 BrutalEngine.Assets.AssetReleaseReason.DatabaseDisposed = 3 -> BrutalEngine.Assets.AssetReleaseReason
 BrutalEngine.Assets.AssetReleaseReason.DeviceLost = 2 -> BrutalEngine.Assets.AssetReleaseReason
@@ -223,6 +232,9 @@ override BrutalEngine.Assets.AssetKind.Equals(object? obj) -> bool
 override BrutalEngine.Assets.AssetKind.GetHashCode() -> int
 override BrutalEngine.Assets.AssetKind.ToString() -> string!
 override BrutalEngine.Assets.AssetLoaderTraits.GetHashCode() -> int
+override BrutalEngine.Assets.AssetRef<T>.Equals(object? obj) -> bool
+override BrutalEngine.Assets.AssetRef<T>.GetHashCode() -> int
+override BrutalEngine.Assets.AssetRef<T>.ToString() -> string!
 override BrutalEngine.Assets.AssetSource.GetHashCode() -> int
 override BrutalEngine.Assets.AssetStatistics.GetHashCode() -> int
 override BrutalEngine.Assets.ImportedAsset.Equals(object? obj) -> bool
@@ -258,6 +270,8 @@ static BrutalEngine.Assets.AssetKind.operator !=(BrutalEngine.Assets.AssetKind l
 static BrutalEngine.Assets.AssetKind.operator ==(BrutalEngine.Assets.AssetKind left, BrutalEngine.Assets.AssetKind right) -> bool
 static BrutalEngine.Assets.AssetLoaderTraits.operator !=(BrutalEngine.Assets.AssetLoaderTraits left, BrutalEngine.Assets.AssetLoaderTraits right) -> bool
 static BrutalEngine.Assets.AssetLoaderTraits.operator ==(BrutalEngine.Assets.AssetLoaderTraits left, BrutalEngine.Assets.AssetLoaderTraits right) -> bool
+static BrutalEngine.Assets.AssetRef<T>.operator !=(BrutalEngine.Assets.AssetRef<T!> left, BrutalEngine.Assets.AssetRef<T!> right) -> bool
+static BrutalEngine.Assets.AssetRef<T>.operator ==(BrutalEngine.Assets.AssetRef<T!> left, BrutalEngine.Assets.AssetRef<T!> right) -> bool
 static BrutalEngine.Assets.AssetSource.operator !=(BrutalEngine.Assets.AssetSource left, BrutalEngine.Assets.AssetSource right) -> bool
 static BrutalEngine.Assets.AssetSource.operator ==(BrutalEngine.Assets.AssetSource left, BrutalEngine.Assets.AssetSource right) -> bool
 static BrutalEngine.Assets.AssetStatistics.operator !=(BrutalEngine.Assets.AssetStatistics left, BrutalEngine.Assets.AssetStatistics right) -> bool

@@ -418,6 +418,7 @@ public sealed class LoadNowTests : IDisposable
     // is reported before both.
     [Theory]
     [InlineData("Load")]
+    [InlineData("Load by reference")]
     [InlineData("LoadNow")]
     [InlineData("RegisterLoader")]
     [InlineData("MountPack")]
@@ -445,6 +446,8 @@ public sealed class LoadNowTests : IDisposable
             Assert.True(_database.TryGetKind(Id(3), out _));
             Assert.True(_database.TryGet(bytes, out BytesAsset? asset));
             Assert.Same(asset, _database.Get(bytes));
+            Assert.True(_database.TryGet(new AssetRef<BytesAsset>(Id(2)), out BytesAsset? read));
+            Assert.Same(asset, read);
             Assert.Equal(Id(2), _database.GetId(bytes));
             Assert.Equal(1, _database.GetReferenceCount(bytes));
             Assert.Equal(AssetState.Loaded, _database.GetState(bytes));
@@ -452,10 +455,11 @@ public sealed class LoadNowTests : IDisposable
 
         AssetHandle<Hero> hero = _database.LoadNow<Hero>(Id(1)).Value;
 
+        string api = $"AssetDatabase.{member.Split(' ')[0]}";
         Assert.Equal(
-            $"AssetDatabase.{member} was called by a loader, but a loader can't change the asset database that is calling it.",
+            $"{api} was called by a loader, but a loader can't change the asset database that is calling it.",
             Assert.IsType<InvalidOperationException>(thrown).Message);
-        Assert.Equal($"AssetDatabase.{member}", Assert.IsType<WrongThreadException>(elsewhere).ApiName);
+        Assert.Equal(api, Assert.IsType<WrongThreadException>(elsewhere).ApiName);
         Assert.Same(Assert.Single(_heroes.Loaded), _database.Get(hero));
         Assert.Equal((1, 1), (References(1), References(2)));
 
@@ -469,6 +473,9 @@ public sealed class LoadNowTests : IDisposable
             {
                 case "Load":
                     _database.Load<BytesAsset>(Id(2), (AssetPriority)(valid ? 0 : 9)).ToResult().ThrowIfFailed();
+                    break;
+                case "Load by reference":
+                    _database.Load(new AssetRef<BytesAsset>(valid ? Id(2) : default)).ToResult().ThrowIfFailed();
                     break;
                 case "LoadNow":
                     _database.LoadNow<BytesAsset>(valid ? Id(2) : default).ToResult().ThrowIfFailed();

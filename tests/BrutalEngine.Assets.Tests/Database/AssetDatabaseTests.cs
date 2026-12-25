@@ -556,7 +556,7 @@ public sealed class AssetDatabaseTests : IDisposable
         // The counts, and what a load and, for a group that has ended, a dispose of it throw.
         static string Describe(AssetGroup group)
         {
-            Exception? thrown = Record.Exception(() => group.Load<Hero>(default));
+            Exception? thrown = Record.Exception(() => group.Load<Hero>(default(AssetId)));
             if (thrown is not null)
             {
                 group.Dispose();
@@ -681,6 +681,10 @@ public sealed class AssetDatabaseTests : IDisposable
             case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] Load[T](BrutalEngine.Assets.AssetId, BrutalEngine.Assets.AssetPriority)":
                 Assert.Equal(_loaded, database.Load<BytesAsset>(AssetId.Parse(TestPacks.ThirdId), (AssetPriority)(valid ? 1 : 2)).Value);
                 break;
+            case "BrutalEngine.Core.Result`1[BrutalEngine.Assets.AssetHandle`1[T]] Load[T](BrutalEngine.Assets.AssetRef`1[T], BrutalEngine.Assets.AssetPriority)":
+                AssetRef<BytesAsset> reference = new(AssetId.Parse(TestPacks.ThirdId));
+                Assert.Equal(_loaded, database.Load(valid ? reference : default, (AssetPriority)(valid ? 1 : 2)).Value);
+                break;
             case "BrutalEngine.Assets.AssetState GetState[T](BrutalEngine.Assets.AssetHandle`1[T])":
                 Assert.Equal(AssetState.Loaded, database.GetState(valid ? _loaded : default));
                 break;
@@ -689,6 +693,9 @@ public sealed class AssetDatabaseTests : IDisposable
                 break;
             case "Boolean TryGet[T](BrutalEngine.Assets.AssetHandle`1[T], T ByRef)":
                 Assert.True(database.TryGet(valid ? _loaded : default, out _));
+                break;
+            case "Boolean TryGet[T](BrutalEngine.Assets.AssetRef`1[T], T ByRef)":
+                Assert.True(database.TryGet(new AssetRef<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)), out _));
                 break;
             case "T Get[T](BrutalEngine.Assets.AssetHandle`1[T])":
                 Assert.NotNull(database.Get(valid ? _loaded : default));

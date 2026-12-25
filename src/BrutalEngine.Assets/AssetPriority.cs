@@ -1,7 +1,8 @@
 namespace BrutalEngine.Assets;
 
 /// <summary>
-/// Which of the queued assets are loaded first (<see cref="AssetDatabase.Load"/>, docs/design/assets.md section 3).
+/// Which of the queued assets are loaded first (<see cref="AssetDatabase.Load{T}(AssetId, AssetPriority)"/>,
+/// docs/design/assets.md section 3).
 /// </summary>
 public enum AssetPriority
 {
