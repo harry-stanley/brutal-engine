@@ -96,20 +96,9 @@ public static class UserBindingsFile
     public static Result Save(InputService input, VirtualFileSystem files, VfsPath path)
     {
         ThrowIfMisused(input, files, path, "UserBindingsFile.Save");
-        UserBindings bindings = input.CollectUserBindings();
-        if (bindings.Entries.Length > UserBindingsJson.MaxOverrides)
-        {
-            return TooMuch(bindings, $"{bindings.Entries.Length} overrides, expected at most {UserBindingsJson.MaxOverrides}");
-        }
-
-        byte[] json = bindings.ToJson();
-        return json.Length > UserBindingsJson.MaxBytes
-            ? TooMuch(bindings, $"{json.Length} bytes of JSON, expected at most {UserBindingsJson.MaxBytes}")
-            : files.WriteAllBytes(path, json);
+        Result<byte[]> json = input.CollectUserBindings().ToReadableJson();
+        return json.IsSuccess ? files.WriteAllBytes(path, json.Value) : json.Error;
     }
-
-    private static EngineError TooMuch(UserBindings bindings, FormattableString problem) =>
-        new(ErrorKind.InvalidData, $"user bindings of input map '{bindings.MapName}': {FormattableString.Invariant(problem)}");
 
     private static Result<UserBindings> Read(InputMap map, VirtualFileSystem files, VfsPath path)
     {

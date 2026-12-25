@@ -83,11 +83,14 @@ public sealed partial class InputService
 
     /// <summary><see cref="GetUserBindings"/> without the check of the thread.</summary>
     /// <returns>The bindings.</returns>
-    internal UserBindings CollectUserBindings()
+    internal UserBindings CollectUserBindings() => new(_map.Name, [.. CollectChanges(), .. _keptEntries]);
+
+    // What the player has changed, in the order of the map.
+    private List<UserBindingsEntry> CollectChanges()
     {
         Dictionary<(string, int, CompositePart), BindingOverride> changes =
             _overrides.ToDictionary(change => (change.Action, change.Binding, change.Part));
-        List<UserBindingsEntry> entries = new(_overrides.Length + _keptEntries.Length);
+        List<UserBindingsEntry> entries = new(_overrides.Length);
         foreach (InputActionDefinition action in ActionTable.ActionsOf(Bindings))
         {
             for (int binding = 0; binding < action.Bindings.Count; binding++)
@@ -102,7 +105,7 @@ public sealed partial class InputService
             }
         }
 
-        return new UserBindings(_map.Name, [.. entries, .. _keptEntries]);
+        return entries;
     }
 
     /// <summary>

@@ -130,6 +130,26 @@ public sealed class UserBindings
     /// </remarks>
     /// <returns>The JSON as UTF-8, in a new array on each call.</returns>
     public byte[] ToJson() => UserBindingsJsonWriter.Write(this);
+
+    /// <summary><see cref="ToJson"/>, unless <see cref="FromJson"/> would refuse the result.</summary>
+    /// <returns>
+    /// The JSON, or <see cref="ErrorKind.InvalidData"/> for more than 4,096 entries or more than 1 MiB of JSON.
+    /// </returns>
+    internal Result<byte[]> ToReadableJson()
+    {
+        if (_entries.Length > UserBindingsJson.MaxOverrides)
+        {
+            return TooMuch($"{_entries.Length} overrides, expected at most {UserBindingsJson.MaxOverrides}");
+        }
+
+        byte[] json = ToJson();
+        return json.Length > UserBindingsJson.MaxBytes
+            ? TooMuch($"{json.Length} bytes of JSON, expected at most {UserBindingsJson.MaxBytes}")
+            : json;
+    }
+
+    private EngineError TooMuch(FormattableString problem) =>
+        new(ErrorKind.InvalidData, $"user bindings of input map '{MapName}': {FormattableString.Invariant(problem)}");
 }
 
 /// <summary>An entry of a user-bindings file. An immutable value, safe to use from any thread.</summary>
