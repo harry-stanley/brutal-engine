@@ -163,7 +163,7 @@ public sealed class AssetsFolderTests : IDisposable
         }
 
         string[] nowhere = ["assets/.#hero.png", "assets/chain.png", "assets/far.png", "assets/loop.png", "assets/unclaimed.txt", "assets/z/lost.png"];
-        Assert.Equal(nowhere.Select(link => $"{link}: error BEC1015: it leads nowhere: a link whose target is missing or can't be reached"), rig.Lines.Where(l => l.Contains("BEC1015", StringComparison.Ordinal)));
+        Assert.Equal(nowhere.Select(link => $"{link}: error BEC1015: it can't be found: it was deleted, or is a link whose target is missing or can't be reached"), rig.Lines.Where(l => l.Contains("BEC1015", StringComparison.Ordinal)));
         Assert.Equal(["assets/ok1.shd", "assets/ok2.shd", "assets/ok3.shd"], rig.Lines.Where(l => l.Contains("BEC1014", StringComparison.Ordinal)).Select(l => l[..14]));
         Assert.Equal(locked ? 11 : 9, rig.Lines.Length);
         Assert.Equal(locked ? [] : ["hero.png", "ui/button.png"], scan.Sources.Select(s => s.Path.RelativePath));

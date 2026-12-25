@@ -41,8 +41,8 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
     /// <item><description>
     /// <c>BEC1015</c>: a folder that can't be listed or is a link (<see cref="CookFindings.MissingInput"/> when it is
     /// <c>res://</c> itself); a name that a <see cref="VfsPath"/> can't hold, unless it is a file's that would be passed over;
-    /// a source that is a link and leads nowhere; one whose sidecar's path would be too long; a folder with the name of a source's sidecar; and a sidecar that
-    /// can't be read.
+    /// a source that is a link and leads nowhere, or that is gone since its folder was listed; one whose sidecar's path would
+    /// be too long; a folder with the name of a source's sidecar; and a sidecar that can't be read.
     /// </description></item>
     /// <item><description>
     /// <c>BEC1002</c> and <c>BEC1006</c>: a sidecar that is malformed, or of a newer version. <c>BEC1004</c>: one whose
@@ -202,7 +202,7 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
             // First, so that no sidecar is made for a link that an editor uses as a lock and soon deletes.
             if (files.GetEntryKind(path).TryGetValue(out VfsEntryKind kind) && kind == VfsEntryKind.None)
             {
-                Report(path, "BEC1015", "it leads nowhere: a link whose target is missing or can't be reached");
+                Report(path, "BEC1015", "it can't be found: it was deleted, or is a link whose target is missing or can't be reached");
             }
             else if (!VfsPath.TryParse($"{path}{Sidecar}", out VfsPath metaPath))
             {

@@ -244,6 +244,19 @@ public sealed class SourceScanTests
         Assert.Equal([$"assets/a.png.meta: error BEC1003: the id {ScanRig.Id(1)} is in 2 sidecars: 'a.png-b.png.meta', 'a.png.meta'"], rig.Lines);
     }
 
+    /// <summary>A file that was deleted after its folder was listed looks as a link that leads nowhere does.</summary>
+    [Fact]
+    public void SourceThatIsGone_IsReported()
+    {
+        ScanRig rig = new();
+        rig.Folder.Add("b.png").Listing = (_, entries) => List([new VfsEntry("a.png", VfsEntryKind.File, 1), .. entries]);
+
+        SourceScan scan = rig.Run();
+
+        Assert.Equal(["assets/a.png: error BEC1015: it can't be found: it was deleted, or is a link whose target is missing or can't be reached"], rig.Lines);
+        Assert.Equal(["b.png"], scan.Sources.Select(s => s.Path.RelativePath));
+    }
+
     /// <summary>Entries that the file system in memory can't have are added to its lists.</summary>
     public static TheoryData<string, string, bool, string?> BadNameRows() => new()
     {
