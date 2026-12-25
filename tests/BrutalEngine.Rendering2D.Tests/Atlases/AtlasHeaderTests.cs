@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Numerics;
+using System.Text;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Rendering2D.Atlases.Internal;
@@ -101,6 +102,15 @@ public sealed class AtlasHeaderTests
         string expected = bytes.Replace(" ", "", StringComparison.Ordinal);
 
         Assert.Equal(expected, Convert.ToHexStringLower(Rich().Build().AsSpan(offset, expected.Length / 2)));
+    }
+
+    [Fact]
+    public void Builder_ThrowsForWhatItCantWrite()
+    {
+        Assert.Throws<OverflowException>(() => new AtlasPayloadBuilder { Regions = [new(new string('a', 256))] }.Build());
+        Assert.Throws<OverflowException>(() => new AtlasPayloadBuilder { Tags = [new(new string('a', 65_536), 0, 0)] }.Build());
+        Assert.Throws<EncoderFallbackException>(() => new AtlasPayloadBuilder { Regions = [new("\uD800")] }.Build());
+        Assert.Throws<ArgumentOutOfRangeException>(() => AtlasPayloadBuilder.Replace(new byte[4], 0, 1, 256));
     }
 
     // Counts at both ends of their ranges, and past 16 bits; the tables themselves aren't read. The numbers are by hand.

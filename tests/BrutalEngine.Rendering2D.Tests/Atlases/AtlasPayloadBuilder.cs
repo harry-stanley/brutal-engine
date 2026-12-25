@@ -45,8 +45,10 @@ internal sealed record AtlasPayloadBuilder
     /// <param name="offset">Where the value starts.</param>
     /// <param name="size">How many of its bytes to write, 1 to 4, the lowest first.</param>
     /// <param name="value">The value.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The value needs more bytes.</exception>
     public static void Replace(byte[] payload, int offset, int size, uint value)
     {
+        ArgumentOutOfRangeException.ThrowIfNotEqual((ulong)value >> (8 * size), 0ul, nameof(value));
         for (int i = 0; i < size; i++)
         {
             payload[offset + i] = (byte)(value >> (8 * i));
