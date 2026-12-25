@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using BrutalEngine.Core;
@@ -10,8 +11,8 @@ using BrutalEngine.Platform.Vfs;
 namespace BrutalEngine.Cook.Assets;
 
 /// <summary>
-/// Writes the missing sidecars of an assets folder, before anything is imported (docs/design/asset-pipeline.md, section 4,
-/// "Steps").
+/// Writes the sidecars of an assets folder: the missing ones before anything is imported, and the changed ones afterwards
+/// (docs/design/asset-pipeline.md, section 4, "Steps").
 /// </summary>
 /// <remarks>
 /// <para>
@@ -106,6 +107,37 @@ internal sealed class MetaWriter(IFileSystem folder, ImporterRegistry registry, 
         return ready;
     }
 
+    /// <summary>Writes the sidecar of a source again, when its import changed it. Its line is printed at once.</summary>
+    /// <param name="source">The source, as the scan or <see cref="CreateMissing"/> gave it.</param>
+    /// <param name="result">
+    /// What its import made. Nothing is done after a failure, or when <see cref="SourceImportResult.MetaChanged"/> is false.
+    /// </param>
+    /// <remarks>
+    /// With a locked writer this is <c>BEC1010</c> and <see cref="CookFindings.LockedFindings"/>, and the file isn't looked
+    /// at. Otherwise it can be <c>BEC1016</c> and <see cref="CookFindings.OutputFailed"/>: the file doesn't have the bytes
+    /// any more that <paramref name="source"/> has, or has gone, so it isn't overwritten; or it can't be read or written.
+    /// </remarks>
+    public void WriteChanged(SourceEntry source, SourceImportResult result)
+    {
+        if (result.Error is not null || !result.MetaChanged)
+        {
+            return;
+        }
+
+        if (locked)
+        {
+            printer.Print(Problem(source.MetaPath, "BEC1010", "the import would change it, and --locked changes none: cook without --locked and commit it", CookFindings.LockedFindings));
+        }
+        else if (FindObstacle(source) is { } obstacle)
+        {
+            printer.Print(Problem(source.MetaPath, "BEC1016", obstacle, CookFindings.OutputFailed));
+        }
+        else if (folder.WriteAllBytes(source.MetaPath.RelativePath, result.Meta!.ToJson()).TryGetError(out EngineError error))
+        {
+            printer.Print(Unwritten(source, error));
+        }
+    }
+
     /// <summary>Creates one sidecar, unless something has happened to its source or in its place since the scan.</summary>
     /// <param name="source">The source.</param>
     /// <param name="importer">What its importer declared.</param>
@@ -140,6 +172,32 @@ internal sealed class MetaWriter(IFileSystem folder, ImporterRegistry registry, 
         ready.Add(source with { State = SourceState.Ready, Meta = meta, MetaBytes = bytes });
         ImportDiagnostic created = new() { Severity = DiagnosticSeverity.Info, Code = "BEC1012", Message = $"created, for the importer '{importer.Id}'", File = source.MetaPath };
         return new CookDiagnostic(created, null, meta.Assets[0].Id, null);
+    }
+
+    /// <summary>Compares the sidecar on the disk with the one that was read, without reading more than one byte more.</summary>
+    /// <returns>Why it can't be written; or null when it is still the same.</returns>
+    private string? FindObstacle(SourceEntry source)
+    {
+        const string Changed = "it has changed while cooking: cook again";
+        Result<Stream> opened = folder.OpenRead(source.MetaPath.RelativePath);
+        if (!opened.TryGetValue(out Stream? stream))
+        {
+            return opened.Error.Kind == ErrorKind.NotFound ? Changed : $"it can't be written: {opened.Error.Message}";
+        }
+
+        byte[] now = new byte[source.MetaBytes!.Length + 1];
+        try
+        {
+            using (stream)
+            {
+                int length = stream.ReadAtLeast(now, now.Length, throwOnEndOfStream: false);
+                return now.AsSpan(0, length).SequenceEqual(source.MetaBytes) ? null : Changed;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return $"it can't be written: {exception.Message}";
+        }
     }
 
     /// <summary>Names the orphans that can belong to a source, for the end of a sentence.</summary>

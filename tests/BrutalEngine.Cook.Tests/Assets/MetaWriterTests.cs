@@ -2,12 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using BrutalEngine.Assets;
 using BrutalEngine.Cook.Assets;
 using BrutalEngine.Core;
 using BrutalEngine.Importers;
+using BrutalEngine.Importers.Meta;
 using BrutalEngine.Platform.Vfs;
+using CsCheck;
 using Xunit;
 
 namespace BrutalEngine.Cook.Tests.Assets;
@@ -16,6 +19,7 @@ namespace BrutalEngine.Cook.Tests.Assets;
 public sealed class MetaWriterTests
 {
     private const string Appeared = "error BEC1016: it has appeared while cooking: cook again";
+    private const string Changed = "error BEC1016: it has changed while cooking: cook again";
     private const string Gone = "error BEC1015: it can't be found: it was deleted, or is a link whose target is missing or can't be reached";
 
     /// <summary>The sources by name and their importers. '-' comes before '.', so the lines have another order than the sources, and capitals come first.</summary>
@@ -66,6 +70,7 @@ public sealed class MetaWriterTests
         IReadOnlyList<SourceEntry> ready = rig.Writer.CreateMissing(rig.Scan(), TestContext.Current.CancellationToken);
         SourceImportResult first = rig.Import(ready[0]);
         SourceImportResult failed = rig.Import(ready[1]);
+        rig.Writer.WriteChanged(ready[1], failed);
 
         Assert.Null(first.Error);
         Assert.Equal([ready[2].Meta!.Assets[0].Id], first.Outputs[0].Dependencies);
@@ -216,6 +221,126 @@ public sealed class MetaWriterTests
         Assert.Equal(["assets/a.png-b.png.meta", "assets/a.png-c.png", "assets/a.png.meta"], rig.Lines.Select(l => l[..l.IndexOf(':', StringComparison.Ordinal)]));
     }
 
+    /// <summary>What the source says now, its sidecar's outputs before and after, and the settings before and after.</summary>
+    [Theory]
+    [InlineData("=n1 =n2", "n1", "n1 n2", "{}", "{}")]
+    [InlineData("=n2", "n1 n2", "n2", "{}", "{}")]
+    [InlineData("=n1", "n1", "n1", "{ \"a\":1 }", "{\n    \"a\": 1\n  }")]
+    [InlineData("=n1", "n1", "n1", "{}", "{}")]
+    [InlineData("=n1 =n2 fail", "n1", "n1", "{}", "{}")]
+    [InlineData("=n1 fail", "n1", "n1", "{ \"a\":1 }", "{ \"a\":1 }")]
+    public void Changed_IsWritten(string source, string before, string after, string settings, string canonical)
+    {
+        MetaRig rig = new();
+        Dictionary<string, AssetId> ids = ((string[])["", "n1", "n2"]).ToDictionary(n => n, _ => AssetId.NewId());
+        string old = SidecarOf(before, settings, n => ids[n]);
+        rig.Folder.Add($"a.png:{source}").Put("a.png.meta", old);
+        SourceEntry entry = Assert.Single(rig.Scan().Sources);
+
+        SourceImportResult result = rig.Import(entry);
+        rig.Writer.WriteChanged(entry, result);
+
+        string written = rig.Folder.Text("a.png.meta");
+        AssetMeta meta = AssetMeta.Read(Encoding.UTF8.GetBytes(written), entry.MetaPath).Value;
+        Assert.Equal(SidecarOf(after, canonical, n => before.Contains(n, StringComparison.Ordinal) ? ids[n] : meta.Assets.Single(a => a.Name == n).Id), written);
+        Assert.Equal(written == old ? [] : ["a.png.meta"], rig.Folder.Written);
+        Assert.Equal(CookFindings.None, rig.Writer.Findings);
+        Assert.Empty(rig.Lines);
+        Assert.Equal(written, rig.Folder.Snapshot().Single(f => f.Path == "a.png.meta").Text);
+        Assert.Equal(2, rig.Folder.Snapshot().Length);
+    }
+
+    /// <summary>The import never says that a sidecar changed when it failed; if it did, nothing would be written either.</summary>
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)]
+    public void Changed_IsWrittenAfterASuccessOnly(bool fails, bool changed, bool isWritten)
+    {
+        MetaRig rig = new();
+        rig.Folder.Add("a.png");
+        SourceEntry entry = Assert.Single(rig.Writer.CreateMissing(rig.Scan(), TestContext.Current.CancellationToken));
+        AssetMeta other = entry.Meta!.WithSettings(3, "{\"a\":1}"u8.ToArray());
+
+        rig.Writer.WriteChanged(entry, new SourceImportResult { Error = fails ? new EngineError(ErrorKind.InvalidData, "bad") : null, Meta = other, MetaChanged = changed, Outputs = [], Reads = [], Diagnostics = [] });
+
+        Assert.Equal(Encoding.UTF8.GetString(isWritten ? other.ToJson() : entry.MetaBytes!), rig.Folder.Text("a.png.meta"));
+        Assert.Single(rig.Lines);
+    }
+
+    /// <summary>What happens to the sidecar of <c>a.png</c> between the scan and the write, or at a call.</summary>
+    [Theory]
+    [InlineData("", "longer", Changed)]
+    [InlineData("", "shorter", Changed)]
+    [InlineData("", "same length", Changed)]
+    [InlineData("", "-a.png.meta", Changed)]
+    [InlineData("", "-a.png.meta +a.png.meta/x", Changed)]
+    [InlineData("open a.png.meta", "!", "error BEC1016: it can't be written: no access")]
+    [InlineData("read a.png.meta", "!", "error BEC1016: it can't be written: no access")]
+    [InlineData("write a.png.meta", "!", "error BEC1016: it can't be written: no access")]
+    public void FailedChanges(string at, string change, string line)
+    {
+        MetaRig rig = new();
+        rig.Folder.Add("a.png:=n1", "b.png:=n1");
+        IReadOnlyList<SourceEntry> ready = rig.Writer.CreateMissing(rig.Scan(), TestContext.Current.CancellationToken);
+        SourceImportResult[] results = [.. ready.Select(rig.Import)];
+        Assert.All(results, r => Assert.True(r.MetaChanged));
+        string text = rig.Folder.Text("a.png.meta");
+        string? replaced = change switch { "longer" => text + " ", "shorter" => text[..^1], "same length" => text[..^1] + " ", _ => null };
+        if (replaced is not null)
+        {
+            rig.Folder.Put("a.png.meta", replaced);
+        }
+        else if (at.Length == 0)
+        {
+            _ = Change(rig.Folder, change);
+        }
+
+        rig.Folder.Before = (call, path) => $"{call} {path}" == at ? Change(rig.Folder, change) : null;
+        (string, string)[] before = [.. rig.Folder.Snapshot().Where(f => f.Path != "b.png.meta")];
+
+        rig.Writer.WriteChanged(ready[0], results[0]);
+        rig.Writer.WriteChanged(ready[1], results[1]);
+
+        Assert.Equal([$"assets/a.png.meta: {line}"], rig.Lines[2..]);
+        Assert.Equal(CookExitCode.OutputFailed, rig.Writer.Findings.ToExitCode());
+        Assert.Equal(before, rig.Folder.Snapshot().Where(f => f.Path != "b.png.meta"));
+        Assert.Equal(results[1].Meta!.ToJson(), Encoding.UTF8.GetBytes(rig.Folder.Text("b.png.meta")));
+    }
+
+    /// <summary>The source, its sidecar's outputs and settings (none: it has no sidecar), and the line.</summary>
+    [Theory]
+    [InlineData("", null, "{}", "a.png: error BEC1001: it has no .meta sidecar, and --locked creates none")]
+    [InlineData("=n1", "n1", "{ }", "a.png.meta: error BEC1010: the import would change it, and --locked changes none: cook without --locked and commit it")]
+    [InlineData("=n1", "n1", "{\"b\":1}", "a.png.meta: error BEC1010: the import would change it, and --locked changes none: cook without --locked and commit it")]
+    [InlineData("=n1", "n1 n2", "{}", "a.png.meta: error BEC1010: the import would change it, and --locked changes none: cook without --locked and commit it")]
+    [InlineData("=n1", "n1", "{}", null)]
+    public void Locked_WritesNothing(string source, string? outputs, string settings, string? line)
+    {
+        MetaRig rig = new(locked: true);
+        rig.Importers[0].Normalize = (_, _) => new("{}"u8.ToArray());
+        rig.Folder.Add($"a.png:{source}");
+        if (outputs is not null)
+        {
+            rig.Folder.Put("a.png.meta", SidecarOf(outputs, settings, _ => AssetId.NewId()));
+        }
+
+        (string, string)[] before = rig.Folder.Snapshot();
+
+        SourceScan scan = rig.Scan();
+        foreach (SourceEntry entry in rig.Writer.CreateMissing(scan, TestContext.Current.CancellationToken))
+        {
+            rig.Folder.Before = (call, path) => call == "open" ? throw new InvalidOperationException(path) : null;
+            SourceImportResult result = ImportUnhindered(rig, entry);
+            rig.Writer.WriteChanged(entry, result);
+        }
+
+        Assert.Equal(line is null ? [] : [$"assets/{line}"], rig.Lines);
+        Assert.Equal(line is null ? CookExitCode.Success : CookExitCode.CheckFailed, (scan.Findings | rig.Writer.Findings).ToExitCode());
+        Assert.Equal(before, rig.Folder.Snapshot());
+        Assert.Empty(rig.Folder.Written);
+    }
+
     /// <summary>A scan that wasn't locked leaves it to the writer to say so.</summary>
     [Fact]
     public void Locked_CreatesNothingAfterAnotherScan()
@@ -231,6 +356,60 @@ public sealed class MetaWriterTests
         Assert.Equal(CookFindings.LockedFindings, writer.Findings);
         Assert.Empty(rig.Folder.Written);
     }
+
+    /// <summary>Random names, outputs and settings: what a run writes is what the next scan reads, and that run writes nothing.</summary>
+    [Fact]
+    public void WhatIsWritten_ReadsBack()
+    {
+        string[] letters = ["a", "B", "-", " ", ".", "\u00E9", "\uFF5E", "\U0001F600"];
+        Gen<string> name = Gen.Int[0, letters.Length - 1].Array[0, 6].Select(l => $"x{string.Concat(l.Select(i => letters[i]))}.png");
+        Gen<string> outputs = Gen.Int[0, 30].Array[0, 5].Select(n => string.Join(' ', n.Distinct().Select(i => $"=n{i}")));
+        var settings = Gen.Select(Gen.String[0, 20], Gen.Double[-1e6, 1e6], (text, number) => JsonSerializer.Serialize(new Dictionary<string, object> { ["text"] = text, ["number"] = number }));
+        Gen.Select(name, outputs, settings).Array[1, 8].Sample(files =>
+        {
+            MetaRig rig = new();
+            foreach ((string path, string text, _) in files.DistinctBy(f => f.Item1))
+            {
+                rig.Folder.Put(path, text);
+            }
+
+            rig.Importers[0].Normalize = (_, _) => new(Encoding.UTF8.GetBytes(files[0].Item3));
+            SourceImportResult[] results = [.. Run(rig)];
+
+            SourceEntry[] read = [.. rig.Scan().Sources];
+            Assert.Equal(results.Select(r => Encoding.UTF8.GetString(r.Meta!.ToJson())), read.Select(s => Encoding.UTF8.GetString(s.MetaBytes!)));
+            Assert.All(results.Zip(read), p => Assert.Equal(p.First.Meta!.Assets, p.Second.Meta!.Assets));
+            int written = rig.Folder.Written.Count;
+            Assert.All(Run(rig), r => Assert.False(r.MetaChanged));
+            Assert.Equal(written, rig.Folder.Written.Count);
+            Assert.Equal(CookFindings.None, rig.Writer.Findings);
+        });
+
+        static List<SourceImportResult> Run(MetaRig rig)
+        {
+            List<SourceImportResult> results = [];
+            foreach (SourceEntry source in rig.Writer.CreateMissing(rig.Scan(), CancellationToken.None))
+            {
+                results.Add(rig.Import(source));
+                Assert.Null(results[^1].Error);
+                rig.Writer.WriteChanged(source, results[^1]);
+            }
+
+            return results;
+        }
+    }
+
+    private static SourceImportResult ImportUnhindered(MetaRig rig, SourceEntry entry)
+    {
+        Func<string, string, EngineError?> before = rig.Folder.Before;
+        rig.Folder.Before = (_, _) => null;
+        SourceImportResult result = rig.Import(entry);
+        rig.Folder.Before = before;
+        return result;
+    }
+
+    private static string SidecarOf(string outputs, string settings, Func<string, AssetId> idOf) =>
+        MetaRig.Sidecar("image", settings, [.. outputs.Split(' ').Prepend("").Select(n => (n, idOf(n)))]);
 
     /// <summary>Takes away (<c>-</c>) and adds (<c>+</c>) entries, or fails (<c>!</c>).</summary>
     private static EngineError? Change(MetaFolder folder, string change)
