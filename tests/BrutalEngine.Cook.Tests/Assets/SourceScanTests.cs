@@ -19,6 +19,9 @@ public sealed class SourceScanTests
     /// <summary>A name that is one byte too long for a path.</summary>
     private static readonly string _long = new string('n', 252) + ".png";
 
+    /// <summary>One that has as many bytes, in 130 characters.</summary>
+    private static readonly string _longInBytes = new string('\u00E9', 126) + ".png";
+
     /// <summary>What a name is made of: letters around '/', an accent, U+FF5E, and U+1F600, whose first half comes before U+FF5E.</summary>
     private static readonly string[] _parts = ["a", "b", "B", "a-b", "a b", "a.b", "\u00E9", "\uFF5E", "\U0001F600", Temporary];
 
@@ -242,7 +245,10 @@ public sealed class SourceScanTests
         { "ui", "a:b.META", false, "assets/ui: error BEC1015: 'a:b.META' can't be part of a path: rename it" },
         { "ui", "has a sidecar.", false, "assets/ui: error BEC1015: 'has a sidecar.' can't be part of a path: rename it" },
         { "ui", "a:b.atlas.json", false, "assets/ui: error BEC1015: 'a:b.atlas.json' can't be part of a path: rename it" },
-        { "ui", _long, false, $"assets/ui: error BEC1015: '{_long}' can't be part of a path: rename it" },
+        { "ui", _long, false, $"assets/ui: error BEC1015: '{_long}' can't be part of a path: its name or path is too long" },
+        { "ui", _long, true, $"assets/ui: error BEC1015: '{_long}' can't be part of a path: its name or path is too long" },
+        { "ui", _longInBytes, false, $"assets/ui: error BEC1015: '{_longInBytes}' can't be part of a path: its name or path is too long" },
+        { "ui", $":{_long[2..]}", false, $"assets/ui: error BEC1015: ':{_long[2..]}' can't be part of a path: rename it" },
         { "ui", "a/b.png", false, "assets/ui: error BEC1015: 'a/b.png' can't be part of a path: rename it" },
         { "ui", ".", true, "assets/ui: error BEC1015: '.' can't be part of a path: rename it" },
         { "ui", "a:b.txt", false, null },
@@ -266,6 +272,25 @@ public sealed class SourceScanTests
         Assert.Equal(line is null ? [] : [line], rig.Lines);
         Assert.Equal(line is null ? CookFindings.None : CookFindings.AssetErrors, scan.Findings);
         Assert.Equal(["a.png", "ui/b.png", "z.png"], scan.Sources.Select(s => s.Path.RelativePath));
+    }
+
+    /// <summary>A path has at most 1,024 bytes, <c>res://</c> included, and so has its sidecar's.</summary>
+    [Theory]
+    [InlineData(1019, null)]
+    [InlineData(1020, "/*: error BEC1015: its name or path is too long for a .meta sidecar beside it")]
+    [InlineData(1024, "/*: error BEC1015: its name or path is too long for a .meta sidecar beside it")]
+    [InlineData(1025, ": error BEC1015: '*' can't be part of a path: its name or path is too long")]
+    public void LongPaths(int length, string? line)
+    {
+        ScanRig rig = new();
+        string folder = string.Concat(Enumerable.Repeat("/d", 500))[1..];
+        string name = new string('n', length - 1010) + ".png";
+        rig.Folder.Add($"{folder}/{name}");
+
+        SourceScan scan = rig.Run();
+
+        Assert.Equal(line is null ? [] : [$"assets/{folder}{line.Replace("*", name, StringComparison.Ordinal)}"], rig.Lines);
+        Assert.Equal(line is null ? 1 : 0, scan.Sources.Count);
     }
 
     [Theory]

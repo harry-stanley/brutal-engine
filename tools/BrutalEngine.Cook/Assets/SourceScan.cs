@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using BrutalEngine.Assets;
 using BrutalEngine.Core;
@@ -70,6 +71,10 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
     private sealed class Scan(VirtualFileSystem files, ImporterRegistry registry, bool locked, CancellationToken cancellation)
     {
         private const string Sidecar = ".meta";
+
+        // The limits that VfsPath documents, in UTF-8.
+        private const int MaxNameBytes = 255;
+        private const int MaxPathBytes = 1024;
 
         // The most sidecars that the line about a shared id names.
         private const int MaxNamed = 8;
@@ -305,9 +310,11 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
         private static VfsPath? PathIn(VfsPath folder, string name)
         {
             // The parser would take a name such as "." or "a/b" for something else.
-            string start = folder.RelativePath.Length == 0 ? "res://" : $"{folder}/";
-            return VfsPath.TryParse(start + name, out VfsPath path) && string.Equals(path.Name, name, StringComparison.Ordinal) ? path : null;
+            return VfsPath.TryParse(StartOf(folder) + name, out VfsPath path) && string.Equals(path.Name, name, StringComparison.Ordinal) ? path : null;
         }
+
+        /// <summary>Gives what stands in front of a name in a folder.</summary>
+        private static string StartOf(VfsPath folder) => folder.RelativePath.Length == 0 ? "res://" : $"{folder}/";
 
         /// <summary>Whether an importer would claim a file, if its name could be part of a path.</summary>
         private bool IsClaimed(string name)
@@ -353,7 +360,12 @@ internal sealed record SourceScan(IReadOnlyList<SourceEntry> Sources, IReadOnlyL
             error.Kind == ErrorKind.Unsupported ? error.Message : $"the folder can't be listed: {error.Message}",
             folder.RelativePath.Length == 0 ? CookFindings.MissingInput : CookFindings.AssetErrors);
 
-        private void ReportName(VfsPath folder, string name) => Report(folder, "BEC1015", $"'{name}' can't be part of a path: rename it");
+        private void ReportName(VfsPath folder, string name)
+        {
+            int bytes = Encoding.UTF8.GetByteCount(name);
+            bool isTooLong = bytes > MaxNameBytes || Encoding.UTF8.GetByteCount(StartOf(folder)) + bytes > MaxPathBytes;
+            Report(folder, "BEC1015", $"'{name}' can't be part of a path: {(isTooLong ? "its name or path is too long" : "rename it")}");
+        }
 
         private void Report(VfsPath file, string code, string message, CookFindings finding = CookFindings.AssetErrors) =>
             Add(new ImportDiagnostic { Severity = DiagnosticSeverity.Error, Code = code, Message = message, File = file }, finding);
