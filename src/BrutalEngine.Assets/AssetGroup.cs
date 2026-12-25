@@ -120,7 +120,8 @@ public sealed class AssetGroup : IDisposable
     /// <remarks>
     /// When the game has released the group's reference to an asset, a load of it repairs the group: it keeps the new reference
     /// if its own is certainly gone, because the asset was unloaded, or because no reference but the new one and those of
-    /// dependants is left. While someone else has a reference to the same asset, the group can't tell that its own is gone.
+    /// dependants is left. Otherwise someone else has a reference too, and the group can't tell that its own is gone: it gives
+    /// the new one back, as for every asset that it has.
     /// <para/>
     /// Allocates as <see cref="AssetDatabase.Load"/> does, and when the group has to grow.
     /// </remarks>

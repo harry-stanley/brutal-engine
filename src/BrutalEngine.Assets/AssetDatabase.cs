@@ -40,15 +40,18 @@ namespace BrutalEngine.Assets;
 /// <see cref="AddReference"/> add one, and <see cref="Release"/> gives one back. An asset without references is unloaded by
 /// the next <see cref="ProcessCompletions"/>, and never in between; when a worker is still loading it, that load is cancelled.
 /// An asset holds one reference to each asset it depends on while it waits for them and while it is loaded, so these stay
-/// loaded with it. Handles are plain values: copying one, or dropping it, changes no count.
+/// loaded with it. Handles are plain values: copying one, or dropping it, changes no count. An <see cref="AssetGroup"/>
+/// (<see cref="CreateGroup"/>) holds the references to a set of assets, such as those of a level, and gives them back together.
 /// </para>
 /// <para>
 /// <b>Loaders.</b> While the database calls a loader's <see cref="IAssetLoader{T}.Load"/> or
 /// <see cref="IAssetLoader{T}.Release"/> on its owner thread, the members that change it throw <see cref="InvalidOperationException"/>:
 /// <see cref="Load"/>, <see cref="LoadNow"/>, <see cref="AddReference"/>, <see cref="Release"/>,
-/// <see cref="ProcessCompletions"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/> and
-/// <see cref="Dispose"/>. The others work. In a <c>Release</c> that <see cref="Dispose"/> calls, no member works. All this also
-/// goes for what a loader has registered with its <see cref="AssetLoadContext.CancellationToken"/>.
+/// <see cref="ProcessCompletions"/>, <see cref="RegisterLoader"/>, <see cref="MountPack"/>, <see cref="UnmountPack"/>,
+/// <see cref="CreateGroup"/> and <see cref="Dispose"/>, and a group's <see cref="AssetGroup.Load"/> and
+/// <see cref="AssetGroup.Dispose"/>. The others work. In a <c>Release</c> that <see cref="Dispose"/> calls, no member of the
+/// database works, and its groups have ended. All this also goes for what a loader has registered with its
+/// <see cref="AssetLoadContext.CancellationToken"/>.
 /// </para>
 /// <para>
 /// An exception from a loader's <c>Load</c> or <c>Release</c> is a bug in the loader. It never reaches the game: the
