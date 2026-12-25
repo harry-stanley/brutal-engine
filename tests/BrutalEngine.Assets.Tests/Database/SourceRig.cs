@@ -79,7 +79,7 @@ internal sealed class SourceFolder : IFileSystem
 }
 
 /// <summary>An importer that answers from a table and records its calls.</summary>
-internal sealed class FakeImporter : IAssetImporter
+internal sealed class FakeImporter : IAssetImporter, IDisposable
 {
     /// <summary>What <see cref="ReadMeta"/> does for a sidecar, by its path relative to <c>res://</c>.</summary>
     public Dictionary<string, Func<Result<IReadOnlyList<AssetSource>>>> Sidecars { get; } = [];
@@ -87,12 +87,18 @@ internal sealed class FakeImporter : IAssetImporter
     /// <summary>The sidecars that were read, in that order.</summary>
     public List<string> Read { get; } = [];
 
+    /// <summary>The files that the last sidecar was to be read from.</summary>
+    public VirtualFileSystem? Files { get; private set; }
+
+    public int Disposals { get; private set; }
+
     /// <summary>What was imported, in that order.</summary>
     public List<AssetImportRequest> Imports { get; } = [];
 
     public Result<IReadOnlyList<AssetSource>> ReadMeta(VirtualFileSystem files, VfsPath metaPath)
     {
         Read.Add(metaPath.RelativePath);
+        Files = files;
         return Sidecars[metaPath.RelativePath]();
     }
 
@@ -103,4 +109,6 @@ internal sealed class FakeImporter : IAssetImporter
         Imports.Add(request);
         throw new NotSupportedException();
     }
+
+    public void Dispose() => Disposals++;
 }

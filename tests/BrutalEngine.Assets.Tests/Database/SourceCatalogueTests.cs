@@ -43,12 +43,23 @@ public sealed partial class SourceCatalogueTests : IDisposable
         Assert.Equal(["hero.png.meta", "part.png.meta", "ui/deep/a.txt.meta"], _rig.Importer.Read);
         Assert.Empty(_rig.Importer.Imports);
         Assert.Empty(_rig.Sink.Entries);
+        Assert.Same(_rig.Files, _rig.Importer.Files);
+        Assert.Equal(0, _rig.Importer.Disposals);
 
         // Files alone change nothing: it is the importer that makes the mode.
         using AssetDatabase release = AssetDatabase.Create(_rig.Options with { Importer = null }).Value;
         Assert.False(release.IsDevelopmentMode);
         Assert.Equal([null], Kinds(release, 1));
         Assert.Equal(3, _rig.Importer.Read.Count);
+    }
+
+    [Fact]
+    public void EmptyFolder_IsDevelopmentModeToo()
+    {
+        using AssetDatabase database = AssetDatabase.Create(_rig.Options).Value;
+
+        Assert.True(database.IsDevelopmentMode);
+        Assert.Empty(_rig.Sink.Entries);
     }
 
     // What is wrong, and the exception or the error that comes of it. The database would have two threads and a device.

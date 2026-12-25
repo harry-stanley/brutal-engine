@@ -163,8 +163,7 @@ internal sealed class SourceScan(VirtualFileSystem files, IAssetImporter importe
         }
 
         string source = name[..^Sidecar.Length];
-        bool isFileReported = names.Contains(source) && !IsSidecar(source) && !TryPath(folder, source, out _);
-        if (isFileReported || !TryPathOrReport(folder, name, out VfsPath path))
+        if (!TryPathOrReport(folder, name, out VfsPath path))
         {
             return;
         }
@@ -173,13 +172,14 @@ internal sealed class SourceScan(VirtualFileSystem files, IAssetImporter importe
             : IsSidecar(source) ? $"'{source}' is a sidecar itself and can't have one, so this one isn't read: delete it"
             : !names.Contains(source) || IsTemporary(source) ? $"there is no file '{source}' beside it, so this sidecar isn't read: move it to its file, or delete it"
             : null;
-        if (problem is null)
-        {
-            _sidecars.Add((folder, name));
-        }
-        else
+        if (problem is not null)
         {
             Report(path, problem);
+        }
+        else if (TryPath(folder, source, out _))
+        {
+            // Otherwise the file's own name is reported.
+            _sidecars.Add((folder, name));
         }
     }
 

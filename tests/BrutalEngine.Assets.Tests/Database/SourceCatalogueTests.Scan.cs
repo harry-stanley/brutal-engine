@@ -38,6 +38,8 @@ public sealed partial class SourceCatalogueTests
         { "a.png a.png.meta/b.txt", "", [], "a.png a.png.meta/b.txt" },
         { "", "a:b/", [$"res://ui: {LeftOut} 'res://ui/a:b' is not a valid VFS path: {Characters}. (Parameter 'path')"], "" },
         { "", "a:b.meta", [$"res://ui: {LeftOut} 'res://ui/a:b.meta' is not a valid VFS path: {Characters}. (Parameter 'path')"], "" },
+        { "", "a:b a:b.meta", [$"res://ui: {LeftOut} 'res://ui/a:b' is not a valid VFS path: {Characters}. (Parameter 'path')", $"res://ui: {LeftOut} 'res://ui/a:b.meta' is not a valid VFS path: {Characters}. (Parameter 'path')"], "" },
+        { "", "a:b a:b.META", [$"res://ui: {LeftOut} 'res://ui/a:b.META' is not a valid VFS path: {Characters}. (Parameter 'path')"], "" },
         { "", "a:b.META", [$"res://ui: {LeftOut} 'res://ui/a:b.META' is not a valid VFS path: {Characters}. (Parameter 'path')"], "" },
         { "", "a. a..meta", [$"res://ui: {LeftOut} 'res://ui/a.' is not a valid VFS path: a segment may not end in '.' or a space. (Parameter 'path')"], "" },
         { "", "a\n.meta", [$"res://ui: {LeftOut} 'res://ui/a\\u000A.meta' is not a valid VFS path: control characters (U+0000 to U+001F and U+007F) are not allowed. (Parameter 'path')"], "" },
