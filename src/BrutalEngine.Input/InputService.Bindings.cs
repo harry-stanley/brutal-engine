@@ -96,8 +96,8 @@ public sealed partial class InputService
     /// A binding that was added has no control in the map, so it goes. When others were added after it, it stays without a
     /// control and still counts, so that those keep their index. Behind the map's own bindings an action has the added ones up
     /// to the last that is still changed: when that goes, those without a change right before it go too, and the next one to
-    /// add (<see cref="BindingSlot.Binding"/>) has a lower index. An added binding that one of those three left without a control
-    /// is a changed one.
+    /// add (<see cref="BindingSlot.Binding"/>) has a lower index. An added binding that one of those three has unbound is a
+    /// changed one, and one that is there only because a later one was added isn't.
     /// </para>
     /// <para>
     /// A slot that gets another control this way starts over as with <see cref="SetBinding"/>, and nothing else does. A slot

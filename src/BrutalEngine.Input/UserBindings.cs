@@ -124,7 +124,8 @@ public sealed class UserBindings
     /// </para>
     /// <para>
     /// <see cref="FromJson"/> reads the result back with the same content, unless it is over a limit there: unknown controls with
-    /// very long texts can take it over 1 MiB, and <see cref="InputService.GetUserBindings"/> can have more than 4,096 entries. Safe to call from any thread. Allocates.
+    /// very long texts can take it over 1 MiB, and <see cref="InputService.GetUserBindings"/> can have more than 4,096 entries.
+    /// Safe to call from any thread. Allocates.
     /// </para>
     /// </remarks>
     /// <returns>The JSON as UTF-8, in a new array on each call.</returns>

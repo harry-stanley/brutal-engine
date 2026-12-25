@@ -65,8 +65,9 @@ namespace BrutalEngine.Input;
 /// <para>
 /// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/>, <see cref="RebindOperation.Apply"/>,
 /// <see cref="SetBinding"/>, <see cref="ResetBinding"/>, <see cref="ResetBindings"/>, <see cref="GetUserBindings"/> and
-/// <see cref="ApplyUserBindings"/> allocate, so they don't belong in a frame of gameplay. No other member allocates, except when it throws, and <see cref="BeginFrame"/> when a rebind completes
-/// with conflicts. The service holds no native resource, so there is nothing to dispose.
+/// <see cref="ApplyUserBindings"/> allocate, so they don't belong in a frame of gameplay. No other member allocates, except
+/// when it throws, and <see cref="BeginFrame"/> when a rebind completes with conflicts. The service holds no native resource,
+/// so there is nothing to dispose.
 /// </para>
 /// </remarks>
 public sealed partial class InputService
@@ -361,9 +362,9 @@ public sealed partial class InputService
     /// </para>
     /// <para>
     /// What <see cref="SetBinding"/>, <see cref="RebindOperation.Apply"/> and <see cref="ApplyUserBindings"/> have changed stays.
-    /// A change belongs to the action's name, the index of the binding and the part, so it replaces whatever control the new map has there, and stays a
-    /// change when that is the same one. Past the new map's bindings it is an added binding, after ones without a control where
-    /// some are missing in between.
+    /// A change belongs to the action's name, the index of the binding and the part, so it replaces whatever control the new
+    /// map has there, and stays a change when that is the same one. Past the new map's bindings it is an added binding, after
+    /// ones without a control where some are missing in between.
     /// </para>
     /// <para>
     /// A change that doesn't fit is dropped, and doesn't come back with a later map: the new map lacks the action or the part,

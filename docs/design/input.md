@@ -827,7 +827,7 @@ Input's earlier issues don't reference Assets, so they don't wait for it.
 | Failure | Result |
 |---------|--------|
 | A map that breaks a rule of section 1, or bad map JSON | `InputMap.Create`/`FromJson` fails: `InvalidData` naming the place and rule; a newer map version: `Unsupported` |
-| Corrupt, foreign or newer user-bindings file; an I/O error | `UserBindingsFile.Load` fails (`InvalidData`, `Unsupported`, the VFS's kinds), service unchanged, `Warning` logged, the game continues on defaults; a missing file is success |
+| Corrupt, foreign or newer user-bindings file; an I/O error | `UserBindingsFile.Load` fails (`InvalidData`, `Unsupported`, the VFS's kinds), service unchanged, `Warning` logged, the game goes on with the bindings it has; a missing file is success |
 | Bad entries in a good user-bindings file | Skipped and listed in `UserBindingsReport.Ignored`, `Warning` logged |
 | Corrupt or newer recording; replay against another map or other options | `InputRecording.Read`/`InputReplayer.Create` fail: `InvalidData` or `Unsupported` |
 | Recorder buffer full | Recording stops, `IsTruncated` set; never an exception in a frame |
