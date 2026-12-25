@@ -20,7 +20,8 @@ public sealed class MetaCommandLineTests
                 { ["--bogus", "--settings", "["], "unknown option '--bogus'." },
                 { ["--importer", "a", "--importer", "a"], "--importer is given twice." },
                 { ["--settings", "{}", "--settings", "{}"], "--settings is given twice." },
-                { ["a.slang", "--settings", "{\"a\": \"\ud800\"}"], "--settings '{\"a\": \"\ud800\"}' has half of a surrogate pair, which isn't text." },
+                { ["a.slang", "--settings", "{\"a\": \"\ud800\"}"], "--settings '{\"a\": \"\\uD800\"}' has half of a surrogate pair, which isn't text." },
+                { ["-\udc00\U0001F600\ud83d"], "unknown option '-\\uDC00\U0001F600\\uD83D'." },
             };
             foreach (string option in (string[])["-", "-o", "--output", "--locked", "--help", "--importer=shader", "--Settings"])
             {
