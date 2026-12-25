@@ -426,6 +426,7 @@ public sealed class LoadNowTests : IDisposable
     [InlineData("AddReference")]
     [InlineData("Release")]
     [InlineData("ProcessCompletions")]
+    [InlineData("CreateGroup")]
     public void LoaderCallingTheDatabase_Throws(string member)
     {
         Mount(Entry(1, "hero", [1]), Entry(2, "BLOB", [2]));
@@ -489,6 +490,9 @@ public sealed class LoadNowTests : IDisposable
                     break;
                 case "ProcessCompletions":
                     _database.ProcessCompletions();
+                    break;
+                case "CreateGroup":
+                    _database.CreateGroup(valid ? "level" : null!).Dispose();
                     break;
                 default:
                     _database.Dispose();

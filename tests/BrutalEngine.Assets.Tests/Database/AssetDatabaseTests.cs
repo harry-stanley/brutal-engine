@@ -524,6 +524,48 @@ public sealed class AssetDatabaseTests : IDisposable
         }
     }
 
+    // The first release finds the groups ended, although no object is released yet.
+    [Fact]
+    public void Dispose_EndsItsGroups()
+    {
+        AssetDatabase database = CreateWithPack();
+        AssetGroup[] groups = [database.CreateGroup("level"), database.CreateGroup("music")];
+        const string LastId = "dddddddd-eeee-4fff-8000-111111111111";
+        List<string> seen = [];
+        TestLoader loader = new("hero") { OnRelease = (hero, reason) => seen.Add($"{hero.Name} {reason}: {string.Join(", ", groups.Select(Describe))}") };
+        database.RegisterLoader(loader);
+        using AssetPack pack = Open(
+            "heroes.bepack", new(TestPacks.SecondId, "hero", []) { Path = "first" }, new(LastId, "hero", []) { Path = "last" });
+        database.MountPack(pack).ThrowIfFailed();
+        _ = groups[0].Load<Hero>(AssetId.Parse(TestPacks.SecondId)).Value;
+        _ = groups[1].Load<Hero>(AssetId.Parse(TestPacks.SecondId)).Value;
+        _ = groups[1].Load<Hero>(AssetId.Parse(LastId)).Value;
+        database.ProcessCompletions();
+        Assert.Equal((2, "1 1 0 True none", "2 2 0 True none"), (database.GroupCount, Describe(groups[0]), Describe(groups[1])));
+
+        database.Dispose();
+
+        // The game disposes them afterwards, or never.
+        const string Ended = "0 0 0 True BrutalEngine.Assets.AssetGroup";
+        Assert.Equal([$"last DatabaseDisposed: {Ended}, {Ended}", $"first DatabaseDisposed: {Ended}, {Ended}"], seen);
+        Assert.Equal(0, database.GroupCount);
+        groups[1].Dispose();
+        Assert.Equal((Ended, Ended), (Describe(groups[0]), Describe(groups[1])));
+        Assert.Equal(2, loader.Released.Count);
+
+        // The counts, and what a load and, for a group that has ended, a dispose of it throw.
+        static string Describe(AssetGroup group)
+        {
+            Exception? thrown = Record.Exception(() => group.Load<Hero>(default));
+            if (thrown is not null)
+            {
+                group.Dispose();
+            }
+
+            return $"{group.Count} {group.LoadedCount} {group.FailedCount} {group.IsComplete} {(thrown as ObjectDisposedException)?.ObjectName ?? "none"}";
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Members))]
     public void Members_AfterDispose_Throw(string member, bool valid)
@@ -669,6 +711,9 @@ public sealed class AssetDatabaseTests : IDisposable
             case "BrutalEngine.Assets.AssetStatistics get_Statistics()":
                 AssetStatistics statistics = database.Statistics;
                 Assert.Equal((2, 0, 1), (statistics.Live, statistics.Loading, statistics.Failed));
+                break;
+            case "BrutalEngine.Assets.AssetGroup CreateGroup(System.String)":
+                Assert.Equal("level", database.CreateGroup(valid ? "level" : null!).Name);
                 break;
             case "Void Dispose()":
                 database.Dispose();
