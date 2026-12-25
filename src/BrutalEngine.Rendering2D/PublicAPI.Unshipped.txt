@@ -195,6 +195,19 @@ BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.Shader.get -> BrutalEn
 BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.Shader.init -> void
 BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.Textures.get -> System.Collections.Generic.IReadOnlyList<BrutalEngine.Rendering2D.Materials.MaterialTextureEntry>!
 BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.Textures.init -> void
+BrutalEngine.Rendering2D.Materials.MaterialSet2D
+BrutalEngine.Rendering2D.Materials.MaterialSet2D.Dispose() -> void
+BrutalEngine.Rendering2D.Materials.MaterialSet2D.Renderer.get -> BrutalEngine.Rendering2D.Renderer2D!
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.<Clone>$() -> BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions!
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.Equals(BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions? other) -> bool
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.Logger.get -> BrutalEngine.Core.Logging.Logger?
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.Logger.init -> void
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.MaterialSet2DOptions() -> void
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.MaxMaterials.get -> int
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.MaxMaterials.init -> void
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.Renderer.get -> BrutalEngine.Rendering2D.Renderer2D!
+BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.Renderer.init -> void
 BrutalEngine.Rendering2D.Materials.MaterialTextureEntry
 BrutalEngine.Rendering2D.Materials.MaterialTextureEntry.Equals(BrutalEngine.Rendering2D.Materials.MaterialTextureEntry other) -> bool
 BrutalEngine.Rendering2D.Materials.MaterialTextureEntry.Id.get -> BrutalEngine.Assets.AssetId
@@ -401,6 +414,9 @@ override BrutalEngine.Rendering2D.Materials.MaterialParameter2D.GetHashCode() ->
 override BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.Equals(object? obj) -> bool
 override BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.GetHashCode() -> int
 override BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.ToString() -> string!
+override BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.Equals(object? obj) -> bool
+override BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.GetHashCode() -> int
+override BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.ToString() -> string!
 override BrutalEngine.Rendering2D.Materials.MaterialTextureEntry.GetHashCode() -> int
 override BrutalEngine.Rendering2D.Materials.ShaderBinding2D.GetHashCode() -> int
 override BrutalEngine.Rendering2D.Materials.ShaderEntryPoint2D.GetHashCode() -> int
@@ -442,6 +458,9 @@ static BrutalEngine.Rendering2D.Materials.MaterialParameter2D.operator ==(Brutal
 static BrutalEngine.Rendering2D.Materials.MaterialPayload.Write(BrutalEngine.Rendering2D.Materials.MaterialPayloadContent! content) -> byte[]!
 static BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.operator !=(BrutalEngine.Rendering2D.Materials.MaterialPayloadContent? left, BrutalEngine.Rendering2D.Materials.MaterialPayloadContent? right) -> bool
 static BrutalEngine.Rendering2D.Materials.MaterialPayloadContent.operator ==(BrutalEngine.Rendering2D.Materials.MaterialPayloadContent? left, BrutalEngine.Rendering2D.Materials.MaterialPayloadContent? right) -> bool
+static BrutalEngine.Rendering2D.Materials.MaterialSet2D.Create(BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions! options) -> BrutalEngine.Core.Result<BrutalEngine.Rendering2D.Materials.MaterialSet2D!>
+static BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.operator !=(BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions? left, BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions? right) -> bool
+static BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions.operator ==(BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions? left, BrutalEngine.Rendering2D.Materials.MaterialSet2DOptions? right) -> bool
 static BrutalEngine.Rendering2D.Materials.MaterialTextureEntry.operator !=(BrutalEngine.Rendering2D.Materials.MaterialTextureEntry left, BrutalEngine.Rendering2D.Materials.MaterialTextureEntry right) -> bool
 static BrutalEngine.Rendering2D.Materials.MaterialTextureEntry.operator ==(BrutalEngine.Rendering2D.Materials.MaterialTextureEntry left, BrutalEngine.Rendering2D.Materials.MaterialTextureEntry right) -> bool
 static BrutalEngine.Rendering2D.Materials.ShaderBinding2D.operator !=(BrutalEngine.Rendering2D.Materials.ShaderBinding2D left, BrutalEngine.Rendering2D.Materials.ShaderBinding2D right) -> bool
