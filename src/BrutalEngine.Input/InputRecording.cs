@@ -56,7 +56,7 @@ public sealed class InputRecording
     /// file from its start, but the hash at its end comes right after the header, so a damaged file is called that.
     /// <see cref="ErrorKind.Unsupported"/> when a newer version of the engine or of the game has recorded it: a higher
     /// version of the format or of the bindings, or something in it that this version can't replay (gamepads, custom
-    /// controls, more than one player, and so far any frame).
+    /// controls, more than one player, input that the debug overlay kept from the game).
     /// <see cref="ErrorKind.InvalidData"/> for everything else.
     /// </returns>
     public static Result<InputRecording> Read(ReadOnlySpan<byte> bytes) =>

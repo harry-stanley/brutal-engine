@@ -30,7 +30,7 @@ public sealed partial class RecordingWriterTests
             _ => KindsLeftOut(),
         };
 
-        byte[] bytes = writer.ToRecording().ToBytes();
+        byte[] bytes = Bytes(writer);
 
         Assert.Equal([.. expected, .. SHA256.HashData(expected)], bytes);
     }
@@ -50,7 +50,7 @@ public sealed partial class RecordingWriterTests
         RecordingWriter writer = new(1024, new() { MapHash = _mapHash, Bindings = Bindings(map), TextCapacityBytes = TextCapacity });
         Assert.True(writer.TryAddFrame(new InputBatch().Down(Scancode.W).Events, TimeSpan.Zero, _window, false));
 
-        byte[] bytes = writer.ToRecording().ToBytes();
+        byte[] bytes = Bytes(writer);
 
         Assert.Equal((uint)size, U32(bytes, 12));
         Assert.Equal(new byte[size - 76 - map.Length], bytes[(64 + 76 + map.Length)..(64 + size)]);

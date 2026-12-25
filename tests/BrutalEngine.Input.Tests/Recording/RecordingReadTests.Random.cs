@@ -11,10 +11,18 @@ public sealed partial class RecordingReadTests
     // held keys alone would be 512 KiB, and the 32-bit ones ask for gigabytes.
     [Theory]
     [InlineData("12:FFFFFFFF")]
+    [InlineData("48:FFFFFFFFFFFFFFFF")]
     [InlineData("64:FF")]
     [InlineData("67:FF")]
     [InlineData("69:FFFFFFFF")]
     [InlineData("140:FFFF")]
+    [InlineData("168:FFFFFFFF")]
+    [InlineData("168:67666606")] // 40 times this is 2^32 + 24
+    [InlineData("176:FFFFFFFF")]
+    [InlineData("248:FFFFFFFFFFFFFFFF")]
+    [InlineData("252:FFFFFFFF")]
+    [InlineData("412:FDFFFFFF")] // with its offset, 3, this is 2^32
+    [InlineData("168:FFFFFFFF 176:FFFFFFFF")]
     public void HugeCounts_CostNothing(string changes)
     {
         byte[] bytes = Changed(changes);

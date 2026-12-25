@@ -43,6 +43,9 @@ internal static class RecordingFormat
     /// <summary>Where the number of fixed steps is in a frame's header.</summary>
     internal const int FixedStepsOffset = 4;
 
+    /// <summary>Where the number of bytes of text is in a frame's header.</summary>
+    internal const int TextSizeOffset = 8;
+
     /// <summary>The size of an event.</summary>
     internal const int EventSize = 40;
 
@@ -51,6 +54,9 @@ internal static class RecordingFormat
 
     /// <summary>The most bytes of text in a frame: 1 MiB.</summary>
     internal const int MaxFrameTextBytes = 1024 * 1024;
+
+    /// <summary>The kind of a custom control's value, which is Input's own. Reserved: no version writes or reads it yet.</summary>
+    internal const ushort CustomControlKind = 65_535;
 
     /// <summary>The first bytes of the header.</summary>
     internal static ReadOnlySpan<byte> Magic => "BEINPREC"u8;
