@@ -10,11 +10,12 @@ namespace BrutalEngine.Rendering2D;
 
 /// <summary>
 /// Many sprites that seldom change, such as a chunk of a tile map, kept together in one block of memory so that a whole
-/// batch can be drawn as one entry (docs/design/rendering2d.md, section 8).
+/// batch can be drawn as one entry of a <see cref="FramePacket2D"/> (docs/design/rendering2d.md, section 8).
 /// </summary>
 /// <remarks>
 /// <para>
-/// So far this is the batch's memory on the CPU only: nothing uploads or draws a batch yet, and no public member makes one.
+/// So far this is the batch's memory on the CPU, and its place in a frame: nothing uploads or draws a batch yet, and no
+/// public member makes one.
 /// </para>
 /// <para>
 /// An instance is given as a <see cref="Sprite2D"/> in batch space, the space of <see cref="LocalBounds"/>, which each draw
@@ -22,7 +23,7 @@ namespace BrutalEngine.Rendering2D;
 /// <see cref="Sprite2D.Uv"/>, <see cref="Sprite2D.Color"/>, <see cref="Sprite2D.Flags"/> and
 /// <see cref="Sprite2D.MaterialData"/> are kept. Its <see cref="Sprite2D.Texture"/>, <see cref="Sprite2D.Layer"/>,
 /// <see cref="Sprite2D.Order"/>, <see cref="Sprite2D.Material"/> and <see cref="Sprite2D.PickId"/> are ignored: they belong
-/// to the draw. Instances are drawn in the order they have here.
+/// to the draw (<see cref="RetainedDraw2D"/>). Instances are drawn in the order they have here.
 /// </para>
 /// <para>
 /// Ownership: the batch owns one unmanaged block of 48 bytes for each instance of <see cref="Capacity"/>, taken when it's
@@ -143,6 +144,9 @@ public sealed unsafe class RetainedBatch2D : IDisposable
             return _dirtyEnd > _dirtyStart;
         }
     }
+
+    /// <summary>Whether <see cref="Dispose"/> has run. Checks nothing.</summary>
+    internal bool IsDisposed => _instances == null;
 
     /// <summary>The instances as the GPU is to read them, valid until the next change of the batch. Checks nothing.</summary>
     internal ReadOnlySpan<SpriteInstance> Instances =>
@@ -294,9 +298,13 @@ public sealed unsafe class RetainedBatch2D : IDisposable
             $"Instance {index} isn't finite: its transformed quad or its texture coordinates hold a NaN, an infinity or a number too large for a float."),
         paramName);
 
-    private void ThrowIfUnusable(string apiName)
+    /// <summary>Makes the thread check and then the disposal check of every member, for a call that takes the batch.</summary>
+    /// <param name="apiName">The member being called, named in the first exception.</param>
+    /// <exception cref="WrongThreadException">Called from a thread other than the creating thread.</exception>
+    /// <exception cref="ObjectDisposedException">The batch is disposed.</exception>
+    internal void ThrowIfUnusable(string apiName)
     {
         _owner.ThrowIfNotCurrentThread(apiName);
-        ObjectDisposedException.ThrowIf(_instances == null, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
     }
 }
