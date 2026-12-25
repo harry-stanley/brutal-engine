@@ -195,6 +195,29 @@ public sealed class RetainedPlanTests
             plan.Batches.ToArray());
     }
 
+    [Fact]
+    public void RetainedDraw_SortsByOrderMaterialAndItsLayersMode()
+    {
+        // Layer 0 is Batched: draw 0 comes last by its order, and draw 1 behind both sprites by its material alone. Layer 1 is
+        // a YSort layer: draw 2 is below the sprite.
+        LayerSortMode[] modes = [LayerSortMode.Batched, LayerSortMode.YSort, .. _batched[2..]];
+        using RetainedBatch2D batch = NewBatch(Square(0f, 0f, 1f));
+        using FramePacket2D packet = new(new FramePacket2DOptions());
+        var material = new MaterialHandle(4, 2);
+        packet.AddRetained(batch, DrawAt(1f) with { Order = 1 });
+        packet.Add(At(2f));
+        packet.AddRetained(batch, DrawAt(3f) with { Material = material });
+        packet.Add(At(4f));
+        packet.AddRetained(batch, DrawAt(5f, 5f) with { Layer = new RenderLayer(1) });
+        packet.Add(At(6f) with { Layer = new RenderLayer(1) });
+        using SpritePlanScratch scratch = new(new PlanningAllocator(), 1);
+
+        SpritePlan plan = SpritePlanner.Plan(packet.Sprites, _view, 0, modes, scratch, 0, packet.Retained);
+
+        Assert.Equal([0u, 1u, 2u], plan.Order.ToArray());
+        Assert.Equal([Sprites(0, 2), Retained(1) with { Material = material }, Retained(0), Sprites(2, 1), Retained(2)], plan.Batches.ToArray());
+    }
+
     // The batch is a square of 2 units at (20, 20) in its own space, outside the view from (0, 0) to (10, 10): only the draw's
     // own transform brings it in.
     [Theory]
