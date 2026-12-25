@@ -63,4 +63,37 @@ public sealed class StatisticsTests
             Assert.Equal(completed, database.Statistics.LoadsCompleted);
         }
     }
+
+    // Asset 1 waits for asset 2, and only asset 2 is loaded at once. Both were loading before.
+    [Fact]
+    public void LoadsCompleted_FailingLoadNow_CountsWhatWaits()
+    {
+        using Logger logger = new(new LoggerOptions { Sinks = [] });
+        using AssetPack pack = AssetPack.Open(new MemoryStream(PackWriter.Write([Entry(1, "hero", 2), Entry(2, "hero")])), "game.bepack").Value;
+        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger, WorkerCount = 1 }).Value;
+        database.RegisterLoader(new TestLoader("hero") { ResultToGive = new EngineError(ErrorKind.Io, "no disk") });
+        database.MountPack(pack).ThrowIfFailed();
+        AssetHandle<Hero> waiting = database.Load<Hero>(Id(1)).Value;
+        database.ProcessCompletions();
+
+        Assert.True(database.LoadNow<Hero>(Id(2)).IsFailure);
+
+        Assert.Equal((AssetState.Failed, 2), (database.GetState(waiting), database.Statistics.LoadsCompleted));
+    }
+
+    // Reading is allowed while the database calls a loader, on the owner thread.
+    [Fact]
+    public void Statistics_ReadByALoader()
+    {
+        using Logger logger = new(new LoggerOptions { Sinks = [] });
+        using AssetPack pack = AssetPack.Open(new MemoryStream(PackWriter.Write([Entry(1, "hero")])), "game.bepack").Value;
+        using AssetDatabase database = AssetDatabase.Create(new() { Logger = logger, WorkerCount = 0 }).Value;
+        AssetStatistics seen = default;
+        database.RegisterLoader(new TestLoader("hero") { OnCall = () => seen = database.Statistics });
+        database.MountPack(pack).ThrowIfFailed();
+
+        Assert.True(database.LoadNow<Hero>(Id(1)).IsSuccess);
+
+        Assert.Equal((1, 1), (seen.Live, seen.Loading));
+    }
 }
