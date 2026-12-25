@@ -12,14 +12,15 @@ namespace BrutalEngine.Rendering2D.Materials;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The set will make the materials and shaders that the renderer draws with. Nothing makes one yet, so
-/// <see cref="Renderer2D.Prepare"/> still refuses every <see cref="MaterialHandle"/> but <see langword="default"/>, with a set
-/// as without one.
+/// The set makes the materials that sprites name by their <see cref="MaterialHandle"/>, and finds them by it. Nothing public
+/// makes one yet, and nothing draws with one: <see cref="Renderer2D.Prepare"/> still refuses every handle but
+/// <see langword="default"/>, with a set as without one. The set will make the shaders too.
 /// </para>
 /// <para>
 /// Ownership: the caller of <see cref="Create"/> owns the set and disposes it before the renderer. A renderer that is
 /// disposed first disposes its set, and logs a warning. A renderer has one set at a time: another can be created once the
-/// first is disposed.
+/// first is disposed. Whoever has a material made disposes it, and the set disposes those that are left with itself, the
+/// newest first.
 /// </para>
 /// <para>
 /// Threading: the set belongs to the renderer's thread. Every instance member checks that first, <see cref="Dispose"/>
@@ -171,8 +172,8 @@ public sealed class MaterialSet2D : IDisposable
     }
 
     /// <summary>
-    /// Disposes the set and takes it from its renderer, which can then have another. Later calls do nothing; every other
-    /// member then throws.
+    /// Disposes the set with the materials that are left in it, and takes it from its renderer, which can then have another.
+    /// Later calls do nothing; every other member then throws.
     /// </summary>
     /// <exception cref="WrongThreadException">
     /// Called from a thread other than the renderer's, even when the set is already disposed.
