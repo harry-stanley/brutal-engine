@@ -456,7 +456,13 @@ public sealed class LoadNowTests : IDisposable
             Assert.Equal(1, _database.GetReferenceCount(bytes));
             Assert.Equal(AssetState.Loaded, _database.GetState(bytes));
             Assert.True(_database.TryResolve(path, out AssetId found));
-            Assert.Equal(Id(2), found);
+            Assert.True(_database.TryGetSourcePath(found, out VfsPath foundPath));
+            Assert.Equal((Id(2), path), (found, foundPath));
+            Assert.True(_database.CanLoad<BytesAsset>(Id(3)));
+            List<AssetSource> all = [];
+            _database.GetCatalogue(all);
+            Assert.Equal((3, 3), (all.Count, _database.CatalogueCount));
+            Assert.Null(_database.Graphics);
             queries++;
         };
 

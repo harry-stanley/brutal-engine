@@ -167,6 +167,7 @@ public sealed class AssetPathTests : IDisposable
         Mount("other.bepack", At(10, null), At(11, "ui/z.png"));
         AssetPack mounted = Mount("mounted.bepack", At(8, "ui/b.png"));
         Mount("later.bepack", At(12, "later.png"));
+        int count = Database.CatalogueCount;
         AssetPack refused = Open("refused.bepack", At(1, "new.png"), At(2, null), At(5, "ui/b.png"), At(6, "ui/z.png"), At(7, null));
 
         // The first in the order of the ids is named. An id that is there already comes before any path.
@@ -174,6 +175,7 @@ public sealed class AssetPathTests : IDisposable
         AssertRefused(
             Open("both.bepack", At(3, "ui/b.png"), At(12, "both.png")),
             $"both.bepack: the pack can't be mounted, because asset {Id(12)} is also in later.bepack, which is mounted");
+        Assert.Equal(count, Database.CatalogueCount);
         Assert.False(Database.Contains(Id(1)) || Database.TryResolve(SourceRig.Path("new.png"), out _));
         Assert.Throws<InvalidOperationException>(() => Database.UnmountPack(refused));
 

@@ -17,6 +17,9 @@ public sealed partial class AssetDatabase
     // Every asset of every mounted pack. No id is none, because opening a pack refuses that id.
     private readonly Dictionary<AssetId, CatalogueEntry> _catalogue = [];
 
+    // How many of them come from their source instead.
+    private int _hiddenCount;
+
     /// <summary>Mounts a pack: adds its assets to the catalogue.</summary>
     /// <param name="pack">
     /// The pack. The caller owns it, and disposes it after unmounting it or disposing the database.
@@ -79,10 +82,12 @@ public sealed partial class AssetDatabase
         }
 
         // Before anything changes, because a log call can throw.
+        int hidden = 0;
         for (int i = 0; i < pack.EntryCount; i++)
         {
             if (_sources.Assets.TryGetValue(pack.GetEntry(i).Id, out SourceAsset? source))
             {
+                hidden++;
                 _log.Debug($"Asset {pack.GetEntry(i).Id} comes from its source {source.Path}, and not from {pack.Name}.");
             }
         }
@@ -90,6 +95,7 @@ public sealed partial class AssetDatabase
         // What can run out of memory comes first: with the room reserved, adding the entries can't fail halfway.
         _catalogue.EnsureCapacity(_catalogue.Count + pack.EntryCount);
         _packs.Add(pack);
+        _hiddenCount += hidden;
         for (int i = 0; i < pack.EntryCount; i++)
         {
             AssetPackEntry entry = pack.GetEntry(i);
@@ -143,7 +149,9 @@ public sealed partial class AssetDatabase
         _packs.Remove(pack);
         for (int i = 0; i < pack.EntryCount; i++)
         {
-            _catalogue.Remove(pack.GetEntry(i).Id);
+            AssetId id = pack.GetEntry(i).Id;
+            _catalogue.Remove(id);
+            _hiddenCount -= _sources.Assets.ContainsKey(id) ? 1 : 0;
         }
     }
 

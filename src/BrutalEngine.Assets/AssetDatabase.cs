@@ -24,7 +24,8 @@ namespace BrutalEngine.Assets;
 /// </para>
 /// <para>
 /// <b>Catalogue.</b> <see cref="MountPack"/> adds the assets of an <see cref="AssetPack"/>, and <see cref="Contains"/> and
-/// <see cref="TryGetKind"/> look them up by id. <see cref="TryResolve"/> finds the id that a path stands for. An id is in one
+/// <see cref="TryGetKind"/> look them up by id. <see cref="TryResolve"/> finds the id that a path stands for,
+/// <see cref="TryGetSourcePath"/> the path of an asset, and <see cref="GetCatalogue"/> lists them all. An id is in one
 /// mounted pack at most, and so is a path. The catalogue uses only what
 /// opening a pack read, so the assets of a pack that is disposed stay in it until the pack is unmounted, although their
 /// content can't be read any more.

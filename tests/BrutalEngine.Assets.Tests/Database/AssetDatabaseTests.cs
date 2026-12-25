@@ -696,6 +696,21 @@ public sealed class AssetDatabaseTests : IDisposable
             case "Boolean TryResolve(BrutalEngine.Platform.Vfs.VfsPath, BrutalEngine.Assets.AssetId ByRef)":
                 Assert.True(database.TryResolve(valid ? _path : default, out _));
                 break;
+            case "Boolean TryGetSourcePath(BrutalEngine.Assets.AssetId, BrutalEngine.Platform.Vfs.VfsPath ByRef)":
+                Assert.True(database.TryGetSourcePath(AssetId.Parse(TestPacks.ThirdId), out _));
+                break;
+            case "Boolean CanLoad[T](BrutalEngine.Assets.AssetId)":
+                Assert.True(database.CanLoad<BytesAsset>(AssetId.Parse(TestPacks.ThirdId)));
+                break;
+            case "Int32 get_CatalogueCount()":
+                Assert.Equal(3, database.CatalogueCount);
+                break;
+            case "Void GetCatalogue(System.Collections.Generic.List`1[BrutalEngine.Assets.AssetSource])":
+                database.GetCatalogue(valid ? [] : null!);
+                break;
+            case "BrutalEngine.Graphics.GraphicsDevice get_Graphics()":
+                Assert.Null(database.Graphics);
+                break;
             case "BrutalEngine.Assets.AssetState GetState[T](BrutalEngine.Assets.AssetHandle`1[T])":
                 Assert.Equal(AssetState.Loaded, database.GetState(valid ? _loaded : default));
                 break;
