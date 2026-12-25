@@ -11,6 +11,10 @@ namespace BrutalEngine.Input;
 /// Only data: it doesn't know the map, so an override may name an action, a binding or a part that the map doesn't have, or
 /// a control that doesn't fit there. A new version of the game can have another map than the one the player saved for.
 /// </para>
+/// <para>
+/// <see cref="InputService.GetUserBindings"/> takes them out of a service and <see cref="InputService.ApplyUserBindings"/> puts
+/// them into one.
+/// </para>
 /// <para>Immutable and safe to use from any thread. There is nothing to dispose.</para>
 /// </remarks>
 public sealed class UserBindings
@@ -34,7 +38,10 @@ public sealed class UserBindings
     /// <summary>The name of the input map that the bindings are for. Doesn't allocate.</summary>
     public string MapName { get; }
 
-    /// <summary>What the player changed, in the order of the file. Doesn't allocate, and no cast can write to it.</summary>
+    /// <summary>
+    /// What the player changed, in the order of the file, or as <see cref="InputService.GetUserBindings"/> gives it. Doesn't
+    /// allocate, and no cast can write to it.
+    /// </summary>
     /// <remarks>
     /// An entry whose control this version of the game doesn't know, such as one of a device that a newer version supports,
     /// isn't in the list, and nothing else here tells that there is one, but <see cref="ToJson"/> writes it. Two entries for the same place are both in it.
@@ -110,14 +117,14 @@ public sealed class UserBindings
     /// <c>é</c> readable.
     /// </para>
     /// <para>
-    /// The entries are in the order of the file they were read from. Those with a control this version doesn't know are
+    /// The entries keep the order of the file or the service they are from. Those with a control this version doesn't know are
     /// among them, in their places and with the same text, so a player who goes back to a newer version keeps them. A known
     /// control is written in its usual spelling (<see cref="InputControl.ToString"/>), and a property the format doesn't
     /// have is gone.
     /// </para>
     /// <para>
-    /// <see cref="FromJson"/> reads the result back with the same content, unless unknown controls have texts so long that it is
-    /// over the 1 MiB <see cref="FromJson"/> takes. Safe to call from any thread. Allocates.
+    /// <see cref="FromJson"/> reads the result back with the same content, unless it is over a limit there: unknown controls with
+    /// very long texts can take it over 1 MiB, and <see cref="InputService.GetUserBindings"/> can have more than 4,096 entries. Safe to call from any thread. Allocates.
     /// </para>
     /// </remarks>
     /// <returns>The JSON as UTF-8, in a new array on each call.</returns>

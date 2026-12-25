@@ -38,7 +38,8 @@ namespace BrutalEngine.Input;
 /// A settings menu calls <see cref="StartRebind"/> to learn which control the player presses next. Until the press every action
 /// reads idle. <see cref="RebindOperation.Apply"/> then gives the control to the slot, and <see cref="SetBinding"/> gives it one
 /// without a press. <see cref="ResetBinding"/> and <see cref="ResetBindings"/> bring the map's controls back.
-/// <see cref="SetMap"/> keeps what the player changed, as far as it fits the new map.
+/// <see cref="SetMap"/> keeps what the player changed, as far as it fits the new map. <see cref="GetUserBindings"/>
+/// takes it out for a file, and <see cref="ApplyUserBindings"/> brings it back at the next start.
 /// </para>
 /// <para>
 /// Code that runs in fixed steps reads the actions through <see cref="Fixed"/> instead. Call <see cref="BeginFixedStep"/>
@@ -63,8 +64,8 @@ namespace BrutalEngine.Input;
 /// </para>
 /// <para>
 /// The constructor, <see cref="SetMap"/>, <see cref="StartRebind"/>, <see cref="RebindOperation.Apply"/>,
-/// <see cref="SetBinding"/>, <see cref="ResetBinding"/> and <see cref="ResetBindings"/> allocate, so they don't belong in a
-/// frame of gameplay. No other member allocates, except when it throws, and <see cref="BeginFrame"/> when a rebind completes
+/// <see cref="SetBinding"/>, <see cref="ResetBinding"/>, <see cref="ResetBindings"/>, <see cref="GetUserBindings"/> and
+/// <see cref="ApplyUserBindings"/> allocate, so they don't belong in a frame of gameplay. No other member allocates, except when it throws, and <see cref="BeginFrame"/> when a rebind completes
 /// with conflicts. The service holds no native resource, so there is nothing to dispose.
 /// </para>
 /// </remarks>
@@ -120,7 +121,7 @@ public sealed partial class InputService
 
     /// <summary>
     /// The current map: the one given to the constructor or to the last <see cref="SetMap"/> that succeeded. What
-    /// <see cref="SetBinding"/> and <see cref="RebindOperation.Apply"/> change isn't in it.
+    /// <see cref="SetBinding"/>, <see cref="RebindOperation.Apply"/> and <see cref="ApplyUserBindings"/> change isn't in it.
     /// </summary>
     /// <exception cref="WrongThreadException">Called from a thread other than the owner thread.</exception>
     public InputMap Map
@@ -359,8 +360,8 @@ public sealed partial class InputService
     /// pressed again, what no fixed step has had yet is forgotten, and <see cref="Text"/> is empty.
     /// </para>
     /// <para>
-    /// What <see cref="SetBinding"/> and <see cref="RebindOperation.Apply"/> have changed stays. A change belongs to the
-    /// action's name, the index of the binding and the part, so it replaces whatever control the new map has there, and stays a
+    /// What <see cref="SetBinding"/>, <see cref="RebindOperation.Apply"/> and <see cref="ApplyUserBindings"/> have changed stays.
+    /// A change belongs to the action's name, the index of the binding and the part, so it replaces whatever control the new map has there, and stays a
     /// change when that is the same one. Past the new map's bindings it is an added binding, after ones without a control where
     /// some are missing in between.
     /// </para>
@@ -370,6 +371,10 @@ public sealed partial class InputService
     /// names the first 8 of them and says how many more there are. They are in the order of the changes, and a slot that is
     /// changed again keeps its place until it is reset. The line is written last, so if <see cref="InputOptions.Logger"/>
     /// throws, the new map is in use all the same.
+    /// </para>
+    /// <para>
+    /// The entries of <see cref="ApplyUserBindings"/> that the old map couldn't take stay in <see cref="GetUserBindings"/> when
+    /// the new map has the same name, and aren't tried on it. When it has another name, they are gone.
     /// </para>
     /// <para>
     /// The last operation of <see cref="StartRebind"/> is cancelled, whether it listens or has completed. One that is applied
@@ -394,6 +399,7 @@ public sealed partial class InputService
         _actions.Add(map);
         _rebind?.Cancel();
         _mapContexts = _contexts.Add(map);
+        _keptEntries = map.Name == _map.Name ? _keptEntries : [];
         _map = map;
         KeepContextsOfMap();
         _overrides = kept;

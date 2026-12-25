@@ -35,23 +35,34 @@ internal static class BindingOverrides
     }
 
     /// <summary>
-    /// Splits changes by whether they fit a map. A change past the last binding of an action fits when a simple binding does: it
-    /// adds one there, after any that are missing in between.
+    /// Splits changes by whether they fit a map (<see cref="Problem"/>).
     /// </summary>
     /// <param name="map">The map's definition.</param>
-    /// <param name="overrides">The changes, each with an index that an action's binding can have.</param>
+    /// <param name="overrides">The changes.</param>
     /// <returns>Those that fit, which <see cref="PutOn(InputMapDefinition, BindingOverride[])"/> takes, and the others. Both keep their order.</returns>
     public static (BindingOverride[] Fitting, BindingOverride[] Others) Split(InputMapDefinition map, BindingOverride[] overrides)
     {
         var actions = ActionTable.ActionsOf(map).ToDictionary(action => action.Name, StringComparer.Ordinal);
-        ILookup<bool, BindingOverride> changes = overrides.ToLookup(change =>
-            actions.TryGetValue(change.Action, out InputActionDefinition? action)
-            && SlotProblem(action, new(default, change.Binding, change.Part), LastIndex(action)) is null
-            && ControlProblem(action, change) is null);
+        ILookup<bool, BindingOverride> changes = overrides.ToLookup(change => Problem(actions.GetValueOrDefault(change.Action), change) is null);
         return ([.. changes[true]], [.. changes[false]]);
+    }
 
-        static int LastIndex(InputActionDefinition action) =>
-            action.Kind == ActionKind.Axis2D ? action.Bindings.Count - 1 : InputActionRules.MaxBindings - 1;
+    /// <summary>
+    /// Says why a change doesn't fit a map. One past the last binding of an action fits when a simple binding does: it adds one
+    /// there, after any that are missing in between.
+    /// </summary>
+    /// <param name="action">The change's action as the map has it, or <see langword="null"/> when the map lacks it.</param>
+    /// <param name="change">The change, with any index and part.</param>
+    /// <returns>The first problem, the slot's before the control's, or <see langword="null"/> when it fits.</returns>
+    public static FormattableString? Problem(InputActionDefinition? action, BindingOverride change)
+    {
+        if (action is null)
+        {
+            return $"the map has no such action";
+        }
+
+        int last = action.Kind == ActionKind.Axis2D ? action.Bindings.Count - 1 : InputActionRules.MaxBindings - 1;
+        return SlotProblem(action, new(default, change.Binding, change.Part), last) ?? ControlProblem(action, change);
     }
 
     /// <summary>Says why an action has no such slot.</summary>
@@ -73,7 +84,7 @@ internal static class BindingOverrides
 
         // A simple binding is one slot, without a part. A new binding is simple.
         InputBinding binding = slot.Binding < action.Bindings.Count ? action.Bindings[slot.Binding] : new();
-        CompositePart[] parts = binding.Composite == CompositeKind.None ? [CompositePart.None] : [.. binding.Parts.Select(part => part.Part)];
+        CompositePart[] parts = PartsOf(binding);
         if (parts.Contains(slot.Part))
         {
             return null;
@@ -100,6 +111,12 @@ internal static class BindingOverrides
 
         return $"Binding {change.Binding} of action '{action.Name}' can't have '{change.Control}': {FormattableString.Invariant(rule)}";
     }
+
+    /// <summary>The parts that a binding has a slot for, in its order.</summary>
+    /// <param name="binding">The binding.</param>
+    /// <returns>The parts of a composite, or only <see cref="CompositePart.None"/> for a simple binding.</returns>
+    public static CompositePart[] PartsOf(InputBinding binding) =>
+        binding.Composite == CompositeKind.None ? [CompositePart.None] : [.. binding.Parts.Select(part => part.Part)];
 
     /// <summary>The control in a slot of a binding.</summary>
     /// <param name="binding">The binding.</param>

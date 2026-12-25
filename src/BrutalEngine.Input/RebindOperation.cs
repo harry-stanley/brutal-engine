@@ -18,9 +18,9 @@ namespace BrutalEngine.Input;
 /// the player, and <see cref="Apply"/> changes the bindings.
 /// </para>
 /// <para>
-/// A service has one operation at a time. <see cref="InputService.SetMap"/> cancels it, and so does the next
-/// <see cref="InputService.StartRebind"/> once it is <see cref="RebindState.Completed"/>. One that is
-/// <see cref="RebindState.Applied"/> stays as it is.
+/// A service has one operation at a time. <see cref="InputService.SetMap"/> and <see cref="InputService.ApplyUserBindings"/>
+/// cancel it, and so does the next <see cref="InputService.StartRebind"/> once it is <see cref="RebindState.Completed"/>. One
+/// that is <see cref="RebindState.Applied"/> stays as it is.
 /// </para>
 /// <para>
 /// Threading: it belongs to the service's owner thread. Every member throws <see cref="WrongThreadException"/> when called from
