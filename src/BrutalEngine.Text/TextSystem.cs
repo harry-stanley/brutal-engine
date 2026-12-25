@@ -45,7 +45,9 @@ namespace BrutalEngine.Text;
 /// </remarks>
 public sealed unsafe class TextSystem : IDisposable
 {
-    // FT_Err_Invalid_Argument (freetype/fterrdef.h) and FT_ENCODING_UNICODE, the tag 'unic' (freetype/freetype.h).
+    // FT_Err_Cannot_Open_Resource, FT_Err_Invalid_Argument (freetype/fterrdef.h) and FT_ENCODING_UNICODE, the tag 'unic'
+    // (freetype/freetype.h).
+    private const int CannotOpenResource = 0x01;
     private const int InvalidArgument = 0x06;
     private const uint UnicodeEncoding = 0x756E_6963;
 
@@ -231,10 +233,14 @@ public sealed unsafe class TextSystem : IDisposable
     /// glyphs or nothing to draw them from;
     /// </item>
     /// <item>
-    /// <see cref="ErrorKind.Unsupported"/> when the file has another format (WOFF, WOFF2 and bare CFF files too) or, as many
-    /// damaged ones, none that FreeType knows, the face has no Unicode character map, or its glyphs are colour bitmaps only;
+    /// <see cref="ErrorKind.Unsupported"/> when the file doesn't start as a TrueType font, an OpenType CFF font or a
+    /// collection (WOFF, WOFF2, bare CFF and Mac resource files don't) or, as many damaged ones, has no format that FreeType
+    /// knows, the face has no Unicode character map, or its glyphs are colour bitmaps only;
     /// </item>
-    /// <item><see cref="ErrorKind.OutOfMemory"/> when there isn't enough memory;</item>
+    /// <item>
+    /// <see cref="ErrorKind.OutOfMemory"/> when there isn't enough memory, or FreeType asks for a block of more than 16 MiB
+    /// plus 16 times the file, as a file made for that can cause;
+    /// </item>
     /// <item><see cref="ErrorKind.Native"/> when FreeType fails in a way that no font should cause.</item>
     /// </list>
     /// </returns>
@@ -263,16 +269,20 @@ public sealed unsafe class TextSystem : IDisposable
                 $"it has {data.Length} bytes, expected 1 to {_options.MaxFontBytes} (TextSystemOptions.MaxFontBytes)")));
         }
 
-        // FreeType would unpack these, to any size, and call them TrueType.
-        if (data.StartsWith("wOFF"u8) || data.StartsWith("wOF2"u8))
+        // FreeType reads more formats, and fonts inside other files: it would unpack a WOFF file to any size and call it
+        // TrueType, and its code for BDF crashes when an allocation is refused. So it gets no such file.
+        if (!IsFontFile(data))
         {
-            return Refused(options, new EngineError(ErrorKind.Unsupported, "it is a WOFF file, expected TrueType or OpenType CFF"));
+            return Refused(options, new EngineError(ErrorKind.Unsupported, data.StartsWith("wOFF"u8) || data.StartsWith("wOF2"u8)
+                ? "it is a WOFF file, expected TrueType or OpenType CFF"
+                : "it doesn't start as a TrueType font, an OpenType CFF font or a collection does"));
         }
 
         byte* file = null;
         FtFaceRec* face = null;
         bool isLoaded = false;
         _allocator.ForgetRefusedAllocation();
+        _allocator.LargestBlock = (16 * 1024 * 1024) + (16 * (nuint)data.Length);
         try
         {
             // Sound: the block is new and holds data.Length bytes, and FreeType reads no more than that. It reads them until
@@ -303,8 +313,13 @@ public sealed unsafe class TextSystem : IDisposable
             {
                 _allocator.TryFree(file);
             }
+
+            _allocator.LargestBlock = nuint.MaxValue;
         }
     }
+
+    private static bool IsFontFile(ReadOnlySpan<byte> data) =>
+        data.StartsWith((ReadOnlySpan<byte>)[0, 1, 0, 0]) || data.StartsWith("true"u8) || data.StartsWith("OTTO"u8) || data.StartsWith("ttcf"u8);
 
     private static string Called(in FontOptions options) => options.Name ?? FontNames.Default(string.Empty, string.Empty, options.FaceIndex);
 
@@ -315,21 +330,26 @@ public sealed unsafe class TextSystem : IDisposable
     private Result OpenFace(byte* file, int length, in FontOptions options, out FtFaceRec* face)
     {
         int status = NewFace(file, length, options.FaceIndex, out face);
-        if (status != InvalidArgument || options.FaceIndex == 0)
+        if (status == InvalidArgument && options.FaceIndex > 0)
         {
-            return FtCheck.Check(status, "FT_New_Memory_Face");
+            // FreeType's answer to an index past the end. The first face says how many there are, unless it can't be opened
+            // either: then it's the file that is wrong, not the index.
+            int firstStatus = NewFace(file, length, 0, out face);
+            status = firstStatus == 0 ? status : firstStatus;
+            if (firstStatus == 0 && options.FaceIndex >= face->NumFaces.Value)
+            {
+                return new EngineError(ErrorKind.InvalidData, string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"there is no face {options.FaceIndex}, the file's number of faces is {face->NumFaces.Value}"));
+            }
         }
 
-        // FreeType's answer to an index past the end. The first face says how many there are, unless it can't be opened
-        // either: then it's the file that is wrong, not the index.
-        if (FtCheck.Check(NewFace(file, length, 0, out face), "FT_New_Memory_Face").TryGetError(out EngineError error))
-        {
-            return error;
-        }
-
-        return new EngineError(ErrorKind.InvalidData, string.Create(
-            CultureInfo.InvariantCulture,
-            $"there is no face {options.FaceIndex}, the file's number of faces is {face->NumFaces.Value}"));
+        // The arguments are right, so these two are about the file too: FreeType gives them for a damaged CFF table and for a
+        // damaged file that it takes for a Mac resource file.
+        Result opened = FtCheck.Check(status, "FT_New_Memory_Face");
+        return status is InvalidArgument or CannotOpenResource
+            ? new EngineError(ErrorKind.InvalidData, opened.Error.Message, status)
+            : opened;
     }
 
     private int NewFace(byte* file, int length, int index, out FtFaceRec* face)
@@ -435,8 +455,8 @@ public sealed unsafe class TextSystem : IDisposable
 
     /// <summary>
     /// The options' allocator as the line-break table, the fonts' files, the memory record and FreeType's callbacks reach
-    /// it: passes every call on, and remembers the failures that <see cref="LineBreakTable"/>, <see cref="FreeTypeMemory"/>
-    /// and FreeType don't report.
+    /// it: passes every call on, unless it is for too large a block, and remembers the failures that
+    /// <see cref="LineBreakTable"/>, <see cref="FreeTypeMemory"/> and FreeType don't report.
     /// </summary>
     private sealed class FreeTypeAllocator(INativeAllocator inner) : INativeAllocator
     {
@@ -446,6 +466,12 @@ public sealed unsafe class TextSystem : IDisposable
         /// </summary>
         public Exception? RefusedAllocation { get; private set; }
 
+        /// <summary>
+        /// The size of the largest block that isn't refused. It is limited while a font is loaded, far above what its tables
+        /// need, because a file can hold a packed font, which FreeType would unpack to any size.
+        /// </summary>
+        public nuint LargestBlock { get; set; } = nuint.MaxValue;
+
         /// <summary>What the first refused free threw; null when none was refused.</summary>
         public Exception? FreeFailure { get; private set; }
 
@@ -453,6 +479,13 @@ public sealed unsafe class TextSystem : IDisposable
         {
             try
             {
+                if (byteCount > LargestBlock)
+                {
+                    throw new InsufficientMemoryException(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"FreeType asked for {byteCount} bytes at once, and gets at most {LargestBlock} for this file."));
+                }
+
                 return inner.Allocate(byteCount, alignment, callerFile, callerLine);
             }
             catch (Exception exception)

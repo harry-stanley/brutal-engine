@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -17,6 +18,11 @@ namespace BrutalEngine.Text.Tests;
 /// </summary>
 public sealed unsafe class FontLoadTests
 {
+    private const string OtherFile = "it doesn't start as a TrueType font, an OpenType CFF font or a collection does";
+
+    // A CFF table: its header, one name, and one font whose dictionary is an operator without its operand.
+    private static readonly byte[] _damagedCff = [1, 0, 4, 1, 0, 1, 1, 1, 2, (byte)'A', 0, 1, 1, 1, 2, 0, 0, 0, 0, 0];
+
     /// <summary>
     /// Each allocation that loading the second face of a collection makes, counted from 1, and each one that finds its
     /// face index past the end, which opens a second face.
@@ -102,20 +108,26 @@ public sealed unsafe class FontLoadTests
     [InlineData("2,001 bytes of wOFF", ErrorKind.InvalidData, "it has 2001 bytes, expected")]
     [InlineData("wOFF", ErrorKind.Unsupported, "it is a WOFF file, expected TrueType or OpenType CFF")]
     [InlineData("wOF2", ErrorKind.Unsupported, "it is a WOFF file, expected TrueType or OpenType CFF")]
-    [InlineData("wOF", ErrorKind.InvalidData, "FT_New_Memory_Face failed: Invalid_Stream_Operation (0x55)")]
-    [InlineData("no font", ErrorKind.InvalidData, "FT_New_Memory_Face failed: Invalid_File_Format (0x03)")]
+    [InlineData("wOF", ErrorKind.Unsupported, OtherFile)]
+    [InlineData("no font", ErrorKind.Unsupported, OtherFile)]
     [InlineData("cut in glyf", ErrorKind.Unsupported, "FT_New_Memory_Face failed: Unknown_File_Format (0x02)")]
-    [InlineData("Type 1 header", ErrorKind.InvalidData, "FT_New_Memory_Face failed: Invalid_File_Format (0x03)")]
-    [InlineData("BDF header", ErrorKind.InvalidData, "FT_New_Memory_Face failed: Corrupted_Font_Glyphs (0xBA)")]
-    [InlineData("BDF", ErrorKind.Unsupported, "the font format is 'BDF', expected TrueType or OpenType CFF")]
+    [InlineData("Type 1 header", ErrorKind.Unsupported, OtherFile)]
+    [InlineData("BDF header", ErrorKind.Unsupported, OtherFile)]
+    [InlineData("BDF", ErrorKind.Unsupported, OtherFile)]
+    [InlineData("bare CFF", ErrorKind.Unsupported, OtherFile)]
+    [InlineData("Mac resource", ErrorKind.Unsupported, OtherFile)]
     [InlineData("no Unicode map", ErrorKind.Unsupported, "it has no Unicode character map: FT_Select_Charmap failed: Invalid_CharMap_Handle (0x26)")]
     [InlineData("no glyphs", ErrorKind.InvalidData, "it has 0 glyphs, expected 1 to 65,536")]
     [InlineData("one face", ErrorKind.InvalidData, "there is no face 1, the file's number of faces is 1", 1)]
     [InlineData("two faces", ErrorKind.InvalidData, "there is no face 2, the file's number of faces is 2", 2)]
     [InlineData("two faces", ErrorKind.InvalidData, "there is no face 65535, the file's number of faces is 2", 65_535)]
-    [InlineData("BDF", ErrorKind.InvalidData, "there is no face 1, the file's number of faces is 1", 1)]
+    [InlineData("BDF", ErrorKind.Unsupported, OtherFile, 1)]
     [InlineData("two faces, the first broken", ErrorKind.Unsupported, "FT_New_Memory_Face failed: Unknown_File_Format (0x02)", 2)]
     [InlineData("cut in glyf", ErrorKind.Unsupported, "FT_New_Memory_Face failed: Unknown_File_Format (0x02)", 1)]
+    [InlineData("damaged CFF", ErrorKind.InvalidData, "FT_New_Memory_Face failed: Invalid_Argument (0x06)")]
+    [InlineData("damaged CFF", ErrorKind.InvalidData, "FT_New_Memory_Face failed: Invalid_Argument (0x06)", 1)]
+    [InlineData("two faces, damaged CFF in the second", ErrorKind.InvalidData, "FT_New_Memory_Face failed: Invalid_Argument (0x06)", 1)]
+    [InlineData("two faces, damaged CFF in the second", ErrorKind.InvalidData, "there is no face 2, the file's number of faces is 2", 2)]
     public void BadFont_IsRefused(string form, ErrorKind kind, string problem, int faceIndex = 0)
     {
         TrackingAllocator allocator = NewAllocator();
@@ -138,12 +150,84 @@ public sealed unsafe class FontLoadTests
         Assert.True(system.LoadFont(largest, default).IsSuccess);
     }
 
+    // The other formats' code never sees a file, whatever the allocator does: FreeType's reader of BDF files crashes when an
+    // allocation is refused.
+    [Fact]
+    public void OtherFormat_IsRefusedBeforeTheCopy()
+    {
+        TextSystemTests.ScriptedAllocator allocator = new(new HeapAllocator());
+        using TextSystem system = Create(allocator);
+        int calls = allocator.Calls;
+
+        Assert.Equal(ErrorKind.Unsupported, system.LoadFont(BadFile("BDF"), default).Error.Kind);
+
+        Assert.Equal(calls, allocator.Calls);
+    }
+
+    // It starts as a TrueType font does, and FreeType then takes it for a Mac resource file, with nothing in it.
+    [Fact]
+    public void EmptyMacResource_IsInvalidData()
+    {
+        using TextSystem system = Create(NewAllocator());
+
+        EngineError error = system.LoadFont(TestFontBuilder.MacResource(0x0001_0000, []), default).Error;
+
+        Assert.Equal((ErrorKind.InvalidData, 0x01), (error.Kind, error.NativeCode));
+        Assert.Contains("FT_New_Memory_Face failed: Cannot_Open_Resource (0x01)", error.Message, StringComparison.Ordinal);
+    }
+
+    // A Mac resource file that starts as a TrueType font does, with a WOFF file in it: 32 MiB of zeros in 33 KB.
+    [Fact]
+    public void PackedFont_IsNotUnpackedToAnySize()
+    {
+        TrackingAllocator allocator = NewAllocator();
+        using TextSystem system = Create(allocator);
+        long before = allocator.LiveBytes;
+        byte[] file = TestFontBuilder.MacResource(0x0001_0000, TestFontBuilder.Woff(new TestFontBuilder().Build(), 32 << 20));
+
+        EngineError error = system.LoadFont(file, default).Error;
+
+        Assert.Equal(ErrorKind.OutOfMemory, error.Kind);
+        Assert.Contains("FreeType asked for ", error.Message, StringComparison.Ordinal);
+        Assert.InRange(allocator.PeakLiveBytes, 1, 32 << 20);
+        Assert.Equal(before, allocator.LiveBytes);
+    }
+
+    // The caller's name for the font is shown as the file's names are.
+    [Fact]
+    public void Message_ShowsTheNameEscapedAndCut()
+    {
+        using TextSystem system = Create(NewAllocator());
+
+        string message = system.LoadFont([], new FontOptions { Name = "Menu\n" + new string('n', 60) }).Error.Message;
+
+        Assert.StartsWith($"The font 'Menu\\u000A{new string('n', 59)}...' was not loaded: ", message, StringComparison.Ordinal);
+    }
+
+    // One has no face to close and the other has. The font's error is the result, and the system logs the refused free.
+    [Theory]
+    [InlineData("cut in glyf")]
+    [InlineData("no Unicode map")]
+    public void BadFont_AllocatorRefusesTheFree_KeepsItsError(string form)
+    {
+        TextSystemTests.ScriptedAllocator allocator = new(new HeapAllocator());
+        using TextSystem system = Create(allocator);
+        allocator.RefusedBlock = allocator.Allocated.Count;
+
+        Assert.Equal(ErrorKind.Unsupported, system.LoadFont(BadFile(form), default).Error.Kind);
+
+        nint file = allocator.Allocated[allocator.RefusedBlock].Address;
+        Assert.DoesNotContain(file, allocator.Freed);
+        allocator.RefusedBlock = -1;
+        allocator.Free((void*)file);
+    }
+
     [Fact]
     public void BadFont_KeepsFreeTypesCode()
     {
         using TextSystem system = Create(NewAllocator());
 
-        Assert.Equal(0xBA, system.LoadFont(BadFile("BDF header"), default).Error.NativeCode);
+        Assert.Equal(0x06, system.LoadFont(BadFile("damaged CFF"), default).Error.NativeCode);
         Assert.Equal(0x26, system.LoadFont(BadFile("no Unicode map"), default).Error.NativeCode);
     }
 
@@ -266,11 +350,25 @@ public sealed unsafe class FontLoadTests
             "no glyphs" => TestFontBuilderTests.ReferenceFont().BuildTruncated(640),
             "one face" => new TestFontBuilder().Build(),
             "two faces" or "two faces, the first broken" => Collection(),
+            "bare CFF" => _damagedCff,
+            "Mac resource" => TestFontBuilder.MacResource(16, new TestFontBuilder().Build()),
+            "damaged CFF" => [.. "OTTO\0\u0001\0\u0010\0\0\0\0CFF \0\0\0\0\0\0\0\u001C\0\0\0\u0014"u8, .. _damagedCff],
+            "two faces, damaged CFF in the second" => [.. Collection(), .. _damagedCff],
             _ => throw new ArgumentOutOfRangeException(nameof(form), form, "Not a bad file."),
         };
         if (form.EndsWith("of wOFF", StringComparison.Ordinal))
         {
             "wOFF"u8.CopyTo(file);
+        }
+
+        if (form.EndsWith("in the second", StringComparison.Ordinal))
+        {
+            // The second face's signature and the first entry of its table directory.
+            Span<byte> face = file.AsSpan(BinaryPrimitives.ReadInt32BigEndian(file.AsSpan(16)));
+            "OTTO"u8.CopyTo(face);
+            "CFF "u8.CopyTo(face[12..]);
+            BinaryPrimitives.WriteInt32BigEndian(face[20..], file.Length - _damagedCff.Length);
+            BinaryPrimitives.WriteInt32BigEndian(face[24..], _damagedCff.Length);
         }
 
         if (form.EndsWith("broken", StringComparison.Ordinal))
