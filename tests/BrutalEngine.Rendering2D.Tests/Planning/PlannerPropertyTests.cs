@@ -111,7 +111,7 @@ public sealed class PlannerPropertyTests
         }
     }
 
-    private static uint[] Visible(Sprite2D[] sprites, Rect2D view, double pixelsPerUnit) =>
+    internal static uint[] Visible(Sprite2D[] sprites, Rect2D view, double pixelsPerUnit) =>
         [.. Enumerable.Range(0, sprites.Length).Where(i => Shows(sprites[i], view, pixelsPerUnit)).Select(i => (uint)i)];
 
     // An entry shows unless it has no extent on an axis, or all four corners lie on or beyond the same edge of the view.

@@ -9,8 +9,8 @@ using BrutalEngine.Rendering2D.Internal.Planning;
 namespace BrutalEngine.Rendering2D.Internal.Rendering;
 
 /// <summary>
-/// Records planned views, each as one render pass that clears the view's area and draws its batches as instanced quads
-/// (docs/design/rendering2d.md, sections 4 and 6).
+/// Records planned views, each as one render pass that clears the view's area and draws its batches of sprites as instanced
+/// quads (docs/design/rendering2d.md, sections 4 and 6). It leaves out retained draws, which nothing uploads yet.
 /// </summary>
 /// <param name="device">The device. Not owned.</param>
 /// <param name="gpu">The objects every sprite draw shares, on that device. Not owned.</param>
@@ -122,11 +122,16 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
     /// <summary>Forgets the frame's bind groups, which go stale when it is submitted.</summary>
     public void Clear() => _groups.Clear();
 
-    // One bind group for each texture that has none yet, up to the first failure.
+    // One bind group for each texture of the sprites that has none yet, up to the first failure.
     private Result MakeBindGroups(ReadOnlySpan<SpriteBatch> batches)
     {
         foreach (ref readonly SpriteBatch batch in batches)
         {
+            if (batch.Kind != BatchKind.Sprites)
+            {
+                continue;
+            }
+
             Result result = MakeBindGroup(batch.Texture);
             if (result.IsFailure)
             {
@@ -179,6 +184,11 @@ internal sealed class ViewRecorder(GraphicsDevice device, SpriteGpuObjects gpu, 
         TextureViewHandle bound = default;
         foreach (ref readonly SpriteBatch batch in batches)
         {
+            if (batch.Kind != BatchKind.Sprites)
+            {
+                continue;
+            }
+
             if (batch.Texture != bound)
             {
                 pass.SetBindGroup(0, _groups[batch.Texture]);

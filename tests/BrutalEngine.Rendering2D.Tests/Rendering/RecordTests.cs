@@ -3,6 +3,7 @@ using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using BrutalEngine.Core;
+using BrutalEngine.Core.Memory;
 using BrutalEngine.Graphics;
 using BrutalEngine.Rendering2D.Internal.Planning;
 using Xunit;
@@ -96,6 +97,38 @@ public sealed class RecordTests
                 expected.SelectMany(draw => draw.Entries).Select(entry => SpriteInstance.Create(sprites[entry], 0)),
                 pass.Draws.SelectMany(draw => draw.Instances));
         }
+    }
+
+    [Fact]
+    public void RetainedDraws_AreLeftOut()
+    {
+        using RendererRig rig = new();
+        SwapchainHandle swapchain = rig.NewSwapchain();
+        (TextureViewHandle white, TextureViewHandle other) = (rig.Renderer.WhiteTexture, rig.NewTexture().View);
+        using RetainedBatch2D batch = new(new RetainedBatch2DOptions { Capacity = 1 }, new HeapAllocator());
+        batch.SetInstances([RendererRig.At(0f, white)]);
+        Sprite2D[] sprites = [RendererRig.At(10f, white), RendererRig.At(20f, white), RendererRig.At(30f, white)];
+        FramePacket2D packet = rig.NewPacket(sprites[0], sprites[1]);
+        packet.AddRetained(batch, new RetainedDraw2D { Texture = white, Transform = Matrix3x2.Identity });
+        packet.AddRetained(batch, new RetainedDraw2D { Texture = other, Transform = Matrix3x2.Identity });
+        packet.Add(sprites[2]);
+
+        RecordedFrame drawn = rig.Draw(RendererRig.View(swapchain, packet));
+
+        // The two runs of sprites the draws stand between, whole and once, and a bind group for their texture only.
+        Assert.True(drawn.Result.IsSuccess, drawn.Result.ToString());
+        RecordedPass pass = Assert.Single(drawn.Passes);
+        Assert.Equal([new DrawArguments(6, 2, 0, 0), new DrawArguments(6, 1, 0, 2)], pass.Draws.Select(draw => draw.Arguments));
+        Assert.Equal(sprites.Select(sprite => SpriteInstance.Create(sprite, 0)), pass.Draws.SelectMany(draw => draw.Instances));
+        Assert.Equal([white], rig.Recorder.BindGroups.Select(group => group.Texture));
+
+        // With nothing but retained draws, the pass is empty.
+        packet.Clear();
+        packet.AddRetained(batch, new RetainedDraw2D { Texture = other, Transform = Matrix3x2.Identity });
+        drawn = rig.Draw(RendererRig.View(swapchain, packet));
+        Assert.True(drawn.Result.IsSuccess, drawn.Result.ToString());
+        Assert.Empty(Assert.Single(drawn.Passes).Draws);
+        _ = Assert.Single(rig.Recorder.BindGroups);
     }
 
     [Fact]

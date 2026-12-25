@@ -14,7 +14,7 @@ namespace BrutalEngine.Rendering2D.Internal.Planning;
 /// <para>
 /// The planner's plan of one view lives in the scratch only until the next one, so each view's indices and batches are
 /// copied into storage of the frame's: room for the most sprites a frame may draw, taken with the plan, and for batches,
-/// which grows when a frame needs more.
+/// which grows when a frame needs more. A retained draw takes a batch and no room for a sprite.
 /// </para>
 /// <para>
 /// After a <see cref="Plan"/> or <see cref="PlanView"/> that failed there is no plan, as after <see cref="Clear"/>:
@@ -112,12 +112,15 @@ internal sealed unsafe class FramePlan : IDisposable
     /// <paramref name="views"/> is the one an exception names, wherever it is drawn. The views share the texture and
     /// material slots of section 3, given in drawing order. A view with no pixel is kept, with nothing to draw.
     /// </remarks>
-    /// <exception cref="ObjectDisposedException">The plan or a view's packet is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The plan or a view's packet is disposed. Or the batch of a retained draw, drawn or not, has been since it was added: the
+    /// message names the view, the packet and the draw, as for a stale material.
+    /// </exception>
     /// <exception cref="WrongThreadException">A view's packet belongs to another thread.</exception>
     /// <exception cref="InvalidOperationException">
     /// There are more views than <see cref="Renderer2DOptions.MaxViews"/>, or together they draw more sprites than
-    /// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/>; culled sprites and those of other layers don't count. The
-    /// message names the option.
+    /// <see cref="Renderer2DOptions.MaxInstancesPerFrame"/>; culled sprites, those of other layers and retained draws don't
+    /// count. The message names the option.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// A view has no packet or no target, or <see cref="Camera2D.ComputeView"/> refuses its camera, viewport or size: its
@@ -126,7 +129,8 @@ internal sealed unsafe class FramePlan : IDisposable
     /// </exception>
     /// <exception cref="StaleHandleException">
     /// An entry of a view's packet, drawn or not, has a material other than the built-in one: nothing issues others yet. The
-    /// message names the first view that has the packet, the packet and the entry. Each packet is checked once.
+    /// message names the first view that has the packet, the packet and the entry. Each packet is checked once, its sprites
+    /// before its retained draws.
     /// </exception>
     /// <exception cref="OutOfMemoryException">The allocator can't provide the memory to grow.</exception>
     public void Plan(ReadOnlySpan<RenderView2D> views, ReadOnlySpan<TargetSize> sizes, ReadOnlySpan<LayerSortMode> layerModes)
@@ -166,7 +170,7 @@ internal sealed unsafe class FramePlan : IDisposable
 
                 if (!isChecked)
                 {
-                    CheckMaterials(views[i].Packet, i);
+                    CheckEntries(views[i].Packet, i);
                 }
 
                 // Only past views with a higher order, so views with equal orders keep the order they were given in.
@@ -208,7 +212,10 @@ internal sealed unsafe class FramePlan : IDisposable
     /// doesn't, but that view's <see cref="PlannedView.PacketVersion"/> shows the change.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="place"/> has no view. The plan stays as it is.</exception>
-    /// <exception cref="ObjectDisposedException">The packet of this view or of one before it is disposed.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The packet of this view or of one before it is disposed. Or the batch of a retained draw is: for this view as for
+    /// <see cref="Plan"/>; for one before it only when the draw's layer is drawn, and the message doesn't name the draw.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The views would draw more sprites than <see cref="Renderer2DOptions.MaxInstancesPerFrame"/> together.
     /// </exception>
@@ -226,7 +233,7 @@ internal sealed unsafe class FramePlan : IDisposable
         {
             ref PlannedView view = ref _views[_places[place]];
             view.Camera = Check(view.View, _places[place], size);
-            CheckMaterials(view.View.Packet, _places[place]);
+            CheckEntries(view.View.Packet, _places[place]);
 
             // The slots as a new Plan would have them when it comes to this view.
             _scratch.BeginFrame();
@@ -307,8 +314,9 @@ internal sealed unsafe class FramePlan : IDisposable
         }
     }
 
-    // Throws for the first entry whose material isn't the built-in one, naming the first view that has the packet.
-    private static void CheckMaterials(FramePacket2D packet, int index)
+    // Throws for the first sprite whose material isn't the built-in one, then for the first retained draw with such a material
+    // or a disposed batch, naming the first view that has the packet.
+    private static void CheckEntries(FramePacket2D packet, int index)
     {
         ReadOnlySpan<Sprite2D> sprites = packet.Sprites;
         for (int i = 0; i < sprites.Length; i++)
@@ -320,6 +328,23 @@ internal sealed unsafe class FramePlan : IDisposable
                     $"views[{index}]: entry {i} of packet '{packet.Name}' has the stale material {sprites[i].Material}."));
             }
         }
+
+        ReadOnlySpan<RetainedEntry> retained = packet.Retained;
+        for (int i = 0; i < retained.Length; i++)
+        {
+            if (retained[i].Batch.IsDisposed)
+            {
+                throw new ObjectDisposedException(typeof(RetainedBatch2D).FullName, string.Create(
+                    CultureInfo.InvariantCulture, $"views[{index}]: the batch of retained draw {i} of packet '{packet.Name}' is disposed."));
+            }
+
+            if (!retained[i].Draw.Material.IsDefault)
+            {
+                throw new StaleHandleException(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"views[{index}]: retained draw {i} of packet '{packet.Name}' has the stale material {retained[i].Draw.Material}."));
+            }
+        }
     }
 
     // Plans one view into the scratch, where the next call overwrites it.
@@ -327,7 +352,7 @@ internal sealed unsafe class FramePlan : IDisposable
     {
         ref readonly PlannedView view = ref _views[_places[place]];
         return SpritePlanner.Plan(
-            view.View.Packet.Sprites, view.Camera.VisibleBounds, VirtualPixelsPerUnit(view.View.Camera), _layerModes, _scratch, view.View.Layers);
+            view.View.Packet.Sprites, view.Camera.VisibleBounds, VirtualPixelsPerUnit(view.View.Camera), _layerModes, _scratch, view.View.Layers, view.View.Packet.Retained);
     }
 
     // Copies a view's plan out of the scratch, in place of what the view had, and moves the parts of the views after it.
@@ -342,8 +367,9 @@ internal sealed unsafe class FramePlan : IDisposable
                 $"The frame's views draw more sprites together than Renderer2DOptions.MaxInstancesPerFrame, which is {_maxInstances}."));
         }
 
-        // A batch has at least one sprite, so the batches number at most _maxInstances too.
-        int batches = _batchCount - view.BatchCount + plan.Batches.Length;
+        // Retained draws have no limit of their own but their packet's, and 256 views can share one: past what an int holds,
+        // this throws rather than wraps.
+        int batches = checked(_batchCount - view.BatchCount + plan.Batches.Length);
         EnsureBatchCapacity(batches);
 
         // Sound: both blocks are live, with room for _maxInstances indices and _batchCapacity batches.
@@ -377,8 +403,8 @@ internal sealed unsafe class FramePlan : IDisposable
             return;
         }
 
-        // At most 16,777,216, so the power of two fits. The new block first, so a throwing allocator leaves the old one.
-        int capacity = (int)BitOperations.RoundUpToPowerOf2((uint)batches);
+        // The next power of two, or all an int holds. The new block first, so a throwing allocator leaves the old one.
+        int capacity = (int)Math.Min(BitOperations.RoundUpToPowerOf2((uint)batches), int.MaxValue);
         SpriteBatch* larger = AllocateBatches(capacity);
 
         // Sound: both blocks are live and separate, the first _batchCount batches of the old one are written, and the new
