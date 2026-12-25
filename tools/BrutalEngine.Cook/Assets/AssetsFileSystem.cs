@@ -7,8 +7,8 @@ using BrutalEngine.Platform.Vfs;
 namespace BrutalEngine.Cook.Assets;
 
 /// <summary>
-/// The assets folder on the disk. It doesn't list what is behind a link to a folder: two links back to a folder above them
-/// would make a tree without a practical end, and one would give every file many times. Everything else is the
+/// The assets folder on the disk. It doesn't list a link to a folder, so a walk never gets behind one: two links back to
+/// a folder above them would make a tree without a practical end, and one would give every file many times. The rest is the
 /// <see cref="DirectoryFileSystem"/>'s, so links to files work, and so does a root that is a link itself.
 /// </summary>
 /// <remarks>Safe to use from any thread, as <see cref="DirectoryFileSystem"/> is.</remarks>
@@ -41,7 +41,8 @@ internal sealed class AssetsFileSystem(DirectoryFileSystem folder, string root) 
     /// <remarks>
     /// A symbolic link to a folder, or a junction on Windows, is <see cref="ErrorKind.Unsupported"/>, and the message is a
     /// whole sentence. What counts is that there is a target: folders that a cloud service keeps in sync are reparse points
-    /// on Windows too, but lead nowhere else.
+    /// on Windows too, but lead nowhere else. Only the last name of the path is looked at: a folder behind a link is listed
+    /// when it is asked for by its path.
     /// </remarks>
     public Result<IReadOnlyList<VfsEntry>> List(string relativePath)
     {

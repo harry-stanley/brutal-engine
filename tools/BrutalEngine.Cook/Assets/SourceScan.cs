@@ -29,7 +29,7 @@ internal sealed record SourceScan(IReadOnlyList<VfsPath> Sources, CookFindings F
     /// <see cref="CookFindings.MissingInput"/> when it is <c>res://</c> itself that can't be listed. Files that no importer
     /// claims, and those that <see cref="DirectoryFileSystem"/> makes while it writes, are passed over.
     /// </returns>
-    /// <exception cref="InvalidOperationException"><paramref name="registry"/> isn't frozen.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="registry"/> isn't frozen, which shows at the first file.</exception>
     public static SourceScan Run(VirtualFileSystem files, ImporterRegistry registry, DiagnosticPrinter printer, CancellationToken cancellation) =>
         new Scan(files, registry, cancellation).Run(printer);
 
