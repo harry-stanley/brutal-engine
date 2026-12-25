@@ -22,7 +22,7 @@ public static class MaterialPayload
     /// <exception cref="ArgumentException">
     /// The content breaks a rule, so that the engine wouldn't read its payload. The message names the first broken one: the
     /// field, for a parameter or a texture with its place in the list, counted from 0 (<c>Parameter2</c>), and what is
-    /// allowed. It quotes no name and no path. The rules, in order:
+    /// allowed. It quotes no path, and no name except those of a built-in kind's parameters. The rules, in order:
     /// <list type="number">
     /// <item>The entry point's name and the two lists aren't <see langword="null"/>.</item>
     /// <item>

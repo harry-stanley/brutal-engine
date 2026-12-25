@@ -13,7 +13,7 @@ namespace BrutalEngine.Rendering2D.Materials.Internal;
 /// <remarks>
 /// Each check returns <see langword="null"/> for a value that keeps its rules, or the sentence of the first broken one. It
 /// starts with the field, or with the entry's list and its index in it, <c>Parameter0</c> or <c>Texture0</c>, doesn't
-/// depend on the culture, and quotes no name.
+/// depend on the culture, and quotes no name except those of a built-in kind's parameters.
 /// </remarks>
 internal static class MaterialRules
 {
