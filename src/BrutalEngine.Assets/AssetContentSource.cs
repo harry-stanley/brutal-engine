@@ -1,7 +1,6 @@
 using System;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Core;
 
@@ -58,17 +57,12 @@ public sealed class AssetContentSource
 
     /// <summary>Creates the source of content that is in memory.</summary>
     /// <param name="id">The asset's id.</param>
-    /// <param name="data">The content, which nobody changes. It's copied only when it isn't an array's.</param>
-    internal AssetContentSource(AssetId id, ReadOnlyMemory<byte> data)
+    /// <param name="data">The content, which nobody changes. It isn't copied.</param>
+    internal AssetContentSource(AssetId id, ArraySegment<byte> data)
     {
-        if (!MemoryMarshal.TryGetArray(data, out ArraySegment<byte> bytes))
-        {
-            bytes = new ArraySegment<byte>(data.ToArray());
-        }
-
         _id = id;
-        _open = () => new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
-        Length = data.Length;
+        _open = () => new MemoryStream(data.Array!, data.Offset, data.Count, writable: false);
+        Length = data.Count;
     }
 
     /// <summary>The content's size in bytes. It stays readable after the asset is unloaded.</summary>

@@ -132,10 +132,10 @@ public sealed record AssetDatabaseOptions
     /// <para>
     /// Loading a source takes two steps on the worker threads: its import, and then, once everything it turned out to depend on
     /// is loaded, its loader with the imported bytes. So it takes one <see cref="AssetDatabase.ProcessCompletions"/> more than
-    /// an asset in a pack. The importer gets the token of the load. An error it returns is the asset's. When it throws, or
-    /// returns <see langword="null"/>, the asset fails with <see cref="ErrorKind.Unspecified"/>, which is also logged as an
-    /// error. Every load after an unload imports again. An importer that the database calls on its owner thread can't change the
-    /// database, as a loader can't.
+    /// an asset in a pack. The importer gets the token of the load. An error it returns is the asset's. When it throws, or the
+    /// content or the list that it returned throws when it's read, or it returns <see langword="null"/>, the asset fails with
+    /// <see cref="ErrorKind.Unspecified"/>, which is also logged as an error. Every load after an unload imports again. An
+    /// importer that the database calls on its owner thread can't change the database, as a loader can't.
     /// </para>
     /// </remarks>
     /// <value><see langword="null"/> by default: a database that knows only the assets of the mounted packs.</value>

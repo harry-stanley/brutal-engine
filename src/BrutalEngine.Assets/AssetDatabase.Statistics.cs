@@ -53,7 +53,7 @@ public sealed partial class AssetDatabase
     // For an asset whose source was imported, because its size wasn't known before.
     private void CountImported(AssetRecord record)
     {
-        record.Size = record.Import!.Data.Length;
+        record.Size = record.Import!.Data.Count;
         _residentBytes += record.Size;
     }
 

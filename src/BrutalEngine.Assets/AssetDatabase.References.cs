@@ -226,6 +226,7 @@ public sealed partial class AssetDatabase
     // Cancels a load that a worker has. It is cancelled also when this throws, which only a log call does.
     private void Cancel(AssetRecord record, AssetLoad load)
     {
+        _importerRuns = load.IsImport;
         try
         {
             load.Cancel();
@@ -235,6 +236,10 @@ public sealed partial class AssetDatabase
             // Each by itself, because the text of one can throw, and the others would go with it.
             string texts = string.Join(Environment.NewLine, thrown.InnerExceptions.Select(ExceptionText.Full));
             _log.Error($"Asset {record.Id}: what its loader {record.Loader.LoaderType} registered with the cancellation token threw; the load is cancelled all the same: {texts}");
+        }
+        finally
+        {
+            _importerRuns = false;
         }
     }
 

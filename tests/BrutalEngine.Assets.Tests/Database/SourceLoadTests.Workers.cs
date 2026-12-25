@@ -102,6 +102,59 @@ public sealed partial class SourceLoadTests
         Assert.Empty(_rig.Sink.Entries);
     }
 
+    // What the import or the loader registers with its token calls the database when asset 1 is cancelled. The same call then
+    // releases asset 2 through its loader.
+    [Theory]
+    [InlineData("the importer")]
+    [InlineData("a loader")]
+    public void CancelledSource_CallbackCallsTheDatabase_NamesWhoseItIs(string caller)
+    {
+        using LoadGate gate = new();
+        List<string> refused = [];
+        void Call() => refused.Add(Assert.Throws<InvalidOperationException>(Database.ProcessCompletions).Message);
+        _rig.AddSource("1", (Id(1), "hero"));
+        _rig.Importer.Assets[Id(1)] = request =>
+        {
+            HoldAs("the importer", request.CancellationToken);
+            return new ImportedAsset { Data = new byte[1] };
+        };
+        _heroes.OnLoad = (in AssetLoadContext context) =>
+        {
+            HoldAs(context.Id == Id(1) ? "a loader" : "", context.CancellationToken);
+            return null;
+        };
+        Create(1, packed: Entry(2, "hero"));
+        AssetHandle<Hero> loaded = Database.LoadNow<Hero>(Id(2)).Value;
+        AssetHandle<Hero> imported = Load(1);
+        Database.ProcessCompletions();
+        if (caller == "a loader")
+        {
+            WaitForResult();
+            Database.ProcessCompletions();
+        }
+
+        gate.WaitUntilHeld();
+        _heroes.OnCall = Call;
+        Database.Release(imported);
+        Database.Release(loaded);
+
+        Database.ProcessCompletions();
+
+        _heroes.OnCall = null;
+        Assert.Equal([RefusalOf(caller), RefusalOf("a loader")], refused);
+
+        static string RefusalOf(string who) => $"AssetDatabase.ProcessCompletions was called by {who}, but {who} can't change the asset database that is calling it.";
+
+        void HoldAs(string who, CancellationToken token)
+        {
+            if (who == caller)
+            {
+                _ = token.Register(Call);
+                gate.Hold();
+            }
+        }
+    }
+
     // The game gives asset 1 back while its import runs, and wants it again before the result is taken, or not. Then nobody looks
     // for what it needs: that there is no asset 7 would fail it.
     [Theory]

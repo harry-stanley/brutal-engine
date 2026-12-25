@@ -95,8 +95,11 @@ public sealed partial class AssetDatabase : IDisposable
     private readonly long _maxAssetBytes;
     private bool _disposed;
 
-    // While LoadNow or ProcessCompletions can be calling a loader.
+    // While LoadNow or ProcessCompletions can be calling a loader or the importer.
     private bool _loaderRuns;
+
+    // While that can only be the importer.
+    private bool _importerRuns;
 
     private AssetDatabase(AssetDatabaseOptions options, SourceCatalogue sources, Action<Thread> start)
     {
@@ -371,14 +374,15 @@ public sealed partial class AssetDatabase : IDisposable
 
     /// <summary>The check of every member that changes the database, those of its groups included.</summary>
     /// <param name="apiName">The member.</param>
-    /// <exception cref="InvalidOperationException">The database is calling a loader.</exception>
+    /// <exception cref="InvalidOperationException">The database is calling a loader, or the importer.</exception>
     internal void ThrowIfLoaderRuns(string apiName)
     {
         if (_loaderRuns)
         {
             // It could otherwise unload what is being loaded, load it again without end, or revive what is being released.
+            string caller = _importerRuns ? "the importer" : "a loader";
             throw new InvalidOperationException(
-                $"{apiName} was called by a loader, but a loader can't change the asset database that is calling it.");
+                $"{apiName} was called by {caller}, but {caller} can't change the asset database that is calling it.");
         }
     }
 

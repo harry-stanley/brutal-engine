@@ -413,7 +413,7 @@ public sealed partial class AssetDatabase
                 return;
             }
 
-            load.Read();
+            Read(load);
             if (load.Imported is ImportedContent content)
             {
                 TakeImport(record, content);
@@ -428,6 +428,14 @@ public sealed partial class AssetDatabase
             Fail(record, FailureOf(record.Id, exception));
             throw;
         }
+    }
+
+    // Reads the content of a load on this thread, which imports a source, and never throws.
+    private void Read(AssetLoad load)
+    {
+        _importerRuns = load.IsImport;
+        load.Read();
+        _importerRuns = false;
     }
 
     // Takes what came of a load into the database.

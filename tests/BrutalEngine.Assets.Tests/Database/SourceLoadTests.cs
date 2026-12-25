@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using BrutalEngine.Assets.Packs;
 using BrutalEngine.Assets.Tests.Packs;
@@ -91,7 +92,8 @@ public sealed partial class SourceLoadTests : IDisposable
         Assert.Equal(new AssetStatistics { LoadsCompleted = 4 }, Database.Statistics);
     }
 
-    // What the import does, the error that comes of it, and whether a line is logged. The asset may have 3 bytes.
+    // What the import does, the error that comes of it, and whether a line is logged. The asset may have 3 bytes. Memory from a pool
+    // that the importer has given back already throws when it's read, whatever the loader takes.
     [Theory]
     [InlineData("fails", ErrorKind.Unsupported, "no such importer", false)]
     [InlineData("the file is gone", ErrorKind.NotFound, "a.png", false)]
@@ -102,11 +104,20 @@ public sealed partial class SourceLoadTests : IDisposable
     [InlineData("null", ErrorKind.Unspecified, "asset {1}: its importer BrutalEngine.Assets.Tests.Database.FakeImporter returned null", true)]
     [InlineData("no list", ErrorKind.Unspecified, "asset {1}: its importer BrutalEngine.Assets.Tests.Database.FakeImporter returned null", true)]
     [InlineData("a list that throws", ErrorKind.Unspecified, "asset {1}: its importer BrutalEngine.Assets.Tests.Database.FakeImporter threw: no list", true)]
+    [InlineData("memory given back", ErrorKind.Unspecified, "asset {1}: its importer BrutalEngine.Assets.Tests.Database.FakeImporter threw: given back", true)]
+    [InlineData("memory given back, for a stream", ErrorKind.Unspecified, "asset {1}: its importer BrutalEngine.Assets.Tests.Database.FakeImporter threw: given back", true)]
     [InlineData("a byte too many", ErrorKind.Unsupported, "asset {1}: its content is 4 bytes, but AssetDatabaseOptions.MaxAssetBytes is 3", false)]
+    [InlineData("a byte too many of memory given back", ErrorKind.Unsupported, "asset {1}: its content is 4 bytes, but AssetDatabaseOptions.MaxAssetBytes is 3", false)]
     public void FailedImport_FailsTheAsset(string problem, ErrorKind kind, string message, bool isLogged)
     {
         _rig.AddSource("a.png", (Id(1), "hero"));
         ImportedAsset good = new() { Data = new byte[] { 1, 2, 3 } };
+        bool isStream = problem.EndsWith("for a stream", StringComparison.Ordinal);
+        if (isStream)
+        {
+            _heroes = new TestLoader("hero") { TraitsToGive = new() { Content = AssetContentMode.Stream } };
+        }
+
         _rig.Importer.Assets[Id(1)] = request => problem switch
         {
             "fails" => new EngineError(ErrorKind.Unsupported, "no such importer"),
@@ -118,6 +129,8 @@ public sealed partial class SourceLoadTests : IDisposable
             "null" => new Result<ImportedAsset>(value: null!),
             "no list" => good with { Dependencies = null! },
             "a list that throws" => good with { Dependencies = new BrokenIds() },
+            "memory given back" or "memory given back, for a stream" => good with { Data = new OwnedBytes([1, 2, 3]) { IsGivenBack = true }.Memory },
+            "a byte too many of memory given back" => good with { Data = new OwnedBytes([1, 2, 3, 4]) { IsGivenBack = true }.Memory },
             _ => good with { Data = new byte[4] },
         };
         Create(0, maxAssetBytes: 3);
@@ -144,7 +157,7 @@ public sealed partial class SourceLoadTests : IDisposable
         Database.Release(hero);
         Database.ProcessCompletions();
         ProcessUntilDone(Load(1));
-        Assert.Equal((3, "010203"), (_rig.Importer.Imports.Count, Assert.Single(_heroes.Calls).Data));
+        Assert.Equal((3, isStream ? "" : "010203"), (_rig.Importer.Imports.Count, Assert.Single(_heroes.Calls).Data));
     }
 
     // Asset 1 names what it needs in no order and one of them twice: 5 is in a pack, and 3 is a source that needs asset 4. Asset 6
@@ -272,18 +285,56 @@ public sealed partial class SourceLoadTests : IDisposable
         Assert.Equal(new EngineError(ErrorKind.Unavailable, $"asset {Id(1)}: its content can't be opened, because the asset was unloaded or its pack disposed"), source.OpenRead().Error);
         first.Position = 0;
         Assert.Equal(4, first.Read(read, 0, 8));
+
+        // Nobody writes to them but this row, to see whose they are.
+        MemoryMarshal.AsMemory(data).Span[0] = 7;
+        first.Position = 0;
+        Assert.Equal(memory == "no array" ? 1 : 7, first.ReadByte());
     }
 
-    [Fact]
-    public void Importer_CallsTheDatabase_IsRefused()
+    // LoadNow also takes an import back that no worker has started. The loader of asset 3, which is unloaded after that, is still a
+    // loader.
+    [Theory]
+    [InlineData("LoadNow")]
+    [InlineData("LoadNow, from the queue")]
+    [InlineData("ProcessCompletions")]
+    public void Importer_CallsTheDatabase_IsRefused(string call)
     {
-        _rig.AddSource("1", (Id(1), "hero"));
+        using LoadGate gate = new();
+        _rig.AddSource("1", (Id(1), "hero")).AddSource("2", (Id(2), "hero"));
         _rig.Importer.Assets[Id(1)] = _ => throw Assert.Throws<InvalidOperationException>(() => Load(1));
-        Create(0);
+        _rig.Importer.Assets[Id(2)] = _ =>
+        {
+            gate.Hold();
+            return new ImportedAsset { Data = new byte[1] };
+        };
+        bool isQueued = call == "LoadNow, from the queue";
+        Create(isQueued ? 1 : 0, packed: Entry(3, "hero"));
+        AssetHandle<Hero> loaded = Database.LoadNow<Hero>(Id(3)).Value;
+        if (isQueued)
+        {
+            _ = Load(2);
+            Database.ProcessCompletions();
+            gate.WaitUntilHeld();
+        }
 
-        EngineError error = Database.LoadNow<Hero>(Id(1)).Error;
+        AssetHandle<Hero> hero = Load(1);
+        if (isQueued)
+        {
+            Database.ProcessCompletions();
+        }
 
-        Assert.EndsWith("threw: AssetDatabase.Load was called by a loader, but a loader can't change the asset database that is calling it.", error.Message, StringComparison.Ordinal);
+        EngineError? error = call == "ProcessCompletions" ? null : Database.LoadNow<Hero>(Id(1)).Error;
+        Exception? refused = null;
+        _heroes.OnCall = () => refused = Record.Exception(() => Load(1));
+        Database.Release(loaded);
+        Database.ProcessCompletions();
+        _heroes.OnCall = null;
+        error ??= Database.GetError(hero);
+
+        Assert.EndsWith("threw: AssetDatabase.Load was called by the importer, but the importer can't change the asset database that is calling it.", error.Value.Message, StringComparison.Ordinal);
+        Assert.Same(Thread.CurrentThread, _rig.Importer.Threads[^1]);
+        Assert.Equal("AssetDatabase.Load was called by a loader, but a loader can't change the asset database that is calling it.", refused?.Message);
     }
 
     private static int Number(AssetId id) => int.Parse(id.ToString()[^12..], CultureInfo.InvariantCulture);
@@ -333,7 +384,12 @@ public sealed partial class SourceLoadTests : IDisposable
     /// <summary>Memory that isn't an array's as far as anybody can tell.</summary>
     private sealed class OwnedBytes(byte[] bytes) : MemoryManager<byte>
     {
-        public override Span<byte> GetSpan() => bytes;
+        public bool IsGivenBack { get; init; }
+
+        // The one of the base class reads the bytes for their length.
+        public override Memory<byte> Memory => CreateMemory(bytes.Length);
+
+        public override Span<byte> GetSpan() => IsGivenBack ? throw new InvalidOperationException("given back") : bytes;
 
         public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
 
