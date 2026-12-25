@@ -233,6 +233,21 @@ public sealed class MaterialSet2DTests
     }
 
     [Fact]
+    public void RendererDisposedFirst_LostDevice_DisposesTheSet()
+    {
+        using RendererRig rig = new();
+        MaterialSet2D set = MaterialSet2D.Create(new MaterialSet2DOptions { Renderer = rig.Renderer }).Value;
+        rig.LoseDevice();
+        int lines = rig.Log.Count;
+
+        rig.Renderer.Dispose();
+
+        Assert.True(IsDisposed(() => set.Renderer));
+        Assert.Null(rig.Renderer.Materials);
+        Assert.Contains("The material set was disposed", Assert.Single(rig.Log[lines..]).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SetDisposedFirst_LogsNothing()
     {
         using RendererRig rig = new();
