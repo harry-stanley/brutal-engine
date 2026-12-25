@@ -23,6 +23,10 @@ internal ref struct ByteCursor(Span<byte> bytes)
     /// <param name="value">The byte.</param>
     internal void WriteByte(byte value) => Skip(sizeof(byte))[0] = value;
 
+    /// <summary>Writes 1 for true and 0 for false.</summary>
+    /// <param name="value">The value.</param>
+    internal void WriteFlag(bool value) => WriteByte(value ? (byte)1 : (byte)0);
+
     /// <summary>Writes two bytes.</summary>
     /// <param name="value">The value.</param>
     internal void WriteUInt16(ushort value) => BinaryPrimitives.WriteUInt16LittleEndian(Skip(sizeof(ushort)), value);
@@ -30,6 +34,10 @@ internal ref struct ByteCursor(Span<byte> bytes)
     /// <summary>Writes four bytes.</summary>
     /// <param name="value">The value.</param>
     internal void WriteUInt32(uint value) => BinaryPrimitives.WriteUInt32LittleEndian(Skip(sizeof(uint)), value);
+
+    /// <summary>Writes eight bytes.</summary>
+    /// <param name="value">The value.</param>
+    internal void WriteInt64(long value) => BinaryPrimitives.WriteInt64LittleEndian(Skip(sizeof(long)), value);
 
     /// <summary>Writes a float's four bytes, so a NaN keeps its bits.</summary>
     /// <param name="value">The value.</param>
